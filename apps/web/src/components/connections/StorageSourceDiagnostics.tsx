@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { StorageSourceDiagnostics, StorageSourceRunHistory } from "@/api/generated/types.gen";
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
 import { JOB_STATUS_LABEL } from "@/components/jobs/asyncJobPresentation";
 
 export function evidenceDate(value: string | null) {
@@ -205,9 +206,16 @@ export function SourceDiagnostics({
         </p>
       )}
       {!!evidence.total && (
-        <details className="mt-3 text-xs text-muted-foreground">
-          <summary className="cursor-pointer">观测范围与数量明细</summary>
-          <div className="mt-2 space-y-1 leading-relaxed">
+        <details className="group mt-2 text-xs text-muted-foreground">
+          <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <Icon
+              name="chevRight"
+              size={12}
+              className="shrink-0 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+            />
+            <span>观测范围与数量明细</span>
+          </summary>
+          <div className="mt-1.5 space-y-1 leading-relaxed">
             <p>
               原地引用业务样本 {evidence.total} 个，包含保留的历史修订；不含托管复制和未登记路径。
             </p>

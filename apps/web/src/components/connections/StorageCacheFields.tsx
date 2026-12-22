@@ -2,7 +2,7 @@ import { useId } from "react";
 import { cachePolicyLabels, type CachePolicy } from "@/utils/cachePolicy";
 
 const field =
-  "min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
+  "h-(--sc-ctrl-h-md) min-w-0 rounded-md border border-input bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";
 
 export function StorageCacheFields({
   policy,
@@ -27,7 +27,6 @@ export function StorageCacheFields({
       <label className="grid min-w-0 gap-1 text-sm">
         位置缓存上限
         <select
-          aria-label="位置缓存上限"
           className={field}
           value={policy}
           disabled={disabled}
@@ -47,7 +46,6 @@ export function StorageCacheFields({
       <label className="grid min-w-0 gap-1 text-sm">
         原图缓存额度（MiB）
         <input
-          aria-label="原图缓存额度（MiB）"
           className={field}
           type="number"
           min="0"
@@ -65,7 +63,6 @@ export function StorageCacheFields({
       <label className="grid min-w-0 gap-1 text-sm">
         保留时间（秒）
         <input
-          aria-label="保留时间（秒）"
           className={field}
           type="number"
           min="60"

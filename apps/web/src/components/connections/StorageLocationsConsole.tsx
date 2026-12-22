@@ -1,11 +1,16 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { storageAccessDenied } from "./storageQueryState";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageApi } from "@/api/storage";
-import type { StorageLocationList, StorageLocationOut } from "@/api/generated/types.gen";
+import type {
+  StorageLocationList,
+  StorageLocationOut,
+  StorageProbeOut,
+} from "@/api/generated/types.gen";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
@@ -22,8 +27,14 @@ import { StorageOriginalCachePanel } from "./StorageOriginalCachePanel";
 import { FilesystemLocationsPanel } from "./FilesystemLocationsPanel";
 import { StorageConnectionsPanel } from "./StorageConnectionsPanel";
 import { StorageLocationSourceSummary } from "./StorageLocationSourceSummary";
-import { StorageMaintenanceImpact } from "./StorageMaintenanceImpact";
-import { StorageLocationMaintenance } from "./StorageLocationMaintenance";
+import {
+  StorageMaintenanceImpact,
+  canViewStorageMaintenanceImpact,
+} from "./StorageMaintenanceImpact";
+import {
+  StorageLocationMaintenance,
+  canViewStorageLocationMaintenance,
+} from "./StorageLocationMaintenance";
 import { StorageBindingChangeButton } from "./StorageBindingChangeButton";
 import { LocationHealthSummary, LocationSourceScale } from "./StorageLocationListSummary";
 import { MigrationInventoryPanel } from "./MigrationInventoryPanel";
@@ -555,42 +566,47 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                   ? "新建远端连接"
                   : "存储位置详情"
             }
-            width={960}
+            width={createKind ? 680 : 720}
             returnFocusRef={dialogTrigger}
             onClose={() => {
               setCreateKind(null);
               if (rawId) patch({ location: null });
             }}
           >
-            {returnLink}
-            {createKind === "filesystem" ? (
+            {createKind ? (
               <>
-                <FilesystemLocationsPanel
-                  onCreated={(item) => {
-                    void client.invalidateQueries({ queryKey: ["storage-source-locations"] });
-                    setCreateKind(null);
-                    patch({ location: item.id });
-                  }}
-                />
+                {returnLink && <div className="mb-3 flex justify-end">{returnLink}</div>}
+                {createKind === "filesystem" ? (
+                  <FilesystemLocationsPanel
+                    onCreated={(item) => {
+                      void client.invalidateQueries({ queryKey: ["storage-source-locations"] });
+                      setCreateKind(null);
+                      patch({ location: item.id });
+                    }}
+                  />
+                ) : (
+                  <StorageConnectionsPanel
+                    hideList
+                    hideHeaderAction
+                    showForm
+                    onShowFormChange={(open) => {
+                      if (!open) setCreateKind(null);
+                    }}
+                    onCreated={(connection) => {
+                      void client.invalidateQueries({ queryKey: ["storage-source-locations"] });
+                      setCreateKind(null);
+                      if (connection.location_id) {
+                        patch({ location: connection.location_id });
+                      }
+                    }}
+                  />
+                )}
               </>
-            ) : createKind === "connection" ? (
-              <StorageConnectionsPanel
-                hideList
-                hideHeaderAction
-                showForm
-                onShowFormChange={(open) => {
-                  if (!open) setCreateKind(null);
-                }}
-                onCreated={(connection) => {
-                  void client.invalidateQueries({ queryKey: ["storage-source-locations"] });
-                  setCreateKind(null);
-                  if (connection.location_id) {
-                    patch({ location: connection.location_id });
-                  }
-                }}
-              />
             ) : (
               <>
+                {!selected && returnLink && (
+                  <div className="mb-3 flex justify-end">{returnLink}</div>
+                )}
                 {rawId && !locationId && (
                   <p role="alert" className="text-xs text-status-danger">
                     存储位置链接无效。
@@ -608,128 +624,18 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
                   </p>
                 )}
                 {selected && (
-                  <>
-                    <section>
-                      <div className="pb-4">
-                        <div className="mb-3 flex items-start justify-between gap-3">
-                          <div>
-                            <h2 className="text-sm font-semibold">{selected.name}</h2>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {KIND[selected.kind] ?? selected.kind} · 配置修订{" "}
-                              {selected.config_revision}
-                            </p>
-                          </div>
-                          <Badge variant={selected.enabled ? "success" : "outline"}>
-                            {selected.enabled ? "已启用" : "已停用"}
-                          </Badge>
-                        </div>
-                        <p className="mb-2 text-sm font-medium">声明能力</p>
-                        <div className="flex flex-wrap gap-2">
-                          {Object.entries(selected.declared_capabilities).map(([key, value]) => (
-                            <Badge key={key} variant={value ? "outline" : "default"}>
-                              {CAPABILITY[key] ?? key}：{value ? "支持" : "不支持"}
-                            </Badge>
-                          ))}
-                        </div>
-                        <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                          {[
-                            ["物理容量", "未提供"],
-                            ["存储配额", "未提供"],
-                          ].map(([label, value]) => (
-                            <div key={label}>
-                              <dt className="text-muted-foreground">{label}</dt>
-                              <dd className="mt-1 text-sm">{value}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                        <p className="mt-3 text-xs text-muted-foreground">
-                          物理容量与配额尚未提供。源索引规模见下方来源诊断。
-                          {role === "super_admin" &&
-                            "平台托管桶的对象字节见本页“平台对象占用”，不代表磁盘容量。"}
-                        </p>
-                        <h3 className="mb-2 mt-4 text-sm font-semibold">节点能力探测</h3>
-                        {selected.allowed_actions?.includes("probe") && (
-                          <LocationProbeForm
-                            key={`${selected.id}/${selected.config_revision}`}
-                            locationId={selected.id}
-                            enabled={selected.enabled}
-                          />
-                        )}
-                        {probes.error && (
-                          <p role="alert" className="mb-2 text-xs text-status-danger">
-                            {probeData ? "刷新失败，保留上次探测记录。" : "无法读取探测记录。"}
-                            {verifiedContentError(probes.error)}
-                          </p>
-                        )}
-                        {probes.isPending ? (
-                          <p role="status" className="text-xs text-muted-foreground">
-                            正在读取探测记录…
-                          </p>
-                        ) : probeData?.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">
-                            尚无探测记录；声明能力尚未在节点核验。
-                          </p>
-                        ) : (
-                          <ul className="divide-y divide-border text-xs">
-                            {probeData?.map((probe) => {
-                              const stale =
-                                new Date(probe.expires_at).getTime() <= now ||
-                                probe.code === "stale";
-                              return (
-                                <li key={probe.node_id} className="py-2">
-                                  <div className="text-sm font-medium">
-                                    {probe.node_id} ·{" "}
-                                    {stale ? "已过期" : probe.ok ? "探测通过" : "探测未通过"} ·{" "}
-                                    {probe.code}
-                                  </div>
-                                  <div className="mt-1 text-muted-foreground">
-                                    观察于 {new Date(probe.observed_at).toLocaleString("zh-CN")} ·
-                                    到期 {new Date(probe.expires_at).toLocaleString("zh-CN")}
-                                  </div>
-                                  <div className="mt-1">
-                                    {Object.entries(probe.capabilities)
-                                      .map(([key, value]) => `${CAPABILITY[key] ?? key}：${value}`)
-                                      .join(" · ")}
-                                  </div>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-                        <p className="mt-2 text-xs text-muted-foreground">
-                          探测仅说明指定节点当时的能力；启用状态与连接健康分别展示。
-                        </p>
-                      </div>
-                    </section>
-                    <div className="mt-4">
-                      <StorageMaintenanceImpact location={selected} />
-                      <StorageLocationMaintenance location={selected} />
-                      {selected.kind === "filesystem" &&
-                      selected.allowed_actions?.includes("manage_location") ? (
-                        <FilesystemLocationsPanel locationId={selected.id} showProbe={false} />
-                      ) : selected.connection_id ? (
-                        <StorageConnectionsPanel
-                          connectionId={selected.connection_id}
-                          hideHeaderAction
-                          onDeleted={() => patch({ location: null }, { replace: true })}
-                          allowManage={
-                            selected.allowed_actions?.includes("manage_connection") ?? false
-                          }
-                        />
-                      ) : null}
-                    </div>
-                    {selected.allowed_actions?.includes("manage_location") &&
-                      ["filesystem", "s3", "sftp"].includes(selected.kind) && (
-                        <StorageOriginalCachePanel
-                          key={`${selected.id}/${selected.config_revision}`}
-                          location={selected}
-                        />
-                      )}
-                    <StorageLocationSourceSummary
-                      locationId={selected.id}
-                      returnTo={storageContext}
-                    />
-                  </>
+                  <LocationDetailBody
+                    key={selected.id}
+                    selected={selected}
+                    role={role}
+                    now={now}
+                    probesPending={probes.isPending}
+                    probesError={probes.error}
+                    probeData={probeData}
+                    returnLink={returnLink}
+                    storageContext={storageContext}
+                    onDeleted={() => patch({ location: null }, { replace: true })}
+                  />
                 )}
               </>
             )}
@@ -737,6 +643,236 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
         </>
       )}
     </>
+  );
+}
+
+type DetailTab = "overview" | "cache" | "maintenance";
+
+function LocationDetailBody({
+  selected,
+  role,
+  now,
+  probesPending,
+  probesError,
+  probeData,
+  returnLink,
+  storageContext,
+  onDeleted,
+}: {
+  selected: Location;
+  role: string | null;
+  now: number;
+  probesPending: boolean;
+  probesError: unknown;
+  probeData?: StorageProbeOut[];
+  returnLink?: ReactNode;
+  storageContext: string;
+  onDeleted: () => void;
+}) {
+  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
+  const capabilities = Object.entries(selected.declared_capabilities ?? {});
+  const supportedCaps = capabilities
+    .filter(([, value]) => Boolean(value))
+    .map(([key]) => CAPABILITY[key] ?? key);
+  const unsupportedCaps = capabilities
+    .filter(([, value]) => !value)
+    .map(([key]) => CAPABILITY[key] ?? key);
+
+  const hasFilesystemConfig =
+    selected.kind === "filesystem" &&
+    Boolean(selected.allowed_actions?.includes("manage_location"));
+  const hasConnectionConfig = !hasFilesystemConfig && Boolean(selected.connection_id);
+  const hasOriginalCache =
+    Boolean(selected.allowed_actions?.includes("manage_location")) &&
+    ["filesystem", "s3", "sftp"].includes(selected.kind);
+  const hasMaintenanceControl = canViewStorageLocationMaintenance(selected, role);
+  const hasMaintenanceImpact = canViewStorageMaintenanceImpact(selected, role);
+  const hasMaintenanceTab = hasMaintenanceControl || hasMaintenanceImpact;
+  const showTabs = hasOriginalCache || hasMaintenanceTab;
+
+  const overviewContent = (
+    <div className="space-y-4">
+      {hasFilesystemConfig ? (
+        <FilesystemLocationsPanel locationId={selected.id} showProbe={false} embedded />
+      ) : hasConnectionConfig ? (
+        <StorageConnectionsPanel
+          connectionId={selected.connection_id!}
+          hideHeaderAction
+          embedded
+          onDeleted={onDeleted}
+          allowManage={selected.allowed_actions?.includes("manage_connection") ?? false}
+        />
+      ) : null}
+
+      <section
+        aria-label="节点能力探测"
+        className={
+          hasFilesystemConfig || hasConnectionConfig ? "border-t border-border pt-4" : undefined
+        }
+      >
+        <div className="mb-2 flex items-center gap-1.5">
+          <h3 className="text-sm font-semibold">节点能力探测</h3>
+          <InfoHint
+            kind="help"
+            label="查看节点能力探测说明"
+            content="探测仅说明指定节点当时的访问能力；位置启用状态与实时连接健康分别统计。"
+          />
+        </div>
+        {selected.allowed_actions?.includes("probe") && (
+          <LocationProbeForm
+            key={`${selected.id}/${selected.config_revision}`}
+            locationId={selected.id}
+            enabled={selected.enabled}
+          />
+        )}
+        {Boolean(probesError) && (
+          <p role="alert" className="mb-2 text-xs text-status-danger">
+            {probeData ? "刷新失败，保留上次探测记录。" : "无法读取探测记录。"}
+            {verifiedContentError(probesError)}
+          </p>
+        )}
+        {probesPending ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            正在读取探测记录…
+          </p>
+        ) : !probeData || probeData.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            尚无节点探测记录，声明能力尚未在节点核验。
+          </p>
+        ) : (
+          <ul className="divide-y divide-border text-xs">
+            {probeData.map((probe) => {
+              const stale = new Date(probe.expires_at).getTime() <= now || probe.code === "stale";
+              return (
+                <li key={probe.node_id} className="py-2">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <span className="font-mono text-xs">{probe.node_id}</span>
+                    <Badge variant={stale ? "warning" : probe.ok ? "success" : "danger"}>
+                      {stale ? "已过期" : probe.ok ? "探测通过" : "探测未通过"}
+                    </Badge>
+                    <span className="font-mono text-xs text-muted-foreground">{probe.code}</span>
+                  </div>
+                  <div className="mt-1 text-muted-foreground tabular-nums">
+                    观察于 {new Date(probe.observed_at).toLocaleString("zh-CN")} · 到期{" "}
+                    {new Date(probe.expires_at).toLocaleString("zh-CN")}
+                  </div>
+                  <div className="mt-1 text-muted-foreground">
+                    {Object.entries(probe.capabilities)
+                      .map(([key, value]) => `${CAPABILITY[key] ?? key}：${value}`)
+                      .join(" · ")}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <StorageLocationSourceSummary locationId={selected.id} returnTo={storageContext} />
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <section aria-label="存储位置摘要" className="space-y-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="m-0 break-all text-sm font-semibold text-foreground">
+                {selected.name}
+              </h3>
+              <Badge variant={selected.enabled ? "success" : "outline"} dot>
+                {selected.enabled ? "已启用" : "已停用"}
+              </Badge>
+              {selected.maintenance_state && selected.maintenance_state !== "active" && (
+                <Badge variant="warning">
+                  {selected.maintenance_state === "draining" ? "访问排空中" : "访问已停止"}
+                </Badge>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
+              <span>
+                {KIND[selected.kind] ?? selected.kind} · 配置修订 {selected.config_revision}
+              </span>
+              <InfoHint
+                kind="help"
+                label="查看容量与统计范围说明"
+                items={[
+                  "底层物理容量与存储配额暂未提供。",
+                  "已采纳源文件的逻辑去重规模见下方「来源诊断」。",
+                  ...(role === "super_admin"
+                    ? ["平台托管桶的对象字节快照见「平台对象占用」，不代表磁盘容量。"]
+                    : []),
+                ]}
+              />
+            </div>
+          </div>
+          {returnLink}
+        </div>
+        {capabilities.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span className="text-xs text-muted-foreground">声明能力</span>
+            {supportedCaps.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {supportedCaps.map((label) => (
+                  <Badge key={label} variant="outline">
+                    {label}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-muted-foreground">暂无已声明支持项</span>
+            )}
+            {unsupportedCaps.length > 0 && (
+              <span className="text-xs text-muted-foreground">
+                未支持：{unsupportedCaps.join("、")}
+              </span>
+            )}
+          </div>
+        )}
+      </section>
+
+      {showTabs ? (
+        <Tabs<DetailTab> value={detailTab} onValueChange={setDetailTab}>
+          <TabsList className="mb-1">
+            <TabsTrigger value="overview">概览与诊断</TabsTrigger>
+            {hasOriginalCache && <TabsTrigger value="cache">原图缓存</TabsTrigger>}
+            {hasMaintenanceTab && <TabsTrigger value="maintenance">维护与影响</TabsTrigger>}
+          </TabsList>
+          <TabsContent value="overview" className="pt-2">
+            {overviewContent}
+          </TabsContent>
+          {hasOriginalCache && (
+            <TabsContent value="cache" className="pt-2">
+              <StorageOriginalCachePanel
+                key={`${selected.id}/${selected.config_revision}`}
+                location={selected}
+              />
+            </TabsContent>
+          )}
+          {hasMaintenanceTab && (
+            <TabsContent value="maintenance" className="space-y-4 pt-2">
+              {hasMaintenanceControl && (
+                <StorageLocationMaintenance
+                  location={selected}
+                  active={detailTab === "maintenance"}
+                />
+              )}
+              {hasMaintenanceImpact && (
+                <div className={hasMaintenanceControl ? "border-t border-border pt-4" : undefined}>
+                  <StorageMaintenanceImpact
+                    location={selected}
+                    active={detailTab === "maintenance"}
+                  />
+                </div>
+              )}
+            </TabsContent>
+          )}
+        </Tabs>
+      ) : (
+        <div className="border-t border-border pt-4">{overviewContent}</div>
+      )}
+    </div>
   );
 }
 

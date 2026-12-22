@@ -1,10 +1,12 @@
 import { storageAccessDenied } from "./storageQueryState";
 import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import type { StorageLocationOut, StorageSourceSummary } from "@/api/generated/types.gen";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
@@ -33,6 +35,7 @@ export function StorageLocationSourceSummary(props: SummaryProps = {}) {
 }
 
 function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps) {
+  const client = useQueryClient();
   const locationHint = useId();
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
@@ -207,12 +210,22 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
       aria-label="存储位置关联来源"
       className={
         selectedLocationId
-          ? "mt-4 border-t border-border pt-4 text-sm"
+          ? "border-t border-border pt-4 text-sm"
           : "mb-5 rounded-lg border border-border bg-card p-4 text-sm"
       }
     >
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">来源诊断</h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <h3 className="text-sm font-semibold">来源诊断</h3>
+          <InfoHint
+            kind="help"
+            label="查看来源诊断说明"
+            items={[
+              "只读已有观测记录，不实时探测原件或生成预览。",
+              "原件、预览和任务进展分别展示，详细差异可进入对应数据集查看。",
+            ]}
+          />
+        </div>
         {locationId && (
           <Button
             ref={refreshRef}
@@ -222,23 +235,20 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
             onClick={() => {
               setJobsMoreRequested(false);
               void summary.refetch();
+              void client.invalidateQueries({ queryKey: ["storage-faults"] });
             }}
           >
             刷新诊断
           </Button>
         )}
       </div>
-      <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-        只读已有观测，不探测原件或生成预览。原件、预览和任务进展分别展示，详细差异可进入数据集查看。
-      </p>
       {!selectedLocationId && (
         <>
-          <label className="flex max-w-full flex-col items-start gap-2">
+          <label className="flex max-w-full flex-col items-start gap-1.5">
             存储位置历史
             <select
-              aria-label="查看关联来源的存储位置"
               aria-describedby={locationHint}
-              className="max-w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground"
+              className="h-(--sc-ctrl-h-md) max-w-full rounded-md border border-input bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground"
               value={locationId}
               onChange={(event) => {
                 setLocationId(event.target.value);
@@ -275,31 +285,38 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
         </>
       )}
       {locationId && (
-        <div className="mt-3 space-y-4">
+        <div className="space-y-4">
           {summary.isPending && (
-            <p role="status" className="text-muted-foreground">
+            <p role="status" className="text-xs text-muted-foreground">
               正在读取来源诊断…
             </p>
           )}
+          {sourceData && <StorageSourceUsage value={sourceData.usage} />}
           {!denied && (
-            <StorageFaultsPanel locationId={locationId} returnTo={returnTo} onJob={openJob} />
+            <div className={sourceData ? "border-t border-border pt-4" : undefined}>
+              <StorageFaultsPanel
+                locationId={locationId}
+                returnTo={returnTo}
+                hideRefresh
+                onJob={openJob}
+              />
+            </div>
           )}
           {sourceData && (
-            <>
-              <StorageSourceUsage value={sourceData.usage} />
+            <div className="space-y-2 border-t border-border pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">
+                <h4 className="text-sm font-semibold tabular-nums">
                   关联来源 · {sourceData.total ?? sourceItems.length}
-                </h3>
+                </h4>
                 <Link
-                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2"
+                  className="inline-flex min-h-6 items-center text-xs text-foreground underline decoration-border-strong underline-offset-2"
                   to={`/datasets?${new URLSearchParams({ location_id: locationId, ...(returnTo ? { return: returnTo } : {}) })}`}
                 >
                   查看受影响数据集 · {sourceData.dataset_count}
                 </Link>
               </div>
               {!sourceItems.length ? (
-                <p className="text-muted-foreground">暂无可见来源。</p>
+                <p className="text-xs text-muted-foreground">暂无可见来源。</p>
               ) : (
                 <VirtualListViewport
                   items={sourceItems}
@@ -329,7 +346,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
                   {(source) => (
                     <article className="min-w-0 py-2 leading-relaxed">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="min-w-0 break-words text-sm font-semibold">
+                        <div className="min-w-0 break-words text-sm font-semibold">
                           {source.dataset_id ? (
                             <Link
                               className="text-foreground underline decoration-border-strong underline-offset-2"
@@ -340,7 +357,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
                           ) : (
                             <span>{source.source_name}（原数据集已删除）</span>
                           )}
-                        </h3>
+                        </div>
                         <span className="text-xs text-muted-foreground">
                           {source.unregistered_at ? "已注销" : source.enabled ? "已启用" : "已停用"}
                         </span>
@@ -363,10 +380,15 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
               <details
                 open={historyOpen}
                 onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
-                className="pt-2"
+                className="group pt-1"
               >
-                <summary className="cursor-pointer text-sm font-semibold">
-                  关联后台任务历史 · {sourceData.jobs.total ?? jobItems.length}
+                <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground tabular-nums [&::-webkit-details-marker]:hidden">
+                  <Icon
+                    name="chevRight"
+                    size={12}
+                    className="shrink-0 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+                  />
+                  <span>关联后台任务历史 · {sourceData.jobs.total ?? jobItems.length}</span>
                 </summary>
                 <div className="mt-3 space-y-2">
                   {!jobItems.length ? (
@@ -416,7 +438,7 @@ function SummaryOwner({ locationId: selectedLocationId, returnTo }: SummaryProps
                   )}
                 </div>
               </details>
-            </>
+            </div>
           )}
         </div>
       )}

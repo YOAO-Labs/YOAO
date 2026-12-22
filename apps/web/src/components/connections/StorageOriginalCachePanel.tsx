@@ -11,6 +11,7 @@ import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { useAuthStore } from "@/stores/authStore";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { cacheBytes, originalCacheValues, type CachePolicy } from "@/utils/cachePolicy";
 import { StorageCacheFields } from "./StorageCacheFields";
 import { storageAccessDenied } from "./storageQueryState";
@@ -78,8 +79,20 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
   const denied = forbidden || storageAccessDenied(query.error);
   const usage = denied ? undefined : query.data;
   return (
-    <section aria-label="完整原图缓存" className="my-4 rounded-lg border border-border bg-card p-4">
-      <h3 className="mb-3 text-sm font-semibold">完整原图缓存</h3>
+    <section aria-label="完整原图缓存" className="space-y-4 text-sm">
+      <div className="flex items-center gap-1.5">
+        <h3 className="text-sm font-semibold">完整原图缓存</h3>
+        <InfoHint
+          kind="help"
+          label="查看原图缓存回收规则"
+          title="缓存与淘汰规则"
+          items={[
+            "保存配置后，旧配置生成的缓存停止读取并由后台回收，重新读源后可按新配置生成副本。",
+            "缓存满时按需读取，优先淘汰未在读取中的旧副本，不会删除来源文件。",
+            "已登记副本在读取时仍会复核；物理删除成功前继续占用缓存额度。",
+          ]}
+        />
+      </div>
       {!denied && (
         <>
           <StorageCacheFields
@@ -91,10 +104,7 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
             onTTL={setTTL}
             disabled={busy}
           />
-          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-            保存后，旧配置生成的缓存将停止读取并由后台回收，重新读源后可生成副本。缓存满时按需读取，优先淘汰未在读取中的旧副本；不会删除来源文件。
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             <StorageLocationChangeButton
               location={location}
               payload={{
@@ -116,18 +126,25 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
             </Button>
           </div>
           {query.isPending && (
-            <p role="status" className="mt-3 text-xs text-muted-foreground">
+            <p role="status" className="text-xs text-muted-foreground">
               正在读取缓存账本…
             </p>
           )}
           {usage && (
-            <div className="mt-4">
-              <p className="text-sm">
-                已计费{" "}
-                <span className="font-medium tabular-nums">{cacheBytes(usage.charged_bytes)}</span>{" "}
-                / 额度 {cacheBytes(usage.quota_bytes)}
-              </p>
-              <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
+            <div className="space-y-3 border-t border-border pt-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-sm">
+                  已计费{" "}
+                  <span className="font-medium tabular-nums">
+                    {cacheBytes(usage.charged_bytes)}
+                  </span>{" "}
+                  / 额度 <span className="tabular-nums">{cacheBytes(usage.quota_bytes)}</span>
+                </p>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  观测于 {new Date(usage.measured_at).toLocaleString("zh-CN")}
+                </span>
+              </div>
+              <dl className="grid grid-cols-3 gap-3 text-sm">
                 {(
                   [
                     ["上传中", usage.uploading],
@@ -143,13 +160,12 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
                   </div>
                 ))}
               </dl>
-              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-                账本观测于 {new Date(usage.measured_at).toLocaleString("zh-CN")}
-                ；登记副本仍须在读取时复核。回收异常 {usage.failed_count} 个，待确认写入{" "}
-                {usage.uncertain_count} 个；删除成功前继续占用额度。
-              </p>
+              {(usage.failed_count > 0 || usage.uncertain_count > 0) && (
+                <p className="text-xs text-status-caution tabular-nums">
+                  回收异常 {usage.failed_count} 个 · 待确认写入 {usage.uncertain_count} 个
+                </p>
+              )}
               <Button
-                className="mt-3"
                 size="sm"
                 disabled={busy || usage.ready.count === 0}
                 onClick={() => setConfirm(usage)}
@@ -159,12 +175,16 @@ export function StorageOriginalCachePanel({ location }: { location: StorageLocat
             </div>
           )}
           {confirm && (
-            <div className="mt-4 text-sm" role="region" aria-label="确认清理原图缓存">
-              <p>
+            <div
+              className="space-y-3 border-t border-border pt-4 text-sm"
+              role="region"
+              aria-label="确认清理原图缓存"
+            >
+              <p className="max-w-2xl text-pretty">
                 清理这次观测前已登记的最多 100
                 份完整副本；正在上传或读取的副本会跳过。后台逐步删除，来源原件、预览和标注保留。
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   disabled={busy}

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 import { StorageLocationsConsole } from "@/components/connections/StorageLocationsConsole";
+import { apiClient } from "@/api/client";
 import { storageConnectionsApi } from "@/api/storageConnections";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { useToastStore } from "@/components/ui/Toast";
@@ -228,5 +229,108 @@ describe("Slice 6: Storage role layering & DatasetsPage location filter chip", (
     await waitFor(() => {
       expect(screen.getByTitle("存储位置：指定位置")).toBeInTheDocument();
     });
+  });
+
+  it("organizes super_admin location detail modal into tabs and defers maintenance-impact fetch until tab selection", async ({
+    onTestFinished,
+  }) => {
+    const locationId = "4fcc68cb-ce7a-5da2-ab39-143a6de6d0f7";
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    useAuthStore.setState({
+      sessionId: "sess-sa",
+      user: {
+        id: "user-sa",
+        username: "admin",
+        email: "admin@example.com",
+        role: "super_admin",
+      } as never,
+    });
+    mocks.locationPage.mockResolvedValue({ items: [], total: 0, has_more: false });
+    mocks.probes.mockResolvedValue([]);
+    mocks.location.mockResolvedValueOnce({
+      id: locationId,
+      name: "legacy-platform-s3",
+      kind: "s3",
+      config_revision: 1,
+      enabled: true,
+      allowed_actions: ["read"],
+      declared_capabilities: {
+        list: true,
+        read: true,
+        write: false,
+        reference: false,
+      },
+    });
+    const getSpy = vi.spyOn(apiClient, "get").mockResolvedValue({
+      location_id: locationId,
+      config_revision: 1,
+      measured_at: "2026-12-22T04:00:00Z",
+      counts: {
+        target_records: 42,
+        target_related_datasets: 2,
+        target_related_projects: 1,
+        target_related_tasks: 10,
+        target_versions: 0,
+        target_runs: 0,
+        current_bindings: 9,
+        target_annotations: 5,
+        target_datasets: 10,
+        target_training: 0,
+        target_media_cache: 27,
+        target_audit_archive: 0,
+        target_import: 0,
+        target_export: 0,
+        target_avatars: 0,
+        target_bug_reports: 0,
+        unlocated_targets: 0,
+        sources: 0,
+        enabled_sources: 0,
+        unregistered_sources: 0,
+        datasets: 0,
+        projects: 0,
+        items: 0,
+        reference_items: 0,
+        tasks: 0,
+        annotations: 0,
+        active_scans: 0,
+        active_registrations: 0,
+        enabled_schedules: 0,
+        ready_previews: 0,
+        failed_previews: 0,
+        preview_bytes: 0,
+        cache_entries: 0,
+        cache_bytes: 0,
+        active_cache_read_leases: 0,
+        active_input_leases: 0,
+        cleanup_input_leases: 0,
+        ready_lineage_versions: 0,
+        unfinished_lineage_versions: 0,
+      },
+    });
+
+    renderWithProviders(<StorageRoute />, `/storage?location=${locationId}`);
+
+    const dialog = await screen.findByRole("dialog", { name: "存储位置详情" });
+    expect(await within(dialog).findByText("legacy-platform-s3")).toBeInTheDocument();
+    expect(within(dialog).getByText("列举")).toBeInTheDocument();
+    expect(within(dialog).getByText("读取")).toBeInTheDocument();
+    expect(within(dialog).getByText(/未支持：写入、原地引用/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("tab", { name: "概览与诊断" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(getSpy).not.toHaveBeenCalledWith(
+      `/storage-locations/${locationId}/maintenance-impact`,
+      expect.anything(),
+    );
+
+    fireEvent.click(within(dialog).getByRole("tab", { name: "维护与影响" }));
+    expect(await within(dialog).findByText("42 条")).toBeInTheDocument();
+    expect(getSpy).toHaveBeenCalledWith(
+      `/storage-locations/${locationId}/maintenance-impact`,
+      expect.anything(),
+    );
   });
 });

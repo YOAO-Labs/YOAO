@@ -6,7 +6,8 @@ import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 
-const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
+const field =
+  "h-(--sc-ctrl-h-md) min-w-0 rounded-md border border-input bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";
 
 export function StorageLocationAccessFields({
   session,
@@ -75,7 +76,6 @@ export function StorageLocationAccessFields({
       <label className="grid gap-1">
         使用范围
         <select
-          aria-label="位置使用范围"
           aria-describedby={scopeHint}
           className={field}
           value={scope}

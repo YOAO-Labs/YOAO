@@ -3,6 +3,7 @@ import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useId, useRef, useState, type FormEvent } from "react";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
@@ -447,7 +448,7 @@ export function StorageConnectionForm({
           )}
           <Button type="submit" variant="primary" disabled={submitting}>
             <Icon name={isEditing ? "save" : "plus"} size={13} />
-            {submitting ? "验证并保存中..." : (submitLabel ?? (isEditing ? "保存" : "新建连接器"))}
+            {submitting ? "验证并保存中…" : (submitLabel ?? (isEditing ? "保存" : "新建连接器"))}
           </Button>
         </div>
       </fieldset>
@@ -459,6 +460,7 @@ interface StorageConnectionsPanelProps {
   showForm?: boolean;
   onShowFormChange?: (open: boolean) => void;
   hideHeaderAction?: boolean;
+  embedded?: boolean;
   connectionId?: string;
   hideList?: boolean;
   allowManage?: boolean;
@@ -481,6 +483,7 @@ function StorageConnectionsPanelOwner({
   showForm: showFormProp,
   onShowFormChange,
   hideHeaderAction = false,
+  embedded = false,
   connectionId,
   hideList = false,
   allowManage = true,
@@ -653,47 +656,52 @@ function StorageConnectionsPanelOwner({
   }
 
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHeader}>
-        <div>
-          <h3 className={styles.title}>数据源连接器</h3>
-          <div className={styles.subtitle}>S3 / OSS / SFTP</div>
-        </div>
-        <div className={styles.headerActions}>
-          {canManage &&
-            isSuper &&
-            !connectionId &&
-            deploymentPreset.data?.enabled &&
-            deploymentPreset.data.host && (
+    <section
+      aria-label={embedded ? "数据源连接配置" : undefined}
+      className={cx(styles.panel, embedded && styles.panelEmbedded)}
+    >
+      {!embedded && (
+        <div className={styles.panelHeader}>
+          <div>
+            <h3 className={styles.title}>数据源连接器</h3>
+            <div className={styles.subtitle}>S3 / OSS / SFTP</div>
+          </div>
+          <div className={styles.headerActions}>
+            {canManage &&
+              isSuper &&
+              !connectionId &&
+              deploymentPreset.data?.enabled &&
+              deploymentPreset.data.host && (
+                <Button
+                  size="sm"
+                  onClick={(event) => {
+                    dialogTrigger.current = event.currentTarget;
+                    openDeploymentPreset();
+                  }}
+                >
+                  <Icon name="folderOpen" size={12} />
+                  添加部署主机
+                </Button>
+              )}
+            {canManage && !hideHeaderAction && (
               <Button
                 size="sm"
+                variant="primary"
                 onClick={(event) => {
                   dialogTrigger.current = event.currentTarget;
-                  openDeploymentPreset();
+                  setSaveError(null);
+                  setEditing(null);
+                  setInitialValues(null);
+                  setShowForm(true);
                 }}
               >
-                <Icon name="folderOpen" size={12} />
-                添加部署主机
+                <Icon name="plus" size={12} />
+                新建数据源
               </Button>
             )}
-          {canManage && !hideHeaderAction && (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={(event) => {
-                dialogTrigger.current = event.currentTarget;
-                setSaveError(null);
-                setEditing(null);
-                setInitialValues(null);
-                setShowForm(true);
-              }}
-            >
-              <Icon name="plus" size={12} />
-              新建数据源
-            </Button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
       {canManage && !storageAccessDenied(connectionsError) && (
         <Modal
@@ -734,7 +742,7 @@ function StorageConnectionsPanelOwner({
       )}
       {!hideList && (
         <div className={styles.list}>
-          {isLoading && <div className={styles.empty}>加载中...</div>}
+          {isLoading && <div className={styles.empty}>加载中…</div>}
           {!isLoading && connections.length === 0 && <div className={styles.empty}>暂无连接器</div>}
           {!isLoading &&
             connections
@@ -749,12 +757,12 @@ function StorageConnectionsPanelOwner({
                     </div>
                     <div className={styles.connectionMain}>
                       <div className={styles.connectionTop}>
-                        <span className={styles.connectionName}>{conn.name}</span>
-                        <span className={styles.badge}>{conn.kind.toUpperCase()}</span>
-                        <span className={styles.badge}>{roleLabel(conn.scope)}</span>
-                        <span className={conn.secret_set ? styles.secretOk : styles.secretMissing}>
+                        {!embedded && <span className={styles.connectionName}>{conn.name}</span>}
+                        <Badge variant="outline">{conn.kind.toUpperCase()}</Badge>
+                        <Badge variant="outline">{roleLabel(conn.scope)}</Badge>
+                        <Badge variant={conn.secret_set ? "success" : "warning"}>
                           {conn.secret_set ? "已加密" : "未配置密钥"}
-                        </span>
+                        </Badge>
                       </div>
                       <div className={styles.connectionMeta}>
                         {connectionSummary(conn) || "未配置目标路径"}

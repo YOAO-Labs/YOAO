@@ -10,6 +10,7 @@ import type {
 } from "@/api/generated/types.gen";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -118,8 +119,8 @@ const utcDate = (value: string) => new Date(value).toISOString().slice(0, 19).re
 function ObservationRates({ value }: { value: StorageObservationRates | null | undefined }) {
   const window = validWindow(value) ? value : null;
   return (
-    <div className="space-y-2">
-      <dl className="space-y-2" aria-label="当日已记录完成尝试">
+    <div className="space-y-1.5">
+      <dl className="grid gap-3 sm:grid-cols-2" aria-label="当日已记录完成尝试">
         {(
           [
             ["original_read", "原图不可读率"],
@@ -129,15 +130,10 @@ function ObservationRates({ value }: { value: StorageObservationRates | null | u
           const counts = window?.[metric];
           const valid = validCounts(counts);
           return (
-            <div
-              key={metric}
-              role="group"
-              aria-label={label}
-              className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
-            >
-              <dt className="font-medium">{label}</dt>
-              <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
-                <span>
+            <div key={metric} role="group" aria-label={label} className="min-w-0 space-y-0.5">
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+                <span className="text-sm font-medium">
                   {!valid
                     ? "未知"
                     : counts.total_count === 0
@@ -145,9 +141,8 @@ function ObservationRates({ value }: { value: StorageObservationRates | null | u
                       : failurePercent(counts.failure_rate!)}
                 </span>
                 {valid && (
-                  <span className="text-xs leading-relaxed text-muted-foreground">
-                    成功 {counts.success_count} · 失败 {counts.failure_count} · 分母{" "}
-                    {counts.total_count}
+                  <span className="text-xs text-muted-foreground">
+                    成功 {counts.success_count} · 失败 {counts.failure_count}
                   </span>
                 )}
               </dd>
@@ -155,22 +150,11 @@ function ObservationRates({ value }: { value: StorageObservationRates | null | u
           );
         })}
       </dl>
-      <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-        {window ? (
-          <>
-            <p>
-              当日 UTC 窗口：{utcDate(window.window_start)} 至 {utcDate(window.window_end)}。
-            </p>
-            <p>服务器观测于 {utcDate(window.measured_at)} UTC。</p>
-          </>
-        ) : (
-          <p>当日 UTC 窗口与比率观测未知；尚未提供或数据无效。</p>
-        )}
-        <p>
-          失败率为失败 ÷（成功 + 失败），仅统计已记录的完成尝试，未记录调用的覆盖未知。
-          窗口可能包含旧配置，不代表当前健康；故障筛选和分页不改变此汇总。
-        </p>
-      </div>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {window
+          ? `当日 UTC 窗口：${utcDate(window.window_start)} 至 ${utcDate(window.window_end)}`
+          : "当日 UTC 窗口与比率观测未知"}
+      </p>
     </div>
   );
 }
@@ -178,6 +162,7 @@ function ObservationRates({ value }: { value: StorageObservationRates | null | u
 interface Props {
   locationId: string;
   returnTo?: string;
+  hideRefresh?: boolean;
   onJob: (id: string, trigger: HTMLElement) => void;
 }
 
@@ -188,7 +173,7 @@ export function StorageFaultsPanel(props: Props) {
   return <FaultsOwner key={`${revision}/${role}/${props.locationId}`} {...props} />;
 }
 
-function FaultsOwner({ locationId, returnTo, onJob }: Props) {
+function FaultsOwner({ locationId, returnTo, hideRefresh = false, onJob }: Props) {
   const { role } = usePermissions();
   const actor = useAuthStore((s) => s.user?.id);
   const session = useAuthStore((s) => s.sessionId);
@@ -231,16 +216,27 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
   return (
     <section aria-label="来源故障观测" className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">来源故障观测</h3>
-        <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          刷新故障观测
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <h4 className="text-sm font-semibold">来源故障观测</h4>
+          <InfoHint
+            kind="help"
+            label="查看故障观测统计口径"
+            title="故障观测口径"
+            items={[
+              "只读已保存观测，不实时探测原件；无记录不代表实时健康，已恢复仅证明同一范围曾实际成功。",
+              "失败率 = 失败 ÷（成功 + 失败），仅统计当日 UTC 窗口内已记录的完成尝试，未记录调用的覆盖未知。",
+              "窗口可能包含旧配置；下方故障状态筛选与分页不改变当日比率汇总。",
+            ]}
+          />
+        </div>
+        {!hideRefresh && (
+          <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            刷新故障观测
+          </Button>
+        )}
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        只读已保存观测，不探测原件。没有记录不代表实时健康；恢复仅证明同一范围曾实际成功。
-      </p>
       {firstPage && <ObservationRates value={firstPage.rates} />}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
         <SegmentedControl
           aria-label="故障状态"
           value={state}
@@ -256,7 +252,7 @@ function FaultsOwner({ locationId, returnTo, onJob }: Props) {
           ))}
         </SegmentedControl>
         {firstPage && (
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             未恢复 {firstPage.counts.active} · 已恢复 {firstPage.counts.recovered}
           </span>
         )}

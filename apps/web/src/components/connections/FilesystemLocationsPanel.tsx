@@ -20,6 +20,7 @@ const field =
 interface FilesystemLocationsPanelProps {
   locationId?: string;
   showProbe?: boolean;
+  embedded?: boolean;
   onCreated?: (location: StorageLocationOut) => void;
 }
 export function FilesystemLocationsPanel(props: FilesystemLocationsPanelProps = {}) {
@@ -37,6 +38,7 @@ function FilesystemLocationsPanelOwner({
   locationId,
   onCreated,
   showProbe = true,
+  embedded = false,
 }: FilesystemLocationsPanelProps) {
   const rootHint = useId();
   const capture = useSessionGuard();
@@ -94,22 +96,30 @@ function FilesystemLocationsPanelOwner({
     }
   };
   if (!allowed) return null;
+  const embeddedDetail = embedded && !!locationId;
   return (
-    <section aria-label="受控目录位置" className="mb-5 border-t border-border pt-4">
-      <div className="mb-1 flex items-center gap-1.5">
-        <h2 className="text-sm font-semibold">受控目录位置</h2>
-        <InfoHint
-          kind="caution"
-          label="查看挂载与重启边界说明"
-          title="挂载与重启要求"
-          items={[
-            "仅登记部署时已挂载的存储根内子目录。",
-            "新增子目录和平台登记无需重启服务。",
-            "新增宿主机挂载通常需重建相关容器，无需重建镜像。",
-          ]}
-        />
-      </div>
-      <p className="mb-3 text-xs text-muted-foreground">登记部署时已挂载的存储根内子目录。</p>
+    <section
+      aria-label="受控目录位置"
+      className={embedded ? "text-sm" : "mb-5 border-t border-border pt-4"}
+    >
+      {!embeddedDetail && (
+        <>
+          <div className="mb-1 flex items-center gap-1.5">
+            <h3 className="text-sm font-semibold">受控目录位置</h3>
+            <InfoHint
+              kind="caution"
+              label="查看挂载与重启边界说明"
+              title="挂载与重启要求"
+              items={[
+                "仅登记部署时已挂载的存储根内子目录。",
+                "新增子目录和平台登记无需重启服务。",
+                "新增宿主机挂载通常需重建相关容器，无需重建镜像。",
+              ]}
+            />
+          </div>
+          <p className="mb-3 text-xs text-muted-foreground">登记部署时已挂载的存储根内子目录。</p>
+        </>
+      )}
       {!locationId && (
         <>
           <div className="grid items-start gap-4 sm:grid-cols-2">
@@ -126,7 +136,6 @@ function FilesystemLocationsPanelOwner({
               受控根
               <select
                 className={field}
-                aria-label="受控根"
                 aria-describedby={rootHint}
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
@@ -228,14 +237,30 @@ function FilesystemLocationsPanelOwner({
           .filter((l) => l.kind === "filesystem")
           .map((l) => (
             <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span>
-                <span className="block font-medium">
-                  {l.name}{" "}
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    {l.enabled ? "已启用" : "已停用"}
+              <span className="min-w-0">
+                {embeddedDetail ? (
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>受控目录路径</span>
+                    <InfoHint
+                      kind="caution"
+                      label="查看挂载与重启边界说明"
+                      title="挂载与重启要求"
+                      items={[
+                        "仅登记部署时已挂载的存储根内子目录。",
+                        "新增子目录和平台登记无需重启服务。",
+                        "新增宿主机挂载通常需重建相关容器，无需重建镜像。",
+                      ]}
+                    />
                   </span>
-                </span>
-                <span className="mt-1 block break-all text-xs text-muted-foreground">
+                ) : (
+                  <span className="block font-medium">
+                    {l.name}{" "}
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      {l.enabled ? "已启用" : "已停用"}
+                    </span>
+                  </span>
+                )}
+                <span className="font-mono mt-1 block break-all text-xs text-foreground">
                   {l.root_handle}/{l.relative_path}
                 </span>
               </span>
@@ -248,7 +273,7 @@ function FilesystemLocationsPanelOwner({
                   setEditUsers(l.use_user_ids ?? []);
                 }}
               >
-                配置使用范围 {l.name}
+                {embeddedDetail ? "配置使用范围" : `配置使用范围 ${l.name}`}
               </Button>
               {showProbe && (
                 <Button
