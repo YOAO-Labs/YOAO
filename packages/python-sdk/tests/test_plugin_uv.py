@@ -156,7 +156,13 @@ def test_spawn_uses_selected_package_relative_lockfile(
     state = tmp_path / "state"
     venv = state / "venv"
     (venv / "bin").mkdir(parents=True)
-    (venv / "bin/python").symlink_to(Path(sys.executable).resolve())
+    python = Path(sys.executable).resolve()
+    if auth_token:
+        alias = tmp_path / "uv" / "cpython-current"
+        alias.parent.mkdir()
+        alias.symlink_to(python.parent.parent, target_is_directory=True)
+        python = alias / "bin" / python.name
+    (venv / "bin/python").symlink_to(python)
     monkeypatch.setenv("YOAO_PLUGIN_LOCKFILE", "requirements.lock")
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     processes = []

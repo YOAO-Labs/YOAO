@@ -929,12 +929,20 @@ def _sandbox_uv_command(
         command.extend(["--ro-bind", "/sys", "/sys"])
         for device in Path("/dev").glob("nvidia*"):
             command.extend(["--dev-bind", str(device), str(device)])
-    python = venv_python_path(venv).resolve(strict=True)
+    executable = venv_python_path(venv)
+    python = executable.resolve(strict=True)
     if not python.is_relative_to("/usr") and not python.is_relative_to(venv):
         if python.parent.name != "bin" or python.parent.parent == Path("/"):
             raise UvPluginError("uv 插件解释器缺少独立的运行目录")
         prefix = str(python.parent.parent)
         command.extend(["--ro-bind", prefix, prefix])
+    if executable.is_symlink():
+        target = executable.readlink()
+        if target.is_absolute() and target.parent != python.parent:
+            alias = target.parent.parent
+            if alias.resolve(strict=True) != python.parent.parent:
+                raise UvPluginError("uv 插件解释器链接不属于其 Python 安装目录")
+            command.extend(["--symlink", str(python.parent.parent), str(alias)])
     for directory in (package, venv, data):
         if (
             directory.is_symlink()
