@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一实施计划
 
-> Status: 实施中（**W1a 格式插件只用 stdio、W1b 通知退出插件部署体系、W2 推理协议/单根密钥/网络策略一次切换（含方案 A 吸收 `ui/yolo-setup-review` 后端调度）均已完成并验证**，当前并行推进 **W3a（按方案 A 吸收 `ui/yolo-setup-review` 交互优化）、W3b 与 W4**，W5 待实施；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
+> Status: 实施中（**W1a 格式插件只用 stdio、W1b 通知退出插件部署体系、W2 推理协议/单根密钥/网络策略一次切换、W3a 市场抽屉与按需可用性/单次移除、W3b 训练器执行器自动核验，以及 W3 个人版本机交接均已完成并验证**，当前推进 **W4 远端节点一次配对**，W5 待实施；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
 
 **团队部署不用配置插件密钥或白名单。个人用户不用安装 Docker、配置 SSH 或进入管理员设置。插件开发者不用编写 YOAO 鉴权代码。** 从项目发起操作，成功以回到该项目完成一次真实任务为准，不以安装作业结束或探活成功为准。
 
@@ -113,8 +113,8 @@ flowchart LR
 
 ### W3 个人版本机交接
 
-- [ ] W3a、W3b 通过后，在隔离个人工作区关闭远端节点与 Docker，使用本机可用制品完成安装、真实预测、LabelMe 导入导出、训练器试训和重启复用。先建项目和后建项目各跑一次。用户无需 SSH、终端、管理员设置或手工绑定；已有本地制品时断网仍能工作。
-- [ ] 更新个人版计划及相关交接引用，单独记录本机结果。不得把 W4、W5、跨机回程或多租户运维配置列为本机插件验收前置。桌面平台适配和分发仍由个人版计划验收。
+- [x] W3a、W3b 通过后，在隔离个人工作区关闭远端节点与 Docker，使用本机可用制品完成安装、真实预测、LabelMe 导入导出、训练器试训和重启复用。先建项目和后建项目各跑一次。用户无需 SSH、终端、管理员设置或手工绑定；已有本地制品时断网仍能工作。
+- [x] 更新个人版计划及相关交接引用，单独记录本机结果。不得把 W4、W5、跨机回程或多租户运维配置列为本机插件验收前置。桌面平台适配和分发仍由个人版计划验收。
 
 ## W4 远端节点只配对一次
 

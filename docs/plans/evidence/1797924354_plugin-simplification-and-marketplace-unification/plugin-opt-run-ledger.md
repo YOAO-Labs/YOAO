@@ -272,3 +272,25 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
    - Verified live revocation: `disable` immediately emptied `approved_local_plugins` (`["yoao.trainer.w3b-live"] -> []`) on `/api/v1/internal/training/claim` without restarting executor.
 3. **Live Browser Verification (`agent-browser --session w3b-verify`, `super_admin`, 0 console errors) & Temporary Review Screenshots (Design Gate PASS)**:
    - Inspected `scratch/w3b-01-trainer-drawer.png`, `scratch/w3b-02-local-onboard-modal.png`, and `scratch/w3b-03-governance-detail.png` via `read_file`: `"手动登记训练器清单"` removed from trainer drawer `配置` tab; `"执行器自动核验接入"` auto-selected live `w3b-local-node/cpu-0` (`本机进程`) and discovered `yoao.trainer.w3b-live` with zero manual `packagePath` input; governance detail displayed `已核验本机包制品身份` (`package_digest` prefix + copy button) and zero manual qualify buttons; flat sections, zero nested cards, zero console errors. Temporary executor, browser session, and `dev:worktree` retired cleanly.
+
+---
+
+## W3 个人版本机交接（隔离 `YOAO_EDITION=personal`，无 Docker / 无远端节点）
+
+- **Date**: 2026-12-22
+- **Commit Baseline**: `a95b763af` (`bo0579` head)
+- **Environment**: Isolated `dev:worktree` (`yoao_wt_0afce056643c7cb2_dev`) started with `YOAO_EDITION=personal TRAINING_ENABLED=true TRAINING_CONTAINER_RUNTIME=none` (zero Docker, zero remote nodes, zero SSH, zero manual plugin keys/allowlists).
+- **Live Verification Evidence (`scratch/w3_personal_handoff.py`)**:
+  - **Phase 1 (`--phase run`)**:
+    - `GET /api/v1/auth/me` confirmed `edition: "personal"`; `data/master.key` fingerprint `ecc25bb78680a07b...` reused cleanly.
+    - Created image detection project `w3p-before-*` **before** activating local `Plugin-SDK` tokenless inference service (`127.0.0.1:18121`), and `w3p-after-*` + `w3p-lidar-*` **after** activation.
+    - Verified both `before` and `after` image projects immediately listed `127.0.0.1:18121` via on-demand availability, `lidar` project excluded it, and `public.project_ml_backend_pool` bulk rows remained **0**.
+    - Executed real local `/predict` (`yoao-inference/v2`, `model_id=w2-demo-det`) -> `HTTP 200` (`results: 1`).
+    - Executed real offline **LabelMe JSON stdio** import (2 PNG images via live Celery worker) and **LabelMe JSON stdio** export (ZIP containing 5 JSON artifacts) with zero Docker and zero HTTP format server.
+    - Executed real **no-Docker local trainer trial** (`w3p-local-node/cpu-0`, `TRAINING_CONTAINER_RUNTIME=none`, `yoao.trainer.w3b-live`) -> trial `3f0b149b-d282-4f60-9283-bf5a7e7a7416` `succeeded`, frozen `approved_artifact.package_digest: dce7d2805cb4b8b8...`.
+  - **Phase 2 (`--phase post-restart`, full `stop` + cold restart of `dev:worktree`)**:
+    - `data/master.key` fingerprint unchanged (`master_key_reused: true`), `edition: "personal"`.
+    - Both `before` and `after` projects remained immediately usable with **0** `project_ml_backend_pool` rows without re-setup.
+    - LabelMe stdio export completed cleanly without re-enabling.
+    - `yoao.trainer.w3b-live` remained `enabled` with identical `approved_artifact.package_digest`, and `/api/v1/internal/training/claim` immediately returned `approved_local_plugins: ["yoao.trainer.w3b-live"]`.
+- **Handoff Documentation**: Updated [1797590641_yoao-personal-desktop.md](../../1797590641_yoao-personal-desktop.md) to record W3 local personal plugin handoff explicitly independent of W4/W5/remote SSH or multi-tenant operations; desktop platform packaging and distribution remain governed by the personal desktop plan.

@@ -1,6 +1,6 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: 待评审，未实施。先完成[插件修复与桌面前置计划](1797580472_plugin-installation-and-updates.md)的 P0 合验和 D0a 至 D0d。本文不把 Linux 源码、组件候选或单测当作三端交付证据。
+> Status: 待评审，未实施。本机插件链路前置已由[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)的 **W3 个人版本机交接**在隔离 `YOAO_EDITION=personal`（无 Docker、无远端节点、无 SSH）环境下单独完成实机交接验证（台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)），不以 W4 远端节点、W5 合验、跨机回程或多租户运维配置为本机插件前置；其余通用宿主前置仍参考[插件修复与桌面前置计划](1797580472_plugin-installation-and-updates.md)的 P0 合验和 D0a 至 D0d。桌面端三端适配、进程管理、目录授权与发行包验收仍归本文。本文不把 Linux 源码、组件候选或单测当作三端交付证据。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
 
