@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, model_validator
 
@@ -179,6 +179,7 @@ class PreviewClaimResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     assignment: PreviewAssignment | None
+    approved_local_plugins: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PreviewHeartbeatResponse(BaseModel):

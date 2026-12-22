@@ -40,6 +40,10 @@
 
 ### Changed
 
+- 训练器接入改为在线执行器自动发现与试训核验，移除手工清单登记与本机白名单文件（前向 Alembic 迁移 `bo0579`，同步更新 Python SDK 与 `YOAO-Docs`）：
+  - 删除 `POST /api/v1/admin/trainer-plugins`、`POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify`、对应 Python SDK / CLI 命令与 `TrainerRegisterModal` 手工粘贴 `TrainerCapabilitiesV1` / 上传资格报告入口，以及 `TRAINING_LOCAL_PLUGINS_FILE`、`TRAINING_LOCAL_PLUGINS_JSON`、`local-plugins.json` 和旧 SSH 本机白名单探测。
+  - 在线训练执行器（`training_executor`）支持无 Docker 本地进程模式（`TRAINING_CONTAINER_RUNTIME=none`），按次动态发现 `TRAINING_LOCAL_PLUGIN_ROOTS` 下的 `yoao-extension-manifest/v1` 本机训练器包并上报完整 `artifact_identity`（节点、目录、入口、依赖锁、`manifest.json` 与全包树摘要 `package_digest`），每次启动前在盘复算全树摘要并在文件变更时拒绝执行。
+  - 平台在 `yoao_learning_v1.trainer_plugins` 固化获准的 `approved_artifact` 并在 `/claim` 与 `/previews/claim` 心跳同步 `approved_local_plugins`（节点级生效、停用即时撤销且无需重启执行器）；正式训练与预览领取均复核数据库启用态、试训证据与节点级 `approved_artifact` 摘要；前端 `TrainerContainerOnboardModal` 与 `TrainingNodeSetupPanel` 展示在线槽位运行模式与实时发现的本机训练器，无需手工填写宿主机路径或重启执行器。
 - 插件市场抽屉、统一推理连接/编辑、版本化项目可用性与单次确认异步移除（前向 Alembic 迁移 `bo0578`，同步吸收 `yolo-setup-review` 交互改进与更新 `YOAO-Docs`）：
   - 插件市场目录改为右侧双标签抽屉（`概览` / `配置`，支持深链归一化、Escape 关闭与焦点恢复），收起目录头部角色徽章与门禁计数噪音，折叠技术元数据与 CLI 命令，移除浏览器本地旧自定义目录迁移 UI 与 `yoao:plugin-market:custom-catalog:v1` 读写（不改动用户既有 `localStorage`，平台自定义目录继续跨浏览器共享）。
   - 合并 `GlobalBackendFormModal` 与 `ConnectInferenceServiceModal` 为统一连接与编辑弹窗：直连接入按 `/health` 与 `/setup` 结构化探测结果展开凭据输入并支持原地纠错；支持直连服务就地更新凭据（`PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials`）、停流后在线调整并发/显存预算/驱逐优先级，以及折叠已通过的就绪检查项并前置模型权重审批入口；工作台空状态与项目设置直达插件市场并携带来源项目，非管理员成员仅展示联系管理员提示。

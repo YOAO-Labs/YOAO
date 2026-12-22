@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, RefreshCw, Server, Trash2 } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { PluginDeployerNodeOut } from "@/api/adminPluginDeployments";
 import {
@@ -7,6 +7,7 @@ import {
   type TrainingNodeLifecycleState,
   type TrainingNodeOut,
   type TrainingNodeProvisionOut,
+  type TrainingNodeSlotOut,
 } from "@/api/adminTrainingNodes";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
@@ -19,6 +20,24 @@ import { TrainingNodeChannel } from "./TrainingNodeSetupPanelChannel";
 
 export interface TrainingNodeSetupPanelProps {
   selectedDeployerNode: PluginDeployerNodeOut | null;
+  externalNodes?: TrainingNodeOut[];
+  externalLoading?: boolean;
+  onNodesChange?: (nodes: TrainingNodeOut[]) => void;
+}
+
+function isSlotOnline(slot: TrainingNodeSlotOut): boolean {
+  return (
+    !slot.revoked &&
+    (Boolean(slot.online) ||
+      slot.lifecycle_state === "online" ||
+      slot.lifecycle_state === "claimable")
+  );
+}
+
+function formatExecutionModeLabel(mode: string): string {
+  if (mode === "container") return "容器";
+  if (mode === "local_process") return "本机进程";
+  return mode;
 }
 
 const LIFECYCLE_META: Record<
@@ -43,11 +62,20 @@ const INSTALL_MODE_HINTS: Record<"local" | "ssh" | "manual", string> = {
 
 export function TrainingNodeSetupPanel({
   selectedDeployerNode,
+  externalNodes,
+  externalLoading,
+  onNodesChange,
 }: TrainingNodeSetupPanelProps): ReactNode {
   const idPrefix = useId();
   const [expanded, setExpanded] = useState(false);
-  const [nodes, setNodes] = useState<TrainingNodeOut[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [internalNodes, setInternalNodes] = useState<TrainingNodeOut[]>([]);
+  const [internalLoading, setInternalLoading] = useState(false);
+  const hasAutoExpandedRef = useRef(false);
+  const onNodesChangeRef = useRef(onNodesChange);
+  onNodesChangeRef.current = onNodesChange;
+  const isControlled = externalNodes !== undefined;
+  const nodes = isControlled ? externalNodes : internalNodes;
+  const loading = isControlled ? Boolean(externalLoading) : internalLoading;
   const [nodeId, setNodeId] = useState("");
   const [host, setHost] = useState("");
   const [installMode, setInstallMode] = useState<"local" | "ssh" | "manual">("local");
@@ -72,22 +100,33 @@ export function TrainingNodeSetupPanel({
     setSshPassphrase("");
   };
 
-  const loadNodes = async () => {
-    setLoading(true);
+  const loadNodes = useCallback(async () => {
+    setInternalLoading(true);
     try {
       const list = await adminTrainingNodesApi.listNodes();
-      setNodes(list);
+      setInternalNodes(list);
+      onNodesChangeRef.current?.(list);
       if (list.length === 0) setExpanded(true);
     } catch {
-      setNodes([]);
+      setInternalNodes([]);
+      onNodesChangeRef.current?.([]);
     } finally {
-      setLoading(false);
+      setInternalLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
+    if (isControlled) return;
     void loadNodes();
-  }, []);
+  }, [isControlled, loadNodes]);
+
+  useEffect(() => {
+    if (!isControlled || externalLoading || hasAutoExpandedRef.current) return;
+    hasAutoExpandedRef.current = true;
+    if (externalNodes.length === 0) {
+      setExpanded(true);
+    }
+  }, [isControlled, externalLoading, externalNodes]);
 
   useEffect(() => {
     if (!selectedDeployerNode) return;
@@ -295,24 +334,75 @@ export function TrainingNodeSetupPanel({
                         </Button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {trainingSlots.map((slot) => {
-                        const slotState = LIFECYCLE_META[slot.lifecycle_state ?? "registered"];
-                        return (
-                          <span key={slot.slot_id} className="inline-flex items-center gap-1">
-                            <span className="font-mono">{slot.resource_id}</span>
-                            <span>({slotState.label})</span>
+                    <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {trainingSlots.map((slot) => {
+                          const slotState = LIFECYCLE_META[slot.lifecycle_state ?? "registered"];
+                          const slotOnline = isSlotOnline(slot);
+                          const modes = slotOnline ? (slot.execution_modes ?? []) : [];
+                          const discovered = slotOnline
+                            ? (slot.discovered_local_plugins ?? [])
+                            : [];
+                          return (
+                            <span
+                              key={slot.slot_id}
+                              className="inline-flex flex-wrap items-center gap-1"
+                            >
+                              <span className="font-mono text-foreground">{slot.resource_id}</span>
+                              <span>({slotState.label})</span>
+                              {modes.map((mode) => (
+                                <Badge key={mode} variant="outline">
+                                  {formatExecutionModeLabel(mode)}
+                                </Badge>
+                              ))}
+                              {discovered.length > 0 && (
+                                <Badge variant="accent">
+                                  <span className="font-sans tabular-nums">
+                                    已发现 {discovered.length} 个本机包
+                                  </span>
+                                </Badge>
+                              )}
+                            </span>
+                          );
+                        })}
+                        {previewSlot && (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="font-mono">{previewSlot.resource_id}</span>
+                            <span>
+                              ({LIFECYCLE_META[previewSlot.lifecycle_state ?? "registered"].label})
+                            </span>
                           </span>
-                        );
-                      })}
-                      {previewSlot && (
-                        <span className="inline-flex items-center gap-1">
-                          <span className="font-mono">{previewSlot.resource_id}</span>
-                          <span>
-                            ({LIFECYCLE_META[previewSlot.lifecycle_state ?? "registered"].label})
-                          </span>
-                        </span>
-                      )}
+                        )}
+                      </div>
+                      {trainingSlots
+                        .filter(
+                          (slot) =>
+                            isSlotOnline(slot) && (slot.discovered_local_plugins?.length ?? 0) > 0,
+                        )
+                        .map((slot) => (
+                          <div
+                            key={`${slot.slot_id}-discovered`}
+                            className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-2 text-xs text-muted-foreground"
+                          >
+                            <span className="font-mono">{slot.resource_id}:</span>
+                            {(slot.discovered_local_plugins ?? []).map((plugin) => (
+                              <span
+                                key={`${plugin.plugin_id}:${plugin.package_digest}`}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <span className="font-mono text-foreground">
+                                  {plugin.plugin_id}
+                                </span>
+                                {plugin.version && (
+                                  <span className="font-mono">v{plugin.version}</span>
+                                )}
+                                <span className="font-mono">
+                                  {plugin.package_digest.slice(0, 12)}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        ))}
                     </div>
                     {item.last_install_error && (
                       <p className="m-0 text-xs text-status-danger">{item.last_install_error}</p>

@@ -280,7 +280,7 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
       plugin_id: "yoao.trainer.demo",
       execution_mode: "container",
       artifact: `ghcr.io/yoao-labs/trainer-demo@sha256:${"a".repeat(64)}`,
-      package_path: null,
+      artifact_identity: null,
       source_tier: "third_party",
       security_profile: "strict",
       auto_enable: false,
@@ -468,6 +468,46 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
       expect(screen.getByRole("button", { name: /立即启用/ })).toBeTruthy();
     });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("displays verified approved_artifact summary for local_process trainers", async () => {
+    const baseEntry = makeTrainerEntry("enabled", "c".repeat(64), null, {
+      executionMode: "local_process",
+    });
+    if (baseEntry.extensionPoint !== "trainer") throw new Error("expected trainer entry");
+    const localEntry: InstalledPluginEntry = {
+      ...baseEntry,
+      raw: {
+        ...baseEntry.raw,
+        approved_artifact: {
+          node_id: "node-local-1",
+          resource_id: "node-local-1/cpu-0",
+          entrypoint: ["python3", "/opt/trainers/libreyolo/run.py"],
+          package_digest: "ab12cd34ef56" + "0".repeat(52),
+        },
+      },
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <GovernanceInstanceDetailModal
+          entry={localEntry}
+          open={true}
+          onClose={vi.fn()}
+          onApproveInferenceAssets={vi.fn()}
+          onUpdateChannel={vi.fn()}
+          onEnableEntry={vi.fn()}
+          onProbe={vi.fn()}
+          probing={false}
+          probeMessage={null}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("已核验本机包制品身份")).toBeInTheDocument();
+    expect(screen.getByText("node-local-1/cpu-0")).toBeInTheDocument();
+    expect(screen.getByText("python3 /opt/trainers/libreyolo/run.py")).toBeInTheDocument();
+    expect(screen.getByText("ab12cd34ef56…")).toBeInTheDocument();
   });
 });
 

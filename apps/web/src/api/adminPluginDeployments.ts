@@ -16,7 +16,6 @@ export type PluginDeployAction =
   | "stop_inference_container"
   | "retire_inference_container"
   | "logs_inference_container"
-  | "onboard_trainer_container"
   | "build_plugin_image";
 
 export type PluginDeployPhase =

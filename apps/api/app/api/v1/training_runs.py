@@ -202,6 +202,7 @@ class ExecutorTrialFinish(ExecutorFence):
     process_exited: Literal[True]
     manifest: dict[str, Any] | None = None
     capabilities_snapshot: dict[str, Any] | None = None
+    artifact_identity: dict[str, Any] | None = None
     image_id: str | None = Field(default=None, max_length=255)
     trial_evidence: dict[str, Any] | None = None
     error_code: str | None = Field(default=None, max_length=128)
@@ -691,10 +692,31 @@ async def claim(
     trial_result = None
     if result is None:
         trial_result = await service.claim_trial_for_executor(db, body)
+    approved_local_plugins: list[dict[str, Any]] = []
+    if db is not None and hasattr(db, "scalar"):
+        from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+
+        rt = body.runtime if isinstance(body.runtime, dict) else {}
+        node_id = getattr(identity, "node_id", None) or (
+            str(rt.get("node_id") or "").strip() or None
+        )
+        approved_local_plugins = await TrainerPluginsPostgresData(
+            db
+        ).list_approved_local_artifacts(
+            node_id=node_id,
+            resource_id=body.resource_id,
+        )
     await db.commit()
     if trial_result is not None:
-        return {"assignment": None, "trial_assignment": trial_result}
-    return {"assignment": result}
+        return {
+            "assignment": None,
+            "trial_assignment": trial_result,
+            "approved_local_plugins": approved_local_plugins,
+        }
+    return {
+        "assignment": result,
+        "approved_local_plugins": approved_local_plugins,
+    }
 
 
 @executor_router.post(
@@ -977,6 +999,25 @@ class TrainingNodeProvisionIn(BaseModel):
     ssh: TrainingNodeSshAuthIn | None = None
 
 
+class DiscoveredLocalTrainerOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    plugin_id: str
+    version: str | None = None
+    display_name: str | None = None
+    node_id: str | None = None
+    resource_id: str | None = None
+    package_dir: str
+    entrypoint: list[str] = Field(default_factory=list)
+    entrypoint_file: str | None = None
+    entrypoint_sha256: str
+    lockfile: str | None = None
+    lockfile_sha256: str | None = None
+    manifest_sha256: str
+    package_digest: str
+    resource: dict[str, Any] = Field(default_factory=dict)
+
+
 class TrainingNodeSlotOut(BaseModel):
     slot_id: str
     purpose: Literal["training", "preview"]
@@ -998,6 +1039,10 @@ class TrainingNodeSlotOut(BaseModel):
     ] = "registered"
     active_subject_id: str | None = None
     last_seen_at: str | None = None
+    execution_modes: list[str] = Field(default_factory=list)
+    discovered_local_plugins: list[DiscoveredLocalTrainerOut] = Field(
+        default_factory=list
+    )
     revoked: bool = False
     created_at: str
     installed_at: str | None = None

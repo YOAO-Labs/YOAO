@@ -321,6 +321,7 @@ BEGIN
         'yoao_inference_topology_v1.get_plugin_removal_job(uuid)',
         'yoao_inference_topology_v1.list_plugin_removal_jobs(uuid)',
         'yoao_inference_topology_v1.update_plugin_removal_job(jsonb)',
+        'yoao_learning_v1.list_approved_local_trainer_artifacts(text,text)',
         'yoao_notifications_v1.has_encrypted_notification_credentials()',
         'public.prepare_image_export_scope(uuid,uuid,uuid,uuid,uuid[])',
         'public.image_export_scope_matches(uuid,uuid)'

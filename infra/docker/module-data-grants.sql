@@ -6912,6 +6912,7 @@ ALTER FUNCTION yoao_learning_v1.heartbeat_trainer_trial_job(jsonb) OWNER TO :"le
 ALTER FUNCTION yoao_learning_v1.finish_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.recover_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.count_blocking_runs_for_trainer(text,text) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.list_approved_local_trainer_artifacts(text,text) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_inference_topology_v1 TO :"inference_owner";

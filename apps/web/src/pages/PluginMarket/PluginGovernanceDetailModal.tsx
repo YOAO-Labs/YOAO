@@ -107,10 +107,6 @@ export interface GovernanceInstanceDetailModalProps {
   pendingInference?: { installationId: string; loading: boolean } | null;
   onSuperseded?: (newInstallationId: string) => void;
   onRefreshInference?: () => void;
-  onQualifyTrainer?: (
-    pluginId: string,
-    payload: { sha256: string; report: Record<string, unknown> },
-  ) => Promise<void> | void;
   onApproveInferenceAssets: (
     installationId: string,
     selectedKeys: Array<{ model_id: string; variants: Record<string, string> }>,
@@ -851,23 +847,88 @@ export function GovernanceInstanceDetailModal({
                   ))}
                 </div>
               )}
+              {entry.raw.execution_mode === "local_process" &&
+                entry.raw.approved_artifact &&
+                typeof entry.raw.approved_artifact === "object" &&
+                (() => {
+                  const approved = entry.raw.approved_artifact;
+                  const nodeLabel =
+                    typeof approved.resource_id === "string" && approved.resource_id
+                      ? approved.resource_id
+                      : typeof approved.node_id === "string" && approved.node_id
+                        ? approved.node_id
+                        : null;
+                  const entrypointText = Array.isArray(approved.entrypoint)
+                    ? approved.entrypoint.map(String).join(" ")
+                    : typeof approved.entrypoint_file === "string"
+                      ? approved.entrypoint_file
+                      : null;
+                  const packageDigest =
+                    typeof approved.package_digest === "string" ? approved.package_digest : null;
+                  return (
+                    <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
+                      <span className="text-xs font-medium text-foreground">
+                        已核验本机包制品身份
+                      </span>
+                      <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 max-sm:grid-cols-1">
+                        {nodeLabel && (
+                          <DetailField
+                            label="核验节点 / 训练槽"
+                            value={<span className="break-all font-mono text-xs">{nodeLabel}</span>}
+                          />
+                        )}
+                        {packageDigest && (
+                          <DetailField
+                            label="包摘要前缀 (package_digest)"
+                            value={
+                              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                                <span className="font-mono text-xs">
+                                  {packageDigest.slice(0, 12)}…
+                                </span>
+                                <CopyValueButton
+                                  value={packageDigest}
+                                  kind="hash"
+                                  label="复制完整包摘要"
+                                />
+                              </span>
+                            }
+                          />
+                        )}
+                        {entrypointText && (
+                          <div className="col-span-2 max-sm:col-span-1">
+                            <DetailField
+                              label="已锁定入口"
+                              value={
+                                <span className="break-all font-mono text-xs">
+                                  {entrypointText}
+                                </span>
+                              }
+                            />
+                          </div>
+                        )}
+                      </dl>
+                    </div>
+                  );
+                })()}
             </section>
 
             <section className="flex flex-col gap-3 border-t border-border pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="m-0 text-sm font-semibold text-foreground">
-                    训练器三步资格门禁（执行器标准试训）
+                    训练器执行器自动核验门禁
                   </h3>
                   <p className="m-0 mt-0.5 text-xs text-muted-foreground">
                     由在线训练执行器按 <span className="font-mono">yoao-trainer/v1</span>{" "}
-                    标准协议运行小型固定样本试训，无需手工填写或粘贴资格报告；试训产物禁止发布。
+                    标准协议自动运行 <span className="font-mono">describe</span>、
+                    <span className="font-mono">validate-config</span>{" "}
+                    与小型固定样本试训；试训产物禁止发布且不会启动正式训练。
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs">
-                  <Badge variant="success">1. 清单已登记</Badge>
+                  <Badge variant="success">1. 制品已登记</Badge>
                   <Badge variant={hasVerifiedTrainerEvidence ? "success" : "warning"}>
-                    2. 试训核验
+                    2. 执行器试训核验
                   </Badge>
                   <Badge variant={entry.rawStatus === "enabled" ? "success" : "outline"}>
                     3. 生产启用

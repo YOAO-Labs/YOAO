@@ -1,7 +1,6 @@
 import {
   Cpu,
   Download,
-  FileSearch,
   Hammer,
   Package,
   Rocket,
@@ -140,51 +139,6 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         id: "activating",
         label: "启动容器与健康激活",
         estimateMs: 14000,
-        accent: STAGE_ACCENTS.emerald,
-        icon: Rocket,
-      },
-    ];
-  } else if (action === "onboard_trainer_container") {
-    stages = [
-      {
-        id: "validating",
-        label: "节点领取与校验",
-        estimateMs: 3000,
-        accent: STAGE_ACCENTS.sky,
-        icon: ShieldCheck,
-      },
-      {
-        id: "pulling",
-        label: "拉取训练器镜像",
-        estimateMs: 18000,
-        accent: STAGE_ACCENTS.violet,
-        icon: Download,
-      },
-      {
-        id: "describing",
-        label: "断网提取能力快照",
-        estimateMs: 8000,
-        accent: STAGE_ACCENTS.amber,
-        icon: FileSearch,
-      },
-      {
-        id: "preparing",
-        label: "向平台登记清单",
-        estimateMs: 4000,
-        accent: STAGE_ACCENTS.sky,
-        icon: Package,
-      },
-      {
-        id: "qualifying",
-        label: "离线冒烟资格核验",
-        estimateMs: 10000,
-        accent: STAGE_ACCENTS.rose,
-        icon: Cpu,
-      },
-      {
-        id: "activating",
-        label: "启用训练器",
-        estimateMs: 4000,
         accent: STAGE_ACCENTS.emerald,
         icon: Rocket,
       },

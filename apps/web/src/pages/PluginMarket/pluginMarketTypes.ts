@@ -7,7 +7,6 @@ import {
   type ManagedModelCompatibility,
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
-import type { RegisterTrainerPluginRequest } from "@/api/adminTrainerPlugins";
 import type { BuiltinFormatVariant } from "@/api/generated/types.gen";
 import type {
   CustomThemePluginPreference,
@@ -110,6 +109,7 @@ export interface TrainerPluginRecord {
   revision: number;
   protocol_version: string;
   artifact: string | null;
+  approved_artifact?: Readonly<Record<string, unknown>> | null;
   entrypoint: readonly string[];
   resource?: Readonly<Record<string, unknown>>;
   capabilities: readonly string[];
@@ -610,40 +610,29 @@ export function buildRegisterPrefillFromCatalogItem(
   };
 }
 
-export type RegisterableExtensionPoint = Exclude<BackendExtensionPoint, "notification_channel">;
-
-export type PlatformPluginRegistrationPayload =
-  | {
-      extensionPoint: "inference";
-      name: string;
-      displayName: string;
-      endpointUrl: string;
-      authToken: string;
-      sourceTier: ExternalPluginSourceTier;
-      description?: string;
-      homepage?: string;
-      publisher?: string;
-      license?: string;
-      assetManifestSha256?: string;
-      approvedManagedModelCompatibility: ManagedModelCompatibility[];
-      approvedManagedEvaluation: boolean;
-      observationToken?: string;
-    }
-  | {
-      extensionPoint: "trainer";
-      displayName: string;
-      request: RegisterTrainerPluginRequest;
-    };
-
-export type DirectInferenceRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "inference" }
+export type RegisterableExtensionPoint = Exclude<
+  BackendExtensionPoint,
+  "notification_channel" | "trainer"
 >;
 
-export type TrainerRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "trainer" }
->;
+export type PlatformPluginRegistrationPayload = {
+  extensionPoint: "inference";
+  name: string;
+  displayName: string;
+  endpointUrl: string;
+  authToken: string;
+  sourceTier: ExternalPluginSourceTier;
+  description?: string;
+  homepage?: string;
+  publisher?: string;
+  license?: string;
+  assetManifestSha256?: string;
+  approvedManagedModelCompatibility: ManagedModelCompatibility[];
+  approvedManagedEvaluation: boolean;
+  observationToken?: string;
+};
+
+export type DirectInferenceRegistrationPayload = PlatformPluginRegistrationPayload;
 
 export function toLifecycleGroup(status: RawBackendPluginStatus): NormalizedLifecycleGroup {
   switch (status) {
@@ -1000,11 +989,7 @@ const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "pending_gate",
   "disabled",
 ];
-const VALID_REGISTERS: readonly RegisterableExtensionPoint[] = [
-  "inference",
-  "trainer",
-  "format_adapter",
-];
+const VALID_REGISTERS: readonly RegisterableExtensionPoint[] = ["inference", "format_adapter"];
 
 function pickEnum<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): T {
   if (raw && (allowed as readonly string[]).includes(raw)) {

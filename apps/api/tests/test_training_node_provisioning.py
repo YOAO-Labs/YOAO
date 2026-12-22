@@ -718,7 +718,10 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
             runtime=runtime_a0,
         ).model_dump(mode="json"),
     )
-    assert idle_a0.status_code == 200 and idle_a0.json() == {"assignment": None}
+    assert idle_a0.status_code == 200 and idle_a0.json() == {
+        "assignment": None,
+        "approved_local_plugins": [],
+    }
 
     idle_prev_a = await httpx_client.post(
         "/api/v1/internal/training/previews/claim",
@@ -732,7 +735,10 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
             runtime=preview_runtime,
         ).model_dump(mode="json"),
     )
-    assert idle_prev_a.status_code == 200 and idle_prev_a.json() == {"assignment": None}
+    assert idle_prev_a.status_code == 200 and idle_prev_a.json() == {
+        "assignment": None,
+        "approved_local_plugins": [],
+    }
 
     nodes_resp = await httpx_client.get(
         "/api/v1/admin/training/nodes", headers=auth_headers
@@ -985,7 +991,10 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
         ).model_dump(mode="json"),
     )
     assert draining_claim.status_code == 200
-    assert draining_claim.json() == {"assignment": None}
+    assert draining_claim.json() == {
+        "assignment": None,
+        "approved_local_plugins": [],
+    }
 
     hb_ok = await httpx_client.post(
         f"/api/v1/internal/training/attempts/{attempt_id}/heartbeat",
@@ -1178,7 +1187,5 @@ def test_ssh_training_node_provision_auto_probes_repo_and_user_systemd_target(
     assert "WantedBy=default.target" in written_files[unit_key]
     assert "WantedBy=multi-user.target" not in written_files[unit_key]
     env_key = [k for k in written_files if k.endswith(".env")][0]
-    assert (
-        "TRAINING_LOCAL_PLUGINS_FILE=/home/tyjt/.config/yoao-training-slots/local-plugins.json"
-        in written_files[env_key]
-    )
+    assert "TRAINING_LOCAL_PLUGINS_FILE=" not in written_files[env_key]
+    assert not any("local-plugins.json" in c for c in seen_cmds)

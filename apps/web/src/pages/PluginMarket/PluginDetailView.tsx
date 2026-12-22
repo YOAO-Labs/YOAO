@@ -759,7 +759,7 @@ export function PluginDetailView({
       return { allowed: true, reason: `关闭：${entry.displayName}` };
     }
     if (entry.extensionPoint === "trainer" && entry.rawStatus === "registered") {
-      return { allowed: false, reason: "请先完成断网冒烟资格核验（qualify）" };
+      return { allowed: false, reason: "请先完成执行器自动试训核验" };
     }
     if (
       entry.extensionPoint === "notification_channel" &&
@@ -1514,7 +1514,7 @@ export function PluginDetailView({
                             <InfoHint
                               kind="help"
                               label="查看部署与接入说明"
-                              content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
+                              content="容器拉起、端点探活与训练器执行器自动核验均在此页发起。"
                             />
                           )}
                         </div>
@@ -1576,55 +1576,40 @@ export function PluginDetailView({
                         </>
                       )}
 
-                      {item.category === "trainer" && (
+                      {item.category === "trainer" && onOpenDeploy && (
                         <>
-                          {onOpenDeploy && (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="primary"
-                                onClick={() =>
-                                  onOpenDeploy({
-                                    kind: "trainer",
-                                    catalogId: item.catalogId,
-                                    displayName: item.displayName,
-                                    image: item.defaultArtifact,
-                                    sourceTier:
-                                      item.sourceTier === "builtin" ? "official" : item.sourceTier,
-                                  })
-                                }
-                              >
-                                <Icon name="box" size={13} />
-                                容器自动接入（含断网冒烟核验）
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="default"
-                                onClick={() =>
-                                  onOpenDeploy({
-                                    kind: "build_image",
-                                    catalogId: item.catalogId,
-                                    displayName: item.displayName,
-                                  })
-                                }
-                              >
-                                <Hammer size={13} />
-                                构建容器镜像
-                              </Button>
-                            </>
-                          )}
                           <Button
                             type="button"
                             size="sm"
-                            variant={onOpenDeploy ? "default" : "primary"}
+                            variant="primary"
                             onClick={() =>
-                              onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
+                              onOpenDeploy({
+                                kind: "trainer",
+                                catalogId: item.catalogId,
+                                displayName: item.displayName,
+                                image: item.defaultArtifact,
+                                sourceTier:
+                                  item.sourceTier === "builtin" ? "official" : item.sourceTier,
+                              })
                             }
                           >
-                            <Icon name="plus" size={13} />
-                            手动登记训练器清单
+                            <Icon name="box" size={13} />
+                            执行器自动核验接入
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            onClick={() =>
+                              onOpenDeploy({
+                                kind: "build_image",
+                                catalogId: item.catalogId,
+                                displayName: item.displayName,
+                              })
+                            }
+                          >
+                            <Hammer size={13} />
+                            构建容器镜像
                           </Button>
                         </>
                       )}
@@ -1882,7 +1867,6 @@ export function PluginDetailView({
                                       {(job.status === "failed" || job.status === "interrupted") &&
                                         job.request_summary &&
                                         (job.action === "deploy_inference_container" ||
-                                          job.action === "onboard_trainer_container" ||
                                           job.action === "build_plugin_image") &&
                                         onRetryDeployJob && (
                                           <Button

@@ -309,6 +309,63 @@ describe("TrainingNodeSetupPanel", () => {
     expect(screen.getByText("已登记")).toBeTruthy();
     expect(screen.getByText("排空中")).toBeTruthy();
   });
+
+  it("displays online slot execution modes and discovered local trainer packages without local-plugins.json prose", async () => {
+    const localNode: TrainingNodeOut = {
+      node_id: "local-dev",
+      host: "127.0.0.1",
+      install_mode: "local",
+      api_base_url: "http://127.0.0.1:8000",
+      preview_slot_id: "preview-cpu",
+      lifecycle_state: "claimable",
+      revoked: false,
+      created_at: "2026-12-18T10:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      slots: [
+        {
+          slot_id: "cpu-0",
+          purpose: "training",
+          resource_id: "local-dev/cpu-0",
+          device_kind: "cpu",
+          state_dir: "/var/lib/yoao-training-executor/local-dev/cpu-0",
+          token_id: "tok-cpu",
+          installed: true,
+          online: true,
+          claimable: true,
+          lifecycle_state: "claimable",
+          execution_modes: ["local_process", "container"],
+          discovered_local_plugins: [
+            {
+              plugin_id: "yoao.trainer.libreyolo",
+              version: "1.2.0",
+              package_dir: "/opt/trainers/libreyolo",
+              package_digest: "deadbeefcafe" + "1".repeat(52),
+              manifest_sha256: "2".repeat(64),
+              entrypoint_sha256: "3".repeat(64),
+              entrypoint: ["python3", "-m", "libreyolo_trainer"],
+            },
+          ],
+          revoked: false,
+          created_at: "2026-12-18T10:00:00Z",
+        },
+      ],
+    };
+
+    vi.mocked(adminTrainingNodesApi.listNodes).mockResolvedValueOnce([localNode]);
+
+    render(<TrainingNodeSetupPanel selectedDeployerNode={null} />);
+
+    await screen.findByText("可领取 1 / 1 个节点");
+    fireEvent.click(screen.getByRole("button", { name: "配置或复用训练节点" }));
+
+    expect(await screen.findByText("本机进程")).toBeInTheDocument();
+    expect(screen.getByText("容器")).toBeInTheDocument();
+    expect(screen.getByText("已发现 1 个本机包")).toBeInTheDocument();
+    expect(screen.getByText("yoao.trainer.libreyolo")).toBeInTheDocument();
+    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("deadbeefcafe")).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("local-plugins.json");
+  });
 });
 
 describe("Training node data channel", () => {

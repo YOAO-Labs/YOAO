@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 882,
+  "operation_count": 880,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -5180,9 +5180,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.list_trials"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.trials"
+      ],
       "parameters": [
         {
           "name": "plugin_id",
@@ -5239,8 +5243,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "GET /api/v1/admin/trainer-plugins/trials/{trial_id}",
@@ -5252,9 +5255,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.get_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.trials"
+      ],
       "parameters": [
         {
           "name": "trial_id",
@@ -5288,8 +5295,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "GET /api/v1/admin/trainer-plugins/{plugin_id}",
@@ -37981,57 +37987,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/trainer-plugins",
-      "method": "POST",
-      "path": "/api/v1/admin/trainer-plugins",
-      "operation_id": "register_trainer_plugin_api_v1_admin_trainer_plugins_post",
-      "summary": "Register Trainer Plugin",
-      "description": null,
-      "tags": [
-        "admin-trainer-plugins"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "trainer_plugins.register"
-      ],
-      "cli_aliases": [
-        "plugins.trainer.register"
-      ],
-      "parameters": [],
-      "responses": {
-        "201": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainerPluginRecord"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RegisterTrainerPluginRequest"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/trainer-plugins/trials",
       "method": "POST",
       "path": "/api/v1/admin/trainer-plugins/trials",
@@ -38041,9 +37996,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.start_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.trial"
+      ],
       "parameters": [],
       "responses": {
         "202": {
@@ -38067,7 +38026,6 @@
           }
         }
       },
-      "reason": "not-implemented",
       "request_body": {
         "required": true,
         "content": {
@@ -38089,9 +38047,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.cancel_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.cancel-trial"
+      ],
       "parameters": [
         {
           "name": "trial_id",
@@ -38125,8 +38087,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/disable",
@@ -38251,67 +38212,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify",
-      "method": "POST",
-      "path": "/api/v1/admin/trainer-plugins/{plugin_id}/qualify",
-      "operation_id": "qualify_trainer_plugin_api_v1_admin_trainer_plugins__plugin_id__qualify_post",
-      "summary": "Qualify Trainer Plugin",
-      "description": null,
-      "tags": [
-        "admin-trainer-plugins"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "trainer_plugins.qualify"
-      ],
-      "cli_aliases": [
-        "plugins.trainer.qualify"
-      ],
-      "parameters": [
-        {
-          "name": "plugin_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Plugin Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainerPluginRecord"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/QualifyTrainerPluginRequest"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/retire",
       "method": "POST",
       "path": "/api/v1/admin/trainer-plugins/{plugin_id}/retire",
@@ -38382,9 +38282,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.retry_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.retry-trial"
+      ],
       "parameters": [
         {
           "name": "plugin_id",
@@ -38418,7 +38322,6 @@
           }
         }
       },
-      "reason": "not-implemented",
       "request_body": {
         "required": true,
         "content": {
@@ -80299,6 +80202,35 @@
       ]
     },
     {
+      "name": "trainer_plugins.cancel_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "cancel_trial",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str | UUID",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.cancel-trial"
+      ]
+    },
+    {
       "name": "trainer_plugins.disable",
       "module": "yoao.trainer_plugins",
       "class": "TrainerPlugins",
@@ -80400,6 +80332,35 @@
       ]
     },
     {
+      "name": "trainer_plugins.get_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "get_trial",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str | UUID",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "GET /api/v1/admin/trainer-plugins/trials/{trial_id}"
+      ],
+      "api_operations": [
+        "GET /api/v1/admin/trainer-plugins/trials/{trial_id}"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.trials"
+      ]
+    },
+    {
       "name": "trainer_plugins.list",
       "module": "yoao.trainer_plugins",
       "class": "TrainerPlugins",
@@ -80436,110 +80397,39 @@
       ]
     },
     {
-      "name": "trainer_plugins.qualify",
+      "name": "trainer_plugins.list_trials",
       "module": "yoao.trainer_plugins",
       "class": "TrainerPlugins",
-      "method": "qualify",
+      "method": "list_trials",
       "parameters": [
         {
           "name": "plugin_id",
           "kind": "positional_or_keyword",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "expected_revision",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "qualification_report_sha256",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "qualification_report",
-          "kind": "keyword_only",
-          "annotation": "dict[str, Any]",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "TrainerPluginRecord",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify"
-      ],
-      "calls": [],
-      "external_http": false,
-      "cli_aliases": [
-        "plugins.trainer.qualify"
-      ]
-    },
-    {
-      "name": "trainer_plugins.register",
-      "module": "yoao.trainer_plugins",
-      "class": "TrainerPlugins",
-      "method": "register",
-      "parameters": [
-        {
-          "name": "manifest",
-          "kind": "positional_or_keyword",
-          "annotation": "dict[str, Any]",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "capabilities_snapshot",
-          "kind": "positional_or_keyword",
-          "annotation": "dict[str, Any] | TrainerCapabilitiesV1",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "execution_mode",
-          "kind": "keyword_only",
-          "annotation": "TrainerExecutionMode",
-          "required": false,
-          "default": "container"
-        },
-        {
-          "name": "source_tier",
-          "kind": "keyword_only",
-          "annotation": "TrainerSourceTier",
-          "required": false,
-          "default": "third_party"
-        },
-        {
-          "name": "artifact",
-          "kind": "keyword_only",
           "annotation": "str | None",
           "required": false,
           "default": null
+        },
+        {
+          "name": "limit",
+          "kind": "positional_or_keyword",
+          "annotation": "int",
+          "required": false,
+          "default": 20
         }
       ],
-      "return_type": "TrainerPluginRecord",
+      "return_type": "list[TrainerTrialJob]",
       "python_only": false,
       "constructed_models": [],
       "direct_api_operations": [
-        "POST /api/v1/admin/trainer-plugins"
+        "GET /api/v1/admin/trainer-plugins/trials"
       ],
       "api_operations": [
-        "POST /api/v1/admin/trainer-plugins"
+        "GET /api/v1/admin/trainer-plugins/trials"
       ],
       "calls": [],
       "external_http": false,
       "cli_aliases": [
-        "plugins.trainer.register"
+        "plugins.trainer.trials"
       ]
     },
     {
@@ -80576,6 +80466,127 @@
       "external_http": false,
       "cli_aliases": [
         "plugins.trainer.retire"
+      ]
+    },
+    {
+      "name": "trainer_plugins.retry_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "retry_trial",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "auto_enable",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/trainer-plugins/{plugin_id}/trials"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/trainer-plugins/{plugin_id}/trials"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.retry-trial"
+      ]
+    },
+    {
+      "name": "trainer_plugins.start_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "start_trial",
+      "parameters": [
+        {
+          "name": "execution_mode",
+          "kind": "keyword_only",
+          "annotation": "TrainerExecutionMode",
+          "required": false,
+          "default": "container"
+        },
+        {
+          "name": "image",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "plugin_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "catalog_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "auto_enable",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.trial"
       ]
     },
     {
@@ -104554,6 +104565,48 @@
       "confirmation": false
     },
     {
+      "path": "yoao plugins trainer cancel-trial",
+      "alias": "plugins.trainer.cancel-trial",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "Trainer trial job UUID to cancel"
+        },
+        {
+          "name": "yes",
+          "kind": "option",
+          "options": [
+            "--yes",
+            "-y"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": "Confirm cancelling this trainer trial job"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.cancel_trial"
+      ],
+      "confirmation": true
+    },
+    {
       "path": "yoao plugins trainer disable",
       "alias": "plugins.trainer.disable",
       "parameters": [
@@ -104733,145 +104786,6 @@
       "confirmation": false
     },
     {
-      "path": "yoao plugins trainer qualify",
-      "alias": "plugins.trainer.qualify",
-      "parameters": [
-        {
-          "name": "plugin_id",
-          "kind": "argument",
-          "options": [],
-          "required": true,
-          "default": null,
-          "type": "str",
-          "description": "Registered trainer plugin_id"
-        },
-        {
-          "name": "expected_revision",
-          "kind": "option",
-          "options": [
-            "--expected-revision"
-          ],
-          "required": true,
-          "default": null,
-          "type": "int",
-          "description": "Current plugin revision for CAS"
-        },
-        {
-          "name": "report",
-          "kind": "option",
-          "options": [
-            "--report"
-          ],
-          "required": true,
-          "default": null,
-          "type": "Path",
-          "description": "Path to trainer qualification report JSON file"
-        },
-        {
-          "name": "report_sha256",
-          "kind": "option",
-          "options": [
-            "--report-sha256"
-          ],
-          "required": false,
-          "default": null,
-          "type": "str | None",
-          "description": "Optional canonical SHA-256 digest of the qualification report"
-        },
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "bool",
-          "description": null
-        }
-      ],
-      "sdk_methods": [
-        "trainer_plugins.qualify"
-      ],
-      "confirmation": false
-    },
-    {
-      "path": "yoao plugins trainer register",
-      "alias": "plugins.trainer.register",
-      "parameters": [
-        {
-          "name": "manifest",
-          "kind": "option",
-          "options": [
-            "--manifest"
-          ],
-          "required": true,
-          "default": null,
-          "type": "Path",
-          "description": "Path to yoao-extension-manifest/v1 JSON file"
-        },
-        {
-          "name": "capabilities",
-          "kind": "option",
-          "options": [
-            "--capabilities"
-          ],
-          "required": true,
-          "default": null,
-          "type": "Path",
-          "description": "Path to TrainerCapabilitiesV1 JSON file"
-        },
-        {
-          "name": "execution_mode",
-          "kind": "option",
-          "options": [
-            "--execution-mode"
-          ],
-          "required": false,
-          "default": "container",
-          "type": "str",
-          "description": "Execution mode (container or local_process)"
-        },
-        {
-          "name": "source_tier",
-          "kind": "option",
-          "options": [
-            "--source-tier"
-          ],
-          "required": false,
-          "default": "third_party",
-          "type": "str",
-          "description": "Authoritative source tier (official or third_party)"
-        },
-        {
-          "name": "artifact",
-          "kind": "option",
-          "options": [
-            "--artifact"
-          ],
-          "required": false,
-          "default": null,
-          "type": "str | None",
-          "description": "Digest-pinned OCI image reference (required for container mode)"
-        },
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "bool",
-          "description": null
-        }
-      ],
-      "sdk_methods": [
-        "trainer_plugins.register"
-      ],
-      "confirmation": false
-    },
-    {
       "path": "yoao plugins trainer retire",
       "alias": "plugins.trainer.retire",
       "parameters": [
@@ -104923,6 +104837,222 @@
         "trainer_plugins.retire"
       ],
       "confirmation": true
+    },
+    {
+      "path": "yoao plugins trainer retry-trial",
+      "alias": "plugins.trainer.retry-trial",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "Registered trainer plugin_id"
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "option",
+          "options": [
+            "--target-resource-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional target executor slot resource ID"
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "option",
+          "options": [
+            "--artifact-digest"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional SHA-256 package digest for local_process mode"
+        },
+        {
+          "name": "auto_enable",
+          "kind": "option",
+          "options": [
+            "--auto-enable/--no-auto-enable"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "Automatically enable after passing executor trial when server policy allows"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.retry_trial"
+      ],
+      "confirmation": false
+    },
+    {
+      "path": "yoao plugins trainer trial",
+      "alias": "plugins.trainer.trial",
+      "parameters": [
+        {
+          "name": "execution_mode",
+          "kind": "option",
+          "options": [
+            "--execution-mode"
+          ],
+          "required": false,
+          "default": "container",
+          "type": "str",
+          "description": "Execution mode (container or local_process)"
+        },
+        {
+          "name": "image",
+          "kind": "option",
+          "options": [
+            "--image"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Trainer container image reference (required for container mode)"
+        },
+        {
+          "name": "plugin_id",
+          "kind": "option",
+          "options": [
+            "--plugin-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Executor-discovered trainer plugin_id (required for local_process mode)"
+        },
+        {
+          "name": "catalog_id",
+          "kind": "option",
+          "options": [
+            "--catalog-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional official catalog identifier"
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "option",
+          "options": [
+            "--target-resource-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional target executor slot resource ID"
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "option",
+          "options": [
+            "--artifact-digest"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional SHA-256 package digest for local_process mode"
+        },
+        {
+          "name": "auto_enable",
+          "kind": "option",
+          "options": [
+            "--auto-enable/--no-auto-enable"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "Automatically enable after passing executor trial when server policy allows"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.start_trial"
+      ],
+      "confirmation": false
+    },
+    {
+      "path": "yoao plugins trainer trials",
+      "alias": "plugins.trainer.trials",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "option",
+          "options": [
+            "--trial-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Fetch a single trainer trial job by UUID"
+        },
+        {
+          "name": "plugin_id",
+          "kind": "option",
+          "options": [
+            "--plugin-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Filter trial jobs by trainer plugin_id"
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "options": [
+            "--limit"
+          ],
+          "required": false,
+          "default": 20,
+          "type": "int",
+          "description": "Maximum number of trial jobs to return"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.get_trial",
+        "trainer_plugins.list_trials"
+      ],
+      "confirmation": false
     },
     {
       "path": "yoao plugins uninstall",

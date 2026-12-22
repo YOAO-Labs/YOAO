@@ -33,7 +33,6 @@ DeployAction = Literal[
     "stop_inference_container",
     "retire_inference_container",
     "logs_inference_container",
-    "onboard_trainer_container",
     "build_plugin_image",
     "run_format_adapter_stdio",
 ]
@@ -463,8 +462,6 @@ def build_request_summary(
         )
     elif action.endswith("_data_channel"):
         keys = ("registry_id", "node_id", "channel_epoch", "remote_bind_port")
-    elif action == "onboard_trainer_container":
-        keys = ("execution_mode", "image", "package_path", "source_tier", "auto_enable")
     elif action == "build_plugin_image":
         keys = (
             "catalog_id",
@@ -1875,10 +1872,6 @@ class PluginDeployJobStore:
                     for target in hb["ssh_targets"]
                 ):
                     raise DeployerValidationError("SSH 目标已变化，请重新授权")
-        elif action == "onboard_trainer_container":
-            raise DeployerValidationError(
-                "训练器接入已统一迁移至训练执行器试训接口（/api/v1/admin/trainer-plugins/trials）"
-            )
         elif action == "build_plugin_image":
             if not bool(hb.get("build_enabled", False)):
                 raise DeployerValidationError(

@@ -689,6 +689,56 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             _preview_runtime_config(preview.spec["config"]), body.runtime
         ):
             continue
+        if db is not None and hasattr(db, "scalar"):
+            from app.services.trainer_plugins import (
+                verify_local_plugin_matches_runtime,
+                verify_record_qualification_evidence,
+            )
+            from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+
+            preview_plugin_cfg = (preview.spec.get("config") or {}).get(
+                "trainer_plugin"
+            )
+            if isinstance(preview_plugin_cfg, dict):
+                preview_plugin_id = preview_plugin_cfg.get("plugin_id")
+                current_plugin = (
+                    await TrainerPluginsPostgresData(db).get_plugin(preview_plugin_id)
+                    if isinstance(preview_plugin_id, str) and preview_plugin_id
+                    else None
+                )
+                qualification_ok = False
+                if current_plugin is not None:
+                    try:
+                        verify_record_qualification_evidence(current_plugin)
+                        qualification_ok = True
+                    except ValueError:
+                        qualification_ok = False
+                if (
+                    current_plugin is None
+                    or current_plugin.status != "enabled"
+                    or not qualification_ok
+                    or current_plugin.capabilities_digest
+                    != preview_plugin_cfg.get("capabilities_digest")
+                    or current_plugin.artifact != preview_plugin_cfg.get("artifact")
+                    or (
+                        current_plugin.execution_mode == "local_process"
+                        and current_plugin.approved_artifact
+                        != preview_plugin_cfg.get("approved_artifact")
+                    )
+                ):
+                    await terminal(
+                        db,
+                        preview,
+                        "cancelled",
+                        "训练器插件已停用、退役或定义已变更，取消排队预览",
+                    )
+                    continue
+                if not verify_local_plugin_matches_runtime(
+                    current_plugin,
+                    body.runtime if isinstance(body.runtime, dict) else None,
+                    resource_id=None,
+                ):
+                    continue
         try:
             storage_owner(preview)
         except HTTPException as exc:

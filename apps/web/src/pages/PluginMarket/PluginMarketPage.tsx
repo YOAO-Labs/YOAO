@@ -337,7 +337,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       patchUrl({ installUrl: "", ext: prefill, register: prefill });
       return;
     }
-    if (prefill.extensionPoint === "notification_channel") {
+    if (prefill.extensionPoint === "notification_channel" || prefill.extensionPoint === "trainer") {
       return;
     }
     setRegisterPrefill(prefill);
@@ -1867,24 +1867,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       });
       return;
     }
-    if (job.action === "onboard_trainer_container") {
-      setDeployModalState({
-        kind: "trainer",
-        prefill: {
-          catalogId: selectedPluginItem?.catalogId,
-          displayName: selectedPluginItem?.displayName,
-          image: typeof summary.image === "string" ? summary.image : undefined,
-          deployment: job.deployment,
-          sourceTier:
-            summary.source_tier === "official" || summary.source_tier === "third_party"
-              ? summary.source_tier
-              : undefined,
-          autoEnable: typeof summary.auto_enable === "boolean" ? summary.auto_enable : undefined,
-          isRetry: true,
-        },
-      });
-      return;
-    }
     if (job.action === "build_plugin_image") {
       setDeployModalState({
         kind: "build_image",
@@ -2222,8 +2204,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       }
       return false;
     };
-    const isTrainerAction = (action: PluginDeployJobOut["action"]) =>
-      action === "onboard_trainer_container";
     const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_inference_container" ||
       action === "deploy_inference_uv" ||
@@ -2237,7 +2217,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       action === "logs_inference_container";
 
     return jobs.filter((job) => {
-      if (item.category === "inference" && isTrainerAction(job.action)) return false;
       if (item.category === "trainer" && isInferenceAction(job.action)) return false;
 
       const summary = job.request_summary ?? {};
@@ -2438,7 +2417,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             checked: false,
             disabled: true,
             label: "待核验",
-            title: "训练器需先在详情页提交隔离冒烟资格核验报告（qualify）",
+            title: "训练器需先在详情页完成执行器自动试训核验",
             onToggle: () => {},
           };
         }
@@ -2494,7 +2473,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           checked: false,
           disabled: true,
           label: "待核验",
-          title: "训练器需先在详情页提交隔离冒烟资格核验报告（qualify）",
+          title: "训练器需先在详情页完成执行器自动试训核验",
           onToggle: () => {},
         };
       }
@@ -3122,16 +3101,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onInferenceConnected={(connected) => {
           setPoliteNotice(`已连接推理服务「${connected.name}」`);
         }}
-        onSubmitTrainer={async (created) => {
-          await adminTrainerPluginsApi.register(created.request);
-          await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-          setRegisterPrefill(null);
-          patchUrl({ register: "" });
-          const msg = `已登记${EXTENSION_POINT_LABELS.trainer}插件「${created.displayName}」`;
-          setPoliteNotice(msg);
-          pushToast({ msg, kind: "success" });
-        }}
         onFormatAdapterInstalled={async (saved) => {
           await invalidateFormatAdapterQueries();
           setRegisterPrefill(null);
@@ -3152,33 +3121,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onCloseGovernanceDetail={() => patchUrl({ detail: "" })}
         onSupersededInference={followInferenceSuccessor}
         onRefreshInferenceDetail={refreshInferenceDetail}
-        onQualifyTrainer={async (pluginId, { sha256, report }) => {
-          const target = installedEntries.find(
-            (e) => e.extensionPoint === "trainer" && e.primaryId === pluginId,
-          );
-          if (!target) return;
-          try {
-            await adminTrainerPluginsApi.qualify(pluginId, {
-              expected_revision: target.revision,
-              qualification_report_sha256: sha256,
-              qualification_report: report,
-            });
-            await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
-            await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-            const msg = `训练器「${pluginId}」隔离冒烟报告核验通过，状态晋升为已核验待启用`;
-            setPoliteNotice(msg);
-            pushToast({ msg, kind: "success" });
-          } catch (err) {
-            if (err instanceof ApiError && err.status === 409) {
-              refreshGovernance();
-            }
-            pushToast({
-              msg: err instanceof Error ? err.message : "资格核验提交失败",
-              kind: "error",
-            });
-            throw err;
-          }
-        }}
         onApproveInferenceAssets={async (installationId, selectedKeys, state) => {
           if (
             !state.decision ||

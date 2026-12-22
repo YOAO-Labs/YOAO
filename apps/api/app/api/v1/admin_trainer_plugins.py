@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 import uuid
 
@@ -11,11 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from yoao_inference_contract.plugin import validate_oci_digest_reference
 
+from app.config import settings
 from app.db.enums import UserRole
 from app.deps import get_db, require_plugin_deployer_auth, require_roles
 from app.schemas.trainer_plugin import (
-    QualifyTrainerPluginRequest,
-    RegisterTrainerPluginRequest,
     TrainerExecutionMode,
     TrainerPluginRecord,
     TrainerPluginStatus,
@@ -28,9 +27,8 @@ from app.services.trainer_plugins import (
     count_inflight_runs_for_trainer,
     ensure_trainer_can_enable,
     ensure_trainer_can_retire,
+    normalize_local_artifact_identity,
     resolve_verified_trainer_source_tier,
-    validate_qualification_report,
-    validate_registration_payload,
 )
 from app.services.trainer_plugins_data import (
     TrainerPluginsPostgresData,
@@ -45,10 +43,10 @@ class StartTrainerTrialRequest(BaseModel):
 
     execution_mode: TrainerExecutionMode = "container"
     image: StrictStr | None = Field(default=None, max_length=512)
-    package_path: StrictStr | None = Field(default=None, max_length=512)
     plugin_id: StrictStr | None = Field(default=None, max_length=128)
     catalog_id: StrictStr | None = Field(default=None, max_length=128)
     target_resource_id: StrictStr | None = Field(default=None, max_length=200)
+    artifact_digest: StrictStr | None = Field(default=None, max_length=64)
     auto_enable: StrictBool | None = None
 
 
@@ -56,6 +54,7 @@ class RetryTrainerPluginTrialRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target_resource_id: StrictStr | None = Field(default=None, max_length=200)
+    artifact_digest: StrictStr | None = Field(default=None, max_length=64)
     auto_enable: StrictBool | None = None
 
 
@@ -67,6 +66,7 @@ class TrainerTrialJobOut(BaseModel):
     execution_mode: TrainerExecutionMode
     artifact: str | None = None
     package_path: str | None = None
+    artifact_identity: dict[str, Any] | None = None
     source_tier: TrainerSourceTier
     security_profile: Literal["default", "strict"]
     auto_enable: bool
@@ -99,22 +99,101 @@ async def _count_inflight_runs_for_trainer(
     )
 
 
-async def _is_local_plugin_allowlisted_on_executors(
-    db: AsyncSession, plugin_id: str | None
-) -> bool:
-    if not plugin_id or db is None or not hasattr(db, "execute"):
-        return False
-    try:
-        from app.services import training_run_data
+async def _resolve_discovered_local_trainer(
+    db: AsyncSession,
+    *,
+    plugin_id: str | None,
+    target_resource_id: str | None = None,
+    artifact_digest: str | None = None,
+) -> tuple[dict[str, Any], str]:
+    if not plugin_id:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "trainer_local_plugin_id_required",
+                "message": "本地训练器试训必须选择在线执行器发现的训练器插件，不能通过任意路径授权执行。",
+            },
+        )
+    if db is None or not hasattr(db, "execute"):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "trainer_local_plugin_not_discovered",
+                "message": "当前没有在线训练执行器上报该本地训练器制品。",
+            },
+        )
+    from app.services import training_run_data
 
-        leases = await training_run_data.list_leases(db)
-    except Exception:
-        return False
+    leases = await training_run_data.list_leases(db)
+    timeout_s = max(
+        10, int(getattr(settings, "training_heartbeat_timeout_seconds", 60))
+    )
+    cutoff = datetime.now(UTC) - timedelta(seconds=timeout_s)
+    matches: list[tuple[dict[str, Any], str]] = []
+    saw_stale = False
+    cleaned_digest = (artifact_digest or "").strip().lower() or None
+
     for lease in leases:
-        allowed = (lease.runtime or {}).get("allowed_local_plugins")
-        if isinstance(allowed, list) and plugin_id in allowed:
-            return True
-    return False
+        res_id = str(getattr(lease, "resource_id", "") or "")
+        if target_resource_id and res_id != target_resource_id:
+            continue
+        seen = getattr(lease, "last_seen_at", None)
+        is_online = bool(seen is not None and seen > cutoff)
+        rt = getattr(lease, "runtime", None) or {}
+        if not isinstance(rt, dict):
+            continue
+        discovered = rt.get("discovered_local_plugins")
+        if not isinstance(discovered, list):
+            continue
+        node_id = str(rt.get("node_id") or "").strip() or None
+        for entry in discovered:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("plugin_id") != plugin_id:
+                continue
+            if not is_online:
+                saw_stale = True
+                continue
+            try:
+                normalized = normalize_local_artifact_identity(
+                    entry,
+                    expected_plugin_id=plugin_id,
+                    fallback_node_id=node_id,
+                    fallback_resource_id=res_id or None,
+                )
+            except ValueError:
+                continue
+            if cleaned_digest and normalized["package_digest"] != cleaned_digest:
+                continue
+            matches.append((normalized, res_id))
+
+    if not matches:
+        if saw_stale:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "trainer_executor_heartbeat_expired",
+                    "message": f"发现本地训练器 {plugin_id!r} 的执行器心跳已过期，请等待节点恢复在线后重试。",
+                },
+            )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "trainer_local_plugin_not_discovered",
+                "message": f"当前没有在线训练执行器发现匹配的本地训练器 {plugin_id!r}（或目标槽位/制品摘要已变化）。",
+            },
+        )
+    if len(matches) > 1 and not target_resource_id:
+        distinct_nodes = {m[1] for m in matches}
+        if len(distinct_nodes) > 1:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "trainer_target_resource_required",
+                    "message": f"多个在线执行器均发现了本地训练器 {plugin_id!r}，请显式指定目标执行槽位（target_resource_id）。",
+                },
+            )
+    return matches[0]
 
 
 def _effective_security_profile() -> Literal["default", "strict"]:
@@ -172,7 +251,9 @@ async def start_trainer_trial_onboarding(
 ) -> TrainerTrialJobOut:
     artifact: str | None = None
     package_path: str | None = None
+    artifact_identity: dict[str, Any] | None = None
     plugin_id = (body.plugin_id or "").strip() or None
+    target_resource_id = (body.target_resource_id or "").strip() or None
 
     if body.execution_mode == "container":
         raw_image = (body.image or "").strip()
@@ -212,37 +293,21 @@ async def start_trainer_trial_onboarding(
             artifact=artifact,
         )
     else:
-        raw_pkg = (body.package_path or "").strip()
-        if not plugin_id:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "trainer_local_plugin_id_required",
-                    "message": "本地可信训练器试训必须指定已在训练执行器白名单（TRAINING_LOCAL_PLUGINS_FILE）中登记的 plugin_id，不能仅凭任意 Web 路径触发执行。",
-                },
-            )
-        if raw_pkg:
-            if not raw_pkg.startswith("/") or ".." in raw_pkg.split("/"):
-                raise HTTPException(
-                    status_code=422,
-                    detail="本地可信包路径必须为不含 .. 的节点绝对路径",
-                )
-            package_path = raw_pkg
-        local_allowlisted = await _is_local_plugin_allowlisted_on_executors(
-            db, plugin_id
+        resolved_identity, resolved_res_id = await _resolve_discovered_local_trainer(
+            db,
+            plugin_id=plugin_id,
+            target_resource_id=target_resource_id,
+            artifact_digest=body.artifact_digest,
         )
-        if not local_allowlisted:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "trainer_local_plugin_not_allowlisted",
-                    "message": (
-                        f"当前没有在线训练执行器在受控白名单（TRAINING_LOCAL_PLUGINS_FILE / local-plugins.json）中声明可信本地训练器 {plugin_id!r}，"
-                        "试训任务将无法被任何节点认领；请先在训练节点配置受控权限（0600/0644）的 local-plugins.json 并重启执行器后再试。"
-                    ),
-                },
-            )
-        source_tier = "official"
+        artifact_identity = resolved_identity
+        package_path = resolved_identity["package_dir"]
+        if not target_resource_id and resolved_res_id:
+            target_resource_id = resolved_res_id
+        source_tier = resolve_verified_trainer_source_tier(
+            execution_mode="local_process",
+            plugin_id=plugin_id,
+            catalog_id=body.catalog_id,
+        )
 
     profile = _effective_security_profile()
     effective_auto_enable = (
@@ -258,10 +323,11 @@ async def start_trainer_trial_onboarding(
                 "execution_mode": body.execution_mode,
                 "artifact": artifact,
                 "package_path": package_path,
+                "artifact_identity": artifact_identity,
                 "source_tier": source_tier,
                 "security_profile": profile,
                 "auto_enable": effective_auto_enable,
-                "target_resource_id": body.target_resource_id,
+                "target_resource_id": target_resource_id,
                 "requested_by_id": (
                     str(admin.id) if getattr(admin, "id", None) else None
                 ),
@@ -282,6 +348,10 @@ async def start_trainer_trial_onboarding(
             "plugin_id": plugin_id,
             "execution_mode": body.execution_mode,
             "artifact": artifact,
+            "artifact_digest": (
+                artifact_identity.get("package_digest") if artifact_identity else None
+            ),
+            "target_resource_id": target_resource_id,
             "source_tier": source_tier,
             "security_profile": profile,
             "auto_enable": effective_auto_enable,
@@ -386,27 +456,28 @@ async def retry_trainer_plugin_trial(
         if profile == "strict"
         else (False if body.auto_enable is False else bool(body.auto_enable or False))
     )
-    local_allowlisted = False
+    target_resource_id = (body.target_resource_id or "").strip() or None
+    artifact_identity: dict[str, Any] | None = None
+    package_path: str | None = None
     if target.execution_mode == "local_process":
-        local_allowlisted = await _is_local_plugin_allowlisted_on_executors(
-            db, target.plugin_id
+        if not target_resource_id and isinstance(target.approved_artifact, dict):
+            raw_res = target.approved_artifact.get("resource_id")
+            if isinstance(raw_res, str) and raw_res.strip():
+                target_resource_id = raw_res.strip()
+        resolved_identity, resolved_res_id = await _resolve_discovered_local_trainer(
+            db,
+            plugin_id=target.plugin_id,
+            target_resource_id=target_resource_id,
+            artifact_digest=body.artifact_digest,
         )
-        if not local_allowlisted:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "trainer_local_plugin_not_allowlisted",
-                    "message": (
-                        f"当前没有在线训练执行器在白名单中声明本地训练器 {target.plugin_id!r}，"
-                        "拒绝将不可认领的本地试训任务写入队列。"
-                    ),
-                },
-            )
+        artifact_identity = resolved_identity
+        package_path = resolved_identity["package_dir"]
+        if not target_resource_id and resolved_res_id:
+            target_resource_id = resolved_res_id
     source_tier = resolve_verified_trainer_source_tier(
         execution_mode=target.execution_mode,
         plugin_id=target.plugin_id,
         artifact=target.artifact,
-        local_allowlisted=local_allowlisted,
     )
 
     try:
@@ -415,10 +486,12 @@ async def retry_trainer_plugin_trial(
                 "plugin_id": target.plugin_id,
                 "execution_mode": target.execution_mode,
                 "artifact": target.artifact,
+                "package_path": package_path,
+                "artifact_identity": artifact_identity,
                 "source_tier": source_tier,
                 "security_profile": profile,
                 "auto_enable": effective_auto_enable,
-                "target_resource_id": body.target_resource_id,
+                "target_resource_id": target_resource_id,
                 "manifest": clean_manifest,
                 "capabilities_snapshot": target.capabilities_snapshot,
                 "requested_by_id": (
@@ -446,118 +519,6 @@ async def retry_trainer_plugin_trial(
     )
     await db.commit()
     return TrainerTrialJobOut.model_validate(job)
-
-
-@router.post(
-    "/admin/trainer-plugins",
-    response_model=TrainerPluginRecord,
-    status_code=201,
-)
-async def register_trainer_plugin(
-    body: RegisterTrainerPluginRequest,
-    request: Request,
-    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
-    db: AsyncSession = Depends(get_db),
-) -> TrainerPluginRecord:
-    raw_plugin_id = (
-        body.manifest.get("plugin_id") if isinstance(body.manifest, dict) else None
-    )
-    local_ok = False
-    if body.execution_mode == "local_process":
-        local_ok = await _is_local_plugin_allowlisted_on_executors(
-            db, raw_plugin_id if isinstance(raw_plugin_id, str) else None
-        )
-    try:
-        payload = validate_registration_payload(
-            body,
-            enforce_catalog_source_tier=True,
-            local_allowlisted=local_ok,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    try:
-        record = await TrainerPluginsPostgresData(db).register_plugin(payload)
-    except TrainerPluginStoreError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
-
-    await AuditService.log(
-        db,
-        actor=admin,
-        action="trainer_plugin.register",
-        target_type="trainer_plugin",
-        target_id=record.plugin_id,
-        request=request,
-        status_code=201,
-        detail={
-            "framework_id": record.framework_id,
-            "version": record.version,
-            "execution_mode": record.execution_mode,
-            "source_tier": record.source_tier,
-            "status": record.status,
-            "capabilities_digest": record.capabilities_digest,
-        },
-    )
-    await db.commit()
-    return record
-
-
-@router.post(
-    "/admin/trainer-plugins/{plugin_id}/qualify",
-    response_model=TrainerPluginRecord,
-)
-async def qualify_trainer_plugin(
-    plugin_id: str,
-    body: QualifyTrainerPluginRequest,
-    request: Request,
-    admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
-    db: AsyncSession = Depends(get_db),
-) -> TrainerPluginRecord:
-    store = TrainerPluginsPostgresData(db)
-    existing = await store.get_plugin(plugin_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="trainer plugin not found")
-
-    candidate = None
-    if existing.status == "enabled" and hasattr(store, "get_plugin_candidate"):
-        cand = await store.get_plugin_candidate(plugin_id)
-        if isinstance(cand, TrainerPluginRecord):
-            candidate = cand
-    target = candidate if candidate is not None else existing
-
-    try:
-        validate_qualification_report(target, body)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    try:
-        record = await store.qualify_plugin(
-            {
-                "plugin_id": plugin_id,
-                "expected_revision": body.expected_revision,
-                "qualification_report_sha256": body.qualification_report_sha256,
-                "qualification_report": body.qualification_report,
-            }
-        )
-    except TrainerPluginStoreError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
-
-    await AuditService.log(
-        db,
-        actor=admin,
-        action="trainer_plugin.qualify",
-        target_type="trainer_plugin",
-        target_id=record.plugin_id,
-        request=request,
-        status_code=200,
-        detail={
-            "status": record.status,
-            "revision": record.revision,
-            "qualification_report_sha256": record.qualification_report_sha256,
-        },
-    )
-    await db.commit()
-    return record
 
 
 async def _transition(

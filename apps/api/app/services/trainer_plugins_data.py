@@ -309,3 +309,16 @@ class TrainerPluginsPostgresData:
             raise _translate_db_error(exc) from exc
         assert isinstance(raw, dict)
         return raw
+
+    async def list_approved_local_artifacts(
+        self, *, node_id: str | None = None, resource_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        await self._flush_if_needed()
+        raw = await self._db.scalar(
+            text(
+                "SELECT yoao_learning_v1.list_approved_local_trainer_artifacts("
+                ":node_id, :resource_id)"
+            ),
+            {"node_id": node_id, "resource_id": resource_id},
+        )
+        return list(raw) if isinstance(raw, list) else []

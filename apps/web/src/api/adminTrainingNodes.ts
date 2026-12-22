@@ -8,6 +8,23 @@ export type TrainingNodeLifecycleState =
   | "claimable"
   | "revoked";
 
+export interface DiscoveredLocalTrainerOut {
+  plugin_id: string;
+  version?: string | null;
+  display_name?: string | null;
+  package_dir: string;
+  package_digest: string;
+  manifest_sha256: string;
+  entrypoint_sha256: string;
+  entrypoint?: string[];
+  entrypoint_file?: string | null;
+  lockfile?: string | null;
+  lockfile_sha256?: string | null;
+  node_id?: string | null;
+  resource_id?: string | null;
+  resource?: Record<string, unknown>;
+}
+
 export interface TrainingNodeSlotOut {
   slot_id: string;
   purpose: "training" | "preview";
@@ -27,6 +44,8 @@ export interface TrainingNodeSlotOut {
   lifecycle_state?: TrainingNodeLifecycleState;
   active_subject_id?: string | null;
   last_seen_at?: string | null;
+  execution_modes?: string[];
+  discovered_local_plugins?: DiscoveredLocalTrainerOut[];
   revoked: boolean;
   created_at: string;
   installed_at?: string | null;

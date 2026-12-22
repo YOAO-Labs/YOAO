@@ -955,14 +955,14 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
 
 
 @pytest.mark.asyncio
-async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_executor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """R10: Web API must reject local_process trial requests without an allowlisted plugin_id on online executors instead of queuing unclaimable jobs."""
+async def test_r10_local_process_trial_requires_discovered_plugin_on_online_executor() -> (
+    None
+):
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import MagicMock
 
     from fastapi import HTTPException
+    from pydantic import ValidationError
 
     from app.api.v1 import admin_trainer_plugins as trainer_api
 
@@ -975,12 +975,18 @@ async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_exe
         is_active=True,
     )
     fake_db = MagicMock()
+    del fake_db.execute
+
+    with pytest.raises(ValidationError):
+        StartTrainerTrialRequest(
+            execution_mode="local_process",
+            package_path="/opt/untrusted/trainer",
+        )
 
     with pytest.raises(HTTPException) as exc_no_pid:
         await trainer_api.start_trainer_trial_onboarding(
             StartTrainerTrialRequest(
                 execution_mode="local_process",
-                package_path="/opt/untrusted/trainer",
             ),
             request=MagicMock(),
             admin=admin_actor,
@@ -989,17 +995,11 @@ async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_exe
     assert exc_no_pid.value.status_code == 422
     assert exc_no_pid.value.detail["error_code"] == "trainer_local_plugin_id_required"
 
-    monkeypatch.setattr(
-        trainer_api,
-        "_is_local_plugin_allowlisted_on_executors",
-        AsyncMock(return_value=False),
-    )
     with pytest.raises(HTTPException) as exc_unlisted:
         await trainer_api.start_trainer_trial_onboarding(
             StartTrainerTrialRequest(
                 execution_mode="local_process",
                 plugin_id="yoao.trainer.not-on-any-node",
-                package_path="/opt/trainers/not-on-any-node",
             ),
             request=MagicMock(),
             admin=admin_actor,
@@ -1007,7 +1007,5 @@ async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_exe
         )
     assert exc_unlisted.value.status_code == 422
     assert (
-        exc_unlisted.value.detail["error_code"]
-        == "trainer_local_plugin_not_allowlisted"
+        exc_unlisted.value.detail["error_code"] == "trainer_local_plugin_not_discovered"
     )
-    assert "local-plugins.json" in exc_unlisted.value.detail["message"]

@@ -1875,7 +1875,8 @@ GRANT EXECUTE ON FUNCTION
     yoao_learning_v1.heartbeat_trainer_trial_job(jsonb),
     yoao_learning_v1.finish_trainer_trial_job(jsonb),
     yoao_learning_v1.recover_trainer_trial_job(jsonb),
-    yoao_learning_v1.count_blocking_runs_for_trainer(text,text)
+    yoao_learning_v1.count_blocking_runs_for_trainer(text,text),
+    yoao_learning_v1.list_approved_local_trainer_artifacts(text,text)
     TO :"application_role";
 
 GRANT USAGE ON SCHEMA yoao_inference_topology_v1 TO :"application_role";

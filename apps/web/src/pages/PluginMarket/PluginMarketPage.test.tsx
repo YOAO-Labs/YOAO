@@ -415,7 +415,7 @@ describe("PluginMarketPage", () => {
     expect(activateSpy).not.toHaveBeenCalled();
   });
 
-  it("registers trainer structurally and qualifies with full report + computed SHA-256", async () => {
+  it("does not expose manual trainer registration and dispatches executor auto-verification trial from governance", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin",
@@ -429,15 +429,12 @@ describe("PluginMarketPage", () => {
     });
     const artifact = `ghcr.io/yoao-labs/trainer-libreyolo@sha256:${"a".repeat(64)}`;
     const capsDigest = "b".repeat(64);
-    const regTrainerSpy = vi
-      .spyOn(adminTrainerPluginsApi, "register")
-      .mockResolvedValue({} as never);
     const retryTrialSpy = vi.spyOn(adminTrainerPluginsApi, "retryPluginTrial").mockResolvedValue({
       id: "trial-1",
       plugin_id: "yoao.trainer.libreyolo",
       execution_mode: "container",
       artifact,
-      package_path: null,
+      artifact_identity: null,
       source_tier: "official",
       security_profile: "strict",
       auto_enable: false,
@@ -513,43 +510,8 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?tab=governance&register=trainer");
 
-    fireEvent.change(await screen.findByLabelText("不可变 OCI 镜像摘要"), {
-      target: { value: artifact },
-    });
-    expect(screen.queryByText("扩展点类型")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/训练器主清单/), {
-      target: {
-        value: JSON.stringify({
-          manifest_schema: "yoao-extension-manifest/v1",
-          extension_point: "trainer",
-          protocol_version: "yoao-trainer/v1",
-          plugin_id: "yoao.trainer.libreyolo",
-          display_name: "LibreYOLO 训练器",
-          version: "1.0.0",
-        }),
-      },
-    });
-    fireEvent.change(screen.getByLabelText(/能力快照/), {
-      target: {
-        value: JSON.stringify({
-          protocol_version: "yoao-trainer/v1",
-          framework_id: "libreyolo",
-        }),
-      },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "登记训练器清单" }));
-
-    await waitFor(() => {
-      expect(regTrainerSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          execution_mode: "container",
-          artifact,
-          source_tier: "third_party",
-          manifest: expect.objectContaining({ plugin_id: "yoao.trainer.libreyolo" }),
-          capabilities_snapshot: expect.objectContaining({ framework_id: "libreyolo" }),
-        }),
-      );
-    });
+    expect(screen.queryByLabelText("不可变 OCI 镜像摘要")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "登记训练器清单" })).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "核验资格：LibreYOLO 训练器" }));
     expect(screen.queryByLabelText(/隔离冒烟资格核验报告/)).not.toBeInTheDocument();
@@ -1099,7 +1061,7 @@ describe("PluginMarketPage", () => {
       plugin_id: "yoao.trainer.libreyolo",
       execution_mode: "container",
       artifact: trainerDigest,
-      package_path: null,
+      artifact_identity: null,
       source_tier: "third_party",
       security_profile: "default",
       auto_enable: true,
@@ -1137,22 +1099,24 @@ describe("PluginMarketPage", () => {
     });
     const { unmount } = renderMarket("/plugins?plugin=yoao.trainer.libreyolo&pTab=setup");
 
-    fireEvent.click(await screen.findByRole("button", { name: /容器自动接入/ }));
+    expect(screen.queryByRole("button", { name: "手动登记训练器清单" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /执行器自动核验接入/ }));
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("实例名称")).not.toBeInTheDocument();
 
     fireEvent.change(await screen.findByLabelText("训练器镜像引用"), {
       target: { value: trainerDigest },
     });
-    fireEvent.click(screen.getByRole("button", { name: "发起执行器试训接入" }));
+    fireEvent.click(screen.getByRole("button", { name: "发起执行器自动核验" }));
 
     await waitFor(() => {
       expect(startTrialSpy).toHaveBeenCalledWith({
         execution_mode: "container",
         image: trainerDigest,
-        package_path: null,
         plugin_id: null,
         catalog_id: "yoao.trainer.libreyolo",
+        target_resource_id: null,
+        artifact_digest: null,
         auto_enable: true,
       });
     });

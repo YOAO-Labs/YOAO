@@ -171,24 +171,46 @@ def test_runtime_compatibility_requires_v3_protocol_mode_gpu_and_base_asset():
         {**runtime, "base_asset_sha256": []},
     ):
         assert not service.runtime_compatible(config, bad_runtime)
+    approved_identity = {
+        "plugin_id": "yoao.trainer.ultralytics",
+        "node_id": "node-local-1",
+        "resource_id": "local-cpu-0",
+        "package_dir": "/opt/yoao/trainers/ultralytics",
+        "entrypoint": ["python", "-m", "trainer_main"],
+        "manifest_sha256": "a" * 64,
+        "entrypoint_sha256": "b" * 64,
+        "lockfile_sha256": "c" * 64,
+        "package_digest": "d" * 64,
+    }
     local_config = {
         **config,
         "trainer_plugin": {
             "plugin_id": "yoao.trainer.ultralytics",
             "execution_mode": "local_process",
             "requires_gpu": False,
+            "approved_artifact": approved_identity,
         },
     }
     local_runtime = {
         "executor_protocol": 3,
         "trainer_protocols": [TRAINER_PROTOCOL_VERSION],
         "execution_modes": ["local_process"],
-        "allowed_local_plugins": ["yoao.trainer.ultralytics"],
+        "node_id": "node-local-1",
+        "discovered_local_plugins": [approved_identity],
         "base_asset_sha256": [base_sha],
     }
     assert service.runtime_compatible(local_config, local_runtime)
     assert not service.runtime_compatible(
-        local_config, {**local_runtime, "allowed_local_plugins": []}
+        local_config, {**local_runtime, "discovered_local_plugins": []}
+    )
+    assert not service.runtime_compatible(
+        local_config,
+        {
+            **local_runtime,
+            "discovered_local_plugins": [
+                {**approved_identity, "package_digest": "e" * 64}
+            ],
+        },
     )
 
 

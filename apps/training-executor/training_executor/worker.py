@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import fcntl
 import hashlib
 import json
@@ -68,21 +68,24 @@ from .process_identity import (
 from .plugin_runner import (
     JobHandle,
     LeaseRetainedError,
+    LocalPluginTrustError,
     build_oneshot_trainer_container_spec,
     build_train_container_spec,
+    discover_local_trainer_plugins,
+    index_approved_local_plugins,
     launch_container_job,
     launch_local_process,
     live_group,
-    load_local_plugins_allowlist,
     reconcile_container_by_id_or_name,
     reconcile_orphan_containers,
+    resolve_approved_local_identity,
     resolve_container_runtime,
     resolve_local_plugin_entrypoint,
-    resolve_local_plugin_package_dir,
     stop_process_group,
     trainer_container_labels,
     trainer_container_name,
     validate_plugin_entrypoint,
+    verify_local_trainer_artifact,
 )
 
 _UNSET = object()
@@ -182,8 +185,10 @@ def _cpu_slot() -> str:
 def runtime_identity(
     *,
     container_runtime_available: bool | None = None,
-    local_plugins: Mapping[str, Any] | None = None,
+    discovered_local_plugins: Sequence[Mapping[str, Any]] | None = None,
     force_cpu: bool = False,
+    node_id: str | None = None,
+    resource_id: str | None = None,
 ):
     from training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
     from training_contract.input_membership import POLICY_DIGEST as INPUT_POLICY_DIGEST
@@ -207,10 +212,11 @@ def runtime_identity(
     image_digest = _parse_image_reference(
         os.environ.get("TRAINING_IMAGE_REFERENCE", ""), required=False
     )
-    allowlist = (
-        load_local_plugins_allowlist() if local_plugins is None else dict(local_plugins)
+    discovered = (
+        discover_local_trainer_plugins(node_id=node_id, resource_id=resource_id)
+        if discovered_local_plugins is None
+        else [dict(item) for item in discovered_local_plugins]
     )
-    allowed_local_plugins = sorted(allowlist.keys())
     has_container = (
         resolve_container_runtime() is not None
         if container_runtime_available is None
@@ -219,13 +225,12 @@ def runtime_identity(
     execution_modes: list[str] = []
     if has_container:
         execution_modes.append("container")
-    if allowed_local_plugins:
-        execution_modes.append("local_process")
+    execution_modes.append("local_process")
     return {
         "executor_protocol": 3,
         "trainer_protocols": [TRAINER_PROTOCOL_VERSION],
         "execution_modes": execution_modes,
-        "allowed_local_plugins": allowed_local_plugins,
+        "discovered_local_plugins": discovered,
         "device_kind": device_kind,
         "gpu_uuid": gpu_uuid,
         "gpu_name": gpu_name,
@@ -305,6 +310,15 @@ def _resolve_plugin_descriptor(
     resource = merged.get("resource") or config.get("resource") or {}
     if not isinstance(resource, Mapping):
         raise InputMismatchError("Plugin resource specification must be a mapping")
+    approved_artifact = (
+        assignment.get("approved_artifact")
+        or merged.get("approved_artifact")
+        or config.get("approved_artifact")
+        or assignment.get("artifact_identity")
+        or merged.get("artifact_identity")
+    )
+    if approved_artifact is not None and not isinstance(approved_artifact, Mapping):
+        raise LocalPluginTrustError("Plugin approved_artifact must be a mapping")
     return {
         "plugin_id": plugin_id.strip(),
         "execution_mode": execution_mode,
@@ -312,6 +326,9 @@ def _resolve_plugin_descriptor(
         "image": _extract_image_reference(merged, config),
         "resource": dict(resource),
         "requires_gpu": requires_gpu,
+        "approved_artifact": dict(approved_artifact)
+        if isinstance(approved_artifact, Mapping)
+        else None,
     }
 
 
@@ -456,19 +473,26 @@ class Supervisor:
             if container_runtime is _UNSET
             else container_runtime
         )
-        self.local_plugins = load_local_plugins_allowlist()
+        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
+        self.node_id = node_id
+        self.local_plugin_roots: tuple[Path, ...] | None = None
+        self.discovered_local_plugins: list[dict[str, Any]] = []
+        self.approved_local_plugins: dict[str, dict[str, Any]] = {}
+        self._has_synced_approved_local_plugins = False
+        self._local_plugins_lock = threading.RLock()
         self.runtime = runtime_identity(
             container_runtime_available=self.container_runtime is not None,
-            local_plugins=self.local_plugins,
+            discovered_local_plugins=[],
             force_cpu=self.role == "preview",
+            node_id=node_id,
         )
-        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
         if self.role == "preview":
             self.resource = f"{node_id}/augmentation-preview/cpu-0"
         elif self.runtime.get("device_kind") == "cpu":
             self.resource = f"{node_id}/cpu-{_cpu_slot()}"
         else:
             self.resource = f"{node_id}/{self.runtime['gpu_uuid']}"
+        self.refresh_local_plugins()
         explicit_state_dir = (os.environ.get("TRAINING_STATE_DIR") or "").strip()
         if explicit_state_dir:
             self.state = Path(explicit_state_dir)
@@ -626,8 +650,65 @@ class Supervisor:
     def endpoint(self, journal, suffix):
         return "attempts/" + journal["assignment"]["attempt_id"] + "/" + suffix
 
+    def refresh_local_plugins(self) -> list[dict[str, Any]]:
+        roots = getattr(self, "local_plugin_roots", None)
+        node_id = getattr(self, "node_id", None)
+        resource_id = getattr(self, "resource", None)
+        discovered = discover_local_trainer_plugins(
+            roots, node_id=node_id, resource_id=resource_id
+        )
+        lock = getattr(self, "_local_plugins_lock", None)
+        if lock is not None:
+            with lock:
+                self.discovered_local_plugins = [dict(item) for item in discovered]
+                if isinstance(getattr(self, "runtime", None), dict):
+                    self.runtime["discovered_local_plugins"] = [
+                        dict(item) for item in discovered
+                    ]
+        else:
+            self.discovered_local_plugins = [dict(item) for item in discovered]
+            if isinstance(getattr(self, "runtime", None), dict):
+                self.runtime["discovered_local_plugins"] = [
+                    dict(item) for item in discovered
+                ]
+        return discovered
+
+    def sync_approved_local_plugins(
+        self, raw_approved: Any
+    ) -> dict[str, dict[str, Any]]:
+        indexed = index_approved_local_plugins(raw_approved)
+        lock = getattr(self, "_local_plugins_lock", None)
+        if lock is not None:
+            with lock:
+                self.approved_local_plugins = indexed
+                self._has_synced_approved_local_plugins = True
+        else:
+            self.approved_local_plugins = indexed
+            self._has_synced_approved_local_plugins = True
+        return dict(indexed)
+
+    def _approved_local_plugins_snapshot(
+        self,
+    ) -> tuple[dict[str, dict[str, Any]], bool]:
+        lock = getattr(self, "_local_plugins_lock", None)
+        if lock is not None:
+            with lock:
+                return (
+                    dict(getattr(self, "approved_local_plugins", {}) or {}),
+                    bool(getattr(self, "_has_synced_approved_local_plugins", False)),
+                )
+        return (
+            dict(getattr(self, "approved_local_plugins", {}) or {}),
+            bool(getattr(self, "_has_synced_approved_local_plugins", False)),
+        )
+
     def claim(self, journal):
+        self.refresh_local_plugins()
+        if isinstance(journal.get("claim"), dict):
+            journal["claim"]["runtime"] = dict(self.runtime)
         body = self.api("claim", journal["claim"])
+        if isinstance(body, Mapping) and "approved_local_plugins" in body:
+            self.sync_approved_local_plugins(body["approved_local_plugins"])
         result = body.get("assignment")
         if result:
             journal["assignment"] = result
@@ -1548,13 +1629,18 @@ class Supervisor:
             raise InputMismatchError(
                 "Container runtime is unavailable on this supervisor"
             )
-        local_allowlist = getattr(self, "local_plugins", None)
-        if local_allowlist is None:
-            local_allowlist = load_local_plugins_allowlist()
+        approved_local_identity: dict[str, Any] | None = None
         if execution_mode == "local_process":
+            synced_approved, has_synced = self._approved_local_plugins_snapshot()
+            approved_local_identity = resolve_approved_local_identity(
+                plugin["plugin_id"],
+                synced_approved=synced_approved,
+                claim_approved_artifact=plugin.get("approved_artifact"),
+                has_synced_approved=has_synced,
+            )
             resolve_local_plugin_entrypoint(
                 plugin["plugin_id"],
-                local_allowlist,
+                approved_local_identity,
                 requested_entrypoint=plugin["entrypoint"],
             )
         input_dir = directory / "input"
@@ -1727,9 +1813,10 @@ class Supervisor:
             if execution_mode == "container":
                 return launch_container_job(container_runtime, container_spec)
             lock_fd = self.lock.fileno() if self.lock is not None else None
+            assert approved_local_identity is not None
             return launch_local_process(
                 plugin_id=plugin["plugin_id"],
-                allowlist=local_allowlist,
+                approved_identity=approved_local_identity,
                 requested_entrypoint=plugin["entrypoint"],
                 args=[
                     "train",
@@ -1927,7 +2014,7 @@ class Supervisor:
         self,
         *,
         plugin_id: str,
-        allowlist: Mapping[str, Mapping[str, Any]],
+        approved_identity: Mapping[str, Any],
         entrypoint: list[str] | tuple[str, ...],
         args: list[str],
         cwd: Path | None,
@@ -1936,7 +2023,7 @@ class Supervisor:
     ) -> str:
         handle = launch_local_process(
             plugin_id=plugin_id,
-            allowlist=allowlist,
+            approved_identity=approved_identity,
             requested_entrypoint=entrypoint,
             args=args,
             cwd=cwd,
@@ -2083,9 +2170,7 @@ class Supervisor:
                 execution_mode = str(trial.get("execution_mode") or "container")
                 timeout_seconds = float(trial.get("timeout_seconds") or 180.0)
                 container_runtime = getattr(self, "container_runtime", None)
-                local_allowlist = getattr(self, "local_plugins", None)
-                if local_allowlist is None:
-                    local_allowlist = load_local_plugins_allowlist()
+                verified_artifact_identity: dict[str, Any] | None = None
 
                 manifest: dict[str, Any] | None = (
                     dict(trial["manifest"])
@@ -2171,36 +2256,40 @@ class Supervisor:
                                 json.loads(describe_out)
                             )
                     elif execution_mode == "local_process":
-                        req_pkg = trial.get("package_path")
-                        if not plugin_id and req_pkg:
-                            target_resolved = Path(str(req_pkg).strip()).resolve()
-                            for cand_id in local_allowlist:
-                                cand_dir = resolve_local_plugin_package_dir(
-                                    cand_id, local_allowlist
-                                )
-                                if cand_dir == target_resolved:
-                                    plugin_id = cand_id
-                                    break
-                        if not plugin_id:
-                            raise InputMismatchError(
-                                "本地训练器包不在训练节点 TRAINING_LOCAL_PLUGINS 白名单内"
+                        discovered = self.refresh_local_plugins()
+                        raw_artifact_identity = trial.get("artifact_identity")
+                        if not isinstance(raw_artifact_identity, Mapping):
+                            raise LocalPluginTrustError(
+                                "本地试训任务缺少冻结的 artifact_identity"
                             )
-                        package_dir = resolve_local_plugin_package_dir(
-                            plugin_id,
-                            local_allowlist,
-                            requested_package_dir=req_pkg,
-                        )
-                        if manifest is None:
-                            if package_dir is None:
-                                raise InputMismatchError(
-                                    f"本地训练器 {plugin_id!r} 未配置可信包目录"
+                        expected_pid = raw_artifact_identity.get("plugin_id")
+                        if plugin_id and expected_pid != plugin_id:
+                            raise LocalPluginTrustError(
+                                "本地试训任务的 plugin_id 与 artifact_identity 不一致"
+                            )
+                        req_pkg = trial.get("package_path")
+                        if isinstance(req_pkg, str) and req_pkg.strip():
+                            req_path = Path(req_pkg.strip())
+                            if req_path.is_symlink() or str(req_path.resolve()) != str(
+                                raw_artifact_identity.get("package_dir") or ""
+                            ):
+                                raise LocalPluginTrustError(
+                                    "本地试训任务的 package_path 与 artifact_identity 不一致"
                                 )
+                        verified_artifact_identity = verify_local_trainer_artifact(
+                            raw_artifact_identity,
+                            discovered=discovered,
+                            roots=getattr(self, "local_plugin_roots", None),
+                        )
+                        plugin_id = verified_artifact_identity["plugin_id"]
+                        package_dir = Path(verified_artifact_identity["package_dir"])
+                        if manifest is None:
                             manifest_file = package_dir / "manifest.json"
                             if (
                                 not manifest_file.is_file()
                                 or manifest_file.is_symlink()
                             ):
-                                raise InputMismatchError(
+                                raise LocalPluginTrustError(
                                     f"本地训练器包缺少合法的 manifest.json：{manifest_file}"
                                 )
                             manifest = json.loads(
@@ -2210,19 +2299,20 @@ class Supervisor:
                             raise InputMismatchError("训练器清单必须为 JSON 对象")
                         manifest = dict(manifest)
                         manifest.pop("artifact", None)
-                        if manifest.get(
-                            "manifest_schema"
-                        ) != "yoao-extension-manifest/v1" or (
-                            manifest.get("plugin_id")
-                            and manifest["plugin_id"] != plugin_id
+                        if (
+                            manifest.get("manifest_schema")
+                            != "yoao-extension-manifest/v1"
+                            or manifest.get("extension_point") != "trainer"
+                            or manifest.get("protocol_version") != "yoao-trainer/v1"
+                            or manifest.get("plugin_id") != plugin_id
                         ):
-                            raise InputMismatchError(
-                                "manifest.json 的 schema 或 plugin_id 与节点白名单标识不匹配"
+                            raise LocalPluginTrustError(
+                                "manifest.json 的 schema、扩展点、协议版本或 plugin_id 与已核验产物不匹配"
                             )
                         entrypoint = list(
                             resolve_local_plugin_entrypoint(
                                 plugin_id,
-                                local_allowlist,
+                                verified_artifact_identity,
                                 requested_entrypoint=manifest.get("entrypoint"),
                             )
                         )
@@ -2244,7 +2334,7 @@ class Supervisor:
                         else:
                             describe_out = self._run_local_oneshot_checked(
                                 plugin_id=plugin_id,
-                                allowlist=local_allowlist,
+                                approved_identity=verified_artifact_identity,
                                 entrypoint=entrypoint,
                                 args=["describe"],
                                 cwd=package_dir,
@@ -2294,7 +2384,10 @@ class Supervisor:
                         )
                         val_out = container_runtime.run_oneshot(val_spec)
                     else:
-                        assert plugin_id is not None
+                        assert (
+                            plugin_id is not None
+                            and verified_artifact_identity is not None
+                        )
                         mem_mb = (
                             int(resource_cfg["memory_mb"])
                             if isinstance(resource_cfg.get("memory_mb"), int)
@@ -2302,7 +2395,7 @@ class Supervisor:
                         )
                         val_out = self._run_local_oneshot_checked(
                             plugin_id=plugin_id,
-                            allowlist=local_allowlist,
+                            approved_identity=verified_artifact_identity,
                             entrypoint=entrypoint,
                             args=[
                                 "validate-config",
@@ -2376,7 +2469,10 @@ class Supervisor:
                             container_runtime, container_spec
                         )
                     else:
-                        assert plugin_id is not None
+                        assert (
+                            plugin_id is not None
+                            and verified_artifact_identity is not None
+                        )
                         lock_fd = self.lock.fileno() if self.lock is not None else None
                         mem_mb = (
                             int(resource_cfg["memory_mb"])
@@ -2385,7 +2481,7 @@ class Supervisor:
                         )
                         handle = launch_local_process(
                             plugin_id=plugin_id,
-                            allowlist=local_allowlist,
+                            approved_identity=verified_artifact_identity,
                             requested_entrypoint=entrypoint,
                             args=[
                                 "train",
@@ -2521,6 +2617,8 @@ class Supervisor:
                         "trial_evidence": evidence,
                         "logs": list(state_box["logs"]),
                     }
+                    if verified_artifact_identity is not None:
+                        finish_payload["artifact_identity"] = verified_artifact_identity
                 except StopTraining:
                     finish_payload = {
                         **self.trial_fence(journal),

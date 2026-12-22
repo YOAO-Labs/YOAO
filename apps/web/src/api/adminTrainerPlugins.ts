@@ -1,30 +1,21 @@
 import { apiClient } from "./client";
-import type {
-  QualifyTrainerPluginRequest,
-  RegisterTrainerPluginRequest,
-  TrainerPluginRecord,
-  TransitionTrainerPluginRequest,
-} from "./generated/types.gen";
+import type { TrainerPluginRecord, TransitionTrainerPluginRequest } from "./generated/types.gen";
 
-export type {
-  QualifyTrainerPluginRequest,
-  RegisterTrainerPluginRequest,
-  TrainerPluginRecord,
-  TransitionTrainerPluginRequest,
-};
+export type { TrainerPluginRecord, TransitionTrainerPluginRequest };
 
 export interface StartTrainerTrialRequest {
   execution_mode: "container" | "local_process";
   image?: string | null;
-  package_path?: string | null;
   plugin_id?: string | null;
   catalog_id?: string | null;
   target_resource_id?: string | null;
+  artifact_digest?: string | null;
   auto_enable?: boolean | null;
 }
 
 export interface RetryTrainerPluginTrialRequest {
   target_resource_id?: string | null;
+  artifact_digest?: string | null;
   auto_enable?: boolean | null;
 }
 
@@ -56,7 +47,7 @@ export interface TrainerTrialJobOut {
   plugin_id: string | null;
   execution_mode: "container" | "local_process";
   artifact: string | null;
-  package_path: string | null;
+  artifact_identity?: Record<string, unknown> | null;
   source_tier: "official" | "third_party";
   security_profile: "default" | "strict";
   auto_enable: boolean;
@@ -88,13 +79,6 @@ export const adminTrainerPluginsApi = {
     ),
   get: (pluginId: string) =>
     apiClient.get<TrainerPluginRecord>(`/admin/trainer-plugins/${encodeURIComponent(pluginId)}`),
-  register: (payload: RegisterTrainerPluginRequest) =>
-    apiClient.silentPost<TrainerPluginRecord>("/admin/trainer-plugins", payload),
-  qualify: (pluginId: string, payload: QualifyTrainerPluginRequest) =>
-    apiClient.silentPost<TrainerPluginRecord>(
-      `/admin/trainer-plugins/${encodeURIComponent(pluginId)}/qualify`,
-      payload,
-    ),
   enable: (pluginId: string, expectedRevision: number) =>
     apiClient.silentPost<TrainerPluginRecord>(
       `/admin/trainer-plugins/${encodeURIComponent(pluginId)}/enable`,

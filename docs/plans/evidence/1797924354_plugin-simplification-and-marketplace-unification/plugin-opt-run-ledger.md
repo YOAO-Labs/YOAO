@@ -231,3 +231,44 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
    - **Personal mode (`YOAO_EDITION=personal`)**: restarted stack with `YOAO_EDITION=personal`; `GET /api/v1/auth/me` returned `edition: "personal"`; newly created image project immediately listed active `W3a Live Tokenless 18121` with **0** rows in `public.project_ml_backend_pool`; newly created `lidar` project excluded it; explicit disable (`enabled: false`) immediately removed it from project availability.
 3. **Live Browser Verification (`agent-browser --session w3a-verify`, 0 console/page errors) & Temporary Review Screenshots (Design Gate PASS)**:
    - Inspected `scratch/w3a-01-market-catalog.png` through `scratch/w3a-07-official-install-modal.png` via `read_file`: clean flat catalog header (0 role badge, 0 gate counter, 0 legacy browser migration banner), right-side 2-tab Sheet drawer (`概览` / `配置`) over dimmed catalog with Escape dismissal, clean flat instances table, crisp single-confirmation `确认断开「W3a Live Tokenized 18122」` dialog leaving external `:18122` alive (`HTTP 200`), zero nested cards, zero console errors. All live processes and browser sessions retired cleanly.
+
+---
+
+## Wave W3b — 训练器由执行器自动核验
+
+- **Date**: 2026-12-22
+- **Migration**: `bo0578 -> bo0579` (`apps/api/alembic/versions/0579_w3b_trainer_auto_verify_and_approved_artifacts.py` & `apps/api/alembic/sql/0579_w3b_trainer_auto_verify_and_approved_artifacts.sql`, plus `yoao_learning_v1.list_approved_local_trainer_artifacts(text, text)` registered in `infra/docker/{m2b-runtime-grants,module-data-grants,ordinary-runtime-verify}.sql`).
+- **Sibling Repo Commits**:
+  - `third-party/YOAO-Docs` (`feat/w3b-trainer-auto-verify`): `68b4072` (17 files, 865 API routes synced, `TRAINING_LOCAL_PLUGINS_*` removed, `TRAINING_LOCAL_PLUGIN_ROOTS` documented, `check:all` + `vitepress build` PASS).
+
+### Baseline vs Candidate (W3b Comparison Gate)
+
+| Dimension                                    | Baseline (`bo0578`)                                                                                   | W3b Candidate (`bo0579`)                                                                                                                                                                             | Verdict |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Manual register / JSON paste / report upload | `POST /admin/trainer-plugins` + `/qualify` + `TrainerRegisterModal` JSON paste & qualification upload | All removed (`405`/`404`, `TrainerRegisterModal.tsx` deleted); single `"执行器自动核验接入"` flow                                                                                                    | PASS    |
+| Local trainer allowlist & executor restart   | `TRAINING_LOCAL_PLUGINS_FILE` / `_JSON` + `local-plugins.json` + manual restart                       | Zero allowlist file, zero restart; dynamic `discover_local_trainer_plugins` per poll + heartbeat `approved_local_plugins` sync                                                                       | PASS    |
+| No-Docker local trainer onboarding           | Required Docker image or manual host `packagePath` input                                              | `TRAINING_CONTAINER_RUNTIME=none` reports `execution_modes: ["local_process"]` + `discovered_local_plugins`; UI selects online slot & package directly (0 manual `packagePath` input)                | PASS    |
+| Tamper & cross-node enforcement              | Manifest hash only / static allowlist                                                                 | Full-tree `package_digest` + node-scoped `approved_artifact` verified on both API claim (training & preview) and executor pre-launch; live code tamper changes digest without restart & blocks claim | PASS    |
+| Revocation & duplicate trial protection      | Restart needed for local allowlist revocation                                                         | `disable` clears `approved_local_plugins` immediately on next `/claim` without restart; `enqueue_trainer_trial_job` dedups `(plugin_id, target_resource_id, package_digest)`                         | PASS    |
+
+### Unit & Contract Gate
+
+- OpenAPI & Web/SDK codegen: `pnpm openapi:export`, `pnpm openapi:check`, `pnpm codegen` PASS.
+- Backend pytest (`yoao_wt_0afce056643c7cb2_test` at `bo0579`): `test_w3b_trainer_auto_verify.py`, `test_trainer_trial_qualification.py`, `test_training_node_provisioning.py`, `test_training_parameters.py`, `test_training_runs.py` — **47/47 passed**.
+- Training Executor pytest (`apps/training-executor`): **33/33 passed** (`test_local_trainer_discovery_and_trust.py`, `test_trainer_trial_execution.py`, `test_host_supervisor_guards.py`, etc.); `ruff check` PASS.
+- Python SDK (`packages/python-sdk`): `test_trainer_plugins.py`, `test_openapi_contract.py`, `test_discovery.py`, `test_trainer_trial.py` — **47/47 passed** (3 pre-existing W2 inference contract test failures left out of W3b scope for W5).
+- Web checks: `pnpm --filter web typecheck` PASS, `pnpm --filter web lint:css-tokens` PASS, `pnpm --filter web lint` PASS, Vitest (`PluginMarket` + `Training`) — **26/26 files, 249/249 tests passed**.
+
+### Live Verification & Visual Design Gate
+
+1. **Real `bo0578 -> bo0579` Upgrade (`yoao_wt_0afce056643c7cb2_dev`)**:
+   - Upgraded cleanly via `dev:worktree -- init --mode dev`, including hardened `aap_app` role grants and `ordinary-runtime-verify.sql`.
+2. **Real Live No-Docker Executor Auto-Verification (`scratch/w3b_live_verify.py` against live `:8100`)**:
+   - Verified `POST /api/v1/admin/trainer-plugins` (`405`) and `POST /api/v1/admin/trainer-plugins/{id}/qualify` (`404`) removed.
+   - Started real `training_executor.worker` with `TRAINING_CONTAINER_RUNTIME=none` and `TRAINING_LOCAL_PLUGIN_ROOTS=/tmp/yoao-w3b-live-trainers` (zero Docker, zero `local-plugins.json`).
+   - Verified live slot `w3b-local-node/cpu-0` reported `execution_modes: ["local_process"]` and `discovered_local_plugins` with `yoao.trainer.w3b-live` (`package_digest: dce7d2805cb4b8b8...`).
+   - Enqueued trial `3a99385c-b8e7-4b66-b362-026c510524e1` -> real executor ran `describe` + `validate-config` + fixed-fixture `train` (`trial_published=False`) -> plugin auto-enabled with frozen `approved_artifact.package_digest == dce7d2805cb4b8b8...`.
+   - Verified live post-approval tamper (`trainer_main.py` modified without touching `manifest.json`): executor dynamically updated reported `package_digest` (`dce7d2805cb4b8b8 -> 4a4d4b36ec903c2f`) without restart, and mismatched queued trial was refused by claim matching.
+   - Verified live revocation: `disable` immediately emptied `approved_local_plugins` (`["yoao.trainer.w3b-live"] -> []`) on `/api/v1/internal/training/claim` without restarting executor.
+3. **Live Browser Verification (`agent-browser --session w3b-verify`, `super_admin`, 0 console errors) & Temporary Review Screenshots (Design Gate PASS)**:
+   - Inspected `scratch/w3b-01-trainer-drawer.png`, `scratch/w3b-02-local-onboard-modal.png`, and `scratch/w3b-03-governance-detail.png` via `read_file`: `"手动登记训练器清单"` removed from trainer drawer `配置` tab; `"执行器自动核验接入"` auto-selected live `w3b-local-node/cpu-0` (`本机进程`) and discovered `yoao.trainer.w3b-live` with zero manual `packagePath` input; governance detail displayed `已核验本机包制品身份` (`package_digest` prefix + copy button) and zero manual qualify buttons; flat sections, zero nested cards, zero console errors. Temporary executor, browser session, and `dev:worktree` retired cleanly.

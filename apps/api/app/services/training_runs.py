@@ -307,12 +307,26 @@ def runtime_compatible(config, runtime):
     if not isinstance(modes, list) or execution_mode not in modes:
         return False
     if execution_mode == "local_process":
+        from app.services.trainer_plugins import local_artifact_identity_matches
+
         plugin_id = plugin.get("plugin_id")
-        allowed = runtime.get("allowed_local_plugins", [])
-        if (
-            not isinstance(plugin_id, str)
-            or not isinstance(allowed, list)
-            or plugin_id not in allowed
+        approved = plugin.get("approved_artifact")
+        discovered = runtime.get("discovered_local_plugins")
+        if not isinstance(plugin_id, str) or not isinstance(discovered, list):
+            return False
+        runtime_node_id = str(runtime.get("node_id") or "").strip() or None
+        if isinstance(approved, dict):
+            if not any(
+                isinstance(entry, dict)
+                and local_artifact_identity_matches(
+                    approved, entry, node_id=runtime_node_id
+                )
+                for entry in discovered
+            ):
+                return False
+        elif not any(
+            isinstance(entry, dict) and entry.get("plugin_id") == plugin_id
+            for entry in discovered
         ):
             return False
     if plugin.get("requires_gpu", True):
@@ -486,6 +500,12 @@ async def _frozen_plugin_config(
             "version": plugin.version,
             "execution_mode": plugin.execution_mode,
             "artifact": plugin.artifact,
+            **(
+                {"approved_artifact": dict(plugin.approved_artifact)}
+                if plugin.execution_mode == "local_process"
+                and isinstance(plugin.approved_artifact, dict)
+                else {}
+            ),
             "entrypoint": list(plugin.entrypoint),
             "resource": dict(plugin.resource),
             "capabilities": list(plugin.capabilities),
@@ -1132,7 +1152,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 "lease_token_sha256": "0" * 64,
                 "recover_only": True,
                 "execution_modes": [],
-                "allowed_local_plugins": [],
+                "discovered_local_plugins": [],
             }
         )
         if running_trials.get("busy") or running_trials.get("job") is not None:
@@ -1155,18 +1175,36 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         if attempt is None or attempt.run_id != run.id:
             raise HTTPException(status_code=409, detail="执行尝试不属于当前训练实验")
         if db is not None and hasattr(db, "scalar"):
+            from app.services.trainer_plugins import (
+                verify_local_plugin_matches_runtime,
+                verify_record_qualification_evidence,
+            )
+
             plugin_id = plugin_cfg.get("plugin_id")
             current_plugin = (
                 await TrainerPluginsPostgresData(db).get_plugin(plugin_id)
                 if isinstance(plugin_id, str) and plugin_id
                 else None
             )
+            qualification_ok = False
+            if current_plugin is not None:
+                try:
+                    verify_record_qualification_evidence(current_plugin)
+                    qualification_ok = True
+                except ValueError:
+                    qualification_ok = False
             if (
                 current_plugin is None
                 or current_plugin.status != "enabled"
+                or not qualification_ok
                 or current_plugin.capabilities_digest
                 != plugin_cfg.get("capabilities_digest")
                 or current_plugin.artifact != plugin_cfg.get("artifact")
+                or (
+                    current_plugin.execution_mode == "local_process"
+                    and current_plugin.approved_artifact
+                    != plugin_cfg.get("approved_artifact")
+                )
             ):
                 await mark_terminal(
                     db,
@@ -1175,6 +1213,12 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     "cancelled",
                     "训练器插件已停用、退役或定义已变更，取消排队作业",
                 )
+                continue
+            if not verify_local_plugin_matches_runtime(
+                current_plugin,
+                body.runtime if isinstance(body.runtime, dict) else None,
+                resource_id=body.resource_id,
+            ):
                 continue
         try:
             attempt_storage_owner(run, attempt)
@@ -2167,21 +2211,23 @@ async def claim_trial_for_executor(db, body) -> dict | None:
     modes = [
         str(m) for m in (runtime.get("execution_modes") or []) if isinstance(m, str)
     ]
-    allowed_local = [
-        str(p)
-        for p in (runtime.get("allowed_local_plugins") or [])
-        if isinstance(p, str)
+    discovered_local = [
+        dict(item)
+        for item in (runtime.get("discovered_local_plugins") or [])
+        if isinstance(item, dict)
     ]
+    node_id = str(runtime.get("node_id") or "").strip() or None
     outcome = await TrainerPluginsPostgresData(db).claim_trial_job(
         {
             "resource_id": body.resource_id,
+            "node_id": node_id,
             "executor_id": body.executor_id,
             "boot_id": str(body.boot_id),
             "claim_id": str(body.claim_id),
             "lease_token_sha256": token_sha,
             "recover_only": bool(body.recover_only or draining),
             "execution_modes": modes,
-            "allowed_local_plugins": allowed_local,
+            "discovered_local_plugins": discovered_local,
         }
     )
     job = outcome.get("job")
@@ -2194,6 +2240,7 @@ async def claim_trial_for_executor(db, body) -> dict | None:
         "plugin_id": job.get("plugin_id"),
         "image": job.get("artifact"),
         "package_path": job.get("package_path"),
+        "artifact_identity": job.get("artifact_identity"),
         "manifest": job.get("manifest"),
         "capabilities_snapshot": job.get("capabilities_snapshot"),
         "timeout_seconds": 180.0,
@@ -2280,6 +2327,28 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
             clean_manifest.pop("artifact", None)
             caps_model = TrainerCapabilitiesV1.model_validate(raw_caps)
             exec_mode = existing["execution_mode"]
+            verified_identity: dict[str, Any] | None = None
+            if exec_mode == "local_process":
+                from app.services.trainer_plugins import (
+                    local_artifact_identity_matches,
+                    normalize_local_artifact_identity,
+                )
+
+                expected_identity = existing.get("artifact_identity")
+                reported_identity = body.artifact_identity or expected_identity
+                if not isinstance(expected_identity, dict):
+                    raise ValueError("本地试训任务缺少冻结的制品身份")
+                verified_identity = normalize_local_artifact_identity(
+                    reported_identity,
+                    expected_plugin_id=expected_identity.get("plugin_id"),
+                    fallback_node_id=expected_identity.get("node_id"),
+                    fallback_resource_id=existing.get("resource_id")
+                    or expected_identity.get("resource_id"),
+                )
+                if not local_artifact_identity_matches(
+                    expected_identity, verified_identity
+                ):
+                    raise ValueError("执行器上报的本地制品摘要与冻结试训目标不一致")
             reg_payload = validate_registration_payload(
                 RegisterTrainerPluginRequest(
                     manifest=clean_manifest,
@@ -2287,9 +2356,9 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                     execution_mode=exec_mode,
                     source_tier=existing["source_tier"],
                     artifact=existing.get("artifact"),
+                    approved_artifact=verified_identity,
                 ),
                 enforce_catalog_source_tier=True,
-                local_allowlisted=(exec_mode == "local_process"),
             )
             plugin_id = reg_payload["plugin_id"]
             registered = await store.register_plugin(reg_payload)
@@ -2359,6 +2428,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                 "plugin_id": plugin_id,
                 "manifest": body.manifest,
                 "capabilities_snapshot": body.capabilities_snapshot,
+                "artifact_identity": body.artifact_identity,
                 "trial_evidence": body.trial_evidence,
                 "qualification_report": report,
                 "qualification_report_sha256": report_sha,

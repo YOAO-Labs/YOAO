@@ -30,7 +30,8 @@ def test_scrubbed_local_env_strips_control_secrets_and_pins_gpu() -> None:
         extra={
             "SECRET_KEY": "leaked",
             "TRAINING_EXECUTOR_TOKEN": "leaked",
-            "TRAINING_LEASE_SIGNING_KEY": "leaked",
+            "YOAO_MASTER_KEY": "leaked",
+            "YOAO_DERIVED_CREDENTIAL_FILE": "/tmp/leaked.cap",
             "CUSTOM_SAFE": "ok",
         },
         base_env={"PATH": "/usr/bin", "DATABASE_URL": "postgres://secret"},
@@ -41,7 +42,8 @@ def test_scrubbed_local_env_strips_control_secrets_and_pins_gpu() -> None:
         "SECRET_KEY",
         "DATABASE_URL",
         "TRAINING_EXECUTOR_TOKEN",
-        "TRAINING_LEASE_SIGNING_KEY",
+        "YOAO_MASTER_KEY",
+        "YOAO_DERIVED_CREDENTIAL_FILE",
     ):
         assert forbidden not in env
 

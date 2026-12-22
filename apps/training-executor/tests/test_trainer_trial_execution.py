@@ -17,7 +17,11 @@ from yoao.container_runtime import (
 )
 from yoao.errors import SDKError
 
-from training_executor.plugin_runner import LeaseRetainedError
+from training_executor.plugin_runner import (
+    LeaseRetainedError,
+    LocalPluginTrustError,
+    verify_local_trainer_artifact,
+)
 from training_executor.worker import Supervisor
 
 
@@ -26,7 +30,7 @@ def _make_supervisor(
     monkeypatch: pytest.MonkeyPatch,
     *,
     container_runtime: Any = None,
-    local_plugins: dict[str, Any] | None = None,
+    plugin_roots: list[Path] | None = None,
 ) -> tuple[Supervisor, list[tuple[str, dict[str, Any]]]]:
     state_dir = tmp_path / "state"
     monkeypatch.setenv("TRAINING_DEVICE_KIND", "cpu")
@@ -37,10 +41,15 @@ def _make_supervisor(
     monkeypatch.setenv(
         "TRAINING_API_URL", "http://127.0.0.1:9999/api/v1/internal/training"
     )
-    if local_plugins is not None:
-        monkeypatch.setenv("TRAINING_LOCAL_PLUGINS_JSON", json.dumps(local_plugins))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("YOAO_DATA_DIR", raising=False)
+    if plugin_roots is not None:
+        monkeypatch.setenv(
+            "TRAINING_LOCAL_PLUGIN_ROOTS",
+            ":".join(str(p) for p in plugin_roots),
+        )
     else:
-        monkeypatch.delenv("TRAINING_LOCAL_PLUGINS_JSON", raising=False)
+        monkeypatch.delenv("TRAINING_LOCAL_PLUGIN_ROOTS", raising=False)
 
     sup = Supervisor(container_runtime=container_runtime)
     api_calls: list[tuple[str, dict[str, Any]]] = []
@@ -322,8 +331,9 @@ def test_executor_trial_recovery_retains_lease_when_container_exit_unconfirmed(
 def test_executor_local_process_trial_describe_pass_train_fail_and_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pkg_dir = tmp_path / "trusted_pkg"
-    pkg_dir.mkdir()
+    plugin_root = tmp_path / "plugins"
+    pkg_dir = plugin_root / "trusted_pkg"
+    pkg_dir.mkdir(parents=True)
     script = pkg_dir / "cli.py"
     script.write_text(
         """
@@ -373,16 +383,14 @@ if cmd == "train":
         encoding="utf-8",
     )
 
-    allowlist = {
-        "yoao.trainer.local-demo": {
-            "entrypoint": [sys.executable, str(script)],
-            "package_dir": str(pkg_dir),
-        }
-    }
     sup, api_calls = _make_supervisor(
-        tmp_path, monkeypatch, container_runtime=None, local_plugins=allowlist
+        tmp_path, monkeypatch, container_runtime=None, plugin_roots=[plugin_root]
     )
     try:
+        discovered = sup.discovered_local_plugins
+        assert len(discovered) == 1
+        frozen_identity = discovered[0]
+        assert frozen_identity["plugin_id"] == "yoao.trainer.local-demo"
         trial_id = str(uuid.uuid4())
         journal = {
             "claim": {
@@ -396,7 +404,7 @@ if cmd == "train":
                 "trial_id": trial_id,
                 "lease_token": "l" * 64,
                 "execution_mode": "local_process",
-                "package_path": str(pkg_dir),
+                "artifact_identity": frozen_identity,
             },
             "phase": "preparing",
         }
@@ -472,49 +480,63 @@ def test_r10_trial_chunked_sequence_logs_never_exceed_500_and_never_duplicate(
         sup.close()
 
 
-def test_r10_trial_finish_422_retains_journal_and_local_plugins_allowlist_security(
+def test_r10_trial_finish_422_retains_journal_and_local_artifact_integrity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R10: HTTP 422 on trial /finish must NOT mark finished or delete journal; TRAINING_LOCAL_PLUGINS_FILE enforces mode/symlink/sha256."""
+    """R10: HTTP 422 on trial /finish must NOT mark finished or delete journal; local artifact verification catches lockfile, helper, and symlink tampering."""
     import httpx
-    from training_executor.plugin_runner import load_local_plugins_allowlist
+    from training_executor.plugin_runner import discover_local_trainer_plugins
 
-    pkg_dir = tmp_path / "pkg"
-    pkg_dir.mkdir()
+    plugin_root = tmp_path / "plugins"
+    pkg_dir = plugin_root / "pkg"
+    pkg_dir.mkdir(parents=True)
     (pkg_dir / "uv.lock").write_text("lock-v1\n", encoding="utf-8")
-    good_lock_sha = __import__("hashlib").sha256(b"lock-v1\n").hexdigest()
-
-    allow_file = tmp_path / "local-plugins.json"
-    allow_file.write_text(
+    (pkg_dir / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (pkg_dir / "cli.py").write_text("import helper\n", encoding="utf-8")
+    (pkg_dir / "manifest.json").write_text(
         json.dumps(
             {
-                "yoao.trainer.demo": {
-                    "entrypoint": [sys.executable, "-m", "demo"],
-                    "package_dir": str(pkg_dir),
-                    "lockfile_sha256": good_lock_sha,
-                }
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "trainer",
+                "protocol_version": "yoao-trainer/v1",
+                "plugin_id": "yoao.trainer.demo",
+                "version": "1.0.0",
+                "display_name": "Demo",
+                "entrypoint": [sys.executable, "cli.py"],
             }
         ),
         encoding="utf-8",
     )
-    allow_file.chmod(0o666)
-    with pytest.raises(ValueError, match="group/world writable"):
-        load_local_plugins_allowlist({"TRAINING_LOCAL_PLUGINS_FILE": str(allow_file)})
 
-    allow_file.chmod(0o600)
-    sym_allow = tmp_path / "sym-plugins.json"
-    sym_allow.symlink_to(allow_file)
-    with pytest.raises(ValueError, match="symlink"):
-        load_local_plugins_allowlist({"TRAINING_LOCAL_PLUGINS_FILE": str(sym_allow)})
-
-    loaded = load_local_plugins_allowlist(
-        {"TRAINING_LOCAL_PLUGINS_FILE": str(allow_file)}
+    discovered = discover_local_trainer_plugins([plugin_root])
+    assert len(discovered) == 1
+    expected = discovered[0]
+    assert (
+        verify_local_trainer_artifact(expected, roots=[plugin_root])["package_digest"]
+        == expected["package_digest"]
     )
-    assert "yoao.trainer.demo" in loaded
 
     (pkg_dir / "uv.lock").write_text("tampered\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="lockfile_sha256 mismatch"):
-        load_local_plugins_allowlist({"TRAINING_LOCAL_PLUGINS_FILE": str(allow_file)})
+    with pytest.raises(LocalPluginTrustError, match="lockfile_sha256 mismatch"):
+        verify_local_trainer_artifact(expected, roots=[plugin_root])
+
+    (pkg_dir / "uv.lock").write_text("lock-v1\n", encoding="utf-8")
+    (pkg_dir / "helper.py").write_text("VALUE = 2\n", encoding="utf-8")
+    with pytest.raises(LocalPluginTrustError, match="package_digest mismatch"):
+        verify_local_trainer_artifact(expected, roots=[plugin_root])
+
+    (pkg_dir / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (pkg_dir / "escape_link").symlink_to(outside)
+    with pytest.raises(LocalPluginTrustError, match="escaping package_dir"):
+        verify_local_trainer_artifact(expected, roots=[plugin_root])
+    (pkg_dir / "escape_link").unlink()
+
+    sym_pkg = plugin_root / "sym_pkg"
+    sym_pkg.symlink_to(pkg_dir)
+    with pytest.raises(LocalPluginTrustError, match="symlink"):
+        verify_local_trainer_artifact({**expected, "package_dir": str(sym_pkg)})
 
     sup, _ = _make_supervisor(tmp_path, monkeypatch, container_runtime=None)
     try:

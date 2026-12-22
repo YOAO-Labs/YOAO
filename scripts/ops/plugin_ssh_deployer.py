@@ -3284,17 +3284,6 @@ def provision_remote_training_node(
                     f"{effective_repo_root}/apps/training-executor/.venv/bin/python"
                 )
 
-    remote_local_plugins_file: str | None = None
-    lp_rc, lp_out, _ = _exec_fixed(
-        client,
-        'if [ -f "$HOME/.config/yoao-training-slots/local-plugins.json" ]; then realpath "$HOME/.config/yoao-training-slots/local-plugins.json"; fi',
-        timeout=10,
-    )
-    if lp_rc == 0 and lp_out.strip():
-        cand_lp = lp_out.strip().splitlines()[-1].strip()
-        if cand_lp.startswith("/"):
-            remote_local_plugins_file = cand_lp
-
     sftp = client.open_sftp()
     try:
         if unit_template_text:
@@ -3403,10 +3392,6 @@ def provision_remote_training_node(
                     f"TRAINING_EXECUTOR_TOKEN_FILE={token_path}",
                 ]
             )
-            if remote_local_plugins_file:
-                env_lines.append(
-                    f"TRAINING_LOCAL_PLUGINS_FILE={remote_local_plugins_file}"
-                )
             with sftp.open(env_path, "wb") as handle:
                 handle.write(("\n".join(env_lines) + "\n").encode("utf-8"))
             sftp.chmod(env_path, 0o600)

@@ -101,6 +101,10 @@ class LeaseRetainedError(RuntimeError):
     """Raised when a managed job fails to confirm exit so its lease must remain held."""
 
 
+class LocalPluginTrustError(InputMismatchError):
+    """Raised when a local trainer artifact fails discovery, approval, or on-disk integrity checks."""
+
+
 @runtime_checkable
 class JobHandle(Protocol):
     pid: int | str
@@ -242,178 +246,776 @@ def validate_plugin_entrypoint(
     return tuple(items)
 
 
-def _parse_local_plugins_payload(raw_text: str) -> dict[str, dict[str, Any]]:
-    try:
-        parsed = json.loads(raw_text)
-    except ValueError as exc:
-        raise ValueError("TRAINING_LOCAL_PLUGINS payload must be valid JSON") from exc
-    if not isinstance(parsed, dict):
-        raise ValueError("TRAINING_LOCAL_PLUGINS payload must be a JSON object")
-    allowlist: dict[str, dict[str, Any]] = {}
-    for plugin_id, entry in parsed.items():
-        if (
-            not isinstance(plugin_id, str)
-            or not plugin_id.strip()
-            or plugin_id != plugin_id.strip()
-            or len(plugin_id) > 128
-            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in plugin_id)
-        ):
-            raise ValueError("Local plugin identifier is invalid")
-        if not isinstance(entry, dict) or "entrypoint" not in entry:
-            raise ValueError(f"Local plugin {plugin_id!r} must declare an entrypoint")
-        validated = validate_plugin_entrypoint(
-            entry["entrypoint"], allow_absolute_head=True
+_TRAINER_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
+_TRAINER_EXTENSION_POINT = "trainer"
+_TRAINER_PROTOCOL_VERSION = "yoao-trainer/v1"
+_LOCKFILE_CANDIDATES = (
+    "uv.lock",
+    "poetry.lock",
+    "requirements.lock",
+    "requirements.txt",
+    "pyproject.toml",
+)
+_PACKAGE_DIGEST_SKIP_DIRS = frozenset(
+    {".git", ".venv", "venv", "__pycache__", ".pytest_cache"}
+)
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_UV_VALUE_FLAGS = frozenset(
+    {
+        "--directory",
+        "--project",
+        "--python",
+        "-p",
+        "--with",
+        "--with-editable",
+        "--with-requirements",
+        "--group",
+        "--only-group",
+        "--no-group",
+        "--extra",
+        "--package",
+        "--index-url",
+        "--extra-index-url",
+        "--cache-dir",
+        "--config-file",
+        "--env-file",
+    }
+)
+_IDENTITY_COMPARE_FIELDS = (
+    "plugin_id",
+    "package_dir",
+    "entrypoint",
+    "manifest_sha256",
+    "entrypoint_sha256",
+    "lockfile_sha256",
+    "package_digest",
+)
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _validate_plugin_id(raw: Any) -> str:
+    if (
+        not isinstance(raw, str)
+        or not raw.strip()
+        or raw != raw.strip()
+        or len(raw) > 128
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw)
+        or "/" in raw
+        or "\\" in raw
+        or ".." in raw
+    ):
+        raise LocalPluginTrustError("Local trainer plugin_id is invalid")
+    return raw
+
+
+def _normalize_hex64(
+    raw: Any, field_name: str, *, allow_none: bool = False
+) -> str | None:
+    if raw is None:
+        if allow_none:
+            return None
+        raise LocalPluginTrustError(f"Local trainer {field_name} is required")
+    if not isinstance(raw, str):
+        raise LocalPluginTrustError(
+            f"Local trainer {field_name} must be a 64-hex sha256 string"
         )
-        allowlist[plugin_id] = {**entry, "entrypoint": list(validated)}
-    return allowlist
+    cleaned = raw.strip().lower()
+    if _HEX64_RE.fullmatch(cleaned) is None:
+        raise LocalPluginTrustError(
+            f"Local trainer {field_name} must be a 64-hex sha256 string"
+        )
+    return cleaned
 
 
-def _verify_local_plugins_file_security(path: Path) -> None:
-    """Enforce symlink, regular-file, ownership, and non-group/world-writable checks on TRAINING_LOCAL_PLUGINS_FILE."""
-    if path.is_symlink():
-        raise ValueError(f"TRAINING_LOCAL_PLUGINS_FILE must not be a symlink: {path}")
-    st = path.lstat()
-    if not stat.S_ISREG(st.st_mode):
-        raise ValueError(f"TRAINING_LOCAL_PLUGINS_FILE must be a regular file: {path}")
-    if os.name == "posix":
-        euid = os.geteuid()
-        if st.st_uid not in {euid, 0}:
-            raise ValueError(
-                f"TRAINING_LOCAL_PLUGINS_FILE owner uid={st.st_uid} does not match executor uid={euid} or root"
+def _validate_entrypoint_paths(entrypoint: Sequence[str], package_dir: Path) -> None:
+    for arg in entrypoint:
+        if ".." in Path(arg).parts:
+            raise LocalPluginTrustError(
+                f"Local trainer entrypoint must not contain upward path traversal: {arg}"
             )
-        if st.st_mode & 0o022:
-            raise ValueError(
-                f"TRAINING_LOCAL_PLUGINS_FILE must not be group/world writable (mode={oct(st.st_mode & 0o777)}): {path}"
+    if not package_dir.is_dir():
+        raise LocalPluginTrustError(
+            f"Local trainer package_dir does not exist: {package_dir}"
+        )
+
+
+def _resolve_module_file(module_name: str, package_dir: Path) -> Path | None:
+    parts = module_name.split(".")
+    if not parts or any(not part.isidentifier() for part in parts):
+        raise LocalPluginTrustError(
+            f"Local trainer python -m target is invalid: {module_name!r}"
+        )
+    candidates = (
+        package_dir.joinpath(*parts).with_suffix(".py"),
+        package_dir.joinpath(*parts, "__main__.py"),
+        package_dir.joinpath(*parts, "__init__.py"),
+        package_dir.joinpath("src", *parts).with_suffix(".py"),
+        package_dir.joinpath("src", *parts, "__main__.py"),
+        package_dir.joinpath("src", *parts, "__init__.py"),
+    )
+    for candidate in candidates:
+        if candidate.is_symlink():
+            raise LocalPluginTrustError(
+                f"Local trainer entrypoint module must not be a symlink: {candidate}"
             )
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(package_dir):
+                raise LocalPluginTrustError(
+                    f"Local trainer entrypoint module escapes package_dir: {candidate}"
+                )
+            return resolved
+    return None
 
 
-def _verify_allowlist_entry_digests(plugin_id: str, entry: Mapping[str, Any]) -> None:
-    """Verify optional entrypoint_sha256 / lockfile_sha256 digests declared in a trusted local plugin entry."""
-    pkg_raw = entry.get("package_dir") or entry.get("cwd")
-    pkg_dir = (
-        Path(str(pkg_raw)).resolve()
-        if isinstance(pkg_raw, str) and pkg_raw.strip()
-        else None
+def _resolve_script_file(raw_path: str, package_dir: Path) -> Path | None:
+    parsed = Path(raw_path)
+    if ".." in parsed.parts:
+        raise LocalPluginTrustError(
+            f"Local trainer entrypoint path must not traverse upward: {raw_path}"
+        )
+    candidate = parsed if parsed.is_absolute() else (package_dir / parsed)
+    if candidate.is_symlink():
+        target = candidate.resolve()
+        if (
+            not parsed.is_absolute()
+            or candidate.parent.resolve().is_relative_to(package_dir)
+            or target.is_relative_to(package_dir)
+        ):
+            raise LocalPluginTrustError(
+                f"Local trainer entrypoint script must not be a symlink: {candidate}"
+            )
+        return None
+    if candidate.is_file():
+        resolved = candidate.resolve()
+        if resolved.is_relative_to(package_dir):
+            return resolved
+    return None
+
+
+def _resolve_entrypoint_file(
+    entrypoint: Sequence[str], package_dir: Path
+) -> Path | None:
+    if not entrypoint:
+        return None
+    head = entrypoint[0]
+    head_name = Path(head).name.lower()
+    if head_name == "uv":
+        idx = 1
+        while idx < len(entrypoint):
+            arg = entrypoint[idx]
+            if arg == "run":
+                idx += 1
+                break
+            if arg in _UV_VALUE_FLAGS:
+                idx += 2
+                continue
+            if arg.startswith("-"):
+                idx += 1
+                continue
+            return None
+        else:
+            return None
+        while idx < len(entrypoint):
+            arg = entrypoint[idx]
+            if arg == "--":
+                idx += 1
+                break
+            if arg in _UV_VALUE_FLAGS:
+                idx += 2
+                continue
+            if arg.startswith("-"):
+                idx += 1
+                continue
+            break
+        rest = entrypoint[idx:]
+        if not rest:
+            return None
+        direct = _resolve_script_file(rest[0], package_dir)
+        if direct is not None:
+            return direct
+        validate_plugin_entrypoint(rest, allow_absolute_head=True)
+        return _resolve_entrypoint_file(rest, package_dir)
+    if head_name.startswith("python") or head_name.startswith("pypy"):
+        args = entrypoint[1:]
+        idx = 0
+        while idx < len(args):
+            arg = args[idx]
+            if arg == "-m":
+                if idx + 1 >= len(args):
+                    return None
+                return _resolve_module_file(args[idx + 1], package_dir)
+            if arg == "--":
+                if idx + 1 < len(args):
+                    return _resolve_script_file(args[idx + 1], package_dir)
+                return None
+            if arg in _VALUE_PYTHON_FLAGS:
+                idx += 2
+                continue
+            if arg in _SAFE_PYTHON_FLAGS:
+                idx += 1
+                continue
+            if arg.startswith("-"):
+                return None
+            return _resolve_script_file(arg, package_dir)
+        return None
+    if head_name in {"node", "nodejs"}:
+        for arg in entrypoint[1:]:
+            if arg == "--":
+                continue
+            if not arg.startswith("-"):
+                return _resolve_script_file(arg, package_dir)
+        return None
+    return _resolve_script_file(head, package_dir)
+
+
+def _canonical_entrypoint_fallback_sha256(
+    entrypoint: Sequence[str], manifest_sha256: str
+) -> str:
+    payload = json.dumps(
+        {"entrypoint": list(entrypoint), "manifest_sha256": manifest_sha256},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _detect_lockfile(package_dir: Path) -> tuple[str | None, str | None]:
+    for candidate_name in _LOCKFILE_CANDIDATES:
+        candidate = package_dir / candidate_name
+        if candidate.is_symlink():
+            raise LocalPluginTrustError(
+                f"Local trainer lockfile must not be a symlink: {candidate}"
+            )
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(package_dir):
+                raise LocalPluginTrustError(
+                    f"Local trainer lockfile escapes package_dir: {candidate}"
+                )
+            return candidate_name, _sha256_file(resolved)
+    return None, None
+
+
+def _compute_package_digest(package_dir: Path) -> str:
+    root_resolved = package_dir.resolve()
+    file_entries: list[tuple[str, str]] = []
+    for dirpath, dirnames, filenames in os.walk(
+        root_resolved, topdown=True, followlinks=False
+    ):
+        kept_dirs: list[str] = []
+        for dirname in sorted(dirnames):
+            if dirname in _PACKAGE_DIGEST_SKIP_DIRS:
+                continue
+            full_dir = Path(dirpath) / dirname
+            if full_dir.is_symlink():
+                target = full_dir.resolve()
+                if not target.is_relative_to(root_resolved):
+                    raise LocalPluginTrustError(
+                        f"Local trainer package contains symlink escaping package_dir: {full_dir}"
+                    )
+                continue
+            kept_dirs.append(dirname)
+        dirnames[:] = kept_dirs
+        for filename in sorted(filenames):
+            if filename.endswith(".pyc"):
+                continue
+            full_path = Path(dirpath) / filename
+            if full_path.is_symlink():
+                target = full_path.resolve()
+                if not target.is_relative_to(root_resolved):
+                    raise LocalPluginTrustError(
+                        f"Local trainer package contains symlink escaping package_dir: {full_path}"
+                    )
+                continue
+            st = full_path.lstat()
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            rel_posix = full_path.relative_to(root_resolved).as_posix()
+            file_entries.append((rel_posix, _sha256_file(full_path)))
+    file_entries.sort(key=lambda item: item[0])
+    hasher = hashlib.sha256()
+    for rel_posix, file_sha in file_entries:
+        hasher.update(rel_posix.encode("utf-8"))
+        hasher.update(b"\x00")
+        hasher.update(file_sha.encode("ascii"))
+        hasher.update(b"\n")
+    return hasher.hexdigest()
+
+
+def inspect_local_trainer_package(
+    package_dir: Path,
+    *,
+    node_id: str | None = None,
+    resource_id: str | None = None,
+) -> dict[str, Any]:
+    raw_dir = Path(package_dir)
+    if raw_dir.is_symlink():
+        raise LocalPluginTrustError(
+            f"Local trainer package_dir must not be a symlink: {raw_dir}"
+        )
+    if not raw_dir.is_dir():
+        raise LocalPluginTrustError(
+            f"Local trainer package_dir does not exist: {raw_dir}"
+        )
+    resolved_dir = raw_dir.resolve()
+    manifest_path = resolved_dir / "manifest.json"
+    if manifest_path.is_symlink():
+        raise LocalPluginTrustError(
+            f"Local trainer manifest.json must not be a symlink: {manifest_path}"
+        )
+    if not manifest_path.is_file():
+        raise LocalPluginTrustError(
+            f"Local trainer manifest.json is missing: {manifest_path}"
+        )
+    if not manifest_path.resolve().is_relative_to(resolved_dir):
+        raise LocalPluginTrustError(
+            f"Local trainer manifest.json escapes package_dir: {manifest_path}"
+        )
+    if manifest_path.stat().st_size > 1024 * 1024:
+        raise LocalPluginTrustError(
+            f"Local trainer manifest.json exceeds size bound: {manifest_path}"
+        )
+    raw_manifest_bytes = manifest_path.read_bytes()
+    manifest_sha256 = hashlib.sha256(raw_manifest_bytes).hexdigest()
+    try:
+        manifest = json.loads(raw_manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise LocalPluginTrustError(
+            f"Local trainer manifest.json is not valid JSON: {manifest_path}"
+        ) from exc
+    if not isinstance(manifest, dict):
+        raise LocalPluginTrustError("Local trainer manifest.json must be a JSON object")
+    if (
+        manifest.get("manifest_schema") != _TRAINER_MANIFEST_SCHEMA
+        or manifest.get("extension_point") != _TRAINER_EXTENSION_POINT
+        or manifest.get("protocol_version") != _TRAINER_PROTOCOL_VERSION
+    ):
+        raise LocalPluginTrustError(
+            "Local trainer manifest.json does not match yoao-extension-manifest/v1 trainer yoao-trainer/v1"
+        )
+    plugin_id = _validate_plugin_id(manifest.get("plugin_id"))
+    raw_version = manifest.get("version")
+    if not isinstance(raw_version, str) or not raw_version.strip():
+        raise LocalPluginTrustError(
+            f"Local trainer {plugin_id!r} manifest is missing version"
+        )
+    version = raw_version.strip()
+    raw_display = manifest.get("display_name")
+    display_name = (
+        raw_display.strip()
+        if isinstance(raw_display, str) and raw_display.strip()
+        else plugin_id
+    )
+    raw_entrypoint = manifest.get("entrypoint")
+    if raw_entrypoint is None:
+        raise LocalPluginTrustError(
+            f"Local trainer {plugin_id!r} manifest is missing entrypoint"
+        )
+    try:
+        validated_entrypoint = validate_plugin_entrypoint(
+            raw_entrypoint, allow_absolute_head=True
+        )
+    except InputMismatchError as exc:
+        raise LocalPluginTrustError(str(exc)) from exc
+    _validate_entrypoint_paths(validated_entrypoint, resolved_dir)
+    raw_resource = manifest.get("resource")
+    if raw_resource is None:
+        resource_cfg: dict[str, Any] = {}
+    elif isinstance(raw_resource, Mapping):
+        resource_cfg = dict(raw_resource)
+    else:
+        raise LocalPluginTrustError(
+            f"Local trainer {plugin_id!r} manifest resource must be an object"
+        )
+    resolved_ep_file = _resolve_entrypoint_file(validated_entrypoint, resolved_dir)
+    if resolved_ep_file is not None:
+        entrypoint_file: str | None = resolved_ep_file.relative_to(
+            resolved_dir
+        ).as_posix()
+        entrypoint_sha256 = _sha256_file(resolved_ep_file)
+    else:
+        entrypoint_file = None
+        entrypoint_sha256 = _canonical_entrypoint_fallback_sha256(
+            validated_entrypoint, manifest_sha256
+        )
+    lockfile, lockfile_sha256 = _detect_lockfile(resolved_dir)
+    package_digest = _compute_package_digest(resolved_dir)
+    return {
+        "plugin_id": plugin_id,
+        "version": version,
+        "display_name": display_name,
+        "node_id": node_id,
+        "resource_id": resource_id,
+        "package_dir": str(resolved_dir),
+        "entrypoint": list(validated_entrypoint),
+        "entrypoint_file": entrypoint_file,
+        "entrypoint_sha256": entrypoint_sha256,
+        "lockfile": lockfile,
+        "lockfile_sha256": lockfile_sha256,
+        "manifest_sha256": manifest_sha256,
+        "package_digest": package_digest,
+        "resource": resource_cfg,
+    }
+
+
+def resolve_local_plugin_roots(
+    roots: Sequence[Path] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> list[Path]:
+    candidates: list[Path] = []
+    if roots is not None:
+        for item in roots:
+            candidates.append(Path(item))
+    else:
+        source = os.environ if env is None else env
+        raw_roots = source.get("TRAINING_LOCAL_PLUGIN_ROOTS", "").strip()
+        if raw_roots:
+            for part in raw_roots.split(os.pathsep):
+                cleaned = part.strip()
+                if cleaned:
+                    candidates.append(Path(cleaned).expanduser())
+        yoao_data_dir = source.get("YOAO_DATA_DIR", "").strip()
+        if yoao_data_dir:
+            candidates.append(Path(yoao_data_dir).expanduser() / "trainer-plugins")
+        xdg_data_home = source.get("XDG_DATA_HOME", "").strip()
+        if xdg_data_home:
+            candidates.append(
+                Path(xdg_data_home).expanduser() / "yoao" / "trainer-plugins"
+            )
+        else:
+            home_raw = source.get("HOME", "").strip()
+            home_path = Path(home_raw) if home_raw else Path.home()
+            candidates.append(
+                home_path / ".local" / "share" / "yoao" / "trainer-plugins"
+            )
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = os.path.normpath(str(candidate))
+        if key not in seen:
+            seen.add(key)
+            deduped.append(candidate)
+    return deduped
+
+
+def discover_local_trainer_plugins(
+    roots: Sequence[Path] | None = None,
+    *,
+    node_id: str | None = None,
+    resource_id: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    discovered: list[dict[str, Any]] = []
+    seen_plugin_ids: set[str] = set()
+    for root in resolve_local_plugin_roots(roots, env=env):
+        if root.is_symlink() or not root.is_dir():
+            continue
+        root_resolved = root.resolve()
+        try:
+            children = sorted(root_resolved.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for child in children:
+            if child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                child_resolved = child.resolve()
+                child_resolved.relative_to(root_resolved)
+            except (OSError, ValueError):
+                continue
+            manifest_path = child_resolved / "manifest.json"
+            if manifest_path.is_symlink() or not manifest_path.is_file():
+                continue
+            try:
+                descriptor = inspect_local_trainer_package(
+                    child_resolved, node_id=node_id, resource_id=resource_id
+                )
+            except (LocalPluginTrustError, InputMismatchError, OSError, ValueError):
+                continue
+            plugin_id = descriptor["plugin_id"]
+            if plugin_id in seen_plugin_ids:
+                continue
+            seen_plugin_ids.add(plugin_id)
+            discovered.append(descriptor)
+    return discovered
+
+
+def index_approved_local_plugins(raw_approved: Any) -> dict[str, dict[str, Any]]:
+    indexed: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_approved, Mapping):
+        items: Sequence[Any] = list(raw_approved.values())
+    elif isinstance(raw_approved, Sequence) and not isinstance(
+        raw_approved, (str, bytes)
+    ):
+        items = raw_approved
+    else:
+        return indexed
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        raw_pid = item.get("plugin_id")
+        if not isinstance(raw_pid, str) or not raw_pid.strip():
+            continue
+        indexed[raw_pid.strip()] = dict(item)
+    return indexed
+
+
+def _identities_match(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    for field in _IDENTITY_COMPARE_FIELDS:
+        if left.get(field) != right.get(field):
+            return False
+    return True
+
+
+def resolve_approved_local_identity(
+    plugin_id: str,
+    *,
+    synced_approved: Mapping[str, Mapping[str, Any]],
+    claim_approved_artifact: Mapping[str, Any] | None = None,
+    has_synced_approved: bool = False,
+) -> dict[str, Any]:
+    cleaned_id = _validate_plugin_id(plugin_id)
+    synced = synced_approved.get(cleaned_id)
+    if has_synced_approved:
+        if not isinstance(synced, Mapping):
+            raise LocalPluginTrustError(
+                f"Local plugin {cleaned_id!r} is not in approved_local_plugins"
+            )
+        if claim_approved_artifact is not None:
+            if not isinstance(claim_approved_artifact, Mapping):
+                raise LocalPluginTrustError(
+                    f"Local plugin {cleaned_id!r} claim approved_artifact must be a mapping"
+                )
+            if not _identities_match(synced, claim_approved_artifact):
+                raise LocalPluginTrustError(
+                    f"Local plugin {cleaned_id!r} claim approved_artifact disagrees with synced approval"
+                )
+        return dict(synced)
+    if isinstance(synced, Mapping):
+        if claim_approved_artifact is not None and not _identities_match(
+            synced, claim_approved_artifact
+        ):
+            raise LocalPluginTrustError(
+                f"Local plugin {cleaned_id!r} claim approved_artifact disagrees with approved_local_plugins"
+            )
+        return dict(synced)
+    if isinstance(claim_approved_artifact, Mapping):
+        if claim_approved_artifact.get("plugin_id") != cleaned_id:
+            raise LocalPluginTrustError(
+                f"Local plugin {cleaned_id!r} does not match claim approved_artifact plugin_id"
+            )
+        return dict(claim_approved_artifact)
+    raise LocalPluginTrustError(
+        f"Local plugin {cleaned_id!r} has no approved artifact identity"
     )
 
-    for field_name, default_rel in (
-        ("lockfile_sha256", "uv.lock"),
-        ("entrypoint_sha256", None),
+
+def _select_approved_identity(
+    plugin_id: str, approved_identity: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    cleaned_id = _validate_plugin_id(plugin_id)
+    if "plugin_id" in approved_identity and "package_digest" in approved_identity:
+        if approved_identity.get("plugin_id") != cleaned_id:
+            raise LocalPluginTrustError(
+                f"Approved identity plugin_id {approved_identity.get('plugin_id')!r} does not match {cleaned_id!r}"
+            )
+        return approved_identity
+    entry = approved_identity.get(cleaned_id)
+    if not isinstance(entry, Mapping):
+        raise LocalPluginTrustError(
+            f"Local plugin {cleaned_id!r} is not approved for execution"
+        )
+    return entry
+
+
+def verify_local_trainer_artifact(
+    expected_identity: Mapping[str, Any],
+    *,
+    discovered: Sequence[Mapping[str, Any]] | None = None,
+    roots: Sequence[Path] | None = None,
+) -> dict[str, Any]:
+    if not isinstance(expected_identity, Mapping):
+        raise LocalPluginTrustError("Expected local trainer identity must be a mapping")
+    expected_plugin_id = _validate_plugin_id(expected_identity.get("plugin_id"))
+    raw_pkg_dir = expected_identity.get("package_dir")
+    if not isinstance(raw_pkg_dir, str) or not raw_pkg_dir.strip():
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} expected identity is missing package_dir"
+        )
+    expected_pkg_dir = raw_pkg_dir.strip()
+    pkg_path = Path(expected_pkg_dir)
+    if not pkg_path.is_absolute():
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} package_dir must be an absolute path"
+        )
+    if pkg_path.is_symlink():
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} package_dir must not be a symlink"
+        )
+    if not pkg_path.is_dir():
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} package_dir does not exist: {pkg_path}"
+        )
+    resolved_dir = pkg_path.resolve()
+    if str(resolved_dir) != expected_pkg_dir:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} package_dir resolved path mismatch: "
+            f"expected {expected_pkg_dir!r}, got {str(resolved_dir)!r}"
+        )
+    if roots is not None:
+        in_roots = False
+        for root in roots:
+            if root.is_symlink() or not root.is_dir():
+                continue
+            root_resolved = root.resolve()
+            if resolved_dir != root_resolved and resolved_dir.is_relative_to(
+                root_resolved
+            ):
+                in_roots = True
+                break
+        if not in_roots:
+            raise LocalPluginTrustError(
+                f"Local trainer {expected_plugin_id!r} package_dir is outside allowed discovery roots"
+            )
+    if discovered is not None:
+        matched_discovered = any(
+            isinstance(item, Mapping)
+            and item.get("plugin_id") == expected_plugin_id
+            and item.get("package_dir") == expected_pkg_dir
+            for item in discovered
+        )
+        if not matched_discovered:
+            raise LocalPluginTrustError(
+                f"Local trainer {expected_plugin_id!r} does not match any live discovered artifact"
+            )
+    raw_expected_ep = expected_identity.get("entrypoint")
+    if raw_expected_ep is None:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} expected identity is missing entrypoint"
+        )
+    try:
+        expected_entrypoint = list(
+            validate_plugin_entrypoint(raw_expected_ep, allow_absolute_head=True)
+        )
+    except InputMismatchError as exc:
+        raise LocalPluginTrustError(str(exc)) from exc
+    expected_manifest_sha = _normalize_hex64(
+        expected_identity.get("manifest_sha256"), "manifest_sha256"
+    )
+    expected_entrypoint_sha = _normalize_hex64(
+        expected_identity.get("entrypoint_sha256"), "entrypoint_sha256"
+    )
+    expected_lockfile_sha = _normalize_hex64(
+        expected_identity.get("lockfile_sha256"), "lockfile_sha256", allow_none=True
+    )
+    expected_package_digest = _normalize_hex64(
+        expected_identity.get("package_digest"), "package_digest"
+    )
+
+    actual = inspect_local_trainer_package(
+        resolved_dir,
+        node_id=expected_identity.get("node_id"),
+        resource_id=expected_identity.get("resource_id"),
+    )
+    if actual["plugin_id"] != expected_plugin_id:
+        raise LocalPluginTrustError(
+            f"Local trainer plugin_id mismatch on disk: expected {expected_plugin_id!r}, got {actual['plugin_id']!r}"
+        )
+    if actual["package_dir"] != expected_pkg_dir:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} package_dir mismatch on disk"
+        )
+    if actual["entrypoint"] != expected_entrypoint:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} entrypoint mismatch on disk"
+        )
+    if actual["manifest_sha256"] != expected_manifest_sha:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} manifest_sha256 mismatch on disk"
+        )
+    if actual["entrypoint_sha256"] != expected_entrypoint_sha:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} entrypoint_sha256 mismatch on disk"
+        )
+    if actual["lockfile_sha256"] != expected_lockfile_sha:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} lockfile_sha256 mismatch on disk"
+        )
+    if actual["package_digest"] != expected_package_digest:
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} package_digest mismatch on disk"
+        )
+    if "entrypoint_file" in expected_identity and actual[
+        "entrypoint_file"
+    ] != expected_identity.get("entrypoint_file"):
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} entrypoint_file mismatch on disk"
+        )
+    if "lockfile" in expected_identity and actual["lockfile"] != expected_identity.get(
+        "lockfile"
     ):
-        expected = entry.get(field_name)
-        if expected is None:
-            continue
-        if not isinstance(expected, str) or len(expected.strip()) != 64:
-            raise ValueError(
-                f"Local plugin {plugin_id!r} {field_name} must be 64-hex sha256"
-            )
-        norm_expected = expected.strip().lower()
-        target_path: Path | None = None
-        if field_name == "lockfile_sha256":
-            lock_rel = str(entry.get("lockfile") or default_rel)
-            if pkg_dir is not None:
-                target_path = pkg_dir / lock_rel
-        else:
-            ep_file = entry.get("entrypoint_file")
-            if isinstance(ep_file, str) and ep_file.strip():
-                p = Path(ep_file.strip())
-                target_path = (
-                    p
-                    if p.is_absolute()
-                    else (pkg_dir / p if pkg_dir is not None else p)
-                )
-        if target_path is None:
-            continue
-        if target_path.is_symlink() or not target_path.is_file():
-            raise ValueError(
-                f"Local plugin {plugin_id!r} {field_name} target missing or symlink: {target_path}"
-            )
-        actual = hashlib.sha256(target_path.read_bytes()).hexdigest().lower()
-        if actual != norm_expected:
-            raise ValueError(
-                f"Local plugin {plugin_id!r} {field_name} mismatch: expected {norm_expected}, got {actual}"
-            )
-
-
-def load_local_plugins_allowlist(
-    env: Mapping[str, str] | None = None,
-) -> dict[str, dict[str, Any]]:
-    source = os.environ if env is None else env
-    allowlist: dict[str, dict[str, Any]] = {}
-    file_path = source.get("TRAINING_LOCAL_PLUGINS_FILE", "").strip()
-    if file_path:
-        path = Path(file_path)
-        _verify_local_plugins_file_security(path)
-        parsed = _parse_local_plugins_payload(path.read_text(encoding="utf-8"))
-        for pid, entry in parsed.items():
-            _verify_allowlist_entry_digests(pid, entry)
-        allowlist.update(parsed)
-    inline = source.get("TRAINING_LOCAL_PLUGINS_JSON", "").strip()
-    if inline:
-        parsed_inline = _parse_local_plugins_payload(inline)
-        for pid, entry in parsed_inline.items():
-            _verify_allowlist_entry_digests(pid, entry)
-        allowlist.update(parsed_inline)
-    return allowlist
+        raise LocalPluginTrustError(
+            f"Local trainer {expected_plugin_id!r} lockfile mismatch on disk"
+        )
+    return actual
 
 
 def resolve_local_plugin_entrypoint(
     plugin_id: str,
-    allowlist: Mapping[str, Mapping[str, Any]],
+    approved_identity: Mapping[str, Any],
     *,
     requested_entrypoint: Sequence[str] | None = None,
+    roots: Sequence[Path] | None = None,
 ) -> tuple[str, ...]:
-    entry = allowlist.get(plugin_id)
-    if entry is None:
-        raise InputMismatchError(
-            f"Local plugin {plugin_id!r} is not present in the host allowlist"
-        )
-    allowed = validate_plugin_entrypoint(entry["entrypoint"], allow_absolute_head=True)
+    identity = _select_approved_identity(plugin_id, approved_identity)
+    verified = verify_local_trainer_artifact(identity, roots=roots)
+    allowed = validate_plugin_entrypoint(
+        verified["entrypoint"], allow_absolute_head=True
+    )
     if requested_entrypoint is not None:
         requested = validate_plugin_entrypoint(
             requested_entrypoint, allow_absolute_head=True
         )
         if requested != allowed:
-            raise InputMismatchError(
-                f"Local plugin {plugin_id!r} entrypoint differs from the host allowlist"
+            raise LocalPluginTrustError(
+                f"Local plugin {plugin_id!r} entrypoint differs from verified artifact identity"
             )
     return allowed
 
 
 def resolve_local_plugin_package_dir(
     plugin_id: str,
-    allowlist: Mapping[str, Mapping[str, Any]],
+    approved_identity: Mapping[str, Any],
     *,
     requested_package_dir: str | Path | None = None,
-) -> Path | None:
-    entry = allowlist.get(plugin_id)
-    if entry is None:
-        raise InputMismatchError(
-            f"Local plugin {plugin_id!r} is not present in the host allowlist"
-        )
-    raw_allowed_dir = entry.get("package_dir") or entry.get("cwd")
-    allowed_dir: Path | None = None
-    if isinstance(raw_allowed_dir, str) and raw_allowed_dir.strip():
-        candidate = Path(raw_allowed_dir.strip())
-        if candidate.is_symlink():
-            raise InputMismatchError(
-                f"Local plugin {plugin_id!r} package_dir must not be a symlink"
-            )
-        allowed_dir = candidate.resolve()
-        if not allowed_dir.is_dir():
-            raise InputMismatchError(
-                f"Local plugin {plugin_id!r} package_dir does not exist"
-            )
+    roots: Sequence[Path] | None = None,
+) -> Path:
+    identity = _select_approved_identity(plugin_id, approved_identity)
+    verified = verify_local_trainer_artifact(identity, roots=roots)
+    allowed_dir = Path(verified["package_dir"])
     if requested_package_dir is not None and str(requested_package_dir).strip():
         req_raw = Path(str(requested_package_dir).strip())
         if req_raw.is_symlink():
-            raise InputMismatchError(
+            raise LocalPluginTrustError(
                 f"Requested local plugin {plugin_id!r} package_dir must not be a symlink"
             )
         req_resolved = req_raw.resolve()
-        if allowed_dir is None or req_resolved != allowed_dir:
-            raise InputMismatchError(
-                f"Local plugin {plugin_id!r} package_dir differs from the host allowlist"
+        if req_resolved != allowed_dir:
+            raise LocalPluginTrustError(
+                f"Local plugin {plugin_id!r} package_dir differs from verified artifact identity"
             )
     return allowed_dir
 
@@ -922,7 +1524,7 @@ class LocalProcessJobHandle:
 def launch_local_process(
     *,
     plugin_id: str,
-    allowlist: Mapping[str, Mapping[str, Any]],
+    approved_identity: Mapping[str, Any],
     args: Sequence[str],
     requested_entrypoint: Sequence[str] | None = None,
     requires_gpu: bool = False,
@@ -933,11 +1535,29 @@ def launch_local_process(
     stdout: Any = subprocess.PIPE,
     env_overrides: Mapping[str, str] | None = None,
     grace_seconds: tuple[float, float, float] = (10.0, 10.0, 10.0),
+    roots: Sequence[Path] | None = None,
 ) -> LocalProcessJobHandle:
-    entrypoint = resolve_local_plugin_entrypoint(
-        plugin_id, allowlist, requested_entrypoint=requested_entrypoint
+    identity = _select_approved_identity(plugin_id, approved_identity)
+    verified = verify_local_trainer_artifact(identity, roots=roots)
+    entrypoint = validate_plugin_entrypoint(
+        verified["entrypoint"], allow_absolute_head=True
     )
-    resolved_cwd = cwd or resolve_local_plugin_package_dir(plugin_id, allowlist)
+    if requested_entrypoint is not None:
+        requested = validate_plugin_entrypoint(
+            requested_entrypoint, allow_absolute_head=True
+        )
+        if requested != entrypoint:
+            raise LocalPluginTrustError(
+                f"Local plugin {plugin_id!r} entrypoint differs from verified artifact identity"
+            )
+    verified_dir = Path(verified["package_dir"])
+    if cwd is not None:
+        cwd_path = Path(cwd)
+        if cwd_path.is_symlink() or cwd_path.resolve() != verified_dir:
+            raise LocalPluginTrustError(
+                f"Local plugin {plugin_id!r} working directory differs from verified package_dir"
+            )
+    resolved_cwd = verified_dir
     if requires_gpu and not gpu_uuid:
         raise InputMismatchError(
             "Plugin requires a GPU slot but executor has no physical GPU"
@@ -959,7 +1579,7 @@ def launch_local_process(
 
     process = subprocess.Popen(
         [*entrypoint, *args],
-        cwd=str(resolved_cwd) if resolved_cwd is not None else None,
+        cwd=str(resolved_cwd),
         stdout=stdout,
         stderr=subprocess.STDOUT,
         start_new_session=True,

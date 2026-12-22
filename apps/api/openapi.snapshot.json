@@ -20535,6 +20535,129 @@
         "title": "DirectoryEntry",
         "type": "object"
       },
+      "DiscoveredLocalTrainerOut": {
+        "additionalProperties": true,
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "entrypoint": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entrypoint",
+            "type": "array"
+          },
+          "entrypoint_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrypoint File"
+          },
+          "entrypoint_sha256": {
+            "title": "Entrypoint Sha256",
+            "type": "string"
+          },
+          "lockfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile"
+          },
+          "lockfile_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lockfile Sha256"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "package_digest": {
+            "title": "Package Digest",
+            "type": "string"
+          },
+          "package_dir": {
+            "title": "Package Dir",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "resource": {
+            "additionalProperties": true,
+            "title": "Resource",
+            "type": "object"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "package_dir",
+          "entrypoint_sha256",
+          "manifest_sha256",
+          "package_digest"
+        ],
+        "title": "DiscoveredLocalTrainerOut",
+        "type": "object"
+      },
       "DiscussionActions": {
         "properties": {
           "change_status": {
@@ -22032,6 +22155,16 @@
       "ExecutorClaimResponse": {
         "additionalProperties": true,
         "properties": {
+          "approved_local_plugins": {
+            "items": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "type": "object"
+            },
+            "title": "Approved Local Plugins",
+            "type": "array"
+          },
           "assignment": {
             "anyOf": [
               {
@@ -22523,6 +22656,18 @@
       "ExecutorTrialFinish": {
         "additionalProperties": false,
         "properties": {
+          "artifact_identity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Identity"
+          },
           "boot_id": {
             "format": "uuid",
             "title": "Boot Id",
@@ -44146,7 +44291,6 @@
               "stop_inference_container",
               "retire_inference_container",
               "logs_inference_container",
-              "onboard_trainer_container",
               "build_plugin_image",
               "run_format_adapter_stdio"
             ],
@@ -50322,6 +50466,14 @@
       "PreviewClaimResponse": {
         "additionalProperties": true,
         "properties": {
+          "approved_local_plugins": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Approved Local Plugins",
+            "type": "array"
+          },
           "assignment": {
             "anyOf": [
               {
@@ -55026,33 +55178,6 @@
         "title": "PublicPluginCatalogStatusItem",
         "type": "object"
       },
-      "QualifyTrainerPluginRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_revision": {
-            "minimum": 1.0,
-            "title": "Expected Revision",
-            "type": "integer"
-          },
-          "qualification_report": {
-            "additionalProperties": true,
-            "title": "Qualification Report",
-            "type": "object"
-          },
-          "qualification_report_sha256": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Qualification Report Sha256",
-            "type": "string"
-          }
-        },
-        "required": [
-          "expected_revision",
-          "qualification_report_sha256",
-          "qualification_report"
-        ],
-        "title": "QualifyTrainerPluginRequest",
-        "type": "object"
-      },
       "QualityReviewBatchList": {
         "properties": {
           "has_more": {
@@ -56259,54 +56384,6 @@
           "user"
         ],
         "title": "RegisterResponse",
-        "type": "object"
-      },
-      "RegisterTrainerPluginRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "artifact": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Artifact"
-          },
-          "capabilities_snapshot": {
-            "$ref": "#/components/schemas/TrainerCapabilitiesV1"
-          },
-          "execution_mode": {
-            "default": "container",
-            "enum": [
-              "container",
-              "local_process"
-            ],
-            "title": "Execution Mode",
-            "type": "string"
-          },
-          "manifest": {
-            "additionalProperties": true,
-            "title": "Manifest",
-            "type": "object"
-          },
-          "source_tier": {
-            "default": "third_party",
-            "enum": [
-              "official",
-              "third_party"
-            ],
-            "title": "Source Tier",
-            "type": "string"
-          }
-        },
-        "required": [
-          "manifest",
-          "capabilities_snapshot"
-        ],
-        "title": "RegisterTrainerPluginRequest",
         "type": "object"
       },
       "RegisteredReferenceOut": {
@@ -57748,6 +57825,18 @@
       "RetryTrainerPluginTrialRequest": {
         "additionalProperties": false,
         "properties": {
+          "artifact_digest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Digest"
+          },
           "auto_enable": {
             "anyOf": [
               {
@@ -59027,7 +59116,6 @@
               "stop_inference_container",
               "retire_inference_container",
               "logs_inference_container",
-              "onboard_trainer_container",
               "build_plugin_image",
               "run_format_adapter_stdio"
             ],
@@ -62488,49 +62576,6 @@
         "title": "ServicePoolPatchRequest",
         "type": "object"
       },
-      "ServingCompatibilityV1": {
-        "additionalProperties": false,
-        "properties": {
-          "compatible_serving_runtimes": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Compatible Serving Runtimes",
-            "type": "array"
-          },
-          "format": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Format"
-          },
-          "framework": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Framework",
-            "type": "string"
-          },
-          "training_runtime": {
-            "additionalProperties": true,
-            "title": "Training Runtime",
-            "type": "object"
-          }
-        },
-        "required": [
-          "framework",
-          "format"
-        ],
-        "title": "ServingCompatibilityV1",
-        "type": "object"
-      },
       "ShortcutBinding": {
         "additionalProperties": false,
         "description": "单条结构化快捷键绑定。\n\n``key`` 是规范化的字符或物理位置对应的美式键值：单个字符（任意字符，如 ``/``）或\n小写命名键（如 ``arrowright``）。``modifiers`` 是显式修饰键集合，匹配时要求\n完全一致（``mod`` = 平台主修饰键，Ctrl/⌘）。",
@@ -64436,6 +64481,18 @@
       "StartTrainerTrialRequest": {
         "additionalProperties": false,
         "properties": {
+          "artifact_digest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Digest"
+          },
           "auto_enable": {
             "anyOf": [
               {
@@ -64479,18 +64536,6 @@
               }
             ],
             "title": "Image"
-          },
-          "package_path": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Path"
           },
           "plugin_id": {
             "anyOf": [
@@ -73298,161 +73343,21 @@
         "title": "TrainedModelOut",
         "type": "object"
       },
-      "TrainerArchitectureV1": {
-        "additionalProperties": false,
-        "properties": {
-          "base_asset_filename": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Asset Filename"
-          },
-          "base_asset_sha256": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Asset Sha256"
-          },
-          "end2end": {
-            "default": false,
-            "title": "End2End",
-            "type": "boolean"
-          },
-          "family": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Family",
-            "type": "string"
-          },
-          "id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Id",
-            "type": "string"
-          },
-          "tasks": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Tasks",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "family",
-          "tasks"
-        ],
-        "title": "TrainerArchitectureV1",
-        "type": "object"
-      },
-      "TrainerCapabilitiesV1": {
-        "additionalProperties": false,
-        "properties": {
-          "architectures": {
-            "items": {
-              "$ref": "#/components/schemas/TrainerArchitectureV1"
-            },
-            "minItems": 1,
-            "title": "Architectures",
-            "type": "array"
-          },
-          "evaluator_descriptors": {
-            "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Evaluator Descriptors",
-            "type": "object"
-          },
-          "framework_id": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Framework Id",
-            "type": "string"
-          },
-          "framework_version": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Framework Version",
-            "type": "string"
-          },
-          "parameter_schema": {
-            "additionalProperties": true,
-            "title": "Parameter Schema",
-            "type": "object"
-          },
-          "policy_digests": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Policy Digests",
-            "type": "object"
-          },
-          "protocol_version": {
-            "const": "yoao-trainer/v1",
-            "title": "Protocol Version",
-            "type": "string"
-          },
-          "runtime_versions": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Runtime Versions",
-            "type": "object"
-          },
-          "serving_compatibility": {
-            "items": {
-              "$ref": "#/components/schemas/ServingCompatibilityV1"
-            },
-            "title": "Serving Compatibility",
-            "type": "array"
-          },
-          "supported_dataset_contracts": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Supported Dataset Contracts",
-            "type": "array"
-          },
-          "supported_tasks": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Supported Tasks",
-            "type": "array"
-          }
-        },
-        "required": [
-          "protocol_version",
-          "framework_id",
-          "framework_version",
-          "supported_tasks",
-          "supported_dataset_contracts",
-          "architectures"
-        ],
-        "title": "TrainerCapabilitiesV1",
-        "type": "object"
-      },
       "TrainerPluginRecord": {
         "additionalProperties": false,
         "properties": {
+          "approved_artifact": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Artifact"
+          },
           "artifact": {
             "anyOf": [
               {
@@ -73720,6 +73625,18 @@
               }
             ],
             "title": "Artifact"
+          },
+          "artifact_identity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Identity"
           },
           "auto_enable": {
             "title": "Auto Enable",
@@ -78371,10 +78288,24 @@
             "title": "Device Kind",
             "type": "string"
           },
+          "discovered_local_plugins": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredLocalTrainerOut"
+            },
+            "title": "Discovered Local Plugins",
+            "type": "array"
+          },
           "draining": {
             "default": false,
             "title": "Draining",
             "type": "boolean"
+          },
+          "execution_modes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Execution Modes",
+            "type": "array"
           },
           "generation": {
             "default": 1,
@@ -93469,50 +93400,6 @@
         "tags": [
           "admin-trainer-plugins"
         ]
-      },
-      "post": {
-        "operationId": "register_trainer_plugin_api_v1_admin_trainer_plugins_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterTrainerPluginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrainerPluginRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Register Trainer Plugin",
-        "tags": [
-          "admin-trainer-plugins"
-        ]
       }
     },
     "/api/v1/admin/trainer-plugins/trials": {
@@ -93882,63 +93769,6 @@
           }
         ],
         "summary": "Enable Trainer Plugin",
-        "tags": [
-          "admin-trainer-plugins"
-        ]
-      }
-    },
-    "/api/v1/admin/trainer-plugins/{plugin_id}/qualify": {
-      "post": {
-        "operationId": "qualify_trainer_plugin_api_v1_admin_trainer_plugins__plugin_id__qualify_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "plugin_id",
-            "required": true,
-            "schema": {
-              "title": "Plugin Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/QualifyTrainerPluginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrainerPluginRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Qualify Trainer Plugin",
         "tags": [
           "admin-trainer-plugins"
         ]

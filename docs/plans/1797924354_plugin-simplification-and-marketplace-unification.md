@@ -104,12 +104,12 @@ flowchart LR
 
 ## W3b 训练器由执行器自动核验
 
-- [ ] **范围。** 依赖 W2。修改 `TrainerRegisterModal`、`TrainerContainerOnboardModal`、`TrainingNodeSetupPanel`、[训练器接口](../../apps/api/app/api/v1/admin_trainer_plugins.py)、`services/trainer_plugins.py`、[训练执行器](../../apps/training-executor/training_executor/)及其安装模板。
-- [ ] **唯一登记来源。** 删除 `TRAINING_LOCAL_PLUGINS_FILE`、`TRAINING_LOCAL_PLUGINS_JSON`、`local-plugins.json` 和手工重启流程。节点发现可用制品并报告实际入口、依赖锁、摘要和资源。平台保存获准的制品身份，在线执行器通过心跳同步。网页填写路径或仅匹配 manifest 哈希不能授权执行其他文件。
-- [ ] **选择即核验。** 官方训练器选择目标后自动执行 `describe` 和真实试训。自定义镜像或本地包只要求定位制品和必要的授权。删除粘贴 `TrainerCapabilitiesV1`、上传冒烟报告和第二套试训协议。沿用 `yoao-trainer/v1`，领取时复核节点、制品、资格和租约。试训通过不自动启动正式训练。
-- [ ] **Unit。** 覆盖审批后文件变化、跨节点不可用、撤销、心跳过期、重复审批、试训失败、正式训练和预览领取隔离。
-- [ ] **Live。** 在线执行器分别使用本地包和镜像完成登记、试训、正式领取和撤销。验证无 Docker 的本机路径不要求镜像。撤销后不能领取新任务，在途任务按原租约恢复或结束。
-- [ ] **对照。** 对照原节点配置和执行器日志。手改文件、手粘 JSON、上传报告、重启执行器、同一请求重复试训任一超过 0 即拒收。
+- [x] **范围。** 依赖 W2。修改 `TrainerRegisterModal`、`TrainerContainerOnboardModal`、`TrainingNodeSetupPanel`、[训练器接口](../../apps/api/app/api/v1/admin_trainer_plugins.py)、`services/trainer_plugins.py`、[训练执行器](../../apps/training-executor/training_executor/)及其安装模板。
+- [x] **唯一登记来源。** 删除 `TRAINING_LOCAL_PLUGINS_FILE`、`TRAINING_LOCAL_PLUGINS_JSON`、`local-plugins.json` 和手工重启流程。节点发现可用制品并报告实际入口、依赖锁、摘要和资源。平台保存获准的制品身份，在线执行器通过心跳同步。网页填写路径或仅匹配 manifest 哈希不能授权执行其他文件。
+- [x] **选择即核验。** 官方训练器选择目标后自动执行 `describe` 和真实试训。自定义镜像或本地包只要求定位制品和必要的授权。删除粘贴 `TrainerCapabilitiesV1`、上传冒烟报告和第二套试训协议。沿用 `yoao-trainer/v1`，领取时复核节点、制品、资格和租约。试训通过不自动启动正式训练。
+- [x] **Unit。** 覆盖审批后文件变化、跨节点不可用、撤销、心跳过期、重复审批、试训失败、正式训练和预览领取隔离。
+- [x] **Live。** 在线执行器分别使用本地包和镜像完成登记、试训、正式领取和撤销。验证无 Docker 的本机路径不要求镜像。撤销后不能领取新任务，在途任务按原租约恢复或结束。
+- [x] **对照。** 对照原节点配置和执行器日志。手改文件、手粘 JSON、上传报告、重启执行器、同一请求重复试训任一超过 0 即拒收。
 
 ### W3 个人版本机交接
 

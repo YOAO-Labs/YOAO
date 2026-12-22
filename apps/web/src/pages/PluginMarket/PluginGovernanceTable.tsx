@@ -502,7 +502,7 @@ function GovernanceTableRow({
       : canTurnOn
         ? `开启：${entry.displayName}`
         : entry.extensionPoint === "trainer" && entry.rawStatus === "registered"
-          ? "需先提交隔离冒烟资格核验报告（qualify）"
+          ? "需先完成执行器自动试训核验"
           : orgNotifNeedsConfig
             ? entry.extensionPoint === "notification_channel" && entry.raw.needs_reauth
               ? "组织应用凭据需要重新授权，请进入详情更新并验证"

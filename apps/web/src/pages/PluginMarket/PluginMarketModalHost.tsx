@@ -15,7 +15,6 @@ import type {
   InstalledPluginEntry,
   PlatformRegisterPrefill,
   RegisterableExtensionPoint,
-  TrainerRegistrationPayload,
   UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
 
@@ -38,9 +37,6 @@ const ConnectInferenceServiceModal = lazy(() =>
   import("./ConnectInferenceServiceModal").then((m) => ({
     default: m.ConnectInferenceServiceModal,
   })),
-);
-const TrainerRegisterModal = lazy(() =>
-  import("./TrainerRegisterModal").then((m) => ({ default: m.TrainerRegisterModal })),
 );
 const FormatAdapterInstallModal = lazy(() =>
   import("./FormatAdapterInstallModal").then((m) => ({ default: m.FormatAdapterInstallModal })),
@@ -98,7 +94,6 @@ export interface PluginMarketModalHostProps {
   defaultProjectId: string | null;
   onCloseRegister: () => void;
   onInferenceConnected: (connected: { name: string }) => void;
-  onSubmitTrainer: (payload: TrainerRegistrationPayload) => Promise<void>;
   onFormatAdapterInstalled: (record: FormatAdapterPluginRecord) => Promise<void>;
 
   governanceDetailEntry: InstalledPluginEntry | null;
@@ -109,10 +104,6 @@ export interface PluginMarketModalHostProps {
   onCloseGovernanceDetail: () => void;
   onSupersededInference: (installationId: string) => void;
   onRefreshInferenceDetail: () => void;
-  onQualifyTrainer: (
-    pluginId: string,
-    payload: { sha256: string; report: Record<string, unknown> },
-  ) => Promise<void>;
   onApproveInferenceAssets: (
     installationId: string,
     selectedKeys: Array<{ model_id: string; variants: Record<string, string> }>,
@@ -227,17 +218,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
         />
       )}
 
-      {isSuperAdmin && registerExtensionPoint === "trainer" && (
-        <TrainerRegisterModal
-          open
-          prefill={
-            props.registerPrefill?.extensionPoint === "trainer" ? props.registerPrefill : null
-          }
-          onClose={props.onCloseRegister}
-          onSubmit={props.onSubmitTrainer}
-        />
-      )}
-
       {isSuperAdmin && registerExtensionPoint === "format_adapter" && (
         <FormatAdapterInstallModal
           open
@@ -261,7 +241,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onClose={props.onCloseGovernanceDetail}
           onSuperseded={props.onSupersededInference}
           onRefreshInference={props.onRefreshInferenceDetail}
-          onQualifyTrainer={props.onQualifyTrainer}
           onApproveInferenceAssets={props.onApproveInferenceAssets}
           onUpdateChannel={props.onUpdateChannel}
           onEnableEntry={props.onEnableEntry}
@@ -325,7 +304,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onRefreshStatus={props.onRefreshDeployerStatus}
           onClose={props.onCloseDeployModal}
           onJobCompleted={() =>
-            props.onDeployJobCompleted("训练器容器自动接入已完成，插件状态已同步刷新")
+            props.onDeployJobCompleted("训练器执行器自动核验已完成，插件状态已同步刷新")
           }
         />
       )}

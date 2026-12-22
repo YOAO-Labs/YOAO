@@ -344,15 +344,157 @@ def is_verified_official_trainer_artifact(
     return False
 
 
+def normalize_local_artifact_identity(
+    raw: Any,
+    *,
+    expected_plugin_id: str | None = None,
+    fallback_node_id: str | None = None,
+    fallback_resource_id: str | None = None,
+) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("local_process requires a verified artifact_identity object")
+    plugin_id = str(raw.get("plugin_id") or expected_plugin_id or "").strip()
+    if not plugin_id or not PLUGIN_ID_RE.fullmatch(plugin_id):
+        raise ValueError("artifact_identity.plugin_id is invalid")
+    if expected_plugin_id and plugin_id != expected_plugin_id:
+        raise ValueError(
+            "artifact_identity.plugin_id does not match manifest plugin_id"
+        )
+    package_dir = str(raw.get("package_dir") or "").strip()
+    if not package_dir.startswith("/") or ".." in package_dir.split("/"):
+        raise ValueError("artifact_identity.package_dir must be a safe absolute path")
+    entrypoint = validate_entrypoint(raw.get("entrypoint"))
+    manifest_sha = str(raw.get("manifest_sha256") or "").strip().lower()
+    entry_sha = str(raw.get("entrypoint_sha256") or "").strip().lower()
+    pkg_digest = str(raw.get("package_digest") or "").strip().lower()
+    for field_name, digest in (
+        ("manifest_sha256", manifest_sha),
+        ("entrypoint_sha256", entry_sha),
+        ("package_digest", pkg_digest),
+    ):
+        if not _HEX_SHA256_RE.fullmatch(digest):
+            raise ValueError(f"artifact_identity.{field_name} must be a 64-hex sha256")
+    raw_lock_sha = raw.get("lockfile_sha256")
+    lock_sha: str | None = None
+    if raw_lock_sha is not None and str(raw_lock_sha).strip():
+        lock_sha = str(raw_lock_sha).strip().lower()
+        if not _HEX_SHA256_RE.fullmatch(lock_sha):
+            raise ValueError(
+                "artifact_identity.lockfile_sha256 must be a 64-hex sha256"
+            )
+    node_id = str(raw.get("node_id") or fallback_node_id or "").strip() or None
+    resource_id = (
+        str(raw.get("resource_id") or fallback_resource_id or "").strip() or None
+    )
+    entrypoint_file = (
+        str(raw.get("entrypoint_file")).strip()
+        if isinstance(raw.get("entrypoint_file"), str)
+        and raw.get("entrypoint_file").strip()
+        else None
+    )
+    lockfile = (
+        str(raw.get("lockfile")).strip()
+        if isinstance(raw.get("lockfile"), str) and raw.get("lockfile").strip()
+        else None
+    )
+    version = (
+        str(raw.get("version")).strip()
+        if isinstance(raw.get("version"), str) and raw.get("version").strip()
+        else None
+    )
+    display_name = (
+        str(raw.get("display_name")).strip()
+        if isinstance(raw.get("display_name"), str) and raw.get("display_name").strip()
+        else None
+    )
+    resource = raw.get("resource") if isinstance(raw.get("resource"), dict) else {}
+    return {
+        "plugin_id": plugin_id,
+        "version": version,
+        "display_name": display_name,
+        "node_id": node_id,
+        "resource_id": resource_id,
+        "package_dir": package_dir,
+        "entrypoint": entrypoint,
+        "entrypoint_file": entrypoint_file,
+        "entrypoint_sha256": entry_sha,
+        "lockfile": lockfile,
+        "lockfile_sha256": lock_sha,
+        "manifest_sha256": manifest_sha,
+        "package_digest": pkg_digest,
+        "resource": resource,
+    }
+
+
+def local_artifact_identity_matches(
+    expected: dict[str, Any] | None,
+    observed: dict[str, Any] | None,
+    *,
+    node_id: str | None = None,
+    resource_id: str | None = None,
+) -> bool:
+    if not isinstance(expected, dict) or not isinstance(observed, dict):
+        return False
+    if expected.get("plugin_id") != observed.get("plugin_id"):
+        return False
+    exp_node = expected.get("node_id")
+    obs_node = observed.get("node_id") or node_id
+    if exp_node:
+        if not obs_node or exp_node != obs_node:
+            return False
+    else:
+        exp_res = expected.get("resource_id")
+        obs_res = observed.get("resource_id") or resource_id
+        if exp_res and obs_res and exp_res != obs_res:
+            return False
+    return (
+        expected.get("package_dir") == observed.get("package_dir")
+        and expected.get("entrypoint") == observed.get("entrypoint")
+        and expected.get("manifest_sha256") == observed.get("manifest_sha256")
+        and expected.get("entrypoint_sha256") == observed.get("entrypoint_sha256")
+        and (expected.get("lockfile_sha256") or None)
+        == (observed.get("lockfile_sha256") or None)
+        and expected.get("package_digest") == observed.get("package_digest")
+    )
+
+
+def verify_local_plugin_matches_runtime(
+    plugin: TrainerPluginRecord,
+    runtime: dict[str, Any] | None,
+    *,
+    node_id: str | None = None,
+    resource_id: str | None = None,
+) -> bool:
+    if plugin.execution_mode != "local_process":
+        return True
+    if not isinstance(plugin.approved_artifact, dict) or not isinstance(runtime, dict):
+        return False
+    discovered = runtime.get("discovered_local_plugins")
+    if not isinstance(discovered, list):
+        return False
+    runtime_node_id = str(runtime.get("node_id") or "").strip() or node_id or None
+    for entry in discovered:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("plugin_id") != plugin.plugin_id:
+            continue
+        if local_artifact_identity_matches(
+            plugin.approved_artifact,
+            entry,
+            node_id=runtime_node_id,
+            resource_id=resource_id,
+        ):
+            return True
+    return False
+
+
 def resolve_verified_trainer_source_tier(
     *,
     execution_mode: str,
     plugin_id: str | None = None,
     catalog_id: str | None = None,
     artifact: str | None = None,
-    local_allowlisted: bool = False,
 ) -> Literal["official", "third_party"]:
-    """Derive trust strictly from verified catalog artifacts or host allowlist, never form input."""
     lookup_id = catalog_id or plugin_id
     if execution_mode == "container":
         return (
@@ -360,7 +502,7 @@ def resolve_verified_trainer_source_tier(
             if is_verified_official_trainer_artifact(lookup_id, artifact)
             else "third_party"
         )
-    if local_allowlisted or is_verified_official_trainer_entry(lookup_id):
+    if is_verified_official_trainer_entry(lookup_id):
         return "official"
     return "third_party"
 
@@ -369,7 +511,6 @@ def validate_registration_payload(
     body: RegisterTrainerPluginRequest,
     *,
     enforce_catalog_source_tier: bool = False,
-    local_allowlisted: bool = False,
 ) -> dict[str, Any]:
     manifest = body.manifest
     if not isinstance(manifest, dict):
@@ -460,10 +601,15 @@ def validate_registration_payload(
                 "container execution_mode requires a valid digest-pinned OCI artifact (@sha256:...)"
             ) from exc
         artifact: str | None = body.artifact
+        approved_artifact: dict[str, Any] | None = None
     else:
         if body.artifact is not None:
             raise ValueError("local_process execution_mode forbids artifact")
         artifact = None
+        approved_artifact = normalize_local_artifact_identity(
+            body.approved_artifact,
+            expected_plugin_id=plugin_id,
+        )
 
     effective_source_tier: str = body.source_tier
     if enforce_catalog_source_tier:
@@ -471,15 +617,7 @@ def validate_registration_payload(
             execution_mode=body.execution_mode,
             plugin_id=plugin_id,
             artifact=artifact,
-            local_allowlisted=local_allowlisted,
         )
-        if (
-            body.execution_mode == "local_process"
-            and effective_source_tier != "official"
-        ):
-            raise ValueError(
-                "local_process trainer plugins must belong to the host-allowlisted trusted official set"
-            )
 
     capabilities_digest = canonical_json_digest(body.capabilities_snapshot)
     stored_manifest = dict(manifest)
@@ -501,6 +639,7 @@ def validate_registration_payload(
         "execution_mode": body.execution_mode,
         "protocol_version": TRAINER_PROTOCOL_VERSION,
         "artifact": artifact,
+        "approved_artifact": approved_artifact,
         "entrypoint": entrypoint,
         "resource": resource,
         "capabilities": capabilities,

@@ -742,7 +742,6 @@ export function DeployJobProgressPanel({
     (activeJob.action === "deploy_inference_container" ||
       activeJob.action === "deploy_inference_uv" ||
       activeJob.action === "deploy_inference_ssh" ||
-      activeJob.action === "onboard_trainer_container" ||
       activeJob.action === "build_plugin_image") &&
     onRetryJob,
   );
