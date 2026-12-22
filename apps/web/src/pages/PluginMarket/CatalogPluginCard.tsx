@@ -230,7 +230,7 @@ export function CatalogPluginCard({
             size="xs"
             variant="default"
             aria-label={`管理：${item.displayName}`}
-            onClick={() => onOpenDetail("setup")}
+            onClick={() => onOpenDetail("configure")}
           >
             管理
           </Button>
@@ -260,7 +260,7 @@ export function CatalogPluginCard({
             size="xs"
             variant="default"
             aria-label={`管理：${item.displayName}`}
-            onClick={() => onOpenDetail("setup")}
+            onClick={() => onOpenDetail("configure")}
           >
             管理
           </Button>
@@ -318,7 +318,7 @@ export function CatalogPluginCard({
         size="xs"
         variant="default"
         aria-label={`${setupLabel}：${item.displayName}`}
-        onClick={() => onOpenDetail("setup")}
+        onClick={() => onOpenDetail("configure")}
       >
         {setupLabel}
       </Button>
@@ -334,7 +334,7 @@ export function CatalogPluginCard({
           title={item.displayName}
           aria-label={item.displayName}
           className="flex min-w-0 items-center self-stretch text-start text-sm font-semibold text-foreground after:absolute after:inset-0 hover:underline"
-          onClick={() => onOpenDetail("readme")}
+          onClick={() => onOpenDetail("overview")}
         >
           <span className="line-clamp-2 text-balance wrap-anywhere break-keep">{name}</span>
         </button>
@@ -382,8 +382,8 @@ export function CatalogPluginCard({
           size="xs"
           variant="ghost"
           className="-ms-(--sc-ctrl-px-xs-icon)"
-          aria-label={`详情：${item.displayName} README`}
-          onClick={() => onOpenDetail("readme")}
+          aria-label={`详情：${item.displayName}`}
+          onClick={() => onOpenDetail("overview")}
         >
           <Icon name="book" size={12} />
           详情

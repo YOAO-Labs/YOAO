@@ -350,7 +350,7 @@ async def test_inspect_url_extracts_safe_png_icon_and_blocks_unsafe_svg():
 
 
 @pytest.mark.asyncio
-async def test_inspect_url_allows_intranet_host_when_allowlisted_but_hard_blocks_link_local():
+async def test_inspect_url_enforces_security_profile_and_hard_blocks_link_local():
     manifest = {
         "manifest_schema": "yoao-extension-manifest/v1",
         "extension_point": "format_adapter",
@@ -370,67 +370,56 @@ async def test_inspect_url_allows_intranet_host_when_allowlisted_but_hard_blocks
             return 200, json.dumps(manifest).encode("utf-8")
         return 404, b""
 
-    ok_res = await inspect_plugin_url(
+    ok_default = await inspect_plugin_url(
         "http://10.24.8.15/plugins/corp/manifest.json",
-        allowlisted_hosts=frozenset({"10.24.0.0/16"}),
+        allow_internal=True,
+        security_profile="default",
         fetcher=fake_fetch,
     )
-    assert ok_res.ok is True
-    assert ok_res.manifest is not None
-    assert ok_res.manifest.plugin_id == "corp.format.custom"
+    assert ok_default.ok is True
+    assert ok_default.manifest is not None
+    assert ok_default.manifest.plugin_id == "corp.format.custom"
 
-    ok_suffix = await inspect_plugin_url(
+    ok_strict_trusted = await inspect_plugin_url(
         "https://git.internal.corp/plugins/corp/manifest.json",
-        allowlisted_hosts=frozenset({".internal.corp"}),
+        allow_internal=True,
+        security_profile="strict",
+        trusted_internal_networks=(".internal.corp",),
         fetcher=fake_fetch,
     )
-    assert ok_suffix.ok is True
+    assert ok_strict_trusted.ok is True
 
     blocked_ll = await inspect_plugin_url(
         "http://169.254.169.254/latest/meta-data/manifest.json",
-        allowlisted_hosts=frozenset({"169.254.169.254"}),
+        allow_internal=True,
+        security_profile="default",
+        trusted_internal_networks=("169.254.169.254",),
         fetcher=fake_fetch,
     )
     assert blocked_ll.ok is False
     assert blocked_ll.error_code in {"host_denied", "insecure_http_refused"}
 
 
-def test_normalize_plugin_allowlist_enforces_loopback_and_ssrf_rules():
-    from app.services.plugin_egress_settings import normalize_plugin_allowlist
+def test_normalize_trusted_internal_networks_enforces_ssrf_rules():
+    from yoao_inference.host_guard import (
+        normalize_trusted_internal_networks,
+        resolve_inference_security_profile,
+    )
 
-    assert normalize_plugin_allowlist(
-        "inference_plugin_private_host_allowlist",
-        [" 10.0.1.0/24 ", ".Corp.Local.", "10.0.1.0/24"],
-    ) == ["10.0.1.0/24", ".corp.local"]
+    assert resolve_inference_security_profile("default") == "default"
+    assert resolve_inference_security_profile("strict") == "strict"
+    with pytest.raises(ValueError):
+        resolve_inference_security_profile("lan")
 
-    assert normalize_plugin_allowlist(
-        "inference_plugin_loopback_host_allowlist",
-        ["127.0.0.1", "localhost", "::1"],
-    ) == ["127.0.0.1", "localhost", "::1"]
+    assert normalize_trusted_internal_networks(
+        [" 10.0.1.0/24 ", ".Corp.Local", "10.0.1.0/24"]
+    ) == ("10.0.1.0/24", ".corp.local")
 
-    with pytest.raises(ValueError, match="不支持"):
-        normalize_plugin_allowlist(
-            "notification_channel_host_allowlist",
-            ["10.0.0.1"],
-        )
+    with pytest.raises(ValueError):
+        normalize_trusted_internal_networks(["169.254.169.254"])
 
-    with pytest.raises(ValueError, match="不支持"):
-        normalize_plugin_allowlist(
-            "notification_channel_allow_insecure_http_hosts",
-            ["10.0.0.1"],
-        )
-
-    with pytest.raises(ValueError, match="链路本地"):
-        normalize_plugin_allowlist(
-            "inference_plugin_private_host_allowlist",
-            ["169.254.169.254"],
-        )
-
-    with pytest.raises(ValueError, match="URL scheme"):
-        normalize_plugin_allowlist(
-            "plugin_catalog_source_host_allowlist",
-            ["https://gitlab.internal.corp"],
-        )
+    with pytest.raises(ValueError):
+        normalize_trusted_internal_networks(["https://gitlab.internal.corp"])
 
 
 def test_manageable_plugin_instance_schema_has_no_sensitive_fields():

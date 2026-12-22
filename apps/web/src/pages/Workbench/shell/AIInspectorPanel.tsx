@@ -6,6 +6,8 @@ import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpDown, ScanEye } from "lucide-react";
+import { Link, useInRouterContext, useLocation, useParams } from "react-router-dom";
+import { usePermissions } from "@/hooks/usePermissions";
 import {
   blur as motionBlur,
   ReducedMotionConfig,
@@ -593,6 +595,81 @@ interface AIPredictionPopoverProps {
   selectedBackendId?: string | null;
   onSelectBackend?: (id: string | null) => void;
   projectMlBackendId?: string | null;
+  projectId?: string | null;
+  returnTo?: string | null;
+}
+
+function buildPluginMarketInferenceHref(projectId: string | null, returnTo: string | null): string {
+  const params = new URLSearchParams({ cat: "inference" });
+  if (projectId) params.set("project_id", projectId);
+  if (returnTo) params.set("return_to", returnTo);
+  return `/plugins?${params.toString()}`;
+}
+
+function RouterAwareMarketLink({
+  projectId,
+  returnTo,
+}: {
+  projectId?: string | null;
+  returnTo?: string | null;
+}) {
+  const location = useLocation();
+  const params = useParams<{ id?: string; projectId?: string }>();
+  const resolvedProjectId = projectId ?? params.projectId ?? params.id ?? null;
+  const resolvedReturnTo = returnTo ?? `${location.pathname}${location.search}`;
+  return (
+    <Link
+      data-testid="ai-popover-market-cta"
+      to={buildPluginMarketInferenceHref(resolvedProjectId, resolvedReturnTo)}
+      className="inline-flex h-(--sc-ctrl-h-sm) w-full items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+    >
+      <Icon name="puzzle" size={12} />
+      前往插件市场配置模型服务
+    </Link>
+  );
+}
+
+function WorkbenchNoBackendNotice({
+  projectId,
+  returnTo,
+}: {
+  projectId?: string | null;
+  returnTo?: string | null;
+}) {
+  const { role } = usePermissions();
+  const inRouter = useInRouterContext();
+  const canConfigure = role === "super_admin" || role === "project_admin";
+
+  if (!canConfigure) {
+    return (
+      <p
+        data-testid="ai-popover-contact-admin"
+        className="my-1 text-xs leading-normal text-muted-foreground"
+      >
+        当前项目尚未配置可用模型服务，请联系管理员配置模型服务。
+      </p>
+    );
+  }
+
+  return (
+    <div className="my-1.5 flex flex-col gap-2">
+      <p className="m-0 text-xs leading-normal text-muted-foreground">
+        当前项目尚未配置可用模型服务，可前往插件市场安装或启用后直接回到此处。
+      </p>
+      {inRouter ? (
+        <RouterAwareMarketLink projectId={projectId} returnTo={returnTo} />
+      ) : (
+        <a
+          data-testid="ai-popover-market-cta"
+          href={buildPluginMarketInferenceHref(projectId ?? null, returnTo ?? null)}
+          className="inline-flex h-(--sc-ctrl-h-sm) w-full items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+        >
+          <Icon name="puzzle" size={12} />
+          前往插件市场配置模型服务
+        </a>
+      )}
+    </div>
+  );
 }
 
 function requestInputSummary(input: Record<string, unknown>): Array<[string, string]> {
@@ -675,6 +752,8 @@ export function AIPredictionPopover({
   selectedBackendId,
   onSelectBackend,
   projectMlBackendId,
+  projectId,
+  returnTo,
 }: AIPredictionPopoverProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const aiPanelTitle = `${workbenchAiScopeLabel(!!isVideoTask || !!isSceneTask)} AI`;
@@ -710,6 +789,7 @@ export function AIPredictionPopover({
   const canCancel = !!request?.canCancel && !!onCancelRequest;
   const canRetry = !!request?.canRetry && !!onRetryRequest;
   const needsPrompt = !!cfg.backendId && !cfg.isDocMode && !cfg.isGeometricBackend;
+  const hasNoBackends = Array.isArray(backends) && backends.length === 0 && !cfg.backendId;
 
   return (
     <div
@@ -778,6 +858,8 @@ export function AIPredictionPopover({
                       className="w-full resize-y rounded-sm border border-border bg-card px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground"
                     />
                   </label>
+                ) : hasNoBackends ? (
+                  <WorkbenchNoBackendNotice projectId={projectId} returnTo={returnTo} />
                 ) : (
                   <p className="my-1 text-xs leading-normal text-muted-foreground">
                     {cfg.backendId

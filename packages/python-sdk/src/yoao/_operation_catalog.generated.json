@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 876,
+  "operation_count": 882,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4209,6 +4209,97 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/ml-integrations/plugins/remove-jobs",
+      "method": "GET",
+      "path": "/api/v1/admin/ml-integrations/plugins/remove-jobs",
+      "operation_id": "list_plugin_removal_jobs_api_v1_admin_ml_integrations_plugins_remove_jobs_get",
+      "summary": "List Plugin Removal Jobs",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Installation Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}",
+      "operation_id": "get_plugin_removal_job_api_v1_admin_ml_integrations_plugins_remove_jobs__job_id__get",
+      "summary": "Get Plugin Removal Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/ml-integrations/primary-pool-project-counts",
@@ -14127,6 +14218,95 @@
                 "items": {
                   "$ref": "#/components/schemas/ManageablePluginInstanceOut"
                 }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/plugins/manageable-projects",
+      "method": "GET",
+      "path": "/api/v1/plugins/manageable-projects",
+      "operation_id": "list_manageable_plugin_projects_api_v1_plugins_manageable_projects_get",
+      "summary": "List Manageable Plugin Projects",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Registry Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Pool Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "plugin_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Plugin Id",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManageablePluginProjectsResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
               }
             }
           }
@@ -35974,6 +36154,48 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove",
+      "operation_id": "remove_plugin_installation_api_v1_admin_ml_integrations_plugins_installations__installation_id__remove_post",
+      "summary": "Remove Plugin Installation",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire",
       "method": "POST",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire",
@@ -36032,6 +36254,48 @@
           }
         }
       }
+    },
+    {
+      "name": "POST /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck",
+      "operation_id": "recheck_plugin_removal_job_api_v1_admin_ml_integrations_plugins_remove_jobs__job_id__recheck_post",
+      "summary": "Recheck Plugin Removal Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/ml-integrations/probe",
@@ -58602,6 +58866,65 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginAssetApprovalUpdate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials",
+      "method": "PUT",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials",
+      "operation_id": "update_direct_credentials_api_v1_admin_ml_integrations_plugins_installations__installation_id__credentials_put",
+      "summary": "Update Direct Credentials",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DirectPluginCredentialsUpdate"
             }
           }
         }

@@ -332,6 +332,7 @@ class Settings(BaseSettings):
     yoao_data_dir: str = str(
         _PARENTS[3] / "data" if len(_PARENTS) > 3 else Path("/var/lib/yoao")
     )
+    yoao_edition: Literal["team", "personal"] = "team"
     plugin_security_profile: Literal["default", "strict"] = "default"
     trusted_internal_networks: Annotated[list[str], NoDecode] = []
     identity_presence_database_url: str = Field(default="", repr=False)

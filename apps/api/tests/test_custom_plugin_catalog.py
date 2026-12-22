@@ -145,7 +145,7 @@ async def test_custom_catalog_rbac_crud_revision_and_idempotency(
     src_url = f"https://github.com/acme/voc-{uid}"
     current_version = {"v": "1.0.0"}
 
-    async def _fake_inspect(raw_url: str, *, allowlisted_hosts=frozenset()):
+    async def _fake_inspect(raw_url: str, **_kwargs):
         return _fake_inspect_ok(
             source_url=raw_url,
             plugin_id=plugin_id,
@@ -289,7 +289,7 @@ async def test_custom_catalog_rejects_official_aliases_secrets_themes_and_keeps_
             res.json()["detail"]["error_code"] == "custom_catalog_official_id_conflict"
         )
 
-    async def _fake_theme(raw_url: str, *, allowlisted_hosts=frozenset()):
+    async def _fake_theme(raw_url: str, **_kwargs):
         return _fake_inspect_ok(
             source_url=raw_url,
             plugin_id="acme.theme.dark",

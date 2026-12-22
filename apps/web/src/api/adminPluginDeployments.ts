@@ -507,6 +507,9 @@ export interface ResolvePluginTargetOut {
     redistributable?: boolean;
     auth_scope?: string | null;
   }>;
+  suggested_host_port?: number | null;
+  selected_deployment?: string | null;
+  single_target_auto?: boolean;
 }
 
 export interface NodeReadinessCheckItemOut {

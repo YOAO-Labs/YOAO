@@ -40,6 +40,11 @@
 
 ### Changed
 
+- 插件市场抽屉、统一推理连接/编辑、版本化项目可用性与单次确认异步移除（前向 Alembic 迁移 `bo0578`，同步吸收 `yolo-setup-review` 交互改进与更新 `YOAO-Docs`）：
+  - 插件市场目录改为右侧双标签抽屉（`概览` / `配置`，支持深链归一化、Escape 关闭与焦点恢复），收起目录头部角色徽章与门禁计数噪音，折叠技术元数据与 CLI 命令，移除浏览器本地旧自定义目录迁移 UI 与 `yoao:plugin-market:custom-catalog:v1` 读写（不改动用户既有 `localStorage`，平台自定义目录继续跨浏览器共享）。
+  - 合并 `GlobalBackendFormModal` 与 `ConnectInferenceServiceModal` 为统一连接与编辑弹窗：直连接入按 `/health` 与 `/setup` 结构化探测结果展开凭据输入并支持原地纠错；支持直连服务就地更新凭据（`PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials`）、停流后在线调整并发/显存预算/驱逐优先级，以及折叠已通过的就绪检查项并前置模型权重审批入口；工作台空状态与项目设置直达插件市场并携带来源项目，非管理员成员仅展示联系管理员提示。
+  - 官方推理安装通过 `POST /api/v1/admin/ml-integrations/plugins/deployments/resolve-target` 自动选择唯一本机目标与空闲端口，团队版通过 `GET /api/v1/plugins/manageable-projects` 仅列出当前账号有管理权的兼容项目并在项目启用部分失败时提供 `仅重试项目启用`；新增显式运行版本配置 `YOAO_EDITION`（`team` 默认 / `personal`，经 `GET /api/v1/auth/me` 返回 `edition`），个人版对已获准且兼容的推理服务按需实时对新旧项目可用而不批量写入 `project_ml_backend_pool`（显式停用仍优先）。
+  - 受管实例「卸载」与外部直连服务「断开」收口为单次确认异步作业（`POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove` 返回 `202`，支持去重、`GET /remove-jobs` 跨刷新展示 `正在移除` 与 `POST /remove-jobs/{job_id}/recheck` 的 `继续核对`）：立即停止新派发、后台排空在途任务后清理平台记录，断开外部直连服务绝不停止外部进程。
 - 推理插件协议、单根密钥与网络策略一次切换（前向 Alembic 迁移 `bo0577`，同步更新 `Plugin-SDK`、`YOAO-Plugins` 与 `YOAO-Docs`）：
   - 统一推理接入身份与协议：删除 `managed:<provider>`、`/api/v1/admin/ml-integrations/managed-auth`、`ML_MANAGED_BACKEND_URLS`/`ML_MANAGED_AUTH_DIR`、`registration_mode`（`external_backend` 与 `direct_plugin` 分支）以及旧令牌别名（`YOAO_PLUGIN_AUTH_TOKEN_FILE`、`ROUTE_CONTROL_TOKEN*`、`BACKEND_AUTH_DIR`、`YOLO_MANAGED_MODELS_TOKEN`、`AAP_*`）。插件运行时仅读取 `YOAO_PLUGIN_TOKEN_FILE`（回环未设置时支持免令牌本地开发，非回环或无效文件严格拒启；`/health` 公开，`/setup`、`/predict`、`/control/*`、`/v1/yoao-routing/*` 共用同一令牌），并新增停流后在线修改调度参数接口 `PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling`。
   - 统一扩展清单：全部官方推理插件（`yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo`）与 SDK/OCI/uv 校验收口为单一分层 `manifest.json`（`yoao-extension-manifest/v1`），移除 `yoao-plugin.json`、平铺清单兼容与 `catalog-artifacts.json` 重复身份字段。

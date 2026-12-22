@@ -38,6 +38,11 @@ watched_tags = ["*"]
 "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
 "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
 "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling" = { status = "uncovered", reason = "not-implemented" }
+"PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/ml-integrations/plugins/remove-jobs" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/trained-models/{version_id}/deployments/{deployment_id}/stop-references" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/trained-models/{version_id}/deployments/{deployment_id}/retire" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/tasks/{task_id}/predictions/{prediction_id}/mask-content/{shape_index}" = { status = "uncovered", reason = "not-implemented" }
@@ -494,6 +499,7 @@ watched_tags = ["*"]
 "GET /api/v1/notifications" = { status = "covered" }
 "GET /api/v1/notifications/unread-count" = { status = "covered" }
 "GET /api/v1/plugins/catalog-status" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/plugins/manageable-projects" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/point-cloud-quality/issues/{issue_id}" = { status = "covered" }
 "GET /api/v1/project-pipelines" = { status = "covered" }
 "GET /api/v1/project-pipelines/{pipeline_id}" = { status = "covered" }

@@ -190,3 +190,44 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
    - `scratch/w2-06-connect-auth-failed.png`: Wrong token -> `服务认证失败 6 ms` stays in modal with clear non-fallback message (`不会降级为匿名连接`).
    - `scratch/w2-07-connect-auth-ready.png`: In-place token correction -> `检测通过 9 ms`, `连接并启用` enabled immediately.
    - All 7 screenshots inspected via `read_file`: flat sections, semantic `--sc-*`/Tailwind tokens, zero nested cards, zero console errors. Temporary live processes (`dev:worktree`, mock plugins, browser session) retired cleanly.
+
+---
+
+## Wave W3a — 从市场直接用到项目，移除只确认一次（含 `yolo-setup-review` 精准吸收）
+
+- **Date**: 2026-12-22
+- **Migration**: `bo0577 -> bo0578` (`apps/api/alembic/versions/0578_w3a_personal_availability_and_async_removal.py` & `apps/api/alembic/sql/0578_w3a_personal_availability_and_async_removal.sql`, plus 7 `SECURITY DEFINER` RPCs and `plugin_removal_jobs` ownership registered in `infra/docker/{m2b-runtime-grants,module-data-grants,ordinary-runtime-verify}.sql`).
+- **Sibling Repo Commits**:
+  - `third-party/YOAO-Docs` (`feat/w3a-market-drawer-and-removal`): `2bdd50b` (16 files, 867 API routes synced, `YOAO_EDITION` synced, `check:all` + `vitepress build` PASS).
+
+### Baseline vs Candidate (W3a Comparison Gate)
+
+| Dimension                               | Baseline (`bo0577`)                                                                                         | W3a Candidate (`bo0578`)                                                                                                                                                                                                                                                                                                            | Verdict |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Market detail presentation & tab count  | Full-page view replacement + 4–5 tabs + role badge + gate counter + legacy browser catalog migration banner | Right-side `Sheet` drawer over live catalog, 2 tabs (`概览` / `配置`), single header primary CTA, Escape + focus restoration, 0 role badge/gate counter/legacy migration banner                                                                                                                                                     | PASS    |
+| Inference connect & edit modals         | Split `GlobalBackendFormModal` + `ConnectInferenceServiceModal`, separate credential flow                   | Single unified `ConnectInferenceServiceModal` + `InferenceEditBackendModal` (`GlobalBackendFormModal.tsx` deleted); in-place direct credential update & post-pause scheduling edit; collapsed passing readiness checks + prioritized weight approval                                                                                | PASS    |
+| Official single-target install          | Manual target picker + manual `@sha256` resolve button + allowlist prose                                    | `POST .../resolve-target` auto-selects single local target (`single_target_auto` + `suggested_host_port`); `仅重试项目启用` on partial bind failure                                                                                                                                                                                 | PASS    |
+| Team vs Personal availability           | Manual bulk project association or ad-hoc per-screen checks                                                 | Explicit `YOAO_EDITION` (`team` / `personal` via `/auth/me`); `team` uses `GET /api/v1/plugins/manageable-projects` (owner-scoped for `project_admin`, 403 for member); `personal` computes on-demand availability for old & new compatible projects with **0** bulk `project_ml_backend_pool` rows while honoring explicit disable | PASS    |
+| Removal confirmation & async settlement | Multi-step stop/quiesce/retire prompts or blocking calls                                                    | Single-confirmation `卸载` / `断开` -> `202` async `plugin_removal_jobs` (deduped, persisted `正在移除`, `继续核对` via `/recheck`); disconnecting direct service leaves external process alive (`HTTP 200`)                                                                                                                        | PASS    |
+
+### Unit & Contract Gate
+
+- OpenAPI & Web/SDK codegen: `pnpm openapi:export`, `pnpm openapi:check`, `pnpm codegen` PASS; `packages/python-sdk` `generate_operation_catalog.py` + `tests/test_openapi_contract.py` **15/15 passed**.
+- Backend pytest (isolated worktree test DB `yoao_wt_0afce056643c7cb2_test` at `bo0578`):
+  - `test_w3a_availability_and_removal.py`, `test_custom_plugin_catalog.py`, `test_inference_address_connect.py`, `test_plugin_scheduling.py`, `test_plugin_deployments.py` — **49/49 passed**.
+  - Regression sweep (`test_plugins_marketplace.py`, `test_ml_routing_pool_api.py`, `test_ml_backend_tracker_routing.py`, `test_plugin_updates.py`) — **84/84 passed** (133/133 total backend tests passed).
+- Web checks: `pnpm --filter web typecheck` PASS, `pnpm --filter web lint:css-tokens` PASS, `pnpm --filter web lint` PASS, affected Vitest suites (`PluginMarket`, `ModelMarket`, `Projects`, `Workbench/AIInspectorPanel`, `Settings`, `navigation`) — **30/30 files, 287/287 tests passed**.
+
+### Live Verification & Defects Caught/Fixed Before Closure
+
+1. **Real `bo0577 -> bo0578` Upgrade (`yoao_wt_0afce056643c7cb2_dev`)**:
+   - Upgraded cleanly `bo0577 -> bo0578 (head)` via `dev:worktree -- init --mode dev`, including full hardened runtime role grant replay and `ordinary-runtime-verify.sql`.
+   - **Defects caught & fixed during verification**:
+     - `apps/api/app/api/v1/plugins.py`: switched `GET /api/v1/plugins/manageable-projects` from non-existent `workspace_project_queries` to `execute_project_query` and unpacked dict rows so hardened `aap_app` role executes cleanly.
+     - `apps/api/app/services/inference_project_availability.py`: accepted `(list, tuple)` for frozen `RegistryPublicFacts` model tuples so point-cloud/lidar modality incompatibility rejects image-only models accurately.
+     - `apps/api/app/services/plugin_removal.py`: read `Mapping` (`mappingproxy`) and `plugin_lifecycle["activation"]`, transitioning `disabled -> quiesced -> retired` cleanly during direct disconnect.
+2. **Isolated Live Stack (`dev:worktree`, `:3100`/`:8100` + Celery Workers + 2 live `Plugin-SDK` services on `:18121` & `:18122`)**:
+   - **Team mode (`YOAO_EDITION=team`)**: `GET /api/v1/auth/me` returned `edition: "team"`; live `/connect/inspect` verified tokenless (`ready`), tokenized unauth (`auth_required`), and tokenized auth (`ready`); `GET /api/v1/plugins/manageable-projects` verified `employee -> 403`, `project_admin` restricted to owned projects only, and `lidar` project flagged `compatible: false`; in-place `PUT .../credentials` advanced `rev 2 -> 3`; `POST .../remove` returned `202` (`draining`) and settled cleanly to `succeeded` while external `:18122/health` remained `HTTP 200`.
+   - **Personal mode (`YOAO_EDITION=personal`)**: restarted stack with `YOAO_EDITION=personal`; `GET /api/v1/auth/me` returned `edition: "personal"`; newly created image project immediately listed active `W3a Live Tokenless 18121` with **0** rows in `public.project_ml_backend_pool`; newly created `lidar` project excluded it; explicit disable (`enabled: false`) immediately removed it from project availability.
+3. **Live Browser Verification (`agent-browser --session w3a-verify`, 0 console/page errors) & Temporary Review Screenshots (Design Gate PASS)**:
+   - Inspected `scratch/w3a-01-market-catalog.png` through `scratch/w3a-07-official-install-modal.png` via `read_file`: clean flat catalog header (0 role badge, 0 gate counter, 0 legacy browser migration banner), right-side 2-tab Sheet drawer (`概览` / `配置`) over dimmed catalog with Escape dismissal, clean flat instances table, crisp single-confirmation `确认断开「W3a Live Tokenized 18122」` dialog leaving external `:18122` alive (`HTTP 200`), zero nested cards, zero console errors. All live processes and browser sessions retired cleanly.

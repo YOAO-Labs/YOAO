@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
 import { ChevronDown, Plus, RefreshCw, Sparkles, Video } from "lucide-react";
 import {
@@ -57,6 +58,7 @@ function ManageBackendsPanel({
   items,
   canManage,
   pending,
+  marketHref,
   onToggle,
 }: {
   open: boolean;
@@ -64,6 +66,7 @@ function ManageBackendsPanel({
   items: ProjectMLBackendItem[];
   canManage: boolean;
   pending: boolean;
+  marketHref: string;
   onToggle: (item: ProjectMLBackendItem, next: boolean) => void;
 }) {
   return (
@@ -73,7 +76,17 @@ function ManageBackendsPanel({
       title="管理项目模型服务"
       width={680}
       footer={
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-between gap-2">
+          {canManage ? (
+            <Link
+              to={marketHref}
+              className="text-xs font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+            >
+              前往插件市场安装或连接服务
+            </Link>
+          ) : (
+            <span />
+          )}
           <Button type="button" size="sm" variant="outline" disabled={pending} onClick={onClose}>
             完成
           </Button>
@@ -81,13 +94,23 @@ function ManageBackendsPanel({
       }
     >
       <p className="mb-3 text-xs text-muted-foreground">
-        勾选本项目要启用的模型服务；全局模型服务由超级管理员在「插件市场」安装或连接。
+        勾选本项目要启用的模型服务；新推理服务可直接在「插件市场」安装或连接。
       </p>
       {items.length === 0 ? (
         <PanelQueryState
           state="empty"
           emptyTitle="暂无可用的全局模型服务"
-          emptyDescription="请先由超级管理员在「插件市场」安装或连接推理服务，再回到此处启用。"
+          emptyDescription="请前往「插件市场」安装或连接推理服务，完成后可直接回到本项目启用。"
+          emptyAction={
+            canManage ? (
+              <Link
+                to={marketHref}
+                className="inline-flex h-(--sc-ctrl-h-sm) items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+              >
+                前往插件市场
+              </Link>
+            ) : undefined
+          }
         />
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
@@ -134,9 +157,15 @@ function ManageBackendsPanel({
 
 export function MlBackendsSection({ project }: { project: ProjectResponse }) {
   const idPrefix = useId();
+  const location = useLocation();
   const pushToast = useToastStore((s) => s.push);
   const { role } = usePermissions();
   const canManage = role === "super_admin" || role === "project_admin";
+  const marketHref = `/plugins?${new URLSearchParams({
+    cat: "inference",
+    project_id: project.id,
+    return_to: `${location.pathname}${location.search}`,
+  }).toString()}`;
 
   const [manageOpen, setManageOpen] = useState(false);
 
@@ -358,15 +387,23 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
         }
         actions={
           canManage ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setManageOpen(true)}
-              disabled={isLoading || isError}
-            >
-              <Plus aria-hidden="true" />
-              管理模型服务
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={marketHref}
+                className="inline-flex h-(--sc-ctrl-h-sm) items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-foreground no-underline hover:bg-accent"
+              >
+                前往插件市场
+              </Link>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setManageOpen(true)}
+                disabled={isLoading || isError}
+              >
+                <Plus aria-hidden="true" />
+                管理模型服务
+              </Button>
+            </div>
           ) : undefined
         }
         className="flex min-h-0 flex-1 flex-col border-t border-border pt-6"
@@ -388,15 +425,24 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
             emptyTitle="本项目暂未启用模型服务"
             emptyDescription={
               items.length > 0
-                ? "点击「管理模型服务」从全局注册表中勾选启用。"
-                : "请先由超级管理员在「插件市场」安装或连接推理服务后，再到此处启用。"
+                ? "点击「管理模型服务」勾选启用，或前往插件市场安装新推理服务。"
+                : "请前往「插件市场」安装或连接推理服务，完成后可直接回到本项目启用。"
             }
             emptyAction={
-              canManage && items.length > 0 ? (
-                <Button type="button" size="sm" onClick={() => setManageOpen(true)}>
-                  <Plus aria-hidden="true" />
-                  管理模型服务
-                </Button>
+              canManage ? (
+                items.length > 0 ? (
+                  <Button type="button" size="sm" onClick={() => setManageOpen(true)}>
+                    <Plus aria-hidden="true" />
+                    管理模型服务
+                  </Button>
+                ) : (
+                  <Link
+                    to={marketHref}
+                    className="inline-flex h-(--sc-ctrl-h-sm) items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+                  >
+                    前往插件市场
+                  </Link>
+                )
               ) : undefined
             }
           />
@@ -507,6 +553,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
         items={items}
         canManage={canManage}
         pending={setEnablement.isPending}
+        marketHref={marketHref}
         onToggle={onToggleEnabled}
       />
     </div>

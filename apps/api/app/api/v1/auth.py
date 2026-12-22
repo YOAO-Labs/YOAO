@@ -108,10 +108,14 @@ async def get_me(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     commands=Depends(get_account_commands),
 ):
+    from app.services.inference_project_availability import current_edition
+
     data = await execute_account(
         request, credentials, commands, "read_self_account", {}
     )
-    return data["account"]
+    account = dict(data["account"])
+    account["edition"] = current_edition()
+    return account
 
 
 @router.post("/forgot-password", status_code=202)

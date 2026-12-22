@@ -6919,6 +6919,24 @@ ALTER FUNCTION yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(u
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_plugin_credentials()
     OWNER TO :"inference_owner";
+ALTER TABLE yoao_inference_topology_v1.plugin_removal_jobs
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.lock_video_prediction_pool_for_edition(uuid,uuid,uuid,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.lock_native_prediction_route_for_edition(uuid,uuid,uuid,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.update_direct_plugin_credentials(uuid,integer,text,text,text)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1._plugin_removal_job_projection(yoao_inference_topology_v1.plugin_removal_jobs,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.enqueue_plugin_removal_job(jsonb)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.get_plugin_removal_job(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.list_plugin_removal_jobs(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.update_plugin_removal_job(jsonb)
+    OWNER TO :"inference_owner";
 REVOKE CREATE ON SCHEMA yoao_inference_topology_v1 FROM :"inference_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_workspace_v1 TO :"workspace_owner";

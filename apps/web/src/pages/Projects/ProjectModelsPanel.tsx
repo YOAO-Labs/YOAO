@@ -1383,16 +1383,16 @@ function ModelsContent({
                           {item.backend.name} ·{" "}
                           {inferenceServiceIssues(item).join("、") || "已就绪"}
                         </span>
-                        {canAccessPage("model-market") && (
+                        {(role === "super_admin" || role === "project_admin") && (
                           <Link
                             className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                            to={`/model-market?${new URLSearchParams({
-                              tab: "registry",
-                              registry_view: "instances",
-                              instance_id: item.backend.id,
+                            to={`/plugins?${new URLSearchParams({
+                              cat: "inference",
+                              project_id: projectId,
+                              return_to: `${location.pathname}${location.search}`,
                             })}`}
                           >
-                            {role === "super_admin" ? "查看并配置" : "查看服务"}
+                            {role === "super_admin" ? "前往插件市场配置" : "查看插件市场"}
                             <span className="sr-only"> {item.backend.name}</span>
                           </Link>
                         )}
@@ -1402,9 +1402,7 @@ function ModelsContent({
                 )}
                 <ol className="mt-2 list-decimal space-y-2 pl-5">
                   <li>
-                    超级管理员：进入「模型市场 → 注册管理 → 实例」，在现有 YOLO
-                    服务的操作菜单点击「编辑」，选择「token（手动 Bearer
-                    Token）」并填写与推理服务一致的访问令牌后保存。已有实例无需重复注册。
+                    超级管理员：进入「插件市场」，选择对应推理服务打开「配置」，完成部署或原地更新访问凭据，无需重复注册已有实例。
                   </li>
                   <li>
                     项目负责人：进入「项目设置 → 模型服务」，点击「管理模型服务」，
@@ -1412,12 +1410,16 @@ function ModelsContent({
                   </li>
                 </ol>
                 <div className="mt-3 flex flex-wrap gap-3">
-                  {canAccessPage("model-market") && (
+                  {(role === "super_admin" || role === "project_admin") && (
                     <Link
                       className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                      to="/model-market?tab=registry&registry_view=instances"
+                      to={`/plugins?${new URLSearchParams({
+                        cat: "inference",
+                        project_id: projectId,
+                        return_to: `${location.pathname}${location.search}`,
+                      })}`}
                     >
-                      {role === "super_admin" ? "去注册管理" : "查看已注册的推理服务"}
+                      前往插件市场配置推理服务
                     </Link>
                   )}
                   <Link

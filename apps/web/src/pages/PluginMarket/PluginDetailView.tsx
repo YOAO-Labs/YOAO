@@ -2,6 +2,7 @@ import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
 import type { PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
@@ -252,8 +253,8 @@ function PluginDocPanel({
   const defaultFilename = kind === "readme" ? "README.md" : "INSTALL.md";
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <Icon
             name={kind === "readme" ? "book" : "download"}
@@ -263,7 +264,6 @@ function PluginDocPanel({
           <span className="font-mono text-xs font-medium text-foreground">
             {resolved?.filename ?? defaultFilename}
           </span>
-          {resolved && <Badge variant="default">安全 Markdown 渲染</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {resolved && hasBothLocales && (
@@ -280,9 +280,6 @@ function PluginDocPanel({
               <SegmentedControlItem value="en">English</SegmentedControlItem>
             </SegmentedControl>
           )}
-          <span>
-            锁定提交 <span className="font-mono text-foreground">{commitSha}</span>
-          </span>
           {homepage && (
             <a
               href={homepage}
@@ -297,7 +294,7 @@ function PluginDocPanel({
       </div>
 
       {resolved ? (
-        <div className="p-(--sc-pad-panel)">
+        <div className="min-w-0">
           <MarkdownView
             content={resolved.content}
             resolveHref={resolveHref}
@@ -305,21 +302,17 @@ function PluginDocPanel({
           />
         </div>
       ) : (
-        <div className="flex flex-col items-start gap-3 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y)">
-          <div className="flex flex-col gap-1">
-            <p className="m-0 text-sm font-medium text-foreground">
-              当前版本尚未包含独立的安装文档
-            </p>
-            <p className="m-0 text-xs text-muted-foreground">
-              {hasRemoteCommit
-                ? "当前缓存的官方目录提交尚未同步 INSTALL.md / INSTALL.zh-CN.md，可点击「更新」拉取最新仓库内容，或直接前往「部署与启动」完成操作。"
-                : "该第三方插件仓库未提供 INSTALL.md / INSTALL.zh-CN.md，可直接前往「部署与启动」查看启用或接入步骤。"}
-            </p>
-          </div>
+        <div className="flex flex-col items-start gap-2 py-2">
+          <p className="m-0 text-sm font-medium text-foreground">当前版本暂无独立说明文档</p>
+          <p className="m-0 text-xs text-muted-foreground">
+            {hasRemoteCommit
+              ? "可点击「更新」拉取最新文档，或直接前往「配置」完成安装与启用。"
+              : "可直接前往「配置」完成安装或接入。"}
+          </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="default" onClick={onOpenSetup}>
               <Icon name="slidersHorizontal" size={13} />
-              前往部署与启动
+              前往配置
             </Button>
             {onRefreshRemotePlugin && (
               <Button
@@ -362,6 +355,9 @@ export interface PluginDetailViewProps {
   powerSwitch: PluginPowerSwitchState;
   matchingAdminEntries?: readonly InstalledPluginEntry[];
   matchingManageableInstances?: readonly ManageablePluginInstanceOut[];
+  removalJobsByInstallation?: ReadonlyMap<string, PluginRemovalJobOut>;
+  recheckingRemovalId?: string | null;
+  sourceProjectId?: string | null;
   startingInstanceKey?: string | null;
   deployerAvailable?: boolean;
   ownedContainerIds?: ReadonlySet<string>;
@@ -404,6 +400,8 @@ export interface PluginDetailViewProps {
   ) => void;
   enablingOfficialFormat?: boolean;
   onOpenDeploy?: (target: PluginContainerDeployTarget) => void;
+  onRequestRemoval?: (entry: InstalledPluginEntry) => void;
+  onRecheckRemoval?: (jobId: string) => void;
   onRemoveUrlPlugin?: (catalogId: string) => void;
   onRefreshInferenceRuntime?: () => void;
   onRefreshRemotePlugin?: () => void;
@@ -420,6 +418,9 @@ export function PluginDetailView({
   powerSwitch,
   matchingAdminEntries = [],
   matchingManageableInstances = [],
+  removalJobsByInstallation,
+  recheckingRemovalId = null,
+  sourceProjectId = null,
   startingInstanceKey = null,
   deployerAvailable = false,
   ownedContainerIds,
@@ -454,6 +455,8 @@ export function PluginDetailView({
   onEnableOfficialFormatAdapter,
   enablingOfficialFormat = false,
   onOpenDeploy,
+  onRequestRemoval,
+  onRecheckRemoval,
   onRemoveUrlPlugin,
   onRefreshInferenceRuntime,
   onRefreshRemotePlugin,
@@ -479,11 +482,8 @@ export function PluginDetailView({
       if (!targetContent?.trim()) return;
       event.preventDefault();
       setDocLocale(target.locale);
-      if (activeTab !== target.kind) {
-        onTabChange(target.kind);
-      }
     },
-    [activeTab, inspection.installLocales, inspection.readmeLocales, onTabChange],
+    [inspection.installLocales, inspection.readmeLocales],
   );
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
@@ -507,27 +507,7 @@ export function PluginDetailView({
     ? (backendMatch?.media_types ?? item.backendBinding.mediaTypes ?? [])
     : [];
   const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
-  const showSetupTab = !isNotif || isSuperAdmin;
-  const effectiveActiveTab: PluginDetailTab =
-    isNotif && !isSuperAdmin && activeTab === "setup"
-      ? "subscribe"
-      : isBuiltinFormat && activeTab === "install"
-        ? "readme"
-        : activeTab;
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        const openDialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
-        if (!openDialog) {
-          event.preventDefault();
-          onBack();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onBack]);
+  const effectiveActiveTab: PluginDetailTab = activeTab === "configure" ? "configure" : "overview";
 
   let statusBadge: ReactNode;
   if (item.category === "ui_theme") {
@@ -588,31 +568,61 @@ export function PluginDetailView({
     );
   }
 
-  let usageAction: ReactNode = null;
-  if (!isPersonalFrontend) {
-    if (isNotif && backendActive && backendMatch) {
-      if (effectiveActiveTab !== "subscribe") {
-        usageAction = (
-          <Button
-            type="button"
-            size="sm"
-            variant={userChannel?.bound ? "default" : "primary"}
-            onClick={() =>
-              onSaveChannelBinding ? onTabChange("subscribe") : onOpenBind(backendMatch.plugin_id)
-            }
-          >
-            <Icon name="bell" size={13} />
-            {userChannel?.bound ? "管理个人接收与订阅" : "绑定我的接收账号"}
-          </Button>
-        );
-      }
+  let primaryCta: ReactNode = null;
+  if (item.category === "ui_theme") {
+    primaryCta = (
+      <Button
+        type="button"
+        size="sm"
+        variant={isThemeActive ? "default" : "primary"}
+        onClick={() => powerSwitch.onToggle(!isThemeActive)}
+      >
+        {isThemeActive ? "停用主题" : "应用主题"}
+      </Button>
+    );
+  } else if (item.category === "workbench_preset") {
+    primaryCta = (
+      <Button
+        type="button"
+        size="sm"
+        variant={isPresetInstalled ? "default" : "primary"}
+        onClick={() => powerSwitch.onToggle(!isPresetInstalled)}
+      >
+        {isPresetInstalled ? "停用预设" : "应用预设"}
+      </Button>
+    );
+  } else if (isNotif && backendActive && backendMatch) {
+    primaryCta = (
+      <Button
+        type="button"
+        size="sm"
+        variant={userChannel?.bound ? "default" : "primary"}
+        onClick={() =>
+          onSaveChannelBinding ? onTabChange("configure") : onOpenBind(backendMatch.plugin_id)
+        }
+      >
+        <Icon name="bell" size={13} />
+        {userChannel?.bound ? "管理订阅" : "立即订阅"}
+      </Button>
+    );
+  } else if (item.category === "inference") {
+    if (backendActive && isManager && sourceProjectId) {
+      primaryCta = (
+        <Link
+          to={`/projects/${encodeURIComponent(sourceProjectId)}/settings/ml-backends`}
+          className="inline-flex h-(--sc-ctrl-h-sm) items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+        >
+          在项目中启用
+          <Icon name="arrowRight" size={13} />
+        </Link>
+      );
     } else if (
       isManager &&
       backendActive &&
       item.backendBinding.projectActionHref &&
       item.backendBinding.projectActionLabel
     ) {
-      usageAction = (
+      primaryCta = (
         <Link
           to={item.backendBinding.projectActionHref}
           className="inline-flex h-(--sc-ctrl-h-sm) items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-foreground no-underline hover:bg-accent"
@@ -621,56 +631,102 @@ export function PluginDetailView({
           <Icon name="arrowRight" size={13} />
         </Link>
       );
-    } else if (isSuperAdmin && !isBuiltinFormat && effectiveActiveTab !== "setup") {
-      if (item.category === "format_adapter") {
-        usageAction = backendActive ? (
-          <Button type="button" size="sm" variant="default" onClick={() => onTabChange("setup")}>
-            <Icon name="slidersHorizontal" size={13} />
-            管理
-          </Button>
-        ) : item.sourceTier === "official" && onEnableOfficialFormatAdapter ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="primary"
-            disabled={enablingOfficialFormat}
-            onClick={() => onEnableOfficialFormatAdapter(item)}
-          >
-            {enablingOfficialFormat ? (
-              <Spinner className="size-3.5" />
-            ) : (
-              <Icon name="play" size={13} />
-            )}
-            {enablingOfficialFormat ? "启用中…" : "一键启用"}
-          </Button>
-        ) : backendMatch ? (
-          <Button type="button" size="sm" variant="default" onClick={() => onTabChange("setup")}>
-            <Icon name="slidersHorizontal" size={13} />
-            管理
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="primary"
-            onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
-          >
-            <Icon name="upload" size={13} />
-            安装格式插件包
-          </Button>
-        );
-      } else {
-        usageAction = (
-          <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("setup")}>
-            <Icon name="slidersHorizontal" size={13} />
-            {isBuiltinOrgNotif
-              ? "配置组织凭据"
-              : isBuiltinPersonalNotif
-                ? "前往平台开关"
-                : "前往部署与启动"}
-          </Button>
-        );
-      }
+    } else if (isSuperAdmin) {
+      primaryCta = onOpenDeploy ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          onClick={() =>
+            onOpenDeploy({
+              kind: "inference",
+              catalogId: item.catalogId,
+              name: item.catalogId.replace(/\./g, "-"),
+              displayName: item.displayName,
+              image: item.defaultArtifact,
+              sourceTier: item.sourceTier === "builtin" ? "official" : item.sourceTier,
+            })
+          }
+        >
+          <Icon name="box" size={13} />
+          安装推理服务
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
+        >
+          <Icon name="link" size={13} />
+          连接已有服务
+        </Button>
+      );
+    }
+  } else if (
+    isManager &&
+    backendActive &&
+    item.backendBinding.projectActionHref &&
+    item.backendBinding.projectActionLabel
+  ) {
+    primaryCta = (
+      <Link
+        to={item.backendBinding.projectActionHref}
+        className="inline-flex h-(--sc-ctrl-h-sm) items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-foreground no-underline hover:bg-accent"
+      >
+        {item.backendBinding.projectActionLabel}
+        <Icon name="arrowRight" size={13} />
+      </Link>
+    );
+  } else if (isSuperAdmin && !isBuiltinFormat) {
+    if (item.category === "format_adapter") {
+      primaryCta = backendActive ? (
+        <Button type="button" size="sm" variant="default" onClick={() => onTabChange("configure")}>
+          <Icon name="slidersHorizontal" size={13} />
+          配置
+        </Button>
+      ) : item.sourceTier === "official" && onEnableOfficialFormatAdapter ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          disabled={enablingOfficialFormat}
+          onClick={() => onEnableOfficialFormatAdapter(item)}
+        >
+          {enablingOfficialFormat ? (
+            <Spinner className="size-3.5" />
+          ) : (
+            <Icon name="play" size={13} />
+          )}
+          {enablingOfficialFormat ? "启用中…" : "一键启用"}
+        </Button>
+      ) : backendMatch ? (
+        <Button type="button" size="sm" variant="default" onClick={() => onTabChange("configure")}>
+          <Icon name="slidersHorizontal" size={13} />
+          配置
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
+        >
+          <Icon name="upload" size={13} />
+          安装格式插件包
+        </Button>
+      );
+    } else {
+      primaryCta = (
+        <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("configure")}>
+          <Icon name="slidersHorizontal" size={13} />
+          {isBuiltinOrgNotif
+            ? "配置组织凭据"
+            : isBuiltinPersonalNotif
+              ? "开启通知渠道"
+              : "前往配置"}
+        </Button>
+      );
     }
   }
 
@@ -732,8 +788,12 @@ export function PluginDetailView({
     return { allowed: true, reason: `开启：${entry.displayName}` };
   };
 
+  const hasInstallDoc = Boolean(
+    inspection.installLocales.zhCn?.trim() || inspection.installLocales.en?.trim(),
+  );
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button type="button" size="xs" variant="ghost" onClick={onBack}>
           <Icon name="arrowLeft" size={13} />
@@ -741,37 +801,11 @@ export function PluginDetailView({
         </Button>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          {isBuiltinFormat ? (
-            <Badge variant="outline">平台进程内内置</Badge>
-          ) : item.remoteCommitSha ? (
-            <Badge
-              variant="accent"
-              dot
-              title={
-                item.remoteSyncedAt
-                  ? `提交 ${item.remoteCommitSha.slice(0, 12)} · 同步于 ${item.remoteSyncedAt}`
-                  : `提交 ${item.remoteCommitSha.slice(0, 12)}`
-              }
-            >
-              远程仓库已同步
-            </Badge>
-          ) : (item.category !== "ui_theme" &&
-              item.category !== "workbench_preset" &&
-              item.isPlatformCustomCatalog) ||
-            item.installedFromUrl ? (
-            <Badge variant="ai" dot>
-              自定义目录插件
-            </Badge>
-          ) : (
-            <Badge variant="outline">内置版本化目录</Badge>
-          )}
-          <span className="font-mono">{inspection.normalizedSource}</span>
-          {!isBuiltinFormat && <CopyValueButton value={inspection.sourceUrl} label="插件源 URL" />}
           {onRefreshRemotePlugin && (
             <Button
               type="button"
               size="xs"
-              variant="default"
+              variant="ghost"
               disabled={refreshingRemotePlugin}
               onClick={onRefreshRemotePlugin}
             >
@@ -780,17 +814,35 @@ export function PluginDetailView({
               ) : (
                 <Icon name="refresh" size={12} />
               )}
-              远程更新信息
+              更新信息
             </Button>
           )}
+          {((item.category !== "ui_theme" &&
+            item.category !== "workbench_preset" &&
+            item.isPlatformCustomCatalog) ||
+            item.installedFromUrl) &&
+            onRemoveUrlPlugin && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="text-status-danger"
+                onClick={() => onRemoveUrlPlugin(item.catalogId)}
+              >
+                <Icon name="trash" size={12} />
+                删除
+              </Button>
+            )}
         </div>
       </div>
 
       <section className="flex flex-col gap-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="m-0 text-heading font-semibold text-foreground">{item.displayName}</h1>
+              <div className="m-0 text-heading font-semibold text-foreground">
+                {item.displayName}
+              </div>
               <span className="font-mono text-xs text-muted-foreground">v{item.version}</span>
               {statusBadge}
             </div>
@@ -798,76 +850,21 @@ export function PluginDetailView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-2 rounded-md border border-border bg-card px-(--sc-ctrl-px-sm)">
-              <span className="text-xs text-muted-foreground">{powerSwitch.label}</span>
-              <Switch
-                size="sm"
-                checked={powerSwitch.checked}
-                disabled={powerSwitch.disabled}
-                aria-label={`开关：${item.displayName}`}
-                title={powerSwitch.title}
-                onCheckedChange={powerSwitch.onToggle}
-              />
-            </div>
-
-            {((item.category !== "ui_theme" &&
-              item.category !== "workbench_preset" &&
-              item.isPlatformCustomCatalog) ||
-              item.installedFromUrl) &&
-              onRemoveUrlPlugin && (
-                <Button
-                  type="button"
+            {!isPersonalFrontend && (
+              <div className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-2 rounded-md border border-border bg-card px-(--sc-ctrl-px-sm)">
+                <span className="text-xs text-muted-foreground">{powerSwitch.label}</span>
+                <Switch
                   size="sm"
-                  variant="ghost"
-                  onClick={() => onRemoveUrlPlugin(item.catalogId)}
-                >
-                  <Icon name="trash" size={13} />
-                  从目录移除
-                </Button>
-              )}
-            {usageAction}
+                  checked={powerSwitch.checked}
+                  disabled={powerSwitch.disabled}
+                  aria-label={`开关：${item.displayName}`}
+                  title={powerSwitch.title}
+                  onCheckedChange={powerSwitch.onToggle}
+                />
+              </div>
+            )}
+            {primaryCta}
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-          <span>分类：{CATEGORY_LABELS[item.category]}</span>
-          <span>发布方：{item.publisher}</span>
-          <span>
-            许可证：<span className="font-mono text-foreground">{item.license}</span>
-          </span>
-          <span>
-            执行模型：
-            <span className="font-mono text-foreground">
-              {isBuiltinOrgNotif
-                ? "builtin_org"
-                : isBuiltinPersonalNotif
-                  ? "builtin_personal"
-                  : isBuiltinFormat
-                    ? "builtin"
-                    : inspection.execution}
-            </span>
-            {isBuiltinOrgNotif
-              ? "（平台内置组织驱动 · 零容器部署）"
-              : isBuiltinPersonalNotif
-                ? "（平台内置安全直发 · 零容器部署）"
-                : isBuiltinFormat
-                  ? "（平台进程内内置 · 零容器部署）"
-                  : inspection.needsApproval
-                    ? "（需超管审批指纹）"
-                    : "（纯数据零代码 · 免审批）"}
-          </span>
-          <span>
-            作用域：
-            {isPersonalFrontend
-              ? "个人账号隔离生效"
-              : isBuiltinPersonalNotif
-                ? "个人免部署 · 即填即用"
-                : isBuiltinFormat
-                  ? "平台内置 · 全局导入导出可用"
-                  : isNotif
-                    ? "组织开通 · 个人自主订阅"
-                    : "平台部署 · 项目按需启用"}
-          </span>
         </div>
 
         {isBuiltinFormat && builtinRequiredBy.length > 0 && (
@@ -892,66 +889,22 @@ export function PluginDetailView({
         onValueChange={(next) => onTabChange(next as PluginDetailTab)}
       >
         <TabsList aria-label="插件详情标签页" className="mb-3">
-          <TabsTrigger value="readme">
+          <TabsTrigger value="overview">
             <Icon name="book" size={13} />
-            README 文档
+            概览
           </TabsTrigger>
-          {!isBuiltinFormat && (
-            <TabsTrigger value="install">
-              <Icon name="download" size={13} />
-              安装文档
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="manifest">
-            <Icon name="listChecks" size={13} />
-            清单与文件检测
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {validFilesCount}/{inspection.files.length}
-            </span>
+          <TabsTrigger value="configure">
+            <Icon name="slidersHorizontal" size={13} />
+            配置
           </TabsTrigger>
-          {isNotif && (
-            <TabsTrigger value="subscribe">
-              <Icon name="bell" size={13} />
-              我的接收与订阅
-            </TabsTrigger>
-          )}
-          {showSetupTab && (
-            <TabsTrigger value="setup">
-              <Icon name="slidersHorizontal" size={13} />
-              {isBuiltinFormat
-                ? "启停与状态"
-                : isBuiltinOrgNotif
-                  ? "组织凭据与启停"
-                  : isBuiltinPersonalNotif
-                    ? "平台开关控制"
-                    : "部署与启动"}
-            </TabsTrigger>
-          )}
         </TabsList>
 
-        <TabsContent value="readme">
-          {isBuiltinFormat && <BuiltinFormatVariants variants={backendMatch?.variants} />}
-          <PluginDocPanel
-            kind="readme"
-            locales={inspection.readmeLocales}
-            preferredLocale={docLocale}
-            onLocaleChange={setDocLocale}
-            commitSha={inspection.commitSha}
-            homepage={item.homepage}
-            hasRemoteCommit={Boolean(item.remoteCommitSha)}
-            resolveHref={resolveDocHref}
-            onLinkClick={handleDocLinkClick}
-            onOpenSetup={() => onTabChange(showSetupTab ? "setup" : "subscribe")}
-            onRefreshRemotePlugin={onRefreshRemotePlugin}
-            refreshingRemotePlugin={refreshingRemotePlugin}
-          />
-        </TabsContent>
-
-        {!isBuiltinFormat && (
-          <TabsContent value="install">
+        <TabsContent value="overview">
+          <div className="flex flex-col gap-4">
+            {isBuiltinFormat && <BuiltinFormatVariants variants={backendMatch?.variants} />}
             <PluginDocPanel
-              kind="install"
-              locales={inspection.installLocales}
+              kind="readme"
+              locales={inspection.readmeLocales}
               preferredLocale={docLocale}
               onLocaleChange={setDocLocale}
               commitSha={inspection.commitSha}
@@ -959,116 +912,180 @@ export function PluginDetailView({
               hasRemoteCommit={Boolean(item.remoteCommitSha)}
               resolveHref={resolveDocHref}
               onLinkClick={handleDocLinkClick}
-              onOpenSetup={() => onTabChange(showSetupTab ? "setup" : "subscribe")}
+              onOpenSetup={() => onTabChange("configure")}
               onRefreshRemotePlugin={onRefreshRemotePlugin}
               refreshingRemotePlugin={refreshingRemotePlugin}
             />
-          </TabsContent>
-        )}
 
-        <TabsContent value="manifest">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2 border-b border-border pb-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-foreground">
-                    离线包完整性与执行隔离核验
-                  </span>
-                  <Badge variant={inspection.needsApproval ? "warning" : "success"} dot>
-                    {inspection.needsApproval
-                      ? "需超管指纹审批"
-                      : isBuiltinFormat
-                        ? "平台内置免审批"
-                        : "纯数据免审批"}
-                  </Badge>
+            {!isBuiltinFormat && hasInstallDoc && (
+              <details className="border-t border-border pt-3">
+                <summary className="w-fit cursor-pointer text-sm font-medium text-foreground">
+                  安装说明文档（INSTALL）
+                </summary>
+                <div className="mt-3">
+                  <PluginDocPanel
+                    kind="install"
+                    locales={inspection.installLocales}
+                    preferredLocale={docLocale}
+                    onLocaleChange={setDocLocale}
+                    commitSha={inspection.commitSha}
+                    homepage={item.homepage}
+                    hasRemoteCommit={Boolean(item.remoteCommitSha)}
+                    resolveHref={resolveDocHref}
+                    onLinkClick={handleDocLinkClick}
+                    onOpenSetup={() => onTabChange("configure")}
+                    onRefreshRemotePlugin={onRefreshRemotePlugin}
+                    refreshingRemotePlugin={refreshingRemotePlugin}
+                  />
                 </div>
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span>整包 SHA-256：</span>
-                  <span className="font-mono text-foreground">
-                    {inspection.contentHash.slice(0, 16)}…
+              </details>
+            )}
+
+            <details className="border-t border-border pt-3 text-xs">
+              <summary className="w-fit cursor-pointer text-sm font-medium text-foreground">
+                技术摘要、清单与文件检测
+                <span className="ml-2 text-xs font-normal tabular-nums text-muted-foreground">
+                  {validFilesCount}/{inspection.files.length}
+                </span>
+              </summary>
+              <div className="mt-3 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+                  <span>分类：{CATEGORY_LABELS[item.category]}</span>
+                  <span>发布方：{item.publisher}</span>
+                  <span>
+                    许可证：<span className="font-mono text-foreground">{item.license}</span>
                   </span>
-                  <CopyValueButton value={inspection.contentHash} label="整包 SHA-256" />
+                  <span>
+                    执行模型：
+                    <span className="font-mono text-foreground">
+                      {isBuiltinOrgNotif
+                        ? "builtin_org"
+                        : isBuiltinPersonalNotif
+                          ? "builtin_personal"
+                          : isBuiltinFormat
+                            ? "builtin"
+                            : inspection.execution}
+                    </span>
+                  </span>
+                  <span>
+                    来源：
+                    <span className="font-mono text-foreground">{inspection.normalizedSource}</span>
+                  </span>
+                  <span>
+                    提交：<span className="font-mono text-foreground">{inspection.commitSha}</span>
+                  </span>
+                  {!isBuiltinFormat && (
+                    <CopyValueButton value={inspection.sourceUrl} label="插件源 URL" />
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 border-t border-border pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        离线包完整性与执行隔离核验
+                      </span>
+                      <Badge variant={inspection.needsApproval ? "warning" : "success"} dot>
+                        {inspection.needsApproval
+                          ? "需超管指纹审批"
+                          : isBuiltinFormat
+                            ? "平台内置免审批"
+                            : "纯数据免审批"}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>整包 SHA-256：</span>
+                      <span className="font-mono text-foreground">
+                        {inspection.contentHash.slice(0, 16)}…
+                      </span>
+                      <CopyValueButton value={inspection.contentHash} label="整包 SHA-256" />
+                    </div>
+                  </div>
+                  <p className="m-0 text-xs text-muted-foreground">{inspection.executionSummary}</p>
+                  <ul className="m-0 flex flex-col gap-1 pl-4 text-xs text-body">
+                    {inspection.grants.map((grant) => (
+                      <li key={grant}>{grant}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <h3 className="m-0 text-sm font-semibold text-foreground">检测文件清单</h3>
+                  <Table containerClassName={listStyles.surface}>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>文件路径</TableHead>
+                        <TableHead>检测角色</TableHead>
+                        <TableHead>大小</TableHead>
+                        <TableHead>校验状态</TableHead>
+                        <TableHead>静态核验说明</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {inspection.files.map((file) => (
+                        <TableRow key={file.path}>
+                          <TableCell>
+                            <span className="font-mono text-xs text-foreground">{file.path}</span>
+                          </TableCell>
+                          <TableCell className="text-xs text-body">
+                            {file.roleLabel}
+                            {file.required ? "（必需）" : ""}
+                          </TableCell>
+                          <TableCell className="text-xs tabular-nums text-muted-foreground">
+                            {formatByteSize(file.sizeBytes)}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={
+                                file.status === "valid"
+                                  ? "success"
+                                  : file.status === "missing"
+                                    ? "danger"
+                                    : "warning"
+                              }
+                              dot
+                            >
+                              {file.status === "valid"
+                                ? "核验通过"
+                                : file.status === "missing"
+                                  ? "文件缺失"
+                                  : "格式错误"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {file.detail}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                <div className="border-t border-border pt-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-medium text-foreground">
+                      manifest.json
+                    </span>
+                    <CopyValueButton value={inspection.rawManifestJson} label="清单 JSON" />
+                  </div>
+                  <pre className="m-0 overflow-x-auto rounded-md border border-border bg-muted/30 p-(--sc-pad-box-x) font-mono text-xs text-foreground">
+                    {inspection.rawManifestJson}
+                  </pre>
                 </div>
               </div>
-              <p className="m-0 text-xs text-muted-foreground">{inspection.executionSummary}</p>
-              <ul className="m-0 flex flex-col gap-1 pl-4 text-xs text-body">
-                {inspection.grants.map((grant) => (
-                  <li key={grant}>{grant}</li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <h2 className="m-0 text-sm font-semibold text-foreground">检测文件清单</h2>
-              <Table containerClassName={listStyles.surface}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>文件路径</TableHead>
-                    <TableHead>检测角色</TableHead>
-                    <TableHead>大小</TableHead>
-                    <TableHead>校验状态</TableHead>
-                    <TableHead>静态核验说明</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {inspection.files.map((file) => (
-                    <TableRow key={file.path}>
-                      <TableCell>
-                        <span className="font-mono text-xs text-foreground">{file.path}</span>
-                      </TableCell>
-                      <TableCell className="text-xs text-body">
-                        {file.roleLabel}
-                        {file.required ? "（必需）" : ""}
-                      </TableCell>
-                      <TableCell className="text-xs tabular-nums text-muted-foreground">
-                        {formatByteSize(file.sizeBytes)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            file.status === "valid"
-                              ? "success"
-                              : file.status === "missing"
-                                ? "danger"
-                                : "warning"
-                          }
-                          dot
-                        >
-                          {file.status === "valid"
-                            ? "核验通过"
-                            : file.status === "missing"
-                              ? "文件缺失"
-                              : "格式错误"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{file.detail}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <div className="flex items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
-                <span className="font-mono text-xs font-medium text-foreground">manifest.json</span>
-                <CopyValueButton value={inspection.rawManifestJson} label="清单 JSON" />
-              </div>
-              <pre className="m-0 overflow-x-auto p-(--sc-pad-panel) font-mono text-xs text-foreground">
-                {inspection.rawManifestJson}
-              </pre>
-            </div>
+            </details>
           </div>
         </TabsContent>
 
-        {isNotif && (
-          <TabsContent value="subscribe">
-            <div className="flex flex-col gap-4">
+        <TabsContent value="configure">
+          {isNotif && (
+            <div className="mb-5 flex flex-col gap-4 border-b border-border pb-5">
               {backendActive && userChannel && onSaveChannelBinding ? (
                 <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-0.5 border-b border-border pb-3">
-                    <h2 className="m-0 text-sm font-semibold text-foreground">
+                  <div className="flex flex-col gap-0.5">
+                    <h3 className="m-0 text-sm font-semibold text-foreground">
                       个人接收地址与事件订阅
-                    </h2>
+                    </h3>
                     <p className="m-0 text-xs text-muted-foreground">
                       绑定您的个人接收地址、发送测试验证消息，并一键开启常用业务提醒。
                     </p>
@@ -1085,47 +1102,32 @@ export function PluginDetailView({
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col items-start gap-3 border-t border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y)">
-                  <div className="flex flex-col gap-1">
-                    <p className="m-0 text-sm font-medium text-foreground">
-                      {isBuiltinPersonalNotif
-                        ? isSuperAdmin
-                          ? `「${item.displayName}」当前处于关闭状态`
-                          : `「${item.displayName}」尚未由管理员开启`
-                        : isSuperAdmin
-                          ? `尚未开通「${item.displayName}」组织通知通道`
-                          : `「${item.displayName}」尚未由管理员开通`}
-                    </p>
-                    <p className="m-0 text-xs text-muted-foreground">
-                      {isBuiltinPersonalNotif
-                        ? isSuperAdmin
-                          ? "该通道为平台内置个人免部署驱动，无需部署容器。打开右上角或「平台开关控制」中的平台开关后，全体成员即可直接粘贴个人凭据接收提醒。"
-                          : "该个人免部署通道已内置于平台，仅需超级管理员一键开启开关（无需部署容器）。开启后您可在此直接填写个人 Webhook 或推送凭据。"
-                        : isSuperAdmin
-                          ? "请先在「组织凭据与启停」填写并保存企业应用凭据、验证连通并开启渠道，之后全体成员均可在此绑定个人接收地址。"
-                          : "该通知渠道已内置于平台，需由超级管理员填写企业应用凭据并开启。管理员开通后，您无需部署任何服务，直接在此绑定个人账号即可接收提醒。"}
-                    </p>
-                  </div>
-                  {isSuperAdmin && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="primary"
-                      onClick={() => onTabChange("setup")}
-                    >
-                      <Icon name="slidersHorizontal" size={13} />
-                      {isBuiltinOrgNotif ? "前往组织凭据与启停" : "前往平台开关控制"}
-                    </Button>
-                  )}
+                <div className="flex flex-col items-start gap-2 py-2">
+                  <p className="m-0 text-sm font-medium text-foreground">
+                    {isBuiltinPersonalNotif
+                      ? isSuperAdmin
+                        ? `「${item.displayName}」当前处于关闭状态`
+                        : `「${item.displayName}」尚未由管理员开启`
+                      : isSuperAdmin
+                        ? `尚未开通「${item.displayName}」组织通知通道`
+                        : `「${item.displayName}」尚未由管理员开通`}
+                  </p>
+                  <p className="m-0 text-xs text-muted-foreground">
+                    {isBuiltinPersonalNotif
+                      ? isSuperAdmin
+                        ? "打开平台开关后，全体成员即可直接填写个人凭据接收提醒。"
+                        : "该通道需由超级管理员开启后方可使用。"
+                      : isSuperAdmin
+                        ? "请在下方填写并保存企业应用凭据、验证连通并开启渠道。"
+                        : "需由超级管理员填写企业应用凭据并开启后，您即可在此绑定个人账号。"}
+                  </p>
                 </div>
               )}
             </div>
-          </TabsContent>
-        )}
+          )}
 
-        {showSetupTab && (
-          <TabsContent value="setup">
-            {item.category === "ui_theme" ? (
+          {(!isNotif || isSuperAdmin) &&
+            (item.category === "ui_theme" ? (
               contrastReport && (
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
@@ -1473,6 +1475,25 @@ export function PluginDetailView({
                       pluginName={item.displayName}
                       entries={matchingAdminEntries}
                       isSuperAdmin={isSuperAdmin}
+                      removalJobsByInstallation={removalJobsByInstallation}
+                      recheckingRemovalId={recheckingRemovalId}
+                      onOpenDetail={onOpenEntryDetail}
+                      onDeploy={
+                        onOpenDeploy
+                          ? () =>
+                              onOpenDeploy({
+                                kind: "inference",
+                                catalogId: item.catalogId,
+                                name: item.catalogId.replace(/\./g, "-"),
+                                displayName: item.displayName,
+                                image: item.defaultArtifact,
+                                sourceTier:
+                                  item.sourceTier === "builtin" ? "official" : item.sourceTier,
+                              })
+                          : undefined
+                      }
+                      onRequestRemoval={onRequestRemoval}
+                      onRecheckRemoval={onRecheckRemoval}
                       onRefresh={() => onRefreshInferenceRuntime?.()}
                     />
                   )}
@@ -1907,25 +1928,26 @@ export function PluginDetailView({
                   })()}
 
                 {item.backendBinding.cliInstallCommand && (
-                  <div className="overflow-hidden rounded-xl border border-border bg-card">
-                    <div className="flex items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
-                      <span className="text-xs font-medium text-foreground">
-                        宿主机 CLI 部署命令参考
-                      </span>
-                      <CopyValueButton
-                        value={item.backendBinding.cliInstallCommand}
-                        label="CLI 部署命令"
-                      />
+                  <details className="border-t border-border pt-3">
+                    <summary className="w-fit cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                      宿主机 CLI 部署命令参考
+                    </summary>
+                    <div className="mt-2 flex flex-col gap-2">
+                      <div className="flex justify-end">
+                        <CopyValueButton
+                          value={item.backendBinding.cliInstallCommand}
+                          label="CLI 部署命令"
+                        />
+                      </div>
+                      <pre className="m-0 overflow-x-auto rounded-md border border-border bg-muted/30 p-(--sc-pad-box-x) font-mono text-xs text-foreground">
+                        {item.backendBinding.cliInstallCommand}
+                      </pre>
                     </div>
-                    <pre className="m-0 overflow-x-auto p-(--sc-pad-panel) font-mono text-xs text-foreground">
-                      {item.backendBinding.cliInstallCommand}
-                    </pre>
-                  </div>
+                  </details>
                 )}
               </div>
-            )}
-          </TabsContent>
-        )}
+            ))}
+        </TabsContent>
       </Tabs>
     </div>
   );

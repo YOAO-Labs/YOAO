@@ -2,6 +2,8 @@ import { apiClient } from "./client";
 import type {
   DetectedPluginFileOut,
   InspectedManifestSummaryOut,
+  ManageablePluginProjectItem,
+  ManageablePluginProjectsResponse,
   PluginUrlInspectResponse,
   PublicPluginCatalogStatusItem,
 } from "./generated/types.gen";
@@ -9,9 +11,17 @@ import type {
 export type {
   DetectedPluginFileOut,
   InspectedManifestSummaryOut,
+  ManageablePluginProjectItem,
+  ManageablePluginProjectsResponse,
   PluginUrlInspectResponse,
   PublicPluginCatalogStatusItem,
 };
+
+export interface ListManageableProjectsParams {
+  registry_id?: string | null;
+  pool_id?: string | null;
+  plugin_id?: string | null;
+}
 
 export type CustomCatalogExtensionPoint = "inference" | "trainer" | "format_adapter";
 
@@ -192,4 +202,14 @@ export const pluginsApi = {
     apiClient.silentPost<PluginUrlInspectResponse>("/plugins/inspect-url", {
       source_url: sourceUrl,
     }),
+  listManageableProjects: (params: ListManageableProjectsParams = {}) => {
+    const query = new URLSearchParams();
+    if (params.registry_id) query.set("registry_id", params.registry_id);
+    if (params.pool_id) query.set("pool_id", params.pool_id);
+    if (params.plugin_id) query.set("plugin_id", params.plugin_id);
+    const qs = query.toString();
+    return apiClient.get<ManageablePluginProjectsResponse>(
+      qs ? `/plugins/manageable-projects?${qs}` : "/plugins/manageable-projects",
+    );
+  },
 };

@@ -73,6 +73,7 @@ class UserOut(BaseModel):
     deactivation_scheduled_at: datetime | None = None
     preferences: dict = Field(default_factory=dict)
     avatar_ref: str | None = None
+    edition: Literal["team", "personal"] = "team"
     created_at: datetime
 
     class Config:

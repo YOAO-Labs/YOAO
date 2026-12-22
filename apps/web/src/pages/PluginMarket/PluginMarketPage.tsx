@@ -3,7 +3,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,7 +12,11 @@ import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
-import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
+import {
+  adminInferencePluginsApi,
+  PLUGIN_REMOVAL_JOBS_QUERY_KEY,
+  type PluginRemovalJobOut,
+} from "@/api/adminInferencePlugins";
 import {
   adminPluginDeploymentsApi,
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
@@ -41,22 +44,18 @@ import {
   type RemotePluginCatalogSyncResponse,
 } from "@/api/plugins";
 import { Page, PageHeader } from "@/components/layout/Page";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/shadcn/ui/sheet";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { getPluginMarketNavigation } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import { ROLE_LABELS } from "@/constants/roles";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferences";
 
 import { customPrefToCatalogItem } from "./ActiveThemePluginHost";
 import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
-import {
-  readLegacyCustomCatalogCandidates,
-  type LegacyCustomCatalogCandidate,
-} from "./legacyCustomCatalogMigration";
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import { PluginCatalogView } from "./PluginCatalogView";
@@ -231,10 +230,6 @@ function fetchChannelRecords(): Promise<NotificationChannelAdminRecord[]> {
     .then((items) => items as unknown as NotificationChannelAdminRecord[]);
 }
 
-function getWorkspaceScrollContainer(): HTMLElement | null {
-  return typeof document !== "undefined" ? document.getElementById("workspace-content") : null;
-}
-
 function resolveSafeReturnTo(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -255,11 +250,15 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const savedListScrollTopRef = useRef<number | null>(null);
 
   const location = useLocation();
   const { search } = location;
   const pluginNav = getPluginMarketNavigation(actor.role, search);
+
+  const sourceProjectId = useMemo(() => {
+    const params = new URLSearchParams(search);
+    return params.get("project_id") ?? params.get("project");
+  }, [search]);
 
   const safeReturnTo = useMemo(() => {
     const stateObj =
@@ -268,8 +267,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         : null;
     const fromState = resolveSafeReturnTo(stateObj?.returnTo);
     if (fromState) return fromState;
-    const fromQuery = resolveSafeReturnTo(new URLSearchParams(search).get("returnTo"));
-    return fromQuery;
+    const params = new URLSearchParams(search);
+    return resolveSafeReturnTo(params.get("return_to") ?? params.get("returnTo"));
   }, [location.state, search]);
 
   const { state: url, patch: patchUrl } = useUrlFilterState({
@@ -377,17 +376,12 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     staleTime: 60_000,
   });
 
-  const [legacyCandidates, setLegacyCandidates] = useState<LegacyCustomCatalogCandidate[]>(() =>
-    isSuperAdmin ? readLegacyCustomCatalogCandidates() : [],
-  );
-  const [legacyMigrationOpen, setLegacyMigrationOpen] = useState(false);
-
-  useEffect(() => {
-    setLegacyCandidates(isSuperAdmin ? readLegacyCustomCatalogCandidates() : []);
-    if (!isSuperAdmin) {
-      setLegacyMigrationOpen(false);
-    }
-  }, [isSuperAdmin]);
+  const [catalogDeleteTarget, setCatalogDeleteTarget] = useState<{
+    catalogId: string;
+    displayName: string;
+    isPersonalTheme?: boolean;
+  } | null>(null);
+  const [recheckingRemovalId, setRecheckingRemovalId] = useState<string | null>(null);
 
   const userChannelsKey = USER_NOTIFICATION_CHANNELS_QUERY_KEY(actor.userId);
   const userChannelsQ = useQuery({
@@ -476,7 +470,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   );
 
   const inGovernanceView = isSuperAdmin && topView === "instances";
-  const inSetupTab = Boolean(selectedPluginItem && url.pTab === "setup");
+  const inSetupTab = Boolean(selectedPluginItem && url.pTab === "configure");
 
   const needInferenceAdmin =
     isSuperAdmin &&
@@ -558,6 +552,32 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     staleTime: 60_000,
     enabled: needInferenceAdmin,
   });
+
+  const removalJobsQ = useQuery({
+    queryKey: PLUGIN_REMOVAL_JOBS_QUERY_KEY,
+    queryFn: () => adminInferencePluginsApi.listRemovalJobs(),
+    staleTime: 10_000,
+    enabled: needInferenceAdmin,
+    retry: false,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      const hasInFlight = items.some(
+        (job) => job.status === "queued" || job.status === "draining" || job.status === "removing",
+      );
+      return hasInFlight ? 2000 : false;
+    },
+  });
+
+  const removalJobsByInstallation = useMemo(() => {
+    const map = new Map<string, PluginRemovalJobOut>();
+    for (const job of removalJobsQ.data?.items ?? []) {
+      if (job.status === "succeeded") continue;
+      if (!map.has(job.installation_id)) {
+        map.set(job.installation_id, job);
+      }
+    }
+    return map;
+  }, [removalJobsQ.data]);
 
   const trainerAdminQ = useQuery({
     queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY,
@@ -748,7 +768,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       installed_frontend_plugins: [...personalPrefs.installed_frontend_plugins],
       custom_url_plugins: nextCustom,
     };
-    patchUrl({ installUrl: "", plugin: pref.plugin_id, pTab: "setup" }, { replace: false });
+    patchUrl({ installUrl: "", plugin: pref.plugin_id, pTab: "configure" }, { replace: false });
     void persistPersonalPrefs(
       next,
       `已将主题「${pref.display_name}」添加到目录，可通过开关按需开启`,
@@ -762,7 +782,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     const entry = res.entry;
     const isFormat = entry.extension_point === "format_adapter";
     patchUrl(
-      { installUrl: "", plugin: entry.catalog_id, pTab: isFormat ? "readme" : "setup" },
+      { installUrl: "", plugin: entry.catalog_id, pTab: isFormat ? "overview" : "configure" },
       { replace: false },
     );
     const msg =
@@ -775,7 +795,18 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     pushToast({ msg, kind: "success" });
   };
 
-  const handleRemoveUrlPlugin = (catalogId: string) => {
+  const handleRequestRemoveUrlPlugin = (catalogId: string) => {
+    const target = allCatalogItems.find((item) => item.catalogId === catalogId);
+    if (!target) return;
+    setCatalogDeleteTarget({
+      catalogId: target.catalogId,
+      displayName: target.displayName,
+      isPersonalTheme: target.category === "ui_theme",
+    });
+  };
+
+  const handleConfirmRemoveUrlPlugin = (catalogId: string) => {
+    setCatalogDeleteTarget(null);
     const target = allCatalogItems.find((item) => item.catalogId === catalogId);
     if (
       target &&
@@ -788,8 +819,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         try {
           await pluginsApi.deleteCustomCatalog(target.catalogId, target.customCatalogRevision ?? 1);
           await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
-          patchUrl({ plugin: "", pTab: "readme" });
-          const msg = `已从平台目录移除「${target.displayName}」（已运行的插件实例不受影响）`;
+          patchUrl({ plugin: "", pTab: "overview" });
+          const msg = `已从自定义目录删除「${target.displayName}」（已运行的插件实例不受影响）`;
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         } catch (err) {
@@ -802,7 +833,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             return;
           }
           pushToast({
-            msg: err instanceof Error ? err.message : "移除平台目录项失败，请稍后重试",
+            msg: err instanceof Error ? err.message : "删除自定义目录项失败，请稍后重试",
             kind: "error",
           });
         }
@@ -821,8 +852,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       ),
       custom_url_plugins: nextCustom,
     };
-    patchUrl({ plugin: "", pTab: "readme" });
-    void persistPersonalPrefs(next, `已移除个人主题「${target?.displayName ?? catalogId}」`);
+    patchUrl({ plugin: "", pTab: "overview" });
+    void persistPersonalPrefs(next, `已删除个人主题「${target?.displayName ?? catalogId}」`);
   };
 
   const handleUpdateAllPlugins = async () => {
@@ -1288,12 +1319,57 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     }
   }, [catalogStatusQ, isSuperAdmin, queryClient]);
 
+  const handleRecheckRemoval = async (jobId: string) => {
+    if (recheckingRemovalId === jobId) return;
+    setRecheckingRemovalId(jobId);
+    try {
+      const updated = await adminInferencePluginsApi.recheckRemovalJob(jobId);
+      await queryClient.invalidateQueries({ queryKey: PLUGIN_REMOVAL_JOBS_QUERY_KEY });
+      await queryClient.invalidateQueries({ queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY });
+      await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+      const msg =
+        updated.status === "succeeded"
+          ? "核对完成，实例已完成移除。"
+          : updated.status === "uncertain"
+            ? updated.error_message || "暂未确认完成，可稍后继续核对。"
+            : `当前移除状态：${updated.status}`;
+      setPoliteNotice(msg);
+      pushToast({
+        msg,
+        kind: updated.status === "succeeded" ? "success" : "warning",
+      });
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "核对移除状态失败，请稍后重试",
+        kind: "error",
+      });
+    } finally {
+      setRecheckingRemovalId(null);
+    }
+  };
+
   const mutateEntryStatus = async (
     entry: InstalledPluginEntry,
-    action: "enable" | "disable" | "retire" | "cancel_prepared",
+    action: "enable" | "disable" | "retire" | "cancel_prepared" | "uninstall" | "disconnect",
   ) => {
     try {
       if (entry.extensionPoint === "inference") {
+        if (action === "uninstall" || action === "disconnect") {
+          const removalJob = await adminInferencePluginsApi.removeInstallation(entry.primaryId);
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_REMOVAL_JOBS_QUERY_KEY });
+          await queryClient.invalidateQueries({
+            queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
+          });
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+          const verb = action === "disconnect" ? "断开" : "卸载";
+          const msg =
+            removalJob.status === "succeeded"
+              ? `已完成${verb}「${entry.displayName}」`
+              : `已发起${verb}「${entry.displayName}」，正在后台移除`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+          return;
+        }
         if (action === "enable") {
           await adminInferencePluginsApi.activateDirect(entry.primaryId, entry.revision);
         } else if (action === "disable") {
@@ -1521,13 +1597,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     });
   }, [installedEntries, url.retired, url.ext, url.tier, url.mode, url.status, url.q]);
 
-  const governanceAttentionCount = useMemo(
-    () =>
-      installedEntries.filter((entry) => entry.lifecycleGroup !== "retired" && entry.needsAttention)
-        .length,
-    [installedEntries],
-  );
-
   const failedAdminSources = useMemo(() => {
     if (!inGovernanceView) return [];
     const out: { label: string; message: string }[] = [];
@@ -1575,30 +1644,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     formatAdminQ.isPending &&
     channelAdminQ.isPending;
 
-  const selectedPluginId = selectedPluginItem?.catalogId ?? null;
-
-  useLayoutEffect(() => {
-    const scrollContainer = getWorkspaceScrollContainer();
-    if (selectedPluginId) {
-      if (scrollContainer) {
-        scrollContainer.scrollTop = 0;
-      }
-      if (typeof window !== "undefined" && window.scrollY !== 0) {
-        window.scrollTo({ top: 0, behavior: "instant" });
-      }
-      return;
-    }
-    if (savedListScrollTopRef.current !== null && scrollContainer) {
-      scrollContainer.scrollTop = savedListScrollTopRef.current;
-      savedListScrollTopRef.current = null;
-    }
-  }, [selectedPluginId]);
-
-  const openPluginDetail = (catalogId: string, tab: PluginDetailTab = "readme") => {
-    const scrollContainer = getWorkspaceScrollContainer();
-    if (scrollContainer && !selectedPluginId) {
-      savedListScrollTopRef.current = scrollContainer.scrollTop;
-    }
+  const openPluginDetail = (catalogId: string, tab: PluginDetailTab = "overview") => {
     patchUrl({ plugin: catalogId, pTab: tab }, { replace: false });
   };
 
@@ -2643,13 +2689,71 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         formatAdminQ.isFetching ||
         channelAdminQ.isFetching));
 
+  const hasOverlayModalOpen =
+    Boolean(url.installUrl) ||
+    catalogDeleteTarget !== null ||
+    bindChannelItem !== null ||
+    Boolean(url.register) ||
+    Boolean(governanceDetailEntry || pendingInference) ||
+    confirmState !== null ||
+    deployModalState.kind !== "closed" ||
+    sshManageTarget !== null;
+
   return (
     <Page>
       <div role="status" aria-live="polite" className="sr-only">
         {politeNotice}
       </div>
 
-      {selectedPluginItem ? (
+      <PageHeader
+        title={pluginNav.label}
+        headingRef={headingRef}
+        hints={[
+          {
+            kind: "help",
+            label: "查看插件管理说明",
+            title: "插件目录与实例",
+            items: [
+              "个人扩展（主题、快捷键预设、通知绑定）启用后仅对当前账号生效。",
+              "官方格式插件支持一键启用，第三方格式插件可上传或从链接安装；内置格式请在「系统设置 > 高级设置 > 数据导入与格式」管理。",
+            ],
+          },
+        ]}
+        meta={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline">{pluginNav.selected.label}</Badge>
+          </div>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={syncingRemoteCatalog}
+              onClick={() => void handleUpdateAllPlugins()}
+            >
+              {syncingRemoteCatalog ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <Icon name="refresh" size={12} />
+              )}
+              更新
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={() => patchUrl({ installUrl: "1" })}
+            >
+              <Icon name="plus" size={12} />
+              添加插件到目录
+            </Button>
+          </div>
+        }
+      />
+
+      {isManager && topView === "instances" ? (
         <Suspense
           fallback={
             <div
@@ -2657,384 +2761,347 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               className="flex items-center justify-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground"
             >
               <Spinner className="size-4" />
-              正在加载插件详情…
+              正在加载插件实例列表…
             </div>
           }
         >
-          <PluginDetailView
-            item={selectedPluginItem}
-            activeTab={url.pTab}
-            returnTabLabel={
-              topView === "instances" ? "实例" : pluginView === "enabled" ? "已启用" : "插件目录"
-            }
-            isManager={isManager}
-            isSuperAdmin={isSuperAdmin}
-            backendMatch={resolveBackendMatch(selectedPluginItem)}
-            powerSwitch={resolveCatalogPowerSwitch(selectedPluginItem)}
-            matchingAdminEntries={resolveMatchingAdminEntries(selectedPluginItem)}
-            matchingManageableInstances={resolveMatchingManageableInstances(selectedPluginItem)}
-            startingInstanceKey={startingInstanceKey}
-            deployerAvailable={Boolean(deployerStatusQ.data?.available)}
-            ownedContainerIds={ownedContainerIds}
-            recentDeployJobs={filterDeployJobsForItem(
-              selectedPluginItem,
-              deployerStatusQ.data?.jobs ?? [],
-            )}
-            deletingDeployJobId={deletingDeployJobId}
-            pruningDeployJobs={pruningDeployJobs}
-            onOpenDeployJob={
-              isSuperAdmin
-                ? (job) =>
-                    setDeployModalState({
-                      kind: "job",
-                      jobId: job.id,
-                      title: `容器任务进度与日志 · ${job.deployment}`,
-                    })
-                : undefined
-            }
-            onRetryDeployJob={isSuperAdmin ? handleRetryDeployJob : undefined}
-            onDeployBuiltImage={isSuperAdmin ? handleDeployBuiltImage : undefined}
-            onDeleteDeployJob={isSuperAdmin ? (job) => void handleDeleteDeployJob(job) : undefined}
-            onPruneDeployJobs={
-              isSuperAdmin ? (jobs, scope) => void handlePruneDeployJobs(jobs, scope) : undefined
-            }
-            isThemeActive={
-              selectedPluginItem.category === "ui_theme" &&
-              personalPrefs.active_theme_plugin === selectedPluginItem.catalogId
-            }
-            isPresetInstalled={
-              selectedPluginItem.category === "workbench_preset" &&
-              personalPrefs.installed_frontend_plugins.includes(selectedPluginItem.catalogId)
-            }
-            userChannel={
-              selectedPluginItem.category === "notification_channel"
-                ? (userChannels.find((ch) =>
-                    selectedPluginItem.backendBinding.matchPluginIds.includes(ch.channel_id),
-                  ) ?? null)
-                : null
-            }
-            onBack={() => patchUrl({ plugin: "", pTab: "readme" })}
-            onTabChange={(nextTab) => patchUrl({ pTab: nextTab })}
-            onOpenBind={(channelId) => patchUrl({ bind: channelId })}
-            onSaveChannelBinding={(id, addr, loc, enableRec, secs) =>
-              void handleSaveChannelBinding(id, addr, loc, enableRec, secs)
-            }
-            onVerifyChannelAddress={(id) => void handleVerifyChannelAddress(id)}
-            onUnbindChannel={(id) => void handleUnbindChannel(id)}
-            onEnableRecommendedChannelEvents={(id) => void handleEnableRecommendedChannelEvents(id)}
-            enablingRecommendedChannel={enablingRecommendedChannel}
-            onSaveOrgChannelConfig={
-              isSuperAdmin
-                ? (channelId, config) => handleUpdateNotificationChannel(channelId, { config })
-                : undefined
-            }
-            onProbeOrgChannel={
-              isSuperAdmin
-                ? (channelId) => handleProbeEntry(`notification_channel:${channelId}`)
-                : undefined
-            }
-            probingOrgChannelId={
-              probingUid?.startsWith("notification_channel:")
-                ? probingUid.slice("notification_channel:".length)
-                : null
-            }
-            orgChannelProbeFeedback={
-              selectedPluginItem.category === "notification_channel"
-                ? (() => {
-                    const orgEntry = resolveMatchingAdminEntries(selectedPluginItem).find(
-                      (entry) =>
-                        entry.extensionPoint === "notification_channel" &&
-                        entry.raw.mode === "builtin_org",
-                    );
-                    return orgEntry ? (probeResults[orgEntry.uid] ?? null) : null;
-                  })()
-                : null
-            }
-            onOpenGovernance={(ext) => patchUrl({ plugin: "", tab: "governance", ext, q: "" })}
-            onOpenEntryDetail={(entry) => patchUrl({ detail: entry.uid })}
-            onToggleAdminEntry={handleToggleAdminEntry}
-            onStartInstance={(inst) => void handleStartManageableInstance(inst)}
-            onOpenRegister={openRegisterModal}
-            onEnableOfficialFormatAdapter={
-              isSuperAdmin
-                ? (fmtItem) => void handleEnableOfficialFormatAdapter(fmtItem)
-                : undefined
-            }
-            enablingOfficialFormat={enablingOfficialFormatId === selectedPluginItem.catalogId}
-            onOpenDeploy={isSuperAdmin ? openDeployModal : undefined}
-            onRemoveUrlPlugin={
-              selectedPluginItem.category === "ui_theme" ||
-              (isSuperAdmin &&
-                selectedPluginItem.category !== "workbench_preset" &&
-                selectedPluginItem.isPlatformCustomCatalog)
-                ? handleRemoveUrlPlugin
-                : undefined
-            }
-            onRefreshInferenceRuntime={refreshInferenceDetail}
-            onRefreshRemotePlugin={
-              selectedPluginItem.category === "ui_theme" &&
-              selectedPluginItem.installedFromUrl &&
-              !selectedPluginItem.installedFromUrl.startsWith("manual://")
-                ? () => void handleRefreshCustomUrlPlugin(selectedPluginItem)
-                : isSuperAdmin &&
-                    selectedPluginItem.category !== "ui_theme" &&
-                    selectedPluginItem.category !== "workbench_preset" &&
-                    selectedPluginItem.isPlatformCustomCatalog &&
-                    selectedPluginItem.customCatalogSourceType === "url" &&
-                    selectedPluginItem.installedFromUrl
-                  ? () => void handleRefreshCustomUrlPlugin(selectedPluginItem)
-                  : !selectedPluginItem.installedFromUrl &&
-                      selectedPluginItem.sourceTier === "official" &&
-                      isManager
-                    ? () => void handleSyncRemoteCatalog()
-                    : undefined
-            }
-            refreshingRemotePlugin={
-              selectedPluginItem.installedFromUrl
-                ? refreshingCustomPluginId === selectedPluginItem.catalogId
-                : syncingRemoteCatalog
-            }
-          />
-        </Suspense>
-      ) : (
-        <>
-          <PageHeader
-            title={pluginNav.label}
-            headingRef={headingRef}
-            hints={[
-              {
-                kind: "help",
-                label: "查看插件管理说明",
-                title: "插件目录与实例",
-                items: [
-                  "个人扩展（主题、快捷键预设、通知绑定）启用后仅对当前账号生效。",
-                  "官方格式插件支持一键启用，第三方格式插件可上传或从链接安装；内置格式请在「系统设置 > 高级设置 > 数据导入与格式」管理。",
-                ],
-              },
-            ]}
-            meta={
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="outline">{pluginNav.selected.label}</Badge>
-                <Badge variant="outline">{ROLE_LABELS[actor.role] ?? actor.role}视角</Badge>
-                {isSuperAdmin && governanceAttentionCount > 0 && (
-                  <Badge variant="warning" dot className="tabular-nums">
-                    {governanceAttentionCount} 项门禁待处理
-                  </Badge>
-                )}
-              </div>
-            }
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  disabled={syncingRemoteCatalog}
-                  onClick={() => void handleUpdateAllPlugins()}
-                >
-                  {syncingRemoteCatalog ? (
-                    <Spinner className="size-3.5" />
-                  ) : (
-                    <Icon name="refresh" size={12} />
-                  )}
-                  更新
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  onClick={() => patchUrl({ installUrl: "1" })}
-                >
-                  <Icon name="plus" size={12} />
-                  添加插件到目录
-                </Button>
-              </div>
-            }
-          />
-
-          {isSuperAdmin && topView === "plugins" && legacyCandidates.length > 0 && (
-            <div
-              role="region"
-              aria-label="旧版浏览器目录迁移提示"
-              className="flex flex-wrap items-center justify-between gap-2 border-y border-status-warning bg-status-warning-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-warning"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <Icon name="warning" size={14} className="shrink-0" />
-                <span className="font-sans tabular-nums">
-                  检测到当前浏览器本地保留 {legacyCandidates.length}{" "}
-                  条旧版自定义目录记录（不再自动读取或上传）。
-                </span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                onClick={() => setLegacyMigrationOpen(true)}
-              >
-                预览并迁移旧目录记录
-              </Button>
-            </div>
-          )}
-
-          {isManager && topView === "instances" ? (
-            <Suspense
-              fallback={
-                <div
-                  role="status"
-                  className="flex items-center justify-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground"
-                >
-                  <Spinner className="size-4" />
-                  正在加载插件实例列表…
-                </div>
+          {isProjectAdmin ? (
+            <ProjectAdminInstancesTab
+              instances={manageableInstances}
+              isLoading={manageableInstancesQ.isPending}
+              isError={manageableInstancesQ.isError}
+              errorMessage={
+                manageableInstancesQ.error instanceof Error
+                  ? manageableInstancesQ.error.message
+                  : null
               }
-            >
-              {isProjectAdmin ? (
-                <ProjectAdminInstancesTab
-                  instances={manageableInstances}
-                  isLoading={manageableInstancesQ.isPending}
-                  isError={manageableInstancesQ.isError}
-                  errorMessage={
-                    manageableInstancesQ.error instanceof Error
-                      ? manageableInstancesQ.error.message
-                      : null
-                  }
-                  isFetching={manageableInstancesQ.isFetching}
-                  extFilter={url.ext}
-                  searchQuery={url.q}
-                  startingKey={startingInstanceKey}
-                  trackedJobBanner={trackedJobBanner}
-                  onDismissTrackedJob={() => setTrackedStartJob(null)}
-                  onExtChange={(ext) => patchUrl({ ext })}
-                  onSearchChange={(q) => patchUrl({ q })}
-                  onRefresh={() => {
-                    void manageableInstancesQ.refetch();
-                    void catalogStatusQ.refetch();
-                  }}
-                  onStartInstance={(inst) => void handleStartManageableInstance(inst)}
-                />
-              ) : (
-                <PluginGovernanceTable
-                  installedEntries={installedEntries}
-                  filteredGovernance={filteredGovernance}
-                  failedAdminSources={failedAdminSources}
-                  governanceAllLoading={governanceAllLoading}
-                  isRefreshing={isRefreshing}
-                  ext={url.ext}
-                  tier={url.tier}
-                  mode={url.mode}
-                  status={url.status}
-                  retired={url.retired}
-                  q={url.q}
-                  filterOpen={filterOpen && topView === "instances"}
-                  deployerAvailable={Boolean(deployerStatusQ.data?.available)}
-                  ownedContainerIds={ownedContainerIds}
-                  sshTargetMap={sshTargetMap}
-                  onFilterOpenChange={setFilterOpen}
-                  onExtChange={(ext) => patchUrl({ ext })}
-                  onTierChange={(tier) => patchUrl({ tier })}
-                  onModeChange={(mode) => patchUrl({ mode })}
-                  onStatusChange={(status) => patchUrl({ status })}
-                  onRetiredChange={(retired) => patchUrl({ retired })}
-                  onQueryChange={(q) => patchUrl({ q })}
-                  onClearFilters={clearGovernanceFilters}
-                  onRefresh={refreshGovernance}
-                  onOpenCatalog={() => patchUrl({ tab: "catalog" })}
-                  onOpenInstallUrl={() => patchUrl({ installUrl: "1" })}
-                  onOpenDetail={(uid) => patchUrl({ detail: uid })}
-                  onToggleEntry={handleToggleAdminEntry}
-                  onContainerAction={(entry, action) =>
-                    void handleManagedContainerAction(entry, action)
-                  }
-                  onSshManageAction={openSshManageModal}
-                  onRequestConfirm={(entry, kind) => setConfirmState({ entry, kind })}
-                  onQuiesce={(entry) => {
-                    void (async () => {
-                      try {
-                        await adminInferencePluginsApi.quiesce(entry.primaryId, entry.revision);
-                        setQuiescedRevisions((prev) => ({
-                          ...prev,
-                          [entry.primaryId]: entry.revision,
-                        }));
-                        const msg = `插件「${entry.displayName}」已完成在途请求排空，现在可安全停止进程或永久退役`;
-                        setPoliteNotice(msg);
-                        pushToast({ msg, kind: "success" });
-                      } catch (err) {
-                        pushToast({
-                          msg: err instanceof Error ? err.message : "排空操作失败，请稍后重试",
-                          kind: "error",
-                        });
-                      }
-                    })();
-                  }}
-                />
-              )}
-            </Suspense>
+              isFetching={manageableInstancesQ.isFetching}
+              extFilter={url.ext}
+              searchQuery={url.q}
+              startingKey={startingInstanceKey}
+              trackedJobBanner={trackedJobBanner}
+              onDismissTrackedJob={() => setTrackedStartJob(null)}
+              onExtChange={(ext) => patchUrl({ ext })}
+              onSearchChange={(q) => patchUrl({ q })}
+              onRefresh={() => {
+                void manageableInstancesQ.refetch();
+                void catalogStatusQ.refetch();
+              }}
+              onStartInstance={(inst) => void handleStartManageableInstance(inst)}
+            />
           ) : (
-            <PluginCatalogView
-              pluginView={pluginView}
-              allCatalogCount={allCatalogItems.length}
-              enabledPluginsCount={enabledPluginsCount}
-              filteredCatalog={filteredCatalog}
-              filteredOrphanBoundChannels={filteredOrphanBoundChannels}
-              cat={url.cat}
+            <PluginGovernanceTable
+              installedEntries={installedEntries}
+              filteredGovernance={filteredGovernance}
+              failedAdminSources={failedAdminSources}
+              governanceAllLoading={governanceAllLoading}
+              isRefreshing={isRefreshing}
+              ext={url.ext}
               tier={url.tier}
+              mode={url.mode}
+              status={url.status}
+              retired={url.retired}
               q={url.q}
-              filterOpen={filterOpen && topView === "plugins"}
+              filterOpen={filterOpen && topView === "instances"}
+              deployerAvailable={Boolean(deployerStatusQ.data?.available)}
+              ownedContainerIds={ownedContainerIds}
+              sshTargetMap={sshTargetMap}
+              removalJobsByInstallation={removalJobsByInstallation}
+              recheckingRemovalId={recheckingRemovalId}
+              onRecheckRemoval={(jobId) => void handleRecheckRemoval(jobId)}
               onFilterOpenChange={setFilterOpen}
-              onViewChange={(view) => patchUrl({ view }, { replace: false })}
-              onCatChange={(cat) => patchUrl({ cat })}
+              onExtChange={(ext) => patchUrl({ ext })}
               onTierChange={(tier) => patchUrl({ tier })}
+              onModeChange={(mode) => patchUrl({ mode })}
+              onStatusChange={(status) => patchUrl({ status })}
+              onRetiredChange={(retired) => patchUrl({ retired })}
               onQueryChange={(q) => patchUrl({ q })}
-              onClearFilters={clearCatalogFilters}
-              isManager={isManager}
-              isSuperAdmin={isSuperAdmin}
-              catalogStatusPending={catalogStatusQ.isPending}
-              catalogStatusError={catalogStatusQ.isError}
-              catalogStatusErrorMessage={
-                catalogStatusQ.error instanceof Error ? catalogStatusQ.error.message : null
+              onClearFilters={clearGovernanceFilters}
+              onRefresh={refreshGovernance}
+              onOpenCatalog={() => patchUrl({ tab: "catalog" })}
+              onOpenInstallUrl={() => patchUrl({ installUrl: "1" })}
+              onOpenDetail={(uid) => patchUrl({ detail: uid })}
+              onToggleEntry={handleToggleAdminEntry}
+              onContainerAction={(entry, action) =>
+                void handleManagedContainerAction(entry, action)
               }
-              onRetryCatalogStatus={() => void catalogStatusQ.refetch()}
-              remoteCatalog={remoteCatalogQ.data}
-              activeThemePlugin={personalPrefs.active_theme_plugin}
-              installedFrontendPlugins={personalPrefs.installed_frontend_plugins}
-              userChannels={userChannels}
-              resolveBackendMatch={resolveBackendMatch}
-              resolvePowerSwitch={resolveCatalogPowerSwitch}
-              onOpenDetail={openPluginDetail}
-              onOpenBind={(channelId) => patchUrl({ bind: channelId })}
-              onEnableOfficialFormatAdapter={(fmtItem) =>
-                void handleEnableOfficialFormatAdapter(fmtItem)
-              }
-              enablingOfficialFormatId={enablingOfficialFormatId}
-              onInstallFormatAdapter={(fmtItem) =>
-                fmtItem
-                  ? openRegisterModal(buildRegisterPrefillFromCatalogItem(fmtItem))
-                  : openRegisterModal("format_adapter")
-              }
-              safeReturnTo={safeReturnTo}
+              onSshManageAction={openSshManageModal}
+              onRequestConfirm={(entry, kind) => setConfirmState({ entry, kind })}
+              onQuiesce={(entry) => {
+                void (async () => {
+                  try {
+                    await adminInferencePluginsApi.quiesce(entry.primaryId, entry.revision);
+                    setQuiescedRevisions((prev) => ({
+                      ...prev,
+                      [entry.primaryId]: entry.revision,
+                    }));
+                    const msg = `插件「${entry.displayName}」已完成在途请求排空，现在可安全停止进程或永久退役`;
+                    setPoliteNotice(msg);
+                    pushToast({ msg, kind: "success" });
+                  } catch (err) {
+                    pushToast({
+                      msg: err instanceof Error ? err.message : "排空操作失败，请稍后重试",
+                      kind: "error",
+                    });
+                  }
+                })();
+              }}
             />
           )}
-        </>
+        </Suspense>
+      ) : (
+        <PluginCatalogView
+          pluginView={pluginView}
+          allCatalogCount={allCatalogItems.length}
+          enabledPluginsCount={enabledPluginsCount}
+          filteredCatalog={filteredCatalog}
+          filteredOrphanBoundChannels={filteredOrphanBoundChannels}
+          cat={url.cat}
+          tier={url.tier}
+          q={url.q}
+          filterOpen={filterOpen && topView === "plugins"}
+          onFilterOpenChange={setFilterOpen}
+          onViewChange={(view) => patchUrl({ view }, { replace: false })}
+          onCatChange={(cat) => patchUrl({ cat })}
+          onTierChange={(tier) => patchUrl({ tier })}
+          onQueryChange={(q) => patchUrl({ q })}
+          onClearFilters={clearCatalogFilters}
+          isManager={isManager}
+          isSuperAdmin={isSuperAdmin}
+          catalogStatusPending={catalogStatusQ.isPending}
+          catalogStatusError={catalogStatusQ.isError}
+          catalogStatusErrorMessage={
+            catalogStatusQ.error instanceof Error ? catalogStatusQ.error.message : null
+          }
+          onRetryCatalogStatus={() => void catalogStatusQ.refetch()}
+          remoteCatalog={remoteCatalogQ.data}
+          activeThemePlugin={personalPrefs.active_theme_plugin}
+          installedFrontendPlugins={personalPrefs.installed_frontend_plugins}
+          userChannels={userChannels}
+          resolveBackendMatch={resolveBackendMatch}
+          resolvePowerSwitch={resolveCatalogPowerSwitch}
+          onOpenDetail={openPluginDetail}
+          onOpenBind={(channelId) => patchUrl({ bind: channelId })}
+          onEnableOfficialFormatAdapter={(fmtItem) =>
+            void handleEnableOfficialFormatAdapter(fmtItem)
+          }
+          enablingOfficialFormatId={enablingOfficialFormatId}
+          onInstallFormatAdapter={(fmtItem) =>
+            fmtItem
+              ? openRegisterModal(buildRegisterPrefillFromCatalogItem(fmtItem))
+              : openRegisterModal("format_adapter")
+          }
+          safeReturnTo={safeReturnTo}
+        />
       )}
+
+      <Sheet
+        open={Boolean(selectedPluginItem)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !hasOverlayModalOpen) {
+            patchUrl({ plugin: "", pTab: "overview" });
+          }
+        }}
+      >
+        <SheetContent
+          showCloseButton={false}
+          className="h-full w-full overflow-y-auto p-(--sc-pad-panel) sm:max-w-3xl lg:max-w-4xl"
+        >
+          {selectedPluginItem && (
+            <>
+              <SheetTitle className="sr-only">{selectedPluginItem.displayName}</SheetTitle>
+              <SheetDescription className="sr-only">{selectedPluginItem.summary}</SheetDescription>
+              <Suspense
+                fallback={
+                  <div
+                    role="status"
+                    className="flex items-center justify-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+                  >
+                    <Spinner className="size-4" />
+                    正在加载插件详情…
+                  </div>
+                }
+              >
+                <PluginDetailView
+                  item={selectedPluginItem}
+                  activeTab={url.pTab}
+                  returnTabLabel={
+                    topView === "instances"
+                      ? "实例"
+                      : pluginView === "enabled"
+                        ? "已启用"
+                        : "插件目录"
+                  }
+                  isManager={isManager}
+                  isSuperAdmin={isSuperAdmin}
+                  backendMatch={resolveBackendMatch(selectedPluginItem)}
+                  powerSwitch={resolveCatalogPowerSwitch(selectedPluginItem)}
+                  matchingAdminEntries={resolveMatchingAdminEntries(selectedPluginItem)}
+                  matchingManageableInstances={resolveMatchingManageableInstances(
+                    selectedPluginItem,
+                  )}
+                  removalJobsByInstallation={removalJobsByInstallation}
+                  recheckingRemovalId={recheckingRemovalId}
+                  sourceProjectId={sourceProjectId}
+                  startingInstanceKey={startingInstanceKey}
+                  deployerAvailable={Boolean(deployerStatusQ.data?.available)}
+                  ownedContainerIds={ownedContainerIds}
+                  recentDeployJobs={filterDeployJobsForItem(
+                    selectedPluginItem,
+                    deployerStatusQ.data?.jobs ?? [],
+                  )}
+                  deletingDeployJobId={deletingDeployJobId}
+                  pruningDeployJobs={pruningDeployJobs}
+                  onOpenDeployJob={
+                    isSuperAdmin
+                      ? (job) =>
+                          setDeployModalState({
+                            kind: "job",
+                            jobId: job.id,
+                            title: `容器任务进度与日志 · ${job.deployment}`,
+                          })
+                      : undefined
+                  }
+                  onRetryDeployJob={isSuperAdmin ? handleRetryDeployJob : undefined}
+                  onDeployBuiltImage={isSuperAdmin ? handleDeployBuiltImage : undefined}
+                  onDeleteDeployJob={
+                    isSuperAdmin ? (job) => void handleDeleteDeployJob(job) : undefined
+                  }
+                  onPruneDeployJobs={
+                    isSuperAdmin
+                      ? (jobs, scope) => void handlePruneDeployJobs(jobs, scope)
+                      : undefined
+                  }
+                  isThemeActive={
+                    selectedPluginItem.category === "ui_theme" &&
+                    personalPrefs.active_theme_plugin === selectedPluginItem.catalogId
+                  }
+                  isPresetInstalled={
+                    selectedPluginItem.category === "workbench_preset" &&
+                    personalPrefs.installed_frontend_plugins.includes(selectedPluginItem.catalogId)
+                  }
+                  userChannel={
+                    selectedPluginItem.category === "notification_channel"
+                      ? (userChannels.find((ch) =>
+                          selectedPluginItem.backendBinding.matchPluginIds.includes(ch.channel_id),
+                        ) ?? null)
+                      : null
+                  }
+                  onBack={() => patchUrl({ plugin: "", pTab: "overview" })}
+                  onTabChange={(nextTab) => patchUrl({ pTab: nextTab })}
+                  onOpenBind={(channelId) => patchUrl({ bind: channelId })}
+                  onSaveChannelBinding={(id, addr, loc, enableRec, secs) =>
+                    void handleSaveChannelBinding(id, addr, loc, enableRec, secs)
+                  }
+                  onVerifyChannelAddress={(id) => void handleVerifyChannelAddress(id)}
+                  onUnbindChannel={(id) => void handleUnbindChannel(id)}
+                  onEnableRecommendedChannelEvents={(id) =>
+                    void handleEnableRecommendedChannelEvents(id)
+                  }
+                  enablingRecommendedChannel={enablingRecommendedChannel}
+                  onSaveOrgChannelConfig={
+                    isSuperAdmin
+                      ? (channelId, config) =>
+                          handleUpdateNotificationChannel(channelId, { config })
+                      : undefined
+                  }
+                  onProbeOrgChannel={
+                    isSuperAdmin
+                      ? (channelId) => handleProbeEntry(`notification_channel:${channelId}`)
+                      : undefined
+                  }
+                  probingOrgChannelId={
+                    probingUid?.startsWith("notification_channel:")
+                      ? probingUid.slice("notification_channel:".length)
+                      : null
+                  }
+                  orgChannelProbeFeedback={
+                    selectedPluginItem.category === "notification_channel"
+                      ? (() => {
+                          const orgEntry = resolveMatchingAdminEntries(selectedPluginItem).find(
+                            (entry) =>
+                              entry.extensionPoint === "notification_channel" &&
+                              entry.raw.mode === "builtin_org",
+                          );
+                          return orgEntry ? (probeResults[orgEntry.uid] ?? null) : null;
+                        })()
+                      : null
+                  }
+                  onOpenGovernance={(ext) =>
+                    patchUrl({ plugin: "", tab: "governance", ext, q: "" })
+                  }
+                  onOpenEntryDetail={(entry) => patchUrl({ detail: entry.uid })}
+                  onToggleAdminEntry={handleToggleAdminEntry}
+                  onStartInstance={(inst) => void handleStartManageableInstance(inst)}
+                  onOpenRegister={openRegisterModal}
+                  onEnableOfficialFormatAdapter={
+                    isSuperAdmin
+                      ? (fmtItem) => void handleEnableOfficialFormatAdapter(fmtItem)
+                      : undefined
+                  }
+                  enablingOfficialFormat={enablingOfficialFormatId === selectedPluginItem.catalogId}
+                  onOpenDeploy={isSuperAdmin ? openDeployModal : undefined}
+                  onRequestRemoval={
+                    isSuperAdmin
+                      ? (entry) =>
+                          setConfirmState({
+                            entry,
+                            kind: entry.runtimeKind === "direct" ? "disconnect" : "uninstall",
+                          })
+                      : undefined
+                  }
+                  onRecheckRemoval={
+                    isSuperAdmin ? (jobId) => void handleRecheckRemoval(jobId) : undefined
+                  }
+                  onRemoveUrlPlugin={
+                    selectedPluginItem.category === "ui_theme" ||
+                    (isSuperAdmin &&
+                      selectedPluginItem.category !== "workbench_preset" &&
+                      selectedPluginItem.isPlatformCustomCatalog)
+                      ? handleRequestRemoveUrlPlugin
+                      : undefined
+                  }
+                  onRefreshInferenceRuntime={refreshInferenceDetail}
+                  onRefreshRemotePlugin={
+                    selectedPluginItem.category === "ui_theme" &&
+                    selectedPluginItem.installedFromUrl &&
+                    !selectedPluginItem.installedFromUrl.startsWith("manual://")
+                      ? () => void handleRefreshCustomUrlPlugin(selectedPluginItem)
+                      : isSuperAdmin &&
+                          selectedPluginItem.category !== "ui_theme" &&
+                          selectedPluginItem.category !== "workbench_preset" &&
+                          selectedPluginItem.isPlatformCustomCatalog &&
+                          selectedPluginItem.customCatalogSourceType === "url" &&
+                          selectedPluginItem.installedFromUrl
+                        ? () => void handleRefreshCustomUrlPlugin(selectedPluginItem)
+                        : !selectedPluginItem.installedFromUrl &&
+                            selectedPluginItem.sourceTier === "official" &&
+                            isManager
+                          ? () => void handleSyncRemoteCatalog()
+                          : undefined
+                  }
+                  refreshingRemotePlugin={
+                    selectedPluginItem.installedFromUrl
+                      ? refreshingCustomPluginId === selectedPluginItem.catalogId
+                      : syncingRemoteCatalog
+                  }
+                />
+              </Suspense>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       <PluginMarketModalHost
         isSuperAdmin={isSuperAdmin}
+        edition={actor.edition}
         installUrl={url.installUrl}
         onCloseInstallUrl={() => patchUrl({ installUrl: "" })}
         onInstallPersonalTheme={handleInstallUrlPersonalTheme}
         onAddCatalogPlugin={handleAddCatalogPlugin}
-        legacyMigrationOpen={legacyMigrationOpen}
-        legacyCandidates={legacyCandidates}
-        existingCustomCatalog={platformCustomCatalogEntries}
-        onCloseLegacyMigration={() => setLegacyMigrationOpen(false)}
-        onLegacyRemainingChanged={setLegacyCandidates}
-        onLegacyPublished={async (count) => {
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-          const msg = `已发布 ${count} 条旧目录记录到平台共享目录`;
-          setPoliteNotice(msg);
-          pushToast({ msg, kind: "success" });
-        }}
+        catalogDeleteTarget={catalogDeleteTarget}
+        onCloseCatalogDelete={() => setCatalogDeleteTarget(null)}
+        onConfirmCatalogDelete={handleConfirmRemoveUrlPlugin}
         bindChannelItem={bindChannelItem}
         enablingRecommendedChannel={enablingRecommendedChannel}
         onCloseBind={() => patchUrl({ bind: "" })}
@@ -3047,10 +3114,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         registerExtensionPoint={url.register}
         registerPrefill={registerPrefill}
         existingFormatRecords={formatAdminQ.data ?? []}
-        defaultProjectId={
-          new URLSearchParams(search).get("project_id") ??
-          new URLSearchParams(search).get("project")
-        }
+        defaultProjectId={sourceProjectId}
         onCloseRegister={() => {
           setRegisterPrefill(null);
           patchUrl({ register: "" });

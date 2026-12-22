@@ -269,7 +269,7 @@ export function collectDiagnostics(
         severity: "critical",
         subject_type: "service_pool",
         subject_id: pool.id,
-        message: `服务池「${pool.name}」无可路由实例（全部 disabled）`,
+        message: `服务池「${pool.name}」当前没有可接流的实例`,
         remediation: "恢复至少一个成员的接流状态或加入新成员",
         affected_service_pool_ids: [pool.id],
         affected_instance_ids: (pool.members ?? []).map((m) => m.registry_id),

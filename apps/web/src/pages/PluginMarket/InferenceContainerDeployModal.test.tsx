@@ -11,6 +11,8 @@ import {
   type PluginDeployJobOut,
   type ResolvePluginTargetOut,
 } from "@/api/adminPluginDeployments";
+import { mlBackendsApi } from "@/api/ml-backends";
+import { pluginsApi } from "@/api/plugins";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
 
 vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
@@ -160,6 +162,10 @@ describe("InferenceContainerDeployModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockReset();
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [],
+    });
     window.sessionStorage.clear();
   });
 
@@ -467,7 +473,8 @@ describe("InferenceContainerDeployModal", () => {
     queueDeploy("deploy_inference_ssh");
     renderModal({ deployerStatus: uvStatus() });
 
-    choose("安装位置", /远程主机（通过 SSH/);
+    fireEvent.click(screen.getByRole("button", { name: /端口设置/ }));
+    fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
     const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
     const check = screen.getByRole("button", { name: "预检远端并匹配插件包" });
     expect(check).toBeDisabled();
@@ -704,8 +711,8 @@ describe("InferenceContainerDeployModal", () => {
 
     renderModal();
 
-    fireEvent.click(screen.getByRole("combobox", { name: "安装位置" }));
-    fireEvent.click(screen.getByRole("option", { name: /远程主机（通过 SSH/ }));
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
 
     fireEvent.change(screen.getByLabelText("远程主机地址"), {
       target: { value: "192.168.1.88" },
@@ -862,7 +869,7 @@ describe("InferenceContainerDeployModal", () => {
     });
   });
 
-  it("omits editable source tier selector and downgrades official prefill when image is modified", async () => {
+  it("hides manual sha256 resolve button for official plugins and exposes image input for custom plugins", async () => {
     const fakeJob: PluginDeployJobOut = {
       id: "66666666-6666-6666-6666-666666666666",
       action: "deploy_inference_container",
@@ -879,13 +886,22 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
-    renderModal();
-
+    const { unmount } = renderModal();
     fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     expect(screen.queryByRole("combobox", { name: "来源层级" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /解析 @sha256/ })).toBeNull();
     expect(screen.getByText("官方认证（目录制品校验）")).toBeTruthy();
+    unmount();
 
     const customImage = `ghcr.io/custom-org/unverified-ocr@sha256:${"c".repeat(64)}`;
+    renderModal({
+      prefill: {
+        catalogId: "custom.ocr",
+        displayName: "Custom OCR",
+        image: "",
+        sourceTier: "third_party",
+      },
+    });
     fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: customImage },
     });
@@ -1354,5 +1370,83 @@ describe("InferenceContainerDeployModal", () => {
       name: "一键安装独立 uv 环境",
     }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
+  });
+
+  it("retains succeeded install and retries only failed project enablement without resubmitting deploy job", async () => {
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [
+        {
+          id: "proj-a",
+          name: "Road Det",
+          data_type: "image",
+          compatible: true,
+          incompatible_reason: null,
+          already_enabled: false,
+          explicitly_disabled: false,
+        },
+        {
+          id: "proj-b",
+          name: "LiDAR Cloud",
+          data_type: "lidar",
+          compatible: false,
+          incompatible_reason: "不支持 3D 点云",
+          already_enabled: false,
+          explicitly_disabled: false,
+        },
+      ],
+    });
+    const succeededJob: PluginDeployJobOut = {
+      id: "99999999-9999-4999-8999-999999999999",
+      action: "deploy_inference_container",
+      status: "succeeded",
+      phase: "complete",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      endpoint_host: "127.0.0.1",
+      events: [],
+      logs: [],
+      requires_inspection: false,
+      result: {
+        installation_id: "inst-new-1",
+        registry_id: "reg-new-1",
+        pool_id: "pool-new-1",
+      },
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(succeededJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(succeededJob);
+    const enableSpy = vi
+      .spyOn(mlBackendsApi, "setPoolEnablement")
+      .mockRejectedValueOnce(new Error("project pool bind timeout"))
+      .mockResolvedValueOnce({
+        pool: {
+          id: "pool-new-1",
+          name: "RapidOCR",
+          enabled: true,
+          legacy_instance_id: "reg-new-1",
+          member_count: 1,
+          routing_generation: 1,
+        },
+        enabled: true,
+        default_variants: null,
+      });
+
+    renderModal({ defaultProjectId: "proj-a" });
+
+    expect(await screen.findByText("Road Det")).toBeInTheDocument();
+    expect(screen.getByText("不支持 3D 点云")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
+
+    const retryBtn = await screen.findByRole("button", { name: "仅重试项目启用" });
+    expect(screen.getByRole("alert").textContent).toContain("Road Det");
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(retryBtn);
+
+    expect(await screen.findByText(/已为所选 1 个项目启用该推理服务/)).toBeInTheDocument();
+    expect(enableSpy).toHaveBeenCalledTimes(2);
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1);
   });
 });

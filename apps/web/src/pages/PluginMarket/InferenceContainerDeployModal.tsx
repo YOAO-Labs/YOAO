@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronRight, Hammer, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { formatInferencePluginError } from "@/api/adminInferencePlugins";
 import {
   adminPluginDeploymentsApi,
   resolveDeployerNodes,
@@ -12,6 +14,8 @@ import {
   type SshFingerprintProbeOut,
   type SshManageRequest,
 } from "@/api/adminPluginDeployments";
+import { mlBackendsApi } from "@/api/ml-backends";
+import { pluginsApi } from "@/api/plugins";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
@@ -20,6 +24,8 @@ import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/authStore";
 
 import {
   DeployerStatusBanner,
@@ -175,6 +181,8 @@ export interface InferenceContainerDeployModalProps {
   open: boolean;
   prefill: InferenceContainerDeployPrefill | null;
   sshManageTarget?: SshManageTargetPrefill | null;
+  defaultProjectId?: string | null;
+  edition?: "team" | "personal";
   deployerStatus: PluginDeployerStatusOut | null;
   statusLoading: boolean;
   onRefreshStatus: () => void;
@@ -185,10 +193,24 @@ export interface InferenceContainerDeployModalProps {
   onOpenBuildImage?: (catalogId?: string, displayName?: string) => void;
 }
 
+type PostInstallEnableState =
+  | { status: "idle" }
+  | { status: "enabling" }
+  | { status: "ready"; enabledIds: string[] }
+  | {
+      status: "partial_failed";
+      registryId: string | null;
+      poolId: string | null;
+      succeededIds: string[];
+      failed: Array<{ id: string; name: string; error: string }>;
+    };
+
 export function InferenceContainerDeployModal({
   open,
   prefill: initialPrefill,
   sshManageTarget = null,
+  defaultProjectId = null,
+  edition: editionProp,
   deployerStatus,
   statusLoading,
   onRefreshStatus,
@@ -199,6 +221,8 @@ export function InferenceContainerDeployModal({
   onOpenBuildImage,
 }: InferenceContainerDeployModalProps): ReactNode {
   const idPrefix = useId();
+  const queryClient = useQueryClient();
+  const userEdition = useAuthStore((s) => s.user?.edition);
   const [failedJob, setFailedJob] = useState<PluginDeployJobOut | null>(null);
   const retryJob = failedJob ?? initialPrefill?.retryJob;
   const prefill = useMemo<InferenceContainerDeployPrefill | null>(() => {
@@ -262,8 +286,25 @@ export function InferenceContainerDeployModal({
   const [completedReachabilityWarning, setCompletedReachabilityWarning] = useState<string | null>(
     null,
   );
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [postInstallEnable, setPostInstallEnable] = useState<PostInstallEnableState>({
+    status: "idle",
+  });
+  const [portManuallyEdited, setPortManuallyEdited] = useState(false);
   const isSshManageMode = Boolean(sshManageTarget);
   const editing = open && !activeJobId && !isSshManageMode && draftFor === prefill;
+
+  const projectsQ = useQuery({
+    queryKey: ["plugins", "manageable-projects", "deploy", prefill?.catalogId ?? null],
+    queryFn: () =>
+      pluginsApi.listManageableProjects(prefill?.catalogId ? { plugin_id: prefill.catalogId } : {}),
+    staleTime: 30_000,
+    enabled: open && !isSshManageMode,
+  });
+  const manageableProjects = projectsQ.data?.items ?? [];
+  const effectiveEdition: "team" | "personal" =
+    projectsQ.data?.edition ?? editionProp ?? userEdition ?? "team";
+  const isPersonalEdition = effectiveEdition === "personal";
 
   const nodes = useMemo(() => {
     const raw = resolveDeployerNodes(deployerStatus);
@@ -300,6 +341,9 @@ export function InferenceContainerDeployModal({
     setSshPassphrase("");
     setSshHostKeyDriftAlert(null);
     setCompletedReachabilityWarning(null);
+    setSelectedProjectIds(defaultProjectId ? [defaultProjectId] : []);
+    setPostInstallEnable({ status: "idle" });
+    setPortManuallyEdited(false);
     setSshFingerprint(null);
     setSshFingerprintConfirmed(false);
 
@@ -349,7 +393,7 @@ export function InferenceContainerDeployModal({
         ? summary.run_qualify
         : (savedDraft?.runQualify ?? initialGpu !== "cpu"),
     );
-    setShowAdvanced(Boolean(retry) || !initialImage);
+    setShowAdvanced(Boolean(retry) || (prefill?.sourceTier !== "official" && !initialImage));
     const remote = retry?.action === "deploy_inference_ssh";
     const uv = remote
       ? summary.runtime_mode === "uv_venv"
@@ -380,7 +424,7 @@ export function InferenceContainerDeployModal({
         fingerprint: summary.expected_host_key_fingerprint,
       });
     }
-  }, [open, prefill, sshManageTarget]);
+  }, [open, prefill, sshManageTarget, defaultProjectId]);
 
   const selectedNode = useMemo(() => {
     if (sshManageTarget)
@@ -774,6 +818,55 @@ export function InferenceContainerDeployModal({
         ? imageUnsupportedReason
         : null;
   const resolvedTargetArtifact = resolution?.status === "resolved" ? resolution.artifact : null;
+  const isOfficialPlugin = effectiveSourceTier === "official" && Boolean(catalogId);
+  const onlineNodes = useMemo(() => nodes.filter((node) => node.online), [nodes]);
+  const hasMultipleLocalTargets = useMemo(() => {
+    if (onlineNodes.length > 1) return true;
+    const gpuCount = selectedNode?.available_gpus.length ?? 0;
+    if (requiredDevice === "cuda") return gpuCount > 1;
+    return gpuCount > 0;
+  }, [onlineNodes.length, selectedNode?.available_gpus.length, requiredDevice]);
+  const autoSingleLocalTarget =
+    isOfficialPlugin &&
+    installLocation === "local" &&
+    !prefill?.retryJob &&
+    (Boolean(resolvedTargetArtifact?.single_target_auto) || !hasMultipleLocalTargets);
+
+  useEffect(() => {
+    if (!open || !resolvedTargetArtifact) return;
+    if (
+      resolvedTargetArtifact.suggested_host_port &&
+      !portManuallyEdited &&
+      !occupiedPortSet.has(resolvedTargetArtifact.suggested_host_port)
+    ) {
+      setHostPort(String(resolvedTargetArtifact.suggested_host_port));
+    }
+    if (
+      resolvedTargetArtifact.selected_deployment &&
+      !selectedDeployment &&
+      nodes.some((n) => n.deployment === resolvedTargetArtifact.selected_deployment && n.online)
+    ) {
+      setSelectedDeployment(resolvedTargetArtifact.selected_deployment);
+    }
+    if (
+      isOfficialPlugin &&
+      runtimeMode === "container" &&
+      resolvedTargetArtifact.resolved_image &&
+      !image.trim()
+    ) {
+      setImage(resolvedTargetArtifact.resolved_image);
+    }
+  }, [
+    open,
+    resolvedTargetArtifact,
+    portManuallyEdited,
+    occupiedPortSet,
+    selectedDeployment,
+    nodes,
+    isOfficialPlugin,
+    runtimeMode,
+    image,
+  ]);
 
   useEffect(() => {
     setImageUnsupportedReason(null);
@@ -1104,7 +1197,11 @@ export function InferenceContainerDeployModal({
       setErrorMsg("该镜像需要 CUDA GPU，请选择可用 GPU 槽位（不会静默改为 CPU）。");
       return;
     }
-    let finalImage = image.trim();
+    let finalImage =
+      image.trim() ||
+      (isOfficialPlugin && resolvedTargetArtifact?.resolved_image
+        ? resolvedTargetArtifact.resolved_image.trim()
+        : "");
     if (!finalImage) {
       setErrorMsg("请填写或选择容器镜像。");
       return;
@@ -1181,6 +1278,44 @@ export function InferenceContainerDeployModal({
     onClose();
   };
 
+  const runProjectEnablement = async (
+    targetProjectIds: string[],
+    registryId: string | null,
+    poolId: string | null,
+    previouslySucceeded: string[] = [],
+  ) => {
+    if (targetProjectIds.length === 0 || (!poolId && !registryId)) return;
+    setPostInstallEnable({ status: "enabling" });
+    const succeededIds = [...previouslySucceeded];
+    const failed: Array<{ id: string; name: string; error: string }> = [];
+    for (const pid of targetProjectIds) {
+      try {
+        if (poolId) {
+          await mlBackendsApi.setPoolEnablement(pid, poolId, { enabled: true });
+        } else if (registryId) {
+          await mlBackendsApi.setEnablement(pid, registryId, { enabled: true });
+        }
+        succeededIds.push(pid);
+        await queryClient.invalidateQueries({ queryKey: ["ml-backends", pid] });
+        await queryClient.invalidateQueries({ queryKey: ["project", pid] });
+      } catch (err) {
+        const projName = manageableProjects.find((p) => p.id === pid)?.name ?? pid;
+        failed.push({ id: pid, name: projName, error: formatInferencePluginError(err) });
+      }
+    }
+    if (failed.length > 0) {
+      setPostInstallEnable({
+        status: "partial_failed",
+        registryId,
+        poolId,
+        succeededIds,
+        failed,
+      });
+    } else {
+      setPostInstallEnable({ status: "ready", enabledIds: succeededIds });
+    }
+  };
+
   const handleJobCompletedAndClear = (job: PluginDeployJobOut) => {
     if (!isSshManageMode) {
       saveActiveJobId(prefill?.catalogId, null);
@@ -1205,6 +1340,24 @@ export function InferenceContainerDeployModal({
       );
     } else {
       setCompletedReachabilityWarning(null);
+    }
+    if (
+      !isSshManageMode &&
+      job.status === "succeeded" &&
+      !isPersonalEdition &&
+      selectedProjectIds.length > 0
+    ) {
+      const registryId =
+        typeof resultObj?.registry_id === "string" && resultObj.registry_id
+          ? resultObj.registry_id
+          : typeof resultObj?.installation_id === "string" && resultObj.installation_id
+            ? resultObj.installation_id
+            : null;
+      const poolId =
+        typeof resultObj?.pool_id === "string" && resultObj.pool_id ? resultObj.pool_id : null;
+      if (poolId || registryId) {
+        void runProjectEnablement(selectedProjectIds, registryId, poolId);
+      }
     }
     onJobCompleted(job);
   };
@@ -1244,7 +1397,7 @@ export function InferenceContainerDeployModal({
           showOfflineGuide={!activeJobId}
           selectedDeployment={selectedNode?.deployment ?? null}
           onSelectDeployment={
-            activeJobId || isSshManageMode
+            activeJobId || isSshManageMode || (autoSingleLocalTarget && onlineNodes.length <= 1)
               ? undefined
               : (deployment) => {
                   setSelectedDeployment(deployment);
@@ -1252,7 +1405,7 @@ export function InferenceContainerDeployModal({
                   setErrorMsg(null);
                 }
           }
-          showRemoteGuide={!activeJobId && !isSshManageMode}
+          showRemoteGuide={!activeJobId && !isSshManageMode && !autoSingleLocalTarget}
           onRefreshStatus={onRefreshStatus}
         />
 
@@ -1264,6 +1417,57 @@ export function InferenceContainerDeployModal({
                 className="rounded-lg bg-status-warning-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-warning"
               >
                 {completedReachabilityWarning}
+              </div>
+            )}
+            {postInstallEnable.status === "enabling" && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg bg-status-info-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-info"
+              >
+                <Spinner className="size-3.5" />
+                <span>安装已完成，正在为所选项目启用推理服务…</span>
+              </div>
+            )}
+            {postInstallEnable.status === "ready" && (
+              <div
+                role="status"
+                className="rounded-lg bg-status-positive-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-positive"
+              >
+                已为所选 {postInstallEnable.enabledIds.length} 个项目启用该推理服务。
+              </div>
+            )}
+            {postInstallEnable.status === "partial_failed" && (
+              <div
+                role="alert"
+                className="flex flex-col gap-2 rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                <div className="font-medium">
+                  推理服务已安装并保留，但以下项目启用失败（无需重新安装）：
+                </div>
+                <ul className="m-0 list-disc pl-4">
+                  {postInstallEnable.failed.map((f) => (
+                    <li key={f.id}>
+                      {f.name}：{f.error}
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      void runProjectEnablement(
+                        postInstallEnable.failed.map((f) => f.id),
+                        postInstallEnable.registryId,
+                        postInstallEnable.poolId,
+                        postInstallEnable.succeededIds,
+                      )
+                    }
+                  >
+                    仅重试项目启用
+                  </Button>
+                </div>
               </div>
             )}
             {errorMsg && (
@@ -1498,29 +1702,31 @@ export function InferenceContainerDeployModal({
           </form>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">安装位置</span>
-              <Select
-                label="安装位置"
-                className="w-full"
-                value={installLocation}
-                onValueChange={(next) => {
-                  setInstallLocation(next === "ssh" ? "ssh" : "local");
-                  if (next === "ssh") setSshRuntimeMode(installRuntimeMode);
-                  setUvChoice({ kind: "official" });
-                  setErrorMsg(null);
-                }}
-                items={[
-                  { value: "local", label: "本机（YOAO 所在服务器）" },
-                  { value: "ssh", label: "远程主机（通过 SSH，免预装 Runner）" },
-                ]}
-              />
-              <span className="text-xs text-muted-foreground">
-                {installLocation === "ssh"
-                  ? "由本机部署器按需 SSH 连接目标主机完成安装并立即断开，目标机无需常驻 YOAO Agent。"
-                  : "直接在本机安装并运行推理插件；局域网无 SSH 主机可在详情页使用手动命令或离线包。"}
-              </span>
-            </div>
+            {!autoSingleLocalTarget && (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">安装位置</span>
+                <Select
+                  label="安装位置"
+                  className="w-full"
+                  value={installLocation}
+                  onValueChange={(next) => {
+                    setInstallLocation(next === "ssh" ? "ssh" : "local");
+                    if (next === "ssh") setSshRuntimeMode(installRuntimeMode);
+                    setUvChoice({ kind: "official" });
+                    setErrorMsg(null);
+                  }}
+                  items={[
+                    { value: "local", label: "本机（YOAO 所在服务器）" },
+                    { value: "ssh", label: "远程主机（通过 SSH，免预装 Runner）" },
+                  ]}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {installLocation === "ssh"
+                    ? "由本机部署器按需 SSH 连接目标主机完成安装并立即断开，目标机无需常驻 YOAO Agent。"
+                    : "直接在本机安装并运行推理插件；局域网无 SSH 主机可在详情页使用手动命令或离线包。"}
+                </span>
+              </div>
+            )}
 
             {installLocation === "ssh" && (
               <div className="flex flex-col gap-3 border-y border-border py-3">
@@ -1952,7 +2158,7 @@ export function InferenceContainerDeployModal({
                 />
               </div>
 
-              {installLocation === "local" && (
+              {installLocation === "local" && !autoSingleLocalTarget && (
                 <div className="flex flex-col gap-1">
                   <span className="text-xs font-medium text-foreground">运行设备</span>
                   <Select
@@ -1977,6 +2183,63 @@ export function InferenceContainerDeployModal({
                 </div>
               )}
             </div>
+
+            {isPersonalEdition ? (
+              <p className="m-0 border-t border-border pt-2 text-xs text-muted-foreground">
+                个人版模式：安装完成后，兼容类型的项目可直接按需使用，无需逐个绑定项目。
+              </p>
+            ) : (
+              manageableProjects.length > 0 && (
+                <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+                  <span className="text-xs font-medium text-foreground">
+                    安装完成后自动为项目启用（可选）
+                  </span>
+                  <div className="flex max-h-36 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border">
+                    {manageableProjects.map((p) => {
+                      const compatible = p.compatible !== false;
+                      const checked = selectedProjectIds.includes(p.id);
+                      const cbId = `${idPrefix}-proj-${p.id}`;
+                      return (
+                        <label
+                          key={p.id}
+                          htmlFor={cbId}
+                          className={cn(
+                            "flex items-center justify-between gap-2 px-(--sc-pad-box-x) py-1.5 text-xs",
+                            compatible ? "cursor-pointer hover:bg-muted/40" : "opacity-60",
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Checkbox
+                              id={cbId}
+                              checked={checked}
+                              disabled={!compatible}
+                              onCheckedChange={(v) =>
+                                setSelectedProjectIds((prev) =>
+                                  v === true
+                                    ? prev.includes(p.id)
+                                      ? prev
+                                      : [...prev, p.id]
+                                    : prev.filter((id) => id !== p.id),
+                                )
+                              }
+                            />
+                            <span className="truncate font-medium text-foreground">{p.name}</span>
+                            <Badge variant="outline">{p.data_type}</Badge>
+                          </span>
+                          <span className="shrink-0 text-muted-foreground">
+                            {!compatible
+                              ? (p.incompatible_reason ?? "模态不兼容")
+                              : p.already_enabled
+                                ? "已启用"
+                                : null}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
+            )}
 
             {installLocation === "local" && cudaGpuMissingReason && (
               <div
@@ -2067,12 +2330,18 @@ export function InferenceContainerDeployModal({
                   </div>
                 )}
 
-                {!uvSource && (
+                {!uvSource && isOfficialPlugin && image.trim() && (
+                  <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">已锁定官方容器镜像</span>
+                    <span className="break-all font-mono text-foreground">{image.trim()}</span>
+                  </div>
+                )}
+
+                {!uvSource && !isOfficialPlugin && (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor={imageId} className="text-xs font-medium text-foreground">
-                        容器镜像（支持 <span className="font-mono">repo:tag</span> 一键解析为{" "}
-                        <span className="font-mono">@sha256</span>）
+                        容器镜像
                       </label>
                       {catalogImageOptions.length === 0 && onOpenBuildImage && (
                         <Button
@@ -2095,7 +2364,7 @@ export function InferenceContainerDeployModal({
                           setResolvedMeta(null);
                           setRewriteNotice(null);
                         }}
-                        placeholder="例如：ghcr.io/yoao-labs/rapidocr:cuda-v1 或 @sha256:..."
+                        placeholder="输入容器镜像地址"
                         aria-describedby={imageHintId}
                         className="min-w-0 flex-1 font-mono"
                         required
@@ -2112,15 +2381,25 @@ export function InferenceContainerDeployModal({
                       </Button>
                     </div>
                     <span id={imageHintId} className="text-xs text-muted-foreground">
-                      输入标签后点击「解析 @sha256」或直接提交将自动锁定不可变摘要。允许仓库：
-                      {selectedNode?.allowed_image_hosts.length ? (
-                        <span className="font-mono">
-                          {selectedNode.allowed_image_hosts.join(", ")}
-                        </span>
-                      ) : (
-                        <span>未检测到在线部署节点</span>
-                      )}
+                      提交时会自动锁定不可变镜像摘要。
                     </span>
+                  </div>
+                )}
+
+                {autoSingleLocalTarget && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>如需安装到远程 SSH 主机，可切换目标位置。</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setInstallLocation("ssh");
+                        setSshRuntimeMode(installRuntimeMode);
+                      }}
+                    >
+                      改为远程 SSH 安装
+                    </Button>
                   </div>
                 )}
 
@@ -2165,7 +2444,10 @@ export function InferenceContainerDeployModal({
                       className="w-full"
                       placeholder="选择可用端口"
                       value={hostPort || null}
-                      onValueChange={(next) => setHostPort(next)}
+                      onValueChange={(next) => {
+                        setPortManuallyEdited(true);
+                        setHostPort(next);
+                      }}
                       disabled={!selectedNode?.allowed_ports.length}
                       items={(selectedNode?.allowed_ports ?? []).map((port) => {
                         const busy = occupiedPortSet.has(port);

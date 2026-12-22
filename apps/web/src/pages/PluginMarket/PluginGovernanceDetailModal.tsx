@@ -689,14 +689,19 @@ export function GovernanceInstanceDetailModal({
         )}
 
         {entry.extensionPoint === "inference" && (
-          <div className="border-t border-border pt-1">
+          <div className="border-t border-border pt-2">
             <InferenceReadinessChecklist
               readiness={entryReadiness}
-              loading={readinessQuery.isLoading}
+              query={readinessQuery}
+              inDialog
               onRefresh={() => {
                 void readinessQuery.refetch();
               }}
-              compact
+              onApproveAssets={() => {
+                document
+                  .getElementById(`${idPrefix}-weights-section`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }}
             />
           </div>
         )}
@@ -994,18 +999,23 @@ export function GovernanceInstanceDetailModal({
         )}
 
         {open && entry.extensionPoint === "inference" && weightPlan && (
-          <InferenceWeightsSection
-            key={`${entry.primaryId}:${entry.revision}:${inferenceAssetSha}`}
-            entry={entry}
-            plan={weightPlan}
-            canWrite={canWrite}
-            onRefresh={onRefreshInference}
-            onSuccess={() => void refetchReadiness()}
-          />
+          <div id={`${idPrefix}-weights-section`}>
+            <InferenceWeightsSection
+              key={`${entry.primaryId}:${entry.revision}:${inferenceAssetSha}`}
+              entry={entry}
+              plan={weightPlan}
+              canWrite={canWrite}
+              onRefresh={onRefreshInference}
+              onSuccess={() => void refetchReadiness()}
+            />
+          </div>
         )}
 
         {entry.extensionPoint === "inference" && !weightPlan && inferenceAssetSha && (
-          <section className="flex flex-col gap-2.5 border-t border-border pt-4">
+          <section
+            id={`${idPrefix}-weights-section`}
+            className="flex flex-col gap-2.5 border-t border-border pt-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="m-0 text-sm font-semibold text-foreground">容器权重资产清单审批</h3>

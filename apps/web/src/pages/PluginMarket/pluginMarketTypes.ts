@@ -901,7 +901,7 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
 
 export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
 export type PluginCatalogView = "catalog" | "enabled";
-export type PluginDetailTab = "readme" | "install" | "manifest" | "subscribe" | "setup";
+export type PluginDetailTab = "overview" | "configure";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
 export type SourceTierFilter = "all" | ExternalPluginSourceTier;
@@ -944,7 +944,7 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
   status: "all",
   retired: false,
   plugin: "",
-  pTab: "readme",
+  pTab: "overview",
   installUrl: "",
   detail: "",
   bind: "",
@@ -953,13 +953,21 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
 
 const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "instances", "governance"];
 const VALID_CATALOG_VIEWS: readonly PluginCatalogView[] = ["catalog", "enabled"];
-const VALID_DETAIL_TABS: readonly PluginDetailTab[] = [
-  "readme",
-  "install",
-  "manifest",
-  "subscribe",
-  "setup",
-];
+
+export function normalizeDetailTab(raw: string | null | undefined): PluginDetailTab {
+  switch (raw?.trim()) {
+    case "configure":
+    case "install":
+    case "setup":
+    case "subscribe":
+      return "configure";
+    case "overview":
+    case "readme":
+    case "manifest":
+    default:
+      return "overview";
+  }
+}
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",
   "ui_theme",
@@ -1033,7 +1041,7 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
         plugin: (params.get("plugin")?.trim() ?? "").startsWith("builtin.format.")
           ? ""
           : (params.get("plugin")?.trim() ?? ""),
-        pTab: pickEnum(params.get("pTab"), VALID_DETAIL_TABS, "readme"),
+        pTab: normalizeDetailTab(params.get("pTab")),
         installUrl: params.get("installUrl")?.trim() ?? "",
         detail: params.get("detail")?.trim() ?? "",
         bind: params.get("bind")?.trim() ?? "",
@@ -1058,7 +1066,7 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
     syncKey("status", state.status, PLUGIN_MARKET_URL_DEFAULTS.status);
     syncKey("retired", state.retired ? "1" : "", "");
     syncKey("plugin", state.plugin, "");
-    syncKey("pTab", state.plugin ? state.pTab : "readme", "readme");
+    syncKey("pTab", state.plugin ? state.pTab : "overview", "overview");
     syncKey("installUrl", state.installUrl, "");
     syncKey("detail", state.detail, "");
     syncKey("bind", state.bind, "");
@@ -1083,6 +1091,7 @@ export interface PluginMarketActor {
   role: PlatformRole;
   userId: string | null;
   userName: string;
+  edition?: "team" | "personal";
 }
 
 export const PluginMarketActorContext = createContext<PluginMarketActor | null>(null);
@@ -1096,5 +1105,6 @@ export function usePluginMarketActor(): PluginMarketActor {
     role,
     userId: user?.id ?? null,
     userName: user?.name ?? "当前账号",
+    edition: user?.edition ?? "team",
   };
 }

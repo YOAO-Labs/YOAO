@@ -314,6 +314,13 @@ BEGIN
         'yoao_settings_v1.get_master_key_fingerprint()',
         'yoao_settings_v1.set_master_key_fingerprint_if_absent(text)',
         'yoao_inference_topology_v1.has_encrypted_plugin_credentials()',
+        'yoao_inference_topology_v1.lock_video_prediction_pool_for_edition(uuid,uuid,uuid,boolean)',
+        'yoao_inference_topology_v1.lock_native_prediction_route_for_edition(uuid,uuid,uuid,boolean)',
+        'yoao_inference_topology_v1.update_direct_plugin_credentials(uuid,integer,text,text,text)',
+        'yoao_inference_topology_v1.enqueue_plugin_removal_job(jsonb)',
+        'yoao_inference_topology_v1.get_plugin_removal_job(uuid)',
+        'yoao_inference_topology_v1.list_plugin_removal_jobs(uuid)',
+        'yoao_inference_topology_v1.update_plugin_removal_job(jsonb)',
         'yoao_notifications_v1.has_encrypted_notification_credentials()',
         'public.prepare_image_export_scope(uuid,uuid,uuid,uuid,uuid[])',
         'public.image_export_scope_matches(uuid,uuid)'

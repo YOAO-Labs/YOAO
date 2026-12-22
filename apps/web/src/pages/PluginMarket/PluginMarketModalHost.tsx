@@ -4,10 +4,9 @@ import type { PluginAssetApprovalState } from "@/api/adminInferencePlugins";
 import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { CustomThemePluginPreference } from "@/api/auth";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
-import type { CustomPluginCatalogEntryOut, CustomPluginCatalogUpsertRequest } from "@/api/plugins";
+import type { CustomPluginCatalogUpsertRequest } from "@/api/plugins";
 
 import type { SshManageTargetPrefill } from "./InferenceContainerDeployModal";
-import type { LegacyCustomCatalogCandidate } from "./legacyCustomCatalogMigration";
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import type { PluginDeployModalState } from "./PluginDeployJobViews";
 import type { GovernanceConfirmKind } from "./PluginMarketModals";
@@ -23,11 +22,6 @@ import type {
 const UrlPluginInstallModal = lazy(() =>
   import("./UrlPluginInstallModal").then((m) => ({ default: m.UrlPluginInstallModal })),
 );
-const LegacyCustomCatalogMigrationModal = lazy(() =>
-  import("./LegacyCustomCatalogMigrationModal").then((m) => ({
-    default: m.LegacyCustomCatalogMigrationModal,
-  })),
-);
 const NotificationChannelBindModal = lazy(() =>
   import("./PluginMarketModals").then((m) => ({ default: m.NotificationChannelBindModal })),
 );
@@ -36,6 +30,9 @@ const GovernanceInstanceDetailModal = lazy(() =>
 );
 const GovernanceConfirmDialog = lazy(() =>
   import("./PluginMarketModals").then((m) => ({ default: m.GovernanceConfirmDialog })),
+);
+const CatalogDeleteConfirmDialog = lazy(() =>
+  import("./PluginMarketModals").then((m) => ({ default: m.CatalogDeleteConfirmDialog })),
 );
 const ConnectInferenceServiceModal = lazy(() =>
   import("./ConnectInferenceServiceModal").then((m) => ({
@@ -67,17 +64,19 @@ const PluginDeployJobProgressModal = lazy(() =>
 
 export interface PluginMarketModalHostProps {
   isSuperAdmin: boolean;
+  edition?: "team" | "personal";
   installUrl: string;
   onCloseInstallUrl: () => void;
   onInstallPersonalTheme: (pref: CustomThemePluginPreference) => void;
   onAddCatalogPlugin: (request: CustomPluginCatalogUpsertRequest) => Promise<void>;
 
-  legacyMigrationOpen: boolean;
-  legacyCandidates: readonly LegacyCustomCatalogCandidate[];
-  existingCustomCatalog: readonly CustomPluginCatalogEntryOut[];
-  onCloseLegacyMigration: () => void;
-  onLegacyRemainingChanged: (remaining: LegacyCustomCatalogCandidate[]) => void;
-  onLegacyPublished: (count: number) => Promise<void> | void;
+  catalogDeleteTarget: {
+    catalogId: string;
+    displayName: string;
+    isPersonalTheme?: boolean;
+  } | null;
+  onCloseCatalogDelete: () => void;
+  onConfirmCatalogDelete: (catalogId: string) => void;
 
   bindChannelItem: UserNotificationChannelRecord | null;
   enablingRecommendedChannel: boolean;
@@ -161,7 +160,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
   } = props;
 
   const hasInstallModal = Boolean(installUrl);
-  const hasLegacyMigrationModal = isSuperAdmin && props.legacyMigrationOpen;
+  const hasCatalogDeleteModal = props.catalogDeleteTarget !== null;
   const hasBindModal = bindChannelItem !== null;
   const hasRegisterModal = isSuperAdmin && Boolean(registerExtensionPoint);
   const hasDetailModal = Boolean(governanceDetailEntry || pendingInference);
@@ -171,7 +170,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
 
   if (
     !hasInstallModal &&
-    !hasLegacyMigrationModal &&
+    !hasCatalogDeleteModal &&
     !hasBindModal &&
     !hasRegisterModal &&
     !hasDetailModal &&
@@ -194,14 +193,11 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
         />
       )}
 
-      {hasLegacyMigrationModal && (
-        <LegacyCustomCatalogMigrationModal
-          open
-          candidates={props.legacyCandidates}
-          existingCatalog={props.existingCustomCatalog}
-          onClose={props.onCloseLegacyMigration}
-          onRemainingChanged={props.onLegacyRemainingChanged}
-          onPublished={props.onLegacyPublished}
+      {hasCatalogDeleteModal && (
+        <CatalogDeleteConfirmDialog
+          target={props.catalogDeleteTarget}
+          onClose={props.onCloseCatalogDelete}
+          onConfirm={props.onConfirmCatalogDelete}
         />
       )}
 
@@ -225,6 +221,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
             props.registerPrefill?.extensionPoint === "inference" ? props.registerPrefill : null
           }
           defaultProjectId={props.defaultProjectId}
+          edition={props.edition}
           onClose={props.onCloseRegister}
           onConnected={props.onInferenceConnected}
         />
@@ -292,6 +289,8 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           open
           prefill={deployModalState.kind === "inference" ? deployModalState.prefill : null}
           sshManageTarget={sshManageTarget}
+          defaultProjectId={props.defaultProjectId}
+          edition={props.edition}
           deployerStatus={props.deployerStatus}
           statusLoading={props.deployerStatusLoading}
           onRefreshStatus={props.onRefreshDeployerStatus}

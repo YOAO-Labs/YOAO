@@ -190,6 +190,7 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
       },
     });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([]);
+    vi.spyOn(adminInferencePluginsApi, "listRemovalJobs").mockResolvedValue({ items: [] });
     vi.spyOn(adminInferenceDataChannelsApi, "listChannels").mockResolvedValue({ items: [] });
     vi.spyOn(adminMlIntegrationsApi, "topology").mockResolvedValue({
       pools: [],

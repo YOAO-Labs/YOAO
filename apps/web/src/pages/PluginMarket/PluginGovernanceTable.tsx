@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
 import type {
   PluginDeployerNodeOut,
   PluginSshTargetOut,
@@ -96,6 +97,9 @@ export interface PluginGovernanceTableProps {
   deployerAvailable: boolean;
   ownedContainerIds: ReadonlySet<string>;
   sshTargetMap: ReadonlyMap<string, { target: PluginSshTargetOut; node: PluginDeployerNodeOut }>;
+  removalJobsByInstallation?: ReadonlyMap<string, PluginRemovalJobOut>;
+  recheckingRemovalId?: string | null;
+  onRecheckRemoval?: (jobId: string) => void;
   onFilterOpenChange: (open: boolean) => void;
   onExtChange: (ext: GovernanceExtensionFilter) => void;
   onTierChange: (tier: SourceTierFilter) => void;
@@ -131,6 +135,9 @@ export function PluginGovernanceTable({
   deployerAvailable,
   ownedContainerIds,
   sshTargetMap,
+  removalJobsByInstallation,
+  recheckingRemovalId = null,
+  onRecheckRemoval,
   onFilterOpenChange,
   onExtChange,
   onTierChange,
@@ -371,6 +378,15 @@ export function PluginGovernanceTable({
                 key={entry.uid}
                 entry={entry}
                 sshTarget={sshTargetMap.get(entry.primaryId)?.target ?? null}
+                removalJob={
+                  entry.extensionPoint === "inference"
+                    ? (removalJobsByInstallation?.get(entry.primaryId) ?? null)
+                    : null
+                }
+                recheckingRemoval={Boolean(
+                  recheckingRemovalId &&
+                  removalJobsByInstallation?.get(entry.primaryId)?.id === recheckingRemovalId,
+                )}
                 runnerOwnsContainer={
                   (entry.extensionPoint === "inference" &&
                     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
@@ -385,6 +401,7 @@ export function PluginGovernanceTable({
                 onContainerAction={(action) => onContainerAction(entry, action)}
                 onSshManageAction={(op) => onSshManageAction(entry, op)}
                 onRequestConfirm={(kind) => onRequestConfirm(entry, kind)}
+                onRecheckRemoval={onRecheckRemoval}
                 onQuiesce={() => onQuiesce(entry)}
               />
             ))}
@@ -398,27 +415,39 @@ export function PluginGovernanceTable({
 function GovernanceTableRow({
   entry,
   sshTarget,
+  removalJob,
+  recheckingRemoval,
   runnerOwnsContainer,
   onOpenDetail,
   onToggle,
   onContainerAction,
   onSshManageAction,
   onRequestConfirm,
+  onRecheckRemoval,
   onQuiesce,
 }: {
   entry: InstalledPluginEntry;
   sshTarget: PluginSshTargetOut | null;
+  removalJob: PluginRemovalJobOut | null;
+  recheckingRemoval: boolean;
   runnerOwnsContainer: boolean;
   onOpenDetail: () => void;
   onToggle: (checked: boolean) => void;
   onContainerAction: (action: ManagedContainerActionKind) => void;
   onSshManageAction: (operation: SshManageOperation) => void;
   onRequestConfirm: (kind: GovernanceConfirmKind) => void;
+  onRecheckRemoval?: (jobId: string) => void;
   onQuiesce: () => void;
 }): ReactNode {
   const statusMeta = STATUS_BADGE_META[entry.rawStatus];
   const isRetired = entry.rawStatus === "retired";
   const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
+  const isRemoving =
+    removalJob !== null &&
+    (removalJob.status === "queued" ||
+      removalJob.status === "draining" ||
+      removalJob.status === "removing");
+  const isRemovalUncertain = removalJob?.status === "uncertain";
   const isInferenceContainer =
     entry.extensionPoint === "inference" &&
     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
@@ -458,7 +487,7 @@ function GovernanceTableRow({
   const canTurnOff =
     isActive && !blockedByRequiredDep && (!isInferenceContainer || runnerOwnsContainer);
   const canTurnOn = canEnableInWeb || canEnableContainer;
-  const switchDisabled = isRetired || (isActive ? !canTurnOff : !canTurnOn);
+  const switchDisabled = isRetired || isRemoving || (isActive ? !canTurnOff : !canTurnOn);
 
   const switchTitle = isRetired
     ? "已退役实例不可开关"
@@ -541,10 +570,20 @@ function GovernanceTableRow({
 
       <TableCell>
         <div className="flex flex-wrap items-center gap-1">
-          <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
-            {statusMeta.label}
-          </Badge>
-          {entry.attentionBadge && (
+          {isRemoving ? (
+            <Badge variant="warning" dot>
+              正在移除
+            </Badge>
+          ) : isRemovalUncertain ? (
+            <Badge variant="warning" dot>
+              移除待核对
+            </Badge>
+          ) : (
+            <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
+              {statusMeta.label}
+            </Badge>
+          )}
+          {entry.attentionBadge && !isRemoving && (
             <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
           )}
         </div>
@@ -611,7 +650,19 @@ function GovernanceTableRow({
             </Button>
           )}
 
-          {!isRetired && (
+          {isRemovalUncertain && removalJob && onRecheckRemoval && (
+            <Button
+              type="button"
+              size="xs"
+              variant="primary"
+              disabled={recheckingRemoval}
+              onClick={() => onRecheckRemoval(removalJob.id)}
+            >
+              {recheckingRemoval ? "核对中…" : "继续核对"}
+            </Button>
+          )}
+
+          {!isRetired && !isRemoving && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label={`更多操作：${entry.displayName}`}
@@ -688,19 +739,26 @@ function GovernanceTableRow({
                   >
                     卸载远程实例（SSH 重新授权）
                   </DropdownMenuItem>
+                ) : entry.extensionPoint === "inference" && isInferenceContainer ? (
+                  <DropdownMenuItem
+                    className="text-status-danger"
+                    onClick={() => onRequestConfirm("uninstall")}
+                  >
+                    卸载
+                  </DropdownMenuItem>
+                ) : entry.extensionPoint === "inference" && entry.runtimeKind === "direct" ? (
+                  <DropdownMenuItem
+                    className="text-status-danger"
+                    onClick={() => onRequestConfirm("disconnect")}
+                  >
+                    断开
+                  </DropdownMenuItem>
                 ) : entry.rawStatus === "prepared" ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onRequestConfirm("cancel_prepared")}
                   >
                     取消预留占位
-                  </DropdownMenuItem>
-                ) : isInferenceContainer && runnerOwnsContainer ? (
-                  <DropdownMenuItem
-                    className="text-status-danger"
-                    onClick={() => onContainerAction("retire_inference_container")}
-                  >
-                    {isUvManaged ? "卸载并清理受管实例" : "卸载并清理容器"}
                   </DropdownMenuItem>
                 ) : !isActive &&
                   !isInferenceContainer &&

@@ -21,6 +21,7 @@ describe("PluginInferenceRuntimeSection (PR-01 data channel + PR-03 failure isol
       router_mode: "off",
       generated_at: "2026-12-22T00:00:00Z",
     });
+    vi.spyOn(adminMlIntegrationsApi, "listAll").mockResolvedValue({ items: [] });
   });
 
   afterEach(() => {

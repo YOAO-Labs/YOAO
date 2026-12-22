@@ -47,7 +47,10 @@ import type { RegistryScope } from "./registryTypes";
 import type { MemberViewModel } from "../runtimeTopology";
 import { evaluateUnloadGate } from "../runtimeTopology";
 import { RuntimeStatusBadge } from "../runtime/RuntimeStatusBadge";
-import type { GlobalRegistryEditTarget } from "../GlobalBackendFormModal";
+import {
+  registryEditTarget,
+  type GlobalRegistryEditTarget,
+} from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import {
   useDeleteRegistry,
   useDrainPoolMember,
@@ -122,15 +125,7 @@ export function InstanceActionsMenu({
   };
 
   const onEditClick = () => {
-    onEdit({
-      id: backend.id,
-      name: backend.name,
-      url: backend.url,
-      auth_method: backend.auth_method,
-      gpu_resource_id: backend.gpu_resource_id,
-      vram_budget_mb: backend.vram_budget_mb,
-      eviction_priority: backend.eviction_priority ?? 0,
-    });
+    onEdit(registryEditTarget(backend, member?.traffic_state === "active" ? poolId : null));
   };
 
   const onDrain = () => {

@@ -697,6 +697,9 @@ class ResolvePluginTargetOut(BaseModel):
     python_version: str | None = None
     entrypoint: list[str] | None = None
     weights: list[dict[str, Any]] = Field(default_factory=list)
+    suggested_host_port: int | None = None
+    selected_deployment: str | None = None
+    single_target_auto: bool = False
 
 
 class NodeReadinessCheckItemOut(BaseModel):
@@ -1143,6 +1146,34 @@ async def resolve_plugin_target(
                 "message": str(exc),
             },
         ) from None
+    suggested_host_port: int | None = None
+    if target_node is not None and not data.ssh:
+        from urllib.parse import urlparse
+
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        raw_ports = target_node.get("allowed_ports") or []
+        occupied_ports = set()
+        for inst_entry in target_node.get("running_instances") or []:
+            if isinstance(inst_entry, dict) and isinstance(
+                inst_entry.get("host_port"), int
+            ):
+                occupied_ports.add(int(inst_entry["host_port"]))
+        for reg in await InferenceTopologyData(db).registry_catalog():
+            parsed_port = urlparse(reg.url).port
+            if parsed_port is not None:
+                occupied_ports.add(int(parsed_port))
+        for p in raw_ports:
+            if isinstance(p, int) and p not in occupied_ports:
+                suggested_host_port = p
+                break
+    resolved["suggested_host_port"] = suggested_host_port
+    resolved["selected_deployment"] = (
+        str(target_node["deployment"])
+        if target_node and isinstance(target_node.get("deployment"), str)
+        else None
+    )
+    resolved["single_target_auto"] = len(online_nodes) == 1 and not data.ssh
     return ResolvePluginTargetOut.model_validate(resolved)
 
 

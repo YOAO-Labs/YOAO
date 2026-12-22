@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Literal
+
+from app.config import settings
+
+Edition = Literal["team", "personal"]
+
+_IMAGE_INPUTS = {"full_image", "image", "crop", "patch", "roi", "tile"}
+_VIDEO_INPUTS = {"video", "video_frame", "video_clip", "frame", "frame_sequence"}
+_POINT_CLOUD_INPUTS = {"point_cloud", "pointcloud", "lidar", "3d", "pcd"}
+_IMAGE_TASKS = {
+    "detect",
+    "detection",
+    "segment",
+    "segmentation",
+    "classify",
+    "classification",
+    "ocr",
+    "pose",
+    "keypoint",
+    "obb",
+    "polygon",
+    "mask",
+    "tracking",
+    "video_tracking",
+}
+_POINT_CLOUD_TASKS = {
+    "3d_detect",
+    "3d_detection",
+    "3d_segment",
+    "3d_segmentation",
+    "point_cloud_detect",
+    "point_cloud_segment",
+    "lidar_detect",
+    "cuboid",
+}
+
+
+def current_edition() -> Edition:
+    value = (getattr(settings, "yoao_edition", "team") or "team").strip().lower()
+    return "personal" if value == "personal" else "team"
+
+
+def is_personal_edition() -> bool:
+    return current_edition() == "personal"
+
+
+def _plugin_meta(extra_params: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    if not isinstance(extra_params, Mapping):
+        return None
+    plugin = extra_params.get("plugin")
+    return plugin if isinstance(plugin, Mapping) else None
+
+
+def plugin_status(extra_params: Mapping[str, Any] | None) -> str | None:
+    plugin = _plugin_meta(extra_params)
+    if plugin is None:
+        return None
+    status = plugin.get("status")
+    return (
+        str(status).strip().lower()
+        if isinstance(status, str) and status.strip()
+        else None
+    )
+
+
+def is_plugin_service_approved(extra_params: Mapping[str, Any] | None) -> bool:
+    status = plugin_status(extra_params)
+    if status is None:
+        return True
+    return status == "active"
+
+
+def _extract_models(
+    *,
+    health_meta: Mapping[str, Any] | None = None,
+    extra_params: Mapping[str, Any] | None = None,
+    manifest_models: list[Mapping[str, Any]]
+    | tuple[Mapping[str, Any], ...]
+    | None = None,
+) -> list[Mapping[str, Any]]:
+    if manifest_models:
+        return [m for m in manifest_models if isinstance(m, Mapping)]
+    if isinstance(health_meta, Mapping):
+        caps = health_meta.get("capabilities")
+        if isinstance(caps, Mapping) and isinstance(caps.get("models"), (list, tuple)):
+            models = [m for m in caps["models"] if isinstance(m, Mapping)]
+            if models:
+                return models
+    plugin = _plugin_meta(extra_params)
+    if isinstance(plugin, Mapping):
+        manifest = plugin.get("manifest")
+        if isinstance(manifest, Mapping) and isinstance(
+            manifest.get("models"), (list, tuple)
+        ):
+            models = [m for m in manifest["models"] if isinstance(m, Mapping)]
+            if models:
+                return models
+    return []
+
+
+def _model_modalities(model: Mapping[str, Any]) -> set[str]:
+    modalities: set[str] = set()
+    raw_inputs = model.get("supported_inputs")
+    if isinstance(raw_inputs, (list, tuple)):
+        for item in raw_inputs:
+            if not isinstance(item, str):
+                continue
+            token = item.strip().lower()
+            if token in _IMAGE_INPUTS:
+                modalities.update({"image", "video"})
+            elif token in _VIDEO_INPUTS:
+                modalities.add("video")
+            elif token in _POINT_CLOUD_INPUTS:
+                modalities.add("point_cloud")
+    if not modalities:
+        task = str(model.get("task") or "").strip().lower()
+        if task in _POINT_CLOUD_TASKS or task.startswith("3d"):
+            modalities.add("point_cloud")
+        elif task in _IMAGE_TASKS:
+            modalities.update({"image", "video"})
+    return modalities
+
+
+def service_compatible_with_project(
+    project_data_type: str | None,
+    *,
+    health_meta: Mapping[str, Any] | None = None,
+    extra_params: Mapping[str, Any] | None = None,
+    manifest_models: list[Mapping[str, Any]] | None = None,
+) -> tuple[bool, str | None]:
+    normalized_type = (project_data_type or "").strip().lower()
+    if not normalized_type or normalized_type in {"multimodal", "mixed"}:
+        return True, None
+    models = _extract_models(
+        health_meta=health_meta,
+        extra_params=extra_params,
+        manifest_models=manifest_models,
+    )
+    if not models:
+        return True, None
+    supported: set[str] = set()
+    for model in models:
+        supported.update(_model_modalities(model))
+    if not supported:
+        return True, None
+    if normalized_type in {"image", "images", "2d"}:
+        if "image" in supported:
+            return True, None
+        return False, "当前模型服务不支持图像项目模态"
+    if normalized_type in {"video", "videos"}:
+        if "video" in supported or "image" in supported:
+            return True, None
+        return False, "当前模型服务不支持视频项目模态"
+    if normalized_type in {"point_cloud", "pointcloud", "lidar", "3d"}:
+        if "point_cloud" in supported:
+            return True, None
+        return False, "当前模型服务不支持点云项目模态"
+    return True, None
+
+
+def is_registry_available_for_project(
+    *,
+    edition: Edition | None = None,
+    association_enabled: bool | None,
+    pool_enabled: bool = True,
+    traffic_state: str | None = "active",
+    project_data_type: str | None = None,
+    health_meta: Mapping[str, Any] | None = None,
+    extra_params: Mapping[str, Any] | None = None,
+    has_active_removal: bool = False,
+) -> bool:
+    if has_active_removal:
+        return False
+    if association_enabled is False:
+        return False
+    if not is_plugin_service_approved(extra_params):
+        return False
+    if not pool_enabled:
+        return False
+    if traffic_state is not None and traffic_state != "active":
+        return False
+    compatible, _ = service_compatible_with_project(
+        project_data_type,
+        health_meta=health_meta,
+        extra_params=extra_params,
+    )
+    if not compatible:
+        return False
+    effective_edition = current_edition() if edition is None else edition
+    if effective_edition == "personal":
+        return True
+    return association_enabled is True

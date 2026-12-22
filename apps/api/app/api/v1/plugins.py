@@ -1190,3 +1190,124 @@ async def sync_official_plugin_catalog_endpoint(
     )
     await db.commit()
     return result
+
+
+class ManageablePluginProjectItem(BaseModel):
+    id: UUID
+    name: str
+    data_type: str
+    compatible: bool = True
+    incompatible_reason: str | None = None
+    already_enabled: bool = False
+    explicitly_disabled: bool = False
+
+
+class ManageablePluginProjectsResponse(BaseModel):
+    edition: Literal["team", "personal"] = "team"
+    items: list[ManageablePluginProjectItem] = Field(default_factory=list)
+
+
+@router.get(
+    "/manageable-projects",
+    response_model=ManageablePluginProjectsResponse,
+)
+async def list_manageable_plugin_projects(
+    registry_id: UUID | None = None,
+    pool_id: UUID | None = None,
+    plugin_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
+) -> ManageablePluginProjectsResponse:
+    from app.services.inference_project_availability import (
+        current_edition,
+        is_personal_edition,
+        service_compatible_with_project,
+    )
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.workspace_project_query import execute_project_query
+
+    visible_projects = await execute_project_query(
+        db,
+        operation="list_projects",
+        actor=actor,
+        filters={},
+    )
+    projects = []
+    for proj in visible_projects:
+        owner_val = (
+            proj.get("owner_id")
+            if isinstance(proj, Mapping)
+            else getattr(proj, "owner_id", None)
+        )
+        if actor.role == UserRole.SUPER_ADMIN or str(owner_val) == str(actor.id):
+            projects.append(proj)
+
+    topology = InferenceTopologyData(db)
+    target_registry = None
+    target_pool_id = pool_id
+    if registry_id is not None:
+        target_registry = await topology.registry_facts(registry_id)
+        if target_pool_id is None and target_registry is not None:
+            pool = await topology.pool_for_registry(registry_id)
+            target_pool_id = pool.id if pool is not None else None
+    elif target_pool_id is not None:
+        members = await topology.pool_members(target_pool_id)
+        if members:
+            target_registry = await topology.registry_facts(members[0].registry_id)
+    elif plugin_id:
+        installations = await topology.list_plugin_installations()
+        active_match = next(
+            (
+                inst
+                for inst in installations
+                if inst.installation.manifest.plugin_id == plugin_id
+                and inst.installation.status == "active"
+            ),
+            None,
+        )
+        if active_match is not None:
+            target_registry = await topology.registry_facts(active_match.registry_id)
+            pool = await topology.pool_for_registry(active_match.registry_id)
+            target_pool_id = pool.id if pool is not None else None
+
+    edition = current_edition()
+    items: list[ManageablePluginProjectItem] = []
+    for proj in projects:
+        proj_id = UUID(str(proj["id"])) if isinstance(proj, Mapping) else proj.id
+        proj_name = str(proj["name"]) if isinstance(proj, Mapping) else str(proj.name)
+        raw_dt = (
+            proj.get("data_type")
+            if isinstance(proj, Mapping)
+            else getattr(proj, "data_type", None)
+        )
+        data_type = str(raw_dt or "image")
+        compatible, reason = service_compatible_with_project(
+            data_type,
+            health_meta=target_registry.health_meta if target_registry else None,
+            extra_params=target_registry.extra_params if target_registry else None,
+        )
+        already_enabled = False
+        explicitly_disabled = False
+        if target_registry is not None:
+            assoc = await topology.project_assoc_for_registry(
+                proj_id, target_registry.id
+            )
+            if assoc is not None:
+                already_enabled = bool(assoc.enabled)
+                explicitly_disabled = assoc.enabled is False
+            elif is_personal_edition() and compatible:
+                already_enabled = True
+        items.append(
+            ManageablePluginProjectItem(
+                id=proj_id,
+                name=proj_name,
+                data_type=data_type,
+                compatible=compatible,
+                incompatible_reason=reason,
+                already_enabled=already_enabled,
+                explicitly_disabled=explicitly_disabled,
+            )
+        )
+    return ManageablePluginProjectsResponse(edition=edition, items=items)

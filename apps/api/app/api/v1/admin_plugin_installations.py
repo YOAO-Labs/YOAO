@@ -1656,3 +1656,158 @@ async def cancel_prepared(
     await _audit(db, admin, request, "cancelled_prepared", result)
     await db.commit()
     return result
+
+
+class DirectPluginCredentialsUpdate(PluginInstallationCommand):
+    auth_token: str | None = Field(default=None, max_length=500, repr=False)
+
+
+@router.put(
+    "/installations/{installation_id}/credentials",
+    response_model=PluginInstallationResponse,
+)
+async def update_direct_credentials(
+    installation_id: UUID,
+    data: DirectPluginCredentialsUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from app.services.plugin_installation_observation import inspect_inference_address
+
+    installation = await _installation(db, installation_id)
+    if installation.installation.execution_mode != "direct":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_not_direct",
+                "message": "仅外部直连推理服务支持原地更新访问凭据。",
+            },
+        )
+    topology = InferenceTopologyData(db)
+    registry = await topology.registry_facts(installation.registry_id)
+    if registry is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "plugin_installation_not_found"}
+        )
+    effective_profile = get_inference_security_profile()
+    trusted_networks = get_trusted_internal_networks()
+    cleaned_token = (
+        data.auth_token.strip()
+        if isinstance(data.auth_token, str) and data.auth_token.strip()
+        else None
+    )
+    if effective_profile == "strict" and cleaned_token is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "strict_mode_requires_auth",
+                "message": "严格模式要求提供访问令牌，不允许清空凭据。",
+            },
+        )
+    try:
+        probe = await inspect_inference_address(
+            raw_address=registry.url,
+            auth_token=cleaned_token,
+            security_profile=effective_profile,
+            trusted_internal_networks=trusted_networks,
+        )
+    except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "inference_host_denied", "message": str(exc)},
+        ) from None
+    if probe.get("status") != "ready":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": f"plugin_credentials_{probe.get('status') or 'invalid'}",
+                "message": probe.get("message")
+                or "新凭据探测未通过，未修改已保存配置。",
+            },
+        )
+    try:
+        result = await topology.update_direct_plugin_credentials(
+            installation_id,
+            expected_revision=data.expected_revision,
+            auth_token=cleaned_token,
+        )
+    except ValueError:
+        raise _conflict() from None
+    await _audit(
+        db,
+        admin,
+        request,
+        "credentials_updated",
+        result,
+        {"auth_method": "token" if cleaned_token else "none"},
+    )
+    await db.commit()
+    return result
+
+
+@router.post(
+    "/installations/{installation_id}/remove",
+    status_code=202,
+)
+async def remove_plugin_installation(
+    installation_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from app.services.plugin_removal import PluginRemovalJobOut, start_plugin_removal
+
+    result: PluginRemovalJobOut = await start_plugin_removal(
+        db, installation_id=installation_id, admin=admin, request=request
+    )
+    return result.model_dump(mode="json")
+
+
+@router.get("/remove-jobs")
+async def list_plugin_removal_jobs(
+    installation_id: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from app.services.plugin_removal import PluginRemovalJobOut, reconcile_removal_job
+
+    topology = InferenceTopologyData(db)
+    jobs = await topology.list_plugin_removal_jobs(installation_id)
+    out = []
+    for item in jobs:
+        reconciled = await reconcile_removal_job(db, item)
+        out.append(
+            PluginRemovalJobOut.model_validate(reconciled).model_dump(mode="json")
+        )
+    return {"items": out}
+
+
+@router.get("/remove-jobs/{job_id}")
+async def get_plugin_removal_job(
+    job_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from app.services.plugin_removal import PluginRemovalJobOut, reconcile_removal_job
+
+    topology = InferenceTopologyData(db)
+    job = await topology.get_plugin_removal_job(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "plugin_removal_job_not_found"}
+        )
+    reconciled = await reconcile_removal_job(db, job)
+    return PluginRemovalJobOut.model_validate(reconciled).model_dump(mode="json")
+
+
+@router.post("/remove-jobs/{job_id}/recheck")
+async def recheck_plugin_removal_job(
+    job_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+):
+    from app.services.plugin_removal import recheck_plugin_removal
+
+    result = await recheck_plugin_removal(db, job_id=job_id)
+    return result.model_dump(mode="json")

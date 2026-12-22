@@ -20358,6 +20358,33 @@
         "title": "DetectionTruth",
         "type": "object"
       },
+      "DirectPluginCredentialsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_token": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "DirectPluginCredentialsUpdate",
+        "type": "object"
+      },
       "DirectPluginProbeResponse": {
         "additionalProperties": false,
         "description": "Read-only probe snapshot for an installed inference plugin.",
@@ -32382,6 +32409,78 @@
           "can_start"
         ],
         "title": "ManageablePluginInstanceOut",
+        "type": "object"
+      },
+      "ManageablePluginProjectItem": {
+        "properties": {
+          "already_enabled": {
+            "default": false,
+            "title": "Already Enabled",
+            "type": "boolean"
+          },
+          "compatible": {
+            "default": true,
+            "title": "Compatible",
+            "type": "boolean"
+          },
+          "data_type": {
+            "title": "Data Type",
+            "type": "string"
+          },
+          "explicitly_disabled": {
+            "default": false,
+            "title": "Explicitly Disabled",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "incompatible_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incompatible Reason"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "data_type"
+        ],
+        "title": "ManageablePluginProjectItem",
+        "type": "object"
+      },
+      "ManageablePluginProjectsResponse": {
+        "properties": {
+          "edition": {
+            "default": "team",
+            "enum": [
+              "team",
+              "personal"
+            ],
+            "title": "Edition",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ManageablePluginProjectItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "ManageablePluginProjectsResponse",
         "type": "object"
       },
       "ManagedLifecycleCapabilities": {
@@ -57559,6 +57658,33 @@
             ],
             "title": "Resolved Image"
           },
+          "selected_deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Deployment"
+          },
+          "single_target_auto": {
+            "default": false,
+            "title": "Single Target Auto",
+            "type": "boolean"
+          },
+          "suggested_host_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Host Port"
+          },
           "supported_targets": {
             "items": {
               "additionalProperties": true,
@@ -81415,6 +81541,15 @@
             ],
             "title": "Disabled Reason"
           },
+          "edition": {
+            "default": "team",
+            "enum": [
+              "team",
+              "personal"
+            ],
+            "title": "Edition",
+            "type": "string"
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -81661,6 +81796,15 @@
               }
             ],
             "title": "Disabled Reason"
+          },
+          "edition": {
+            "default": "team",
+            "enum": [
+              "team",
+              "personal"
+            ],
+            "title": "Edition",
+            "type": "string"
           },
           "email": {
             "title": "Email",
@@ -89771,6 +89915,64 @@
         ]
       }
     },
+    "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials": {
+      "put": {
+        "operationId": "update_direct_credentials_api_v1_admin_ml_integrations_plugins_installations__installation_id__credentials_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectPluginCredentialsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Direct Credentials",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
     "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/disable": {
       "post": {
         "operationId": "disable_api_v1_admin_ml_integrations_plugins_installations__installation_id__disable_post",
@@ -89935,6 +90137,52 @@
         ]
       }
     },
+    "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove": {
+      "post": {
+        "operationId": "remove_plugin_installation_api_v1_admin_ml_integrations_plugins_installations__installation_id__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Plugin Installation",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
     "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire": {
       "post": {
         "operationId": "retire_api_v1_admin_ml_integrations_plugins_installations__installation_id__retire_post",
@@ -90046,6 +90294,151 @@
           }
         ],
         "summary": "Configure Plugin Scheduling",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/plugins/remove-jobs": {
+      "get": {
+        "operationId": "list_plugin_removal_jobs_api_v1_admin_ml_integrations_plugins_remove_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "installation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Installation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Plugin Removal Jobs",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}": {
+      "get": {
+        "operationId": "get_plugin_removal_job_api_v1_admin_ml_integrations_plugins_remove_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plugin Removal Job",
+        "tags": [
+          "admin-plugin-installations"
+        ]
+      }
+    },
+    "/api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck": {
+      "post": {
+        "operationId": "recheck_plugin_removal_job_api_v1_admin_ml_integrations_plugins_remove_jobs__job_id__recheck_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recheck Plugin Removal Job",
         "tags": [
           "admin-plugin-installations"
         ]
@@ -110403,6 +110796,94 @@
           }
         ],
         "summary": "Start Manageable Plugin Instance",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/manageable-projects": {
+      "get": {
+        "operationId": "list_manageable_plugin_projects_api_v1_plugins_manageable_projects_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "registry_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Registry Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pool_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pool Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManageablePluginProjectsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Manageable Plugin Projects",
         "tags": [
           "plugins"
         ]

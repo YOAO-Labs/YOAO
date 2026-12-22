@@ -154,6 +154,11 @@ describe("PluginMarketPage", () => {
     });
     vi.spyOn(adminInferenceDataChannelsApi, "listChannels").mockResolvedValue({ items: [] });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([]);
+    vi.spyOn(adminInferencePluginsApi, "listRemovalJobs").mockResolvedValue({ items: [] });
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [],
+    });
     vi.spyOn(adminMlIntegrationsApi, "topology").mockResolvedValue({
       pools: [],
       router_mode: "off",
@@ -211,7 +216,7 @@ describe("PluginMarketPage", () => {
     document.getElementById("yoao-active-theme-plugin")?.remove();
   });
 
-  it("renders official catalog for annotator and opens README detail view on card click", async () => {
+  it("renders official catalog for annotator and opens right-side 2-tab drawer on card click without role badge or gate counter", async () => {
     renderMarket("/plugins");
 
     const card = await screen.findByText("Gruvbox");
@@ -222,14 +227,19 @@ describe("PluginMarketPage", () => {
       .getByRole("heading", { name: "插件市场" })
       .closest("header") as HTMLElement;
     expect(within(pageHeader).getByText("插件")).toBeInTheDocument();
+    expect(within(pageHeader).queryByText(/视角/)).toBeNull();
+    expect(within(pageHeader).queryByText(/门禁待处理/)).toBeNull();
 
     fireEvent.click(card);
 
-    await waitFor(() => {
-      expect(screen.getByText("README 文档")).toBeTruthy();
-    });
-    expect(screen.getAllByText(/yoao\.theme\.gruvbox/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("heading", { name: "Gruvbox Retro 主题插件" })).toBeInTheDocument();
+    const drawer = await screen.findByRole("dialog", { name: "Gruvbox" });
+    expect(screen.getByRole("heading", { name: "外观与工作台预设" })).toBeInTheDocument();
+    expect(await within(drawer).findAllByRole("tab")).toHaveLength(2);
+    expect(within(drawer).getByRole("tab", { name: "概览" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("tab", { name: "配置" })).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("heading", { name: "Gruvbox Retro 主题插件" }),
+    ).toBeInTheDocument();
   });
 
   it("persists personal theme selection via authApi.updatePreferences and injects dual-mode theme CSS", async () => {
@@ -737,10 +747,9 @@ describe("PluginMarketPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /检测仓库清单/ }));
     fireEvent.click(await screen.findByRole("button", { name: /添加到插件目录/ }));
 
-    expect(await screen.findByText("自定义目录插件")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: /安装格式插件包/ }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/安装格式插件包 · Acme LabelMe/)).toBeInTheDocument();
+    const drawer = await screen.findByRole("dialog", { name: "Acme LabelMe" });
+    fireEvent.click(within(drawer).getByRole("button", { name: /安装格式插件包/ }));
+    const dialog = await screen.findByRole("dialog", { name: /安装格式插件包 · Acme LabelMe/ });
     expect(within(dialog).getByLabelText(/插件包归档链接/)).toHaveValue(
       "https://github.com/acme/labelme",
     );
@@ -943,6 +952,55 @@ describe("PluginMarketPage", () => {
     });
 
     const digestImage = `ghcr.io/yoao-labs/libreyolo@sha256:${"a".repeat(64)}`;
+    vi.spyOn(adminPluginDeploymentsApi, "resolveTarget").mockResolvedValue({
+      plugin_id: "libreyolo",
+      license: "MIT",
+      execution_mode: "container",
+      target: { os: "linux", arch: "amd64", device: "cpu" },
+      supported_targets: [],
+      resolved_image: digestImage,
+      digest: `sha256:${"a".repeat(64)}`,
+      weights: [],
+      suggested_host_port: 18100,
+      selected_deployment: "local-host",
+      single_target_auto: true,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      reason: null,
+      deployment: "local-host",
+      runner_id: "runner-42",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18100, 18101],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "local-host",
+          runner_id: "runner-42",
+          endpoint_host: "127.0.0.1",
+          hostname: "local",
+          host_os: "linux",
+          host_arch: "amd64",
+          transport: "local",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100, 18101],
+          occupied_ports: [],
+          free_ports: [18100, 18101],
+          available_gpus: [],
+          owned_installations: [],
+          catalog_images: [],
+          requires_inspection: false,
+          last_seen_at: "2026-12-14T10:00:00Z",
+        },
+      ],
+      jobs: [],
+    });
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
 
     fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
@@ -950,9 +1008,7 @@ describe("PluginMarketPage", () => {
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("实例名称"), { target: { value: "libreyolo-cpu" } });
-    fireEvent.change(screen.getByLabelText(/容器镜像/), {
-      target: { value: digestImage },
-    });
+    await waitFor(() => expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
 
     await waitFor(() => {
@@ -999,9 +1055,14 @@ describe("PluginMarketPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "添加到插件目录" }));
 
-    expect(await screen.findByRole("heading", { name: "内部缺陷检测" })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /宿主机容器部署/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /HTTP 直连端点接入/ })).toBeInTheDocument();
+    const drawer = await screen.findByRole("dialog", { name: "内部缺陷检测" });
+    expect(
+      within(drawer).getByRole("heading", { name: "内部缺陷检测", level: 2 }),
+    ).toBeInTheDocument();
+    expect(
+      await within(drawer).findByRole("button", { name: /宿主机容器部署/ }),
+    ).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /HTTP 直连端点接入/ })).toBeInTheDocument();
     expect(regDirectSpy).not.toHaveBeenCalled();
     expect(submitJobSpy).not.toHaveBeenCalled();
   });
@@ -1131,6 +1192,8 @@ describe("PluginMarketPage", () => {
           runner_id: "runner-local",
           endpoint_host: "172.17.0.1",
           hostname: "local-box",
+          host_os: "linux",
+          host_arch: "amd64",
           transport: "local",
           online: true,
           available: true,
@@ -1149,6 +1212,8 @@ describe("PluginMarketPage", () => {
           runner_id: "runner-remote-17",
           endpoint_host: "172.26.1.17",
           hostname: "gpu-node-17",
+          host_os: "linux",
+          host_arch: "amd64",
           transport: "http",
           online: true,
           available: true,
@@ -1241,6 +1306,19 @@ describe("PluginMarketPage", () => {
     });
 
     const remoteDigest = `172.26.1.23:5050/yoao/rapidocr@sha256:${"c".repeat(64)}`;
+    vi.spyOn(adminPluginDeploymentsApi, "resolveTarget").mockResolvedValue({
+      plugin_id: "rapidocr",
+      license: "Apache-2.0",
+      execution_mode: "container",
+      target: { os: "linux", arch: "amd64", device: "cpu" },
+      supported_targets: [],
+      resolved_image: remoteDigest,
+      digest: `sha256:${"c".repeat(64)}`,
+      weights: [],
+      suggested_host_port: 8005,
+      selected_deployment: "gpu-node-17",
+      single_target_auto: false,
+    });
     renderMarket("/plugins?plugin=rapidocr&pTab=setup");
 
     fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
@@ -1264,9 +1342,7 @@ describe("PluginMarketPage", () => {
     await user.click(await screen.findByRole("option", { name: /gpu-node-17 \(172\.26\.1\.17\)/ }));
 
     fireEvent.change(screen.getByLabelText("实例名称"), { target: { value: "rapidocr-17" } });
-    fireEvent.change(screen.getByLabelText(/容器镜像/), {
-      target: { value: remoteDigest },
-    });
+    await waitFor(() => expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
 
     await waitFor(() => {
@@ -1418,7 +1494,7 @@ describe("PluginMarketPage", () => {
             gpu_resource_id: "gpu-node-17/GPU-58863733-f399-e302-3980-de3a0ead6df1",
             prepare_assets: true,
             run_qualify: true,
-            source_tier: "official",
+            source_tier: "third_party",
           },
           events: [
             {
@@ -1591,7 +1667,7 @@ describe("PluginMarketPage", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     const rewrittenForRemote = `172.26.1.23:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
-    expect(await screen.findByDisplayValue(rewrittenForRemote)).toBeInTheDocument();
+    expect(await screen.findByText(rewrittenForRemote)).toBeInTheDocument();
   });
 
   it("scopes container deployment/build records per plugin and supports deleting and pruning terminal records", async () => {
@@ -1822,9 +1898,9 @@ describe("PluginMarketPage", () => {
     expect(toastSpy).toHaveBeenCalledWith(expect.stringContaining("abc1234"), expect.anything());
 
     fireEvent.click(screen.getByText("LibreYOLO"));
-    expect(await screen.findByText("远程仓库已同步")).toBeInTheDocument();
-    expect(screen.getByText("v1.7.0")).toBeInTheDocument();
-    expect(await screen.findByText(/LibreYOLO 远端新版说明/)).toBeInTheDocument();
+    const drawer = await screen.findByRole("dialog", { name: "LibreYOLO" });
+    expect(within(drawer).getByText("v1.7.0")).toBeInTheDocument();
+    expect(await within(drawer).findByText(/LibreYOLO 远端新版说明/)).toBeInTheDocument();
   });
 
   it("refreshes a platform custom URL plugin from its detail page via admin upsert with expected_revision", async () => {
@@ -1895,12 +1971,10 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=acme.labelme&pTab=readme");
 
-    expect(
-      (await screen.findAllByRole("heading", { name: "Acme LabelMe" })).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
+    const drawer = await screen.findByRole("dialog", { name: "Acme LabelMe" });
+    expect(within(drawer).getByText("v1.2.0")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /远程更新信息/ }));
+    fireEvent.click(within(drawer).getByRole("button", { name: /更新信息/ }));
 
     await waitFor(() =>
       expect(upsertSpy).toHaveBeenCalledWith({
@@ -1911,11 +1985,9 @@ describe("PluginMarketPage", () => {
         expected_revision: 1,
       }),
     );
-    expect(
-      (await screen.findAllByRole("heading", { name: "Acme LabelMe Pro" })).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getByText("v1.3.0")).toBeInTheDocument();
-    expect(await screen.findByText(/Acme LabelMe Pro v1\.3/)).toBeInTheDocument();
+    const updatedDrawer = await screen.findByRole("dialog", { name: "Acme LabelMe Pro" });
+    expect(within(updatedDrawer).getByText("v1.3.0")).toBeInTheDocument();
+    expect(await within(updatedDrawer).findByText(/Acme LabelMe Pro v1\.3/)).toBeInTheDocument();
   });
 
   it("renders inference runtime details on setup tab for super_admin and triggers health check", async () => {
@@ -2131,7 +2203,7 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
 
-    expect(await screen.findByText("实例就绪检查与运行态入口")).toBeInTheDocument();
+    expect(await screen.findByText("实例就绪检查与运行态控制")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /卸载模型/ })).not.toBeInTheDocument();
 
     const poolLink = await screen.findByRole("link", { name: /服务池：检测主服务池/ });
@@ -2272,26 +2344,21 @@ describe("PluginMarketPage", () => {
     expect(screen.queryByRole("heading", { name: "AI 推理与训练" })).not.toBeInTheDocument();
   });
 
-  it("resets #workspace-content scrollTop to 0 when opening plugin detail from scrolled list and restores on back", async () => {
-    const workspaceMain = document.createElement("main");
-    workspaceMain.id = "workspace-content";
-    document.body.appendChild(workspaceMain);
-    try {
-      renderMarket("/plugins");
-      const targetTitle = await screen.findByText("LibreYOLO 训练器");
+  it("keeps catalog visible underneath right-side drawer and closes cleanly on back", async () => {
+    renderMarket("/plugins");
+    const targetTitle = await screen.findByText("LibreYOLO 训练器");
 
-      workspaceMain.scrollTop = 1267;
-      fireEvent.click(targetTitle);
+    fireEvent.click(targetTitle);
 
-      expect(await screen.findByText("README 文档")).toBeInTheDocument();
-      expect(workspaceMain.scrollTop).toBe(0);
+    const drawer = await screen.findByRole("dialog", { name: "LibreYOLO 训练器" });
+    expect(within(drawer).getByRole("tab", { name: "概览" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "AI 推理与训练" })).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText("返回插件目录"));
-      expect(await screen.findByRole("heading", { name: "AI 推理与训练" })).toBeInTheDocument();
-      expect(workspaceMain.scrollTop).toBe(1267);
-    } finally {
-      workspaceMain.remove();
-    }
+    fireEvent.click(within(drawer).getByText("返回插件目录"));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "LibreYOLO 训练器" })).toBeNull();
+    });
+    expect(screen.getByRole("heading", { name: "AI 推理与训练" })).toBeInTheDocument();
   });
 
   it("updates both official repository and remote third-party plugins in one click and isolates partial failures", async () => {
@@ -2640,47 +2707,40 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText("Moss 新版")).toBeInTheDocument();
   });
 
-  it("switches between Chinese and English README and INSTALL docs via toggle and inline links", async () => {
+  it("switches between Chinese and English README and collapsible INSTALL docs in 2-tab drawer", async () => {
     renderMarket("/plugins?plugin=yoao.theme.github");
 
-    expect(await screen.findByText("README.zh-CN.md")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "GitHub Primer 主题插件" })).toBeInTheDocument();
-    const licenseLink = screen.getByRole("link", { name: "MIT" });
+    const drawer = await screen.findByRole("dialog", { name: "GitHub" });
+    expect(within(drawer).getAllByText("README.zh-CN.md").length).toBeGreaterThanOrEqual(1);
+    expect(
+      within(drawer).getByRole("heading", { name: "GitHub Primer 主题插件" }),
+    ).toBeInTheDocument();
+    const licenseLink = within(drawer).getByRole("link", { name: "MIT" });
     expect(licenseLink).toHaveAttribute(
       "href",
       "https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/LICENSE",
     );
 
-    const localeGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    const localeGroup = within(drawer).getAllByRole("radiogroup", { name: "文档语言" })[0];
     fireEvent.click(within(localeGroup).getByRole("radio", { name: "English" }));
 
-    expect(await screen.findByText("README.md")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "GitHub Primer Theme Plugin" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: /安装文档/ }));
-    expect(await screen.findByText("INSTALL.md")).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "GitHub Primer Theme Installation" }),
+      await within(drawer).findByRole("heading", { name: "GitHub Primer Theme Plugin" }),
     ).toBeInTheDocument();
 
-    const installLocaleGroup = screen.getByRole("radiogroup", { name: "文档语言" });
-    fireEvent.click(within(installLocaleGroup).getByRole("radio", { name: "简体中文" }));
-    expect(await screen.findByText("INSTALL.zh-CN.md")).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByText("安装说明文档（INSTALL）"));
     expect(
-      screen.getByRole("heading", { name: "GitHub Primer 主题安装与启用" }),
+      await within(drawer).findByRole("heading", { name: "GitHub Primer Theme Installation" }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("link", { name: "插件介绍" }));
-    expect(await screen.findByText("README.zh-CN.md")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "GitHub Primer 主题插件" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("link", { name: "English" }));
-    expect(await screen.findByText("README.md")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("link", { name: "Installation Guide" }));
-    expect(await screen.findByText("INSTALL.md")).toBeInTheDocument();
+    const installLocaleGroups = within(drawer).getAllByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(
+      within(installLocaleGroups[installLocaleGroups.length - 1]).getByRole("radio", {
+        name: "简体中文",
+      }),
+    );
     expect(
-      screen.getByRole("heading", { name: "GitHub Primer Theme Installation" }),
+      await within(drawer).findByRole("heading", { name: "GitHub Primer 主题安装与启用" }),
     ).toBeInTheDocument();
   });
 
@@ -2769,26 +2829,28 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=libreyolo");
 
-    expect(await screen.findByText("中文介绍正文。")).toBeInTheDocument();
-    expect(screen.getByText("README.zh-CN.md")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "MIT" })).toHaveAttribute(
+    const drawer = await screen.findByRole("dialog", { name: "LibreYOLO" });
+    expect(await within(drawer).findByText("中文介绍正文。")).toBeInTheDocument();
+    expect(within(drawer).getAllByText("README.zh-CN.md").length).toBeGreaterThanOrEqual(1);
+    expect(within(drawer).getByRole("link", { name: "MIT" })).toHaveAttribute(
       "href",
       "https://github.com/YOAO-Labs/YOAO-Plugins/blob/abc1234567890def/LICENSE",
     );
 
-    const localeGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    const localeGroup = within(drawer).getAllByRole("radiogroup", { name: "文档语言" })[0];
     fireEvent.click(within(localeGroup).getByRole("radio", { name: "English" }));
-    expect(await screen.findByText("English overview body.")).toBeInTheDocument();
-    expect(screen.getByText("README.md")).toBeInTheDocument();
+    expect(await within(drawer).findByText("English overview body.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: /安装文档/ }));
-    expect(await screen.findByText("English install steps.")).toBeInTheDocument();
-    expect(screen.getByText("INSTALL.md")).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByText("安装说明文档（INSTALL）"));
+    expect(await within(drawer).findByText("English install steps.")).toBeInTheDocument();
 
-    const installLocaleGroup = screen.getByRole("radiogroup", { name: "文档语言" });
-    fireEvent.click(within(installLocaleGroup).getByRole("radio", { name: "简体中文" }));
-    expect(await screen.findByText("中文安装步骤。")).toBeInTheDocument();
-    expect(screen.getByText("INSTALL.zh-CN.md")).toBeInTheDocument();
+    const installLocaleGroups = within(drawer).getAllByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(
+      within(installLocaleGroups[installLocaleGroups.length - 1]).getByRole("radio", {
+        name: "简体中文",
+      }),
+    );
+    expect(await within(drawer).findByText("中文安装步骤。")).toBeInTheDocument();
   });
 
   it("supports bilingual README and shows actionable empty state when third-party plugin lacks INSTALL docs", async () => {
@@ -2826,15 +2888,17 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=acme.theme.bilingual");
 
-    expect(await screen.findByText("中文说明。")).toBeInTheDocument();
-    const localeGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    const drawer = await screen.findByRole("dialog", { name: "双语主题" });
+    expect(await within(drawer).findByText("中文说明。")).toBeInTheDocument();
+    const localeGroup = within(drawer).getByRole("radiogroup", { name: "文档语言" });
     fireEvent.click(within(localeGroup).getByRole("radio", { name: "English" }));
-    expect(await screen.findByText("English description.")).toBeInTheDocument();
+    expect(await within(drawer).findByText("English description.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: /安装文档/ }));
-    expect(await screen.findByText("当前版本尚未包含独立的安装文档")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /前往部署与启动/ }));
-    expect(await screen.findByText("个人主题开关与 WCAG 2.2 对比度实测")).toBeInTheDocument();
+    expect(within(drawer).queryByText("安装说明文档（INSTALL）")).toBeNull();
+    fireEvent.click(within(drawer).getByRole("tab", { name: "配置" }));
+    expect(
+      await within(drawer).findByText("个人主题开关与 WCAG 2.2 对比度实测"),
+    ).toBeInTheDocument();
   });
 
   it("hides setup tab for non-admin on notification channel and closes single-page bind + recommended events loop", async () => {
@@ -2887,14 +2951,13 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=yoao-feishu-dm");
 
-    expect(await screen.findByText("作用域：组织开通 · 个人自主订阅")).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /部署与启动|组织凭据与启停/ })).toBeNull();
-    const subscribeTab = screen.getByRole("tab", { name: /我的接收与订阅/ });
-    fireEvent.click(subscribeTab);
+    const drawer = await screen.findByRole("dialog", { name: /飞书私信/ });
+    expect(within(drawer).getAllByRole("tab")).toHaveLength(2);
+    fireEvent.click(within(drawer).getByRole("tab", { name: "配置" }));
 
-    const openIdInput = await screen.findByLabelText(/飞书 Open ID/);
+    const openIdInput = await within(drawer).findByLabelText(/飞书 Open ID/);
     fireEvent.change(openIdInput, { target: { value: "ou_test_user" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存个人绑定" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "保存个人绑定" }));
 
     await waitFor(() => {
       expect(upsertSpy).toHaveBeenCalledWith("feishu_dm", {
@@ -3104,9 +3167,9 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=yoao-personal-wxpusher&pTab=subscribe");
 
-    expect(await screen.findByText("作用域：个人免部署 · 即填即用")).toBeInTheDocument();
-    const uidInput = await screen.findByLabelText(/WxPusher UID/);
-    const tokenInput = await screen.findByLabelText(/WxPusher AppToken/);
+    const drawer = await screen.findByRole("dialog", { name: /微信推送/ });
+    const uidInput = await within(drawer).findByLabelText(/WxPusher UID/);
+    const tokenInput = await within(drawer).findByLabelText(/WxPusher AppToken/);
     expect(tokenInput).toHaveAttribute("type", "password");
 
     fireEvent.change(uidInput, { target: { value: "UID_anno123" } });
@@ -3328,7 +3391,7 @@ describe("PluginMarketPage", () => {
     await user.click(uvMenuTrigger);
     expect(screen.getByRole("menuitem", { name: "查看运行日志" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "重启受管进程" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "卸载并清理受管实例" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "卸载" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("menuitem", { name: "重启受管进程" }));
     await waitFor(() => {
@@ -4123,8 +4186,8 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByRole("heading", { name: "AI 推理与训练" })).toBeInTheDocument();
     expect(screen.queryAllByRole("dialog")).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "详情：Ultralytics YOLO README" }));
-    expect(await screen.findByRole("tab", { name: /README 文档/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "详情：Ultralytics YOLO" }));
+    expect(await screen.findByRole("tab", { name: "概览" })).toBeInTheDocument();
 
     expect(infListSpy).not.toHaveBeenCalled();
     expect(topologySpy).not.toHaveBeenCalled();
@@ -4243,7 +4306,7 @@ describe("PluginMarketPage", () => {
     expect(window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1")).not.toBeNull();
   });
 
-  it("lets super_admin preview and partially migrate legacy localStorage entries without losing unselected items", async () => {
+  it("removes legacy localStorage migration banner and leaves localStorage untouched for super_admin", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin-mig",
@@ -4256,103 +4319,158 @@ describe("PluginMarketPage", () => {
       } as never,
     });
 
-    window.localStorage.setItem(
-      "yoao:plugin-market:custom-catalog:v1",
-      JSON.stringify([
-        {
-          catalogId: "acme.mig.one",
-          category: "format_adapter",
-          displayName: "Migrate Item One",
-          installedFromUrl: "manual://acme.mig.one",
-        },
-        {
-          catalogId: "acme.mig.two",
-          category: "format_adapter",
-          displayName: "Migrate Item Two",
-          installedFromUrl: "https://github.com/acme/homepage-only",
-          homepage: "https://github.com/acme/homepage-only",
-        },
-      ]),
-    );
-
-    const published: Awaited<ReturnType<typeof pluginsApi.listCustomCatalog>> = [];
-    vi.spyOn(pluginsApi, "listCustomCatalog").mockImplementation(async () => [...published]);
-    const upsertSpy = vi
-      .spyOn(pluginsApi, "upsertCustomCatalog")
-      .mockImplementation(async (req) => {
-        const entry = {
-          id: `id-${req.catalog_id}`,
-          catalog_id: req.catalog_id ?? "acme.mig.one",
-          extension_point: (req.extension_point ?? "format_adapter") as "format_adapter",
-          source_type: req.source_type,
-          source_url: null,
-          normalized_source: null,
-          pinned_ref: null,
-          source_tier: "third_party" as const,
-          display_name: req.display_name ?? "Migrate Item One",
-          version: "1.0.0",
-          publisher: "团队自建",
-          license: "Proprietary",
-          summary: "",
-          homepage: req.homepage ?? null,
-          capabilities: ["format_adapter"],
-          match_plugin_ids: [req.catalog_id ?? "acme.mig.one"],
-          manifest_plugin_id: null,
-          runtime_format_id: null,
-          protocol_version: null,
-          artifact: null,
-          icon_data_url: null,
-          readme_markdown: null,
-          readme_markdown_zh_cn: null,
-          readme_markdown_en: null,
-          install_markdown: null,
-          install_markdown_zh_cn: null,
-          install_markdown_en: null,
-          projected_manifest: null,
-          files: [],
-          content_hash: "a".repeat(64),
-          has_valid_manifest: false,
-          install_eligible: false,
-          revision: 1,
-          created_by_id: "u-admin-mig",
-          updated_by_id: "u-admin-mig",
-          created_at: "2026-12-22T00:00:00Z",
-          updated_at: "2026-12-22T00:00:00Z",
-        };
-        published.push(entry);
-        return { outcome: "created", entry };
-      });
+    const legacyValue = JSON.stringify([
+      {
+        catalogId: "acme.mig.one",
+        category: "format_adapter",
+        displayName: "Migrate Item One",
+        installedFromUrl: "manual://acme.mig.one",
+      },
+    ]);
+    window.localStorage.setItem("yoao:plugin-market:custom-catalog:v1", legacyValue);
+    const upsertSpy = vi.spyOn(pluginsApi, "upsertCustomCatalog").mockResolvedValue({} as never);
 
     renderMarket("/plugins");
 
+    expect(await screen.findByText("插件目录")).toBeInTheDocument();
     expect(
-      await screen.findByRole("region", { name: "旧版浏览器目录迁移提示" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("region", { name: "旧版浏览器目录迁移提示" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /迁移旧目录/ })).toBeNull();
     expect(upsertSpy).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1")).toBe(legacyValue);
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "预览并迁移旧目录记录" }));
-    const dialog = await screen.findByRole("dialog", { name: "迁移浏览器本地旧插件目录记录" });
-    expect(within(dialog).getByText("仅主页 · 无清单")).toBeInTheDocument();
+  it("supports single-confirmation async removal with 正在移除 and 继续核对 for uncertain jobs", async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({
+      user: {
+        id: "u-admin-remove",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
 
-    const checkboxes = within(dialog).getAllByRole("checkbox");
-    expect(checkboxes).toHaveLength(2);
-    fireEvent.click(checkboxes[1]);
+    const instId = "cccccccc-1111-2222-3333-444444444444";
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([
+      {
+        registry_id: instId,
+        installation: {
+          installation_id: instId,
+          execution_mode: "direct",
+          source_tier: "third_party",
+          status: "active",
+          revision: 2,
+          manifest: {
+            plugin_id: "external.det",
+            version: "1.0.0",
+            display_name: "外部检测服务",
+            publisher: "External",
+            license: "MIT",
+            execution_mode: "direct",
+            artifact: null,
+            capabilities: ["inference"],
+            models: [
+              {
+                id: "det-v1",
+                task: "detect",
+                is_interactive: false,
+                supported_prompts: ["auto"],
+                supported_inputs: ["image"],
+                supported_geometric_outputs: ["bbox"],
+              },
+            ],
+            pools: {},
+            resource: { device: "cpu", memory_mb: 512, gpu_memory_mb: 0 },
+            allowed_asset_sources: [],
+            managed_model_compatibility: [],
+          },
+          resource: {
+            gpu_resource_id: null,
+            physical_gpu_uuid: null,
+            logical_device: "cpu",
+          },
+        },
+        summary: {
+          extension_point: "inference",
+          plugin_id: "external.det",
+          version: "1.0.0",
+          display_name: "外部检测服务",
+          source_tier: "third_party",
+          execution_mode: "direct",
+          status: "active",
+          device: "cpu",
+          locally_arbitrated_gpu: false,
+        },
+      },
+    ] as never);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /发布所选条目到平台目录（1）/ }));
+    let removalJobStatus: "none" | "removing" | "uncertain" | "succeeded" = "none";
+    vi.spyOn(adminInferencePluginsApi, "listRemovalJobs").mockImplementation(async () => ({
+      items:
+        removalJobStatus === "none"
+          ? []
+          : [
+              {
+                id: "rem-job-1",
+                installation_id: instId,
+                registry_id: instId,
+                removal_kind: "disconnect",
+                execution_mode: "direct",
+                status: removalJobStatus,
+                error_message: removalJobStatus === "uncertain" ? "端点超时，需继续核对" : null,
+              },
+            ],
+    }));
 
-    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
-    expect(upsertSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source_type: "manual",
-        catalog_id: "acme.mig.one",
-      }),
-    );
+    const removeSpy = vi
+      .spyOn(adminInferencePluginsApi, "removeInstallation")
+      .mockImplementation(async () => {
+        removalJobStatus = "uncertain";
+        return {
+          id: "rem-job-1",
+          installation_id: instId,
+          registry_id: instId,
+          removal_kind: "disconnect",
+          execution_mode: "direct",
+          status: "uncertain",
+          deduplicated: false,
+        };
+      });
+    const recheckSpy = vi
+      .spyOn(adminInferencePluginsApi, "recheckRemovalJob")
+      .mockImplementation(async () => {
+        removalJobStatus = "succeeded";
+        return {
+          id: "rem-job-1",
+          installation_id: instId,
+          registry_id: instId,
+          removal_kind: "disconnect",
+          execution_mode: "direct",
+          status: "succeeded",
+        };
+      });
 
-    const remainingRaw = window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1");
-    expect(remainingRaw).not.toBeNull();
-    const remaining = JSON.parse(remainingRaw!);
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0].catalogId).toBe("acme.mig.two");
+    renderMarket("/plugins?tab=governance");
+    expect(await screen.findByText("外部检测服务")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "更多操作：外部检测服务" }));
+    await user.click(screen.getByRole("menuitem", { name: "断开" }));
+
+    const confirmDialog = await screen.findByRole("alertdialog");
+    expect(within(confirmDialog).getByText(/确认断开「外部检测服务」/)).toBeInTheDocument();
+    expect(within(confirmDialog).queryByText(/第 1 步/)).toBeNull();
+    await user.click(within(confirmDialog).getByRole("button", { name: "断开" }));
+
+    await waitFor(() => expect(removeSpy).toHaveBeenCalledWith(instId));
+    const recheckBtn = await screen.findByRole("button", { name: "继续核对" });
+    await user.click(recheckBtn);
+    await waitFor(() => expect(recheckSpy).toHaveBeenCalledWith("rem-job-1"));
+    expect(removeSpy).toHaveBeenCalledTimes(1);
   });
 
   it("matches platform custom format_adapter card to active catalog status when catalog_id differs from runtime_format_id", async () => {

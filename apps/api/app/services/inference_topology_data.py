@@ -155,12 +155,32 @@ _LOCK_VIDEO_PREDICTION_REGISTRY = text(
     "CAST(:registry_id AS uuid))"
 )
 _LOCK_VIDEO_PREDICTION_POOL = text(
-    f"SELECT {_SCHEMA}.lock_video_prediction_pool("
-    "CAST(:project_id AS uuid), CAST(:registry_id AS uuid), CAST(:expected_pool_id AS uuid))"
+    f"SELECT {_SCHEMA}.lock_video_prediction_pool_for_edition("
+    "CAST(:project_id AS uuid), CAST(:registry_id AS uuid), "
+    "CAST(:expected_pool_id AS uuid), CAST(:personal_default AS boolean))"
 )
 _LOCK_NATIVE_PREDICTION_ROUTE = text(
-    f"SELECT {_SCHEMA}.lock_native_prediction_route("
-    "CAST(:project_id AS uuid), CAST(:pool_id AS uuid), CAST(:registry_id AS uuid))"
+    f"SELECT {_SCHEMA}.lock_native_prediction_route_for_edition("
+    "CAST(:project_id AS uuid), CAST(:pool_id AS uuid), "
+    "CAST(:registry_id AS uuid), CAST(:personal_default AS boolean))"
+)
+_UPDATE_DIRECT_PLUGIN_CREDENTIALS = text(
+    f"SELECT {_SCHEMA}.update_direct_plugin_credentials("
+    "CAST(:id AS uuid), CAST(:expected_revision AS integer), "
+    "CAST(:auth_method AS text), CAST(:auth_token AS text), "
+    "CAST(:auth_token_sha256 AS text))"
+)
+_ENQUEUE_PLUGIN_REMOVAL_JOB = text(
+    f"SELECT {_SCHEMA}.enqueue_plugin_removal_job(CAST(:payload AS jsonb))"
+)
+_GET_PLUGIN_REMOVAL_JOB = text(
+    f"SELECT {_SCHEMA}.get_plugin_removal_job(CAST(:job_id AS uuid))"
+)
+_LIST_PLUGIN_REMOVAL_JOBS = text(
+    f"SELECT {_SCHEMA}.list_plugin_removal_jobs(CAST(:installation_id AS uuid))"
+)
+_UPDATE_PLUGIN_REMOVAL_JOB = text(
+    f"SELECT {_SCHEMA}.update_plugin_removal_job(CAST(:payload AS jsonb))"
 )
 _UPSERT_MEMBER = text(
     f"SELECT {_SCHEMA}.upsert_member(CAST(:pool_id AS uuid),"
@@ -564,6 +584,71 @@ class InferenceTopologyData:
             },
         )
         return PluginInstallationResponse.model_validate(_object(row))
+
+    async def update_direct_plugin_credentials(
+        self,
+        installation_id: UUID,
+        *,
+        expected_revision: int,
+        auth_token: str | None,
+    ) -> PluginInstallationResponse:
+        if auth_token is not None and auth_token.strip():
+            stored_token, token_sha256 = self._prepare_plugin_auth_token(
+                auth_token.strip()
+            )
+            auth_method = "token"
+        else:
+            stored_token, token_sha256 = None, None
+            auth_method = "none"
+        row = await self._plugin_scalar(
+            _UPDATE_DIRECT_PLUGIN_CREDENTIALS,
+            {
+                "id": installation_id,
+                "expected_revision": expected_revision,
+                "auth_method": auth_method,
+                "auth_token": stored_token,
+                "auth_token_sha256": token_sha256,
+            },
+        )
+        return PluginInstallationResponse.model_validate(_object(row))
+
+    async def enqueue_plugin_removal_job(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        row = _object(
+            await self._plugin_scalar(
+                _ENQUEUE_PLUGIN_REMOVAL_JOB, {"payload": _json(payload)}
+            )
+        )
+        if row is None:
+            raise RuntimeError("enqueue_plugin_removal_job returned no row")
+        return dict(row)
+
+    async def get_plugin_removal_job(self, job_id: UUID) -> dict[str, Any] | None:
+        row = _object(
+            await self._plugin_scalar(_GET_PLUGIN_REMOVAL_JOB, {"job_id": job_id})
+        )
+        return dict(row) if row is not None else None
+
+    async def list_plugin_removal_jobs(
+        self, installation_id: UUID | None = None
+    ) -> list[dict[str, Any]]:
+        rows = _array(
+            await self._plugin_scalar(
+                _LIST_PLUGIN_REMOVAL_JOBS, {"installation_id": installation_id}
+            )
+        )
+        return [dict(item) for item in rows]
+
+    async def update_plugin_removal_job(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        row = _object(
+            await self._plugin_scalar(
+                _UPDATE_PLUGIN_REMOVAL_JOB, {"payload": _json(payload)}
+            )
+        )
+        return dict(row) if row is not None else None
 
     async def get_plugin_installation(
         self, installation_id: UUID
@@ -1014,21 +1099,31 @@ class InferenceTopologyData:
     async def lock_video_prediction_pool(
         self, project_id: UUID, registry_id: UUID, expected_pool_id: UUID | None
     ) -> UUID | None:
+        from app.services.inference_project_availability import is_personal_edition
+
         return await self._scalar(
             _LOCK_VIDEO_PREDICTION_POOL,
             {
                 "project_id": project_id,
                 "registry_id": registry_id,
                 "expected_pool_id": expected_pool_id,
+                "personal_default": is_personal_edition(),
             },
         )
 
     async def lock_native_prediction_route(
         self, project_id: UUID, pool_id: UUID | None, registry_id: UUID
     ) -> bool:
+        from app.services.inference_project_availability import is_personal_edition
+
         return await self._scalar(
             _LOCK_NATIVE_PREDICTION_ROUTE,
-            {"project_id": project_id, "pool_id": pool_id, "registry_id": registry_id},
+            {
+                "project_id": project_id,
+                "pool_id": pool_id,
+                "registry_id": registry_id,
+                "personal_default": is_personal_edition(),
+            },
         )
 
     async def upsert_member(
