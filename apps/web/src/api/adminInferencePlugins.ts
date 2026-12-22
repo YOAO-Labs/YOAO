@@ -7,6 +7,8 @@ import type {
   PluginActivateRequest,
   PluginAssetApprovalState,
   PluginAssetApprovalUpdate,
+  PluginDesiredStateRequest,
+  PluginDisableRequest,
   PluginInstallation,
   PluginInstallationCommand,
   PluginInstallationResponse,
@@ -40,6 +42,8 @@ export type {
   PluginSchedulingUpdate,
   RegisterDirectPluginRequest,
 };
+
+export type PluginDesiredState = PluginDesiredStateRequest["desired_state"];
 
 export type PluginRemovalKind = "uninstall" | "disconnect";
 export type PluginRemovalStatus =
@@ -141,7 +145,7 @@ export const adminInferencePluginsApi = {
       {
         expected_revision: expectedRevision,
         ...(desiredState ? { desired_state: desiredState } : {}),
-      },
+      } satisfies PluginDisableRequest,
     ),
   setDesiredState: (
     id: string,
@@ -157,7 +161,7 @@ export const adminInferencePluginsApi = {
         ...(expectedIntentRevision != null
           ? { expected_intent_revision: expectedIntentRevision }
           : {}),
-      },
+      } satisfies PluginDesiredStateRequest,
     ),
   quiesce: (id: string, expectedRevision: number) =>
     apiClient.silentPost<PluginQuiesceResponse>(

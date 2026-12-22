@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
 import type {
   PluginDeployerNodeOut,
+  PluginDeployerStatusOut,
   PluginSshTargetOut,
   SshManageOperation,
 } from "@/api/adminPluginDeployments";
@@ -45,6 +46,7 @@ import {
 import {
   formatSourceTierBadgeLabel,
   formatSourceTierFilterLabel,
+  resolveInferenceRecoveryPresentation,
   type GovernanceExtensionFilter,
   type InstalledPluginEntry,
   type LifecycleGroupFilter,
@@ -94,7 +96,7 @@ export interface PluginGovernanceTableProps {
   retired: boolean;
   q: string;
   filterOpen: boolean;
-  deployerAvailable: boolean;
+  deployerStatus: PluginDeployerStatusOut | null;
   ownedContainerIds: ReadonlySet<string>;
   sshTargetMap: ReadonlyMap<string, { target: PluginSshTargetOut; node: PluginDeployerNodeOut }>;
   removalJobsByInstallation?: ReadonlyMap<string, PluginRemovalJobOut>;
@@ -132,7 +134,7 @@ export function PluginGovernanceTable({
   retired,
   q,
   filterOpen,
-  deployerAvailable,
+  deployerStatus,
   ownedContainerIds,
   sshTargetMap,
   removalJobsByInstallation,
@@ -377,6 +379,7 @@ export function PluginGovernanceTable({
               <GovernanceTableRow
                 key={entry.uid}
                 entry={entry}
+                deployerStatus={deployerStatus}
                 sshTarget={sshTargetMap.get(entry.primaryId)?.target ?? null}
                 removalJob={
                   entry.extensionPoint === "inference"
@@ -391,7 +394,7 @@ export function PluginGovernanceTable({
                   (entry.extensionPoint === "inference" &&
                     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
                     sshTargetMap.has(entry.primaryId)) ||
-                  (deployerAvailable &&
+                  (Boolean(deployerStatus?.available) &&
                     entry.extensionPoint === "inference" &&
                     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
                     ownedContainerIds.has(entry.primaryId))
@@ -414,6 +417,7 @@ export function PluginGovernanceTable({
 
 function GovernanceTableRow({
   entry,
+  deployerStatus,
   sshTarget,
   removalJob,
   recheckingRemoval,
@@ -427,6 +431,7 @@ function GovernanceTableRow({
   onQuiesce,
 }: {
   entry: InstalledPluginEntry;
+  deployerStatus: PluginDeployerStatusOut | null;
   sshTarget: PluginSshTargetOut | null;
   removalJob: PluginRemovalJobOut | null;
   recheckingRemoval: boolean;
@@ -448,6 +453,10 @@ function GovernanceTableRow({
       removalJob.status === "draining" ||
       removalJob.status === "removing");
   const isRemovalUncertain = removalJob?.status === "uncertain";
+  const recovery =
+    isRemoving || isRemovalUncertain
+      ? null
+      : resolveInferenceRecoveryPresentation(entry, deployerStatus);
   const isInferenceContainer =
     entry.extensionPoint === "inference" &&
     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv");
@@ -583,10 +592,21 @@ function GovernanceTableRow({
               {statusMeta.label}
             </Badge>
           )}
+          {recovery && (
+            <Badge variant={recovery.desiredState === "running" ? "accent" : "outline"}>
+              {recovery.desiredLabel}
+            </Badge>
+          )}
+          {recovery?.recoveryLabel && (
+            <Badge variant={recovery.recoveryVariant}>{recovery.recoveryLabel}</Badge>
+          )}
           {entry.attentionBadge && !isRemoving && (
             <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
           )}
         </div>
+        {recovery?.recoveryDetail && (
+          <span className="text-xs text-muted-foreground">{recovery.recoveryDetail}</span>
+        )}
       </TableCell>
 
       <TableCell>

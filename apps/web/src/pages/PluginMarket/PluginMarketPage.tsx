@@ -22,7 +22,6 @@ import {
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
   resolveDeployerNodes,
   type PluginDeployerNodeOut,
-  type PluginDeployerStatusOut,
   type PluginDeployJobOut,
   type PluginSshTargetOut,
   type SshManageOperation,
@@ -85,7 +84,6 @@ import {
   mergePersonalPluginPreferences,
   normalizeInstalledPlugins,
   pluginMarketUrlCodec,
-  resolveInferenceRecoveryPresentation,
   selectPersonalPluginPreferences,
   usePluginMarketActor,
   type BackendExtensionPoint,
@@ -2280,6 +2278,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
       action === "retire_inference_container" ||
+      action === "recover_inference_container" ||
       action === "logs_inference_container";
 
     return jobs.filter((job) => {
@@ -2847,7 +2846,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               retired={url.retired}
               q={url.q}
               filterOpen={filterOpen && topView === "instances"}
-              deployerAvailable={Boolean(deployerStatusQ.data?.available)}
+              deployerStatus={deployerStatusQ.data ?? null}
               ownedContainerIds={ownedContainerIds}
               sshTargetMap={sshTargetMap}
               removalJobsByInstallation={removalJobsByInstallation}
@@ -2988,7 +2987,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                   recheckingRemovalId={recheckingRemovalId}
                   sourceProjectId={sourceProjectId}
                   startingInstanceKey={startingInstanceKey}
-                  deployerAvailable={Boolean(deployerStatusQ.data?.available)}
+                  deployerStatus={deployerStatusQ.data ?? null}
                   ownedContainerIds={ownedContainerIds}
                   recentDeployJobs={filterDeployJobsForItem(
                     selectedPluginItem,
@@ -3186,6 +3185,13 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onCloseGovernanceDetail={() => patchUrl({ detail: "" })}
         onSupersededInference={followInferenceSuccessor}
         onRefreshInferenceDetail={refreshInferenceDetail}
+        onViewContainerLogs={(entry) => {
+          if (sshTargetMap.has(entry.primaryId)) {
+            void handleSshManageAction(entry, "logs");
+          } else {
+            void handleManagedContainerAction(entry, "logs_inference_container");
+          }
+        }}
         onApproveInferenceAssets={async (installationId, selectedKeys, state) => {
           if (
             !state.decision ||

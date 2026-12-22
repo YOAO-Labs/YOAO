@@ -358,6 +358,16 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Rocket,
       },
     ];
+  } else if (action === "recover_inference_container") {
+    stages = [
+      {
+        id: "recovering",
+        label: "核验离线状态并恢复容器",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.amber,
+        icon: ShieldCheck,
+      },
+    ];
   } else if (action === "logs_inference_container") {
     stages = [
       {
