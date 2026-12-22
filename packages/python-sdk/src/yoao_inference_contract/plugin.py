@@ -330,7 +330,7 @@ class PluginPoolTopology(BaseModel):
 class InferenceExtensionV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    execution_mode: InferenceExecutionMode = "container"
+    execution_mode: InferenceExecutionMode
     models: list[PluginModelCapability] = Field(min_length=1, max_length=128)
     pools: dict[str, PluginPoolTopology] = Field(min_length=1, max_length=128)
     compute: InferenceComputeV1

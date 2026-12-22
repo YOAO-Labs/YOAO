@@ -16,7 +16,8 @@ MASTER_KEY_ENV_VAR = "YOAO_MASTER_KEY"
 MASTER_KEY_FILE_ENV_VAR = "YOAO_MASTER_KEY_FILE"
 DATA_DIR_ENV_VAR = "YOAO_DATA_DIR"
 DEFAULT_MASTER_KEY_FILENAME = "master.key"
-DERIVED_CREDENTIAL_FILE_ENV_VAR = "YOAO_DERIVED_CREDENTIAL_FILE"
+INFERENCE_KEY_FILE_ENV_VAR = "YOAO_INFERENCE_KEY_FILE"
+NOTIFICATION_KEY_FILE_ENV_VAR = "YOAO_NOTIFICATION_KEY_FILE"
 
 MasterKeyPurpose = Literal[
     "inference_credentials",
@@ -32,6 +33,12 @@ CapabilityScope = Literal[
     "channel",
     "deployer_runner",
 ]
+
+CAPABILITY_FILES: dict[CapabilityScope, str] = {
+    "schedule": "schedule/schedule.cap",
+    "channel": "channel/channel.cap",
+    "deployer_runner": "deployer/deployer-runner.cap",
+}
 
 _PURPOSE_INFO: dict[MasterKeyPurpose, bytes] = {
     "inference_credentials": b"yoao/v1/inference-credentials",
@@ -123,6 +130,12 @@ def _read_key_file(path: Path, *, source_label: str) -> bytes:
     return _decode_master_key_material(text, source_label=source_label)
 
 
+def _read_persisted_master_key(path: Path) -> bytes:
+    if path.is_symlink() or not path.is_file() or not verify_key_file_permissions(path):
+        raise MasterKeyConfigError(f"Expected a private master key file: {path}")
+    return _read_key_file(path, source_label=str(path))
+
+
 def _atomic_create_master_key_file(path: Path) -> bytes:
     path.parent.mkdir(parents=True, exist_ok=True)
     generated = generate_master_key()
@@ -141,7 +154,7 @@ def _atomic_create_master_key_file(path: Path) -> bytes:
         try:
             os.link(tmp_path, path)
         except FileExistsError:
-            return _read_key_file(path, source_label=str(path))
+            return _read_persisted_master_key(path)
     finally:
         try:
             tmp_path.unlink(missing_ok=True)
@@ -188,15 +201,14 @@ def resolve_master_key_bytes(
         )
     else:
         target = default_master_key_path(data_dir=data_dir, environ=source)
-        if target.exists():
-            key_bytes = _read_key_file(target, source_label=str(target))
+        if target.exists() or target.is_symlink():
+            key_bytes = _read_persisted_master_key(target)
+        elif existing_fingerprint:
+            raise MasterKeyMismatchError(
+                "Existing database requires its original YOAO_MASTER_KEY; "
+                "restore the backed-up master key and retry."
+            )
         elif auto_create:
-            if existing_fingerprint:
-                raise MasterKeyMismatchError(
-                    "Existing database requires its original YOAO_MASTER_KEY; "
-                    "refusing to generate a new master key. Restore the backed-up "
-                    "master key and retry."
-                )
             key_bytes = _atomic_create_master_key_file(target)
         else:
             raise MasterKeyConfigError(
@@ -270,8 +282,35 @@ def derive_capability_token(master_key: bytes, scope: CapabilityScope) -> str:
     )
 
 
-def write_derived_credential_file(path: Path, value: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def materialize_role_credentials(
+    master_key: bytes, data_dir: Path, *, inference_uid: int | None = None
+) -> None:
+    directory = data_dir / "derived-capabilities"
+    for scope, filename in CAPABILITY_FILES.items():
+        target = directory / filename
+        owner = None
+        if scope == "deployer_runner" and target.parent.is_dir() and os.name == "posix":
+            owner = target.parent.stat().st_uid
+        write_derived_credential_file(
+            target, derive_capability_token(master_key, scope), owner_uid=owner
+        )
+    write_derived_credential_file(
+        directory / "notification/notification.key",
+        derive_fernet_key(master_key, "notification_credentials"),
+    )
+    write_derived_credential_file(
+        directory / "inference/inference.key",
+        derive_fernet_key(master_key, "inference_credentials"),
+        owner_uid=inference_uid,
+    )
+
+
+def write_derived_credential_file(
+    path: Path, value: str, *, owner_uid: int | None = None
+) -> Path:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise MasterKeyConfigError(f"Refusing symbolic link in credential path: {path}")
     tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     if hasattr(os, "O_NOFOLLOW"):
@@ -280,6 +319,8 @@ def write_derived_credential_file(path: Path, value: str) -> Path:
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as stream:
+            if owner_uid is not None and owner_uid != os.geteuid():
+                os.fchown(stream.fileno(), owner_uid, -1)
             stream.write(f"{value.strip()}\n".encode("ascii"))
             stream.flush()
             os.fsync(stream.fileno())
@@ -294,13 +335,10 @@ def write_derived_credential_file(path: Path, value: str) -> Path:
 
 
 def read_derived_credential_file(
-    path: str | Path | None = None,
-    *,
-    env_var: str = DERIVED_CREDENTIAL_FILE_ENV_VAR,
-    environ: Mapping[str, str] | None = None,
+    env_var: str, *, environ: Mapping[str, str] | None = None
 ) -> str:
     source = os.environ if environ is None else environ
-    resolved = str(path) if path is not None else (source.get(env_var) or "").strip()
+    resolved = (source.get(env_var) or "").strip()
     if not resolved:
         raise MasterKeyConfigError(f"{env_var} is not configured")
     target = Path(resolved)
@@ -311,7 +349,10 @@ def read_derived_credential_file(
         raise MasterKeyConfigError(f"Cannot read {env_var}: {target}") from exc
     if len(raw) > _MAX_MASTER_KEY_FILE_BYTES:
         raise MasterKeyConfigError(f"{env_var} exceeds maximum size")
-    value = raw.decode("utf-8").strip()
+    try:
+        value = raw.decode("ascii").strip()
+    except UnicodeDecodeError as exc:
+        raise MasterKeyConfigError(f"Invalid credential in {env_var}") from exc
     if not value:
         raise MasterKeyConfigError(f"{env_var} must not be empty")
     return value

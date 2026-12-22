@@ -96,6 +96,11 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
     with pytest.raises(UvPluginError, match="受信任的官方插件包"):
         validate_uv_package_source(pkg, source_tier="third_party")
 
+    flat = _write_valid_uv_package(tmp_path / "flat")
+    (flat / "manifest.json").write_text(validated.manifest.model_dump_json())
+    with pytest.raises(UvPluginError, match="extension.execution_mode"):
+        validate_uv_package_source(flat, source_tier="official")
+
     no_lock = _write_valid_uv_package(tmp_path / "no-lock")
     (no_lock / "requirements.lock").unlink()
     with pytest.raises(UvPluginError, match="锁定依赖文件"):
@@ -109,19 +114,49 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
         validate_uv_package_source(shell_pkg, source_tier="official")
 
 
-def test_spawn_uses_selected_package_relative_lockfile(tmp_path, monkeypatch):
+@pytest.mark.parametrize("auth_token", ["", "test"])
+def test_spawn_uses_selected_package_relative_lockfile(
+    tmp_path, monkeypatch, auth_token
+):
     pkg = _write_valid_uv_package(tmp_path / "pkg")
     (pkg / "uv.lock").write_bytes(b"selected")
+    path = pkg / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["entrypoint"] = ["python", "server.py", "--host", "0.0.0.0", "--port=1"]
+    extension = manifest["extension"]
+    extension.update(lockfile="missing.lock", lockfile_sha256="0" * 64)
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(UvPluginError, match="缺少锁定"):
+        validate_uv_package_source(pkg, source_tier="official")
+    extension["lockfile"] = "uv.lock"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(UvPluginError, match="lockfile_sha256"):
+        validate_uv_package_source(pkg, source_tier="official")
+    extension["lockfile_sha256"] = hashlib.sha256(b"selected").hexdigest()
+    path.write_text(json.dumps(manifest))
+    private = tmp_path / "deployer-runner.cap"
+    private.write_text("runner-only")
+    monkeypatch.setenv("YOAO_DEPLOYER_CAP_FILE", str(private))
     (pkg / "server.py").write_text(
         "from pathlib import Path\n"
-        "import os\n"
+        "import os, sys\n"
+        "assert sys.argv[1:] == ['--host', '127.0.0.1', '--port=18105']\n"
+        "assert os.environ['YOAO_PLUGIN_EXECUTION_MODE'] == 'uv_venv'\n"
+        "assert os.environ['YOAO_PLUGIN_HOST'] == '127.0.0.1'\n"
+        "assert os.environ['YOAO_PLUGIN_INSTALLATION_ID']\n"
+        "assert 'YOAO_DEPLOYER_CAP_FILE' not in os.environ\n"
+        f"assert not Path({str(private)!r}).exists()\n"
+        "assert not Path('/run/docker.sock').exists()\n"
+        "Path(os.environ['YOAO_PLUGIN_DATA_DIR'], 'started').write_text('ready')\n"
+        "key = os.environ.get('YOAO_PLUGIN_TOKEN_FILE')\n"
+        f"assert (Path(key).read_text() if key else '') == {auth_token!r}\n"
         "print(Path(os.environ['YOAO_PLUGIN_LOCKFILE']).read_text())\n"
     )
     validated = validate_uv_package_source(pkg, source_tier="official")
     state = tmp_path / "state"
     venv = state / "venv"
     (venv / "bin").mkdir(parents=True)
-    (venv / "bin/python").symlink_to(sys.executable)
+    (venv / "bin/python").symlink_to(Path(sys.executable).resolve())
     monkeypatch.setenv("YOAO_PLUGIN_LOCKFILE", "requirements.lock")
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     processes = []
@@ -142,12 +177,13 @@ def test_spawn_uses_selected_package_relative_lockfile(tmp_path, monkeypatch):
         lockfile_sha256=validated.lockfile_sha256,
         entrypoint_sha256=validated.entrypoint_sha256,
         host_port=18105,
-        auth_token="test",
+        auth_token=auth_token,
         resource=PluginResourceBinding(logical_device="cpu"),
         popen_fn=launch,
     )
     assert processes[0].wait(timeout=5) == 0
     assert (state / "logs/plugin.log").read_text().strip() == "selected"
+    assert (state / "data/started").read_text() == "ready"
 
 
 def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(

@@ -491,6 +491,11 @@ def test_layered_v1_inference_manifest_projection_and_oci_parsing():
     assert projected.resource.gpu_memory_mb == 2048
     assert "managed_evaluation" in projected.capabilities
 
+    missing_mode = layered_container_manifest()
+    del missing_mode["extension"]["execution_mode"]
+    with pytest.raises(ValueError, match="execution_mode"):
+        parse_oci_plugin_manifest(json.dumps(missing_mode), artifact=artifact)
+
     embedded = {**layered_container_manifest(), "artifact": artifact}
     with pytest.raises(ValueError, match="must not embed artifact"):
         parse_oci_plugin_manifest(json.dumps(embedded), artifact=artifact)
