@@ -1,6 +1,6 @@
 # Plugin Marketplace & Format Adapter Optimization — Run Ledger
 
-- Plan: [1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../1797909341_plugin-marketplace-and-format-adapter-optimization.md)
+- Plan: [1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md)
 - Base trunk: `bdbdbe820` (`origin/dev`)
 - Working branch: `ui/plugin-opt`
 

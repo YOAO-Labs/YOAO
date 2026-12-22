@@ -336,3 +336,51 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
    - Rotated live host key -> `SshHostKeyMismatchError.observed_fingerprint` matched rotated fingerprint; re-paired -> online unpair verified `status: "unpaired"`, `remote_cleanup_status: "verified"`, and key removed from `authorized_keys`; offline Node B unpair verified immediate local key revocation (`has_private_key: false`) + `status: "cleanup_pending"`, `remote_cleanup_status: "pending"`.
 3. **Live Browser Verification (`agent-browser --session w4-verify`, `super_admin`, 0 console errors) & Temporary Review Screenshots (Design Gate PASS)**:
    - Inspected `scratch/w4-01-remote-node-pairing.png` and `scratch/w4-03-instance-return-path-diag.png` via `read_file`: flat `已配对远端节点` list showing live paired `Lab GPU-01 (RTX 4090)` (`已选定` / `已配对`) and offline `W4 Live Offline Node B` (`远端待清理` / `已清理确认`) with zero routine SSH password/key forms; flat `样本回程诊断` disclosure in instance detail with zero `18940` / `storage-host` / TTL controls; zero nested cards; zero console errors. Temporary live processes and browser session retired cleanly.
+
+---
+
+## Wave W5 — 团队、个人与开发者联合合验与收口
+
+- **Date**: 2026-12-22
+- **Final Migration Head**: `bo0580` (linear chain `bo0574 -> bo0575 -> bo0576 -> bo0577 -> bo0578 -> bo0579 -> bo0580`, single Alembic head).
+- **Regressions Caught & Fixed in W5**:
+  1. `packages/python-sdk/tests/contracts/inference_contract/test_plugin.py`: updated 2 W2 legacy flat-manifest test expectations (`test_parse_oci_plugin_manifest_accepts_valid_and_rejects_malformed`, `test_legacy_serialization_roundtrip_and_prepare_container_gate`) to validate layered `yoao-extension-manifest/v1` and assert flat legacy manifests and internal `PluginManifest` projections are strictly rejected.
+  2. `third-party/Plugin-SDK/packages/python/tests/inference_authoring/test_manifest_parity.py` (commit `88298f9`): accounted for platform-only optional `uv_venv` `weight_plan` alongside SDK-only `_UV_FORWARD_OPTIONAL_FIELDS` in JSON Schema parity verification.
+
+### Cross-Repo Unit & Contract Gate
+
+- Main repo `packages/python-sdk` (`tests/contracts/inference_contract/`, `tests/test_openapi_contract.py`, `tests/test_discovery.py`, `tests/test_trainer_plugins.py`, `tests/test_plugin_uv.py`): **139/139 passed**.
+- `third-party/Plugin-SDK`:
+  - Python (`pytest -q --ignore=tests/mask_utils` with both SDK and platform contract `src` on `PYTHONPATH`): **360/360 passed** (optional `cv2` mask utils suite excluded in this containerless env).
+  - JS (`node --test`): **6/6 passed**.
+- `third-party/YOAO-Plugins`: `validate-catalog.py --check` — **13/13 validated plugins** matched `catalog-index.json`.
+- Main repo OpenAPI & Web gates:
+  - `pnpm openapi:check` — PASS (`openapi.snapshot.json` matches current routes).
+  - `pnpm --filter web typecheck` — PASS (`0` errors).
+  - `pnpm --filter web lint:css-tokens` — PASS (`0` violations).
+  - `pnpm --filter web lint` — PASS (`0` errors; `check-tw-tokens`, `check-filter-ownership`, `check-page-shell`, `check-async-state-antipatterns`, `check-no-legacy-pagination` all green).
+
+### Live Developer Journey & Legacy Rejection (`scratch/w5_joint_verify.py`)
+
+- **New format adapter from published `Plugin-SDK` (`run_stdio_adapter`)**: real subprocess `parse_import` (1 item) + `render_export` (`dev_export.json`) round-trip PASS with zero HTTP server or auth middleware.
+- **Single inference plugin from published `Plugin-SDK` (`install_plugin_service`)**: single layered `yoao-extension-manifest/v1` validated (`single_manifest_v1_valid: true`), flat legacy manifest rejected (`legacy_flat_manifest_rejected: true`), launched identically in both tokenless loopback local mode (`local_tokenless_predict_ok: true`) and managed `YOAO_PLUGIN_TOKEN_FILE` mode (`managed_tokenized_health_public_and_auth_enforced: true`, wrong token `403`, valid token `200`, restart reusing token `managed_restart_reused_token_ok: true`) with zero custom YOAO auth middleware.
+- **Runtime legacy config & module rejection**: verified all 8 removed `Settings` fields (`plugin_lan_policy_enabled`, `inference_plugin_encryption_key`, `format_adapter_encryption_key`, `notification_channel_encryption_key`, `training_lease_signing_key`, `training_preview_lease_signing_key`, `training_local_plugins_file`, `training_local_plugins_json`) absent, `plugin_security_profile="lan"` rejected by Pydantic validation, and deleted runtime modules (`ssh_ephemeral_credentials`, `plugin_credential_migration`) unimportable.
+
+### Consolidated Cross-Wave Comparison Summary
+
+| Scenario / Gate                                   | Pre-Plan Baseline (`bo0574`)                                                          | Final Delivered State (`bo0580`)                                                                                                                          | Result |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Format adapter official enable & execution        | HTTP service / Docker container / 3 egress allowlists                                 | 1-click `yoao-format-adapter/stdio-v1` (0 Docker, 0 HTTP calls, 0 idle ports/processes)                                                                   | PASS   |
+| Organization notification channels                | `yoao-notification-channel/v1` containers + inbound tokens + 2 allowlists             | Built-in outbound drivers (0 deploy jobs, 0 resident services, 0 inbound tokens, vendor fields only)                                                      | PASS   |
+| Standard team deploy plugin keys & allowlists     | 6+ manual plugin keys + 9 plugin allowlists + `PLUGIN_LAN_POLICY_ENABLED`             | **0** manual plugin keys (atomic `0600` `master.key` + HKDF), **0** plugin allowlists (`default`/`strict`)                                                | PASS   |
+| Market detail, connect, project binding & removal | Full-page replace + dual connect modals + multi-step retire                           | Right-side 2-tab `Sheet` drawer, unified connect/edit, edition-aware availability (0 bulk rows in `personal`), 1-confirm async `202` removal              | PASS   |
+| Trainer onboarding & local artifact trust         | Manual `TrainerCapabilitiesV1` JSON paste + `local-plugins.json` + restart            | Online executor auto-discovery + fixed-fixture trial + heartbeat `approved_local_plugins` + full-tree `package_digest` (0 restart, 0 JSON paste)          | PASS   |
+| Personal local handoff (`YOAO_EDITION=personal`)  | Required team admin / Docker / manual project bindings                                | Verified cold start + cold restart with 0 Docker, 0 SSH, 0 manual bindings; image prediction, LabelMe stdio, local trainer trial all working              | PASS   |
+| Remote node operations & data return path         | 180s ephemeral SSH vault + manual channel tab + static `18940` / `storage-host` / TTL | 1-time Ed25519 pairing + consumer-side presigned probe (0 tunnels when direct reachable) + ephemeral loopback port (`0`) single-object read-only fallback | PASS   |
+| Developer authoring (format + inference)          | Separate HTTP wrapper, auth middleware, dual manifests                                | Published `Plugin-SDK` stdio & inference service helpers, single `manifest.json` v1, 0 YOAO auth code                                                     | PASS   |
+
+### Documentation Closure & Plan Archival
+
+- Archived superseded plan to [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md) and updated all Markdown references.
+- Appended `## Outcome` to [1797924354_plugin-simplification-and-marketplace-unification.md](../../1797924354_plugin-simplification-and-marketplace-unification.md) and [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md).
+- Confirmed all 4 repositories clean (`ui/plugin-opt`, `Plugin-SDK`, `YOAO-Plugins`, `YOAO-Docs`), temporary `/tmp/yoao-w*` artifacts cleaned, and all live services/browser sessions retired.

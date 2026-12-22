@@ -275,14 +275,23 @@ def test_oci_label_constants_and_plugin_image_manifest_binding():
 
 def test_parse_oci_plugin_manifest_accepts_valid_and_rejects_malformed():
     artifact = manifest()["artifact"]
-    raw_json = json.dumps(image_manifest(), separators=(",", ":"))
+    with pytest.raises(ValueError, match="yoao-extension-manifest/v1"):
+        parse_oci_plugin_manifest(
+            json.dumps(image_manifest(), separators=(",", ":")), artifact=artifact
+        )
+
+    raw_json = json.dumps(layered_container_manifest(), separators=(",", ":"))
     parsed = parse_oci_plugin_manifest(raw_json, artifact=artifact)
-    assert parsed == PluginManifest.model_validate(manifest())
+    assert parsed.plugin_id == layered_container_manifest()["plugin_id"]
+    assert parsed.artifact == artifact
 
-    with pytest.raises(ValidationError):
-        parse_oci_plugin_manifest(json.dumps(manifest()), artifact=artifact)
+    with pytest.raises(ValueError, match="must not embed artifact"):
+        parse_oci_plugin_manifest(
+            json.dumps({**layered_container_manifest(), "artifact": artifact}),
+            artifact=artifact,
+        )
 
-    missing_field = image_manifest()
+    missing_field = layered_container_manifest()
     missing_field.pop("plugin_id")
     with pytest.raises(ValidationError):
         parse_oci_plugin_manifest(json.dumps(missing_field), artifact=artifact)
@@ -292,7 +301,9 @@ def test_parse_oci_plugin_manifest_accepts_valid_and_rejects_malformed():
             raw_json[:-1] + ',"version":"2.0"}', artifact=artifact
         )
 
-    nested_dup = raw_json.replace('"models":{"cap":1}', '"models":{"cap":1,"cap":2}')
+    nested_dup = raw_json.replace(
+        '"device":"cuda"', '"device":"cuda","device":"cpu"', 1
+    )
     assert nested_dup != raw_json
     with pytest.raises(ValueError, match="duplicate JSON key"):
         parse_oci_plugin_manifest(nested_dup, artifact=artifact)
@@ -308,7 +319,7 @@ def test_parse_oci_plugin_manifest_accepts_valid_and_rejects_malformed():
         with pytest.raises(ValueError):
             parse_oci_plugin_manifest(bad_raw, artifact=artifact)
 
-    oversized = json.dumps({**image_manifest(), "publisher": "中" * 22000})
+    oversized = json.dumps({**layered_container_manifest(), "publisher": "中" * 22000})
     assert len(oversized.encode("utf-8")) > 65536
     with pytest.raises(ValueError, match="65536"):
         parse_oci_plugin_manifest(oversized, artifact=artifact)
@@ -609,14 +620,17 @@ def test_legacy_serialization_roundtrip_and_prepare_container_gate():
 
     legacy_raw = manifest()
     parsed_legacy = PluginManifest.model_validate(legacy_raw)
-    assert set(parsed_legacy.model_dump(mode="json")) == set(legacy_raw)
-    assert parse_inference_manifest(parsed_legacy.model_dump_json()) == parsed_legacy
+    assert set(legacy_raw).issubset(set(parsed_legacy.model_dump(mode="json")))
+    with pytest.raises(ValueError, match="yoao-extension-manifest/v1"):
+        parse_inference_manifest(parsed_legacy.model_dump_json())
 
     artifact = "registry.example/yolo@sha256:" + "a" * 64
     parsed_v1 = parse_oci_plugin_manifest(
         json.dumps(layered_container_manifest()), artifact=artifact
     )
-    assert parse_inference_manifest(parsed_v1.model_dump_json()) == parsed_v1
+    assert PluginManifest.model_validate_json(parsed_v1.model_dump_json()) == parsed_v1
+    with pytest.raises(ValueError, match="layered"):
+        parse_inference_manifest(parsed_v1.model_dump_json())
 
     with pytest.raises(ValueError, match="must not embed artifact"):
         parse_oci_plugin_manifest(
@@ -625,7 +639,10 @@ def test_legacy_serialization_roundtrip_and_prepare_container_gate():
         )
 
     parsed_direct = parse_inference_manifest(layered_direct_manifest(device="cpu"))
-    assert parse_inference_manifest(parsed_direct.model_dump_json()) == parsed_direct
+    assert (
+        PluginManifest.model_validate_json(parsed_direct.model_dump_json())
+        == parsed_direct
+    )
     with pytest.raises(ValidationError):
         PreparePluginInstallation(
             installation_id=uuid4(),

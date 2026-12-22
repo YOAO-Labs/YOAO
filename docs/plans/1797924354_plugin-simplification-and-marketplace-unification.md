@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一实施计划
 
-> Status: 实施中（**W1a、W1b、W2、W3a、W3b、W3 个人版本机交接与 W4 远端节点一次配对均已完成并验证**，当前推进 **W5 团队、个人与开发者合验、文档收口与计划归档**；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代[原市场计划](1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
+> Status: 已完成（**W1a、W1b、W2、W3a、W3b、W3 个人版本机交接、W4 与 W5 团队/个人/开发者联合合验均已完成并验证**；执行台账：[plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)）。本文替代并归档[原市场计划](archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md)的 PR-06a、PR-06b 和 PR-07。PR-01 至 PR-05 的交付记录见[原执行台账](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。已提交的实现可以删除，旧协议、旧数据结构和旧操作习惯不构成兼容要求。
 
 **团队部署不用配置插件密钥或白名单。个人用户不用安装 Docker、配置 SSH 或进入管理员设置。插件开发者不用编写 YOAO 鉴权代码。** 从项目发起操作，成功以回到该项目完成一次真实任务为准，不以安装作业结束或探活成功为准。
 
@@ -128,10 +128,37 @@ flowchart LR
 
 ## W5 团队、个人与开发者合验
 
-- [ ] **范围。** 依赖 W3 本机交接和 W4。只做联合验证、修复本次引入的回归和文档收口。不得把旧协议删除、调用方迁移、制品发布或生成契约推迟到这里。
-- [ ] **Unit。** 检查实际发布的配置清单、安装包、路由、OpenAPI、Web 类型、SDK 操作目录、镜像入口、Compose 挂载和设置页。逐类提交旧清单、旧字段和旧配置，确认不再生效、不触发降级。历史迁移、离线转换工具和拒绝旧输入的测试不属于运行时兼容。不能用关键词出现次数替代行为证据。
-- [ ] **Live：团队。** 新 Host 和 Compose 各完成一次不编辑插件配置、不打开安全设置的首次预测。另用存量副本完成离线切换、重启和恢复。验证管理员接入内网服务，成员直接使用已授权项目，另一项目不可用。严格部署单独核对拒绝结果。
-- [ ] **Live：个人。** 使用 W3 的同一制品证据；仅当后续变更影响本机路径时重跑。核对无 Docker、无 SSH、无需运维和新旧项目自动可用。不得用已预配的团队管理员环境代替个人工作区。
-- [ ] **Live：开发者。** 从发布的 SDK 新建格式插件并完成真实往返；用同一推理插件分别启动本机和受管实例，验证合法调用、错误凭据与重启。开发者不写平台鉴权中间件，不维护服务名名单，不为本机和团队提供两套清单。
-- [ ] **对照。** 汇总各波次同输入记录。任何常规场景需手配 YOAO 插件密钥、人工维护白名单、启用历史模式或重新实现平台认证即拒收。记录首个有效结果耗时、交互次数、错误恢复和残留进程，不用单纯减少代码行数或隐藏表单判定完成。
-- [ ] **文档与归档。** 各波次随行为更新 `README.md`、`DEV.md`、`.env.example`、ADR、`CHANGELOG.md` 的 Unreleased 和 `YOAO-Docs` 的 `plugins/`、`user-guide/`、`api/`、`dev/concepts/`。常规指南只讲启用、连接、使用和移除；严格部署、备份恢复与一次性升级放运维指南。合验通过后按[计划约定](README.md)追加 `## Outcome`，列出实际提交、证据和正式文档，再归档原市场计划并更新全部引用。
+- [x] **范围。** 依赖 W3 本机交接和 W4。只做联合验证、修复本次引入的回归和文档收口。不得把旧协议删除、调用方迁移、制品发布或生成契约推迟到这里。
+- [x] **Unit。** 检查实际发布的配置清单、安装包、路由、OpenAPI、Web 类型、SDK 操作目录、镜像入口、Compose 挂载和设置页。逐类提交旧清单、旧字段和旧配置，确认不再生效、不触发降级。历史迁移、离线转换工具和拒绝旧输入的测试不属于运行时兼容。不能用关键词出现次数替代行为证据。
+- [x] **Live：团队。** 新 Host 和 Compose 各完成一次不编辑插件配置、不打开安全设置的首次预测。另用存量副本完成离线切换、重启和恢复。验证管理员接入内网服务，成员直接使用已授权项目，另一项目不可用。严格部署单独核对拒绝结果。
+- [x] **Live：个人。** 使用 W3 的同一制品证据；仅当后续变更影响本机路径时重跑。核对无 Docker、无 SSH、无需运维和新旧项目自动可用。不得用已预配的团队管理员环境代替个人工作区。
+- [x] **Live：开发者。** 从发布的 SDK 新建格式插件并完成真实往返；用同一推理插件分别启动本机和受管实例，验证合法调用、错误凭据与重启。开发者不写平台鉴权中间件，不维护服务名名单，不为本机和团队提供两套清单。
+- [x] **对照。** 汇总各波次同输入记录。任何常规场景需手配 YOAO 插件密钥、人工维护白名单、启用历史模式或重新实现平台认证即拒收。记录首个有效结果耗时、交互次数、错误恢复和残留进程，不用单纯减少代码行数或隐藏表单判定完成。
+- [x] **文档与归档。** 各波次随行为更新 `README.md`、`DEV.md`、`.env.example`、ADR、`CHANGELOG.md` 的 Unreleased 和 `YOAO-Docs` 的 `plugins/`、`user-guide/`、`api/`、`dev/concepts/`。常规指南只讲启用、连接、使用和移除；严格部署、备份恢复与一次性升级放运维指南。合验通过后按[计划约定](README.md)追加 `## Outcome`，列出实际提交、证据和正式文档，再归档原市场计划并更新全部引用。
+
+## Outcome
+
+- Landed commits:
+  - Main repository (`ui/plugin-opt`, Alembic `bo0574 -> bo0580`):
+    - W1a: `d76f3d8f7` (`feat(format-adapters): switch format adapters to stdio-v1 and remove HTTP pipeline`)
+    - W1b: `ce46c5c38` (`feat(notifications): replace plugin container deployment with built-in outbound channels`)
+    - W2: `4f852ff28` (`feat(plugins): unify inference protocol, master key HKDF, manifest v1 and network policy (W2)`)
+    - W3a: `6fb38cb8d` (`feat(plugins): implement W3a market drawer, unified connect/edit, edition availability and async removal`)
+    - W3b: `a95b763af` (`feat(plugins): W3b trainer auto-verification and heartbeat local artifact trust (bo0579)`)
+    - W3 Personal Handoff: `5b2374dd3` (`docs(plans): record W3 personal desktop local plugin handoff evidence`)
+    - W4: `254095e84` (`feat(plugins): W4 one-time remote node pairing and automatic ephemeral-port routing (bo0580)`)
+    - W5 closure & archival: committed on `ui/plugin-opt` alongside this `Outcome`
+  - `YOAO-Labs/Plugin-SDK`: `b920794` (`feat/format-adapter-stdio`), `8561a52` (`feat/notification-builtin`), `ac6abe5` & `88298f9` (`feat/w2-protocol-manifest-auth`)
+  - `YOAO-Labs/YOAO-Plugins`: `fc4ec38` (`feat/format-adapter-stdio`), `4bb737c` (`feat/notification-builtin`), `b059496` (`feat/w2-protocol-manifest-auth`)
+  - `YOAO-Labs/YOAO-Docs`: `3f680ea` (`feat/format-adapter-stdio`), `0349b41` (`feat/notification-builtin`), `750e99f` (`feat/w2-protocol-manifest-auth`), `2bdd50b` (`feat/w3a-market-drawer-and-removal`), `68b4072` (`feat/w3b-trainer-auto-verify`), `9b2529e` (`feat/w4-remote-node-pairing`)
+- Release milestone: Not yet determined
+- User documentation: `YOAO-Labs/YOAO-Docs:plugins/` (`index.md`, `manage/index.md`, `official/format-adapter/labelme-json.md`, `protocols/notification-format-theme.md`, `sdk/*`), `YOAO-Labs/YOAO-Docs:user-guide/` (`admin/*`, `superadmin/*`, `reference/settings.md`, `reference/export-formats.md`)
+- Developer documentation: `YOAO-Labs/YOAO-Docs:api/` (871 routes synced), `YOAO-Labs/YOAO-Docs:dev/concepts/`, `YOAO-Labs/YOAO-Docs:dev/reference/env-vars.md`, `README.md`, `DEV.md`, `.env.example`
+- ADR: `docs/adr/0217-notification-channel-managed-deploy-and-personal-channels.md`
+- CHANGELOG: `CHANGELOG.md` Unreleased entries added across W1a, W1b, W2, W3a, W3b, and W4
+- Execution ledger: [plugin-opt-run-ledger.md](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)
+- Archived superseded plan: [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md)
+- Remaining work:
+  - Personal desktop three-platform adaptation, packaging, and distribution remain tracked under [1797590641_yoao-personal-desktop.md](1797590641_yoao-personal-desktop.md).
+  - Live external HTTP delivery to real production Feishu/DingTalk/WeCom/public webhook endpoints remains unverified pending vendor credentials (documented in the run ledger).
+  - Cross-repository branch merges and remote CI runs proceed upon maintainer push/PR review.

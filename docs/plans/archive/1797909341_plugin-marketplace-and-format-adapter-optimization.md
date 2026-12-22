@@ -1,6 +1,6 @@
 # 插件市场职责解耦与格式适配器即插即用实施计划
 
-> Status: 已暂停并由联合重构计划替代（`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 已完成并提交，全部保留为基线；原 `PR-06a`、`PR-06b`、`PR-07` 已暂停并由 [插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md) 承接替代）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。待新计划评审收口后归档本文。
+> Status: 已归档（由[插件体系减法与市场体验统一实施计划](../1797924354_plugin-simplification-and-marketplace-unification.md)承接并完成替代收口；`PR-01`、`PR-02`、`PR-03`、`PR-04a`、`PR-04b`、`PR-05` 保留为基线，原 `PR-06a`、`PR-06b`、`PR-07` 已由新计划的 W1a–W5 替代完成）。审阅基线为 `origin/dev`（`bdbdbe820`）。执行台账：[plugin-opt-run-ledger.md](../evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)。
 
 `/plugins` 只展示可选扩展。11 组内置格式默认可用，治理入口迁至 `/settings/system?tab=imports`。远端推理回程问题在实例详情处理，跨实例总览移至模型市场。官方外置与第三方 `format_adapter` 留在插件市场。**首期保留 HTTP 直连和容器安装，用户只需决定是安装插件，还是连接已有服务。** 运行方式由平台选择。
 
@@ -183,4 +183,12 @@ flowchart LR
 - [ ] **主仓。** 用户可见变化写入 [CHANGELOG.md](../../CHANGELOG.md) 的 `Unreleased`，不自行分配版本。配置变化同步 `.env.example` 和 `DEV.md`。`PR-02` 更新内置治理决策；`PR-04a`、`PR-06a` 记录 [ADR-0188](../adr/archive/0188-format-adapter-extension-point.md) 与 ADR-0218 的认证、安装及冻结约束变化。`PR-06b` 记录宿主可信执行边界，`PR-07` 的独立 ADR 先于实现。每个 PR 检查文档链接、格式及变更空白错误。
 - [ ] **用户指南。** 在 `YOAO-Labs/YOAO-Docs` 同步 `user-guide/reference/settings.md`、`user-guide/reference/export-formats.md`、`user-guide/superadmin/model-market.md`。按「安装」「连接已有服务」「管理」组织操作说明，区分断开、卸载与删除目录项。将角色变化、内置格式入口、回程排障、LAN 与严格档的区别、部署前提、受管授权及回收放在相应的管理指南中。
 - [ ] **插件与开发文档。** 同步 `plugins/index.md`、`plugins/manage/index.md`、`plugins/official/format-adapter/labelme-json.md`、`plugins/protocols/notification-format-theme.md`、`plugins/sdk/{index,python,cli-and-packaging,format-adapter-quickstart}.md` 和相应 `dev/concepts/`。更新 SDK 参考与路由生成产物。未通过验收的运行方式不得写成已支持。
-- [ ] **阶段收口。** 首期 7 个主仓 PR 与跨仓前置交付后，逐条核对「格式插件的用户操作与首期验收」，在本计划按 [README.md](README.md) 追加 `## Outcome`，列出已落地变更、证据台账与正式文档。单独标明 `PR-06b` 和 `PR-07` 的立项状态，不将可选能力计入首期成果。获批后链接各自的计划及架构决策，分别记录原型、验收和最终结果。
+- [ ] **阶段收口。** 首期 7 个主仓 PR 与跨仓前置交付后，逐条核对「格式插件的用户操作与首期验收」，在本计划按 [README.md](../README.md) 追加 `## Outcome`，列出已落地变更、证据台账与正式文档。单独标明 `PR-06b` 和 `PR-07` 的立项状态，不将可选能力计入首期成果。获批后链接各自的计划及架构决策，分别记录原型、验收和最终结果。
+
+## Outcome
+
+- Landed commits (`PR-01`–`PR-05` retained as baseline on `ui/plugin-opt`): `4bfdfe86b` (PR-01), `590ddd428` (PR-04b), `4b922f249` (PR-02), `bb9321583` (PR-03), `a5c5105e4` (PR-04a), `41d31bf62` (PR-05)
+- Release milestone: Not yet determined
+- Superseded by: [1797924354_plugin-simplification-and-marketplace-unification.md](../1797924354_plugin-simplification-and-marketplace-unification.md) (W1a–W5 completed and verified; `PR-06a`, `PR-06b`, and `PR-07` superseded by stdio-v1 format adapters, built-in notifications, unified manifest/master-key/policy cutover, market drawer/async removal, trainer auto-verification, and one-time remote node pairing)
+- Execution ledger: [plugin-opt-run-ledger.md](../evidence/1797909341_plugin-marketplace-and-format-adapter-optimization/plugin-opt-run-ledger.md)
+- Remaining work: None under this archived plan; follow-up desktop packaging remains tracked under [1797590641_yoao-personal-desktop.md](../1797590641_yoao-personal-desktop.md).
