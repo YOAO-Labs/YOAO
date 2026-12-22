@@ -17,8 +17,10 @@ from app.modules.labeling.format_adapter_contract import (
     builtin_format_disable_blocker_reason,
 )
 from app.modules.labeling.format_adapter_security import (
+    FormatAdapterHostDenied,
     FormatAdapterHttpClient,
     decrypt_adapter_token,
+    endpoint_allows_unauthenticated_lan,
 )
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
@@ -53,18 +55,34 @@ def format_adapter_encryption_key() -> str:
 def build_format_adapter_http_client(
     *,
     host_allowlist: Sequence[str] | None = None,
+    loopback_host_allowlist: Sequence[str] | None = None,
     allow_insecure_http_hosts: Sequence[str] | None = None,
+    security_profile: str | None = None,
 ) -> FormatAdapterHttpClient:
+    from app.services.plugin_egress_settings import (
+        get_effective_format_adapter_security_profile,
+    )
+
     return FormatAdapterHttpClient(
         host_allowlist=(
             settings.format_adapter_host_allowlist
             if host_allowlist is None
             else host_allowlist
         ),
+        loopback_host_allowlist=(
+            settings.format_adapter_loopback_host_allowlist
+            if loopback_host_allowlist is None
+            else loopback_host_allowlist
+        ),
         allow_insecure_http_hosts=(
             settings.format_adapter_allow_insecure_http_hosts
             if allow_insecure_http_hosts is None
             else allow_insecure_http_hosts
+        ),
+        security_profile=(
+            get_effective_format_adapter_security_profile()
+            if security_profile is None
+            else security_profile
         ),
     )
 
@@ -447,24 +465,46 @@ async def resolve_format_adapter(
     secret = await store.open_secret(format_id)
     if secret is None or secret.status != "active":
         raise ValueError(f"unsupported format adapter: {format_id}")
-    if not secret.auth_token_ciphertext:
-        raise ValueError(f"format adapter credentials unavailable: {format_id}")
-    auth_token = decrypt_adapter_token(
-        secret.auth_token_ciphertext,
-        format_adapter_encryption_key(),
-    )
-    from app.services.plugin_egress_settings import get_format_adapter_allowlists
+    from app.services.plugin_egress_settings import get_format_adapter_egress_policy
 
-    host_allowlist, insecure_hosts = await get_format_adapter_allowlists(db)
+    (
+        host_allowlist,
+        loopback_allowlist,
+        insecure_hosts,
+        security_profile,
+    ) = await get_format_adapter_egress_policy(db)
+    if secret.auth_method == "none":
+        lan_exempt = endpoint_allows_unauthenticated_lan(
+            secret.endpoint_url,
+            host_allowlist=host_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
+            allow_insecure_http_hosts=insecure_hosts,
+            security_profile=security_profile,
+        )
+        if not lan_exempt:
+            raise FormatAdapterHostDenied(
+                "strict_mode_requires_auth: 当前处于严格安全模式或目标非局域网地址，原免令牌格式适配器已阻止调用，请重新配置访问令牌"
+            )
+        auth_token: str | None = None
+    else:
+        if not secret.auth_token_ciphertext:
+            raise ValueError(f"format adapter credentials unavailable: {format_id}")
+        auth_token = decrypt_adapter_token(
+            secret.auth_token_ciphertext,
+            format_adapter_encryption_key(),
+        )
+    installation_id = str(secret.installation_id or plugin.installation_id or plugin.id)
     return RemoteFormatAdapter(
         descriptor_from_plugin(secret),
         endpoint_url=secret.endpoint_url,
         auth_token=auth_token,
         client=build_format_adapter_http_client(
             host_allowlist=host_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
             allow_insecure_http_hosts=insecure_hosts,
+            security_profile=security_profile,
         ),
         protocol_version=secret.protocol_version,
-        installation_id=str(plugin.id),
-        installation_revision=plugin.revision,
+        installation_id=installation_id,
+        installation_revision=secret.revision,
     )

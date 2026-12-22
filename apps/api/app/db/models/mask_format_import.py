@@ -59,6 +59,10 @@ class MaskFormatImport(Base):
     format_id: Mapped[str] = mapped_column(String(80), nullable=False)
     adapter_version: Mapped[str] = mapped_column(String(40), nullable=False)
     manifest_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    adapter_installation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    adapter_revision: Mapped[int | None] = mapped_column(nullable=True)
     staged_object_key: Mapped[str] = mapped_column(String(500), nullable=False)
     staging_ref: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     staged_sha256: Mapped[str] = mapped_column(String(64), nullable=False)

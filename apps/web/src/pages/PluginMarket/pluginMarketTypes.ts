@@ -136,12 +136,14 @@ export interface FormatAdapterOptionSchema {
 
 export interface FormatAdapterPluginRecord {
   id: string;
+  installation_id?: string | null;
   format_id: string;
   display_name: string;
   description: string | null;
   homepage: string | null;
   source_tier: PluginSourceTier;
   mode: "direct" | "managed" | "builtin";
+  auth_method?: "none" | "token";
   status: "prepared" | "active" | "disabled" | "retired";
   revision: number;
   endpoint_url: string;
@@ -585,15 +587,19 @@ export type PlatformPluginRegistrationPayload =
     }
   | {
       extensionPoint: "format_adapter";
-      displayName: string;
+      displayName?: string;
       endpointUrl: string;
-      authToken: string;
+      authToken?: string;
       mode: "direct" | "managed";
       sourceTier: ExternalPluginSourceTier;
       activateImmediately: boolean;
       description?: string;
       homepage?: string;
       manifest?: Record<string, unknown>;
+      idempotencyKey?: string;
+      replaceExisting?: boolean;
+      expectedInstallationId?: string;
+      expectedRevision?: number;
     }
   | {
       extensionPoint: "notification_channel";

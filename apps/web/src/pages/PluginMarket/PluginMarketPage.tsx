@@ -342,6 +342,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     kind: GovernanceConfirmKind;
   } | null>(null);
   const [registerPrefill, setRegisterPrefill] = useState<PlatformRegisterPrefill | null>(null);
+  const [editingFormatEntry, setEditingFormatEntry] = useState<FormatAdapterPluginRecord | null>(
+    null,
+  );
   const [syncingRemoteCatalog, setSyncingRemoteCatalog] = useState(false);
   const [refreshingCustomPluginId, setRefreshingCustomPluginId] = useState<string | null>(null);
   const [enablingRecommendedChannel, setEnablingRecommendedChannel] = useState(false);
@@ -1312,12 +1315,25 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         }
         await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
       } else if (entry.extensionPoint === "format_adapter") {
+        const expectedInstallationId = entry.raw.installation_id ?? undefined;
         if (action === "enable") {
-          await adminFormatAdaptersApi.activate(entry.primaryId, entry.revision);
+          await adminFormatAdaptersApi.activate(
+            entry.primaryId,
+            entry.revision,
+            expectedInstallationId,
+          );
         } else if (action === "disable") {
-          await adminFormatAdaptersApi.disable(entry.primaryId, entry.revision);
+          await adminFormatAdaptersApi.disable(
+            entry.primaryId,
+            entry.revision,
+            expectedInstallationId,
+          );
         } else {
-          await adminFormatAdaptersApi.retire(entry.primaryId, entry.revision);
+          await adminFormatAdaptersApi.retire(
+            entry.primaryId,
+            entry.revision,
+            expectedInstallationId,
+          );
         }
         await queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
         await queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
@@ -2881,6 +2897,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onEnableRecommendedChannelEvents={(id) => void handleEnableRecommendedChannelEvents(id)}
         registerExtensionPoint={url.register}
         registerPrefill={registerPrefill}
+        editingFormatEntry={editingFormatEntry}
         defaultProjectId={
           new URLSearchParams(search).get("project_id") ??
           new URLSearchParams(search).get("project")
@@ -2888,6 +2905,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         pluginSettings={pluginSettingsQ.data ?? null}
         onCloseRegister={() => {
           setRegisterPrefill(null);
+          setEditingFormatEntry(null);
           patchUrl({ register: "" });
         }}
         onInferenceConnected={(connected) => {
@@ -2906,16 +2924,24 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         onSubmitFormatAdapter={async (created) => {
           const payload: RegisterFormatAdapterRequest = {
             endpoint_url: created.endpointUrl,
-            auth_token: created.authToken,
+            ...(created.authToken ? { auth_token: created.authToken } : {}),
             mode: created.mode,
             source_tier: created.sourceTier,
             activate: created.activateImmediately,
-            display_name: created.displayName,
-            description: created.description,
-            homepage: created.homepage,
-            manifest: created.manifest,
+            ...(created.displayName ? { display_name: created.displayName } : {}),
+            ...(created.description ? { description: created.description } : {}),
+            ...(created.homepage ? { homepage: created.homepage } : {}),
+            ...(created.manifest ? { manifest: created.manifest } : {}),
+            ...(created.idempotencyKey ? { idempotency_key: created.idempotencyKey } : {}),
+            ...(created.replaceExisting
+              ? {
+                  replace_existing: true,
+                  expected_installation_id: created.expectedInstallationId,
+                  expected_revision: created.expectedRevision,
+                }
+              : {}),
           };
-          await adminFormatAdaptersApi.register(payload);
+          const saved = await adminFormatAdaptersApi.register(payload);
           await queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
           await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
           await queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
@@ -2923,8 +2949,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             predicate: (q) => q.queryKey.includes("formats"),
           });
           setRegisterPrefill(null);
+          setEditingFormatEntry(null);
           patchUrl({ register: "" });
-          const msg = `已连接${EXTENSION_POINT_LABELS.format_adapter}插件「${created.displayName}」`;
+          const msg = `${created.replaceExisting ? "已更新" : "已连接"}${EXTENSION_POINT_LABELS.format_adapter}插件「${saved.display_name || created.displayName || saved.format_id}」`;
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         }}
@@ -3060,6 +3087,11 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           await mutateEntryStatus(entry, "enable");
         }}
         onOpenBindChannel={(channelId) => patchUrl({ bind: channelId })}
+        onEditFormatConnection={(record) => {
+          setEditingFormatEntry(record);
+          setRegisterPrefill(null);
+          patchUrl({ detail: "", register: "format_adapter" });
+        }}
         onProbeEntry={(uid) => {
           const target = installedEntries.find((e) => e.uid === uid);
           if (!target) return;

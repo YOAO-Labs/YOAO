@@ -11,6 +11,7 @@ import type { PluginDeployModalState } from "./PluginDeployJobViews";
 import type { GovernanceConfirmKind } from "./PluginMarketModals";
 import type {
   BackendExtensionPoint,
+  FormatAdapterPluginRecord,
   FormatAdapterRegistrationPayload,
   InstalledPluginEntry,
   NotificationChannelRegistrationPayload,
@@ -93,6 +94,7 @@ export interface PluginMarketModalHostProps {
 
   registerExtensionPoint: "" | BackendExtensionPoint;
   registerPrefill: PlatformRegisterPrefill | null;
+  editingFormatEntry?: FormatAdapterPluginRecord | null;
   defaultProjectId: string | null;
   pluginSettings: PluginSettingsResponse | null;
   onCloseRegister: () => void;
@@ -124,6 +126,7 @@ export interface PluginMarketModalHostProps {
   ) => Promise<void>;
   onEnableEntry: (entry: InstalledPluginEntry) => Promise<void>;
   onOpenBindChannel: (channelId: string) => void;
+  onEditFormatConnection?: (record: FormatAdapterPluginRecord) => void;
   onProbeEntry: (uid: string) => void;
 
   confirmState: { entry: InstalledPluginEntry; kind: GovernanceConfirmKind } | null;
@@ -234,6 +237,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
               ? props.registerPrefill
               : null
           }
+          editingEntry={props.editingFormatEntry ?? null}
           onClose={props.onCloseRegister}
           onSubmit={props.onSubmitFormatAdapter}
         />
@@ -268,6 +272,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onUpdateChannel={props.onUpdateChannel}
           onEnableEntry={props.onEnableEntry}
           onOpenBindChannel={props.onOpenBindChannel}
+          onEditFormatConnection={props.onEditFormatConnection}
           onProbe={props.onProbeEntry}
           probing={props.probingUid === governanceDetailEntry?.uid}
           probeMessage={props.probeMessage}

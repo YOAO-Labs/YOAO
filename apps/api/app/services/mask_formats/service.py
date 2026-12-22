@@ -514,6 +514,12 @@ async def preflight_import(
             str(exc),
             status_code=503,
         ) from exc
+    except FormatAdapterHostDenied as exc:
+        raise MaskFormatError(
+            "format_adapter_policy_denied",
+            str(exc),
+            status_code=409,
+        ) from exc
     except ValueError as exc:
         raise MaskFormatError(
             "format_adapter_not_found", str(exc), status_code=404
@@ -587,6 +593,19 @@ async def preflight_import(
         )
     receipt = f"mfi_{secrets.token_urlsafe(32)}"
     expires_at = datetime.now(timezone.utc) + RECEIPT_TTL
+    execution_identity = (
+        adapter.execution_identity() if hasattr(adapter, "execution_identity") else None
+    )
+    adapter_installation_id = (
+        uuid.UUID(execution_identity.installation_id)
+        if execution_identity is not None and execution_identity.installation_id
+        else None
+    )
+    adapter_revision = (
+        execution_identity.installation_revision
+        if execution_identity is not None
+        else None
+    )
     data = await _transfer(
         db,
         CreateMaskFormatImport(
@@ -598,6 +617,8 @@ async def preflight_import(
             format_id=format_id,
             adapter_version=adapter.descriptor.adapter_version,
             manifest_version=adapter.descriptor.manifest_version,
+            adapter_installation_id=adapter_installation_id,
+            adapter_revision=adapter_revision,
             staged_object_key=staged_object_key,
             staging_ref=staging_ref,
             staged_sha256=staged_sha256,
@@ -619,6 +640,40 @@ async def preflight_import(
         receipt_expires_at=expires_at,
         plan=plan,
     )
+
+
+def _verify_import_adapter_identity(
+    batch: MaskFormatImportSnapshot, adapter: Any
+) -> None:
+    if (
+        batch.adapter_version != adapter.descriptor.adapter_version
+        or batch.manifest_version != adapter.descriptor.manifest_version
+    ):
+        raise MaskFormatError(
+            "format_adapter_version_conflict",
+            "format adapter changed after preflight",
+        )
+    if adapter.descriptor.runtime != "remote":
+        return
+    if batch.adapter_installation_id is None or batch.adapter_revision is None:
+        raise MaskFormatError(
+            "format_adapter_installation_missing",
+            "该外部格式导入记录缺少适配器安装身份，请重新执行预检后再提交。",
+            status_code=409,
+        )
+    identity = (
+        adapter.execution_identity() if hasattr(adapter, "execution_identity") else None
+    )
+    if (
+        identity is None
+        or identity.installation_id != str(batch.adapter_installation_id)
+        or identity.installation_revision != batch.adapter_revision
+    ):
+        raise MaskFormatError(
+            "format_adapter_installation_changed",
+            "格式适配器安装已变更或已替换，请重新执行预检后再导入。",
+            status_code=409,
+        )
 
 
 async def execute_import(
@@ -660,20 +715,19 @@ async def execute_import(
             str(exc),
             status_code=503,
         ) from exc
+    except FormatAdapterHostDenied as exc:
+        raise MaskFormatError(
+            "format_adapter_policy_denied",
+            str(exc),
+            status_code=409,
+        ) from exc
     except ValueError as exc:
         raise MaskFormatError(
             "format_adapter_not_found",
             str(exc),
             status_code=409,
         ) from exc
-    if (
-        batch.adapter_version != adapter.descriptor.adapter_version
-        or batch.manifest_version != adapter.descriptor.manifest_version
-    ):
-        raise MaskFormatError(
-            "format_adapter_version_conflict",
-            "format adapter changed after preflight",
-        )
+    _verify_import_adapter_identity(batch, adapter)
     if canonical_digest(batch.mapping_json or {}) != batch.mapping_digest:
         raise MaskFormatError(
             "format_mapping_digest_conflict", "format mapping changed"
@@ -763,12 +817,18 @@ async def resume_import(
             status_code=422,
         )
     try:
-        await resolve_format_adapter(db, batch.format_id)
+        adapter = await resolve_format_adapter(db, batch.format_id)
     except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
         raise MaskFormatError(
             "format_adapter_credentials_unavailable",
             str(exc),
             status_code=503,
+        ) from exc
+    except FormatAdapterHostDenied as exc:
+        raise MaskFormatError(
+            "format_adapter_policy_denied",
+            str(exc),
+            status_code=409,
         ) from exc
     except ValueError as exc:
         raise MaskFormatError(
@@ -776,6 +836,7 @@ async def resume_import(
             str(exc),
             status_code=409,
         ) from exc
+    _verify_import_adapter_identity(batch, adapter)
     job = await async_job_svc.create_job(
         db,
         kind=AsyncJobKind.MASK_FORMAT_IMPORT.value,

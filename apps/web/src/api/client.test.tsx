@@ -75,6 +75,16 @@ describe("apiClient upstream plugin auth vs platform session 401", () => {
     ).toBe(true);
     expect(
       isUpstreamServiceAuthError({
+        error_code: "plugin_auth_required",
+      }),
+    ).toBe(true);
+    expect(
+      isUpstreamServiceAuthError({
+        error_code: "plugin_auth_failed",
+      }),
+    ).toBe(true);
+    expect(
+      isUpstreamServiceAuthError({
         reason: "backend_auth_failed",
       }),
     ).toBe(true);

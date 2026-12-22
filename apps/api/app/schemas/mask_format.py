@@ -137,6 +137,8 @@ class MaskFormatPlan(BaseModel):
     direction: MaskFormatDirection
     adapter_version: str
     manifest_version: str
+    adapter_installation_id: str | None = None
+    adapter_revision: int | None = None
     media_type: str
     loss_class: MaskFormatLossClass
     staged_object_key: str | None = None

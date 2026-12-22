@@ -247,6 +247,7 @@ class Settings(BaseSettings):
         "notification_channel_allow_insecure_http_hosts",
         "personal_notification_egress_host_allowlist",
         "format_adapter_host_allowlist",
+        "format_adapter_loopback_host_allowlist",
         "format_adapter_allow_insecure_http_hosts",
         "inference_plugin_private_host_allowlist",
         "inference_plugin_loopback_host_allowlist",
@@ -352,6 +353,7 @@ class Settings(BaseSettings):
     plugin_security_profile: Literal["strict", "lan"] = "strict"
     plugin_lan_policy_enabled: bool = False
     format_adapter_host_allowlist: Annotated[list[str], NoDecode] = []
+    format_adapter_loopback_host_allowlist: Annotated[list[str], NoDecode] = []
     format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []
     inference_plugin_loopback_host_allowlist: Annotated[list[str], NoDecode] = []

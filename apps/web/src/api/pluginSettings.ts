@@ -4,6 +4,7 @@ export type PluginAllowlistKey =
   | "inference_plugin_private_host_allowlist"
   | "inference_plugin_loopback_host_allowlist"
   | "format_adapter_host_allowlist"
+  | "format_adapter_loopback_host_allowlist"
   | "format_adapter_allow_insecure_http_hosts"
   | "notification_channel_host_allowlist"
   | "notification_channel_allow_insecure_http_hosts"
@@ -36,6 +37,7 @@ export interface PluginRuntimeReadiness {
   plugin_security_profile?: "strict" | "lan";
   plugin_lan_policy_enabled?: boolean;
   effective_inference_security_profile?: "strict" | "lan";
+  effective_format_adapter_security_profile?: "strict" | "lan";
   plugin_security_profile_source?: "deployment";
   training_enabled: boolean;
   training_heartbeat_timeout_seconds: number;

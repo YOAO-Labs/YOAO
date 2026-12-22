@@ -92,6 +92,12 @@ async def run_mask_format_import(
             staged_sha256 = batch.staged_sha256
             adapter_version = batch.adapter_version
             manifest_version = batch.manifest_version
+            expected_installation_id = (
+                str(batch.adapter_installation_id)
+                if batch.adapter_installation_id is not None
+                else None
+            )
+            expected_installation_revision = batch.adapter_revision
             mapping_digest = batch.mapping_digest
             options_digest = batch.options_digest
             plan_digest = batch.plan_digest
@@ -107,6 +113,20 @@ async def run_mask_format_import(
             if hasattr(adapter, "execution_identity")
             else None
         )
+        if adapter.descriptor.runtime == "remote":
+            if (
+                expected_installation_id is None
+                or expected_installation_revision is None
+            ):
+                raise RuntimeError("format_adapter_installation_missing")
+            if (
+                initial_execution_identity is None
+                or initial_execution_identity.installation_id
+                != expected_installation_id
+                or initial_execution_identity.installation_revision
+                != expected_installation_revision
+            ):
+                raise RuntimeError("format_adapter_installation_changed")
 
         async with AsyncExitStack() as stack:
             materialize_db = await stack.enter_async_context(session_factory())
@@ -183,7 +203,7 @@ async def run_mask_format_import(
                     try:
                         try:
                             adapter = await resolve_format_adapter(db, format_id)
-                        except ValueError as exc:
+                        except Exception as exc:
                             raise _BatchExecutionAbort(str(exc)) from exc
                         if (
                             adapter.descriptor.adapter_version != adapter_version
@@ -197,6 +217,16 @@ async def run_mask_format_import(
                             if hasattr(adapter, "execution_identity")
                             else None
                         )
+                        if adapter.descriptor.runtime == "remote" and (
+                            current_identity is None
+                            or current_identity.installation_id
+                            != expected_installation_id
+                            or current_identity.installation_revision
+                            != expected_installation_revision
+                        ):
+                            raise _BatchExecutionAbort(
+                                "format_adapter_installation_changed"
+                            )
                         if (
                             initial_execution_identity is not None
                             and current_identity != initial_execution_identity

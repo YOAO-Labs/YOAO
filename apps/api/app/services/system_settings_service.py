@@ -409,6 +409,12 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "format_adapter_host_allowlist",
         effect="格式适配器插件私网主机出网白名单；留空仅允许公网 HTTPS。",
     ),
+    "format_adapter_loopback_host_allowlist": SettingSpec(
+        "format_adapter_loopback_host_allowlist",
+        "json",
+        "format_adapter_loopback_host_allowlist",
+        effect="格式适配器本机回环主机白名单（如 127.0.0.1、::1、localhost）；仅批准回环目标，不自动放行明文 HTTP。",
+    ),
     "format_adapter_allow_insecure_http_hosts": SettingSpec(
         "format_adapter_allow_insecure_http_hosts",
         "json",
@@ -445,6 +451,7 @@ PLUGIN_ALLOWLIST_KEYS: tuple[str, ...] = (
     "inference_plugin_private_host_allowlist",
     "inference_plugin_loopback_host_allowlist",
     "format_adapter_host_allowlist",
+    "format_adapter_loopback_host_allowlist",
     "format_adapter_allow_insecure_http_hosts",
     "notification_channel_host_allowlist",
     "notification_channel_allow_insecure_http_hosts",

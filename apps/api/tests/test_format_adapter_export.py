@@ -162,6 +162,8 @@ def _snapshot(targets, *, mask=False, adapter_version="1.0.0"):
                 "format_id": PLUGIN,
                 "adapter_version": adapter_version,
                 "manifest_version": "1",
+                "installation_id": "11111111-1111-4111-8111-111111111111",
+                "revision": 1,
             }
         }
     return snapshot
@@ -241,6 +243,8 @@ class _Plugin:
                 dns_resolver=lambda _host: [address],
                 transport=httpx.MockTransport(handler),
             ),
+            installation_id="11111111-1111-4111-8111-111111111111",
+            installation_revision=1,
         )
 
         async def resolve(_db, format_id):
@@ -301,6 +305,8 @@ async def test_plugin_target_is_rendered_beside_builtin_target(monkeypatch):
             "format_id": PLUGIN,
             "adapter_version": "1.0.0",
             "manifest_version": "1",
+            "installation_id": "11111111-1111-4111-8111-111111111111",
+            "revision": 1,
             "skipped_mask_annotations": 0,
         }
     }

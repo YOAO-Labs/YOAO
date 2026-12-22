@@ -366,6 +366,8 @@ class CreateMaskFormatImport(_Command):
     format_id: StrictStr
     adapter_version: StrictStr
     manifest_version: StrictStr
+    adapter_installation_id: uuid.UUID | None = None
+    adapter_revision: StrictInt | None = None
     staged_object_key: StrictStr
     staging_ref: dict[str, object]
     staged_sha256: StrictStr
@@ -648,6 +650,8 @@ class MaskFormatImportSnapshot(_ClosedModel):
     format_id: StrictStr
     adapter_version: StrictStr
     manifest_version: StrictStr
+    adapter_installation_id: uuid.UUID | None = None
+    adapter_revision: StrictInt | None = None
     staged_object_key: StrictStr
     staging_ref: dict[str, object] | None
     staged_sha256: StrictStr

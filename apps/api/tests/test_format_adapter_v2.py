@@ -522,8 +522,8 @@ async def test_register_v1_and_v2_plugins_and_directional_formats_and_options(
 
     monkeypatch.setattr(
         format_adapter_api,
-        "validate_adapter_endpoint_url",
-        lambda url, **_kw: ("http", "v1.plugin.test", 80, "", "93.184.216.34"),
+        "evaluate_adapter_endpoint",
+        lambda url, **_kw: ("http", "v1.plugin.test", 80, "", ["93.184.216.34"], False),
     )
     monkeypatch.setattr(
         format_adapter_api,
@@ -1011,6 +1011,8 @@ def _v2_snapshot(
                 "format_id": plugin_id,
                 "adapter_version": "2.0.0",
                 "manifest_version": "1",
+                "installation_id": "22222222-2222-4222-8222-222222222222",
+                "revision": 1,
             }
         }
     return snap
@@ -1136,6 +1138,8 @@ def _install_v2_export_plugin(
             transport=httpx.MockTransport(handler),
         ),
         protocol_version=protocol_version,
+        installation_id="22222222-2222-4222-8222-222222222222",
+        installation_revision=1,
     )
 
     async def resolve(_db, requested_id: str):

@@ -40,6 +40,10 @@
 
 ### Added
 
+- 格式适配器局域网免认证接入、可选认证与安装身份冻结（前向 Alembic 迁移 `bo0573`）：
+  - 新增 `POST /api/v1/admin/format-adapters/connect/inspect` 无状态地址识别接口，支持裸 `IP:port` 自动补 `http://` 探测 `yoao-format-adapter/v1` 与 `v2` 服务；「连接已有服务」在启用局域网双开关（`PLUGIN_SECURITY_PROFILE=lan` + `PLUGIN_LAN_POLICY_ENABLED=true`）且目标为私网/回环时支持仅填地址单步连接，无需预先配置 `FORMAT_ADAPTER_ENCRYPTION_KEY`。
+  - 新增格式适配器专属回环白名单 `FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST`（并在「设置 → 插件安全」中支持独立读写与重置），严格档下独立区分回环与明文 HTTP 授权；接入 `host_guard` 拨号期全地址校验与容器回环排障提示。
+  - 引入不可复用 `installation_id`、单调递增 `revision`、`auth_method`（`none` / `token`）及幂等登记与受控替换，并将 `installation_id` 与 `revision` 冻结至外部格式导入计划、批次与导出快照，阻止同版本端点替换后旧作业数据外发至新服务；上游 `401/403` 返回结构化 `plugin_auth_required` / `plugin_auth_failed` / `strict_mode_requires_auth` 供原地重试，不触发平台登录失效。
 - 全模态数据集接入与存储管理体验升级（前向 Alembic 迁移 `bo0572`，详见 [ADR-0220](docs/adr/0220-multimodal-dataset-source-intake-and-execution-ownership.md)）：
   - **全模态 `DatasetSource` 后端闭环**：新增 `GET /api/v1/dataset-sources/capabilities` 权威能力表与只读 `GET /api/v1/storage-locations/{location_id}/scan-nodes` 扫描节点自动发现接口，`POST /api/v1/storage-connections` 同步返回服务端核验的 `location_id`；将图像、视频（5 GiB）、3D 点云（512 MiB，支持 PCD/PLY/BIN/LAS）与多模态（`lidar/` + `camera/` + `calib/` 增量 Scene 组帧与多视角相机授权读取）统一纳入受控目录、S3 兼容存储、合资格 SFTP 与站点 Agent（`extended_reads` 能力协商）的 `reference` 与 `managed_copy` 链路，并支持视频引用派生播放、Worker 分段续租围栏以及首次人工确认入库后的延迟 24 小时 `pure_additions` 定时同步交接。
   - **统一新建与追加向导及共享来源体验**：新建向导重构为「基本信息（定模态与坐标系）→ 接入方式（多文件/ZIP/挂载存储源）→ 传输或预检」，追加数据自动继承既有模态与坐标系；收敛数据集顶栏、空态与仪表盘入口为单一「新建数据集」，移除独立「接入服务器目录」弹窗、旧版手填连接器 Tab 与跨页 `sessionStorage` 草稿恢复区（保留后端 `POST /api/v1/datasets/{dataset_id}/import-from-connection` 与 SDK 契约）；共享来源表单自动隐藏并静默绑定单在线节点，按模态生成大小写无关格式胶囊，右侧内联懒加载目录树与原地二级弹窗新建 S3/SFTP/受控目录连接；首次扫描自动只读预检并提供纯新增「确认入库（N 项）」直通按钮。

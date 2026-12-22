@@ -574,6 +574,7 @@ watched_tags = ["*"]
 "PATCH /api/v1/users/{user_id}/role" = { status = "covered" }
 "PATCH /api/v1/videos/{dataset_item_id}/chapters/{chapter_id}" = { status = "covered" }
 "POST /api/v1/admin/format-adapters" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/format-adapters/connect/inspect" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/activate" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/disable" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/probe" = { status = "uncovered", reason = "not-implemented" }

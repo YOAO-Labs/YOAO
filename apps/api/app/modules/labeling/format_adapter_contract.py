@@ -1136,12 +1136,14 @@ class FormatAdapterPluginRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID
+    installation_id: uuid.UUID | None = None
     format_id: str
     display_name: str
     description: str | None = None
     homepage: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     mode: Literal["direct", "managed", "builtin"]
+    auth_method: Literal["none", "token"] = "token"
     status: Literal["prepared", "active", "disabled", "retired"]
     revision: int
     endpoint_url: str
@@ -1170,7 +1172,12 @@ class FormatAdapterPluginRecord(BaseModel):
 class FormatAdapterPluginSecret(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    installation_id: uuid.UUID | None = None
+    revision: int = 1
     format_id: str
+    mode: Literal["direct", "managed"] = "direct"
+    source_tier: Literal["official", "third_party"] = "third_party"
+    auth_method: Literal["none", "token"] = "token"
     status: Literal["prepared", "active", "disabled", "retired"]
     endpoint_url: str
     auth_token_ciphertext: str | None = None

@@ -30,6 +30,18 @@ const MOCK_SETTINGS: PluginSettingsResponse = {
       updated_by: "admin",
     },
     {
+      key: "format_adapter_loopback_host_allowlist",
+      group: "format_adapter",
+      label: "格式适配器本机回环白名单",
+      env_var: "FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST",
+      description: "仅本机调试直连格式适配器时显式放行",
+      entries: [],
+      deployment_default: [],
+      source: "deployment",
+      updated_at: null,
+      updated_by: null,
+    },
+    {
       key: "plugin_catalog_source_host_allowlist",
       group: "catalog",
       label: "URL 第三方插件源白名单",
@@ -106,6 +118,30 @@ describe("PluginSecuritySettingsSection", () => {
 
     expect(await screen.findByText(/不允许放行回环地址/)).toBeTruthy();
     expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it("allows loopback entries in format_adapter_loopback_host_allowlist", async () => {
+    const updateSpy = vi
+      .spyOn(pluginSettingsApi, "updateAllowlists")
+      .mockResolvedValue(MOCK_SETTINGS);
+    renderSection();
+
+    await screen.findByText("10.0.1.0/24");
+    fireEvent.click(screen.getByRole("radio", { name: "格式适配器" }));
+    fireEvent.change(await screen.findByLabelText("添加条目到格式适配器本机回环白名单"), {
+      target: { value: "127.0.0.1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存覆盖" }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({
+        expected_version: "v1-abc",
+        allowlists: {
+          format_adapter_loopback_host_allowlist: ["127.0.0.1"],
+        },
+      });
+    });
   });
 
   it("distinguishes effective LAN mode from legacy display-only lan profile", async () => {

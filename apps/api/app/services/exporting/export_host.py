@@ -512,9 +512,18 @@ class ZipExportSink:
 async def resolve_frozen_remote_adapter(
     db: Any, record: Mapping[str, Any]
 ) -> MaskFormatAdapter:
-    """Resolve and verify the exact frozen plugin version bound at freeze time."""
+    """Resolve and verify the exact frozen plugin installation bound at freeze time."""
     from app.services.mask_formats.dynamic_registry import resolve_format_adapter
 
+    expected_installation_id = record.get("installation_id")
+    expected_revision = record.get("revision")
+    if (
+        not isinstance(expected_installation_id, str)
+        or not expected_installation_id
+        or type(expected_revision) is not int
+        or expected_revision < 1
+    ):
+        raise ContentError("image_export_format_adapter_installation_missing")
     try:
         adapter = await resolve_format_adapter(db, record["format_id"])
     except (ValueError, *_REMOTE_UNAVAILABLE):
@@ -525,6 +534,15 @@ async def resolve_frozen_remote_adapter(
     if (descriptor.adapter_version, descriptor.manifest_version) != (
         record["adapter_version"],
         record["manifest_version"],
+    ):
+        raise ContentError("image_export_format_adapter_changed")
+    identity = (
+        adapter.execution_identity() if hasattr(adapter, "execution_identity") else None
+    )
+    if (
+        identity is None
+        or identity.installation_id != expected_installation_id
+        or identity.installation_revision != expected_revision
     ):
         raise ContentError("image_export_format_adapter_changed")
     return adapter

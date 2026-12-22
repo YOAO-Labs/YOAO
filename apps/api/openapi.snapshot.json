@@ -23499,6 +23499,15 @@
             "title": "Adapter Version",
             "type": "string"
           },
+          "auth_method": {
+            "default": "token",
+            "enum": [
+              "none",
+              "token"
+            ],
+            "title": "Auth Method",
+            "type": "string"
+          },
           "can_disable": {
             "default": true,
             "title": "Can Disable",
@@ -23634,6 +23643,18 @@
               }
             ],
             "title": "Import Spec"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
           },
           "manifest": {
             "anyOf": [
@@ -23781,6 +23802,17 @@
               }
             ],
             "title": "Detail"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
           },
           "format_id": {
             "title": "Format Id",
@@ -28391,6 +28423,296 @@
           "image_digest"
         ],
         "title": "InitializationRuntime",
+        "type": "object"
+      },
+      "InspectFormatAdapterRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "auth_token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "InspectFormatAdapterRequest",
+        "type": "object"
+      },
+      "InspectFormatAdapterResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter Version"
+          },
+          "auth_required": {
+            "default": false,
+            "title": "Auth Required",
+            "type": "boolean"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "effective_security_profile": {
+            "enum": [
+              "strict",
+              "lan"
+            ],
+            "title": "Effective Security Profile",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "existing_endpoint_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Endpoint Url"
+          },
+          "existing_installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Installation Id"
+          },
+          "existing_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "managed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Mode"
+          },
+          "existing_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Revision"
+          },
+          "existing_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "prepared",
+                  "active",
+                  "disabled",
+                  "retired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Status"
+          },
+          "format_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format Id"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Description"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "boolean"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "lan_unauthenticated_allowed": {
+            "title": "Lan Unauthenticated Allowed",
+            "type": "boolean"
+          },
+          "manifest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Version"
+          },
+          "media_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Types",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "normalized_url": {
+            "title": "Normalized Url",
+            "type": "string"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Version"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "auth_required",
+              "auth_failed",
+              "unreachable",
+              "invalid_setup"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "normalized_url",
+          "effective_security_profile",
+          "lan_unauthenticated_allowed",
+          "healthy"
+        ],
+        "title": "InspectFormatAdapterResponse",
         "type": "object"
       },
       "InspectedManifestSummaryOut": {
@@ -35733,6 +36055,28 @@
       "MaskFormatPlan": {
         "additionalProperties": false,
         "properties": {
+          "adapter_installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter Installation Id"
+          },
+          "adapter_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter Revision"
+          },
           "adapter_version": {
             "title": "Adapter Version",
             "type": "string"
@@ -43422,6 +43766,7 @@
               "inference_plugin_private_host_allowlist",
               "inference_plugin_loopback_host_allowlist",
               "format_adapter_host_allowlist",
+              "format_adapter_loopback_host_allowlist",
               "format_adapter_allow_insecure_http_hosts",
               "notification_channel_host_allowlist",
               "notification_channel_allow_insecure_http_hosts",
@@ -43496,6 +43841,7 @@
                 "inference_plugin_private_host_allowlist",
                 "inference_plugin_loopback_host_allowlist",
                 "format_adapter_host_allowlist",
+                "format_adapter_loopback_host_allowlist",
                 "format_adapter_allow_insecure_http_hosts",
                 "notification_channel_host_allowlist",
                 "notification_channel_allow_insecure_http_hosts",
@@ -46014,6 +46360,15 @@
       },
       "PluginRuntimeReadinessOut": {
         "properties": {
+          "effective_format_adapter_security_profile": {
+            "default": "strict",
+            "enum": [
+              "strict",
+              "lan"
+            ],
+            "title": "Effective Format Adapter Security Profile",
+            "type": "string"
+          },
           "effective_inference_security_profile": {
             "default": "strict",
             "enum": [
@@ -56061,10 +56416,16 @@
             "type": "boolean"
           },
           "auth_token": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Auth Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
           },
           "description": {
             "anyOf": [
@@ -56094,6 +56455,31 @@
             "title": "Endpoint Url",
             "type": "string"
           },
+          "expected_installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Installation Id"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "homepage": {
             "anyOf": [
               {
@@ -56104,6 +56490,19 @@
               }
             ],
             "title": "Homepage"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
           },
           "manifest": {
             "anyOf": [
@@ -56126,6 +56525,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "replace_existing": {
+            "default": false,
+            "title": "Replace Existing",
+            "type": "boolean"
+          },
           "source_tier": {
             "default": "third_party",
             "enum": [
@@ -56137,8 +56541,7 @@
           }
         },
         "required": [
-          "endpoint_url",
-          "auth_token"
+          "endpoint_url"
         ],
         "title": "RegisterFormatAdapterRequest",
         "type": "object"
@@ -80429,6 +80832,18 @@
       "TransitionFormatAdapterRequest": {
         "additionalProperties": false,
         "properties": {
+          "expected_installation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Installation Id"
+          },
           "expected_revision": {
             "maximum": 2147483647.0,
             "minimum": 1.0,
@@ -88016,6 +88431,52 @@
           }
         ],
         "summary": "Register Format Adapter Plugin",
+        "tags": [
+          "format-adapters"
+        ]
+      }
+    },
+    "/api/v1/admin/format-adapters/connect/inspect": {
+      "post": {
+        "operationId": "inspect_format_adapter_address_api_v1_admin_format_adapters_connect_inspect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectFormatAdapterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectFormatAdapterResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Format Adapter Address",
         "tags": [
           "format-adapters"
         ]
@@ -128145,6 +128606,7 @@
                 "inference_plugin_private_host_allowlist",
                 "inference_plugin_loopback_host_allowlist",
                 "format_adapter_host_allowlist",
+                "format_adapter_loopback_host_allowlist",
                 "format_adapter_allow_insecure_http_hosts",
                 "notification_channel_host_allowlist",
                 "notification_channel_allow_insecure_http_hosts",

@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 875,
+  "operation_count": 876,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -2907,6 +2907,7 @@
               "inference_plugin_private_host_allowlist",
               "inference_plugin_loopback_host_allowlist",
               "format_adapter_host_allowlist",
+              "format_adapter_loopback_host_allowlist",
               "format_adapter_allow_insecure_http_hosts",
               "notification_channel_host_allowlist",
               "notification_channel_allow_insecure_http_hosts",
@@ -34836,6 +34837,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/RegisterFormatAdapterRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/format-adapters/connect/inspect",
+      "method": "POST",
+      "path": "/api/v1/admin/format-adapters/connect/inspect",
+      "operation_id": "inspect_format_adapter_address_api_v1_admin_format_adapters_connect_inspect_post",
+      "summary": "Inspect Format Adapter Address",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectFormatAdapterResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InspectFormatAdapterRequest"
             }
           }
         }

@@ -112,6 +112,9 @@ export interface GovernanceInstanceDetailModalProps {
   ) => Promise<void> | void;
   onEnableEntry?: (entry: InstalledPluginEntry) => Promise<void> | void;
   onOpenBindChannel?: (channelId: string) => void;
+  onEditFormatConnection?: (
+    record: Extract<InstalledPluginEntry, { extensionPoint: "format_adapter" }>["raw"],
+  ) => void;
   onProbe: (uid: string) => void;
   probing: boolean;
   probeMessage: string | null;
@@ -129,6 +132,7 @@ export function GovernanceInstanceDetailModal({
   onUpdateChannel,
   onEnableEntry,
   onOpenBindChannel,
+  onEditFormatConnection,
   onProbe,
   probing,
   probeMessage,
@@ -1103,15 +1107,44 @@ export function GovernanceInstanceDetailModal({
 
         {entry.extensionPoint === "format_adapter" && (
           <section className="flex flex-col gap-2.5 border-t border-border pt-4">
-            <h3 className="m-0 text-sm font-semibold text-foreground">
-              {entry.runtimeKind === "builtin"
-                ? "进程内内置格式能力与选项 Schema"
-                : "动态导入导出选项 Schema 预览"}
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="m-0 text-sm font-semibold text-foreground">
+                {entry.runtimeKind === "builtin"
+                  ? "进程内内置格式能力与选项 Schema"
+                  : "连接信息与动态导入导出选项"}
+              </h3>
+              {entry.runtimeKind !== "builtin" && onEditFormatConnection && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  onClick={() => onEditFormatConnection(entry.raw)}
+                >
+                  <Icon name="link" size={12} />
+                  {isRetired ? "重新连接服务" : "修改连接"}
+                </Button>
+              )}
+            </div>
+            {entry.runtimeKind !== "builtin" && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  认证方式：
+                  <span className="text-foreground">
+                    {entry.raw.auth_method === "none" ? "局域网免令牌" : "Bearer Token"}
+                  </span>
+                </span>
+                {entry.raw.installation_id && (
+                  <span>
+                    安装身份：
+                    <span className="font-mono text-foreground">{entry.raw.installation_id}</span>
+                  </span>
+                )}
+              </div>
+            )}
             <p className="m-0 text-xs text-muted-foreground">
               {entry.runtimeKind === "builtin"
                 ? "随平台进程内加载，无需外部容器部署或共享凭据。启用后自动出现在对应项目模态的导入、预测与导出列表中；停用后隐藏，已落库历史标注保持完整可读。"
-                : "启用后自动注入项目导入向导与图片项目导出弹窗；停用后立即从新作业列表中隐藏，已落库历史标注仍完整可读。"}
+                : "启用后自动注入项目导入向导与图片项目导出弹窗；修改连接将重新核验端点并生成新安装身份；断开仅撤销平台登记与凭据，不停止外部服务。"}
             </p>
             {entry.requiredBy.length > 0 && (
               <div

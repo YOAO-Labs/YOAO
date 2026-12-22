@@ -694,6 +694,7 @@ PluginAllowlistKey = Literal[
     "inference_plugin_private_host_allowlist",
     "inference_plugin_loopback_host_allowlist",
     "format_adapter_host_allowlist",
+    "format_adapter_loopback_host_allowlist",
     "format_adapter_allow_insecure_http_hosts",
     "notification_channel_host_allowlist",
     "notification_channel_allow_insecure_http_hosts",
@@ -722,6 +723,7 @@ class PluginRuntimeReadinessOut(BaseModel):
     plugin_security_profile: Literal["strict", "lan"] = "strict"
     plugin_lan_policy_enabled: bool = False
     effective_inference_security_profile: Literal["strict", "lan"] = "strict"
+    effective_format_adapter_security_profile: Literal["strict", "lan"] = "strict"
     plugin_security_profile_source: Literal["deployment"] = "deployment"
     training_enabled: bool
     training_heartbeat_timeout_seconds: int

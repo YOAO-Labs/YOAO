@@ -8,11 +8,19 @@ import json
 import re
 import socket
 from collections.abc import Callable, Sequence
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from yoao_inference.host_guard import (
+    _embedded_ipv4_targets,
+    _hard_blocked as _guard_hard_blocked,
+    _is_loopback_hostname,
+    is_loopback_url,
+    is_running_in_container,
+)
 
 from app.modules.labeling.format_adapter_contract import (
     FormatAdapterExportRenderRequest,
@@ -36,6 +44,7 @@ _MAX_ALLOWLIST_ENTRIES = 256
 _MAX_ALLOWLIST_ENTRY_LENGTH = 253
 
 DnsResolver = Callable[[str], list[str]]
+EffectiveSecurityProfile = Literal["strict", "lan"]
 
 
 class FormatAdapterKeyNotConfigured(RuntimeError):
@@ -57,9 +66,18 @@ class FormatAdapterAllowlistInvalid(ValueError):
 class FormatAdapterHttpError(RuntimeError):
     """External format adapter returned an invalid or failed HTTP response."""
 
-    def __init__(self, message: str, *, status_code: int = 502) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 502,
+        error_code: str | None = None,
+        upstream_status: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.error_code = error_code
+        self.upstream_status = upstream_status
 
 
 def _fernet(key: str | bytes) -> MultiFernet:
@@ -238,17 +256,6 @@ def _address_matches_entries(
     return False
 
 
-def _hard_blocked(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    unwrapped = _unwrap_ip(address)
-    return (
-        unwrapped.is_loopback
-        or unwrapped.is_link_local
-        or unwrapped.is_multicast
-        or unwrapped.is_unspecified
-        or unwrapped.is_reserved
-    )
-
-
 def _default_dns_resolve(host: str) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
@@ -266,13 +273,88 @@ def _default_dns_resolve(host: str) -> list[str]:
     return results
 
 
-def validate_adapter_endpoint_url(
+def normalize_adapter_address(raw: str) -> str:
+    if type(raw) is not str:
+        raise FormatAdapterHostDenied("endpoint_url must be a valid URL string")
+    trimmed = raw.strip()
+    if not trimmed:
+        raise FormatAdapterHostDenied("endpoint_url cannot be empty")
+    candidate = trimmed if "://" in trimmed else f"http://{trimmed}"
+    if len(candidate) > 512 or any(
+        ord(ch) < 0x21 or ord(ch) > 0x7E for ch in candidate
+    ):
+        raise FormatAdapterHostDenied(
+            "endpoint_url contains invalid characters or exceeds 512 chars"
+        )
+    try:
+        parsed = urlsplit(candidate)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise FormatAdapterHostDenied("endpoint_url is malformed") from exc
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or "?" in candidate
+        or "#" in candidate
+        or parsed.netloc.endswith(":")
+    ):
+        raise FormatAdapterHostDenied(
+            "endpoint_url must be http(s) without credentials, query, or fragment"
+        )
+    if port is not None and not 1 <= port <= 65535:
+        raise FormatAdapterHostDenied("endpoint_url port is out of range")
+    return candidate.rstrip("/")
+
+
+def _classify_target_addresses(
+    hostname: str,
+    resolved: Sequence[str],
+) -> tuple[list[str], bool, bool]:
+    pinned_ips: list[str] = []
+    all_local_or_private = True
+    any_loopback = _is_loopback_hostname(hostname)
+    for raw_ip in resolved:
+        try:
+            parsed_ip = ipaddress.ip_address(raw_ip)
+            addr = _unwrap_ip(parsed_ip)
+        except ValueError as exc:
+            raise FormatAdapterHostDenied("DNS returned invalid IP") from exc
+        if _guard_hard_blocked(parsed_ip):
+            raise FormatAdapterHostDenied(
+                f"endpoint IP {parsed_ip} is blocked (link-local/metadata/multicast/reserved)"
+            )
+        targets = (
+            (addr, *_embedded_ipv4_targets(parsed_ip))
+            if isinstance(parsed_ip, ipaddress.IPv6Address)
+            else (addr,)
+        )
+        for target_addr in targets:
+            if target_addr.is_loopback:
+                any_loopback = True
+            elif target_addr.is_private or not target_addr.is_global:
+                pass
+            else:
+                all_local_or_private = False
+        pinned_ips.append(str(addr))
+    if not pinned_ips:
+        raise FormatAdapterHostDenied("no valid IP address resolved for endpoint")
+    return pinned_ips, all_local_or_private, any_loopback
+
+
+def evaluate_adapter_endpoint(
     url: str,
     *,
     host_allowlist: Sequence[str] = (),
+    loopback_host_allowlist: Sequence[str] = (),
     allow_insecure_http_hosts: Sequence[str] = (),
+    security_profile: str = "strict",
     dns_resolver: DnsResolver | None = None,
-) -> tuple[str, str, int, str, str]:
+) -> tuple[str, str, int, str, list[str], bool]:
     if type(url) is not str or not url or url != url.strip() or len(url) > 512:
         raise FormatAdapterHostDenied(
             "endpoint_url must be a valid URL up to 512 chars"
@@ -292,6 +374,8 @@ def validate_adapter_endpoint_url(
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
+        or "?" in url
+        or "#" in url
         or parsed.netloc.endswith(":")
     ):
         raise FormatAdapterHostDenied(
@@ -300,46 +384,121 @@ def validate_adapter_endpoint_url(
     if port is not None and not 1 <= port <= 65535:
         raise FormatAdapterHostDenied("endpoint_url port is out of range")
 
-    allowlist = normalize_adapter_allowlist(host_allowlist)
-    insecure_hosts = normalize_adapter_allowlist(allow_insecure_http_hosts)
-    if parsed.scheme == "http" and not _host_matches_entries(hostname, insecure_hosts):
+    normalized_profile = str(security_profile or "strict").strip().lower()
+    if normalized_profile not in {"strict", "lan"}:
         raise FormatAdapterHostDenied(
-            "http:// endpoint requires explicit insecure-http host allowlist"
+            f"unsupported security profile: {security_profile!r}"
         )
+
+    private_allowlist = normalize_adapter_allowlist(host_allowlist)
+    loopback_allowlist = normalize_adapter_allowlist(loopback_host_allowlist)
+    insecure_hosts = normalize_adapter_allowlist(allow_insecure_http_hosts)
 
     resolver = dns_resolver or _default_dns_resolve
     try:
-        literal = _unwrap_ip(ipaddress.ip_address(hostname))
-        resolved = [str(literal)]
+        literal = ipaddress.ip_address(hostname)
+        resolved = [
+            hostname if isinstance(literal, ipaddress.IPv6Address) else str(literal)
+        ]
     except ValueError:
         resolved = resolver(hostname)
 
-    pinned_ip: str | None = None
-    host_allowed = _host_matches_entries(hostname, allowlist)
-    for raw_ip in resolved:
-        try:
-            addr = _unwrap_ip(ipaddress.ip_address(raw_ip))
-        except ValueError as exc:
-            raise FormatAdapterHostDenied("DNS returned invalid IP") from exc
-        if _hard_blocked(addr):
-            if not (
-                addr.is_loopback
-                and (host_allowed or _address_matches_entries(addr, allowlist))
-            ):
-                raise FormatAdapterHostDenied(f"endpoint IP {addr} is blocked")
-        elif addr.is_private or not addr.is_global:
-            if not (host_allowed or _address_matches_entries(addr, allowlist)):
-                raise FormatAdapterHostDenied(
-                    "private endpoint IP requires FORMAT_ADAPTER_HOST_ALLOWLIST"
-                )
-        if pinned_ip is None:
-            pinned_ip = str(addr)
-    if pinned_ip is None:
-        raise FormatAdapterHostDenied("no valid IP address resolved for endpoint")
+    pinned_ips, all_local_or_private, any_loopback = _classify_target_addresses(
+        hostname, resolved
+    )
+    lan_exempt = normalized_profile == "lan" and all_local_or_private
+
+    if not lan_exempt:
+        private_host_allowed = _host_matches_entries(hostname, private_allowlist)
+        loopback_host_allowed = _host_matches_entries(hostname, loopback_allowlist)
+        if _is_loopback_hostname(hostname) and not loopback_host_allowed:
+            raise FormatAdapterHostDenied(
+                "loopback endpoint requires FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST"
+            )
+        for raw_ip in resolved:
+            parsed_ip = ipaddress.ip_address(raw_ip)
+            addr = _unwrap_ip(parsed_ip)
+            targets = (
+                (addr, *_embedded_ipv4_targets(parsed_ip))
+                if isinstance(parsed_ip, ipaddress.IPv6Address)
+                else (addr,)
+            )
+            for target_addr in targets:
+                if target_addr.is_loopback:
+                    if not (
+                        loopback_host_allowed
+                        or _address_matches_entries(target_addr, loopback_allowlist)
+                    ):
+                        raise FormatAdapterHostDenied(
+                            "loopback endpoint IP requires FORMAT_ADAPTER_LOOPBACK_HOST_ALLOWLIST"
+                        )
+                elif target_addr.is_private or not target_addr.is_global:
+                    if not (
+                        private_host_allowed
+                        or _address_matches_entries(target_addr, private_allowlist)
+                    ):
+                        raise FormatAdapterHostDenied(
+                            "private endpoint IP requires FORMAT_ADAPTER_HOST_ALLOWLIST"
+                        )
+        if parsed.scheme == "http" and not _host_matches_entries(
+            hostname, insecure_hosts
+        ):
+            raise FormatAdapterHostDenied(
+                "http:// endpoint requires explicit insecure-http host allowlist"
+            )
 
     effective_port = port or (443 if parsed.scheme == "https" else 80)
     base_path = parsed.path.rstrip("/")
-    return parsed.scheme, hostname, effective_port, base_path, pinned_ip
+    return (
+        parsed.scheme,
+        hostname,
+        effective_port,
+        base_path,
+        pinned_ips,
+        lan_exempt,
+    )
+
+
+def validate_adapter_endpoint_url(
+    url: str,
+    *,
+    host_allowlist: Sequence[str] = (),
+    loopback_host_allowlist: Sequence[str] = (),
+    allow_insecure_http_hosts: Sequence[str] = (),
+    security_profile: str = "strict",
+    dns_resolver: DnsResolver | None = None,
+) -> tuple[str, str, int, str, str]:
+    scheme, hostname, effective_port, base_path, pinned_ips, _lan_exempt = (
+        evaluate_adapter_endpoint(
+            url,
+            host_allowlist=host_allowlist,
+            loopback_host_allowlist=loopback_host_allowlist,
+            allow_insecure_http_hosts=allow_insecure_http_hosts,
+            security_profile=security_profile,
+            dns_resolver=dns_resolver,
+        )
+    )
+    return scheme, hostname, effective_port, base_path, pinned_ips[0]
+
+
+def endpoint_allows_unauthenticated_lan(
+    url: str,
+    *,
+    host_allowlist: Sequence[str] = (),
+    loopback_host_allowlist: Sequence[str] = (),
+    allow_insecure_http_hosts: Sequence[str] = (),
+    security_profile: str = "strict",
+    dns_resolver: DnsResolver | None = None,
+) -> bool:
+    _, _, _, _, _, lan_exempt = evaluate_adapter_endpoint(
+        url,
+        host_allowlist=host_allowlist,
+        loopback_host_allowlist=loopback_host_allowlist,
+        allow_insecure_http_hosts=allow_insecure_http_hosts,
+        security_profile=security_profile,
+        dns_resolver=dns_resolver,
+    )
+    return lan_exempt
 
 
 def _pinned_target(
@@ -360,6 +519,169 @@ def _pinned_target(
     return url, headers, extensions
 
 
+@contextmanager
+def _map_httpcore_errors():
+    import httpcore
+
+    mapping = {
+        httpcore.TimeoutException: httpx.TimeoutException,
+        httpcore.ConnectTimeout: httpx.ConnectTimeout,
+        httpcore.ReadTimeout: httpx.ReadTimeout,
+        httpcore.WriteTimeout: httpx.WriteTimeout,
+        httpcore.PoolTimeout: httpx.PoolTimeout,
+        httpcore.NetworkError: httpx.NetworkError,
+        httpcore.ConnectError: httpx.ConnectError,
+        httpcore.ReadError: httpx.ReadError,
+        httpcore.WriteError: httpx.WriteError,
+        httpcore.ProxyError: httpx.ProxyError,
+        httpcore.UnsupportedProtocol: httpx.UnsupportedProtocol,
+        httpcore.ProtocolError: httpx.ProtocolError,
+        httpcore.LocalProtocolError: httpx.LocalProtocolError,
+        httpcore.RemoteProtocolError: httpx.RemoteProtocolError,
+    }
+    try:
+        yield
+    except FormatAdapterHostDenied:
+        raise
+    except Exception as exc:
+        mapped = None
+        for from_exc, to_exc in mapping.items():
+            if isinstance(exc, from_exc):
+                mapped = to_exc
+        if mapped is None:
+            raise
+        raise mapped(str(exc)) from exc
+
+
+def _build_dial_pinned_transport(
+    *,
+    scheme: str,
+    hostname: str,
+    base_path: str,
+    host_allowlist: Sequence[str],
+    loopback_host_allowlist: Sequence[str],
+    allow_insecure_http_hosts: Sequence[str],
+    security_profile: str,
+    dns_resolver: DnsResolver | None,
+) -> httpx.AsyncBaseTransport:
+    import httpcore
+
+    class _PinnedFormatBackend(httpcore.AsyncNetworkBackend):
+        def __init__(self) -> None:
+            self._inner = httpcore.AnyIOBackend()
+
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,
+            local_address: str | None = None,
+            socket_options=None,
+        ):
+            target_host = f"[{hostname}]" if ":" in hostname else hostname
+            probe_url = f"{scheme}://{target_host}:{port}{base_path}"
+            _, _, _, _, pinned_ips, _ = evaluate_adapter_endpoint(
+                probe_url,
+                host_allowlist=host_allowlist,
+                loopback_host_allowlist=loopback_host_allowlist,
+                allow_insecure_http_hosts=allow_insecure_http_hosts,
+                security_profile=security_profile,
+                dns_resolver=dns_resolver,
+            )
+            last_error: Exception | None = None
+            for ip in pinned_ips:
+                try:
+                    return await self._inner.connect_tcp(
+                        ip,
+                        port,
+                        timeout=timeout,
+                        local_address=local_address,
+                        socket_options=socket_options,
+                    )
+                except Exception as exc:
+                    last_error = exc
+            if last_error is not None:
+                raise last_error
+            raise FormatAdapterHostDenied("format adapter target could not be reached")
+
+        async def connect_unix_socket(
+            self,
+            path: str,
+            timeout: float | None = None,
+            socket_options=None,
+        ):
+            raise FormatAdapterHostDenied(
+                "unix sockets are forbidden for format adapters"
+            )
+
+        async def sleep(self, seconds: float) -> None:
+            await self._inner.sleep(seconds)
+
+    pool = httpcore.AsyncConnectionPool(
+        network_backend=_PinnedFormatBackend(), retries=0
+    )
+
+    class _PinnedStream(httpx.AsyncByteStream):
+        def __init__(self, stream) -> None:
+            self._stream = stream
+
+        async def __aiter__(self):
+            with _map_httpcore_errors():
+                async for part in self._stream:
+                    yield part
+
+        async def aclose(self) -> None:
+            if hasattr(self._stream, "aclose"):
+                with _map_httpcore_errors():
+                    await self._stream.aclose()
+
+    class _PinnedFormatTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            extensions = dict(request.extensions)
+            if request.url.scheme == "https" and "sni_hostname" not in extensions:
+                extensions["sni_hostname"] = hostname
+            req = httpcore.Request(
+                method=request.method.encode("ascii"),
+                url=httpcore.URL(
+                    scheme=request.url.scheme.encode("ascii"),
+                    host=request.url.raw_host,
+                    port=request.url.port,
+                    target=request.url.raw_path,
+                ),
+                headers=request.headers.raw,
+                content=request.stream,
+                extensions=extensions,
+            )
+            with _map_httpcore_errors():
+                resp = await pool.handle_async_request(req)
+            return httpx.Response(
+                status_code=resp.status,
+                headers=resp.headers,
+                stream=_PinnedStream(resp.stream),
+                extensions=resp.extensions,
+            )
+
+        async def aclose(self) -> None:
+            await pool.aclose()
+
+    return _PinnedFormatTransport()
+
+
+def _format_connect_error_message(
+    endpoint_url: str, exc: Exception, action: str
+) -> str:
+    if (
+        isinstance(exc, httpx.ConnectError)
+        and is_loopback_url(endpoint_url)
+        and is_running_in_container()
+    ):
+        return (
+            f"无法连接 {endpoint_url}（{action}）：平台当前运行在容器内，容器内的 127.0.0.1 / localhost "
+            "指向容器自身而非宿主机；请改填宿主机局域网 IP、docker 网桥地址或 host.docker.internal。"
+        )
+    return f"format adapter {action} request failed: {exc}"
+
+
 async def _read_bounded_body(response: httpx.Response, *, max_bytes: int) -> bytes:
     buf = bytearray()
     async for chunk in response.aiter_bytes():
@@ -377,7 +699,9 @@ class FormatAdapterHttpClient:
         self,
         *,
         host_allowlist: Sequence[str] = (),
+        loopback_host_allowlist: Sequence[str] = (),
         allow_insecure_http_hosts: Sequence[str] = (),
+        security_profile: str = "strict",
         dns_resolver: DnsResolver | None = None,
         connect_timeout: float = 3.0,
         setup_timeout: float = 10.0,
@@ -385,42 +709,79 @@ class FormatAdapterHttpClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._host_allowlist = tuple(host_allowlist)
+        self._loopback_host_allowlist = tuple(loopback_host_allowlist)
         self._allow_insecure_http_hosts = tuple(allow_insecure_http_hosts)
+        self._security_profile = str(security_profile or "strict").strip().lower()
         self._dns_resolver = dns_resolver
         self._connect_timeout = connect_timeout
         self._setup_timeout = setup_timeout
         self._execute_timeout = execute_timeout
         self._transport = transport
 
-    def _client(self, *, read_timeout: float) -> httpx.AsyncClient:
+    def _client(
+        self,
+        *,
+        read_timeout: float,
+        scheme: str,
+        hostname: str,
+        base_path: str,
+    ) -> httpx.AsyncClient:
         timeout = httpx.Timeout(
             connect=self._connect_timeout,
             read=read_timeout,
             write=read_timeout,
             pool=self._connect_timeout,
         )
+        transport = (
+            self._transport
+            if self._transport is not None
+            else _build_dial_pinned_transport(
+                scheme=scheme,
+                hostname=hostname,
+                base_path=base_path,
+                host_allowlist=self._host_allowlist,
+                loopback_host_allowlist=self._loopback_host_allowlist,
+                allow_insecure_http_hosts=self._allow_insecure_http_hosts,
+                security_profile=self._security_profile,
+                dns_resolver=self._dns_resolver,
+            )
+        )
         return httpx.AsyncClient(
             timeout=timeout,
             follow_redirects=False,
             trust_env=False,
-            transport=self._transport,
+            transport=transport,
         )
 
     def _resolve(
         self, endpoint_url: str, suffix: str
-    ) -> tuple[str, dict[str, str], dict[str, Any]]:
-        scheme, hostname, port, base_path, pinned_ip = validate_adapter_endpoint_url(
-            endpoint_url,
-            host_allowlist=self._host_allowlist,
-            allow_insecure_http_hosts=self._allow_insecure_http_hosts,
-            dns_resolver=self._dns_resolver,
+    ) -> tuple[str, dict[str, str], dict[str, Any], str, str, str]:
+        scheme, hostname, port, base_path, pinned_ips, _lan_exempt = (
+            evaluate_adapter_endpoint(
+                endpoint_url,
+                host_allowlist=self._host_allowlist,
+                loopback_host_allowlist=self._loopback_host_allowlist,
+                allow_insecure_http_hosts=self._allow_insecure_http_hosts,
+                security_profile=self._security_profile,
+                dns_resolver=self._dns_resolver,
+            )
         )
-        return _pinned_target(scheme, hostname, port, base_path, pinned_ip, suffix)
+        url, headers, extensions = _pinned_target(
+            scheme, hostname, port, base_path, pinned_ips[0], suffix
+        )
+        return url, headers, extensions, scheme, hostname, base_path
 
     async def check_health(self, endpoint_url: str) -> bool:
-        url, headers, extensions = self._resolve(endpoint_url, "/health")
+        url, headers, extensions, scheme, hostname, base_path = self._resolve(
+            endpoint_url, "/health"
+        )
         try:
-            async with self._client(read_timeout=self._setup_timeout) as client:
+            async with self._client(
+                read_timeout=self._setup_timeout,
+                scheme=scheme,
+                hostname=hostname,
+                base_path=base_path,
+            ) as client:
                 async with client.stream(
                     "GET", url, headers=headers, extensions=extensions
                 ) as response:
@@ -431,16 +792,26 @@ class FormatAdapterHttpClient:
                     )
             data = json.loads(body.decode("utf-8"))
             return isinstance(data, dict) and data.get("status") == "ok"
+        except FormatAdapterHostDenied:
+            raise
         except Exception:
             return False
 
     async def fetch_setup(
-        self, endpoint_url: str, auth_token: str
+        self, endpoint_url: str, auth_token: str | None = None
     ) -> FormatAdapterSetupResponseAny:
-        url, headers, extensions = self._resolve(endpoint_url, "/setup")
-        headers["Authorization"] = f"Bearer {auth_token}"
+        url, headers, extensions, scheme, hostname, base_path = self._resolve(
+            endpoint_url, "/setup"
+        )
+        if auth_token is not None:
+            headers["Authorization"] = f"Bearer {auth_token}"
         try:
-            async with self._client(read_timeout=self._setup_timeout) as client:
+            async with self._client(
+                read_timeout=self._setup_timeout,
+                scheme=scheme,
+                hostname=hostname,
+                base_path=base_path,
+            ) as client:
                 async with client.stream(
                     "GET", url, headers=headers, extensions=extensions
                 ) as response:
@@ -448,15 +819,32 @@ class FormatAdapterHttpClient:
                         response, max_bytes=MAX_SETUP_RESPONSE_BYTES
                     )
                     status_code = response.status_code
-        except FormatAdapterHttpError:
+        except (FormatAdapterHttpError, FormatAdapterHostDenied):
             raise
         except httpx.HTTPError as exc:
             raise FormatAdapterHttpError(
-                f"format adapter /setup request failed: {exc}", status_code=502
+                _format_connect_error_message(endpoint_url, exc, "/setup"),
+                status_code=502,
             ) from exc
         if status_code in {401, 403}:
+            error_code = (
+                "plugin_auth_required" if auth_token is None else "plugin_auth_failed"
+            )
+            message = (
+                "格式适配器要求提供访问令牌（Bearer Token）"
+                if auth_token is None
+                else "格式适配器拒绝访问令牌，请核对 Bearer Token 后重试"
+            )
             raise FormatAdapterHttpError(
-                "format adapter /setup rejected bearer token", status_code=502
+                message,
+                status_code=status_code,
+                error_code=error_code,
+                upstream_status=status_code,
+            )
+        if status_code in {301, 302, 303, 307, 308}:
+            raise FormatAdapterHttpError(
+                f"format adapter /setup redirect rejected (HTTP {status_code})",
+                status_code=502,
             )
         if status_code != 200:
             raise FormatAdapterHttpError(
@@ -474,7 +862,7 @@ class FormatAdapterHttpClient:
     async def parse_import(
         self,
         endpoint_url: str,
-        auth_token: str,
+        auth_token: str | None,
         request: FormatAdapterImportParseRequest,
     ) -> FormatAdapterImportParseResponse:
         encoded = request.model_dump_json().encode("utf-8")
@@ -482,11 +870,19 @@ class FormatAdapterHttpClient:
             raise ValueError(
                 "resource_budget_exceeded:max_external_import_payload_bytes"
             )
-        url, headers, extensions = self._resolve(endpoint_url, "/import/parse")
-        headers["Authorization"] = f"Bearer {auth_token}"
+        url, headers, extensions, scheme, hostname, base_path = self._resolve(
+            endpoint_url, "/import/parse"
+        )
+        if auth_token is not None:
+            headers["Authorization"] = f"Bearer {auth_token}"
         headers["Content-Type"] = "application/json"
         try:
-            async with self._client(read_timeout=self._execute_timeout) as client:
+            async with self._client(
+                read_timeout=self._execute_timeout,
+                scheme=scheme,
+                hostname=hostname,
+                base_path=base_path,
+            ) as client:
                 async with client.stream(
                     "POST",
                     url,
@@ -498,12 +894,24 @@ class FormatAdapterHttpClient:
                         response, max_bytes=MAX_IMPORT_RESPONSE_BYTES
                     )
                     status_code = response.status_code
-        except FormatAdapterHttpError:
+        except (FormatAdapterHttpError, FormatAdapterHostDenied):
             raise
         except httpx.HTTPError as exc:
             raise FormatAdapterHttpError(
-                f"format adapter /import/parse request failed: {exc}", status_code=502
+                _format_connect_error_message(endpoint_url, exc, "/import/parse"),
+                status_code=502,
             ) from exc
+        if status_code in {401, 403}:
+            raise FormatAdapterHttpError(
+                "format adapter /import/parse rejected credentials",
+                status_code=502,
+                error_code=(
+                    "plugin_auth_required"
+                    if auth_token is None
+                    else "plugin_auth_failed"
+                ),
+                upstream_status=status_code,
+            )
         if status_code in {400, 422}:
             detail = ""
             try:
@@ -538,7 +946,7 @@ class FormatAdapterHttpClient:
     async def render_export(
         self,
         endpoint_url: str,
-        auth_token: str,
+        auth_token: str | None,
         request: FormatAdapterExportRenderRequest,
     ) -> FormatAdapterExportRenderResponse | FormatAdapterExportRenderResponseV2:
         encoded = request.model_dump_json().encode("utf-8")
@@ -546,11 +954,19 @@ class FormatAdapterHttpClient:
             raise ValueError(
                 "resource_budget_exceeded:max_external_export_payload_bytes"
             )
-        url, headers, extensions = self._resolve(endpoint_url, "/export/render")
-        headers["Authorization"] = f"Bearer {auth_token}"
+        url, headers, extensions, scheme, hostname, base_path = self._resolve(
+            endpoint_url, "/export/render"
+        )
+        if auth_token is not None:
+            headers["Authorization"] = f"Bearer {auth_token}"
         headers["Content-Type"] = "application/json"
         try:
-            async with self._client(read_timeout=self._execute_timeout) as client:
+            async with self._client(
+                read_timeout=self._execute_timeout,
+                scheme=scheme,
+                hostname=hostname,
+                base_path=base_path,
+            ) as client:
                 async with client.stream(
                     "POST",
                     url,
@@ -562,12 +978,24 @@ class FormatAdapterHttpClient:
                         response, max_bytes=MAX_EXPORT_RESPONSE_BYTES
                     )
                     status_code = response.status_code
-        except FormatAdapterHttpError:
+        except (FormatAdapterHttpError, FormatAdapterHostDenied):
             raise
         except httpx.HTTPError as exc:
             raise FormatAdapterHttpError(
-                f"format adapter /export/render request failed: {exc}", status_code=502
+                _format_connect_error_message(endpoint_url, exc, "/export/render"),
+                status_code=502,
             ) from exc
+        if status_code in {401, 403}:
+            raise FormatAdapterHttpError(
+                "format adapter /export/render rejected credentials",
+                status_code=502,
+                error_code=(
+                    "plugin_auth_required"
+                    if auth_token is None
+                    else "plugin_auth_failed"
+                ),
+                upstream_status=status_code,
+            )
         if status_code != 200:
             raise FormatAdapterHttpError(
                 f"format adapter /export/render returned HTTP {status_code}",

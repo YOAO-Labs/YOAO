@@ -8,7 +8,6 @@ import {
   pluginSettingsApi,
   type PluginAllowlistGroup,
   type PluginAllowlistItem,
-  type PluginAllowlistKey,
 } from "@/api/pluginSettings";
 import { Alert, AlertDescription, AlertTitle } from "@/components/shadcn/ui/alert";
 import {
@@ -58,7 +57,7 @@ function validateHostEntry(raw: string, allowLoopback: boolean): string | null {
       lower === "127.0.0.1" ||
       lower === "::1")
   ) {
-    return "该白名单不允许放行回环地址（仅直连推理本机回环白名单允许）";
+    return "该白名单不允许放行回环地址（仅推理或格式适配器本机回环白名单允许）";
   }
   return null;
 }
@@ -86,7 +85,10 @@ function AllowlistEditorBlock({
 }): ReactNode {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
-  const allowLoopback = item.key === "inference_plugin_loopback_host_allowlist";
+  const allowLoopback =
+    item.key === "inference_plugin_loopback_host_allowlist" ||
+    item.key === "format_adapter_loopback_host_allowlist" ||
+    item.key === "format_adapter_allow_insecure_http_hosts";
 
   const [entries, setEntries] = useState<string[]>(item.entries);
   const [draft, setDraft] = useState("");
@@ -478,7 +480,7 @@ export function PluginSecuritySettingsSection({
                 {data.readiness.effective_inference_security_profile === "lan" ? (
                   <p className="m-0 text-xs text-muted-foreground">
                     局域网模式已生效：超管连接私网和本机 HTTP
-                    推理服务免配白名单，仍硬拒绝云元数据、链路本地地址与重定向绕过；格式适配器、通知、个人
+                    推理服务与格式适配器免配白名单且免令牌，仍硬拒绝云元数据、链路本地地址与重定向绕过；通知、个人
                     Webhook 与目录源不随之放宽。
                   </p>
                 ) : data.readiness.plugin_security_profile === "lan" ? (

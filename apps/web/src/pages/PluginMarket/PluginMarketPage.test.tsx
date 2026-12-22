@@ -669,7 +669,9 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText("自定义目录插件")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /连接已有服务/ }));
     const dialog = await screen.findByRole("dialog");
-    const nameInput = within(dialog).getByLabelText("显示名称") as HTMLInputElement;
+    expect(within(dialog).getByLabelText("服务地址")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /更多连接选项/ }));
+    const nameInput = within(dialog).getByLabelText(/显示名称/) as HTMLInputElement;
     expect(nameInput.value).toBe("Acme LabelMe");
     expect(within(dialog).queryByText("扩展点类型")).not.toBeInTheDocument();
   });
