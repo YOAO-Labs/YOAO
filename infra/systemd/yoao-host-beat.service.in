@@ -4,8 +4,9 @@ After=yoao-host-api.service
 
 [Service]
 Type=simple
+User=@HOST_USER@
+Group=@HOST_GROUP@
 WorkingDirectory=@DATA_DIR@
-EnvironmentFile=@ENV_FILE@
 Environment=ALEMBIC_AUTO_UPGRADE=false
 Environment=YOAO_DISABLE_DOTENV=1
 Environment=YOAO_RUNTIME_CONFIG=@RUNTIME_CONFIG@

@@ -24,11 +24,13 @@ from yoao_credentials import (  # noqa: E402
     check_secret_file_permissions,
     parse_env_file,
     render_plugin_deployer_systemd_units,
+    resolve_non_root_runner_identity,
 )
 from yoao_runtime_config import (  # noqa: E402
     OPTIONAL_SERVICES,
     RuntimeConfig,
     RuntimeConfigError,
+    deployer_cap_path,
     ensure_runtime_dirs,
     load_optional_runtime_config,
     load_runtime_manifest,
@@ -237,18 +239,160 @@ def build_service_env(
     launch_id: str | None = None,
 ) -> dict[str, str]:
     manifest = load_runtime_manifest(runtime_config)
-    env = manifest.build_manifest_service_env(
+    return manifest.build_manifest_service_env(
         service_name,
         base_env,
         runtime_config=runtime_config,
         launch_id=launch_id,
     )
-    if runtime_config is not None and service_name == "plugin-deployer":
-        env.setdefault(
-            "YOAO_DERIVED_CREDENTIAL_FILE",
-            str(runtime_config.deployer_credential_file),
+
+
+def _private_home_dirs(env: Mapping[str, str]) -> set[Path]:
+    homes = {Path.home(), Path(env.get("HOME") or Path.home())}
+    return {home / name for home in homes for name in (".ssh", ".docker")}
+
+
+def _needs_private_mounts(cfg: RuntimeConfig, env: Mapping[str, str]) -> bool:
+    if "plugin-deployer" in cfg.services or any(
+        env.get(key)
+        for key in (
+            "YOAO_MASTER_KEY",
+            "YOAO_MASTER_KEY_FILE",
+            "YOAO_DEPLOYER_CAP_FILE",
+            "DOCKER_HOST",
         )
-    return env
+    ):
+        return True
+    return any(
+        os.access(path, os.R_OK)
+        for path in (
+            cfg.env_file,
+            cfg.data_dir / "master.key",
+            cfg.data_dir / "plugin-keys",
+            cfg.data_dir / "plugin-deploy-operations",
+            cfg.derived_capabilities_dir,
+            cfg.secrets_dir,
+            *_private_home_dirs(env),
+            Path("/run/docker.sock"),
+        )
+    )
+
+
+def _bubblewrap() -> list[str]:
+    binary = shutil.which("bwrap") if sys.platform == "linux" else None
+    if not binary:
+        raise HostSupervisorError(
+            "host_isolation",
+            "Shared Host credentials require Linux bubblewrap (bwrap) and user namespaces.",
+        )
+    return [binary, "--unshare-user", "--cap-drop", "ALL"]
+
+
+def _worker_mounts(
+    args: list[str],
+    cfg: RuntimeConfig,
+    command: HostServiceCommand,
+    env: Mapping[str, str],
+) -> None:
+    args.extend(("--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc"))
+    args.extend(("--dev-bind", "/dev", "/dev", "--tmpfs", "/run"))
+    for resolver in ("/run/systemd/resolve", "/run/resolvconf", "/run/NetworkManager"):
+        args.extend(("--ro-bind-try", resolver, resolver))
+    for private in _private_home_dirs(env):
+        if private.is_dir():
+            args.extend(("--tmpfs", str(private.resolve())))
+    for parent in (cfg.cache_dir, cfg.tmp_dir):
+        private_dir = parent / command.name
+        private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        args.extend(("--bind", str(private_dir), str(parent)))
+
+    data_dir = cfg.data_dir
+    args.extend(("--tmpfs", str(data_dir)))
+    args.extend(("--ro-bind", str(cfg.tool_shim_dir), str(cfg.tool_shim_dir)))
+    for name in ("duckdb", "ml-backend-operations"):
+        (data_dir / name).mkdir(mode=0o700, exist_ok=True)
+    for child in data_dir.iterdir():
+        if child.name in {
+            "host",
+            "secrets",
+            "derived-capabilities",
+            "plugin-keys",
+            "plugin-deploy-operations",
+            "plugin-deployer",
+            "plugin-deployer-state",
+            "plugin-packages",
+            "systemd",
+            "backups",
+        }:
+            continue
+        if child.is_dir() and not child.is_symlink():
+            args.extend(("--bind", str(child), str(child)))
+
+    for key, value in env.items():
+        if not key.endswith("_FILE") or not value:
+            continue
+        path = Path(value)
+        if path.parent == cfg.secrets_dir and path.is_file() and not path.is_symlink():
+            args.extend(("--ro-bind", str(path), str(path)))
+
+
+def service_argv(
+    command: HostServiceCommand,
+    cfg: RuntimeConfig | None,
+    base_env: Mapping[str, str],
+    scoped_env: Mapping[str, str],
+    *,
+    detached: bool = False,
+) -> tuple[str, ...]:
+    if cfg is None or command.name == "api" or not _needs_private_mounts(cfg, base_env):
+        return command.argv
+
+    args = _bubblewrap()
+    if not detached:
+        args.append("--die-with-parent")
+    hidden = {
+        cfg.env_file,
+        cfg.data_dir / "master.key",
+        cfg.program_dir / ".env",
+        cfg.program_dir / ".env.local",
+    }
+    if command.name == "plugin-deployer":
+        args.extend(("--bind", "/", "/", "--tmpfs", str(cfg.derived_capabilities_dir)))
+        if (cfg.data_dir / "plugin-keys").is_dir():
+            args.extend(("--tmpfs", str(cfg.data_dir / "plugin-keys")))
+        protected_dir = cfg.derived_capabilities_dir
+    else:
+        _worker_mounts(args, cfg, command, scoped_env)
+        protected_dir = cfg.data_dir
+        hidden.add(cfg.path)
+        docker_host = base_env.get("DOCKER_HOST", "")
+        if docker_host.startswith("unix:///"):
+            socket = Path(docker_host.removeprefix("unix://"))
+            if socket.is_socket() and not socket.resolve().is_relative_to("/run"):
+                hidden.add(socket)
+        if selected := base_env.get("YOAO_DEPLOYER_CAP_FILE", "").strip():
+            hidden.add(Path(selected))
+
+    if selected := base_env.get("YOAO_MASTER_KEY_FILE", "").strip():
+        hidden.add(Path(command.cwd) / selected)
+    manifest = load_runtime_manifest(cfg)
+    for key in manifest.ROLE_CREDENTIALS.keys() & scoped_env.keys():
+        path = Path(scoped_env[key])
+        if (
+            cfg.derived_capabilities_dir.is_symlink()
+            or path.parent.is_symlink()
+            or path.is_symlink()
+        ):
+            raise HostSupervisorError(command.name, f"Invalid role credential: {path}")
+        args.extend(("--ro-bind-try", str(path.parent), str(path.parent)))
+
+    denied = cfg.state_dir / ".inaccessible"
+    denied.touch(mode=0)
+    for path in hidden:
+        if path.is_file() or path.is_socket():
+            args.extend(("--ro-bind", str(denied), str(path.resolve())))
+    args.extend(("--remount-ro", str(protected_dir)))
+    return (*args, "--chdir", command.cwd, "--", *command.argv)
 
 
 def _parse_allowed_ports(raw: str) -> list[int]:
@@ -308,6 +452,9 @@ def verify_plugin_deployer_preflight(
             return run_cmd(list(cmd), timeout=timeout)
         return subprocess.run(
             list(cmd),
+            env=build_service_env(
+                "plugin-deployer", os.environ, runtime_config=runtime_config
+            ),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -324,44 +471,19 @@ def verify_plugin_deployer_preflight(
             else "Plugin deployer runner must run as a non-root host user (euid=0 rejected)",
         )
 
-    derived_file = env_map.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
-    if not derived_file and runtime_config is not None:
-        derived_file = str(runtime_config.deployer_credential_file)
-    if not derived_file:
-        data_dir_env = env_map.get("YOAO_DATA_DIR", "").strip()
-        if data_dir_env:
-            derived_file = str(
-                Path(data_dir_env) / "derived-capabilities" / "deployer-runner.cap"
-            )
-    if not derived_file:
-        raw_sr = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
-        if raw_sr:
-            candidate = (
-                Path(raw_sr).parent / "derived-capabilities" / "deployer-runner.cap"
-            )
-            if candidate.exists():
-                derived_file = str(candidate)
-    if not derived_file:
-        derived_file = str(
-            Path.home()
-            / ".local"
-            / "share"
-            / "yoao"
-            / "derived-capabilities"
-            / "deployer-runner.cap"
-        )
-
-    perm_err = check_secret_file_permissions(Path(derived_file))
-    if perm_err:
+    cap_file = deployer_cap_path(env_map, runtime_config)
+    if cap_file is None:
+        record("deployer_token", False, "No deployer capability configured")
+    elif perm_err := check_secret_file_permissions(cap_file):
         record("deployer_token", False, perm_err)
     else:
-        val = Path(derived_file).read_text(encoding="utf-8").strip()
+        val = cap_file.read_text(encoding="utf-8").strip()
         record(
             "deployer_token",
             len(val) >= 16,
-            f"file={derived_file}"
+            f"file={cap_file}"
             if len(val) >= 16
-            else f"derived credential file too short or empty: {derived_file}",
+            else f"deployer capability too short or empty: {cap_file}",
         )
 
     raw_state_root = env_map.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
@@ -757,6 +879,33 @@ def check_host_environment(
             cfg.program_dir.is_dir(),
             f"program={cfg.program_dir} data={cfg.data_dir} cache={cfg.cache_dir} tmp={cfg.tmp_dir}",
         )
+        if _needs_private_mounts(cfg, env_map):
+            try:
+                sandbox = subprocess.run(
+                    [
+                        *_bubblewrap(),
+                        "--unshare-pid",
+                        "--ro-bind",
+                        "/",
+                        "/",
+                        "--proc",
+                        "/proc",
+                        "--",
+                        "/bin/true",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                record(
+                    "host_isolation",
+                    sandbox.returncode == 0,
+                    sandbox.stderr.strip()
+                    or "bubblewrap user, PID and mount namespaces",
+                )
+            except (HostSupervisorError, OSError, subprocess.TimeoutExpired) as exc:
+                record("host_isolation", False, str(exc))
         py_ok = cfg.python.is_file() and os.access(cfg.python, os.X_OK)
         record("python_bin", py_ok, str(cfg.python))
         uv_ok = cfg.uv is not None and cfg.uv.is_file() and os.access(cfg.uv, os.X_OK)
@@ -900,20 +1049,20 @@ def check_host_environment(
         )
 
     docker_invocations = 0
-    default_cap_path = (
-        cfg.deployer_credential_file
-        if cfg is not None
-        else (resolved_secrets.parent / "derived-capabilities" / "deployer-runner.cap")
-    )
-    has_deployer_cap = bool(
-        env_map.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
-        or default_cap_path.is_file()
-    )
-    deployer_enabled = cfg is not None and "plugin-deployer" in cfg.services
-    if verify_docker or has_deployer_cap or deployer_enabled:
+    if cfg is not None:
+        preflight_env = build_service_env(
+            "plugin-deployer", env_map, runtime_config=cfg
+        )
+    else:
         preflight_env = dict(env_map)
-        if not preflight_env.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip():
-            preflight_env["YOAO_DERIVED_CREDENTIAL_FILE"] = str(default_cap_path)
+        preflight_env.setdefault("YOAO_DATA_DIR", str(resolved_secrets.parent))
+    cap_file = deployer_cap_path(preflight_env, cfg)
+    deployer_enabled = cfg is not None and "plugin-deployer" in cfg.services
+    if (
+        verify_docker
+        or deployer_enabled
+        or (cap_file is not None and cap_file.is_file())
+    ):
         deployer_preflight = verify_plugin_deployer_preflight(
             env_map=preflight_env,
             require_non_root=True,
@@ -958,15 +1107,23 @@ def render_host_systemd_units(
     )
     dest_dir.mkdir(parents=True, exist_ok=True)
     written: dict[str, str] = {}
+    host_identity = resolve_non_root_runner_identity()
 
     for unit_name, svc_name in (
         ("yoao-host-api.service", "api"),
         ("yoao-host-beat.service", "celery-beat"),
         ("yoao-host-worker@.service", "celery-worker"),
     ):
-        extra: dict[str, str] = {}
-        if unit_name != "yoao-host-worker@.service":
-            extra["@UNSET_ENV@"] = " ".join(manifest.service_unset_env_keys(svc_name))
+        unset = (
+            sorted(manifest.PRIVILEGED_ENV_KEYS)
+            if unit_name == "yoao-host-worker@.service"
+            else manifest.service_unset_env_keys(svc_name)
+        )
+        extra = {
+            "@HOST_USER@": host_identity["runner_user"],
+            "@HOST_GROUP@": host_identity["runner_group"],
+            "@UNSET_ENV@": " ".join(unset),
+        }
         rendered = render_unit_template(runtime_config, f"{unit_name}.in", extra=extra)
         target = dest_dir / unit_name
         target.write_text(rendered, encoding="utf-8")
@@ -1189,7 +1346,9 @@ class HostSupervisor:
                     )
                     with log_path.open("ab") as log_stream:
                         proc = subprocess.Popen(
-                            list(cmd.argv),
+                            service_argv(
+                                cmd, runtime_config, base_env, svc_env, detached=True
+                            ),
                             cwd=cmd.cwd,
                             env=svc_env,
                             stdout=log_stream,

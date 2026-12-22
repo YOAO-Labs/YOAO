@@ -33,7 +33,11 @@ from urllib.parse import urlparse
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from yoao_runtime_config import bootstrap_runner_imports, bootstrap_runner_runtime
+from yoao_runtime_config import (
+    bootstrap_runner_imports,
+    bootstrap_runner_runtime,
+    deployer_cap_path,
+)
 
 bootstrap_runner_imports(Path(__file__))
 
@@ -11135,24 +11139,8 @@ def _load_json_file(path: str | None) -> Any:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
-def _default_derived_credential_file(runtime_cfg: Any = None) -> Path:
-    if runtime_cfg is not None:
-        return Path(runtime_cfg.deployer_credential_file)
-    data_dir = os.environ.get("YOAO_DATA_DIR", "").strip()
-    if data_dir:
-        return Path(data_dir) / "derived-capabilities" / "deployer-runner.cap"
-    return (
-        Path.home()
-        / ".local"
-        / "share"
-        / "yoao"
-        / "derived-capabilities"
-        / "deployer-runner.cap"
-    )
-
-
-def _read_private_token(token_file: str) -> str:
-    target = Path(token_file).absolute()
+def _read_private_token(token_file: Path) -> str:
+    target = token_file.absolute()
     st = target.lstat()
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o077):
         raise PermissionError(
@@ -11187,7 +11175,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--token-file",
-        default=os.environ.get("YOAO_DERIVED_CREDENTIAL_FILE"),
+        type=Path,
+        default=deployer_cap_path(os.environ, runtime_cfg),
         help="0600 file containing scoped derived plugin deployer capability token",
     )
     parser.add_argument(
@@ -11310,17 +11299,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         raw_build_roots = str(default_pkg_dir)
 
-    resolved_token_file = (
-        args.token_file
-        or os.environ.get("YOAO_DERIVED_CREDENTIAL_FILE", "").strip()
-        or str(_default_derived_credential_file(runtime_cfg))
-    )
+    resolved_token_file = args.token_file
     preflight_env: dict[str, str] = {
         "PLUGIN_DEPLOYER_STATE_ROOT": str(args.state_root),
         "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
         "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
-        "YOAO_DERIVED_CREDENTIAL_FILE": str(resolved_token_file),
     }
+    if resolved_token_file is not None:
+        preflight_env["YOAO_DEPLOYER_CAP_FILE"] = str(resolved_token_file)
     if raw_build_roots.strip():
         preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
     env_allow_no_docker = os.environ.get(
@@ -11367,8 +11353,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if not keyring_path:
         for candidate in (
-            Path(resolved_token_file).parent / "gpu_lifecycle_verify_public_keys.json",
-            Path(resolved_token_file).parent.parent
+            resolved_token_file.parent / "gpu_lifecycle_verify_public_keys.json",
+            resolved_token_file.parent.parent.parent
             / "secrets"
             / "gpu_lifecycle_verify_public_keys.json",
             *(

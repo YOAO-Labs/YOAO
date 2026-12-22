@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import socket
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,6 +101,196 @@ class YoaoHostSupervisorTests(unittest.TestCase):
         gpu_env = build_service_env("celery-worker-gpu", dirty_env)
         self.assertNotIn("YOAO_MASTER_KEY", gpu_env)
         self.assertNotIn("EXPORT_EXECUTION_DATABASE_URL", gpu_env)
+
+    def test_host_filters_inherited_selectors_and_binds_each_role(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = configure_runtime(
+                path=root / "etc/runtime.json",
+                program_dir=ROOT,
+                data_dir=root / "data",
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                python=Path(sys.executable),
+                services=("plugin-deployer", "inference", "media", "mask-store"),
+            )
+            files = {
+                "YOAO_SCHEDULE_CAP_FILE": "schedule/schedule.cap",
+                "YOAO_NOTIFICATION_KEY_FILE": "notification/notification.key",
+                "YOAO_CHANNEL_CAP_FILE": "channel/channel.cap",
+                "YOAO_INFERENCE_KEY_FILE": "inference/inference.key",
+                "YOAO_DEPLOYER_CAP_FILE": "deployer/deployer-runner.cap",
+            }
+            expected = {
+                "celery-worker": {
+                    "YOAO_SCHEDULE_CAP_FILE",
+                    "YOAO_NOTIFICATION_KEY_FILE",
+                },
+                "celery-worker-cpu": {"YOAO_CHANNEL_CAP_FILE"},
+                "celery-worker-gpu": {"YOAO_CHANNEL_CAP_FILE"},
+                "inference": {"YOAO_INFERENCE_KEY_FILE"},
+                "plugin-deployer": {"YOAO_DEPLOYER_CAP_FILE"},
+            }
+            inherited = {
+                **dict.fromkeys(files, "/untrusted"),
+                "YOAO_DATA_DIR": "/untrusted",
+                "YOAO_MASTER_KEY_FILE": "/external",
+                "yoao_master_key": "inherited",
+                "YOAO_SUPERVISOR_SERVICE": "api",
+                "YOAO_RUNTIME_CONFIG": "/untrusted",
+                "DOCKER_HOST": "unix:///run/docker.sock",
+                "SSH_AUTH_SOCK": "/run/agent",
+            }
+            services = [cmd.name for cmd in build_host_service_plan(cfg)]
+            for name in ["migrate", *services]:
+                with self.subTest(service=name):
+                    env = build_service_env(name, inherited, runtime_config=cfg)
+                    self.assertEqual(env["YOAO_SUPERVISOR_SERVICE"], name)
+                    self.assertEqual(env["YOAO_DATA_DIR"], str(cfg.data_dir))
+                    self.assertEqual("YOAO_MASTER_KEY_FILE" in env, name == "api")
+                    self.assertNotIn("yoao_master_key", env)
+                    if name != "plugin-deployer":
+                        self.assertNotIn("YOAO_RUNTIME_CONFIG", env)
+                        self.assertNotIn("DOCKER_HOST", env)
+                        self.assertNotIn("SSH_AUTH_SOCK", env)
+                    self.assertEqual(
+                        {k: env[k] for k in files.keys() & env.keys()},
+                        {
+                            k: str(cfg.data_dir / "derived-capabilities" / files[k])
+                            for k in expected.get(name, ())
+                        },
+                    )
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and shutil.which("bwrap"), "Linux bubblewrap"
+    )
+    def test_host_same_uid_cli_and_foreground_mount_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            home = root / "home"
+            probe = root / "probe"
+            cfg = configure_runtime(
+                path=root / "etc/runtime.json",
+                program_dir=ROOT,
+                data_dir=data,
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                env_file=root / "etc/host.env",
+                python=probe,
+                services=("inference", "plugin-deployer"),
+            )
+            roles = {
+                "schedule": "schedule/schedule.cap",
+                "notification": "notification/notification.key",
+                "channel": "channel/channel.cap",
+                "inference": "inference/inference.key",
+                "deployer": "deployer/deployer-runner.cap",
+            }
+            protected = {
+                **{
+                    name: cfg.derived_capabilities_dir / path
+                    for name, path in roles.items()
+                },
+                "root": data / "master.key",
+                "external": root / "etc/external.key",
+                "environment": cfg.env_file,
+                "ssh": home / ".ssh/id_test",
+                "runner": cfg.runner_state_root / "private",
+                "queue": data / "plugin-deploy-operations/job",
+            }
+            for path in protected.values():
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                path.write_text("private", encoding="utf-8")
+                path.chmod(0o600)
+            cfg.env_file.write_text(
+                f"YOAO_MASTER_KEY_FILE={protected['external']}\n"
+                f"YOAO_DEPLOYER_CAP_FILE={protected['deployer']}\n",
+                encoding="utf-8",
+            )
+            (data / "media").mkdir()
+            files = {k: str(v) for k, v in protected.items()}
+            probe.write_text(
+                f"#!{sys.executable} -S\n"
+                "import json, os, sys, time\n"
+                "from pathlib import Path\n"
+                f"files = {files!r}\n"
+                "role = os.environ['YOAO_SUPERVISOR_SERVICE']\n"
+                "readable = []\n"
+                "for name, path in files.items():\n"
+                "    if role == 'plugin-deployer' and name in {'ssh', 'queue', 'runner'}: continue\n"
+                "    try: Path(path).read_bytes()\n"
+                "    except (FileNotFoundError, PermissionError): continue\n"
+                "    readable.append(name)\n"
+                "if role != 'plugin-deployer':\n"
+                "    try: Path(files['queue']).write_text('modified')\n"
+                "    except OSError: pass\n"
+                "    else: raise SystemExit('queue writable')\n"
+                "report = json.dumps([role, sorted(readable)])\n"
+                "if '--hold' in sys.argv:\n"
+                "    Path('media/report').write_text(report)\n"
+                "    time.sleep(60)\n"
+                "else: print(report)\n",
+                encoding="utf-8",
+            )
+            probe.chmod(0o700)
+            env = {**os.environ, "HOME": str(home), "YOAO_SUPERVISOR_SERVICE": "api"}
+            host_cli = [
+                sys.executable,
+                str(OPS_DIR / "yoao-host.py"),
+                "--config",
+                str(cfg.path),
+            ]
+            missing_bwrap = subprocess.run(
+                [*host_cli, "run-worker", "default"],
+                capture_output=True,
+                text=True,
+                env={**env, "PATH": str(home)},
+                timeout=10,
+            )
+            self.assertNotEqual(missing_bwrap.returncode, 0)
+            self.assertIn("host_isolation", missing_bwrap.stderr)
+
+            for command, role, expected in (
+                (
+                    ("run-worker", "default"),
+                    "celery-worker",
+                    ["notification", "schedule"],
+                ),
+                (("run-worker", "gpu"), "celery-worker-gpu", ["channel"]),
+                (("run-service", "celery-beat"), "celery-beat", []),
+                (("run-service", "inference"), "inference", ["inference"]),
+                (("run-service", "plugin-deployer"), "plugin-deployer", ["deployer"]),
+            ):
+                with self.subTest(role=role):
+                    result = subprocess.run(
+                        [*host_cli, *command],
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), [role, expected])
+
+            sup = HostSupervisor.from_runtime_config(cfg)
+            try:
+                sup.up(
+                    [
+                        HostServiceCommand(
+                            "celery-worker-cpu", (str(probe), "--hold"), str(data)
+                        )
+                    ],
+                    base_env={**env, **parse_env_file(cfg.env_file)},
+                    runtime_config=cfg,
+                )
+                self.assertEqual(
+                    json.loads((data / "media/report").read_text(encoding="utf-8")),
+                    ["celery-worker-cpu", ["channel"]],
+                )
+            finally:
+                sup.down(timeout_seconds=2)
+            self.assertEqual(protected["queue"].read_text(encoding="utf-8"), "private")
 
     def test_live_up_duplicate_block_port_conflict_redacted_logs_and_clean_down(
         self,
@@ -383,8 +577,11 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                         real_proc.wait(timeout=5)
                     except _sub.TimeoutExpired:
                         real_proc.kill()
+                        real_proc.wait(timeout=5)
+                if real_proc.stdout is not None:
+                    real_proc.stdout.close()
 
-            api_python = ROOT / "apps" / "api" / ".venv" / "bin" / "python"
+            api_python = sys.executable
             beat_env = build_service_env(
                 "celery-beat",
                 {
@@ -564,7 +761,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 f"YOAO_MASTER_KEY_FILE={master_file}\n",
                 encoding="utf-8",
             )
-            api_python = ROOT / "apps" / "api" / ".venv" / "bin" / "python"
+            api_python = sys.executable
             probe_code = (
                 "import json, sys; from app.config import Settings; "
                 "s = Settings(_env_file=sys.argv[1]); "
@@ -592,7 +789,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             )
 
             valid_env = {
-                "YOAO_DERIVED_CREDENTIAL_FILE": str(tok_file),
+                "YOAO_DEPLOYER_CAP_FILE": str(tok_file),
                 "PLUGIN_DEPLOYER_STATE_ROOT": str(state_root),
                 "PLUGIN_DEPLOYER_DOCKER_NETWORK": "yoao-plugins",
                 "PLUGIN_DEPLOYER_ALLOWED_PORTS": "18190-18191",
@@ -825,7 +1022,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "    pf = verify_plugin_deployer_preflight(env_map=os.environ, require_docker=False, runtime_config=runtime_cfg)\n"
                 "    print(json.dumps(pf))\n"
                 "    raise SystemExit(0 if pf['ok'] else 1)\n"
-                "tok = Path(os.environ['YOAO_DERIVED_CREDENTIAL_FILE']).read_text().strip()\n"
+                "tok = Path(os.environ['YOAO_DEPLOYER_CAP_FILE']).read_text().strip()\n"
                 "pair_file = Path(os.environ['PLUGIN_DEPLOYER_STATE_ROOT']) / 'paired.json'\n"
                 "while True:\n"
                 "    try:\n"
@@ -1097,7 +1294,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 self.assertEqual(pair_b.get("api_port"), port_b)
                 self.assertEqual(pair_b.get("api_url"), f"http://127.0.0.1:{port_b}")
 
-                tok = cfg_b.deployer_credential_file.read_text(encoding="utf-8").strip()
+                tok = cfg_b.deployer_cap_file.read_text(encoding="utf-8").strip()
                 req = _urlreq.Request(
                     f"http://127.0.0.1:{port_b}/pair",
                     headers={"Authorization": f"Bearer {tok}"},

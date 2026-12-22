@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from yoao_credentials import grants_plan, parse_env_file  # noqa: E402
 from yoao_host import (  # noqa: E402
+    HostServiceCommand,
     HostSupervisor,
     HostSupervisorError,
     build_host_service_plan,
@@ -21,6 +23,7 @@ from yoao_host import (  # noqa: E402
     check_host_environment,
     render_host_systemd_units,
     resolve_worker_service_name,
+    service_argv,
 )
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
@@ -166,15 +169,12 @@ def _exec_target_service(
     *,
     compact: bool | None,
     dry_run: bool,
-    env_file: Path | None,
 ) -> int:
     ensure_runtime_dirs(cfg)
     plan = build_host_service_plan(cfg, compact=compact)
     target = next((cmd for cmd in plan if cmd.name == target_name), None)
     if target is None:
         raise HostSupervisorError("run-service", f"Unknown service {target_name!r}")
-    env_map = {**os.environ, **parse_env_file(env_file or cfg.env_file)}
-    scoped_env = build_service_env(target.name, env_map, runtime_config=cfg)
     if dry_run:
         print(
             json.dumps(
@@ -187,9 +187,11 @@ def _exec_target_service(
             )
         )
         return 0
-    Path(target.cwd).mkdir(parents=True, exist_ok=True)
+    env_map = {**os.environ, **parse_env_file(cfg.env_file)}
+    scoped_env = build_service_env(target.name, env_map, runtime_config=cfg)
+    argv = service_argv(target, cfg, env_map, scoped_env)
     os.chdir(target.cwd)
-    os.execvpe(target.argv[0], list(target.argv), scoped_env)
+    os.execvpe(argv[0], argv, scoped_env)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         cfg = load_optional_runtime_config(args.config)
+        if cfg is not None and args.env_file is not None:
+            cfg = replace(cfg, env_file=args.env_file.expanduser().absolute())
 
         if args.command == "check":
             report = check_host_environment(
@@ -318,11 +322,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
             ensure_runtime_dirs(cfg)
             alembic_ini = cfg.resolve_alembic_ini()
-            mig_env = build_service_env(
-                "migrate", {**os.environ, **env_map}, runtime_config=cfg
-            )
-            proc = subprocess.run(
-                [
+            base_env = {**os.environ, **env_map}
+            mig_env = build_service_env("migrate", base_env, runtime_config=cfg)
+            migration = HostServiceCommand(
+                name="migrate",
+                argv=(
                     str(cfg.python),
                     "-m",
                     "alembic",
@@ -330,8 +334,12 @@ def main(argv: list[str] | None = None) -> int:
                     str(alembic_ini),
                     "upgrade",
                     "head",
-                ],
+                ),
                 cwd=str(alembic_ini.parent),
+            )
+            proc = subprocess.run(
+                service_argv(migration, cfg, base_env, mig_env),
+                cwd=migration.cwd,
                 env=mig_env,
                 check=False,
             )
@@ -348,7 +356,6 @@ def main(argv: list[str] | None = None) -> int:
                 cfg,
                 compact=args.compact,
                 dry_run=args.dry_run,
-                env_file=args.env_file,
             )
 
         if args.command == "run-service":
@@ -361,7 +368,6 @@ def main(argv: list[str] | None = None) -> int:
                 cfg,
                 compact=args.compact,
                 dry_run=args.dry_run,
-                env_file=args.env_file,
             )
 
         if args.command == "render-systemd":
