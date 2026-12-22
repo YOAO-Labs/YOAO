@@ -145,6 +145,7 @@ async def _seed_active_direct_plugin(
     supported_inputs: list[str],
     auth_token: str | None = None,
     asset_manifest_sha256: str | None = None,
+    terminal_drain_supported: bool = False,
 ):
     topology = InferenceTopologyData(db_session)
     inst_id = uuid.uuid4()
@@ -189,7 +190,7 @@ async def _seed_active_direct_plugin(
             "endpoint": url.rstrip("/"),
             "boot_id": f"boot-{inst_id.hex[:8]}",
             "control_epoch": None,
-            "terminal_drain_supported": False,
+            "terminal_drain_supported": terminal_drain_supported,
         },
     )
     pool = await topology.pool_for_registry(activated.registry_id)
@@ -380,6 +381,46 @@ async def test_team_vs_personal_on_demand_availability_explicit_disable_and_rout
 
 
 @pytest.mark.asyncio
+async def test_direct_quiescence_only_detaches_routing(
+    db_session, httpx_client, auth_headers, monkeypatch
+):
+    from app.api.v1 import admin_plugin_installations as installations
+
+    def reject_control(*args, **kwargs):
+        pytest.fail("Direct detach must not contact or control the provider")
+
+    monkeypatch.setattr(installations, "observe_direct_plugin_endpoint", reject_control)
+    monkeypatch.setattr(installations, "backend_control_service", reject_control)
+    activated, _ = await _seed_active_direct_plugin(
+        db_session,
+        name=f"External {uuid.uuid4().hex[:6]}",
+        url="http://127.0.0.1:29421",
+        supported_inputs=["full_image"],
+        terminal_drain_supported=True,
+    )
+    inst_id = activated.installation.installation_id
+    base = f"/api/v1/admin/ml-integrations/plugins/installations/{inst_id}"
+    disabled = await httpx_client.post(
+        f"{base}/disable",
+        headers=auth_headers,
+        json={"expected_revision": activated.installation.revision},
+    )
+    assert disabled.status_code == 200, disabled.text
+    result = await httpx_client.post(
+        f"{base}/quiesce",
+        headers=auth_headers,
+        json={"expected_revision": disabled.json()["installation"]["revision"]},
+    )
+    assert result.status_code == 200, result.text
+    lifecycle = await InferenceTopologyData(
+        db_session
+    ).get_plugin_installation_evidence(inst_id)
+    assert lifecycle["proof"]["boot_id"] == lifecycle["activation"]["boot_id"]
+    assert lifecycle["proof"]["terminal_drain_supported"] is False
+    assert not lifecycle.get("stopped")
+
+
+@pytest.mark.asyncio
 async def test_direct_credential_update_and_single_confirm_async_removal_dedup_and_recheck(
     db_session, monkeypatch
 ):
@@ -391,6 +432,7 @@ async def test_direct_credential_update_and_single_confirm_async_removal_dedup_a
         name=f"W3a Remove Svc {uuid.uuid4().hex[:6]}",
         url=f"http://127.0.0.1:{29100 + (uuid.uuid4().int % 800)}",
         supported_inputs=["full_image"],
+        terminal_drain_supported=True,
     )
     topology = InferenceTopologyData(db_session)
 
@@ -446,6 +488,7 @@ async def test_direct_credential_update_and_single_confirm_async_removal_dedup_a
     )
     assert inst_after_stop is not None
     assert inst_after_stop.installation.status == "disabled"
+    assert inst_after_stop.installation.desired_state == "stopped"
     pool_after_stop = await MLBackendService(db_session).get_pool(pool.id)
     assert pool_after_stop is not None and pool_after_stop.enabled is False
 

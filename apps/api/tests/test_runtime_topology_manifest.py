@@ -100,6 +100,7 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
         data / "plugin-deploy-operations"
     )
     assert "PLUGIN_CONTROL_API_URL" not in api_env
+    assert "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE" not in api_env
     for name in ["celery-beat", *(g.service_name for g in RUNTIME_WORKER_GROUPS)]:
         scoped = build_manifest_service_env(name, all_secrets, runtime_config=cfg)
         assert "YOAO_MASTER_KEY" not in scoped, name
@@ -119,6 +120,7 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert set(runner_env) & set(PRIVILEGED_ENV_KEYS) == {
         "PLUGIN_DEPLOY_OPERATIONS_DIR",
         "PLUGIN_DEPLOYER_STATE_ROOT",
+        "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE",
         "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
         "YOAO_DEPLOYER_CAP_FILE",
     }

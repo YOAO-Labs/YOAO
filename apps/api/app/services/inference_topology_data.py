@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -29,6 +29,7 @@ from yoao_inference_contract.topology import (
     to_record,
 )
 from yoao_inference_contract.plugin import (
+    PluginInstallation,
     PluginInstallationResponse,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
@@ -783,6 +784,20 @@ class InferenceTopologyData:
             },
         )
         return PluginInstallationResponse.model_validate(_object(row))
+
+    async def set_plugin_run_intent(
+        self, installation: PluginInstallation, desired: Literal["running", "stopped"]
+    ) -> None:
+        if installation.desired_state != desired:
+            await self.command_plugin_installation(
+                installation.installation_id,
+                installation.revision,
+                "set_desired_state",
+                {
+                    "desired_state": desired,
+                    "expected_intent_revision": installation.intent_revision,
+                },
+            )
 
     async def authorize_plugin_routing_replacement(
         self,

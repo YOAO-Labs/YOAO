@@ -3,21 +3,28 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID, uuid5
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.plugin import PluginInstallation
 
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.learning_registry_usage import registry_usage
 from app.services.plugin_deploy_operations import (
+    DeployAction,
+    DeployerConflict,
+    DeployerTargetChanged,
+    DeployerUnavailable,
+    DeployerValidationError,
     PluginDeployJobStore,
     launch_identity_snapshot,
     plugin_deploy_operations_directory,
 )
+from app.services.remote_compute_nodes import get_remote_compute_node
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +55,9 @@ class PluginRemovalJobOut(BaseModel):
 
 
 async def _stop_dispatch_immediately(
-    db: AsyncSession,
-    topology: InferenceTopologyData,
-    installation_id: UUID,
-    expected_revision: int,
-    status: str,
+    topology: InferenceTopologyData, installation: PluginInstallation
 ) -> int:
+    installation_id = installation.installation_id
     pool = await topology.pool_for_registry(installation_id)
     if pool is not None:
         members = await topology.pool_members(pool.id)
@@ -62,13 +66,16 @@ async def _stop_dispatch_immediately(
             await topology.drain_member(pool.id, installation_id)
         if pool.legacy_instance_id == installation_id and pool.enabled:
             await topology.patch_pool(pool.id, {"enabled": False})
-    next_rev = expected_revision
-    if status == "active":
+    if installation.status == "active":
         disabled = await topology.command_plugin_installation(
-            installation_id, expected_revision, "disable"
+            installation_id,
+            installation.revision,
+            "disable",
+            {"desired_state": "stopped"},
         )
-        next_rev = disabled.installation.revision
-    return next_rev
+        return disabled.installation.revision
+    await topology.set_plugin_run_intent(installation, "stopped")
+    return installation.revision
 
 
 async def _cleanup_singleton_pool(
@@ -82,6 +89,23 @@ async def _cleanup_singleton_pool(
     await topology.remove_member(pool.id, registry_id, None)
     if is_singleton:
         await topology.delete_empty_pool(pool.id)
+
+
+def direct_quiescence_evidence(
+    installation: PluginInstallation, endpoint: str, boot_id: str
+) -> dict[str, Any]:
+    operation_id = uuid5(
+        installation.installation_id, f"plugin:quiesce:direct:{boot_id}"
+    )
+    return {
+        "endpoint": endpoint,
+        "boot_id": boot_id,
+        "control_epoch": None,
+        "generation": None,
+        "operation_id": str(operation_id),
+        "pool_ids": sorted(installation.manifest.pools),
+        "terminal_drain_supported": False,
+    }
 
 
 async def _attempt_direct_retire_once(
@@ -121,9 +145,7 @@ async def _attempt_direct_retire_once(
 
     rev = inst.installation.revision
     if inst.installation.status == "active":
-        rev = await _stop_dispatch_immediately(
-            db, topology, installation_id, rev, inst.installation.status
-        )
+        rev = await _stop_dispatch_immediately(topology, inst.installation)
         await db.commit()
 
     try:
@@ -151,7 +173,6 @@ async def _attempt_direct_retire_once(
         return updated or {}
 
     try:
-        pool_ids = sorted(inst.installation.manifest.pools)
         lifecycle = await topology.get_plugin_installation_evidence(installation_id)
         if lifecycle is None:
             raise ValueError("Direct plugin lifecycle missing")
@@ -161,25 +182,13 @@ async def _attempt_direct_retire_once(
         if needs_quiesce:
             if not active_raw or not active_raw.get("boot_id"):
                 raise ValueError("Direct plugin activation evidence missing")
-            boot_id = active_raw["boot_id"]
-            endpoint = active_raw["endpoint"]
-            operation_id = uuid5(
-                NAMESPACE_URL,
-                f"yoao-plugin-quiesce:{installation_id}:direct:{boot_id}",
-            )
             quiesced = await topology.command_plugin_installation(
                 installation_id,
                 rev,
                 "quiesce",
-                {
-                    "endpoint": endpoint,
-                    "boot_id": boot_id,
-                    "control_epoch": None,
-                    "generation": None,
-                    "operation_id": str(operation_id),
-                    "pool_ids": pool_ids,
-                    "terminal_drain_supported": False,
-                },
+                direct_quiescence_evidence(
+                    inst.installation, active_raw["endpoint"], active_raw["boot_id"]
+                ),
             )
             rev = quiesced.installation.revision
         retired = await topology.command_plugin_installation(
@@ -266,9 +275,24 @@ async def reconcile_removal_job(
     if job.get("removal_kind") != "uninstall" or not job.get("deploy_job_id"):
         return job
     store = PluginDeployJobStore(plugin_deploy_operations_directory())
-    deploy_job = store.get_job(str(job["deploy_job_id"]))
-    if deploy_job is None:
-        return job
+    deploy_job_id = str(job["deploy_job_id"])
+    try:
+        deploy_job = store.read(f"{deploy_job_id}.json")
+    except FileNotFoundError:
+        if job["status"] == "uncertain":
+            return job
+        updated = await InferenceTopologyData(db).update_plugin_removal_job(
+            {
+                "id": str(job["id"]),
+                "status": "uncertain",
+                "error_code": "removal_requires_inspection",
+                "error_message": "未找到卸载作业，请核对部署节点上的实例状态。",
+            }
+        )
+        await db.commit()
+        return updated or job
+    if deploy_job["status"] == "queued" and not deploy_job["submitted"]:
+        deploy_job = store.publish(deploy_job_id)
     dj_status = str(deploy_job.get("status") or "")
     requires_inspection = bool(deploy_job.get("requires_inspection"))
     next_status: str | None = None
@@ -302,6 +326,82 @@ async def reconcile_removal_job(
         if updated is not None:
             return updated
     return job
+
+
+async def _reserve_uninstall(
+    store: PluginDeployJobStore,
+    db: AsyncSession,
+    installation: PluginInstallation,
+    expected_revision: int,
+    launch_identity: dict[str, Any],
+    admin: IdentityActorFacts,
+) -> str:
+    installation_id = str(installation.installation_id)
+    node = store.node_for_installation(
+        installation_id, owner_node_id=installation.owner_node_id
+    )
+    if node is None:
+        raise HTTPException(
+            status_code=503, detail={"error_code": "plugin_deployer_owner_offline"}
+        )
+    ssh_target = next(
+        (t for t in node["ssh_targets"] if t["installation_id"] == installation_id),
+        None,
+    )
+    payload: dict[str, Any] = {
+        "installation_id": installation_id,
+        "expected_revision": expected_revision,
+        "expected_launch_identity": launch_identity,
+    }
+    action: DeployAction = "retire_inference_container"
+    if ssh_target is not None:
+        remote_id = ssh_target["remote_node_id"]
+        remote = (
+            await get_remote_compute_node(db, UUID(remote_id)) if remote_id else None
+        )
+        if remote is None or remote["status"] != "paired":
+            raise HTTPException(
+                status_code=409, detail={"error_code": "remote_node_not_paired"}
+            )
+        action = "manage_inference_ssh"
+        payload.update(
+            operation="uninstall",
+            remote_node_id=remote_id,
+            ssh_host=remote["ssh_host"],
+            ssh_port=remote["ssh_port"],
+            ssh_username=remote["ssh_username"],
+            expected_host_key_fingerprint=remote["host_key_fingerprint"],
+            runtime_mode=installation.execution_mode,
+            host_port=ssh_target["host_port"],
+        )
+    try:
+        reserved = store.reserve(
+            action=action,
+            payload=payload,
+            requested_by_id=str(admin.id),
+            requested_by_role=admin.role,
+            expected_deployment=node["deployment"],
+            expected_runner_id=node["runner_id"],
+            expected_node_id=installation.owner_node_id,
+        )
+    except DeployerConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error_code": "plugin_deploy_conflict", "job_id": exc.job_id},
+        ) from None
+    except (DeployerTargetChanged, DeployerValidationError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deployer_target_changed",
+                "message": str(exc),
+            },
+        ) from None
+    except (DeployerUnavailable, OSError):
+        raise HTTPException(
+            status_code=503, detail={"error_code": "plugin_deployer_unavailable"}
+        ) from None
+    return reserved["id"]
 
 
 async def start_plugin_removal(
@@ -352,93 +452,67 @@ async def start_plugin_removal(
     removal_kind: Literal["uninstall", "disconnect"] = (
         "disconnect" if exec_mode == "direct" else "uninstall"
     )
-    evidence = await topology.get_plugin_installation_evidence(installation_id)
-    lifecycle = evidence.get("plugin_lifecycle") if isinstance(evidence, dict) else None
+    lifecycle = await topology.get_plugin_installation_evidence(installation_id)
     launch_id = launch_identity_snapshot(exec_mode, lifecycle)
-
     rev_after_stop = inst.installation.revision
     if not (exec_mode == "direct" and inst.installation.status == "prepared"):
-        rev_after_stop = await _stop_dispatch_immediately(
-            db,
-            topology,
-            installation_id,
-            rev_after_stop,
-            inst.installation.status,
-        )
+        try:
+            rev_after_stop = await _stop_dispatch_immediately(
+                topology, inst.installation
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=409, detail={"error_code": "plugin_installation_conflict"}
+            ) from None
 
-    deploy_job_id: str | None = None
-    initial_status = "draining"
+    deploy_job_id = None
     if removal_kind == "uninstall":
         store = PluginDeployJobStore(plugin_deploy_operations_directory())
-        ssh_target = store.ssh_target_for_installation(str(installation_id))
-        if ssh_target is not None:
-            action = "manage_inference_ssh"
-            payload: dict[str, Any] = {
-                "installation_id": str(installation_id),
-                "operation": "uninstall",
-                "expected_revision": rev_after_stop,
-                "ssh_host": ssh_target.get("ssh_host"),
-                "ssh_port": ssh_target.get("ssh_port", 22),
-                "ssh_username": ssh_target.get("ssh_username"),
-                "expected_host_key_fingerprint": ssh_target.get(
-                    "expected_host_key_fingerprint"
-                ),
-                "runtime_mode": ssh_target.get("runtime_mode", exec_mode),
-                "host_port": ssh_target.get("host_port"),
-            }
-            if launch_id:
-                payload["expected_launch_identity"] = launch_id
-            deployment = str(ssh_target.get("deployment") or "local-host")
-        else:
-            action = "retire_inference_container"
-            payload = {
-                "installation_id": str(installation_id),
-                "expected_revision": rev_after_stop,
-                "execution_mode": exec_mode,
-            }
-            if launch_id:
-                payload["expected_launch_identity"] = launch_id
-            online = store.online_nodes()
-            deployment = str(online[0]["deployment"]) if online else "local-host"
-        deploy_job = store.enqueue_job(
-            deployment=deployment,
-            action=action,
-            payload=payload,
-            requested_by=str(admin.id),
+        deploy_job_id = await _reserve_uninstall(
+            store, db, inst.installation, rev_after_stop, launch_id, admin
         )
-        deploy_job_id = str(deploy_job["id"])
-        initial_status = "removing"
 
-    job_row = await topology.enqueue_plugin_removal_job(
-        {
-            "installation_id": str(installation_id),
-            "registry_id": str(inst.registry_id),
-            "removal_kind": removal_kind,
-            "execution_mode": exec_mode,
-            "status": initial_status,
-            "deploy_job_id": deploy_job_id,
-            "expected_revision": rev_after_stop,
-            "launch_identity": launch_id,
-            "requested_by_id": str(admin.id),
-        }
-    )
-    await AuditService.log(
-        db,
-        actor=admin,
-        action=f"ml_plugin_installation.{removal_kind}_requested",
-        target_type="ml_backend",
-        target_id=str(inst.registry_id),
-        request=request,
-        status_code=202,
-        detail={
-            "installation_id": str(installation_id),
-            "removal_job_id": str(job_row["id"]),
-            "removal_kind": removal_kind,
-            "deploy_job_id": deploy_job_id,
-            "deduplicated": bool(job_row.get("deduplicated")),
-        },
-    )
-    await db.commit()
+    try:
+        job_row = await topology.enqueue_plugin_removal_job(
+            {
+                "installation_id": str(installation_id),
+                "registry_id": str(inst.registry_id),
+                "removal_kind": removal_kind,
+                "execution_mode": exec_mode,
+                "status": "removing" if deploy_job_id else "draining",
+                "deploy_job_id": deploy_job_id,
+                "expected_revision": rev_after_stop,
+                "launch_identity": launch_id,
+                "requested_by_id": str(admin.id),
+            }
+        )
+        await AuditService.log(
+            db,
+            actor=admin,
+            action=f"ml_plugin_installation.{removal_kind}_requested",
+            target_type="ml_backend",
+            target_id=str(inst.registry_id),
+            request=request,
+            status_code=202,
+            detail={
+                "installation_id": str(installation_id),
+                "removal_job_id": str(job_row["id"]),
+                "removal_kind": removal_kind,
+                "deploy_job_id": job_row["deploy_job_id"],
+                "deduplicated": bool(job_row.get("deduplicated")),
+            },
+        )
+        await db.commit()
+    except BaseException:
+        if deploy_job_id is not None:
+            store.abort_reservation(deploy_job_id)
+        raise
+
+    if deploy_job_id is not None:
+        if job_row.get("deduplicated"):
+            store.abort_reservation(deploy_job_id)
+        else:
+            store.publish(deploy_job_id)
 
     if (
         removal_kind == "disconnect"

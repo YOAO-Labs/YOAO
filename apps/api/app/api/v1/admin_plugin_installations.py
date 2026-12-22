@@ -158,13 +158,23 @@ def _gpu_error(error: GPUArbiterDispatchError) -> HTTPException:
 
 
 async def _installation(
-    db: AsyncSession, installation_id: UUID
+    db: AsyncSession, installation_id: UUID, request: Request | None = None
 ) -> PluginInstallationResponse:
     result = await InferenceTopologyData(db).get_plugin_installation(installation_id)
     if result is None:
         raise HTTPException(
             status_code=404, detail={"error_code": "plugin_installation_not_found"}
         )
+    if request is not None and result.installation.owner_node_id is not None:
+        auth = get_plugin_deployer_auth_context(request)
+        if (
+            auth.auth_kind != "super_admin"
+            and auth.node_id != result.installation.owner_node_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": "plugin_deployer_node_identity_mismatch"},
+            )
     return result
 
 
@@ -622,7 +632,7 @@ async def set_asset_approval(
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
-    installation = await _installation(db, installation_id)
+    installation = await _installation(db, installation_id, request)
     plan = installation.installation.manifest.weight_plan
     if plan is not None:
         if admin.role != PLUGIN_DEPLOYER_ROLE or data.weight_job_id is None:
@@ -796,12 +806,14 @@ async def activate(
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
-    existing = await _installation(db, installation_id)
+    existing = await _installation(db, installation_id, request)
     if existing.installation.execution_mode == "direct":
         if (
             data.receipt is not None
             or data.process_receipt is not None
             or data.qualification is not None
+            or data.recovery_mode
+            or data.expected_intent_revision is not None
         ):
             raise HTTPException(
                 status_code=422,
@@ -816,7 +828,21 @@ async def activate(
             existing=existing,
         )
 
+    auth_ctx = get_plugin_deployer_auth_context(request)
     is_uv_venv = existing.installation.execution_mode == "uv_venv"
+    if data.recovery_mode:
+        if auth_ctx.auth_kind != "node_token":
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": "plugin_offline_termination_node_auth_required"},
+            )
+        if is_uv_venv or existing.installation.desired_state != "running":
+            raise _conflict()
+        if (
+            data.expected_intent_revision is not None
+            and existing.installation.intent_revision != data.expected_intent_revision
+        ):
+            raise _conflict()
     active_receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt | None = (
         data.process_receipt if is_uv_venv else data.receipt
     )
@@ -865,14 +891,6 @@ async def activate(
             else None
         )
     )
-    if data.recovery_mode:
-        if existing.installation.desired_state != "running":
-            raise _conflict()
-        if (
-            data.expected_intent_revision is not None
-            and existing.installation.intent_revision != data.expected_intent_revision
-        ):
-            raise _conflict()
     receipt_dict = active_receipt.model_dump(mode="json")
     base_revision = saga_ctx.get("base_revision")
 
@@ -1087,8 +1105,7 @@ async def activate(
                 raise _conflict() from None
             await db.commit()
 
-    auth_ctx = get_plugin_deployer_auth_context(request)
-    if auth_ctx.auth_kind == "node_token" and auth_ctx.node_id is not None:
+    if auth_ctx.node_id is not None:
         evidence["owner_node_id"] = str(auth_ctx.node_id)
     if data.recovery_mode:
         evidence["require_desired_running"] = True
@@ -1161,7 +1178,7 @@ async def disable(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
-    await _installation(db, installation_id)
+    await _installation(db, installation_id, request)
     disable_evidence = (
         {"desired_state": data.desired_state}
         if data.desired_state is not None
@@ -1226,17 +1243,9 @@ async def set_desired_state(
     )
     await db.commit()
     if result.installation.desired_state == "stopped":
-        try:
-            from app.services.plugin_deploy_operations import (
-                PluginDeployJobStore,
-                plugin_deploy_operations_directory,
-            )
-
-            store = PluginDeployJobStore(plugin_deploy_operations_directory())
-            if store.directory.exists():
-                store.cancel_queued_recovery_for_installation(str(installation_id))
-        except Exception:
-            pass
+        store = PluginDeployJobStore(plugin_deploy_operations_directory())
+        if store.directory.exists():
+            store.cancel_queued_recovery_for_installation(str(installation_id))
     return result
 
 
@@ -1299,7 +1308,9 @@ async def quiesce(
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ):
     topology = InferenceTopologyData(db)
-    installation = await _installation(db, installation_id)
+    installation = await _installation(
+        db, installation_id, None if data.offline_termination else request
+    )
     allowed_statuses = (
         ("prepared", "disabled", "active")
         if data.offline_termination is not None
@@ -1415,12 +1426,9 @@ async def quiesce(
                     },
                 )
         prior = lifecycle.get("proof")
+        launch_evidence = launch.model_dump(mode="json")
         if isinstance(prior, dict) and prior.get("revision") == data.expected_revision:
-            if {
-                k: prior.get(k)
-                for k in launch.model_fields
-                if k in launch.model_dump(mode="json")
-            } == launch.model_dump(mode="json"):
+            if {k: prior.get(k) for k in launch_evidence} == launch_evidence:
                 await db.commit()
                 return PluginQuiesceResponse(
                     **installation.model_dump(),
@@ -1495,7 +1503,7 @@ async def quiesce(
             "pool_snapshot": pool_snapshot,
         }
         evidence = {
-            **launch.model_dump(mode="json"),
+            **launch_evidence,
             "endpoint": registry.url,
             "boot_id": old_boot_id,
             "operation_id": str(operation_id),
@@ -1541,6 +1549,14 @@ async def quiesce(
                 raise HTTPException(
                     status_code=503, detail={"error_code": "plugin_control_invalid"}
                 )
+            evidence.update(
+                control_epoch=reply.control_epoch,
+                generation=reply.generation,
+                operation_id=str(reply.operation_id),
+                pool_ids=list(reply.pool_ids),
+            )
+        else:
+            evidence.update(control_epoch=None, generation=None)
         if pool is not None:
             member = await topology.drain_member(pool.id, installation.registry_id)
             if member is None:
@@ -1558,14 +1574,6 @@ async def quiesce(
                     "termination_kind": offline_proof.termination_kind,
                 },
             )
-            evidence.update(
-                control_epoch=reply.control_epoch,
-                generation=reply.generation,
-                operation_id=str(reply.operation_id),
-                pool_ids=list(reply.pool_ids),
-            )
-        else:
-            evidence.update(control_epoch=None, generation=None)
         try:
             reconcile_summary = await topology.reconcile_offline_host_reboot_scopes(
                 installation.registry_id,
@@ -1635,136 +1643,14 @@ async def quiesce(
         registry = await topology.registry_facts(installation.registry_id)
         if registry is None:
             raise _conflict()
+        from app.services.plugin_removal import direct_quiescence_evidence
+
         activation = lifecycle.get("activation")
-        active_boot_id = (
-            activation.get("boot_id")
-            if isinstance(activation, dict)
-            and isinstance(activation.get("boot_id"), str)
-            else None
+        evidence = direct_quiescence_evidence(
+            installation.installation,
+            registry.url,
+            activation["boot_id"] if activation else "unobserved",
         )
-        active_drain_required = bool(
-            isinstance(activation, dict)
-            and activation.get("terminal_drain_supported") is True
-        )
-        observed = None
-        try:
-            observed = await observe_direct_plugin_endpoint(
-                db, installation, for_drain=True
-            )
-        except PluginObservationRejected:
-            if active_drain_required:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error_code": "plugin_endpoint_mismatch",
-                        "message": "Authenticated endpoint facts do not match the installation.",
-                    },
-                ) from None
-            observed = None
-        except (InferenceHostDenied, RuntimeError) as exc:
-            if active_drain_required:
-                if is_host_denied_error(exc):
-                    raise HTTPException(
-                        status_code=422,
-                        detail={
-                            "error_code": "plugin_installation_host_denied",
-                            "message": str(exc),
-                        },
-                    ) from None
-                raise HTTPException(
-                    status_code=503,
-                    detail={
-                        "error_code": "plugin_endpoint_unavailable",
-                        "message": str(exc),
-                    },
-                ) from None
-            observed = None
-        await db.commit()
-        if active_drain_required and (
-            observed is None or observed.get("terminal_drain_supported") is not True
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "plugin_terminal_drain_required",
-                    "message": "Direct plugin requires live terminal drain proof before quiescence.",
-                },
-            )
-        pool_ids = sorted(installation.installation.manifest.pools)
-        if observed is not None and observed.get("terminal_drain_supported") is True:
-            boot_id = observed["boot_id"]
-            operation_id = _operation_id(installation_id, "direct", boot_id, "quiesce")
-            try:
-                result = await backend_control_service(db).terminal_drain(
-                    installation.registry_id,
-                    boot_id=boot_id,
-                    operation_id=operation_id,
-                )
-            except MLBackendQuiescenceError as error:
-                raise HTTPException(
-                    status_code=503 if error.unavailable else 409,
-                    detail=error.as_detail(),
-                ) from None
-            except BackendControlOperationError as error:
-                failure = error.failure
-                raise HTTPException(
-                    status_code=failure.status_code or 502,
-                    detail=failure.detail or failure.code,
-                    headers={"Retry-After": failure.retry_after}
-                    if failure.retry_after
-                    else None,
-                ) from None
-            except BackendControlUnavailable:
-                raise HTTPException(
-                    status_code=503,
-                    detail={"error_code": "inference_backend_control_unavailable"},
-                ) from None
-            if (
-                type(result) is not dict
-                or set(result)
-                != {
-                    "registry_id",
-                    "boot_id",
-                    "operation_id",
-                    "control_epoch",
-                    "generation",
-                    "pool_ids",
-                    "unloaded",
-                }
-                or result["registry_id"] != str(installation.registry_id)
-                or result["boot_id"] != boot_id
-                or result["operation_id"] != str(operation_id)
-                or result["control_epoch"] is not None
-                or result["generation"] is not None
-                or result["pool_ids"] != pool_ids
-                or result["unloaded"] is not True
-            ):
-                raise HTTPException(
-                    status_code=503, detail={"error_code": "plugin_control_invalid"}
-                )
-            evidence = {
-                "endpoint": registry.url,
-                "boot_id": boot_id,
-                "control_epoch": None,
-                "generation": None,
-                "operation_id": str(operation_id),
-                "pool_ids": result["pool_ids"],
-                "terminal_drain_supported": True,
-            }
-        else:
-            boot_id = active_boot_id or (
-                observed["boot_id"] if observed is not None else "unobserved"
-            )
-            operation_id = _operation_id(installation_id, "direct", boot_id, "quiesce")
-            evidence = {
-                "endpoint": registry.url,
-                "boot_id": boot_id,
-                "control_epoch": None,
-                "generation": None,
-                "operation_id": str(operation_id),
-                "pool_ids": pool_ids,
-                "terminal_drain_supported": False,
-            }
         try:
             finalized = await topology.command_plugin_installation(
                 installation_id,
@@ -1796,9 +1682,8 @@ async def quiesce(
     if isinstance(prior, dict) and prior.get("revision") == data.expected_revision:
         try:
             launch = launch_model.model_validate(lifecycle["launch"])
-            if {k: prior.get(k) for k in launch.model_fields} != launch.model_dump(
-                mode="json"
-            ):
+            launch_evidence = launch.model_dump(mode="json")
+            if {k: prior.get(k) for k in launch_evidence} != launch_evidence:
                 raise ValueError("proof does not bind recorded launch")
         except ValueError:
             raise _conflict() from None
@@ -1991,7 +1876,7 @@ async def retire(
 ):
     from app.services import learning_registry_usage
 
-    installation = await _installation(db, installation_id)
+    installation = await _installation(db, installation_id, request)
     topology = InferenceTopologyData(db)
     if await topology.lock_plugin_registry(installation.registry_id) is None:
         raise HTTPException(
@@ -2032,7 +1917,7 @@ async def cancel_prepared(
 ):
     from app.services import learning_registry_usage
 
-    installation = await _installation(db, installation_id)
+    installation = await _installation(db, installation_id, request)
     topology = InferenceTopologyData(db)
     if await topology.lock_plugin_registry(installation.registry_id) is None:
         raise HTTPException(

@@ -10,6 +10,7 @@ import stat
 import sys
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import uuid
 from uuid import uuid4
 
@@ -250,6 +251,8 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             status="disabled",
             revision=3,
             source_tier="official",
+            owner_node_id=None,
+            desired_state="stopped",
             manifest=SimpleNamespace(
                 plugin_id="yoao.infer.libreyolo",
                 version="1.0.0",
@@ -271,6 +274,9 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
 
         async def get_plugin_installation(self, uid):
             return container_inst if uid == inst_id else None
+
+        async def set_plugin_run_intent(self, installation, desired):
+            installation.desired_state = desired
 
         async def get_plugin_installation_evidence(self, uid):
             return {
@@ -350,6 +356,7 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             assert r_start.status_code == 202
             body = r_start.json()
             assert body["status"] == "queued"
+            assert container_inst.installation.desired_state == "running"
             job_id = body["job_id"]
             assert job_id is not None
 
@@ -1549,7 +1556,7 @@ async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_ro
     app.include_router(settings_router, prefix="/api/v1/settings")
 
     async def fake_db():
-        yield SimpleNamespace()
+        yield SimpleNamespace(autoflush=False, scalar=AsyncMock(return_value=None))
 
     app.dependency_overrides[get_db] = fake_db
 
@@ -3120,15 +3127,13 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
         deploy_api, "collect_active_registry_ports_by_host", fake_active_ports
     )
 
-    class FakeDB:
-        async def commit(self):
-            return None
-
-        async def rollback(self):
-            return None
-
     async def fake_db():
-        yield FakeDB()
+        yield SimpleNamespace(
+            autoflush=False,
+            scalar=AsyncMock(return_value=None),
+            commit=AsyncMock(),
+            rollback=AsyncMock(),
+        )
 
     async def fake_user():
         return IdentityActorFacts(

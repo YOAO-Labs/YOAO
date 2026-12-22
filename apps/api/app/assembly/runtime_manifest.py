@@ -87,6 +87,7 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
     "PLUGIN_CATALOG_GITHUB_TOKEN": ("api",),
     "PLUGIN_DEPLOY_OPERATIONS_DIR": ("api", "plugin-deployer"),
     "PLUGIN_DEPLOYER_STATE_ROOT": ("plugin-deployer",),
+    "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE": ("plugin-deployer",),
     "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ("plugin-deployer",),
     "PLUGIN_CONTROL_API_URL": (
         "celery-worker",
