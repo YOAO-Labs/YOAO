@@ -89,3 +89,11 @@ repos:
         files: ^\.github/workflows/.*\.ya?ml$|^scripts/checks/check-workflow-names\.mjs$
         pass_filenames: false
         verbose: true
+
+      - id: api-test-hygiene
+        name: Check API test naming and config paths
+        entry: python3 scripts/checks/check_api_test_hygiene.py
+        language: system
+        files: ^(apps/api/tests/|scripts/checks/check_api_test_hygiene\.py$|scripts/tests/test_check_api_test_hygiene\.py$|scripts/ci/plan-ci\.mjs$|\.github/workflows/ci\.yml$|\.github/docs-impact-map\.json$|\.prettierignore$)
+        pass_filenames: false
+        verbose: true

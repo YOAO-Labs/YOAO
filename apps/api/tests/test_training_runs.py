@@ -1132,7 +1132,7 @@ async def test_inflight_and_resumable_runs_block_trainer_switch_and_stay_pinned_
     assert historical.json()["run"]["config"]["trainer_plugin"] == pinned_plugin
 
 
-async def test_d0d_assignment_emits_bounded_lease_ttl_and_recovers_confirmed_mid_run_checkpoint(
+async def test_assignment_emits_bounded_lease_ttl_and_recovers_confirmed_mid_run_checkpoint(
     db_session,
     super_admin,
     httpx_client,

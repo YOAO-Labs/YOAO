@@ -88,7 +88,7 @@ flowchart TD
 
 - [ ] 依赖 D1a。扩展 [filesystem-read](../../packages/filesystem-read/src/yoao_filesystem_read/roots.py) 和 `services/filesystem_storage.py`。保留 Linux `openat2`。macOS 用受限目录句柄逐级打开，Windows 核验卷、文件身份与重解析点。授权绑定根句柄及修订，阻止根目录替换、越根和链接逃逸。不以路径字符串前缀作为授权。
 - [ ] 将 `media_process.py`、`ordinary_thumbnails.py`、`workers/image_pyramid.py` 的 `/proc/self/fd` 假设替换为目标系统可用的受限读取或临时文件。扫描、接受、原图读取、视频解码和缩略图共用授权。原图变化明确提示重新核对，不悄悄替换已接受内容。
-- [ ] 测试 `test_filesystem_storage.py`、`test_ism_dataset_scan_and_sync.py`、`test_original_binary.py`。覆盖中文和长路径、符号链接、Windows junction、盘符变化、目录改名、读取中撤权和外接盘断开。
+- [ ] 测试 `test_filesystem_storage.py`、`test_dataset_scan_lease_recovery.py`、`test_dataset_sync_schedule.py`、`test_original_binary.py`。覆盖中文和长路径、符号链接、Windows junction、盘符变化、目录改名、读取中撤权和外接盘断开。
 - [ ] 实机先经宿主配置授权目录，创建引用数据集、打开原图、生成缩略图和金字塔、播放视频并保存标注。重启后重开。撤权应可见且无法继续读原件。原生选择器在 D4a 接入同一路径。
 - [ ] 对照文件系统和网络记录。选择直读后整库上传或复制原图 1 次、撤权后新增 1 次未授权读取或把缺失目录当空数据集同步即失败。
 

@@ -76,7 +76,7 @@ flowchart LR
 - [x] 依赖 C0。处理 `admin_plugin_installations.py`、`plugin_removal_orchestrator.py`、`ml_backends.py`、`project_direct_inference.py`、相关设置、SDK 和客户端。无已发布依赖且无在途数据时，撤回本分支新增的 `/remove`、状态查询及 `/direct-connect`，同步删除专属表单入口、配置和无人调用的实现。保留数据库历史。
 - [x] G05 的[移除路由](../../apps/api/app/api/v1/admin_plugin_installations.py#L1568-L1591)未提供停止回调，不能替代现有命令。已使用时先停新提交，按操作 ID、修订、启动收据与所属节点逐项核对，保留状态查询直至收尾。现有 [SDK 卸载](../../packages/python-sdk/src/yoao/plugin_deployment.py#L1456-L1478)先退役再停容器，不能用 `retired` 当退出证据。旧的停用、排空、取消预留和恢复入口保留。
 - [x] G06 的依赖返回 [ProjectAccess](../../apps/api/app/deps.py#L340-L358)，新路由却读取用户 `.id`、请求[超管快照](../../apps/api/alembic/sql/0488_settings_diagnostics.sql#L102-L111)，并调用不存在的 `set_project_pool_enablement`。已有部署先在服务端拒绝新自助写入，不能只隐藏按钮。发现私有行先隔离其全局发现、绑定、缓存和派发；无法证明隔离就停发，不清空 `scope_project_id`。保留原有项目启用和受控启动权限。
-- [ ] 单测：跑 `test_plugins_marketplace.py`、`test_plugin_deployments.py`、`test_inference_routing_owner_integration.py` 和 SDK `test_openapi_contract.py`。覆盖旧客户端、离线节点、重复提交、旧修订、撤权以及跨项目猜 ID。
+- [ ] 单测：跑 `test_plugin_marketplace.py`、`test_plugin_deployments.py`、`test_inference_routing_permissions.py` 和 SDK `test_openapi_contract.py`。覆盖旧客户端、离线节点、重复提交、旧修订、撤权以及跨项目猜 ID。
 - [ ] 实机：用超管和两个项目负责人分别查市场、绑定、试跑和撤销。项目 B 看不到也用不了 A 的私有实例。断开 Runner 再恢复，核对容器、凭据和审计，不删除外部服务、模型卷或历史任务。
 - [ ] 对照：在父提交和候选上用同一组授权操作计数。原有授权流程成功数不得下降；跨项目可见或派发、无证明停止、重复停止和重复退役均须为零。
 
@@ -101,7 +101,7 @@ flowchart LR
 - [x] 依赖 C0。G01 保留 `yoao-init.py` 的生成、备份、恢复和轮换。将 `yoao_credentials.py` 的凭据映射与 `config.py`、Compose 和真实进程统一。当前初始化写 `TRAINING_EXECUTOR_TOKEN_PATH` 并清空直值，[执行器](../../apps/training-executor/training_executor/worker.py#L415-L422)读 `_FILE` 或直值，[API](../../apps/api/app/api/v1/training_runs.py#L81-L92)读设置值。迁移现有文件引用后去掉无消费者的变量，不换掉已有密钥，不把租约签发钥交给节点。
 - [x] G13 新签发分支[先计算令牌再填资源](../../apps/api/app/services/training_runs.py#L1045-L1057)，[重放](../../apps/api/app/services/training_runs.py#L876-L895)却用已填资源。训练和预览读取的 `fence_token` 也不是 [SQL 分配的围栏](../../apps/api/alembic/sql/0525_ism_training_execution_fence.sql#L72-L93)。在 `training_runs.py`、`training_previews.py` 及对应数据访问层统一规则：在同一受锁领取事务确定用途、资源、对象、claim、真实代次与密钥版本，再保存匹配摘要。重放使用原身份和版本，旧钥仅服务已绑定的在途作业。复用现有数据库围栏，不另发一套许可。
 - [x] `node_agent_auth.py` 的内存配对表未替换执行器鉴权和 Runner 超管凭据。把仍被使用的子进程环境清洗移到实际启动边界，再删除无消费者的配对和授权模拟。不要把修复租约称为完成节点分权。
-- [ ] 单测：`test_yoao_init.py`、`test_training_runs.py`、`test_training_previews.py`、`test_ism_training_execution_fence.py`。覆盖启用独立签发钥、首次响应丢失、轮换、重启、换槽、强制释放、迟到完成与原任务补传。
+- [ ] 单测：`test_yoao_init.py`、`test_training_runs.py`、`test_training_previews.py`、`test_training_execution_lease_fence.py`。覆盖启用独立签发钥、首次响应丢失、轮换、重启、换槽、强制释放、迟到完成与原任务补传。
 - [ ] 实机：从新生成配置启动隔离 API 和执行器，分别领取训练和 CPU 预览。提交已落库但响应中断后用同一 claim 恢复，再轮换、上传并完成。换节点、过期围栏及跨用途重放均被拒。
 - [ ] 对照：按相同故障序列比较父提交与候选的尝试 ID、制品清单和租约记录。每个领取只产生一次有效执行，错发、重复发布和提前释放均为零。异常时停新领，按原身份收尾，不能清空租约重跑。
 
@@ -155,4 +155,4 @@ flowchart LR
 - Release milestone: Not yet determined
 - User / Developer documentation: Updated [1797559153_runtime-and-plugin-governance.md](archive/1797559153_runtime-and-plugin-governance.md), [run-ledger.md](evidence/1797559153_runtime-and-plugin-governance/run-ledger.md), [cleanup-run-ledger.md](evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md), and `.env.example`
 - CHANGELOG: Overstated `[Unreleased]` block withdrawn in C0
-- Remaining work: Live isolated PostgreSQL `scripts/validate_migrations.py` run (covering `bo0562`–`bo0565`), DB-backed API suites (`test_plugins_marketplace.py`, `test_plugin_deployments.py`, `test_training_runs.py`, `test_training_previews.py`, `test_ism_training_execution_fence.py`), `agent-browser` UI checks, and multi-round Compose compact memory/p95 benchmark in an isolated environment; any withdrawn capability (G05–G07, G10–G12, G15–G17) requires separate approval per Section 4.
+- Remaining work: Live isolated PostgreSQL `scripts/validate_migrations.py` run (covering `bo0562`–`bo0565`), DB-backed API suites (`test_plugin_marketplace.py`, `test_plugin_deployments.py`, `test_training_runs.py`, `test_training_previews.py`, `test_training_execution_lease_fence.py`), `agent-browser` UI checks, and multi-round Compose compact memory/p95 benchmark in an isolated environment; any withdrawn capability (G05–G07, G10–G12, G15–G17) requires separate approval per Section 4.

@@ -1,95 +1,63 @@
-from contextlib import asynccontextmanager
-from types import SimpleNamespace
+"""HTTP and PostgreSQL tests for ML backend predict-test validation, overrides, and resource cleanup."""
+
+from __future__ import annotations
+
 import uuid
 
-from fastapi import HTTPException
 import pytest
+from yoao_inference_contract.execution import ModelTaskResult
 
-from app.api.v1 import ml_backends as ml_backends_api
-from app.schemas.ml_backend import PredictTestRequest
+from app.db.models.ml_backend_registry import ProjectMLBackendPool
+from app.services import video_frame_service
+from tests.conftest import create_registry_with_pool
+from tests.factory import create_project
+from tests.inference_execution_test_ports import FakeModelExecutionPort
+from tests.managed_image_inference_fixtures import (
+    assert_inputs_retired,
+    attach_managed,
+    db_session as db_session,
+    input_world as input_world,
+    sync_world as sync_world,
+)
+from tests.test_video_frame_service import _make_video_task
+
+pytestmark = pytest.mark.asyncio
 
 
-class _FakeDb:
-    def __init__(self) -> None:
-        self.commits = 0
+async def _seed_backend(db, project, *, health_meta: dict | None = None):
+    backend, pool = await create_registry_with_pool(
+        db,
+        name=f"predict-test-{uuid.uuid4().hex[:6]}",
+        enabled_pool=True,
+        health_meta=health_meta if health_meta is not None else {},
+    )
+    db.add(ProjectMLBackendPool(project_id=project.id, pool_id=pool.id, enabled=True))
+    await db.flush()
+    return backend, pool
 
-    async def commit(self) -> None:
-        self.commits += 1
 
-
-def _fake_execution(task_id: uuid.UUID, raw_shapes: list[dict]) -> SimpleNamespace:
-    return SimpleNamespace(
-        wall_time_ms=142,
-        results=(
-            SimpleNamespace(
-                task_id=str(task_id),
-                result=raw_shapes,
-                score=0.91,
-                inference_time_ms=88,
-                model_version="yolo11s",
-                cache_hit=True,
-            ),
-        ),
+def _url(project_id: uuid.UUID, backend_id: uuid.UUID, task_id: uuid.UUID) -> str:
+    return (
+        f"/api/v1/projects/{project_id}/ml-backends/{backend_id}/predict-test"
+        f"?task_id={task_id}"
     )
 
 
-def _patch_common(
-    monkeypatch,
-    *,
-    task: SimpleNamespace,
-    backend: SimpleNamespace,
-    captured: dict,
-    raw_shapes: list[dict],
-) -> None:
-    class _FakeService:
-        def __init__(self, _db) -> None:
-            pass
-
-        async def get_registry(self, _backend_id):
-            return backend
-
-        async def is_enabled(self, _project_id, _backend_id) -> bool:
-            return True
-
-    async def _get_task(_db, _task_id, _project_id):
-        return task
-
-    async def _resolve_url(_db, _task) -> str:
-        return "https://storage.local/sample.jpg"
-
-    @asynccontextmanager
-    async def _ref_image_op(*_args, **_kwargs):
-        yield None
-
-    async def _get_project(_db, *, actor_id, project_id):
-        return SimpleNamespace(
-            id=project_id,
-            box_threshold=0.35,
-            text_threshold=0.25,
-        )
-
-    async def _execute_op(_db, **kwargs):
-        captured.update(kwargs)
-        return _fake_execution(task.id, raw_shapes)
-
-    monkeypatch.setattr(ml_backends_api, "MLBackendService", _FakeService)
-    monkeypatch.setattr(ml_backends_api, "_get_task_in_project", _get_task)
-    monkeypatch.setattr(ml_backends_api, "resolve_task_url", _resolve_url)
-    monkeypatch.setattr(ml_backends_api, "reference_image_operation", _ref_image_op)
-    monkeypatch.setattr(ml_backends_api, "get_workspace_project", _get_project)
-    monkeypatch.setattr(ml_backends_api, "_execute_model_operation", _execute_op)
-
-
-@pytest.mark.asyncio
 async def test_predict_test_empty_body_keeps_context_none_and_normalizes_shapes(
-    monkeypatch,
+    httpx_client, db_session, super_admin, sync_world, monkeypatch
 ) -> None:
-    project_id = uuid.uuid4()
-    backend_id = uuid.uuid4()
-    task_id = uuid.uuid4()
-    task = SimpleNamespace(id=task_id, project_id=project_id, file_type="image")
-    backend = SimpleNamespace(id=backend_id, health_meta={})
-    captured: dict = {}
+    actor, token = super_admin
+    project = await create_project(db_session, owner_id=actor.id)
+    backend, pool = await _seed_backend(db_session, project)
+    managed = await attach_managed(db_session, project, actor)
+    project_id, backend_id, task_id, pool_id = (
+        project.id,
+        backend.id,
+        managed.task.id,
+        pool.id,
+    )
+    await db_session.commit()
+
     raw_shapes = [
         {
             "type": "rectanglelabels",
@@ -104,38 +72,50 @@ async def test_predict_test_empty_body_keeps_context_none_and_normalizes_shapes(
             "score": 0.91,
         }
     ]
-    _patch_common(
-        monkeypatch,
-        task=task,
-        backend=backend,
-        captured=captured,
-        raw_shapes=raw_shapes,
+    captured: list = []
+
+    def _infer(operation, task_input):
+        captured.append((operation, task_input))
+        return ModelTaskResult(
+            task_id=str(task_input["id"]),
+            result=tuple(raw_shapes),
+            score=0.91,
+            inference_time_ms=88,
+            model_version="yolo11s",
+            cache_hit=True,
+        )
+
+    monkeypatch.setattr(
+        "app.api.v1.ml_backends.model_execution_port",
+        lambda _db: FakeModelExecutionPort(_infer, pool_id=pool_id),
     )
 
-    response = await ml_backends_api.predict_test(
-        project_id=project_id,
-        backend_id=backend_id,
-        task_id=task_id,
-        request=SimpleNamespace(),
-        payload=None,
-        db=_FakeDb(),
-        input_session_factory=object(),
-        current_user=SimpleNamespace(id=uuid.uuid4()),
+    resp = await httpx_client.post(
+        _url(project_id, backend_id, task_id),
+        headers={"Authorization": f"Bearer {token}"},
     )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
 
-    assert captured["context"] is None
-    assert response.wall_time_ms == 142
-    assert response.frame_index is None
-    assert len(response.results) == 1
-    item = response.results[0]
-    assert item.task_id == str(task_id)
-    assert item.score == 0.91
-    assert item.inference_time_ms == 88
-    assert item.model_version == "yolo11s"
-    assert item.cache_hit is True
-    assert item.result == raw_shapes
-    assert len(item.normalized_items) == 1
-    normalized = item.normalized_items[0]
+    assert len(captured) == 1
+    operation, task_input = captured[0]
+    assert operation.context is None
+    assert operation.route_operation == "predict_test"
+    assert operation.route_owner == f"api:predict-test:{task_id}"
+    assert task_input["id"] == str(task_id)
+    assert "prediction-inputs/" in task_input["file_path"]
+
+    assert body["frame_index"] is None
+    assert len(body["results"]) == 1
+    item = body["results"][0]
+    assert item["task_id"] == str(task_id)
+    assert item["score"] == pytest.approx(0.91)
+    assert item["inference_time_ms"] == 88
+    assert item["model_version"] == "yolo11s"
+    assert item["cache_hit"] is True
+    assert item["result"] == raw_shapes
+    assert len(item["normalized_items"]) == 1
+    normalized = item["normalized_items"][0]
     assert normalized["class_name"] == "car"
     assert normalized["confidence"] == pytest.approx(0.91)
     assert normalized["geometry"] == {
@@ -146,127 +126,132 @@ async def test_predict_test_empty_body_keeps_context_none_and_normalizes_shapes(
         "h": pytest.approx(0.4),
     }
 
+    assert sync_world.inputs.puts
+    await assert_inputs_retired(sync_world, task_id, monkeypatch)
 
-@pytest.mark.asyncio
+
 async def test_predict_test_passes_transient_overrides_into_context(
-    monkeypatch,
+    httpx_client, db_session, super_admin, sync_world, monkeypatch
 ) -> None:
-    project_id = uuid.uuid4()
-    backend_id = uuid.uuid4()
-    task_id = uuid.uuid4()
-    task = SimpleNamespace(id=task_id, project_id=project_id, file_type="image")
-    backend = SimpleNamespace(
-        id=backend_id,
+    actor, token = super_admin
+    project = await create_project(db_session, owner_id=actor.id)
+    backend, pool = await _seed_backend(
+        db_session,
+        project,
         health_meta={
             "capabilities": {
                 "models": [{"id": "yolo-detect", "task": "detect"}],
             }
         },
     )
-    captured: dict = {}
-    _patch_common(
-        monkeypatch,
-        task=task,
-        backend=backend,
-        captured=captured,
-        raw_shapes=[],
+    managed = await attach_managed(db_session, project, actor)
+    project_id, backend_id, task_id, pool_id = (
+        project.id,
+        backend.id,
+        managed.task.id,
+        pool.id,
+    )
+    await db_session.commit()
+
+    captured: list = []
+
+    def _infer(operation, _task_input):
+        captured.append(operation)
+        return []
+
+    monkeypatch.setattr(
+        "app.api.v1.ml_backends.model_execution_port",
+        lambda _db: FakeModelExecutionPort(_infer, pool_id=pool_id),
     )
 
-    payload = PredictTestRequest(
-        model_id="yolo-detect",
-        task="detect",
-        model_variants={"size": "s"},
-        params={"confidence": 0.42, "iou": 0.65},
-        class_filter=[0, 2],
-        box_threshold=0.42,
+    resp = await httpx_client.post(
+        _url(project_id, backend_id, task_id),
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "model_id": "yolo-detect",
+            "task": "detect",
+            "model_variants": {"size": "s"},
+            "params": {"confidence": 0.42, "iou": 0.65},
+            "class_filter": [0, 2],
+            "box_threshold": 0.42,
+        },
     )
-
-    await ml_backends_api.predict_test(
-        project_id=project_id,
-        backend_id=backend_id,
-        task_id=task_id,
-        request=SimpleNamespace(),
-        payload=payload,
-        db=_FakeDb(),
-        input_session_factory=object(),
-        current_user=SimpleNamespace(id=uuid.uuid4()),
-    )
-
-    ctx = captured["context"]
+    assert resp.status_code == 200, resp.text
+    assert len(captured) == 1
+    ctx = captured[0].context
     assert ctx is not None
     assert ctx["model_id"] == "yolo-detect"
     assert ctx["task"] == "detect"
     assert ctx["model_variants"] == {"size": "s"}
     assert ctx["params"] == {"confidence": 0.42, "iou": 0.65}
-    assert ctx["classes"] == [0, 2]
+    assert list(ctx["classes"]) == [0, 2]
+    await assert_inputs_retired(sync_world, task_id, monkeypatch)
 
 
-@pytest.mark.asyncio
 async def test_predict_test_rejects_controlled_model_and_image_frame_index(
-    monkeypatch,
+    httpx_client, db_session, super_admin, sync_world, monkeypatch
 ) -> None:
-    project_id = uuid.uuid4()
-    backend_id = uuid.uuid4()
-    task_id = uuid.uuid4()
-    task = SimpleNamespace(id=task_id, project_id=project_id, file_type="image")
-    backend = SimpleNamespace(id=backend_id, health_meta={})
-    captured: dict = {}
-    _patch_common(
-        monkeypatch,
-        task=task,
-        backend=backend,
-        captured=captured,
-        raw_shapes=[],
+    actor, token = super_admin
+    project = await create_project(db_session, owner_id=actor.id)
+    backend, pool = await _seed_backend(db_session, project)
+    managed = await attach_managed(db_session, project, actor)
+    project_id, backend_id, task_id, pool_id = (
+        project.id,
+        backend.id,
+        managed.task.id,
+        pool.id,
+    )
+    await db_session.commit()
+
+    called = []
+    monkeypatch.setattr(
+        "app.api.v1.ml_backends.model_execution_port",
+        lambda _db: FakeModelExecutionPort(
+            lambda op, _ti: called.append(op) or [], pool_id=pool_id
+        ),
     )
 
-    with pytest.raises(HTTPException) as exc_controlled:
-        await ml_backends_api.predict_test(
-            project_id=project_id,
-            backend_id=backend_id,
-            task_id=task_id,
-            request=SimpleNamespace(),
-            payload=PredictTestRequest(frozen_model_ref={"model_id": "m-1"}),
-            db=_FakeDb(),
-            input_session_factory=object(),
-            current_user=SimpleNamespace(id=uuid.uuid4()),
-        )
-    assert exc_controlled.value.status_code == 422
+    headers = {"Authorization": f"Bearer {token}"}
+    controlled = await httpx_client.post(
+        _url(project_id, backend_id, task_id),
+        headers=headers,
+        json={"frozen_model_ref": {"model_id": "m-1"}},
+    )
+    assert controlled.status_code == 422
 
-    with pytest.raises(HTTPException) as exc_frame:
-        await ml_backends_api.predict_test(
-            project_id=project_id,
-            backend_id=backend_id,
-            task_id=task_id,
-            request=SimpleNamespace(),
-            payload=PredictTestRequest(frame_index=0),
-            db=_FakeDb(),
-            input_session_factory=object(),
-            current_user=SimpleNamespace(id=uuid.uuid4()),
-        )
-    assert exc_frame.value.status_code == 422
-    assert captured == {}
+    image_frame = await httpx_client.post(
+        _url(project_id, backend_id, task_id),
+        headers=headers,
+        json={"frame_index": 0},
+    )
+    assert image_frame.status_code == 422
+    assert called == []
+    assert not sync_world.inputs.objects
 
 
-@pytest.mark.asyncio
 async def test_predict_test_video_frame_index_uses_single_frame_input(
-    monkeypatch,
+    httpx_client, db_session, super_admin, sync_world, monkeypatch
 ) -> None:
-    from app.services import video_frame_service
-    from app.services.prediction_inputs import IMAGE_KINDS
+    actor, token = super_admin
+    task, _item = await _make_video_task(db_session, actor.id)
+    project_id, task_id = task.project_id, task.id
+    backend, pool = await _seed_backend(
+        db_session,
+        type("_ProjectRef", (), {"id": project_id})(),
+    )
+    backend_id, pool_id = backend.id, pool.id
+    await db_session.commit()
 
-    project_id = uuid.uuid4()
-    backend_id = uuid.uuid4()
-    task_id = uuid.uuid4()
-    task = SimpleNamespace(id=task_id, project_id=project_id, file_type="video")
-    backend = SimpleNamespace(id=backend_id, health_meta={})
-    captured: dict = {}
-    uploaded: dict = {}
-    _patch_common(
-        monkeypatch,
-        task=task,
-        backend=backend,
-        captured=captured,
-        raw_shapes=[
+    requested_frames: list = []
+    captured: list = []
+
+    async def _fake_get_frame_bytes(_db, _ctx, frame_index, *, width, format_):
+        requested_frames.append((frame_index, width, format_))
+        return b"\xff\xd8\xff\xd9"
+
+    def _infer(operation, task_input):
+        captured.append((operation, task_input))
+        return [
             {
                 "type": "rectanglelabels",
                 "value": {
@@ -278,56 +263,36 @@ async def test_predict_test_video_frame_index_uses_single_frame_input(
                 },
                 "score": 0.85,
             }
-        ],
+        ]
+
+    monkeypatch.setattr(video_frame_service, "get_frame_bytes", _fake_get_frame_bytes)
+    monkeypatch.setattr(
+        "app.api.v1.ml_backends.model_execution_port",
+        lambda _db: FakeModelExecutionPort(_infer, pool_id=pool_id),
     )
 
-    async def _authorize(_db, _task, _actor, _request):
-        return SimpleNamespace(task=_task)
-
-    async def _get_frame_bytes(_db, _ctx, frame_index, *, width, format_):
-        uploaded["requested_frame"] = (frame_index, width, format_)
-        return b"\xff\xd8\xff\xd9"
-
-    class _FakeInputs:
-        async def upload_frame(self, _task, jpeg_bytes: bytes) -> str:
-            uploaded["bytes"] = jpeg_bytes
-            return "https://storage.local/tmp-frame-0.jpg"
-
-        async def close(self) -> None:
-            uploaded["closed"] = True
-
-    @asynccontextmanager
-    async def _prediction_inputs(*_args, owner_kind, **_kwargs):
-        assert owner_kind in IMAGE_KINDS
-        yield _FakeInputs()
-
-    monkeypatch.setattr(video_frame_service, "authorize_context", _authorize)
-    monkeypatch.setattr(video_frame_service, "get_frame_bytes", _get_frame_bytes)
-    monkeypatch.setattr(ml_backends_api, "prediction_inputs", _prediction_inputs)
-
-    response = await ml_backends_api.predict_test(
-        project_id=project_id,
-        backend_id=backend_id,
-        task_id=task_id,
-        request=SimpleNamespace(),
-        payload=PredictTestRequest(
-            frame_index=0,
-            frame_width=1024,
-            params={"confidence": 0.3},
-        ),
-        db=_FakeDb(),
-        input_session_factory=object(),
-        current_user=SimpleNamespace(id=uuid.uuid4()),
+    resp = await httpx_client.post(
+        _url(project_id, backend_id, task_id),
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "frame_index": 0,
+            "frame_width": 1024,
+            "params": {"confidence": 0.3},
+        },
     )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
 
-    assert uploaded["requested_frame"] == (0, 1024, "jpeg")
-    assert uploaded["bytes"] == b"\xff\xd8\xff\xd9"
-    assert uploaded["closed"] is True
-    assert captured["route_operation"] == "predict_test"
-    assert captured["route_owner"] == f"api:predict-test:{task_id}"
-    assert (
-        captured["task_input"]["file_path"] == "https://storage.local/tmp-frame-0.jpg"
-    )
-    assert captured["context"]["params"] == {"confidence": 0.3}
-    assert response.frame_index == 0
-    assert response.results[0].normalized_items[0]["class_name"] == "person"
+    assert requested_frames == [(0, 1024, "jpeg")]
+    assert len(captured) == 1
+    operation, task_input = captured[0]
+    assert operation.route_operation == "predict_test"
+    assert operation.route_owner == f"api:predict-test:{task_id}"
+    assert "prediction-inputs/" in task_input["file_path"]
+    assert operation.context is not None
+    assert operation.context["params"] == {"confidence": 0.3}
+    assert body["frame_index"] == 0
+    assert body["results"][0]["normalized_items"][0]["class_name"] == "person"
+
+    assert sync_world.inputs.puts
+    await assert_inputs_retired(sync_world, task_id, monkeypatch)

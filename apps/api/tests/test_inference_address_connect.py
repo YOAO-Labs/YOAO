@@ -1606,7 +1606,7 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
 
 
 @pytest.mark.asyncio
-async def test_r9_direct_connect_probe_failure_never_resumable_and_asset_manifest_mismatch_classified(
+async def test_direct_connect_probe_failure_never_resumable_and_asset_manifest_mismatch_classified(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """R9: Failed live probe must never be overridden to resumable=True; asset_manifest_sha256/device drift classified as identity_mismatch; live-verified name difference classified as name_conflict."""

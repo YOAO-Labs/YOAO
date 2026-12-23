@@ -345,7 +345,7 @@ async def test_accept_prediction_records_actor(httpx_client, db_session, super_a
 
 
 async def test_aap_import_records_operator(db_session, super_admin):
-    from tests.test_annotations_import import (
+    from tests.test_annotation_import import (
         _aap_envelope,
         _ann_entry,
         _seed_project_with_tasks,

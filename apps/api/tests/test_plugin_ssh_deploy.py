@@ -2432,7 +2432,7 @@ def test_ssh_update_carries_forward_identical_asset_approval(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize("resolution", ["stop", "recover"])
-def test_r3_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_rejection(
+def test_ssh_restart_disconnect_pending_start_job_reconcile_and_stale_stop_rejection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolution: str
 ) -> None:
     """R3: SSH receipt separates install_job_id vs pending_start_job_id; disabled instance reconciles by restart job ID; stale stops & mismatches are rejected without retaining secrets."""
@@ -2987,7 +2987,7 @@ def test_uv_gpu_qualification_binds_live_process_and_checks_both_releases():
         _verify_uv_gpu(*args, None)
 
 
-def test_r4_remote_cuda_qualification_protocol_and_real_platform_activation_verification(
+def test_remote_cuda_qualification_protocol_and_real_platform_activation_verification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """R4: Remote CUDA containers run isolated qualification and pass/fail real platform verify_qualification checks."""
@@ -3263,7 +3263,7 @@ def test_r4_remote_cuda_qualification_protocol_and_real_platform_activation_veri
 
 
 @pytest.mark.parametrize("lose_launch", [False, True])
-def test_r4_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualification(
+def test_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualification(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     lose_launch: bool,

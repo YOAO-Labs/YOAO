@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import os
 import uuid
 
 import pytest
@@ -16,16 +15,9 @@ from app.db.models.project import Project
 from app.db.models.task import Task
 from app.db.models.user import User
 from tests.factory import create_project, create_task, create_user
-from tests.test_asset_storage_cleanup_runtime import _verify_postgres
+from tests.grant_script import isolated_login
 
-
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.environ.get("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1",
-        reason="requires verified disposable module-data resources",
-    ),
-]
+pytestmark = [pytest.mark.asyncio]
 
 _RENAME_SIGNATURE = "yoao_labeling_v1.rename_project_annotation_class(uuid,text,text)"
 _RENAME_SQL = text(
@@ -33,13 +25,6 @@ _RENAME_SQL = text(
     "CAST(:project_id AS uuid), CAST(:old_name AS text), CAST(:new_name AS text))"
 )
 _FIXED_TIME = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
-
-
-def _verify_owned_test_database(test_engine) -> None:
-    assert os.environ.get("AAP_MODULE_DATA_PG_CONTAINER_ID")
-    url = test_engine.url
-    assert url.database and url.database.endswith("_test")
-    _verify_postgres(url)
 
 
 async def _set_workspace_code(connection: AsyncConnection) -> None:
@@ -109,7 +94,9 @@ def _assert_only_target_class_names_changed(
     return changed_ids
 
 
-async def _function_privileges(connection: AsyncConnection) -> dict:
+async def _function_privileges(
+    connection: AsyncConnection, *, unprivileged_role: str
+) -> dict:
     result = await connection.execute(
         text(
             """
@@ -122,11 +109,8 @@ async def _function_privileges(connection: AsyncConnection) -> dict:
                        'workspace_code', function.oid, 'EXECUTE'
                    ) AS workspace_execute,
                    pg_catalog.has_function_privilege(
-                       'yoao_workspace_configuration_client', function.oid, 'EXECUTE'
-                   ) AS configuration_client_execute,
-                   pg_catalog.has_function_privilege(
-                       'yoao_labeling_class_query_client', function.oid, 'EXECUTE'
-                   ) AS class_query_client_execute,
+                       :unprivileged_role, function.oid, 'EXECUTE'
+                   ) AS unprivileged_execute,
                    EXISTS (
                        SELECT 1
                        FROM pg_catalog.aclexplode(
@@ -145,7 +129,7 @@ async def _function_privileges(connection: AsyncConnection) -> dict:
             WHERE function.oid = pg_catalog.to_regprocedure(:signature)
             """
         ),
-        {"signature": _RENAME_SIGNATURE},
+        {"signature": _RENAME_SIGNATURE, "unprivileged_role": unprivileged_role},
     )
     row = result.mappings().one()
     return dict(row)
@@ -173,10 +157,9 @@ async def _cleanup_owned(
 
 
 async def test_workspace_code_invokes_only_the_labeling_class_rename_effect(
-    test_engine,
+    grant_engine,
 ):
-    _verify_owned_test_database(test_engine)
-    maker = async_sessionmaker(test_engine, expire_on_commit=False)
+    maker = async_sessionmaker(grant_engine, expire_on_commit=False)
     actor_ids: list[uuid.UUID] = []
     project_ids: list[uuid.UUID] = []
     task_ids: list[uuid.UUID] = []
@@ -299,20 +282,22 @@ async def test_workspace_code_invokes_only_the_labeling_class_rename_effect(
         async with maker() as db:
             before = await _snapshot_session(db, annotation_ids)
 
-        async with test_engine.connect() as connection:
-            metadata = await _function_privileges(connection)
+        async with isolated_login(grant_engine, "rename_probe") as (probe_role, _):
+            async with grant_engine.connect() as connection:
+                metadata = await _function_privileges(
+                    connection, unprivileged_role=probe_role
+                )
         assert metadata["owner_name"] == "labeling_code"
         assert metadata["volatility"] == "v"
         assert metadata["security_definer"] is True
         assert metadata["result_type"] == "void"
         assert metadata["configuration"] == ["search_path=pg_catalog, pg_temp"]
         assert metadata["workspace_execute"] is True
-        assert metadata["configuration_client_execute"] is False
-        assert metadata["class_query_client_execute"] is False
+        assert metadata["unprivileged_execute"] is False
         assert metadata["public_execute"] is False
         assert metadata["workspace_raw_class_update"] is False
 
-        async with test_engine.connect() as caller:
+        async with grant_engine.connect() as caller:
             caller_transaction = await caller.begin()
             await _set_workspace_code(caller)
             await _invoke_rename(
@@ -344,7 +329,7 @@ async def test_workspace_code_invokes_only_the_labeling_class_rename_effect(
         async with maker() as after_rollback:
             assert await _snapshot_session(after_rollback, annotation_ids) == before
 
-        async with test_engine.connect() as caller:
+        async with grant_engine.connect() as caller:
             caller_transaction = await caller.begin()
             await _set_workspace_code(caller)
             await _invoke_rename(
@@ -381,9 +366,8 @@ async def test_workspace_code_invokes_only_the_labeling_class_rename_effect(
 
 @pytest.mark.parametrize("null_argument", ("project_id", "old_name", "new_name"))
 async def test_workspace_code_class_rename_rejects_each_null_argument(
-    test_engine, null_argument
+    grant_engine, null_argument
 ):
-    _verify_owned_test_database(test_engine)
     arguments = {
         "project_id": uuid.uuid4(),
         "old_name": "Car",
@@ -391,7 +375,7 @@ async def test_workspace_code_class_rename_rejects_each_null_argument(
     }
     arguments[null_argument] = None
 
-    async with test_engine.connect() as connection:
+    async with grant_engine.connect() as connection:
         transaction = await connection.begin()
         try:
             await _set_workspace_code(connection)

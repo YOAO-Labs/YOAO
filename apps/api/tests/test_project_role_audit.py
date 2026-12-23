@@ -44,8 +44,8 @@ _NAME_SENTINEL = "NameSentinelProbe"
 
 
 @pytest.fixture(autouse=True)
-async def installed_identity_audit_relations(test_engine):
-    async with audit_reader(test_engine):
+async def installed_identity_audit_relations(grant_engine):
+    async with audit_reader(grant_engine):
         yield
 
 
@@ -580,17 +580,15 @@ async def _cleanup(engine, ctx: dict) -> None:
         await db.commit()
 
 
-async def test_audit_flags_expected_discrepancies(
-    test_engine, apply_migrations
-) -> None:
-    ctx = await _seed_full(test_engine)
+async def test_audit_flags_expected_discrepancies(grant_engine) -> None:
+    ctx = await _seed_full(grant_engine)
     ids = ctx["ids"]
     try:
         report = await _readonly_report(
-            test_engine, run_id="audit-test", generated_at=datetime.now(timezone.utc)
+            grant_engine, run_id="audit-test", generated_at=datetime.now(timezone.utc)
         )
     finally:
-        await _cleanup(test_engine, ctx)
+        await _cleanup(grant_engine, ctx)
 
     assert report["report_version"] == AUDIT_REPORT_VERSION
     assert report["read_only"] is True
@@ -681,19 +679,19 @@ async def test_audit_flags_expected_discrepancies(
 
 
 async def test_audit_recognizes_active_managers_without_membership(
-    test_engine, apply_migrations
+    grant_engine,
 ) -> None:
     """Active managers never need a membership; everyone else still does."""
-    ctx = await _seed_manager_cases(test_engine)
+    ctx = await _seed_manager_cases(grant_engine)
     ids = ctx["ids"]
     try:
         report = await _readonly_report(
-            test_engine,
+            grant_engine,
             run_id="audit-manager-test",
             generated_at=datetime.now(timezone.utc),
         )
     finally:
-        await _cleanup(test_engine, ctx)
+        await _cleanup(grant_engine, ctx)
 
     gaps = report["findings"]["assignment_membership_gaps"]
 
@@ -755,7 +753,7 @@ async def test_audit_recognizes_active_managers_without_membership(
     )
 
 
-async def test_active_manager_predicate_fails_closed(test_engine) -> None:
+async def test_active_manager_predicate_fails_closed(grant_engine) -> None:
     """Exercise the pure-SQL manager rule on synthetic relation rows.
 
     No tables are read: ``ua`` and ``p`` are built from VALUES rows so the
@@ -808,7 +806,7 @@ async def test_active_manager_predicate_fails_closed(test_engine) -> None:
         ") AS p(id, owner_id) ON p.id = c.project_id "
         "ORDER BY c.sort"
     )
-    async with test_engine.connect() as conn:
+    async with grant_engine.connect() as conn:
         rows = (await conn.execute(text(sql))).mappings().all()
 
     assert len(rows) == 9
@@ -816,8 +814,9 @@ async def test_active_manager_predicate_fails_closed(test_engine) -> None:
         assert bool(row["is_gap"]) is bool(row["expected"]), row["name"]
 
 
-def test_cli_smoke_against_isolated_database(test_db_url, apply_migrations) -> None:
+def test_cli_smoke_against_isolated_database(grant_database_url) -> None:
     """Run the documented CLI against the isolated DB without a DSN argument."""
+    test_db_url = grant_database_url.render_as_string(hide_password=False)
     env = os.environ.copy()
     env["DATABASE_URL"] = test_db_url
     result = subprocess.run(

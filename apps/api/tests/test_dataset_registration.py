@@ -1,19 +1,24 @@
+import asyncio
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import func, inspect, select
 
 from app.db.models.async_job import AsyncJob
-from app.db.models.dataset import DatasetItem
+from app.db.models.dataset import Dataset, DatasetItem
 from app.db.models.dataset_source import (
     DatasetRegistrationEntry as Entry,
+    DatasetRegistrationRun,
     DatasetScanEntry,
+    DatasetScanRun,
+    DatasetSource,
 )
-from app.db.models.dataset_asset import StorageLocationProbe
+from app.db.models.dataset_asset import StorageLocation, StorageLocationProbe
 from app.services import (
     dataset_registration as svc,
+    dataset_registration_data as reg_data,
     dataset_scans as scans,
     filesystem_storage as fs,
 )
@@ -611,3 +616,172 @@ async def test_cancelled_registration_survives_task_history_cleanup(
     await svc.resume(db_session, run.id, content_world[2])
     await db_session.commit()
     assert run.async_job_id is not None and run.counts["pending_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_fenced_registration_lease_renewal_and_cancel_on_lost_lease(
+    db_session, super_admin, monkeypatch
+):
+    actor = super_admin[0]
+    ds = Dataset(
+        id=uuid.uuid4(),
+        display_id=f"DS-{uuid.uuid4().hex[:6]}",
+        name=f"ds-{uuid.uuid4().hex[:6]}",
+        data_type="image",
+        created_by=actor.id,
+    )
+    loc = StorageLocation(
+        id=uuid.uuid4(),
+        name=f"loc-{uuid.uuid4().hex[:6]}",
+        kind="filesystem",
+        config_revision=1,
+        enabled=True,
+        config={"root_handle": "local", "relative_path": "", "scope": "global"},
+    )
+    db_session.add_all([ds, loc])
+    await db_session.flush()
+    src = DatasetSource(
+        id=uuid.uuid4(),
+        dataset_id=ds.id,
+        location_id=loc.id,
+        name="src",
+        config_revision=1,
+        enabled=True,
+        ownership_mode="reference",
+        cache_policy="preview",
+        config={
+            "relative_path": "",
+            "node_id": "celery@scan-1",
+            "recursive": True,
+            "include_globs": ["*.png"],
+            "exclude_globs": [],
+        },
+    )
+    db_session.add(src)
+    await db_session.flush()
+    scan = DatasetScanRun(
+        id=uuid.uuid4(),
+        source_id=src.id,
+        status="completed",
+        phase="validating",
+        complete=True,
+        generation=1,
+        counts={},
+        completed_at=datetime.now(timezone.utc),
+        snapshot={
+            "node_id": "celery@scan-1",
+            "location_revision": 1,
+            "source_revision": 1,
+        },
+    )
+    job = AsyncJob(
+        id=uuid.uuid4(),
+        kind="dataset_registration",
+        status="running",
+        user_id=actor.id,
+        celery_task_id="task-fence-1",
+        started_at=datetime.now(timezone.utc),
+        payload={},
+    )
+    db_session.add_all([scan, job])
+    await db_session.flush()
+    lease_token = uuid.uuid4()
+    run = DatasetRegistrationRun(
+        id=uuid.uuid4(),
+        scan_run_id=scan.id,
+        source_id=src.id,
+        async_job_id=job.id,
+        status="running",
+        phase="preflight",
+        generation=1,
+        lease_token=lease_token,
+        lease_expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+        counts={},
+        snapshot={
+            "actor_id": str(actor.id),
+            "node_id": "celery@scan-1",
+            "source_revision": 1,
+            "ownership_mode": "reference",
+            "cache_policy": "preview",
+        },
+    )
+    db_session.add(run)
+    await db_session.flush()
+    job.payload = {"registration_id": str(run.id)}
+    await db_session.flush()
+
+    before_exp = run.lease_expires_at
+    ok = await reg_data.renew_lease(
+        db_session, run.id, job.id, "task-fence-1", (1, lease_token), lease_seconds=120
+    )
+    assert ok is True
+    await db_session.refresh(run)
+    assert run.lease_expires_at > before_exp + timedelta(seconds=60)
+
+    assert (
+        await reg_data.renew_lease(
+            db_session,
+            run.id,
+            job.id,
+            "task-fence-1",
+            (1, uuid.uuid4()),
+            lease_seconds=120,
+        )
+        is False
+    )
+    assert (
+        await reg_data.renew_lease(
+            db_session,
+            run.id,
+            job.id,
+            "task-fence-1",
+            (2, lease_token),
+            lease_seconds=120,
+        )
+        is False
+    )
+
+    cancelled_in_work = asyncio.Event()
+
+    async def slow_read():
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled_in_work.set()
+            raise
+
+    class _DummyCtx:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        "app.workers.dataset_registration.async_sessionmaker",
+        lambda engine, expire_on_commit=False: lambda: _DummyCtx(),
+    )
+
+    async def _fail_renew(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(reg_data, "renew_lease", _fail_renew)
+    with pytest.raises(svc.LostRegistrationLease):
+        await worker._run_with_lease_renewal(
+            object(),
+            run.id,
+            job.id,
+            "task-fence-1",
+            (1, lease_token),
+            slow_read(),
+            renew_interval_seconds=0.05,
+        )
+    assert cancelled_in_work.is_set()
+
+
+def test_registration_task_timeout_is_explicitly_bounded():
+    """Registration task timeouts must accommodate large multimodal video reads."""
+    from app.workers.dataset_registration import run_dataset_registration
+
+    assert run_dataset_registration.soft_time_limit >= 1800
+    assert run_dataset_registration.time_limit >= 1920

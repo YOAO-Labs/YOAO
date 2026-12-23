@@ -2809,7 +2809,7 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
 
 
 @pytest.mark.parametrize("transport_mode", ["local", "auto_with_ops_dir", "http"])
-def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
+def test_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     transport_mode: str,
@@ -3369,7 +3369,7 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
         server.server_close()
 
 
-def test_r1_local_transport_fails_closed_on_missing_credentials_unreachable_or_incomplete_control_responses(
+def test_local_transport_fails_closed_on_missing_credentials_unreachable_or_incomplete_control_responses(
     tmp_path: Path,
 ) -> None:
     import httpx
@@ -3458,7 +3458,7 @@ def test_r1_local_transport_fails_closed_on_missing_credentials_unreachable_or_i
         unreachable_client.close()
 
 
-def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_inconsistent_states(
+def test_runner_lost_cutover_response_reconciles_committed_uncommitted_and_inconsistent_states(
     tmp_path: Path,
 ) -> None:
     import httpx
@@ -3876,7 +3876,7 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
         cli_d.close()
 
 
-def test_r2_rollback_failure_with_unreachable_halt_api_never_reports_halted_or_rolled_back(
+def test_rollback_failure_with_unreachable_halt_api_never_reports_halted_or_rolled_back(
     tmp_path: Path,
 ) -> None:
     plugins_api = _InMemoryPluginsApi()
@@ -3940,7 +3940,7 @@ def test_r2_rollback_failure_with_unreachable_halt_api_never_reports_halted_or_r
     )
 
 
-def test_r2_single_gpu_drain_and_replace_requires_confirm_interruption(
+def test_single_gpu_drain_and_replace_requires_confirm_interruption(
     tmp_path: Path,
 ) -> None:
     plugins_api = _InMemoryPluginsApi()
@@ -3988,7 +3988,7 @@ def test_r2_single_gpu_drain_and_replace_requires_confirm_interruption(
         "retire_busy",
     ],
 )
-async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_failures(
+async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_failures(
     test_engine,
     tmp_path,
     monkeypatch,
@@ -4435,7 +4435,7 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
 
 
 @pytest.mark.asyncio
-async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identity_binding(
+async def test_catalog_refresh_signature_target_artifacts_offline_and_identity_binding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R5: Keyword-only sync_official_plugin_catalog, unset tracked_image_ref tag resolution, offline/unsupported non-advancement, invalid manifest surfacing, and catalog_id↔artifact identity binding."""
@@ -5136,7 +5136,7 @@ async def test_uv_candidate_approval_is_job_scoped_and_smoke_uses_approved_varia
 
 
 @pytest.mark.asyncio
-async def test_r7_device_and_asset_manifest_reconfirm_deferred_busy_and_superseded_links(
+async def test_device_and_asset_manifest_reconfirm_deferred_busy_and_superseded_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R7: Device change and asset_manifest_sha256 drift require reconfirmation; busy scheduled auto-apply records deferred_busy; superseded links surface."""

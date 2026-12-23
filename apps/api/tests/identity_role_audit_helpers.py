@@ -9,7 +9,7 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from tests.test_asset_storage_cleanup_runtime import _verify_postgres
+from tests.grant_script import apply_grant_script
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -17,11 +17,9 @@ ROOT = Path(__file__).resolve().parents[3]
 @asynccontextmanager
 async def audit_reader(test_engine, *, cli_role=False):
     """Compose private-table-free Identity, Workspace, and Labeling audit profiles."""
-    from tests.workspace_consumer_test_support import _grants
-
-    _verify_postgres(test_engine.url)
+    validated_url = test_engine.url
     role = (
-        str(test_engine.url.database) + "_app"
+        str(validated_url.database) + "_app"
         if cli_role
         else "identity_audit_" + uuid.uuid4().hex[:12]
     )
@@ -36,9 +34,7 @@ async def audit_reader(test_engine, *, cli_role=False):
     try:
         async with test_engine.begin() as db:
             await db.execute(
-                text(
-                    f'GRANT CONNECT ON DATABASE "{test_engine.url.database}" TO {role}'
-                )
+                text(f'GRANT CONNECT ON DATABASE "{validated_url.database}" TO {role}')
             )
             await db.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
             await db.execute(text(f"GRANT SELECT ON public.alembic_version TO {role}"))
@@ -60,20 +56,24 @@ async def audit_reader(test_engine, *, cli_role=False):
                 text(f"GRANT SELECT (id,role) ON public.project_members TO {role}")
             )
         for installer, capability, variables in (
-            ("identity-grants.sql", "role_audit", {}),
-            ("workspace-grants.sql", "role_audit", {}),
+            ("identity-grants.sql", "role_audit", {"identity_owner": "identity_code"}),
+            (
+                "workspace-grants.sql",
+                "role_audit",
+                {"workspace_owner": "workspace_code"},
+            ),
             ("labeling-grants.sql", "role_audit", {"labeling_owner": "labeling_code"}),
         ):
-            result = await _grants(
-                test_engine,
+            result = await apply_grant_script(
+                validated_url,
                 ROOT / "infra/docker" / installer,
-                role,
+                {"consumer_role": role, "application_role": role, **variables},
                 capability=capability,
-                **variables,
+                timeout=30,
             )
             assert result.returncode == 0, result.stderr
         engine = create_async_engine(
-            test_engine.url.set(username=role, password=password), hide_parameters=True
+            validated_url.set(username=role, password=password), hide_parameters=True
         )
         yield engine, role
     finally:

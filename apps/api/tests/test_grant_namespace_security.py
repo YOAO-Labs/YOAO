@@ -1,44 +1,31 @@
-"""Real grant-script checks for both module namespace prefixes.
-
-Every test applies a checked-in installer from ``infra/docker`` through ``psql``
-against the disposable PostgreSQL database owned by the module-data verifier.
-Owner DDL and owner ``psql`` use the migration connection, which is proven to
-match ``test_engine`` and to live in the verified acceptance container. Probes
-use per-run UUID schema names and per-test LOGIN roles; only objects created by
-the test are dropped afterwards.
-"""
+"""Real grant-script checks for both namespace prefixes on the private grant cluster."""
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
-import os
 from pathlib import Path
 import re
 import subprocess
 import uuid
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
-from sqlalchemy.engine import URL, make_url
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from tests.grant_script import read_psql_grant_script
+from tests.grant_script import (
+    apply_grant_script,
+    named_login,
+    run_psql,
+    verify_grant_instance,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 GRANTS = ROOT / "infra/docker"
-ROLE_GATE = "AAP_MODULE_DATA_ROLE_ACCEPTANCE"
 ROLE_PATTERN = r"n5s_[a-z0-9_]{1,48}"
 
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.skipif(
-        os.getenv(ROLE_GATE) != "1",
-        reason="requires the owned disposable module-data PostgreSQL verifier",
-    ),
-]
+pytestmark = [pytest.mark.asyncio]
 
 
 def _suffix() -> str:
@@ -56,66 +43,19 @@ def _assert_insufficient_privilege(result: subprocess.CompletedProcess) -> None:
     assert "42501" in result.stderr, result.stderr
 
 
-@pytest_asyncio.fixture
-async def migration_url(test_engine) -> URL:
-    from tests.test_asset_storage_cleanup_runtime import _verify_postgres
-
-    if not os.environ.get("MIGRATION_DATABASE_URL"):
-        pytest.fail("the verifier did not provide the migration owner connection")
-    url = make_url(settings.effective_migration_database_url)
-    if url.get_backend_name() != "postgresql":
-        pytest.fail("the migration connection is not PostgreSQL")
-    _verify_postgres(url)
-    observed = (url.host, url.port, url.database)
-    expected = (test_engine.url.host, test_engine.url.port, test_engine.url.database)
-    if (
-        url.host != "127.0.0.1"
-        or observed != expected
-        or not url.username
-        or not url.password
-    ):
-        pytest.fail(
-            "the migration connection does not match the verified test database"
-        )
-    return url
+@pytest.fixture
+def migration_url(grant_database_url) -> URL:
+    return grant_database_url
 
 
-@pytest_asyncio.fixture
-async def owner_engine(migration_url: URL):
-    engine = create_async_engine(
-        migration_url.set(drivername="postgresql+asyncpg"), hide_parameters=True
-    )
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
+@pytest.fixture
+def owner_engine(grant_engine):
+    return grant_engine
 
 
-def _psql_command(*, username: str, database: str):
-    command = ["docker", "exec", "-i", "-e", "PGPASSWORD"]
-    command.extend(
-        [
-            os.environ["AAP_MODULE_DATA_PG_CONTAINER_ID"],
-            "psql",
-            "-X",
-            "-q",
-            "-A",
-            "-t",
-            "-h",
-            "127.0.0.1",
-            "-p",
-            "5432",
-            "-U",
-            username,
-            "-d",
-            database,
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-v",
-            "VERBOSITY=verbose",
-        ]
-    )
-    return command
+async def test_grants_refuse_another_runs_local_test_database(grant_database_url):
+    with pytest.raises(RuntimeError, match="not owned by this run"):
+        await verify_grant_instance(grant_database_url, uuid.uuid4().hex)
 
 
 async def _psql(
@@ -126,17 +66,12 @@ async def _psql(
     username: str,
     password: str,
 ):
-    command = _psql_command(username=username, database=url.database)
-    for name, value in (variables or {}).items():
-        command.extend(("-v", f"{name}={value}"))
-    return await asyncio.to_thread(
-        subprocess.run,
-        command,
-        env={**os.environ, "PGPASSWORD": password},
-        input=sql,
-        capture_output=True,
-        text=True,
-        timeout=120,
+    return await run_psql(
+        url,
+        sql=sql,
+        variables=variables,
+        username=username,
+        password=password,
     )
 
 
@@ -147,17 +82,11 @@ async def _apply(
     *,
     capability: str | None = None,
 ):
-    variables = {
-        "expected_database": migration_url.database,
-        "migration_role": migration_url.username,
-        **variables,
-    }
-    return await _psql(
+    return await apply_grant_script(
         migration_url,
-        sql=read_psql_grant_script(GRANTS / script, capability=capability),
-        variables=variables,
-        username=migration_url.username,
-        password=migration_url.password,
+        GRANTS / script,
+        variables,
+        capability=capability,
     )
 
 
@@ -559,10 +488,13 @@ async def test_audit_read_rejects_new_namespace_schema_usage(
     owner_engine, migration_url
 ):
     probe = f"yoao_n5s_audit_{_suffix()}_v1"
-    async with _login(owner_engine, "audit") as (role, _password):
+    async with (
+        _login(owner_engine, "audit") as (role, _password),
+        _login(owner_engine, "audit_api") as (api_role, _api_password),
+    ):
         variables = {
             "audit_owner": "audit_code",
-            "api_role": "legacy_runtime",
+            "api_role": api_role,
             "read_client": role,
         }
         baseline = await _apply(
@@ -633,59 +565,62 @@ async def _audit_state(engine, role: str, probe: str):
 async def test_identity_briefs_inventory_sees_public_invoker_new_namespace(
     owner_engine, migration_url
 ):
-    role = "yoao_identity_briefs_client"
     probe = f"yoao_n5s_{_suffix()}_v1"
     function = f"{probe}.probe_policy()"
-    variables = {
-        "identity_owner": "identity_code",
-        "workspace_owner": "workspace_code",
-        "identity_briefs_role": role,
-    }
-    baseline = await _apply(
-        migration_url, "identity-grants.sql", variables, capability="briefs"
-    )
-    assert baseline.returncode == 0, baseline.stderr
-    async with _schema(owner_engine, probe):
-        await _execute(
-            owner_engine,
-            [
-                f"CREATE FUNCTION {function} RETURNS jsonb "
-                "LANGUAGE sql AS 'SELECT ''{}''::jsonb'",
-                f"GRANT EXECUTE ON FUNCTION {function} TO {role}",
-                f"GRANT EXECUTE ON FUNCTION {function} TO PUBLIC",
-            ],
-        )
-        shape = await _function_shape(owner_engine, role, function)
-        assert dict(shape) == {
-            "invoker": True,
-            "executable": True,
-            "public_execute": True,
+    async with named_login(owner_engine, "yoao_identity_briefs_client") as (
+        role,
+        _password,
+    ):
+        variables = {
+            "identity_owner": "identity_code",
+            "workspace_owner": "workspace_code",
+            "identity_briefs_role": role,
         }
-        rejected = await _apply(
+        baseline = await _apply(
             migration_url, "identity-grants.sql", variables, capability="briefs"
         )
-        _assert_guard_rejected(rejected)
-        assert await _explicit_execute_grants(owner_engine, role, function) == 1
-        approved = await _row(
-            owner_engine,
-            """
-            SELECT
-                pg_catalog.has_function_privilege(
-                    :role,
-                    'yoao_identity_briefs_v1.briefs_policy()',
-                    'EXECUTE') AS policy,
-                pg_catalog.has_function_privilege(
-                    :role,
-                    'yoao_identity_briefs_v1.execute_briefs_command(jsonb)',
-                    'EXECUTE') AS command
-            """,
-            role=role,
+        assert baseline.returncode == 0, baseline.stderr
+        async with _schema(owner_engine, probe):
+            await _execute(
+                owner_engine,
+                [
+                    f"CREATE FUNCTION {function} RETURNS jsonb "
+                    "LANGUAGE sql AS 'SELECT ''{}''::jsonb'",
+                    f"GRANT EXECUTE ON FUNCTION {function} TO {role}",
+                    f"GRANT EXECUTE ON FUNCTION {function} TO PUBLIC",
+                ],
+            )
+            shape = await _function_shape(owner_engine, role, function)
+            assert dict(shape) == {
+                "invoker": True,
+                "executable": True,
+                "public_execute": True,
+            }
+            rejected = await _apply(
+                migration_url, "identity-grants.sql", variables, capability="briefs"
+            )
+            _assert_guard_rejected(rejected)
+            assert await _explicit_execute_grants(owner_engine, role, function) == 1
+            approved = await _row(
+                owner_engine,
+                """
+                SELECT
+                    pg_catalog.has_function_privilege(
+                        :role,
+                        'yoao_identity_briefs_v1.briefs_policy()',
+                        'EXECUTE') AS policy,
+                    pg_catalog.has_function_privilege(
+                        :role,
+                        'yoao_identity_briefs_v1.execute_briefs_command(jsonb)',
+                        'EXECUTE') AS command
+                """,
+                role=role,
+            )
+            assert dict(approved) == {"policy": True, "command": True}
+        recovered = await _apply(
+            migration_url, "identity-grants.sql", variables, capability="briefs"
         )
-        assert dict(approved) == {"policy": True, "command": True}
-    recovered = await _apply(
-        migration_url, "identity-grants.sql", variables, capability="briefs"
-    )
-    assert recovered.returncode == 0, recovered.stderr
+        assert recovered.returncode == 0, recovered.stderr
 
 
 async def _function_shape(engine, role: str, function: str):
@@ -847,63 +782,76 @@ async def test_identity_consumer_scopes_new_namespace_revocation(
 async def test_identity_deactivation_classifies_new_namespace_as_module(
     owner_engine, migration_url
 ):
-    role = "yoao_identity_deactivation_client"
     probe = f"yoao_n5s_{_suffix()}_v1"
     function = f"{probe}.probe_policy()"
-    variables = {
-        "identity_owner": "identity_code",
-        "audit_owner": "audit_code",
-        "notifications_owner": "notifications_code",
-        "identity_deactivation_role": role,
-        "identity_deactivation_operator_role": "yoao_identity_deactivation_operator",
-        "notification_publish_role": "yoao_notification_publish_client",
-    }
-    baseline = await _apply(
-        migration_url, "identity-grants.sql", variables, capability="deactivation"
-    )
-    assert baseline.returncode == 0, baseline.stderr
-    async with _schema(owner_engine, probe):
-        await _execute(
-            owner_engine,
-            [
-                f"CREATE FUNCTION {function} RETURNS jsonb "
-                "LANGUAGE sql AS 'SELECT ''{}''::jsonb'",
-                f"GRANT EXECUTE ON FUNCTION {function} TO {role}",
-                f"GRANT EXECUTE ON FUNCTION {function} TO PUBLIC",
-            ],
-        )
-        shape = await _function_shape(owner_engine, role, function)
-        assert dict(shape) == {
-            "invoker": True,
-            "executable": True,
-            "public_execute": True,
+    async with (
+        named_login(owner_engine, "yoao_identity_deactivation_client") as (role, _),
+        named_login(owner_engine, "yoao_identity_deactivation_operator") as (
+            operator_role,
+            _,
+        ),
+        named_login(owner_engine, "yoao_notification_publish_client") as (
+            publish_role,
+            _,
+        ),
+    ):
+        variables = {
+            "identity_owner": "identity_code",
+            "audit_owner": "audit_code",
+            "notifications_owner": "notifications_code",
+            "identity_deactivation_role": role,
+            "identity_deactivation_operator_role": operator_role,
+            "notification_publish_role": publish_role,
         }
-        rejected = await _apply(
+        baseline = await _apply(
             migration_url, "identity-grants.sql", variables, capability="deactivation"
         )
-        _assert_guard_rejected(rejected)
-        assert await _explicit_execute_grants(owner_engine, role, function) == 1
-        approved = await _row(
-            owner_engine,
-            """
-            SELECT
-                pg_catalog.has_function_privilege(
-                    :role,
-                    'yoao_identity_deactivation_v1.deactivation_policy()',
-                    'EXECUTE') AS policy,
-                pg_catalog.has_function_privilege(
-                    :role,
-                    'yoao_identity_deactivation_v1'
-                    '.execute_deactivation_command(jsonb)',
-                    'EXECUTE') AS command
-            """,
-            role=role,
+        assert baseline.returncode == 0, baseline.stderr
+        async with _schema(owner_engine, probe):
+            await _execute(
+                owner_engine,
+                [
+                    f"CREATE FUNCTION {function} RETURNS jsonb "
+                    "LANGUAGE sql AS 'SELECT ''{}''::jsonb'",
+                    f"GRANT EXECUTE ON FUNCTION {function} TO {role}",
+                    f"GRANT EXECUTE ON FUNCTION {function} TO PUBLIC",
+                ],
+            )
+            shape = await _function_shape(owner_engine, role, function)
+            assert dict(shape) == {
+                "invoker": True,
+                "executable": True,
+                "public_execute": True,
+            }
+            rejected = await _apply(
+                migration_url,
+                "identity-grants.sql",
+                variables,
+                capability="deactivation",
+            )
+            _assert_guard_rejected(rejected)
+            assert await _explicit_execute_grants(owner_engine, role, function) == 1
+            approved = await _row(
+                owner_engine,
+                """
+                SELECT
+                    pg_catalog.has_function_privilege(
+                        :role,
+                        'yoao_identity_deactivation_v1.deactivation_policy()',
+                        'EXECUTE') AS policy,
+                    pg_catalog.has_function_privilege(
+                        :role,
+                        'yoao_identity_deactivation_v1'
+                        '.execute_deactivation_command(jsonb)',
+                        'EXECUTE') AS command
+                """,
+                role=role,
+            )
+            assert dict(approved) == {"policy": True, "command": True}
+        recovered = await _apply(
+            migration_url, "identity-grants.sql", variables, capability="deactivation"
         )
-        assert dict(approved) == {"policy": True, "command": True}
-    recovered = await _apply(
-        migration_url, "identity-grants.sql", variables, capability="deactivation"
-    )
-    assert recovered.returncode == 0, recovered.stderr
+        assert recovered.returncode == 0, recovered.stderr
 
 
 async def test_workspace_pipeline_rejects_new_namespace_private_access(

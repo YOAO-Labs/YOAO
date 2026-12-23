@@ -5,7 +5,12 @@ from sqlalchemy import func, select
 
 from app.db.models.annotation import Annotation
 from app.db.models.audit_log import AuditLog
-from app.db.models.video_tracker_job import VideoTrackerJob, VideoTrackerJobStatus
+from app.db.models.video_tracker_job import (
+    VideoTrackerJob,
+    VideoTrackerJobStatus,
+    VideoTrackerReviewState,
+)
+from app.services.video_tracking import runner
 from tests.test_video_tracker_jobs_list import _bearer, _make_video_task
 from tests.tracker_input_test_ports import seed_staged_tracker_input
 
@@ -616,3 +621,71 @@ async def test_captured_single_source_mapping_survives_primary_slice_removal(
     assert remaining[0]["instance_id"] == "new"
     assert remaining[0]["source_annotation_id"] is None
     assert remaining[0]["target_annotation_id"] is None
+
+
+async def test_partially_reviewed_supports_batch_accept_and_batch_discard(
+    db_session, super_admin, tracker_input_owner_fakes
+):
+    async def _noop_pub(_channel, _event):
+        return None
+
+    _task, ann, job = await _seed_review(db_session, super_admin[0].id)
+    job_id = job.id
+    expected_versions = {ann.id: int(ann.version)}
+
+    partial = await runner.decide_tracker_job(
+        db_session,
+        job_id,
+        instance_ids=["1"],
+        from_frame=1,
+        to_frame=2,
+        decision="accept",
+        expected_source_versions=expected_versions,
+        job_revision=job.revision,
+        actor_id=super_admin[0].id,
+        privileged=True,
+        publisher=_noop_pub,
+    )
+    assert partial.status == VideoTrackerJobStatus.PARTIALLY_REVIEWED.value
+
+    accepted = await runner.accept_tracker_job(
+        db_session,
+        job_id,
+        actor_id=super_admin[0].id,
+        privileged=True,
+        publisher=_noop_pub,
+    )
+    assert accepted.status == VideoTrackerJobStatus.ACCEPTED.value
+    refreshed = await db_session.get(VideoTrackerJob, job_id, populate_existing=True)
+    assert refreshed.status == VideoTrackerJobStatus.ACCEPTED.value
+    assert refreshed.review_state == VideoTrackerReviewState.ACCEPTED.value
+    assert refreshed.staged_result is None
+
+    _task2, ann2, job2 = await _seed_review(db_session, super_admin[0].id)
+    job2_id = job2.id
+    partial2 = await runner.decide_tracker_job(
+        db_session,
+        job2_id,
+        instance_ids=["1"],
+        from_frame=1,
+        to_frame=2,
+        decision="accept",
+        expected_source_versions={ann2.id: int(ann2.version)},
+        job_revision=job2.revision,
+        actor_id=super_admin[0].id,
+        privileged=True,
+        publisher=_noop_pub,
+    )
+    assert partial2.status == VideoTrackerJobStatus.PARTIALLY_REVIEWED.value
+
+    discarded = await runner.discard_tracker_job(
+        db_session,
+        job2_id,
+        actor_id=super_admin[0].id,
+        publisher=_noop_pub,
+    )
+    assert discarded.status == VideoTrackerJobStatus.DISCARDED.value
+    refreshed2 = await db_session.get(VideoTrackerJob, job2_id, populate_existing=True)
+    assert refreshed2.status == VideoTrackerJobStatus.DISCARDED.value
+    assert refreshed2.review_state == VideoTrackerReviewState.DISCARDED.value
+    assert refreshed2.staged_result is None

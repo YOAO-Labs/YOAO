@@ -4,7 +4,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import inspect
 import json
 import os
 from pathlib import Path
@@ -36,7 +35,6 @@ from app.core.master_key import internal_capability_token  # noqa: E402
 from app.db.enums import UserRole  # noqa: E402
 from yoao_inference_contract.master_key import generate_master_key  # noqa: E402
 from app.deps import get_current_user, get_db  # noqa: E402
-from app.services import plugin_offline_bundle  # noqa: E402
 from app.services.identity_contracts import IdentityActorFacts  # noqa: E402
 from app.services.plugin_deploy_operations import PluginDeployJobStore  # noqa: E402
 from app.services.plugin_image_resolver import ImageResolveError  # noqa: E402
@@ -47,6 +45,7 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
     OfflineBundleError,
     OfflineBundleExportStore,
     build_manual_install_plan,
+    iter_disk_file_chunks,
     resolve_oci_image_for_target,
     resolve_plugin_delivery_target,
     validate_bundle_relpath,
@@ -284,14 +283,79 @@ def _create_official_uv_plugin_fixture(
     return pkg_dir, weight_file, weight_sha
 
 
-def test_no_in_memory_bytesio_or_docker_privilege_in_api_modules():
-    for module in (plugin_offline_bundle, admin_plugin_bundles, plugin_bundle_exporter):
-        src = inspect.getsource(module)
-        assert "BytesIO" not in src
-    for api_module in (plugin_offline_bundle, admin_plugin_bundles):
-        api_src = inspect.getsource(api_module)
-        assert "docker.sock" not in api_src
-        assert "subprocess" not in api_src
+@pytest.mark.asyncio
+async def test_api_export_requires_docker_capable_runner_and_streams_archive_chunks(
+    tmp_path: Path, monkeypatch
+):
+    ops_dir = tmp_path / "ops"
+    deploy_store = PluginDeployJobStore(ops_dir)
+    export_store = OfflineBundleExportStore(ops_dir)
+    monkeypatch.setattr(
+        admin_plugin_bundles, "get_plugin_deploy_store", lambda: deploy_store
+    )
+    monkeypatch.setattr(
+        admin_plugin_bundles, "get_offline_bundle_export_store", lambda: export_store
+    )
+
+    app = FastAPI()
+    app.include_router(bundles_router, prefix="/api/v1")
+    admin_actor = IdentityActorFacts(
+        id=uuid4(),
+        name="bundle-admin",
+        email="bundle-admin@test.local",
+        role=UserRole.SUPER_ADMIN,
+        is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: admin_actor
+    app.dependency_overrides[get_db] = lambda: SimpleNamespace()
+
+    payload = {
+        "plugin_id": "rapidocr",
+        "execution_mode": "container",
+        "device": "cpu",
+        "target_arch": "amd64",
+    }
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        no_runner = await client.post(
+            "/api/v1/admin/plugin-bundles/exports", json=payload
+        )
+        assert no_runner.status_code == 503
+        assert no_runner.json()["detail"]["error_code"] == "plugin_deployer_unavailable"
+
+        _write_runner_heartbeat(
+            deploy_store,
+            deployment="uv-only-node",
+            runner_id="runner-uv-only",
+            docker_available=False,
+            uv_available=True,
+        )
+        no_docker = await client.post(
+            "/api/v1/admin/plugin-bundles/exports", json=payload
+        )
+        assert no_docker.status_code == 503
+        assert (
+            no_docker.json()["detail"]["error_code"]
+            == "plugin_deployer_mode_unavailable"
+        )
+
+        targeted_no_docker = await client.post(
+            "/api/v1/admin/plugin-bundles/exports",
+            json={**payload, "deployment": "uv-only-node"},
+        )
+        assert targeted_no_docker.status_code == 422
+        assert (
+            targeted_no_docker.json()["detail"]["error_code"]
+            == "plugin_deployer_mode_unsupported"
+        )
+
+    archive_path = tmp_path / "streamed-bundle.tar.gz"
+    raw_bytes = b"yoao-offline-bundle-stream-" * 2048
+    archive_path.write_bytes(raw_bytes)
+    chunks = list(iter_disk_file_chunks(archive_path, chunk_size=4096))
+    assert len(chunks) > 1
+    assert all(len(chunk) <= 4096 for chunk in chunks)
+    assert b"".join(chunks) == raw_bytes
 
 
 @pytest.mark.asyncio
@@ -1506,7 +1570,7 @@ def test_runner_failure_and_poll_helper_clean_up_all_temp_files(tmp_path: Path):
     assert hook_res["status"] == "succeeded"
 
 
-def test_r6_official_uv_package_url_resumable_download_no_fallback_and_container_weight_cache_bundle(
+def test_official_uv_package_url_resumable_download_no_fallback_and_container_weight_cache_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R6: Official uv package_url+package_sha256 resumable download/verify without allowed_build_roots, no false no_change fallback, manifest-driven container weight cache ingest, and bundle auth/license enforcement."""

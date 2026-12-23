@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from botocore.exceptions import ClientError
 
 from app.api.v1.admin_ml_integrations import _check_import_bucket_versioning
@@ -31,7 +32,7 @@ def _fake_settings(*, mode: str, rollout: bool, gpu_mode: str = "enforce"):
     )
 
 
-def _sample_node() -> dict:
+def _sample_node(*, with_gpu: bool = True) -> dict:
     return {
         "node_id": "gpu-node-a",
         "deployment": "gpu-node-a",
@@ -40,41 +41,63 @@ def _sample_node() -> dict:
         "endpoint_host": "127.0.0.1",
         "allowed_ports": [18100, 18101],
         "occupied_ports": [],
-        "available_gpus": [
-            {
-                "gpu_resource_id": "gpu-node-a/GPU-1",
-                "physical_gpu_uuid": "GPU-1",
-                "total_mb": 24576,
-            }
-        ],
+        "available_gpus": (
+            [
+                {
+                    "gpu_resource_id": "gpu-node-a/GPU-1",
+                    "physical_gpu_uuid": "GPU-1",
+                    "total_mb": 24576,
+                }
+            ]
+            if with_gpu
+            else []
+        ),
     }
 
 
-async def test_inspect_node_readiness_warns_when_gpu_arbiter_in_observe_mode(
+@pytest.mark.parametrize(
+    ("mode", "rollout", "gpu_mode", "expected_status"),
+    [
+        ("observe", False, "observe", "action_required"),
+        ("enforce", False, "enforce", "action_required"),
+        ("enforce", True, "observe", "action_required"),
+        ("enforce", True, "enforce", "ok"),
+    ],
+)
+async def test_inspect_node_readiness_gpu_arbiter_enforcement_branches(
     monkeypatch,
+    mode: str,
+    rollout: bool,
+    gpu_mode: str,
+    expected_status: str,
 ):
+    fake_settings = _fake_settings(mode=mode, rollout=rollout, gpu_mode=gpu_mode)
+    monkeypatch.setattr("app.services.plugin_image_resolver.settings", fake_settings)
+    with patch(
+        "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
+        new=AsyncMock(return_value={}),
+    ):
+        report = await inspect_node_readiness(MagicMock(), _sample_node())
+    gpu_check = next(c for c in report["checks"] if c["key"] == "gpu_arbiter")
+    assert gpu_check["key"] == "gpu_arbiter"
+    assert gpu_check["status"] == expected_status
+    if expected_status == "ok":
+        assert gpu_check["remediation"] is None
+    else:
+        assert gpu_check["remediation"] is not None
+
+
+async def test_inspect_node_readiness_cpu_only_node_reports_gpu_arbiter_ok(monkeypatch):
     fake_settings = _fake_settings(mode="observe", rollout=False, gpu_mode="observe")
     monkeypatch.setattr("app.services.plugin_image_resolver.settings", fake_settings)
     with patch(
         "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
         new=AsyncMock(return_value={}),
     ):
-        report = await inspect_node_readiness(MagicMock(), _sample_node())
-    gpu_check = next(c for c in report["checks"] if c["key"] == "gpu_arbiter")
-    assert gpu_check["status"] == "action_required"
-    assert "仅监控" in gpu_check["message"]
-
-
-async def test_inspect_node_readiness_ready_when_gpu_arbiter_enforced(monkeypatch):
-    fake_settings = _fake_settings(mode="enforce", rollout=True, gpu_mode="enforce")
-    monkeypatch.setattr("app.services.plugin_image_resolver.settings", fake_settings)
-    with patch(
-        "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
-        new=AsyncMock(return_value={}),
-    ):
-        report = await inspect_node_readiness(MagicMock(), _sample_node())
+        report = await inspect_node_readiness(MagicMock(), _sample_node(with_gpu=False))
     gpu_check = next(c for c in report["checks"] if c["key"] == "gpu_arbiter")
     assert gpu_check["status"] == "ok"
+    assert gpu_check["remediation"] is None
 
 
 def test_check_import_bucket_versioning_reports_enabled_and_access_denied():
@@ -92,4 +115,5 @@ def test_check_import_bucket_versioning_reports_enabled_and_access_denied():
     with patch("boto3.client", return_value=fake_client):
         denied_item = _check_import_bucket_versioning()
     assert denied_item.status == "action_required"
+    assert denied_item.key == "storage_inputs"
     assert "GetBucketVersioning" in denied_item.message
