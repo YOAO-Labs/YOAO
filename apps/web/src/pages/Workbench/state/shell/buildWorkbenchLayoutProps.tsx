@@ -1619,6 +1619,7 @@ export function buildWorkbenchLayoutProps(
       selectedBackendId: aiRouting.batchBackendId,
       onSelectBackend: aiRouting.selectBatchBackend,
       projectMlBackendId: currentProject?.ml_backend_id ?? null,
+      projectId: currentProject?.id ?? null,
     },
     hotkeys: {
       open: showHotkeys,

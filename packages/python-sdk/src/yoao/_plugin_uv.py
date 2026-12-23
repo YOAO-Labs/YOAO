@@ -13,6 +13,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import time
 from typing import Any
 from uuid import UUID
@@ -410,7 +411,6 @@ def project_uv_manifest(
     lockfile_sha256: str,
 ) -> PluginManifest:
     metadata = {
-        "artifact",
         "requires_python",
         "python_version",
         "target_artifacts",
@@ -418,16 +418,22 @@ def project_uv_manifest(
         "assets",
     }
     payload = {k: v for k, v in raw_manifest.items() if k not in metadata}
-    extension = payload.pop("extension", None)
-    if payload.get("extension_point") == "inference":
-        payload["extension"] = {
-            key: value
-            for key, value in (extension or {}).items()
-            if key not in metadata
-        }
-        payload = InferenceExtensionManifestV1.model_validate(
-            payload
-        )._projected_fields()
+    extension = payload.get("extension")
+    if not isinstance(extension, Mapping) or "execution_mode" not in extension:
+        raise ValueError("inference manifest requires extension.execution_mode")
+    if extension.get("lockfile_sha256") not in (None, lockfile_sha256):
+        raise ValueError(
+            "extension.lockfile_sha256 does not match the installed lockfile"
+        )
+    payload["extension"] = {
+        key: value
+        for key, value in extension.items()
+        if key not in metadata and key not in {"lockfile", "lockfile_sha256"}
+    }
+    layered = InferenceExtensionManifestV1.model_validate(payload)
+    if layered.extension.execution_mode != "uv_venv":
+        raise ValueError("inference manifest must declare uv_venv execution mode")
+    payload = layered._projected_fields()
     if selected_target is not None and selected_target.entrypoint:
         payload["entrypoint"] = list(selected_target.entrypoint)
     payload["execution_mode"] = "uv_venv"
@@ -461,32 +467,30 @@ def validate_uv_package_source(
     if allowed_roots is not None:
         validate_package_within_allowed_roots(abs_dir, allowed_roots)
 
-    manifest_path: Path | None = None
-    for candidate_name in ("yoao-plugin.json", "plugin-manifest.json"):
-        candidate = abs_dir / candidate_name
-        if candidate.exists() or candidate.is_symlink():
-            mst = candidate.lstat()
-            if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):
-                raise UvPluginError(f"插件清单文件必须为普通文件：{candidate}")
-            manifest_path = candidate
-            break
-    if manifest_path is None:
-        raise UvPluginError("插件包缺少清单文件（需要 yoao-plugin.json）")
+    candidate = abs_dir / "manifest.json"
+    if not (candidate.exists() or candidate.is_symlink()):
+        raise UvPluginError("插件包缺少清单文件（需要 manifest.json）")
+    mst = candidate.lstat()
+    if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):
+        raise UvPluginError(f"插件清单文件必须为普通文件：{candidate}")
+    manifest_path = candidate
     try:
         raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise UvPluginError(f"无法解析插件清单 JSON：{exc}") from exc
     if not isinstance(raw_manifest, dict):
         raise UvPluginError("插件清单必须为 JSON 对象")
+    if raw_manifest.get("manifest_schema") != "yoao-extension-manifest/v1":
+        raise UvPluginError(
+            "插件清单必须声明 manifest_schema='yoao-extension-manifest/v1'"
+        )
 
     extension = (
         raw_manifest.get("extension")
         if isinstance(raw_manifest.get("extension"), Mapping)
         else {}
     )
-    plugin_id_hint = str(
-        raw_manifest.get("plugin_id") or raw_manifest.get("id") or abs_dir.name
-    ).strip()
+    plugin_id_hint = str(raw_manifest.get("plugin_id") or "").strip()
     raw_targets = raw_manifest.get("target_artifacts") or extension.get(
         "target_artifacts"
     )
@@ -542,12 +546,21 @@ def validate_uv_package_source(
                 reason="unsupported_python_version",
             )
 
-    lockfile_candidates: list[str] = []
+    declared_lock = extension.get("lockfile")
     if selected_target is not None and selected_target.lockfile:
-        lockfile_candidates.append(selected_target.lockfile)
-    for default_lock in ("uv.lock", "requirements.lock"):
-        if default_lock not in lockfile_candidates:
-            lockfile_candidates.append(default_lock)
+        if declared_lock is not None and declared_lock != selected_target.lockfile:
+            raise UvPluginError("目标锁文件与插件包声明不一致")
+        declared_lock = selected_target.lockfile
+    if declared_lock is not None and (
+        not isinstance(declared_lock, str)
+        or not declared_lock
+        or Path(declared_lock).is_absolute()
+        or ".." in Path(declared_lock).parts
+    ):
+        raise UvPluginError("依赖锁文件路径必须在插件包目录内")
+    lockfile_candidates = (
+        (declared_lock,) if declared_lock else ("uv.lock", "requirements.lock")
+    )
 
     lockfile_path: Path | None = None
     for candidate_name in lockfile_candidates:
@@ -598,9 +611,7 @@ def validate_uv_package_source(
         weights=weights,
         selected_target=selected_target,
         python_requirement=python_requirement,
-        declared_execution_mode=raw_manifest.get(
-            "execution_mode", extension.get("execution_mode")
-        ),
+        declared_execution_mode=extension["execution_mode"],
     )
 
 
@@ -652,7 +663,7 @@ def _can_reuse_existing_venv(
     venv_dir: Path,
     *,
     lockfile_sha256: str,
-    python_preference: str | None,
+    interpreter: str,
 ) -> bool:
     if not venv_dir.is_dir() or venv_dir.is_symlink():
         return False
@@ -668,36 +679,23 @@ def _can_reuse_existing_venv(
     except OSError:
         return False
 
-    normalized_pref = (
-        str(Path(python_preference).expanduser().resolve())
-        if python_preference and Path(python_preference).expanduser().is_absolute()
-        else (python_preference.strip() if python_preference else None)
-    )
     current_fp = _read_pyvenv_fingerprint(venv_dir)
     if current_fp["pyvenv_home"] and not Path(current_fp["pyvenv_home"]).is_dir():
         return False
 
     meta_path = venv_dir / _VENV_META_FILENAME
-    if meta_path.is_file() and not meta_path.is_symlink():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        if not isinstance(meta, dict):
-            return False
-        if meta.get("lockfile_sha256") != lockfile_sha256:
-            return False
-        if meta.get("python_preference") != normalized_pref:
-            return False
-        if meta.get("base_python") != current_fp["base_python"]:
-            return False
-        if meta.get("pyvenv_home") != current_fp["pyvenv_home"]:
-            return False
-        if meta.get("pyvenv_version") != current_fp["pyvenv_version"]:
-            return False
-        return True
-
-    return normalized_pref is None
+    if not meta_path.is_file() or meta_path.is_symlink():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return meta == {
+        "lockfile_sha256": lockfile_sha256,
+        "interpreter": interpreter,
+        "version": list(sys.version_info[:3]),
+        **current_fp,
+    }
 
 
 def ensure_isolated_venv(
@@ -707,15 +705,15 @@ def ensure_isolated_venv(
     lockfile_sha256: str,
     *,
     uv_bin: str | None = None,
-    python_preference: str | None = None,
     run_fn: Any = subprocess.run,
 ) -> tuple[Path, bool]:
     _check_non_root_runtime()
+    interpreter = str(Path(sys.executable).resolve())
     py_exe = venv_python_path(venv_dir)
     if _can_reuse_existing_venv(
         venv_dir,
         lockfile_sha256=lockfile_sha256,
-        python_preference=python_preference,
+        interpreter=interpreter,
     ):
         return py_exe, False
 
@@ -723,26 +721,43 @@ def ensure_isolated_venv(
     if not resolved_uv:
         raise UvPluginError("当前主机未安装 uv，无法创建独立 Python 虚拟环境")
 
-    normalized_pref = (
-        str(Path(python_preference).expanduser().resolve())
-        if python_preference and Path(python_preference).expanduser().is_absolute()
-        else (python_preference.strip() if python_preference else None)
-    )
     staging_dir = venv_dir.parent / f".{venv_dir.name}.staging-{os.getpid()}"
     if staging_dir.exists():
         shutil.rmtree(staging_dir, ignore_errors=True)
     clean_env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX"}
+        key: os.environ[key]
+        for key in (
+            "HOME",
+            "PATH",
+            "TMPDIR",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "UV_CACHE_DIR",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_OFFLINE",
+            "UV_NO_INDEX",
+            "UV_FIND_LINKS",
+            "UV_INDEX_URL",
+            "UV_DEFAULT_INDEX",
+            "SSL_CERT_FILE",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+        )
+        if key in os.environ
     }
     clean_env["UV_PROJECT_ENVIRONMENT"] = str(staging_dir)
 
-    venv_cmd = [resolved_uv, "venv", "--no-project", "--relocatable"]
-    if normalized_pref:
-        clean_env["UV_PYTHON"] = normalized_pref
-        venv_cmd.extend(["--python", normalized_pref])
-    venv_cmd.append(str(staging_dir))
+    clean_env["UV_PYTHON"] = interpreter
+    venv_cmd = [
+        resolved_uv,
+        "venv",
+        "--no-project",
+        "--relocatable",
+        "--python",
+        interpreter,
+        str(staging_dir),
+    ]
 
     try:
         create_proc = run_fn(
@@ -803,7 +818,8 @@ def ensure_isolated_venv(
             json.dumps(
                 {
                     "lockfile_sha256": lockfile_sha256,
-                    "python_preference": normalized_pref,
+                    "interpreter": interpreter,
+                    "version": list(sys.version_info[:3]),
                     **fp,
                 },
                 sort_keys=True,
@@ -845,9 +861,92 @@ def _build_command_for_venv(
     else:
         venv_bin = venv_dir / "bin" / first
         argv = [str(venv_bin) if venv_bin.is_file() else first, *rest]
-    if "--port" not in argv:
+    overrides = {"--host": "127.0.0.1", "--port": str(host_port)}
+    seen = set()
+    for i, arg in enumerate(argv):
+        flag, separator, _ = arg.partition("=")
+        if flag not in overrides:
+            continue
+        if separator:
+            argv[i] = f"{flag}={overrides[flag]}"
+        elif i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+            argv[i + 1] = overrides[flag]
+        else:
+            raise UvPluginError(f"{flag} 缺少参数")
+        seen.add(flag)
+    if "--port" not in seen:
         argv.extend(["--port", str(host_port)])
+    if "--host" not in seen and (first == "uvicorn" or rest[:2] == ["-m", "uvicorn"]):
+        argv.extend(["--host", "127.0.0.1"])
     return argv
+
+
+def _sandbox_uv_command(
+    argv: list[str], package: Path, venv: Path, data: Path, *, gpu: bool
+) -> list[str]:
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise UvPluginError("本机 uv 插件需要 bubblewrap 隔离部署凭据，未找到 bwrap")
+    command = [
+        bwrap,
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--cap-drop",
+        "ALL",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+    ]
+    for system_path in ("/usr", "/bin", "/lib", "/lib64", "/etc/alternatives"):
+        path = Path(system_path)
+        if path.is_symlink():
+            command.extend(["--symlink", os.readlink(path), system_path])
+        elif path.is_dir():
+            command.extend(["--ro-bind", system_path, system_path])
+    for path in (
+        "/etc/ld.so.cache",
+        "/etc/hosts",
+        "/etc/resolv.conf",
+        "/etc/ssl/certs",
+    ):
+        command.extend(["--ro-bind-try", path, path])
+    if gpu:
+        command.extend(["--ro-bind", "/sys", "/sys"])
+        for device in Path("/dev").glob("nvidia*"):
+            command.extend(["--dev-bind", str(device), str(device)])
+    executable = venv_python_path(venv)
+    python = executable.resolve(strict=True)
+    if not python.is_relative_to("/usr") and not python.is_relative_to(venv):
+        if python.parent.name != "bin" or python.parent.parent == Path("/"):
+            raise UvPluginError("uv 插件解释器缺少独立的运行目录")
+        prefix = str(python.parent.parent)
+        command.extend(["--ro-bind", prefix, prefix])
+    if executable.is_symlink():
+        target = executable.readlink()
+        if target.is_absolute() and target.parent != python.parent:
+            alias = target.parent.parent
+            if alias.resolve(strict=True) != python.parent.parent:
+                raise UvPluginError("uv 插件解释器链接不属于其 Python 安装目录")
+            command.extend(["--symlink", str(python.parent.parent), str(alias)])
+    for directory in (package, venv, data):
+        if (
+            directory.is_symlink()
+            or not directory.is_absolute()
+            or directory == Path("/")
+        ):
+            raise UvPluginError("uv 插件需要独立的绝对路径目录")
+        command.extend(
+            [
+                "--bind" if directory == data else "--ro-bind",
+                str(directory),
+                str(directory),
+            ]
+        )
+    return [*command, "--chdir", str(package), "--", *argv]
 
 
 def spawn_uv_plugin_process(
@@ -884,11 +983,6 @@ def spawn_uv_plugin_process(
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    token_file = data_dir / "token"
-    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(auth_token)
-
     env: dict[str, str] = {
         "PATH": f"{venv_dir / 'bin'}:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(data_dir),
@@ -896,19 +990,24 @@ def spawn_uv_plugin_process(
         "PYTHONNOUSERSITE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "YOAO_PLUGIN_DATA_DIR": str(data_dir),
-        "YOAO_PLUGIN_AUTH_TOKEN_FILE": str(token_file),
-        "YOAO_PLUGIN_TOKEN_FILE": str(token_file),
-        "ROUTE_CONTROL_TOKEN_FILE": str(token_file),
         "YOAO_PLUGIN_DEVICE": resource.logical_device,
         "YOAO_PLUGIN_REGISTRY_ID": str(registry_id),
         "ROUTE_REGISTRY_ID": str(registry_id),
         "YOAO_PLUGIN_INSTALLATION_ID": str(installation_id),
+        "YOAO_PLUGIN_EXECUTION_MODE": "uv_venv",
         "YOAO_PLUGIN_LOCKFILE": lockfile_path.relative_to(package_dir).as_posix(),
         "YOAO_PLUGIN_HOST": "127.0.0.1",
         "YOAO_PLUGIN_PORT": str(host_port),
     }
+    if auth_token:
+        token_file = data_dir / "token"
+        fd = os.open(
+            token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(auth_token)
+        env["YOAO_PLUGIN_TOKEN_FILE"] = str(token_file)
     if manifest is not None and getattr(manifest, "weight_plan", None) is not None:
-        env["YOAO_PLUGIN_EXECUTION_MODE"] = "uv_venv"
         env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = str(manifest.asset_manifest_sha256)
         env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"] = json.dumps(
             [m.model_dump(mode="json") for m in manifest.managed_model_compatibility]
@@ -925,7 +1024,9 @@ def spawn_uv_plugin_process(
         env["YOAO_PLUGIN_GPU_UUID"] = resource.physical_gpu_uuid
         if gpu_verify_keyring:
             kr_path = data_dir / "gpu-keyring.json"
-            kfd = os.open(kr_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            kfd = os.open(
+                kr_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600
+            )
             with os.fdopen(kfd, "w", encoding="utf-8") as kh:
                 json.dump(dict(gpu_verify_keyring), kh)
             env["YOAO_GPU_VERIFY_KEYRING_FILE"] = str(kr_path)
@@ -935,6 +1036,9 @@ def spawn_uv_plugin_process(
         env["CUDA_VISIBLE_DEVICES"] = ""
 
     argv = _build_command_for_venv(py_exe, venv_dir, entrypoint, host_port=host_port)
+    argv = _sandbox_uv_command(
+        argv, package_dir, venv_dir, data_dir, gpu=bool(resource.physical_gpu_uuid)
+    )
     log_path = logs_dir / "plugin.log"
     log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:

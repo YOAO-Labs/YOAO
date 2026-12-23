@@ -307,12 +307,26 @@ def runtime_compatible(config, runtime):
     if not isinstance(modes, list) or execution_mode not in modes:
         return False
     if execution_mode == "local_process":
+        from app.services.trainer_plugins import local_artifact_identity_matches
+
         plugin_id = plugin.get("plugin_id")
-        allowed = runtime.get("allowed_local_plugins", [])
-        if (
-            not isinstance(plugin_id, str)
-            or not isinstance(allowed, list)
-            or plugin_id not in allowed
+        approved = plugin.get("approved_artifact")
+        discovered = runtime.get("discovered_local_plugins")
+        if not isinstance(plugin_id, str) or not isinstance(discovered, list):
+            return False
+        runtime_node_id = str(runtime.get("node_id") or "").strip() or None
+        if isinstance(approved, dict):
+            if not any(
+                isinstance(entry, dict)
+                and local_artifact_identity_matches(
+                    approved, entry, node_id=runtime_node_id
+                )
+                for entry in discovered
+            ):
+                return False
+        elif not any(
+            isinstance(entry, dict) and entry.get("plugin_id") == plugin_id
+            for entry in discovered
         ):
             return False
     if plugin.get("requires_gpu", True):
@@ -486,6 +500,12 @@ async def _frozen_plugin_config(
             "version": plugin.version,
             "execution_mode": plugin.execution_mode,
             "artifact": plugin.artifact,
+            **(
+                {"approved_artifact": dict(plugin.approved_artifact)}
+                if plugin.execution_mode == "local_process"
+                and isinstance(plugin.approved_artifact, dict)
+                else {}
+            ),
             "entrypoint": list(plugin.entrypoint),
             "resource": dict(plugin.resource),
             "capabilities": list(plugin.capabilities),
@@ -629,11 +649,7 @@ async def mark_terminal(db, run, attempt, status, error=None, *, failure=None):
         from training_contract.budget import receipt
 
         accounting = receipt(attempt.native_budget, "not_started", seconds=0.0)
-    error = (
-        redact_text(error, (settings.training_executor_token,))[:1000]
-        if error
-        else error
-    )
+    error = redact_text(error, ())[:1000] if error else error
     at = now()
     await data.finish_queued_attempt(
         db, run.id, attempt.id, status, at, error, accounting, failure
@@ -749,14 +765,8 @@ def claim_token(
     resource_id: str | None = None,
     fence_epoch: int | None = None,
 ):
-    from app.config import resolve_optional_secret
-    from app.services.training_lease_tokens import issue_versioned_lease_token
+    from app.services.training_lease_tokens import issue_lease_token
 
-    lease_key = resolve_optional_secret(
-        settings.training_lease_signing_key,
-        settings.training_lease_signing_key_file,
-        "TRAINING_LEASE_SIGNING_KEY",
-    )
     resolved_resource = str(
         resource_id
         if resource_id is not None
@@ -767,81 +777,13 @@ def claim_token(
         if fence_epoch is not None
         else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
     )
-    if lease_key:
-        return issue_versioned_lease_token(
-            domain="training",
-            resource_id=resolved_resource,
-            subject_id=str(attempt.id),
-            claim_id=str(claim_id),
-            fence_token=resolved_fence,
-            keyring_raw=lease_key,
-        )
-    fallback_secret = (
-        settings.training_executor_token.encode()
-        if settings.training_executor_token
-        else f"yoao-training-lease:{settings.secret_key}".encode()
+    return issue_lease_token(
+        domain="training",
+        resource_id=resolved_resource,
+        subject_id=str(attempt.id),
+        claim_id=str(claim_id),
+        fence_token=resolved_fence,
     )
-    return hmac.new(
-        fallback_secret,
-        f"{attempt.id}:{claim_id}".encode(),
-        hashlib.sha256,
-    ).hexdigest()
-
-
-def candidate_claim_tokens(
-    attempt,
-    claim_id,
-    *,
-    resource_id: str | None = None,
-    fence_epoch: int | None = None,
-) -> list[str]:
-    from app.config import resolve_optional_secret
-    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
-
-    lease_key = resolve_optional_secret(
-        settings.training_lease_signing_key,
-        settings.training_lease_signing_key_file,
-        "TRAINING_LEASE_SIGNING_KEY",
-    )
-    resolved_resource = str(
-        resource_id
-        if resource_id is not None
-        else (getattr(attempt, "resource_id", "") or "")
-    )
-    resolved_fence = (
-        int(fence_epoch)
-        if fence_epoch is not None
-        else int(getattr(attempt, "lease_fence_epoch", 0) or 0)
-    )
-    candidates: list[str] = []
-    if lease_key:
-        candidates.extend(
-            candidate_versioned_lease_tokens(
-                domain="training",
-                resource_id=resolved_resource,
-                subject_id=str(attempt.id),
-                claim_id=str(claim_id),
-                fence_token=resolved_fence,
-                keyring_raw=lease_key,
-            )
-        )
-    if settings.training_executor_token:
-        legacy = hmac.new(
-            settings.training_executor_token.encode(),
-            f"{attempt.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if legacy not in candidates:
-            candidates.append(legacy)
-    elif not lease_key:
-        fallback = hmac.new(
-            f"yoao-training-lease:{settings.secret_key}".encode(),
-            f"{attempt.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if fallback not in candidates:
-            candidates.append(fallback)
-    return candidates
 
 
 async def _lease_ttl_seconds(db) -> int:
@@ -993,7 +935,7 @@ async def assignment(
             f"训练材料签发或通道分发失败：{exc}",
             source="platform",
             exception_type=type(exc).__name__,
-            secrets=(settings.training_executor_token, proof.lease_token),
+            secrets=(proof.lease_token,),
         )
         await finish(
             db,
@@ -1127,22 +1069,19 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 if attempt.lease_fence_epoch is not None
                 else int(lease.fence_epoch or 0)
             )
-            for candidate in candidate_claim_tokens(
-                attempt,
-                body.claim_id,
-                resource_id=attempt.resource_id or body.resource_id,
-                fence_epoch=replay_fence,
-            ):
-                proof = ExecutorFence(
-                    executor_id=body.executor_id,
-                    boot_id=body.boot_id,
-                    lease_token=candidate,
-                )
-                if await data.attempt_matches(db, attempt.id, proof):
-                    break
-            else:
+            proof = ExecutorFence(
+                executor_id=body.executor_id,
+                boot_id=body.boot_id,
+                lease_token=claim_token(
+                    attempt,
+                    body.claim_id,
+                    resource_id=attempt.resource_id or body.resource_id,
+                    fence_epoch=replay_fence,
+                ),
+            )
+            if not await data.attempt_matches(db, attempt.id, proof):
                 raise HTTPException(
-                    status_code=409, detail="执行器密钥已变更，请先协调旧租约"
+                    status_code=409, detail="训练租约签名不匹配，请先协调旧租约"
                 )
             _, run, attempt = await fenced(db, attempt.id, proof)
             if not input_runtime_compatible(run.config, body.runtime):
@@ -1176,7 +1115,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 "lease_token_sha256": "0" * 64,
                 "recover_only": True,
                 "execution_modes": [],
-                "allowed_local_plugins": [],
+                "discovered_local_plugins": [],
             }
         )
         if running_trials.get("busy") or running_trials.get("job") is not None:
@@ -1199,18 +1138,36 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         if attempt is None or attempt.run_id != run.id:
             raise HTTPException(status_code=409, detail="执行尝试不属于当前训练实验")
         if db is not None and hasattr(db, "scalar"):
+            from app.services.trainer_plugins import (
+                verify_local_plugin_matches_runtime,
+                verify_record_qualification_evidence,
+            )
+
             plugin_id = plugin_cfg.get("plugin_id")
             current_plugin = (
                 await TrainerPluginsPostgresData(db).get_plugin(plugin_id)
                 if isinstance(plugin_id, str) and plugin_id
                 else None
             )
+            qualification_ok = False
+            if current_plugin is not None:
+                try:
+                    verify_record_qualification_evidence(current_plugin)
+                    qualification_ok = True
+                except ValueError:
+                    qualification_ok = False
             if (
                 current_plugin is None
                 or current_plugin.status != "enabled"
+                or not qualification_ok
                 or current_plugin.capabilities_digest
                 != plugin_cfg.get("capabilities_digest")
                 or current_plugin.artifact != plugin_cfg.get("artifact")
+                or (
+                    current_plugin.execution_mode == "local_process"
+                    and current_plugin.approved_artifact
+                    != plugin_cfg.get("approved_artifact")
+                )
             ):
                 await mark_terminal(
                     db,
@@ -1219,6 +1176,12 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                     "cancelled",
                     "训练器插件已停用、退役或定义已变更，取消排队作业",
                 )
+                continue
+            if not verify_local_plugin_matches_runtime(
+                current_plugin,
+                body.runtime if isinstance(body.runtime, dict) else None,
+                resource_id=body.resource_id,
+            ):
                 continue
         try:
             attempt_storage_owner(run, attempt)
@@ -1308,7 +1271,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             except (HTTPException, ValueError, KeyError, TypeError) as exc:
                 reason = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
                 error = "初始化来源校验失败：" + reason[:400]
-                diagnostic = redact_text(error, (settings.training_executor_token,))
+                diagnostic = redact_text(error, ())
                 await mark_terminal(
                     db,
                     run,
@@ -1799,13 +1762,13 @@ async def finish(db, attempt_id, body, *, training_authority: TrainingAuthorityP
                 **body.failure.model_dump(mode="json"),
                 "diagnostic": redact_text(
                     body.failure.diagnostic,
-                    (settings.training_executor_token, body.lease_token),
+                    (body.lease_token,),
                 )[:1000],
             }
         error = (
             redact_text(
                 body.error_message,
-                (settings.training_executor_token, body.lease_token),
+                (body.lease_token,),
             )[:1000]
             if body.error_message
             else None
@@ -2176,11 +2139,9 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
 
 
 def trial_lease_token(resource_id: str, boot_id: uuid.UUID, claim_id: uuid.UUID) -> str:
-    secret = (
-        settings.training_executor_token.encode("utf-8")
-        if settings.training_executor_token
-        else f"yoao-training-trial:{settings.secret_key}".encode("utf-8")
-    )
+    from app.core.master_key import training_lease_hmac_key
+
+    secret = training_lease_hmac_key().encode("utf-8")
     return hmac.new(
         secret,
         f"trial:{resource_id}:{boot_id}:{claim_id}".encode("utf-8"),
@@ -2213,21 +2174,23 @@ async def claim_trial_for_executor(db, body) -> dict | None:
     modes = [
         str(m) for m in (runtime.get("execution_modes") or []) if isinstance(m, str)
     ]
-    allowed_local = [
-        str(p)
-        for p in (runtime.get("allowed_local_plugins") or [])
-        if isinstance(p, str)
+    discovered_local = [
+        dict(item)
+        for item in (runtime.get("discovered_local_plugins") or [])
+        if isinstance(item, dict)
     ]
+    node_id = str(runtime.get("node_id") or "").strip() or None
     outcome = await TrainerPluginsPostgresData(db).claim_trial_job(
         {
             "resource_id": body.resource_id,
+            "node_id": node_id,
             "executor_id": body.executor_id,
             "boot_id": str(body.boot_id),
             "claim_id": str(body.claim_id),
             "lease_token_sha256": token_sha,
             "recover_only": bool(body.recover_only or draining),
             "execution_modes": modes,
-            "allowed_local_plugins": allowed_local,
+            "discovered_local_plugins": discovered_local,
         }
     )
     job = outcome.get("job")
@@ -2240,6 +2203,7 @@ async def claim_trial_for_executor(db, body) -> dict | None:
         "plugin_id": job.get("plugin_id"),
         "image": job.get("artifact"),
         "package_path": job.get("package_path"),
+        "artifact_identity": job.get("artifact_identity"),
         "manifest": job.get("manifest"),
         "capabilities_snapshot": job.get("capabilities_snapshot"),
         "timeout_seconds": 180.0,
@@ -2251,10 +2215,7 @@ async def heartbeat_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
 
     token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
     cleaned_logs = [
-        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
-            :1000
-        ]
-        for item in (body.logs or [])
+        redact_text(str(item), (body.lease_token,))[:1000] for item in (body.logs or [])
     ]
     try:
         hb_payload: dict[str, Any] = {
@@ -2293,10 +2254,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
         raise HTTPException(status_code=404, detail="试训任务不存在")
     token_sha = hashlib.sha256(body.lease_token.encode("utf-8")).hexdigest()
     cleaned_logs = [
-        redact_text(str(item), (settings.training_executor_token, body.lease_token))[
-            :1000
-        ]
-        for item in (body.logs or [])
+        redact_text(str(item), (body.lease_token,))[:1000] for item in (body.logs or [])
     ]
 
     final_status = body.status
@@ -2311,7 +2269,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
     err_msg = (
         redact_text(
             body.error_message,
-            (settings.training_executor_token, body.lease_token),
+            (body.lease_token,),
         )[:1000]
         if body.error_message
         else None
@@ -2332,6 +2290,28 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
             clean_manifest.pop("artifact", None)
             caps_model = TrainerCapabilitiesV1.model_validate(raw_caps)
             exec_mode = existing["execution_mode"]
+            verified_identity: dict[str, Any] | None = None
+            if exec_mode == "local_process":
+                from app.services.trainer_plugins import (
+                    local_artifact_identity_matches,
+                    normalize_local_artifact_identity,
+                )
+
+                expected_identity = existing.get("artifact_identity")
+                reported_identity = body.artifact_identity or expected_identity
+                if not isinstance(expected_identity, dict):
+                    raise ValueError("本地试训任务缺少冻结的制品身份")
+                verified_identity = normalize_local_artifact_identity(
+                    reported_identity,
+                    expected_plugin_id=expected_identity.get("plugin_id"),
+                    fallback_node_id=expected_identity.get("node_id"),
+                    fallback_resource_id=existing.get("resource_id")
+                    or expected_identity.get("resource_id"),
+                )
+                if not local_artifact_identity_matches(
+                    expected_identity, verified_identity
+                ):
+                    raise ValueError("执行器上报的本地制品摘要与冻结试训目标不一致")
             reg_payload = validate_registration_payload(
                 RegisterTrainerPluginRequest(
                     manifest=clean_manifest,
@@ -2339,9 +2319,9 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                     execution_mode=exec_mode,
                     source_tier=existing["source_tier"],
                     artifact=existing.get("artifact"),
+                    approved_artifact=verified_identity,
                 ),
                 enforce_catalog_source_tier=True,
-                local_allowlisted=(exec_mode == "local_process"),
             )
             plugin_id = reg_payload["plugin_id"]
             registered = await store.register_plugin(reg_payload)
@@ -2361,7 +2341,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
             final_record = qualified
             should_auto_enable = (
                 bool(existing.get("auto_enable"))
-                and existing.get("security_profile") == "lan"
+                and existing.get("security_profile") == "default"
             )
             if should_auto_enable:
                 current_enabled = await store.get_enabled_by_framework(
@@ -2411,6 +2391,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                 "plugin_id": plugin_id,
                 "manifest": body.manifest,
                 "capabilities_snapshot": body.capabilities_snapshot,
+                "artifact_identity": body.artifact_identity,
                 "trial_evidence": body.trial_evidence,
                 "qualification_report": report,
                 "qualification_report_sha256": report_sha,

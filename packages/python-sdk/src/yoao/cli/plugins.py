@@ -693,7 +693,8 @@ def uninstall(
 
 
 trainer_app = typer.Typer(
-    help="Manage registered yoao-trainer/v1 trainer plugins.", no_args_is_help=True
+    help="Manage registered yoao-trainer/v1 trainer plugins and executor trials.",
+    no_args_is_help=True,
 )
 app.add_typer(trainer_app, name="trainer")
 
@@ -739,91 +740,163 @@ def trainer_get(
     print_learning_result(result, json_output)
 
 
-@trainer_app.command("register")
-def trainer_register(
-    manifest: Path = typer.Option(
-        ..., "--manifest", help="Path to yoao-extension-manifest/v1 JSON file"
-    ),
-    capabilities: Path = typer.Option(
-        ..., "--capabilities", help="Path to TrainerCapabilitiesV1 JSON file"
-    ),
+@trainer_app.command("trial")
+def trainer_trial(
     execution_mode: str = typer.Option(
         "container",
         "--execution-mode",
         help="Execution mode (container or local_process)",
     ),
-    source_tier: str = typer.Option(
-        "third_party",
-        "--source-tier",
-        help="Authoritative source tier (official or third_party)",
-    ),
-    artifact: str | None = typer.Option(
+    image: str | None = typer.Option(
         None,
-        "--artifact",
-        help="Digest-pinned OCI image reference (required for container mode)",
+        "--image",
+        help="Trainer container image reference (required for container mode)",
+    ),
+    plugin_id: str | None = typer.Option(
+        None,
+        "--plugin-id",
+        help="Executor-discovered trainer plugin_id (required for local_process mode)",
+    ),
+    catalog_id: str | None = typer.Option(
+        None,
+        "--catalog-id",
+        help="Optional official catalog identifier",
+    ),
+    target_resource_id: str | None = typer.Option(
+        None,
+        "--target-resource-id",
+        help="Optional target executor slot resource ID",
+    ),
+    artifact_digest: str | None = typer.Option(
+        None,
+        "--artifact-digest",
+        help="Optional SHA-256 package digest for local_process mode",
+    ),
+    auto_enable: bool | None = typer.Option(
+        None,
+        "--auto-enable/--no-auto-enable",
+        help="Automatically enable after passing executor trial when server policy allows",
     ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Register a trainer plugin in registered status."""
+    """Enqueue an executor-verified trainer plugin trial."""
     with cli_errors(json_output):
         if execution_mode not in {"container", "local_process"}:
             raise SDKError("execution_mode must be 'container' or 'local_process'")
-        if source_tier not in {"official", "third_party"}:
-            raise SDKError("source_tier must be 'official' or 'third_party'")
-        manifest_payload = read_strict_json_object(
-            manifest, error_message="Unable to read trainer manifest JSON file"
-        )
-        capabilities_payload = read_strict_json_object(
-            capabilities,
-            error_message="Unable to read trainer capabilities JSON file",
-        )
+        if execution_mode == "container" and not (image or "").strip():
+            raise SDKError("container execution mode requires --image")
+        if execution_mode == "local_process" and not (plugin_id or "").strip():
+            raise SDKError("local_process execution mode requires --plugin-id")
         with get_client(json_output) as client:
-            result = client.trainer_plugins.register(
-                manifest_payload,
-                capabilities_payload,
+            result = client.trainer_plugins.start_trial(
                 execution_mode=execution_mode,
-                source_tier=source_tier,
-                artifact=artifact,
+                image=image,
+                plugin_id=plugin_id,
+                catalog_id=catalog_id,
+                target_resource_id=target_resource_id,
+                artifact_digest=artifact_digest,
+                auto_enable=auto_enable,
             )
     print_learning_result(result, json_output)
 
 
-@trainer_app.command("qualify")
-def trainer_qualify(
+@trainer_app.command("retry-trial")
+def trainer_retry_trial(
     plugin_id: str = typer.Argument(..., help="Registered trainer plugin_id"),
-    expected_revision: int = typer.Option(
-        ..., "--expected-revision", min=1, help="Current plugin revision for CAS"
-    ),
-    report: Path = typer.Option(
-        ..., "--report", help="Path to trainer qualification report JSON file"
-    ),
-    report_sha256: str | None = typer.Option(
+    target_resource_id: str | None = typer.Option(
         None,
-        "--report-sha256",
-        help="Optional canonical SHA-256 digest of the qualification report",
+        "--target-resource-id",
+        help="Optional target executor slot resource ID",
+    ),
+    artifact_digest: str | None = typer.Option(
+        None,
+        "--artifact-digest",
+        help="Optional SHA-256 package digest for local_process mode",
+    ),
+    auto_enable: bool | None = typer.Option(
+        None,
+        "--auto-enable/--no-auto-enable",
+        help="Automatically enable after passing executor trial when server policy allows",
     ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Attach a verified qualification report to a registered trainer plugin."""
+    """Enqueue a retry executor trial for an existing trainer plugin."""
     with cli_errors(json_output):
-        from training_contract.trainer_plugin import canonical_json_digest
+        with get_client(json_output) as client:
+            result = client.trainer_plugins.retry_trial(
+                plugin_id,
+                target_resource_id=target_resource_id,
+                artifact_digest=artifact_digest,
+                auto_enable=auto_enable,
+            )
+    print_learning_result(result, json_output)
 
-        report_payload = read_strict_json_object(
-            report,
-            error_message="Unable to read trainer qualification report JSON file",
-        )
-        digest = (
-            report_sha256
-            if report_sha256 is not None
-            else canonical_json_digest(report_payload)
+
+@trainer_app.command("trials")
+def trainer_trials(
+    trial_id: str | None = typer.Option(
+        None,
+        "--trial-id",
+        help="Fetch a single trainer trial job by UUID",
+    ),
+    plugin_id: str | None = typer.Option(
+        None,
+        "--plugin-id",
+        help="Filter trial jobs by trainer plugin_id",
+    ),
+    limit: int = typer.Option(
+        20,
+        "--limit",
+        min=1,
+        max=100,
+        help="Maximum number of trial jobs to return",
+    ),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """List trainer trial jobs or inspect one by --trial-id."""
+    with cli_errors(json_output):
+        from uuid import UUID
+
+        if trial_id is not None:
+            if plugin_id is not None:
+                raise SDKError("Do not combine --trial-id with --plugin-id")
+            try:
+                parsed_trial_id = UUID(trial_id)
+            except ValueError as exc:
+                raise SDKError(f"Invalid --trial-id: {exc}") from exc
+            with get_client(json_output) as client:
+                result = client.trainer_plugins.get_trial(parsed_trial_id)
+        else:
+            with get_client(json_output) as client:
+                result = client.trainer_plugins.list_trials(
+                    plugin_id=plugin_id, limit=limit
+                )
+    print_learning_result(result, json_output)
+
+
+@trainer_app.command("cancel-trial")
+def trainer_cancel_trial(
+    trial_id: str = typer.Argument(..., help="Trainer trial job UUID to cancel"),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Confirm cancelling this trainer trial job"
+    ),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """Cancel a queued or running trainer trial job."""
+    with cli_errors(json_output):
+        from uuid import UUID
+
+        try:
+            parsed_trial_id = UUID(trial_id)
+        except ValueError as exc:
+            raise SDKError(f"Invalid trial_id: {exc}") from exc
+        confirm_destructive(
+            f"Cancel trainer trial job {parsed_trial_id}?",
+            yes,
+            json_output,
         )
         with get_client(json_output) as client:
-            result = client.trainer_plugins.qualify(
-                plugin_id,
-                expected_revision=expected_revision,
-                qualification_report_sha256=digest,
-                qualification_report=report_payload,
-            )
+            result = client.trainer_plugins.cancel_trial(parsed_trial_id)
     print_learning_result(result, json_output)
 
 

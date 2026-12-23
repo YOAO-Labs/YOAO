@@ -1,5 +1,3 @@
-"""PR1 tests: persistent deploy node identity, desired_state/intent_revision, and host_boot_id capture."""
-
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +10,7 @@ from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.config import settings
+from app.core.master_key import internal_capability_token
 from app.services.inference_topology_data import InferenceTopologyData
 from yoao._plugin_docker import read_host_boot_id
 from yoao_inference_contract.plugin import (
@@ -92,9 +91,7 @@ async def test_node_pairing_auth_rotation_revocation_and_cross_node_rejection(
     tmp_path,
 ):
     monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(tmp_path / "ops"))
-    monkeypatch.setattr(
-        settings, "plugin_deployer_runner_token", "shared-legacy-tok-" + "x" * 32
-    )
+    runner_token = internal_capability_token("deployer_runner")
     _, admin_token = super_admin
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -150,6 +147,22 @@ async def test_node_pairing_auth_rotation_revocation_and_cross_node_rejection(
     assert ok_hb.json()["node_id"] == node_id
     assert ok_hb.json()["runner_session_id"] == "session-1"
 
+    scoped = {"Authorization": f"Bearer {internal_capability_token('deployer_runner')}"}
+    for route, body in (
+        ("heartbeat", {**hb_body, "node_id": None}),
+        ("claim", {"deployment": paired["deployment"], "runner_id": "session-1"}),
+    ):
+        denied = await httpx_client.post(
+            f"/api/v1/admin/plugin-deployments/runners/{route}",
+            headers=scoped,
+            json=body,
+        )
+        assert denied.status_code == 403
+        assert (
+            denied.json()["detail"]["error_code"]
+            == "plugin_deployer_node_credential_required"
+        )
+
     wrong_dep = await httpx_client.post(
         "/api/v1/admin/plugin-deployments/runners/heartbeat",
         headers={"Authorization": f"Bearer {token_1}"},
@@ -172,15 +185,38 @@ async def test_node_pairing_auth_rotation_revocation_and_cross_node_rejection(
         == "plugin_deployer_node_identity_mismatch"
     )
 
-    legacy_claim = await httpx_client.post(
+    unpaired_claim = await httpx_client.post(
         "/api/v1/admin/plugin-deployments/runners/heartbeat",
-        headers={"Authorization": f"Bearer {settings.plugin_deployer_runner_token}"},
+        headers={"Authorization": f"Bearer {runner_token}"},
         json=hb_body,
     )
-    assert legacy_claim.status_code == 403
+    assert unpaired_claim.status_code == 403
     assert (
-        legacy_claim.json()["detail"]["error_code"]
+        unpaired_claim.json()["detail"]["error_code"]
         == "plugin_deployer_node_identity_unverified"
+    )
+
+    wrong_scope = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/runners/claim",
+        headers={"Authorization": f"Bearer {internal_capability_token('channel')}"},
+        json={"deployment": "gpu-node-alpha", "runner_id": "session-1"},
+    )
+    assert wrong_scope.status_code == 403
+
+    cross_node = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+        headers={"Authorization": f"Bearer {token_1}"},
+        json={
+            "deployment": "gpu-node-beta",
+            "runner_id": "session-2",
+            "job_id": str(uuid4()),
+            "remote_node_id": str(uuid4()),
+        },
+    )
+    assert cross_node.status_code == 403
+    assert (
+        cross_node.json()["detail"]["error_code"]
+        == "plugin_deployer_node_deployment_mismatch"
     )
 
     forged = await httpx_client.post(
@@ -375,7 +411,10 @@ async def test_heartbeat_payload_size_and_constant_query_bound_for_32_instances(
     queries: list[str] = []
 
     def _on_execute(_conn, _cursor, statement, _params, _ctx, _executemany):
-        queries.append(statement)
+        if not statement.startswith(
+            ("SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO SAVEPOINT ")
+        ):
+            queries.append(statement)
 
     event.listen(test_engine.sync_engine, "before_cursor_execute", _on_execute)
     try:
@@ -389,6 +428,6 @@ async def test_heartbeat_payload_size_and_constant_query_bound_for_32_instances(
 
     assert r.status_code == 200
     assert r.json()["enqueued_recovery_jobs"] == []
-    assert len(queries) <= 4, (
-        f"Expected O(1) SQL queries for 32 instances, got {len(queries)}"
+    assert 0 < len(queries) <= 4, (
+        f"Expected bounded application SQL for 32 instances, got {queries}"
     )

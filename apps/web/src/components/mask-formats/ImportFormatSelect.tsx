@@ -1,5 +1,7 @@
 import type { FormatDescriptor } from "@/api/maskFormats";
 
+import { FormatPluginMarketLink } from "./FormatPluginMarketLink";
+
 type Props = {
   id: string;
   formats: FormatDescriptor[];
@@ -9,6 +11,8 @@ type Props = {
   labelClassName: string;
   describedBy?: string;
   disabled?: boolean;
+  onBeforeNavigateToPlugins?: () => void;
+  pluginLinkNote?: string;
 };
 
 export function ImportFormatSelect({
@@ -20,6 +24,8 @@ export function ImportFormatSelect({
   labelClassName,
   describedBy,
   disabled,
+  onBeforeNavigateToPlugins,
+  pluginLinkNote,
 }: Props) {
   const families = new Map<string, FormatDescriptor[]>();
   for (const format of formats) {
@@ -71,6 +77,7 @@ export function ImportFormatSelect({
           </select>
         </>
       )}
+      <FormatPluginMarketLink onBeforeNavigate={onBeforeNavigateToPlugins} note={pluginLinkNote} />
     </>
   );
 }

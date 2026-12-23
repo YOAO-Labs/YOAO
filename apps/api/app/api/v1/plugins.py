@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.plugin import PluginInstallation
 
 from app.api.v1.admin_plugin_installations import (
     activate_direct_inference_installation,
@@ -17,7 +18,11 @@ from app.api.v1.admin_plugin_installations import (
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_roles
-from app.modules.labeling.format_adapter_contract import BuiltinFormatVariant
+from app.modules.labeling.format_adapter_contract import (
+    BUILTIN_FORMAT_GROUPS,
+    BUILTIN_FORMAT_IDS,
+    BuiltinFormatVariant,
+)
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
@@ -27,6 +32,10 @@ from app.modules.notifications.channel_store_postgres import (
     NotificationChannelStorePostgresData,
 )
 from app.services.audit import AuditAction, AuditService
+from app.services.custom_plugin_catalog import (
+    CustomPluginCatalogEntryOut,
+    CustomPluginCatalogStorePostgresData,
+)
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.mask_formats.catalog import registry as format_registry
@@ -43,7 +52,8 @@ from app.services.plugin_catalog_sync import (
     sync_official_plugin_catalog,
 )
 from app.services.plugin_egress_settings import (
-    get_plugin_catalog_allowlisted_hosts,
+    get_inference_security_profile,
+    get_trusted_internal_networks,
 )
 from app.services.plugin_url_inspector import (
     PluginUrlInspectResponse,
@@ -101,7 +111,7 @@ class ManageablePluginInstanceOut(BaseModel):
     homepage: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     execution_mode: Literal[
-        "direct", "container", "uv_venv", "local_process", "builtin"
+        "direct", "container", "uv_venv", "local_process", "builtin", "stdio"
     ]
     status: Literal[
         "prepared",
@@ -175,15 +185,15 @@ async def _enqueue_inference_container_start(
     db: AsyncSession,
     actor: IdentityActorFacts,
     request: Request,
-    installation_id: UUID,
-    execution_mode: str,
-    expected_revision: int,
+    installation: PluginInstallation,
 ) -> PluginInstanceStartResponse:
     """Queue a controlled container restart/start job on the host plugin deployer runner."""
     try:
         from app.services.plugin_deploy_operations import (
             DeployerConflict,
+            DeployerTargetChanged,
             DeployerUnavailable,
+            DeployerValidationError,
             PluginDeployJobStore,
             launch_identity_snapshot,
             plugin_deploy_operations_directory,
@@ -207,7 +217,11 @@ async def _enqueue_inference_container_start(
                 "message": "宿主机插件部署器未在线或心跳已过期，请联系超级管理员检查宿主机状态。",
             },
         )
-    heartbeat = store.node_for_installation(str(installation_id))
+    installation_id = installation.installation_id
+    expected_revision = installation.revision
+    heartbeat = store.node_for_installation(
+        str(installation_id), owner_node_id=installation.owner_node_id
+    )
     if not heartbeat:
         raise HTTPException(
             status_code=503,
@@ -217,9 +231,8 @@ async def _enqueue_inference_container_start(
             },
         )
 
-    evidence = await InferenceTopologyData(db).get_plugin_installation_evidence(
-        installation_id
-    )
+    topology = InferenceTopologyData(db)
+    evidence = await topology.get_plugin_installation_evidence(installation_id)
     try:
         job = store.reserve(
             action="start_inference_container",
@@ -227,15 +240,16 @@ async def _enqueue_inference_container_start(
                 "installation_id": str(installation_id),
                 "expected_revision": expected_revision,
                 "expected_launch_identity": launch_identity_snapshot(
-                    execution_mode, evidence
+                    installation.execution_mode, evidence
                 ),
             },
             requested_by_id=str(actor.id),
             requested_by_role=actor.role,
             expected_deployment=heartbeat["deployment"],
             expected_runner_id=heartbeat["runner_id"],
+            expected_node_id=installation.owner_node_id,
         )
-    except DeployerUnavailable:
+    except (DeployerUnavailable, DeployerTargetChanged, DeployerValidationError):
         raise HTTPException(
             status_code=503,
             detail={
@@ -254,6 +268,12 @@ async def _enqueue_inference_container_start(
         ) from None
 
     try:
+        try:
+            await topology.set_plugin_run_intent(installation, "running")
+        except ValueError:
+            raise HTTPException(
+                status_code=409, detail={"error_code": "plugin_installation_conflict"}
+            ) from None
         await AuditService.log(
             db,
             actor=actor,
@@ -265,7 +285,7 @@ async def _enqueue_inference_container_start(
             detail={
                 "extension_point": "inference",
                 "instance_id": str(installation_id),
-                "execution_mode": "container",
+                "execution_mode": installation.execution_mode,
                 "actor_role": actor.role,
                 "from_status": "disabled",
                 "to_status": "queued",
@@ -549,12 +569,9 @@ async def list_manageable_plugin_instances(
         log.warning("Failed to list manageable inference plugins", exc_info=True)
 
     try:
-        from app.services.plugin_egress_settings import (
-            get_effective_inference_security_profile,
-        )
         from app.services.trainer_plugins import verify_record_qualification_evidence
 
-        strict_profile = get_effective_inference_security_profile() == "strict"
+        strict_profile = get_inference_security_profile() == "strict"
         trainers = await TrainerPluginsPostgresData(db).list_plugins(
             include_retired=False
         )
@@ -608,6 +625,7 @@ async def list_manageable_plugin_instances(
 
     try:
         fmt_store = FormatAdapterStorePostgresData(db)
+        is_super_admin = _actor.role == UserRole.SUPER_ADMIN
         for record in await list_builtin_format_records(db, store=fmt_store):
             items.append(
                 ManageablePluginInstanceOut(
@@ -623,8 +641,12 @@ async def list_manageable_plugin_instances(
                     status=record.status,
                     revision=record.revision,
                     capabilities=list(record.capabilities),
-                    can_start=record.status == "disabled",
-                    start_blocker_reason=None,
+                    can_start=is_super_admin and record.status == "disabled",
+                    start_blocker_reason=(
+                        "内置格式仅限超级管理员在系统设置中恢复启用"
+                        if (not is_super_admin and record.status == "disabled")
+                        else None
+                    ),
                     requires_host_runner=False,
                     runner_available=False,
                     required_by=list(record.required_by),
@@ -647,9 +669,7 @@ async def list_manageable_plugin_instances(
                     description=adapter.description,
                     homepage=adapter.homepage,
                     source_tier=adapter.source_tier,
-                    execution_mode="container"
-                    if adapter.mode == "managed"
-                    else "direct",
+                    execution_mode="stdio",
                     status=adapter.status,
                     revision=adapter.revision,
                     capabilities=list(adapter.capabilities),
@@ -674,9 +694,10 @@ async def list_manageable_plugin_instances(
         for ch in channels:
             ch_id = str(ch.get("channel_id") or "")
             status = ch.get("status") or "disabled"
-            if not ch_id or status == "retired" or ch.get("mode") == "builtin_personal":
+            if not ch_id or status == "retired" or ch.get("mode") != "builtin_org":
                 continue
-            can_start = status in ("prepared", "disabled")
+            has_config = bool(ch.get("has_config"))
+            can_start = status == "disabled" and has_config
             items.append(
                 ManageablePluginInstanceOut(
                     extension_point="notification_channel",
@@ -686,19 +707,17 @@ async def list_manageable_plugin_instances(
                     display_name=str(ch.get("display_name") or ch_id),
                     description=ch.get("description"),
                     homepage=ch.get("homepage"),
-                    source_tier=(
-                        "official"
-                        if ch.get("source_tier") == "official"
-                        else "third_party"
-                    ),
-                    execution_mode=(
-                        "container" if ch.get("mode") == "managed" else "direct"
-                    ),
+                    source_tier="official",
+                    execution_mode="builtin",
                     status=status,
                     revision=int(ch.get("revision") or 1),
                     capabilities=list(ch.get("capabilities") or []),
                     can_start=can_start,
-                    start_blocker_reason=None,
+                    start_blocker_reason=(
+                        None
+                        if has_config
+                        else "请先由超级管理员配置组织应用凭据后再启用。"
+                    ),
                     requires_host_runner=False,
                     runner_available=False,
                 )
@@ -880,9 +899,7 @@ async def start_manageable_plugin_instance(
             db=db,
             actor=actor,
             request=request,
-            installation_id=inst_uuid,
-            execution_mode=inst.execution_mode,
-            expected_revision=body.expected_revision,
+            installation=inst,
         )
         response.status_code = 202
         return queued
@@ -893,6 +910,19 @@ async def start_manageable_plugin_instance(
             builtin_adapter = format_registry.get(instance_id)
         except ValueError:
             builtin_adapter = None
+        is_builtin_target = (
+            builtin_adapter is not None
+            or instance_id in BUILTIN_FORMAT_IDS
+            or instance_id in BUILTIN_FORMAT_GROUPS
+        )
+        if is_builtin_target and actor.role != UserRole.SUPER_ADMIN:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "builtin_format_super_admin_only",
+                    "message": "内置格式仅限超级管理员在系统设置中启用或停用。",
+                },
+            )
         if builtin_adapter is not None:
             record = await get_builtin_record(store, builtin_adapter.descriptor)
             current_status = record.status
@@ -1025,6 +1055,14 @@ async def start_manageable_plugin_instance(
                 "message": "内置个人免部署通知渠道仅限超级管理员在插件市场开启或停用。",
             },
         )
+    if existing_ch.get("mode") == "builtin_org" and not existing_ch.get("has_config"):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "notification_channel_config_required",
+                "message": "请先由超级管理员配置组织应用凭据后再启用该通知渠道。",
+            },
+        )
     if from_status == "active":
         raise HTTPException(
             status_code=409,
@@ -1082,8 +1120,13 @@ async def inspect_third_party_plugin_url(
 ) -> PluginUrlInspectResponse:
     """Offline-safe preflight inspection of a third-party plugin repository or manifest URL."""
     _ = request
-    allowlisted = await get_plugin_catalog_allowlisted_hosts(db)
-    return await inspect_plugin_url(payload.source_url, allowlisted_hosts=allowlisted)
+    _ = db
+    return await inspect_plugin_url(
+        payload.source_url,
+        allow_internal=_user.role == UserRole.SUPER_ADMIN,
+        security_profile=get_inference_security_profile(),
+        trusted_internal_networks=get_trusted_internal_networks(),
+    )
 
 
 @router.get(
@@ -1095,6 +1138,18 @@ async def get_official_plugin_catalog(
 ) -> RemotePluginCatalogResponse:
     """Return cached official remote plugin catalog snapshot."""
     return get_cached_official_plugin_catalog()
+
+
+@router.get(
+    "/custom-catalog",
+    response_model=list[CustomPluginCatalogEntryOut],
+)
+async def list_custom_plugin_catalog(
+    db: AsyncSession = Depends(get_db),
+    _user: IdentityActorFacts = Depends(get_current_user),
+) -> list[CustomPluginCatalogEntryOut]:
+    """Return platform-shared third-party custom plugin catalog entries."""
+    return await CustomPluginCatalogStorePostgresData(db).list_entries()
 
 
 @router.post(
@@ -1144,3 +1199,124 @@ async def sync_official_plugin_catalog_endpoint(
     )
     await db.commit()
     return result
+
+
+class ManageablePluginProjectItem(BaseModel):
+    id: UUID
+    name: str
+    data_type: str
+    compatible: bool = True
+    incompatible_reason: str | None = None
+    already_enabled: bool = False
+    explicitly_disabled: bool = False
+
+
+class ManageablePluginProjectsResponse(BaseModel):
+    edition: Literal["team", "personal"] = "team"
+    items: list[ManageablePluginProjectItem] = Field(default_factory=list)
+
+
+@router.get(
+    "/manageable-projects",
+    response_model=ManageablePluginProjectsResponse,
+)
+async def list_manageable_plugin_projects(
+    registry_id: UUID | None = None,
+    pool_id: UUID | None = None,
+    plugin_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
+) -> ManageablePluginProjectsResponse:
+    from app.services.inference_project_availability import (
+        current_edition,
+        is_personal_edition,
+        service_compatible_with_project,
+    )
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.workspace_project_query import execute_project_query
+
+    visible_projects = await execute_project_query(
+        db,
+        operation="list_projects",
+        actor=actor,
+        filters={},
+    )
+    projects = []
+    for proj in visible_projects:
+        owner_val = (
+            proj.get("owner_id")
+            if isinstance(proj, Mapping)
+            else getattr(proj, "owner_id", None)
+        )
+        if actor.role == UserRole.SUPER_ADMIN or str(owner_val) == str(actor.id):
+            projects.append(proj)
+
+    topology = InferenceTopologyData(db)
+    target_registry = None
+    target_pool_id = pool_id
+    if registry_id is not None:
+        target_registry = await topology.registry_facts(registry_id)
+        if target_pool_id is None and target_registry is not None:
+            pool = await topology.pool_for_registry(registry_id)
+            target_pool_id = pool.id if pool is not None else None
+    elif target_pool_id is not None:
+        members = await topology.pool_members(target_pool_id)
+        if members:
+            target_registry = await topology.registry_facts(members[0].registry_id)
+    elif plugin_id:
+        installations = await topology.list_plugin_installations()
+        active_match = next(
+            (
+                inst
+                for inst in installations
+                if inst.installation.manifest.plugin_id == plugin_id
+                and inst.installation.status == "active"
+            ),
+            None,
+        )
+        if active_match is not None:
+            target_registry = await topology.registry_facts(active_match.registry_id)
+            pool = await topology.pool_for_registry(active_match.registry_id)
+            target_pool_id = pool.id if pool is not None else None
+
+    edition = current_edition()
+    items: list[ManageablePluginProjectItem] = []
+    for proj in projects:
+        proj_id = UUID(str(proj["id"])) if isinstance(proj, Mapping) else proj.id
+        proj_name = str(proj["name"]) if isinstance(proj, Mapping) else str(proj.name)
+        raw_dt = (
+            proj.get("data_type")
+            if isinstance(proj, Mapping)
+            else getattr(proj, "data_type", None)
+        )
+        data_type = str(raw_dt or "image")
+        compatible, reason = service_compatible_with_project(
+            data_type,
+            health_meta=target_registry.health_meta if target_registry else None,
+            extra_params=target_registry.extra_params if target_registry else None,
+        )
+        already_enabled = False
+        explicitly_disabled = False
+        if target_registry is not None:
+            assoc = await topology.project_assoc_for_registry(
+                proj_id, target_registry.id
+            )
+            if assoc is not None:
+                already_enabled = bool(assoc.enabled)
+                explicitly_disabled = assoc.enabled is False
+            elif is_personal_edition() and compatible:
+                already_enabled = True
+        items.append(
+            ManageablePluginProjectItem(
+                id=proj_id,
+                name=proj_name,
+                data_type=data_type,
+                compatible=compatible,
+                incompatible_reason=reason,
+                already_enabled=already_enabled,
+                explicitly_disabled=explicitly_disabled,
+            )
+        )
+    return ManageablePluginProjectsResponse(edition=edition, items=items)

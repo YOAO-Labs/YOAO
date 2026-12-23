@@ -3,21 +3,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import secrets
+import uuid
+from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-import uuid
 
-from fastapi.testclient import TestClient
-from PIL import Image
 import pytest
-from sqlalchemy import text
-
 from app.api.v1 import admin_plugin_deployments as deployments_api
+from app.core.master_key import internal_capability_token
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db
 from app.main import app
@@ -29,11 +26,10 @@ from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
 )
-from yoao_inference_contract.plugin_assets import (
-    PluginAssetApprovalState,
-    PluginAssetApprovalUpdate,
-    PluginWeightPlan,
-)
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import text
+from yoao_inference_contract.master_key import generate_master_key
 from yoao_inference_contract.plugin import (
     PluginActivateRequest,
     PluginInstallation,
@@ -48,6 +44,13 @@ from yoao_inference_contract.plugin import (
     PluginResourceRequirements,
     PreparePluginInstallation,
 )
+from yoao_inference_contract.plugin_assets import (
+    PluginAssetApprovalState,
+    PluginAssetApprovalUpdate,
+    PluginWeightPlan,
+)
+
+from tests.plugin_catalog_fixtures import inference_manifest_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_PATH = REPO_ROOT / "scripts/ops/plugin-deployer-runner.py"
@@ -150,6 +153,35 @@ def _container_manifest_dict(
             }
         ],
     }
+
+
+def _to_oci_manifest_label(manifest: dict) -> str:
+    res = manifest["resource"]
+    return json.dumps(
+        {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "extension_point": "inference",
+            "plugin_id": manifest["plugin_id"],
+            "version": manifest["version"],
+            "display_name": manifest.get("display_name"),
+            "publisher": manifest["publisher"],
+            "license": manifest["license"],
+            "protocol_version": "yoao-inference/v2",
+            "entrypoint": manifest["entrypoint"],
+            "capabilities": manifest["capabilities"],
+            "resource": {"memory_mb": res["memory_mb"]},
+            "extension": {
+                "execution_mode": manifest["execution_mode"],
+                "compute": {
+                    "device": res["device"],
+                    "gpu_memory_mb": res.get("gpu_memory_mb", 0),
+                },
+                "pools": manifest["pools"],
+                "models": manifest["models"],
+                "asset_manifest_sha256": manifest["asset_manifest_sha256"],
+            },
+        }
+    )
 
 
 def _sample_installation(
@@ -499,7 +531,6 @@ def test_dead_coordinator_deleted_and_policy_semantics() -> None:
         },
         {"installed_version": "1.2.0", "upstream_version": "2.0.0"},
         {"security_profile": "strict"},
-        {"is_ssh_managed": True, "has_remote_ssh_auth": False},
         {"execution_mode": "direct", "installed_artifact": None},
         {"recommended_strategy": "drain_and_replace"},
     ):
@@ -514,13 +545,29 @@ def test_dead_coordinator_deleted_and_policy_semantics() -> None:
             upstream_artifact=artifact_b,
             installed_permissions=kwargs.get("installed_permissions", ("inference",)),
             upstream_permissions=kwargs.get("upstream_permissions", ("inference",)),
-            security_profile=kwargs.get("security_profile", "lan"),
+            security_profile=kwargs.get("security_profile", "default"),
             is_ssh_managed=kwargs.get("is_ssh_managed", False),
             has_remote_ssh_auth=kwargs.get("has_remote_ssh_auth", False),
             recommended_strategy=kwargs.get("recommended_strategy", "blue_green"),
         )
+        assert not hasattr(ev, "requires_reauth")
         assert ev.can_auto_execute is False
         assert ev.requires_approval is (kwargs.get("security_profile") == "strict")
+
+    paired_ssh_ev = evaluate_installation_update_status(
+        installation_id="inst-ssh-paired",
+        plugin_id="rapidocr",
+        execution_mode="container",
+        policy="auto_compatible_idle",
+        installed_version="1.0.0",
+        installed_artifact=artifact_a,
+        upstream_version="1.1.0",
+        upstream_artifact=artifact_b,
+        is_ssh_managed=True,
+        recommended_strategy="blue_green",
+    )
+    assert paired_ssh_ev.can_auto_execute is True
+    assert not hasattr(paired_ssh_ev, "requires_reauth")
 
     fake_jobs_store = SimpleNamespace(
         jobs=lambda: [
@@ -614,9 +661,7 @@ def _setup_local_container_runner(
                 image_id=f"sha256:{ch * 64}",
                 repo_digests=(image,),
                 labels={
-                    "io.yoao.plugin.manifest": json.dumps(
-                        {k: v for k, v in manifests[image].items() if k != "artifact"}
-                    )
+                    "io.yoao.plugin.manifest": _to_oci_manifest_label(manifests[image])
                 },
             )
 
@@ -1308,39 +1353,45 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         pdir.mkdir(parents=True, exist_ok=True)
         (pdir / "uv.lock").write_text(lock_body, encoding="utf-8")
         (pdir / "server.py").write_text(f"VERSION = {ver!r}\n", encoding="utf-8")
-        (pdir / "yoao-plugin.json").write_text(
+        (pdir / "manifest.json").write_text(
             json.dumps(
                 {
+                    "manifest_schema": "yoao-extension-manifest/v1",
+                    "extension_point": "inference",
                     "plugin_id": "rapidocr",
                     "version": ver,
-                    **(
-                        {
-                            "weight_plan": plan.model_dump(mode="json"),
-                            "asset_manifest_sha256": plan.descriptor(
-                                "rapidocr", ver
-                            ).asset_manifest_sha256,
-                        }
-                        if plan
-                        else {}
-                    ),
                     "display_name": "RapidOCR UV",
                     "publisher": "YOAO Labs",
                     "license": "Apache-2.0",
-                    "execution_mode": "uv_venv",
+                    "protocol_version": "yoao-inference/v2",
                     "entrypoint": ["python", "server.py", "--port", "18100"],
                     "capabilities": ["inference"],
-                    "pools": {"default": {"cap": 1}},
-                    "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
-                    "models": [
-                        {
-                            "id": "rapidocr-v4",
-                            "task": "ocr",
-                            "is_interactive": False,
-                            "supported_prompts": ["none"],
-                            "supported_inputs": ["full_image"],
-                            "supported_geometric_outputs": ["bbox"],
-                        }
-                    ],
+                    "resource": {"memory_mb": 512},
+                    "extension": {
+                        "execution_mode": "uv_venv",
+                        "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                        "pools": {"default": {"cap": 1}},
+                        "models": [
+                            {
+                                "id": "rapidocr-v4",
+                                "task": "ocr",
+                                "is_interactive": False,
+                                "supported_prompts": ["none"],
+                                "supported_inputs": ["full_image"],
+                                "supported_geometric_outputs": ["bbox"],
+                            }
+                        ],
+                        **(
+                            {
+                                "weight_plan": plan.model_dump(mode="json"),
+                                "asset_manifest_sha256": plan.descriptor(
+                                    "rapidocr", ver
+                                ).asset_manifest_sha256,
+                            }
+                            if plan
+                            else {}
+                        ),
+                    },
                 }
             ),
             encoding="utf-8",
@@ -1477,6 +1528,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     )
 
     ssh_old_id = uuid.uuid4()
+    ssh_remote_node_id = str(uuid.uuid4())
     ssh_art_a = f"ghcr.io/yoao-labs/rapidocr-ssh@sha256:{'1' * 64}"
     ssh_art_b = f"ghcr.io/yoao-labs/rapidocr-ssh@sha256:{'2' * 64}"
     ssh_old_resp = PluginInstallationResponse(
@@ -1501,11 +1553,12 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     __import__("os").chmod(ssh_old_dir, 0o700)
     ssh_target_rec = {
         "installation_id": str(ssh_old_id),
+        "remote_node_id": ssh_remote_node_id,
         "ssh_host": "10.20.0.15",
         "ssh_port": 22,
         "ssh_username": "yoao",
         "expected_host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
-        "auth_method": "password",
+        "auth_method": "private_key",
         "runtime_mode": "container",
         "host_port": 18200,
         "container_port": 8000,
@@ -1536,6 +1589,11 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     monkeypatch.setattr(
         plugin_ssh_deployer,
         "manage_remote_instance",
+        lambda *a, **kw: {"ok": True},
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer,
+        "verify_remote_instance_identity",
         lambda *a, **kw: {"ok": True},
     )
     monkeypatch.setattr(
@@ -1598,8 +1656,12 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     ssh_clients: list[_TrackableSshClient] = []
     ssh_creds: list[dict[str, str]] = []
 
-    def _consume_ssh_cred(cid: str, **kw) -> dict[str, str]:
-        return {"auth_method": "password", "password": f"ephemeral-secret-{cid}"}
+    def _consume_ssh_cred(nid: str, **kw) -> dict[str, str]:
+        return {
+            "remote_node_id": nid,
+            "auth_method": "private_key",
+            "ssh_private_key": f"paired-private-key-{nid}",
+        }
 
     def _open_ssh_client(**kw) -> _TrackableSshClient:
         c = _TrackableSshClient()
@@ -1772,7 +1834,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             "cutover_strategy": "blue_green",
             "candidate_host_port": 18201,
             "is_ssh_managed": True,
-            "ephemeral_credential_id": "cred-ephemeral-1",
+            "remote_node_id": ssh_remote_node_id,
             "defer_when_busy": True,
         },
         requested_by_id=str(uuid.uuid4()),
@@ -1839,11 +1901,12 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     )
     ssh_uv_target = {
         "installation_id": str(ssh_uv_id),
+        "remote_node_id": ssh_remote_node_id,
         "ssh_host": "10.20.0.15",
         "ssh_port": 22,
         "ssh_username": "yoao",
         "expected_host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
-        "auth_method": "password",
+        "auth_method": "private_key",
         "runtime_mode": "uv_venv",
         "host_port": 18250,
     }
@@ -1922,7 +1985,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             "cutover_strategy": "drain_and_replace",
             "is_ssh_managed": True,
             "runtime_mode": "uv_venv",
-            "ephemeral_credential_id": "cred-uv-manual",
+            "remote_node_id": ssh_remote_node_id,
             "defer_when_busy": True,
         },
         requested_by_id=str(uuid.uuid4()),
@@ -1969,7 +2032,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             "cutover_strategy": "blue_green",
             "candidate_host_port": 18202,
             "is_ssh_managed": True,
-            "ephemeral_credential_id": "cred-rb-1",
+            "remote_node_id": ssh_remote_node_id,
             "defer_when_busy": True,
         },
         requested_by_id=str(uuid.uuid4()),
@@ -1993,7 +2056,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             "candidate_image": f"ghcr.io/yoao-labs/rapidocr-ssh@sha256:{'9' * 64}",
             "cutover_strategy": "blue_green",
             "is_ssh_managed": True,
-            "ephemeral_credential_id": "cred-ephemeral-2",
+            "remote_node_id": ssh_remote_node_id,
         },
         requested_by_id=str(uuid.uuid4()),
         requested_by_role="super_admin",
@@ -2032,6 +2095,7 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
     cpu_id = uuid.uuid4()
     gpu_id = uuid.uuid4()
     ssh_id = uuid.uuid4()
+    ssh_remote_node_id = uuid.uuid4()
     cpu_sample = _sample_installation(inst_id=cpu_id, version="1.0.0", digest_char="a")
     gpu_sample = _sample_installation(
         inst_id=gpu_id, version="1.0.0", digest_char="a", device="cuda"
@@ -2072,13 +2136,14 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
             "ssh_targets": [
                 {
                     "installation_id": str(ssh_id),
+                    "remote_node_id": str(ssh_remote_node_id),
                     "host_os": "linux",
                     "host_arch": "arm64",
                     "ssh_host": "10.20.0.15",
                     "ssh_port": 22,
                     "ssh_username": "yoao",
                     "expected_host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
-                    "auth_method": "password",
+                    "auth_method": "private_key",
                     "runtime_mode": "container",
                     "host_port": 18200,
                 }
@@ -2199,7 +2264,7 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
             import asyncio as _aio
 
             with patch(
-                "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+                "app.services.plugin_egress_settings.get_inference_security_profile",
                 return_value="strict",
             ):
                 strict_unconfirmed = client.post(
@@ -2222,8 +2287,8 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 assert strict_dispatched == []
 
             with patch(
-                "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-                return_value="lan",
+                "app.services.plugin_egress_settings.get_inference_security_profile",
+                return_value="default",
             ):
                 gpu_unconfirmed = client.post(
                     f"/api/v1/admin/plugin-deployments/updates/{gpu_id}/apply",
@@ -2235,17 +2300,7 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                     == "plugin_update_interruption_unconfirmed"
                 )
 
-                ssh_no_reauth = client.post(
-                    f"/api/v1/admin/plugin-deployments/updates/{ssh_id}/apply",
-                    json={},
-                )
-                assert ssh_no_reauth.status_code == 422
-                assert (
-                    ssh_no_reauth.json()["detail"]["error_code"]
-                    == "plugin_update_ssh_reauth_required"
-                )
-
-                ssh_with_reauth = client.post(
+                ssh_legacy_reauth = client.post(
                     f"/api/v1/admin/plugin-deployments/updates/{ssh_id}/apply",
                     json={
                         "ssh_reauth": {
@@ -2254,36 +2309,57 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                         }
                     },
                 )
-                assert ssh_with_reauth.status_code == 202
-                ssh_job_id = ssh_with_reauth.json()["id"]
-                assert ssh_with_reauth.json()["deployment"] == "ssh-gateway"
-                stored_ssh_job = store.read(f"{ssh_job_id}.json")
-                cred_id = stored_ssh_job["payload"]["ephemeral_credential_id"]
-                assert isinstance(cred_id, str) and cred_id
-                for disk_file in store.directory.rglob("*"):
-                    if disk_file.is_file():
-                        assert "one-time-secret-value" not in disk_file.read_text(
-                            encoding="utf-8"
-                        )
-                from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
+                assert ssh_legacy_reauth.status_code == 422
 
-                consumed = ssh_ephemeral_vault.consume(
-                    cred_id,
-                    deployment="ssh-gateway",
-                    action="update_inference_plugin",
-                    installation_id=str(ssh_id),
-                )
-                assert consumed is not None
-                assert consumed.password == "one-time-secret-value"
-                assert (
-                    ssh_ephemeral_vault.consume(
-                        cred_id,
-                        deployment="ssh-gateway",
-                        action="update_inference_plugin",
-                        installation_id=str(ssh_id),
+                with (
+                    patch(
+                        "app.services.remote_compute_nodes.get_remote_compute_node",
+                        new=AsyncMock(return_value=None),
+                    ),
+                    patch(
+                        "app.services.remote_compute_nodes.list_remote_compute_nodes",
+                        new=AsyncMock(return_value=[]),
+                    ),
+                ):
+                    ssh_unpaired = client.post(
+                        f"/api/v1/admin/plugin-deployments/updates/{ssh_id}/apply",
+                        json={},
                     )
-                    is None
-                )
+                    assert ssh_unpaired.status_code == 409
+                    assert (
+                        ssh_unpaired.json()["detail"]["error_code"]
+                        == "remote_node_not_paired"
+                    )
+
+                paired_node_doc = {
+                    "id": str(ssh_remote_node_id),
+                    "status": "paired",
+                    "ssh_host": "10.20.0.15",
+                    "ssh_port": 22,
+                    "ssh_username": "yoao",
+                    "host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
+                }
+                with patch(
+                    "app.services.remote_compute_nodes.get_remote_compute_node",
+                    new=AsyncMock(return_value=paired_node_doc),
+                ):
+                    ssh_paired_apply = client.post(
+                        f"/api/v1/admin/plugin-deployments/updates/{ssh_id}/apply",
+                        json={},
+                    )
+                    assert ssh_paired_apply.status_code == 202
+                    ssh_job_id = ssh_paired_apply.json()["id"]
+                    assert ssh_paired_apply.json()["deployment"] == "ssh-gateway"
+                    stored_ssh_job = store.read(f"{ssh_job_id}.json")
+                    assert stored_ssh_job["payload"]["remote_node_id"] == str(
+                        ssh_remote_node_id
+                    )
+                    for disk_file in store.directory.rglob("*"):
+                        if disk_file.is_file():
+                            text_on_disk = disk_file.read_text(encoding="utf-8")
+                            assert "ssh_private_key" not in text_on_disk
+                            assert "ssh_password" not in text_on_disk
+                            assert "ephemeral_credential_id" not in text_on_disk
 
                 items, dispatched = _aio.run(
                     deployments_api.run_shared_plugin_update_check_and_auto_apply(
@@ -2779,9 +2855,7 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
                 image_id=f"sha256:{ch * 64}",
                 repo_digests=(image,),
                 labels={
-                    "io.yoao.plugin.manifest": json.dumps(
-                        {k: v for k, v in manifests[image].items() if k != "artifact"}
-                    )
+                    "io.yoao.plugin.manifest": _to_oci_manifest_label(manifests[image])
                 },
             )
 
@@ -3183,7 +3257,8 @@ def test_r1_cli_local_auto_and_http_transports_enforce_real_control_endpoints(
         else:
             argv.extend(["--transport", "http"])
         try:
-            rc = runner_mod.main(argv)
+            with patch.dict(os.environ):
+                rc = runner_mod.main(argv)
             assert rc == 0
         except BaseException as exc:
             cli_errors.append(exc)
@@ -3424,12 +3499,8 @@ def test_r2_runner_lost_cutover_response_reconciles_committed_uncommitted_and_in
                     image_id=f"sha256:{ch * 64}",
                     repo_digests=(image,),
                     labels={
-                        "io.yoao.plugin.manifest": json.dumps(
-                            {
-                                k: v
-                                for k, v in manifests[image].items()
-                                if k != "artifact"
-                            }
+                        "io.yoao.plugin.manifest": _to_oci_manifest_label(
+                            manifests[image]
                         )
                     },
                 )
@@ -4076,8 +4147,8 @@ async def test_r2_postgres_cutover_transaction_atomicity_idempotency_and_in_flig
 
         from app.config import settings
 
-        token = secrets.token_hex(32)
-        monkeypatch.setattr(settings, "plugin_deployer_runner_token", token)
+        monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+        token = internal_capability_token("deployer_runner")
         server = FastAPI()
         server.include_router(deployments_api.router, prefix="/api/v1")
 
@@ -4520,8 +4591,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
     monkeypatch.setattr(deployments_api, "get_plugin_deploy_store", lambda: store)
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -4586,8 +4657,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
 
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -4627,8 +4698,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
     )
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -4669,7 +4740,7 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
                 "tree": [
                     {
                         "type": "blob",
-                        "path": "plugins/inference/libreyolo/pyproject.toml",
+                        "path": "plugins/inference/libreyolo/manifest.json",
                     },
                     {
                         "type": "blob",
@@ -4680,8 +4751,8 @@ async def test_r5_catalog_refresh_signature_target_artifacts_offline_and_identit
         return 404, {}
 
     async def broken_bytes_fetcher(url: str, _max: int):
-        if url.endswith("pyproject.toml"):
-            return 200, b'[project]\nname = "libreyolo"\nversion = "1.2.3"\n'
+        if url.endswith("manifest.json"):
+            return 200, inference_manifest_bytes("libreyolo", "1.2.3")
         if url.endswith("catalog-artifacts.json"):
             return 200, b"{not valid json"
         return 404, b""
@@ -4813,22 +4884,37 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
     topology.get_plugin_installation.return_value = inst
     hb = store.heartbeat("local")
     hb["python_version"] = "3.12"
+    ssh_remote_node_id = uuid.uuid4()
     if ssh:
         hb["ssh_targets"] = [
             {
                 "installation_id": str(iid),
+                "remote_node_id": str(ssh_remote_node_id),
                 "host_os": "linux",
                 "host_arch": "arm64",
                 "python_version": "3.11",
                 "ssh_host": "10.20.0.15",
                 "ssh_port": 22,
                 "ssh_username": "yoao",
-                "auth_method": "password",
+                "auth_method": "private_key",
                 "runtime_mode": "uv_venv",
                 "expected_host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
                 "host_port": 18210,
             }
         ]
+        monkeypatch.setattr(
+            "app.services.remote_compute_nodes.get_remote_compute_node",
+            AsyncMock(
+                return_value={
+                    "id": str(ssh_remote_node_id),
+                    "status": "paired",
+                    "ssh_host": "10.20.0.15",
+                    "ssh_port": 22,
+                    "ssh_username": "yoao",
+                    "host_key_fingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg",
+                }
+            ),
+        )
     store.record_node_heartbeat(hb)
     targets = [
         catalog.CatalogTargetArtifactOut(
@@ -4900,9 +4986,6 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
             actor=actor,
             request=None,
             apply_in=deployments_api.PluginUpdateApplyIn(
-                ssh_reauth={"auth_method": "password", "ssh_password": "once"}
-                if ssh
-                else None,
                 confirm_interruption=True,
                 **kwargs,
             ),
@@ -4911,7 +4994,7 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
     valid = await check()
     chosen = targets[int(ssh)]
     assert valid.update_available and valid.upstream_digest == chosen.package_sha256
-    assert valid.can_auto_execute is (not ssh)
+    assert valid.can_auto_execute is True
     for override in (
         {"candidate_package_url": "https://other.example/replaced.tar.gz"},
         {"candidate_package_sha256": "f" * 64},
@@ -4959,9 +5042,10 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
     assert proof["expected_target_arch"] == ("arm64" if ssh else "amd64")
     assert proof["expected_package_sha256"] == expected_sha
     if ssh:
-        from app.services.ssh_ephemeral_credentials import ssh_ephemeral_vault
-
-        ssh_ephemeral_vault.revoke(payload["ephemeral_credential_id"])
+        assert payload["remote_node_id"] == str(ssh_remote_node_id)
+        assert "ephemeral_credential_id" not in payload
+        assert "ssh_private_key" not in payload
+        assert "ssh_password" not in payload
 
 
 @pytest.mark.asyncio
@@ -5121,8 +5205,8 @@ async def test_r7_device_and_asset_manifest_reconfirm_deferred_busy_and_supersed
     monkeypatch.setattr(deployments_api, "get_plugin_deploy_store", lambda: store)
     with (
         patch(
-            "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-            return_value="lan",
+            "app.services.plugin_egress_settings.get_inference_security_profile",
+            return_value="default",
         ),
         patch(
             "app.services.inference_topology_data.InferenceTopologyData",
@@ -5210,8 +5294,8 @@ def f08_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda db: topology,
     )
     monkeypatch.setattr(
-        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-        lambda: "lan",
+        "app.services.plugin_egress_settings.get_inference_security_profile",
+        lambda: "default",
     )
     monkeypatch.setattr(
         "app.services.plugin_catalog_sync.get_cached_official_plugin_catalog",

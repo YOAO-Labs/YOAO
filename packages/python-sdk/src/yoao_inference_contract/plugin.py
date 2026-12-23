@@ -91,14 +91,6 @@ _PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
 _NUMERIC_HOST_RE = re.compile(
     r"^(?:[0-9]+|0[xX][0-9a-fA-F]+)(?:\.(?:[0-9]+|0[xX][0-9a-fA-F]+)){0,3}$"
 )
-_LEGACY_OMITTED_MANIFEST_KEYS = (
-    "manifest_schema",
-    "display_name",
-    "description",
-    "homepage",
-    "protocol_version",
-    "execution_mode",
-)
 
 _OCI_DIGEST_REFERENCE = (
     r"^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?"
@@ -338,7 +330,7 @@ class PluginPoolTopology(BaseModel):
 class InferenceExtensionV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    execution_mode: InferenceExecutionMode = "container"
+    execution_mode: InferenceExecutionMode
     models: list[PluginModelCapability] = Field(min_length=1, max_length=128)
     pools: dict[str, PluginPoolTopology] = Field(min_length=1, max_length=128)
     compute: InferenceComputeV1
@@ -352,9 +344,12 @@ class InferenceExtensionV1(BaseModel):
     managed_model_compatibility: list[ManagedModelCompatibility] = Field(
         default_factory=list
     )
+    weight_plan: PluginWeightPlan | None = None
 
     @model_validator(mode="after")
     def _validate_extension(self) -> InferenceExtensionV1:
+        if self.weight_plan is not None and self.execution_mode != "uv_venv":
+            raise ValueError("weight_plan is only supported for uv_venv execution_mode")
         if len({model.id for model in self.models}) != len(self.models):
             raise ValueError("model ids must be unique")
         if any(
@@ -517,6 +512,11 @@ class InferenceExtensionManifestV1(BaseModel):
                 for item in self.extension.managed_model_compatibility
             ],
             "allowed_asset_sources": list(self.extension.allowed_asset_sources),
+            **(
+                {"weight_plan": self.extension.weight_plan.model_dump(mode="python")}
+                if self.extension.weight_plan is not None
+                else {}
+            ),
         }
 
     def to_plugin_image_manifest(self) -> PluginImageManifest:
@@ -674,16 +674,6 @@ class PluginImageManifest(BaseModel):
         data = handler(self)
         if self.lockfile_sha256 is None:
             data.pop("lockfile_sha256", None)
-        if (
-            self.manifest_schema is None
-            and self.execution_mode == "container"
-            and self.display_name is None
-            and self.description is None
-            and self.homepage is None
-            and self.protocol_version is None
-        ):
-            for key in _LEGACY_OMITTED_MANIFEST_KEYS:
-                data.pop(key, None)
         return data
 
     def bind_artifact(self, artifact: str) -> PluginManifest:
@@ -728,7 +718,6 @@ class PluginManifest(PluginImageManifest):
 
 
 def parse_oci_plugin_manifest(raw: object, *, artifact: str) -> PluginManifest:
-    """Parse an OCI manifest label (v1 layered or legacy flat) and bind its digest."""
     validated_artifact = validate_oci_digest_reference(artifact)
     parsed = _loads_strict_json(
         raw,
@@ -737,24 +726,21 @@ def parse_oci_plugin_manifest(raw: object, *, artifact: str) -> PluginManifest:
     )
     if not isinstance(parsed, dict):
         raise ValueError(f"{PLUGIN_MANIFEST_OCI_LABEL} must contain a JSON object")
-    if "manifest_schema" in parsed:
-        if "artifact" in parsed:
-            raise ValueError(
-                "image manifest must not embed artifact before installation"
-            )
-        layered = InferenceExtensionManifestV1.model_validate(parsed)
-        if layered.extension.execution_mode != "container":
-            raise ValueError(
-                "OCI image label manifest must use execution_mode='container'"
-            )
-        return layered.to_plugin_manifest(artifact=validated_artifact)
-    return PluginImageManifest.model_validate(parsed).bind_artifact(validated_artifact)
+    if parsed.get("manifest_schema") != EXTENSION_MANIFEST_SCHEMA:
+        raise ValueError(
+            f"{PLUGIN_MANIFEST_OCI_LABEL} must declare manifest_schema={EXTENSION_MANIFEST_SCHEMA!r}"
+        )
+    if "artifact" in parsed:
+        raise ValueError("image manifest must not embed artifact before installation")
+    layered = InferenceExtensionManifestV1.model_validate(parsed)
+    if layered.extension.execution_mode != "container":
+        raise ValueError("OCI image label manifest must use execution_mode='container'")
+    return layered.to_plugin_manifest(artifact=validated_artifact)
 
 
 def parse_inference_manifest(
     raw: object, *, artifact: str | None = None
 ) -> PluginManifest:
-    """Parse either yoao-extension-manifest/v1 or legacy/projected flat manifests."""
     parsed = (
         _loads_strict_json(
             raw,
@@ -766,18 +752,16 @@ def parse_inference_manifest(
     )
     if not isinstance(parsed, dict):
         raise ValueError("inference manifest must be a JSON object")
-    schema_marker = parsed.get("manifest_schema")
-    if schema_marker is not None and schema_marker != EXTENSION_MANIFEST_SCHEMA:
-        raise ValueError(f"unsupported manifest_schema: {schema_marker!r}")
-    if "extension" in parsed or "extension_point" in parsed:
-        layered = InferenceExtensionManifestV1.model_validate(parsed)
-        return layered.to_plugin_manifest(artifact=artifact)
-    if artifact is not None:
-        if "artifact" in parsed and parsed["artifact"] != artifact:
-            raise ValueError("manifest already embeds a different artifact")
-        flat_payload = {k: v for k, v in parsed.items() if k != "artifact"}
-        return PluginImageManifest.model_validate(flat_payload).bind_artifact(artifact)
-    return PluginManifest.model_validate(parsed)
+    if parsed.get("manifest_schema") != EXTENSION_MANIFEST_SCHEMA:
+        raise ValueError(
+            f"inference manifest must declare manifest_schema={EXTENSION_MANIFEST_SCHEMA!r}"
+        )
+    if "extension" not in parsed or "extension_point" not in parsed:
+        raise ValueError(
+            f"inference manifest must follow layered {EXTENSION_MANIFEST_SCHEMA} structure"
+        )
+    layered = InferenceExtensionManifestV1.model_validate(parsed)
+    return layered.to_plugin_manifest(artifact=artifact)
 
 
 def validate_oci_qualification_command(command: Sequence[object]) -> tuple[str, ...]:
@@ -1136,14 +1120,16 @@ class PluginLifecycleQualification(BaseModel):
 
 
 class RegisterDirectPluginRequest(BaseModel):
-    """Super-admin registration request for a D1 unarbitrated direct inference plugin."""
+    """Super-admin registration request for a direct inference plugin."""
 
     model_config = ConfigDict(extra="forbid")
 
     installation_id: UUID | None = None
     name: StrictStr = Field(min_length=1, max_length=255)
     url: StrictStr = Field(min_length=1, max_length=512)
-    auth_token: StrictStr = Field(min_length=32, repr=False)
+    auth_token: StrictStr | None = Field(
+        default=None, min_length=1, max_length=4096, repr=False
+    )
     source_tier: PluginSourceTier = "third_party"
     display_name: StrictStr | None = None
     description: StrictStr | None = None

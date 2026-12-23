@@ -448,6 +448,7 @@ export interface MeResponse {
   email: string;
   name: string;
   role: string;
+  edition?: "team" | "personal";
   group_name: string | null;
   status: string;
   created_at: string;

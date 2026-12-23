@@ -15,13 +15,16 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Any, Literal
+from typing import Any
+
+import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ssh_ephemeral_credentials import (
-    EphemeralSshCredential,
-    ssh_ephemeral_vault,
+from app.services.remote_compute_nodes import (
+    RemoteNodeError,
+    mark_remote_compute_node_fingerprint_mismatch,
+    unwrap_paired_node_credential_for_runtime,
 )
 from app.services.training_node_registry import (
     TRAINING_PROGRAM_ROOT,
@@ -582,7 +585,7 @@ async def provision_and_start_training_node(
     cpu_slots: int = 1,
     state_root: str = "/var/lib/yoao-training-executor",
     re_pair: bool = False,
-    ssh_auth: Mapping[str, Any] | None = None,
+    remote_node_id: uuid.UUID | None = None,
     base_dir: Path | None = None,
     local_launcher: Callable[..., tuple[int, int, str]] | None = None,
 ) -> dict[str, Any]:
@@ -690,49 +693,44 @@ async def provision_and_start_training_node(
         return res
 
     if install_mode == "ssh":
-        if not ssh_auth:
-            raise TrainingNodeError("SSH 安装模式必须提供一次性 SSH 连接认证参数")
-        ssh_port = int(ssh_auth.get("port") or 22)
-        ssh_username = str(ssh_auth.get("username") or "").strip()
-        expected_fp = str(ssh_auth.get("expected_host_key_fingerprint") or "").strip()
-        auth_method: Literal["password", "private_key"] = (
-            "private_key"
-            if ssh_auth.get("auth_method") == "private_key"
-            else "password"
-        )
-        vault_scope = f"training-node:{cleaned_node_id}"
-        cred_id = ssh_ephemeral_vault.put(
-            EphemeralSshCredential(
-                auth_method=auth_method,
-                password=ssh_auth.get("password"),
-                private_key=ssh_auth.get("private_key"),
-                passphrase=ssh_auth.get("passphrase"),
-            ),
-            deployment=vault_scope,
-            ttl_seconds=60.0,
-        )
+        if remote_node_id is None:
+            raise TrainingNodeError(
+                "远端 SSH 训练节点必须绑定已配对的远端节点（remote_node_id）"
+            )
+        if db is None:
+            raise TrainingNodeError("解封已配对远端节点密钥需要数据库会话")
+        try:
+            paired_cred = await unwrap_paired_node_credential_for_runtime(
+                db, remote_node_id
+            )
+        except RemoteNodeError as exc:
+            raise TrainingNodeError(exc.message) from None
+        ssh_host = str(paired_cred["ssh_host"]).strip()
+        ssh_port = int(paired_cred["ssh_port"])
+        ssh_username = str(paired_cred["ssh_username"]).strip()
+        expected_fp = str(paired_cred["expected_host_key_fingerprint"]).strip()
+        private_key_pem = str(paired_cred["ssh_private_key"])
         ssh_deployer = load_ssh_deployer_module()
         unit_template_text = resolve_training_systemd_template().read_text(
             encoding="utf-8"
         )
         partial_installed_ssh: dict[str, str] = {}
+        mismatch_observed: list[str] = []
 
         def _run_ssh_install() -> tuple[dict[str, Any], dict[str, Any]]:
-            consumed = ssh_ephemeral_vault.consume(cred_id, deployment=vault_scope)
-            if consumed is None:
-                raise TrainingNodeError("一次性 SSH 凭据已过期或已被消费，请重新认证")
             try:
                 client = ssh_deployer.connect_pinned_ssh(
-                    host=host.strip(),
+                    host=ssh_host,
                     port=ssh_port,
                     username=ssh_username,
                     expected_fingerprint=expected_fp,
-                    auth_method=auth_method,
-                    password=consumed.password,
-                    private_key=consumed.private_key,
-                    passphrase=consumed.passphrase,
+                    auth_method="private_key",
+                    private_key=private_key_pem,
                 )
             except Exception as exc:
+                obs = getattr(exc, "observed_fingerprint", None)
+                if obs:
+                    mismatch_observed.append(str(obs))
                 raise TrainingNodeError(str(exc)) from None
 
             try:
@@ -763,7 +761,7 @@ async def provision_and_start_training_node(
 
                 reg_res = reg.provision_node(
                     node_id=cleaned_node_id,
-                    host=host,
+                    host=ssh_host,
                     install_mode="ssh",
                     api_base_url=cleaned_api,
                     gpus=resolved_gpus,
@@ -772,6 +770,7 @@ async def provision_and_start_training_node(
                     re_pair=re_pair,
                     inflight_by_resource=inflight,
                     ssh_target={
+                        "remote_node_id": str(remote_node_id),
                         "port": ssh_port,
                         "username": ssh_username,
                         "host_key_fingerprint": expected_fp,
@@ -808,6 +807,10 @@ async def provision_and_start_training_node(
         except TrainingNodeDrainingError:
             raise
         except TrainingNodeError as exc:
+            if mismatch_observed:
+                await mark_remote_compute_node_fingerprint_mismatch(
+                    db, remote_node_id, mismatch_observed[0]
+                )
             if reg.get_node(cleaned_node_id) is not None:
                 reg.mark_slots_installed(
                     cleaned_node_id,
@@ -816,6 +819,10 @@ async def provision_and_start_training_node(
                 )
             raise
         except Exception as exc:
+            if mismatch_observed:
+                await mark_remote_compute_node_fingerprint_mismatch(
+                    db, remote_node_id, mismatch_observed[0]
+                )
             if reg.get_node(cleaned_node_id) is not None:
                 reg.mark_slots_installed(
                     cleaned_node_id,
@@ -823,8 +830,6 @@ async def provision_and_start_training_node(
                     error_message=str(exc)[:500],
                 )
             raise TrainingNodeError(str(exc)) from None
-        finally:
-            ssh_ephemeral_vault.revoke(cred_id)
 
         reg.mark_slots_installed(
             cleaned_node_id,

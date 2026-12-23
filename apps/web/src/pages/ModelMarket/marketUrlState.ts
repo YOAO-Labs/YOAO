@@ -428,6 +428,16 @@ export function focusPatchFor(
   };
 }
 
+export function buildModelMarketRegistryHref(patch: Partial<RegistryUrlState> = {}): string {
+  const withTab = marketTabCodec.encode(new URLSearchParams(), { tab: "registry" });
+  const encoded = registryUrlCodec.encode(withTab, {
+    ...REGISTRY_URL_DEFAULTS,
+    ...patch,
+  });
+  const qs = encoded.toString();
+  return qs ? `/model-market?${qs}` : "/model-market?tab=registry";
+}
+
 export function instancesForPoolPatch(poolId: string): Partial<RegistryUrlState> {
   return { ...focusPatchFor("instance", ""), instancePool: poolId };
 }

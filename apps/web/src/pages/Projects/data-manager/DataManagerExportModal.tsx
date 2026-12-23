@@ -50,6 +50,7 @@ export function DataManagerExportModal({
             formats={controller.availableExportFormats}
             targets={controller.selectedExportTargets}
             toggleTarget={controller.toggleExportTarget}
+            onBeforeNavigateToPlugins={controller.closeExport}
           />
         )}
         {controller.showFrameMode && (

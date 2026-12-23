@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
+  adminInferencePluginsApi,
   formatInferencePluginError,
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   type ManagedModelCompatibility,
@@ -15,7 +16,7 @@ import {
 } from "@/api/adminMlIntegrations";
 import { ApiError } from "@/api/client";
 import { mlBackendsApi } from "@/api/ml-backends";
-import { projectsApi } from "@/api/projects";
+import { pluginsApi, type ManageablePluginProjectItem } from "@/api/plugins";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -26,8 +27,16 @@ import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 import { invalidateRegistryQueries } from "@/pages/ModelMarket/useGlobalRegistry";
+import { useAuthStore } from "@/stores/authStore";
 
+import {
+  InferenceEditBackendModal,
+  registryEditTarget,
+  type GlobalRegistryEditTarget,
+} from "./InferenceEditBackendModal";
 import { PLUGIN_CATALOG_STATUS_QUERY_KEY, type PlatformRegisterPrefill } from "./pluginMarketTypes";
+
+export { registryEditTarget, type GlobalRegistryEditTarget };
 import {
   REGISTER_FIELD_ERROR_CLASS,
   REGISTER_HINT_CLASS,
@@ -218,31 +227,71 @@ function inspectStatusBadgeVariant(
 
 export interface ConnectInferenceServiceModalProps {
   open: boolean;
+  backend?: GlobalRegistryEditTarget | null;
   prefill?: PlatformRegisterPrefill | null;
   defaultProjectId?: string | null;
+  edition?: "team" | "personal";
+  onDeploy?: () => void;
   onClose: () => void;
   onConnected?: (connected: InferenceConnectResponse) => void;
 }
 
 export function ConnectInferenceServiceModal({
   open,
+  backend = null,
   prefill = null,
   defaultProjectId = null,
+  edition: editionProp,
+  onDeploy,
   onClose,
   onConnected,
 }: ConnectInferenceServiceModalProps): ReactNode {
+  if (backend) {
+    return (
+      <InferenceEditBackendModal
+        open={open}
+        backend={backend}
+        onDeploy={onDeploy}
+        onClose={onClose}
+      />
+    );
+  }
+  return (
+    <ConnectInferenceServiceModalInner
+      open={open}
+      prefill={prefill}
+      defaultProjectId={defaultProjectId}
+      edition={editionProp}
+      onClose={onClose}
+      onConnected={onConnected}
+    />
+  );
+}
+
+function ConnectInferenceServiceModalInner({
+  open,
+  prefill = null,
+  defaultProjectId = null,
+  edition: editionProp,
+  onClose,
+  onConnected,
+}: Omit<ConnectInferenceServiceModalProps, "backend" | "onDeploy">): ReactNode {
   const formId = useId();
   const idPrefix = useId();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
+  const userEdition = useAuthStore((s) => s.user?.edition);
 
   const [address, setAddress] = useState("");
   const [authToken, setAuthToken] = useState("");
   const [tokenVisible, setTokenVisible] = useState(false);
   const [authLockedAddressKey, setAuthLockedAddressKey] = useState<string | null>(null);
   const [customName, setCustomName] = useState("");
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [failedProjectEnables, setFailedProjectEnables] = useState<
+    Array<{ id: string; name: string; error: string }>
+  >([]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [homepage, setHomepage] = useState("");
@@ -272,12 +321,34 @@ export function ConnectInferenceServiceModal({
   const addressRef = useRef<HTMLInputElement | null>(null);
   const tokenRef = useRef<HTMLInputElement | null>(null);
 
+  const connectedForQuery = step.kind === "connected" ? step.connection : null;
   const projectsQ = useQuery({
-    queryKey: ["projects", "connect-modal-options"],
-    queryFn: () => projectsApi.list(),
+    queryKey: [
+      "plugins",
+      "manageable-projects",
+      connectedForQuery?.registry_id ?? null,
+      connectedForQuery?.pool_id ?? null,
+      prefill?.name ?? null,
+    ],
+    queryFn: () =>
+      pluginsApi.listManageableProjects(
+        connectedForQuery
+          ? {
+              registry_id: connectedForQuery.registry_id,
+              pool_id: connectedForQuery.pool_id,
+            }
+          : prefill?.name
+            ? { plugin_id: prefill.name }
+            : {},
+      ),
     staleTime: 30_000,
     enabled: open,
   });
+
+  const effectiveEdition: "team" | "personal" =
+    projectsQ.data?.edition ?? editionProp ?? userEdition ?? "team";
+  const isPersonalEdition = effectiveEdition === "personal";
+  const selectedProjectId = selectedProjectIds[0] ?? "";
 
   useEffect(() => {
     if (!open) return;
@@ -286,7 +357,8 @@ export function ConnectInferenceServiceModal({
     setTokenVisible(false);
     setAuthLockedAddressKey(null);
     setCustomName(prefill?.name ?? prefill?.displayName ?? "");
-    setSelectedProjectId(defaultProjectId ?? "");
+    setSelectedProjectIds(defaultProjectId ? [defaultProjectId] : []);
+    setFailedProjectEnables([]);
     setAdvancedOpen(false);
     setDescription(prefill?.description ?? "");
     setHomepage(prefill?.homepage ?? "");
@@ -440,30 +512,94 @@ export function ConnectInferenceServiceModal({
     }
   };
 
+  const enableExtraProjects = async (
+    res: InferenceConnectResponse,
+    targetProjectIds: string[],
+    projectLookup: readonly ManageablePluginProjectItem[],
+  ) => {
+    const remaining = targetProjectIds.filter(
+      (pid) => !(res.project_enabled && res.project_id === pid),
+    );
+    if (remaining.length === 0) {
+      setFailedProjectEnables([]);
+      return [];
+    }
+    const failures: Array<{ id: string; name: string; error: string }> = [];
+    for (const pid of remaining) {
+      try {
+        if (res.pool_id) {
+          await mlBackendsApi.setPoolEnablement(pid, res.pool_id, { enabled: true });
+        } else {
+          await mlBackendsApi.setEnablement(pid, res.registry_id, { enabled: true });
+        }
+        await invalidateAll(pid);
+      } catch (err) {
+        const name = projectLookup.find((p) => p.id === pid)?.name ?? pid;
+        failures.push({ id: pid, name, error: formatInferencePluginError(err) });
+      }
+    }
+    setFailedProjectEnables(failures);
+    return failures;
+  };
+
   const applyConnectedResponse = async (
     res: InferenceConnectResponse,
-    requestedProjectId: string,
+    requestedProjectIds: string[],
   ) => {
-    const effectiveProjectId = res.project_id ?? (requestedProjectId || null);
+    const firstRequested = requestedProjectIds[0] ?? "";
+    const effectiveProjectId = res.project_id ?? (firstRequested || null);
     await invalidateAll(effectiveProjectId);
-    setStep({ kind: "connected", connection: res });
-    if (effectiveProjectId && !res.project_id) {
-      setSelectedProjectId(effectiveProjectId);
-    } else if (res.project_id) {
-      setSelectedProjectId(res.project_id);
+
+    const extraTargets = isPersonalEdition ? [] : requestedProjectIds.slice(1);
+    const extraFailures =
+      extraTargets.length > 0 && res.next_step !== "check_health_then_bind"
+        ? await enableExtraProjects(res, extraTargets, projectsQ.data?.items ?? [])
+        : [];
+
+    const firstFailed =
+      !isPersonalEdition && firstRequested && !res.project_enabled
+        ? [
+            {
+              id: firstRequested,
+              name:
+                (projectsQ.data?.items ?? []).find((p) => p.id === firstRequested)?.name ??
+                firstRequested,
+              error:
+                res.bind_error ??
+                "推理服务已登记保存，但项目启用未完成；无需重新注册，可直接重试项目启用。",
+            },
+          ]
+        : [];
+    const allFailures = [...firstFailed, ...extraFailures];
+    setFailedProjectEnables(allFailures);
+
+    const updatedConnection: InferenceConnectResponse =
+      !isPersonalEdition && requestedProjectIds.length > 0 && allFailures.length === 0
+        ? {
+            ...res,
+            project_id: res.project_id ?? requestedProjectIds[0] ?? null,
+            project_enabled: true,
+            next_step: "ready",
+            bind_error: null,
+          }
+        : res;
+
+    setStep({ kind: "connected", connection: updatedConnection });
+    if (effectiveProjectId && selectedProjectIds.length === 0) {
+      setSelectedProjectIds([effectiveProjectId]);
     }
 
     const hasPendingBind =
-      Boolean(res.bind_error) ||
-      (Boolean(requestedProjectId) && !res.project_enabled) ||
-      (res.next_step !== undefined && res.next_step !== "ready");
+      !isPersonalEdition &&
+      (allFailures.length > 0 ||
+        Boolean(res.bind_error) ||
+        (res.next_step !== undefined && res.next_step !== "ready"));
 
     if (hasPendingBind) {
       setSubmitError(
-        res.bind_error ??
-          (requestedProjectId && !res.project_enabled
-            ? "推理服务已登记保存，但项目启用未完成；无需重新注册，可直接在此继续为该项目启用。"
-            : null),
+        allFailures[0]?.error ??
+          res.bind_error ??
+          "推理服务已登记保存，但部分项目启用未完成；请点击「仅重试项目启用」。",
       );
       pushToast({
         msg: `已保存推理服务「${res.name}」，请继续完成项目启用`,
@@ -478,17 +614,18 @@ export function ConnectInferenceServiceModal({
         kind: "success",
       });
     }
-    onConnected?.(res);
+    onConnected?.(updatedConnection);
   };
 
   const handleResumeInspectedExisting = async (inspected: InferenceConnectInspectResponse) => {
     if (!inspected.existing_backend_id) return;
     const trimmedToken = authToken.trim();
+    const targetProjectIds = isPersonalEdition ? [] : selectedProjectIds;
+    const primaryProjectId = targetProjectIds[0] ?? "";
     const baseConnection: InferenceConnectResponse = {
       registry_id: inspected.existing_backend_id,
       pool_id: inspected.existing_pool_id ?? null,
       installation_id: null,
-      registration_mode: inspected.registration_mode ?? "external_backend",
       name:
         inspected.existing_backend_name ??
         (customName.trim() || inspected.suggested_name || inspected.normalized_url),
@@ -498,7 +635,7 @@ export function ConnectInferenceServiceModal({
       device: inspected.device ?? null,
       models: inspected.models,
       is_interactive: inspected.is_interactive,
-      project_id: selectedProjectId || null,
+      project_id: primaryProjectId || null,
       project_enabled: false,
       reused_existing: true,
       next_step:
@@ -508,7 +645,7 @@ export function ConnectInferenceServiceModal({
       bind_error: null,
     };
 
-    if (!selectedProjectId) {
+    if (!primaryProjectId) {
       setStep({ kind: "connected", connection: baseConnection });
       setSubmitError(null);
       return;
@@ -520,10 +657,10 @@ export function ConnectInferenceServiceModal({
       const res = await adminMlIntegrationsApi.connectService({
         address: address.trim(),
         ...(trimmedToken ? { auth_token: trimmedToken } : {}),
-        project_id: selectedProjectId,
+        project_id: primaryProjectId,
         resume_registry_id: inspected.existing_backend_id,
       });
-      await applyConnectedResponse(res, selectedProjectId);
+      await applyConnectedResponse(res, targetProjectIds);
     } catch (err) {
       setStep({ kind: "connected", connection: baseConnection });
       setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
@@ -611,12 +748,14 @@ export function ConnectInferenceServiceModal({
     setSubmitError(null);
     setPendingConflictResume(null);
     setSubmitting(true);
+    const targetProjectIds = isPersonalEdition ? [] : selectedProjectIds;
+    const primaryProjectId = targetProjectIds[0] ?? "";
     try {
       const res = await adminMlIntegrationsApi.connectService({
         address: address.trim(),
         ...(trimmedToken ? { auth_token: trimmedToken } : {}),
         ...(customName.trim() ? { name: customName.trim() } : {}),
-        ...(selectedProjectId ? { project_id: selectedProjectId } : {}),
+        ...(primaryProjectId ? { project_id: primaryProjectId } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(trimmedHomepage ? { homepage: trimmedHomepage } : {}),
         ...(publisher.trim() ? { publisher: publisher.trim() } : {}),
@@ -630,7 +769,7 @@ export function ConnectInferenceServiceModal({
         ...(approvedManagedEvaluation ? { approved_managed_evaluation: true } : {}),
         ...(parsedMaxConcurrency !== undefined ? { max_concurrency: parsedMaxConcurrency } : {}),
       });
-      await applyConnectedResponse(res, selectedProjectId);
+      await applyConnectedResponse(res, targetProjectIds);
     } catch (err) {
       const parsed = parseConnectFailure(err);
       setPendingConflictResume(parsed.resumableConflict);
@@ -661,7 +800,6 @@ export function ConnectInferenceServiceModal({
       registry_id: conflict.existingRegistryId,
       pool_id: conflict.existingPoolId,
       installation_id: null,
-      registration_mode: inspectResult?.registration_mode ?? "external_backend",
       name: conflict.existingBackendName ?? (customName.trim() || normalizedUrl),
       normalized_url: normalizedUrl,
       state: "connected",
@@ -676,8 +814,10 @@ export function ConnectInferenceServiceModal({
       bind_error: null,
     };
 
+    const targetProjectIds = isPersonalEdition ? [] : selectedProjectIds;
+    const primaryProjectId = targetProjectIds[0] ?? "";
     setPendingConflictResume(null);
-    if (!selectedProjectId) {
+    if (!primaryProjectId) {
       setSubmitError(null);
       setStep({ kind: "connected", connection: baseConnection });
       return;
@@ -689,10 +829,10 @@ export function ConnectInferenceServiceModal({
       const res = await adminMlIntegrationsApi.connectService({
         address: address.trim() || normalizedUrl,
         ...(trimmedToken ? { auth_token: trimmedToken } : {}),
-        project_id: selectedProjectId,
+        project_id: primaryProjectId,
         resume_registry_id: conflict.existingRegistryId,
       });
-      await applyConnectedResponse(res, selectedProjectId);
+      await applyConnectedResponse(res, targetProjectIds);
     } catch (err) {
       setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
     } finally {
@@ -700,8 +840,10 @@ export function ConnectInferenceServiceModal({
     }
   };
 
-  const handleEnableForProject = async () => {
-    if (step.kind !== "connected" || !selectedProjectId) return;
+  const handleEnableForProject = async (overrideIds?: string[]) => {
+    if (step.kind !== "connected") return;
+    const targetIds = overrideIds ?? selectedProjectIds;
+    if (targetIds.length === 0) return;
     const connected = step.connection;
     const trimmedToken = authToken.trim();
     setBindingProject(true);
@@ -713,28 +855,33 @@ export function ConnectInferenceServiceModal({
         connected.next_step !== "check_health";
 
       if (canBindPoolDirectly && connected.pool_id) {
-        await mlBackendsApi.setPoolEnablement(selectedProjectId, connected.pool_id, {
-          enabled: true,
-        });
-        await invalidateAll(selectedProjectId);
-        const updated: InferenceConnectResponse = {
-          ...connected,
-          project_id: selectedProjectId,
-          project_enabled: true,
-          next_step: "ready",
-          bind_error: null,
-        };
-        setStep({ kind: "connected", connection: updated });
-        pushToast({ msg: "已为所选项目启用该推理服务", kind: "success" });
-        onConnected?.(updated);
+        const failures = await enableExtraProjects(
+          connected,
+          targetIds,
+          projectsQ.data?.items ?? [],
+        );
+        if (failures.length === 0) {
+          const updated: InferenceConnectResponse = {
+            ...connected,
+            project_id: targetIds[0] ?? connected.project_id,
+            project_enabled: true,
+            next_step: "ready",
+            bind_error: null,
+          };
+          setStep({ kind: "connected", connection: updated });
+          pushToast({ msg: "已为所选项目启用该推理服务", kind: "success" });
+          onConnected?.(updated);
+        } else {
+          setSubmitError(failures.map((f) => `${f.name}：${f.error}`).join("；"));
+        }
       } else {
         const res = await adminMlIntegrationsApi.connectService({
           address: address.trim() || connected.normalized_url,
           ...(trimmedToken ? { auth_token: trimmedToken } : {}),
-          project_id: selectedProjectId,
+          project_id: targetIds[0],
           resume_registry_id: connected.registry_id,
         });
-        await applyConnectedResponse(res, selectedProjectId);
+        await applyConnectedResponse(res, targetIds);
       }
     } catch (err) {
       setSubmitError(scrubSecret(formatInferencePluginError(err), trimmedToken));
@@ -749,9 +896,13 @@ export function ConnectInferenceServiceModal({
     setDisconnecting(true);
     setSubmitError(null);
     try {
-      await adminMlIntegrationsApi.disconnectRegistry(connected.registry_id);
+      if (connected.installation_id) {
+        await adminInferencePluginsApi.removeInstallation(connected.installation_id);
+      } else {
+        await adminMlIntegrationsApi.disconnectRegistry(connected.registry_id);
+      }
       await invalidateAll(connected.project_id);
-      pushToast({ msg: `已解除「${connected.name}」的连接并停止派发`, kind: "success" });
+      pushToast({ msg: `已断开「${connected.name}」并停止派发`, kind: "success" });
       onClose();
     } catch (err) {
       setSubmitError(formatInferencePluginError(err));
@@ -790,8 +941,15 @@ export function ConnectInferenceServiceModal({
   const maxCcId = `${idPrefix}-max-cc`;
   const evalId = `${idPrefix}-managed-eval`;
 
-  const projects = projectsQ.data ?? [];
+  const projects = projectsQ.data?.items ?? [];
   const connected = step.kind === "connected" ? step.connection : null;
+
+  const toggleProjectSelection = (pid: string, checked: boolean) => {
+    setSelectedProjectIds((prev) => {
+      if (checked) return prev.includes(pid) ? prev : [...prev, pid];
+      return prev.filter((id) => id !== pid);
+    });
+  };
 
   const isResumableExistingInspect =
     Boolean(inspectResult?.existing_backend_id) &&
@@ -839,18 +997,14 @@ export function ConnectInferenceServiceModal({
       footer={
         connected ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {connected.registration_mode === "external_backend" ? (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => void handleDisconnect()}
-                disabled={disconnecting || bindingProject}
-              >
-                {disconnecting ? "正在解除连接…" : "解除连接"}
-              </Button>
-            ) : (
-              <span />
-            )}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => void handleDisconnect()}
+              disabled={disconnecting || bindingProject}
+            >
+              {disconnecting ? "正在解除连接…" : "解除连接"}
+            </Button>
             <div className="flex items-center gap-2">
               {connected.project_enabled && connected.project_id ? (
                 <Button
@@ -892,7 +1046,7 @@ export function ConnectInferenceServiceModal({
     >
       {connected ? (
         <div className="flex flex-col gap-4">
-          <RegisterSubmitErrorAlert message={submitError} />
+          {failedProjectEnables.length === 0 && <RegisterSubmitErrorAlert message={submitError} />}
           <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
             {connected.project_enabled ? (
               <Badge variant="success" dot>
@@ -907,9 +1061,6 @@ export function ConnectInferenceServiceModal({
                 已连接
               </Badge>
             )}
-            <Badge variant="outline">
-              {connected.registration_mode === "direct_plugin" ? "直连推理插件" : "外部推理服务"}
-            </Badge>
             {connected.reused_existing && <Badge variant="outline">复用既有实例</Badge>}
             {connected.device && <Badge variant="outline">{connected.device}</Badge>}
             {connected.version && (
@@ -941,49 +1092,112 @@ export function ConnectInferenceServiceModal({
           </dl>
 
           <div className="flex flex-col gap-2 border-t border-border pt-3">
-            <label htmlFor={projectIdField} className={REGISTER_LABEL_CLASS}>
-              为单个项目启用并试跑（可选）
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                id={projectIdField}
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                aria-describedby={`${projectIdField}-hint`}
-                className={cn(REGISTER_SELECT_CLASS, "min-w-0 flex-1")}
-              >
-                <option value="">暂不绑定项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                variant={
-                  !connected.project_enabled && Boolean(selectedProjectId) ? "primary" : "default"
-                }
-                size="sm"
-                disabled={
-                  !selectedProjectId ||
-                  bindingProject ||
-                  (connected.project_enabled && connected.project_id === selectedProjectId)
-                }
-                onClick={() => void handleEnableForProject()}
-              >
-                {bindingProject
-                  ? "正在启用…"
-                  : connected.project_enabled && connected.project_id === selectedProjectId
-                    ? "已在所选项目启用"
-                    : hasPendingConnectedStep
-                      ? "继续为该项目启用"
-                      : "为该项目启用"}
-              </Button>
-            </div>
-            <p id={`${projectIdField}-hint`} className={REGISTER_HINT_CLASS}>
-              全局连接不会自动授权给所有项目；选择具体项目启用后可直接进入项目预标注页完成单张试跑与批量预标注。
-            </p>
+            {isPersonalEdition ? (
+              <p className="m-0 text-xs text-muted-foreground">
+                个人版模式：该推理服务启用后，所有兼容类型的项目可直接按需使用，无需逐个绑定项目。
+              </p>
+            ) : (
+              <>
+                <span className={REGISTER_LABEL_CLASS}>为可管理项目启用并试跑（可选）</span>
+                {failedProjectEnables.length > 0 && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+                  >
+                    <span>
+                      部分项目启用失败（
+                      {failedProjectEnables.map((f) => `${f.name}：${f.error}`).join("；")}
+                      ），服务已保留无需重连。
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="primary"
+                      disabled={bindingProject}
+                      onClick={() =>
+                        void handleEnableForProject(failedProjectEnables.map((f) => f.id))
+                      }
+                    >
+                      {bindingProject ? "正在重试…" : "仅重试项目启用"}
+                    </Button>
+                  </div>
+                )}
+                {projects.length === 0 ? (
+                  <p className={REGISTER_HINT_CLASS}>暂无可管理的项目。</p>
+                ) : (
+                  <div className="flex max-h-40 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border">
+                    {projects.map((p) => {
+                      const compatible = p.compatible !== false;
+                      const checked = selectedProjectIds.includes(p.id);
+                      const cbId = `${projectIdField}-post-${p.id}`;
+                      return (
+                        <label
+                          key={p.id}
+                          htmlFor={cbId}
+                          className={cn(
+                            "flex items-center justify-between gap-2 px-(--sc-pad-box-x) py-1.5 text-xs",
+                            compatible ? "cursor-pointer hover:bg-muted/40" : "opacity-60",
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Checkbox
+                              id={cbId}
+                              checked={checked}
+                              disabled={!compatible || bindingProject}
+                              onCheckedChange={(v) => toggleProjectSelection(p.id, v === true)}
+                            />
+                            <span className="truncate font-medium text-foreground">{p.name}</span>
+                            <Badge variant="outline">{p.data_type}</Badge>
+                          </span>
+                          <span className="shrink-0 text-muted-foreground">
+                            {!compatible
+                              ? (p.incompatible_reason ?? "模态不兼容")
+                              : p.already_enabled
+                                ? "已启用"
+                                : null}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p id={`${projectIdField}-hint`} className={REGISTER_HINT_CLASS}>
+                    仅为您勾选的兼容项目启用，不会批量授权全部项目。
+                  </p>
+                  <Button
+                    type="button"
+                    variant={
+                      !connected.project_enabled && selectedProjectIds.length > 0
+                        ? "primary"
+                        : "default"
+                    }
+                    size="sm"
+                    disabled={
+                      selectedProjectIds.length === 0 ||
+                      bindingProject ||
+                      (connected.project_enabled &&
+                        selectedProjectIds.length === 1 &&
+                        connected.project_id === selectedProjectIds[0] &&
+                        failedProjectEnables.length === 0)
+                    }
+                    onClick={() => void handleEnableForProject()}
+                  >
+                    {bindingProject
+                      ? "正在启用…"
+                      : failedProjectEnables.length > 0
+                        ? "仅重试项目启用"
+                        : connected.project_enabled &&
+                            selectedProjectIds.length === 1 &&
+                            connected.project_id === selectedProjectIds[0]
+                          ? "已在所选项目启用"
+                          : hasPendingConnectedStep
+                            ? "继续为所选项目启用"
+                            : "为所选项目启用"}
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -1074,14 +1288,7 @@ export function ConnectInferenceServiceModal({
               支持直接输入 <span className="font-mono">192.168.1.100:8080</span> 或完整{" "}
               <span className="font-mono">http(s)://</span> 地址，自动读取{" "}
               <span className="font-mono">/health</span> 与{" "}
-              <span className="font-mono">/setup</span> 识别模型与设备。严格模式下可在{" "}
-              <Link
-                to="/settings/system#plugin-egress-allowlists"
-                className="text-foreground underline underline-offset-2"
-              >
-                插件安全设置
-              </Link>{" "}
-              查看放行策略。
+              <span className="font-mono">/setup</span> 识别模型与设备。
             </p>
             {errors.address && (
               <p id={`${addressId}-err`} className={REGISTER_FIELD_ERROR_CLASS}>
@@ -1202,14 +1409,6 @@ export function ConnectInferenceServiceModal({
                         <span className="font-mono text-foreground">{inspectResult.device}</span>
                       </span>
                     )}
-                    <span>
-                      模式：
-                      <span className="text-foreground">
-                        {inspectResult.registration_mode === "direct_plugin"
-                          ? "直连推理插件"
-                          : "外部推理服务"}
-                      </span>
-                    </span>
                   </div>
                   {inspectResult.models.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1231,29 +1430,54 @@ export function ConnectInferenceServiceModal({
             </div>
           )}
 
-          {projects.length > 0 && (
-            <div>
-              <label htmlFor={projectIdField} className={REGISTER_LABEL_CLASS}>
-                连接后为指定项目启用（可选）
-              </label>
-              <select
-                id={projectIdField}
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                aria-describedby={`${projectIdField}-hint`}
-                className={REGISTER_SELECT_CLASS}
-              >
-                <option value="">暂不绑定项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <p id={`${projectIdField}-hint`} className={REGISTER_HINT_CLASS}>
-                留空则仅注册到全局服务列表，不自动开放给任何项目。
-              </p>
-            </div>
+          {isPersonalEdition ? (
+            <p className="m-0 border-t border-border pt-3 text-xs text-muted-foreground">
+              个人版模式：连接并启用后，兼容类型的项目可直接按需使用，无需逐个绑定项目。
+            </p>
+          ) : (
+            projects.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <span className={REGISTER_LABEL_CLASS}>连接后为指定项目启用（可选）</span>
+                <div className="flex max-h-40 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border">
+                  {projects.map((p) => {
+                    const compatible = p.compatible !== false;
+                    const checked = selectedProjectIds.includes(p.id);
+                    const cbId = `${projectIdField}-pre-${p.id}`;
+                    return (
+                      <label
+                        key={p.id}
+                        htmlFor={cbId}
+                        className={cn(
+                          "flex items-center justify-between gap-2 px-(--sc-pad-box-x) py-1.5 text-xs",
+                          compatible ? "cursor-pointer hover:bg-muted/40" : "opacity-60",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Checkbox
+                            id={cbId}
+                            checked={checked}
+                            disabled={!compatible}
+                            onCheckedChange={(v) => toggleProjectSelection(p.id, v === true)}
+                          />
+                          <span className="truncate font-medium text-foreground">{p.name}</span>
+                          <Badge variant="outline">{p.data_type}</Badge>
+                        </span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {!compatible
+                            ? (p.incompatible_reason ?? "模态不兼容")
+                            : p.already_enabled
+                              ? "已启用"
+                              : null}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p id={`${projectIdField}-hint`} className={REGISTER_HINT_CLASS}>
+                  仅为您勾选的兼容项目启用；不勾选则仅注册到平台服务列表，不会批量绑定全部项目。
+                </p>
+              </div>
+            )
           )}
 
           <div className="border-t border-border pt-3">
@@ -1263,7 +1487,7 @@ export function ConnectInferenceServiceModal({
               onClick={() => setAdvancedOpen((prev) => !prev)}
               className="flex w-full items-center justify-between text-left text-xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <span>高级选项（自定义名称、访问令牌、并发与直连插件说明）</span>
+              <span>高级选项（自定义名称、访问令牌、并发与插件说明）</span>
               <Icon name={advancedOpen ? "chevDown" : "chevRight"} size={14} />
             </button>
 
@@ -1347,7 +1571,7 @@ export function ConnectInferenceServiceModal({
 
                 <div>
                   <label htmlFor={descId} className={REGISTER_LABEL_CLASS}>
-                    简介（直连插件选填）
+                    简介（选填）
                   </label>
                   <textarea
                     id={descId}

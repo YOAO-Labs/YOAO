@@ -355,6 +355,7 @@ class ExecutorClaimResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     assignment: ExecutorAssignment | None
+    approved_local_plugins: list[dict[str, JsonValue]] = Field(default_factory=list)
 
 
 class ExecutorHeartbeatResponse(BaseModel):

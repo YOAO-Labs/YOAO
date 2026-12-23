@@ -59,6 +59,8 @@ class AuditAction(str, Enum):
     PLUGIN_INSTANCE_STARTED = "plugin_instance.started"
     PLUGIN_DEPLOY_REQUESTED = "plugin_deploy.requested"
     PLUGIN_CATALOG_SYNCED = "plugin_catalog.synced"
+    PLUGIN_CUSTOM_CATALOG_UPSERTED = "plugin.custom_catalog.upserted"
+    PLUGIN_CUSTOM_CATALOG_DELETED = "plugin.custom_catalog.deleted"
     SYSTEM_BOOTSTRAP_ADMIN = "system.bootstrap_admin"
     BUG_REPORT_CREATED = "bug_report.created"
     BUG_REPORT_STATUS_CHANGED = "bug_report.status_changed"

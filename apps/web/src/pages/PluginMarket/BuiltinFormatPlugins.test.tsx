@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adminFormatAdaptersApi, type FormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
@@ -23,21 +23,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { PluginMarketPage } from "./PluginMarketPage";
 
 const YOLO_BLOCKER = "在线学习（Ultralytics YOLO 训练数据集冻结）依赖此格式，不可停用";
-
-const yoloVariants = [
-  {
-    format_id: "yolo-det",
-    label: "YOLO 检测",
-    media_types: ["image"],
-    capabilities: ["import", "export"],
-  },
-  {
-    format_id: "yolo-frames-seg",
-    label: "逐帧分割",
-    media_types: ["video"],
-    capabilities: ["export"],
-  },
-];
 
 function makeBuiltinCatalogStatuses(): PublicPluginCatalogStatusItem[] {
   return [
@@ -67,7 +52,6 @@ function makeBuiltinCatalogStatuses(): PublicPluginCatalogStatusItem[] {
       status: "active",
       capabilities: ["import", "export"],
       media_types: ["image", "video"],
-      variants: yoloVariants,
       required_by: ["training:ultralytics-yolo"],
       can_disable: false,
       disable_blocker_reason: YOLO_BLOCKER,
@@ -84,10 +68,8 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
       description: "图像、逐帧和多相机标注。",
       homepage: null,
       source_tier: "builtin",
-      mode: "builtin",
       status: "active",
       revision: 1,
-      endpoint_url: "",
       protocol_version: "yoao-format-adapter/builtin",
       adapter_version: "1.0.0",
       manifest_version: "1",
@@ -110,15 +92,12 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
       description: "图像与视频目标检测、分割。",
       homepage: null,
       source_tier: "builtin",
-      mode: "builtin",
       status: "active",
       revision: 1,
-      endpoint_url: "",
       protocol_version: "yoao-format-adapter/builtin",
       adapter_version: "1.0.0",
       manifest_version: "1",
       media_types: ["image", "video"],
-      variants: yoloVariants,
       capabilities: ["import", "export"],
       option_schema: {},
       manifest: null,
@@ -133,6 +112,11 @@ function makeBuiltinAdminRecords(): FormatAdapterPluginRecord[] {
   ];
 }
 
+function LocationEcho() {
+  const location = useLocation();
+  return <output data-testid="market-location">{`${location.pathname}${location.search}`}</output>;
+}
+
 function renderMarket(initialEntry = "/plugins") {
   const qc = new QueryClient({
     defaultOptions: {
@@ -145,6 +129,7 @@ function renderMarket(initialEntry = "/plugins") {
     ...render(
       <QueryClientProvider client={qc}>
         <MemoryRouter initialEntries={[initialEntry]}>
+          <LocationEcho />
           <Routes>
             <Route path="/plugins" element={<PluginMarketPage />} />
           </Routes>
@@ -154,7 +139,7 @@ function renderMarket(initialEntry = "/plugins") {
   };
 }
 
-describe("PluginMarketPage built-in formats", () => {
+describe("PluginMarketPage built-in format exclusion and external format retention", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
@@ -181,6 +166,7 @@ describe("PluginMarketPage built-in formats", () => {
     } as never);
     vi.spyOn(authApi, "updatePreferences").mockResolvedValue({} as never);
     vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue(makeBuiltinCatalogStatuses());
+    vi.spyOn(pluginsApi, "listCustomCatalog").mockResolvedValue([]);
     vi.spyOn(pluginsApi, "getRemoteCatalog").mockResolvedValue({
       source_repo: "YOAO-Labs/YOAO-Plugins",
       ref: "main",
@@ -194,10 +180,9 @@ describe("PluginMarketPage built-in formats", () => {
     vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
     vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
       version: "v1",
-      allowlists: [],
       readiness: {
-        format_adapter_encryption_key_configured: true,
-        notification_channel_encryption_key_configured: true,
+        plugin_security_profile: "default",
+        trusted_internal_networks: [],
         training_enabled: true,
         training_heartbeat_timeout_seconds: 60,
         notification_channel_verify_rate_limit_per_minute: 5,
@@ -205,6 +190,7 @@ describe("PluginMarketPage built-in formats", () => {
       },
     });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([]);
+    vi.spyOn(adminInferencePluginsApi, "listRemovalJobs").mockResolvedValue({ items: [] });
     vi.spyOn(adminInferenceDataChannelsApi, "listChannels").mockResolvedValue({ items: [] });
     vi.spyOn(adminMlIntegrationsApi, "topology").mockResolvedValue({
       pools: [],
@@ -257,239 +243,43 @@ describe("PluginMarketPage built-in formats", () => {
     cleanup();
   });
 
-  it("renders built-in formats dynamically under 内置格式 and supports tier/category filters", async () => {
-    renderMarket("/plugins?tier=builtin&cat=format_adapter");
-
-    const heading = await screen.findByRole("heading", { name: "内置格式" });
-    expect(heading).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "官方插件" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "第三方插件" })).not.toBeInTheDocument();
-
-    const section = heading.closest("section") as HTMLElement;
-    expect(within(section).getByText("COCO")).toBeInTheDocument();
-    expect(within(section).getByText("Ultralytics YOLO")).toBeInTheDocument();
-    const cards = within(section).getAllByRole("article");
-    expect(cards).toHaveLength(2);
-    const coco = within(within(section).getByText("COCO").closest("article")!);
-    for (const media of ["图像", "视频", "3D 点云"]) {
-      expect(coco.getByText(media)).toBeInTheDocument();
-    }
-    expect(within(section).queryByRole("button", { name: /部署与启动/ })).not.toBeInTheDocument();
-  });
-
-  it("allows super_admin to disable COCO with confirmation and invalidates format queries", async () => {
-    const disableSpy = vi.spyOn(adminFormatAdaptersApi, "disable").mockResolvedValue({
-      ...makeBuiltinAdminRecords()[0],
-      status: "disabled",
-      revision: 2,
-      disabled_at: "2026-12-15T00:00:00Z",
-    });
-
-    const { qc } = renderMarket("/plugins?tier=builtin");
-    qc.setQueryData(["projects", "p1", "formats", "export"], ["coco"]);
-    qc.setQueryData(["projects", "p1", "tasks"], ["t1"]);
-
-    const cocoSwitch = await screen.findByRole("switch", { name: "开关：COCO" });
-    await waitFor(() => expect(cocoSwitch).not.toBeDisabled());
-    expect(cocoSwitch).toHaveAttribute("aria-checked", "true");
-
-    fireEvent.click(cocoSwitch);
-
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/确认停用「COCO」/)).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(/从项目导入向导、预测导入与导出格式列表中隐藏/),
-    ).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "停用插件" }));
+  it("excludes built-in formats from catalog, enabled view, count, search, and cleans legacy builtin URLs", async () => {
+    renderMarket("/plugins?tier=builtin&mode=builtin&plugin=builtin.format.coco");
 
     await waitFor(() => {
-      expect(disableSpy).toHaveBeenCalledWith("coco", 1);
+      expect(screen.getByTestId("market-location")).toHaveTextContent("/plugins");
     });
-    await waitFor(() => {
-      expect(qc.getQueryState(["projects", "p1", "formats", "export"])?.isInvalidated).toBe(true);
-    });
-    expect(qc.getQueryState(["projects", "p1", "tasks"])?.isInvalidated).toBe(false);
-  });
-
-  it("locks the Ultralytics YOLO family switch with visible blocker reason in card, detail view, and governance table", async () => {
-    const disableSpy = vi.spyOn(adminFormatAdaptersApi, "disable");
-
-    renderMarket("/plugins?tier=builtin");
-
-    const sw = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
-    expect(sw).toBeDisabled();
-    expect(sw).toHaveAttribute("aria-checked", "true");
-    expect(sw).toHaveAttribute("title", YOLO_BLOCKER);
+    expect(screen.queryByRole("heading", { name: "内置格式" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "开关：COCO" })).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "不可停用原因：Ultralytics YOLO" }),
-    ).toBeInTheDocument();
-    fireEvent.click(sw);
-    expect(disableSpy).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Ultralytics YOLO" }));
-
-    const variants = await screen.findByRole("list", { name: "格式变体" });
-    const rows = within(variants).getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("YOLO 检测图像导入 / 导出");
-    expect(rows[1]).toHaveTextContent("逐帧分割视频导出");
-    expect(await screen.findByText(YOLO_BLOCKER)).toBeInTheDocument();
-    expect(screen.getAllByText("training:ultralytics-yolo").length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByRole("button", { name: /部署与启动/ })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: /清单与文件检测/ }));
-    expect(await screen.findByText("平台内置免审批")).toBeInTheDocument();
-    expect(screen.queryByText("纯数据免审批")).not.toBeInTheDocument();
-    expect(screen.getByText(/符合 yoao-format-adapter\/builtin/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: /启停与状态/ }));
-    expect(screen.queryByRole("button", { name: /接入格式适配器端点/ })).not.toBeInTheDocument();
-    const detailInstanceSwitch = await screen.findByRole("switch", {
-      name: "实例开关：Ultralytics YOLO",
-    });
-    expect(detailInstanceSwitch).toBeDisabled();
-    expect(detailInstanceSwitch).toHaveAttribute("title", YOLO_BLOCKER);
-  });
-
-  it("shows builtin-specific sync copy when builtin format entries are not yet loaded", async () => {
-    vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue([]);
-
-    renderMarket("/plugins?tier=builtin");
-
-    fireEvent.click(await screen.findByRole("button", { name: "COCO" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /启停与状态/ }));
-
-    expect(
-      await screen.findByText("正在同步平台内置格式状态，请稍后刷新查看。"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/容器部署或端点接入/)).not.toBeInTheDocument();
-  });
-
-  it("renders built-in format governance rows without probe or retire actions", async () => {
-    renderMarket("/plugins?tab=governance&ext=format_adapter");
-
-    const yoloSwitch = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
-    expect(yoloSwitch).toBeDisabled();
-    expect(yoloSwitch).toHaveAttribute("title", YOLO_BLOCKER);
-    expect(screen.getByText(YOLO_BLOCKER)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "更多操作：COCO" })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "更多操作：Ultralytics YOLO" }),
+      screen.queryByRole("switch", { name: "开关：Ultralytics YOLO" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "详情：Ultralytics YOLO" }));
-    const modal = await screen.findByRole("dialog");
-    expect(within(modal).getByText("进程内内置")).toBeInTheDocument();
-    expect(within(modal).getByText("逐帧分割")).toBeInTheDocument();
-    expect(within(modal).getByText(YOLO_BLOCKER)).toBeInTheDocument();
-    expect(within(modal).queryByText("只读实时探活")).not.toBeInTheDocument();
-    expect(within(modal).queryByRole("button", { name: /只读探活/ })).not.toBeInTheDocument();
+    const enabledRadio = screen.getByRole("radio", { name: /已启用/ });
+    expect(enabledRadio).toHaveTextContent("已启用0");
+    fireEvent.click(enabledRadio);
+    expect(await screen.findByText("尚未启用任何插件")).toBeInTheDocument();
   });
 
-  it("lets project_admin re-enable a disabled built-in format from the instances tab", async () => {
-    useAuthStore.setState({
-      user: {
-        id: "u-pa",
-        username: "pa",
-        display_name: "项目管理员",
-        email: "pa@example.com",
-        role: "project_admin",
-        is_active: true,
-        permissions: [],
-      } as never,
-    });
-
-    const instances: ManageablePluginInstanceOut[] = [
-      {
-        extension_point: "format_adapter",
-        instance_id: "coco",
-        plugin_id: "coco",
-        version: "1.0.0",
-        display_name: "COCO",
-        description: "多相机标注",
-        homepage: null,
-        source_tier: "builtin",
-        execution_mode: "builtin",
-        status: "disabled",
-        revision: 2,
-        capabilities: ["export"],
-        can_start: true,
-        start_blocker_reason: null,
-        requires_host_runner: false,
-        runner_available: false,
-        required_by: [],
-        can_disable: true,
-        disable_blocker_reason: null,
-      },
-      {
-        extension_point: "format_adapter",
-        instance_id: "yolo",
-        plugin_id: "yolo",
-        version: "1.0.0",
-        display_name: "Ultralytics YOLO",
-        description: "Ultralytics YOLO导出",
-        homepage: null,
-        source_tier: "builtin",
-        execution_mode: "builtin",
-        status: "active",
-        revision: 1,
-        capabilities: ["export"],
-        can_start: false,
-        start_blocker_reason: null,
-        requires_host_runner: false,
-        runner_available: false,
-        required_by: ["training:ultralytics-yolo"],
-        can_disable: false,
-        disable_blocker_reason: YOLO_BLOCKER,
-      },
-    ];
-
-    vi.spyOn(pluginsApi, "listManageableInstances").mockResolvedValue(instances);
-    const startSpy = vi.spyOn(pluginsApi, "startInstance").mockResolvedValue({
-      extension_point: "format_adapter",
-      instance_id: "coco",
-      status: "active",
-      revision: 3,
-      job_id: null,
-      message: "内置格式已重新启用。",
-    });
-
-    renderMarket("/plugins?tab=instances");
-
-    const yoloSwitch = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
-    expect(yoloSwitch).toBeDisabled();
-    expect(yoloSwitch).toHaveAttribute("title", YOLO_BLOCKER);
-    expect(screen.getByText(YOLO_BLOCKER)).toBeInTheDocument();
-
-    const cocoSwitch = screen.getByRole("switch", { name: "开关：COCO" });
-    expect(cocoSwitch).not.toBeDisabled();
-    expect(cocoSwitch).toHaveAttribute("aria-checked", "false");
-
-    fireEvent.click(cocoSwitch);
-
-    await waitFor(() => {
-      expect(startSpy).toHaveBeenCalledWith("format_adapter", "coco", 2);
-    });
-  });
-
-  it("renders directional import/export badges for a v2 format adapter in governance detail modal", async () => {
+  it("excludes built-in formats from governance table while retaining external v2 format adapters", async () => {
     vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue([
       ...makeBuiltinAdminRecords(),
       {
         id: "00000000-0000-5000-8000-000000000099",
+        installation_id: "inst-labelme-01",
+        plugin_id: "yoao.format.labelme-json",
         format_id: "labelme-json",
         display_name: "LabelMe JSON",
-        description: "LabelMe v2 adapter",
+        description: "LabelMe stdio adapter",
         homepage: "https://example.com/labelme",
         source_tier: "official",
-        mode: "direct",
         status: "active",
         revision: 1,
-        endpoint_url: "http://labelme.test",
-        protocol_version: "yoao-format-adapter/v2",
-        adapter_version: "2.0.0",
+        protocol_version: "yoao-format-adapter/stdio-v1",
+        adapter_version: "3.0.0",
         manifest_version: "1",
+        entrypoint: ["python3", "-m", "yoao_labelme"],
+        artifact_sha256: "e".repeat(64),
         media_types: ["image"],
         capabilities: ["import", "export"],
         option_schema: {},
@@ -537,8 +327,20 @@ describe("PluginMarketPage built-in formats", () => {
 
     renderMarket("/plugins?tab=governance&ext=format_adapter");
 
-    fireEvent.click(await screen.findByRole("button", { name: "详情：LabelMe JSON" }));
+    expect(await screen.findByRole("button", { name: "详情：LabelMe JSON" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "开关：COCO" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: "开关：Ultralytics YOLO" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "详情：LabelMe JSON" }));
     const modal = await screen.findByRole("dialog");
+    expect(within(modal).getByText("官方受限子进程")).toBeInTheDocument();
+    expect(within(modal).getByText("python3 -m yoao_labelme")).toBeInTheDocument();
+    expect(within(modal).getByText("inst-labelme-01")).toBeInTheDocument();
+    expect(within(modal).getByText("e".repeat(64))).toBeInTheDocument();
+    expect(within(modal).queryByRole("button", { name: /只读探活/ })).not.toBeInTheDocument();
+    expect(within(modal).queryByRole("button", { name: /修改连接/ })).not.toBeInTheDocument();
     expect(within(modal).getByText("分组: LabelMe")).toBeInTheDocument();
     expect(within(modal).getByText(".json")).toBeInTheDocument();
     expect(within(modal).getByText(/ignore_unsupported_shapes/)).toBeInTheDocument();
@@ -547,23 +349,103 @@ describe("PluginMarketPage built-in formats", () => {
     expect(within(modal).getByText(/导出:/)).toBeInTheDocument();
   });
 
+  it("hides built-in formats from project_admin instances tab while allowing external adapter start", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-pa",
+        username: "pa",
+        display_name: "项目管理员",
+        email: "pa@example.com",
+        role: "project_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    const instances: ManageablePluginInstanceOut[] = [
+      {
+        extension_point: "format_adapter",
+        instance_id: "coco",
+        plugin_id: "coco",
+        version: "1.0.0",
+        display_name: "COCO",
+        description: "多相机标注",
+        homepage: null,
+        source_tier: "builtin",
+        execution_mode: "builtin",
+        status: "disabled",
+        revision: 2,
+        capabilities: ["export"],
+        can_start: false,
+        start_blocker_reason: "内置格式仅限超级管理员在系统设置中恢复启用",
+        requires_host_runner: false,
+        runner_available: false,
+        required_by: [],
+        can_disable: true,
+        disable_blocker_reason: null,
+      },
+      {
+        extension_point: "format_adapter",
+        instance_id: "labelme-json",
+        plugin_id: "labelme-json",
+        version: "2.0.0",
+        display_name: "LabelMe JSON",
+        description: "LabelMe 外部适配器",
+        homepage: null,
+        source_tier: "official",
+        execution_mode: "stdio",
+        status: "disabled",
+        revision: 4,
+        capabilities: ["import", "export"],
+        can_start: true,
+        start_blocker_reason: null,
+        requires_host_runner: false,
+        runner_available: false,
+        required_by: [],
+        can_disable: true,
+        disable_blocker_reason: null,
+      },
+    ];
+
+    vi.spyOn(pluginsApi, "listManageableInstances").mockResolvedValue(instances);
+    const startSpy = vi.spyOn(pluginsApi, "startInstance").mockResolvedValue({
+      extension_point: "format_adapter",
+      instance_id: "labelme-json",
+      status: "active",
+      revision: 5,
+      job_id: null,
+      message: "格式适配器插件已启动。",
+    });
+
+    renderMarket("/plugins?tab=instances");
+
+    const labelmeSwitch = await screen.findByRole("switch", { name: "开关：LabelMe JSON" });
+    expect(screen.queryByRole("switch", { name: "开关：COCO" })).not.toBeInTheDocument();
+    expect(labelmeSwitch).not.toBeDisabled();
+    fireEvent.click(labelmeSwitch);
+
+    await waitFor(() => {
+      expect(startSpy).toHaveBeenCalledWith("format_adapter", "labelme-json", 4);
+    });
+  });
+
   it("renders group badge in governance detail modal even when import_spec and export_spec are null", async () => {
     vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue([
       ...makeBuiltinAdminRecords(),
       {
         id: "00000000-0000-5000-8000-000000000098",
+        installation_id: "inst-min-01",
         format_id: "labelme-minimal",
         display_name: "LabelMe Minimal",
-        description: "Minimal v2 adapter",
+        description: "Minimal stdio adapter",
         homepage: null,
         source_tier: "third_party",
-        mode: "direct",
         status: "active",
         revision: 1,
-        endpoint_url: "http://labelme-min.test",
-        protocol_version: "yoao-format-adapter/v2",
-        adapter_version: "2.0.0",
+        protocol_version: "yoao-format-adapter/stdio-v1",
+        adapter_version: "3.0.0",
         manifest_version: "1",
+        entrypoint: ["node", "index.mjs"],
         media_types: ["image"],
         capabilities: ["export"],
         option_schema: {},

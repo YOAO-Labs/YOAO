@@ -69,9 +69,21 @@ export function ProjectAdminInstancesTab({
   onStartInstance,
   onDismissTrackedJob,
 }: ProjectAdminInstancesTabProps): ReactNode {
+  const visibleInstances = useMemo(
+    () =>
+      instances.filter(
+        (item) =>
+          !(
+            item.extension_point === "format_adapter" &&
+            (item.source_tier === "builtin" || item.execution_mode === "builtin")
+          ),
+      ),
+    [instances],
+  );
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return instances.filter((item) => {
+    return visibleInstances.filter((item) => {
       if (extFilter !== "all" && item.extension_point !== extFilter) return false;
       if (q) {
         const hay = [
@@ -87,7 +99,7 @@ export function ProjectAdminInstancesTab({
       }
       return true;
     });
-  }, [instances, extFilter, searchQuery]);
+  }, [visibleInstances, extFilter, searchQuery]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -196,10 +208,10 @@ export function ProjectAdminInstancesTab({
         <div className="flex flex-col items-center gap-2 border-y border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="layers" size={20} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">
-            {instances.length === 0 ? "平台尚未部署可管理的后端插件" : "没有匹配的插件实例"}
+            {visibleInstances.length === 0 ? "平台尚未部署可管理的后端插件" : "没有匹配的插件实例"}
           </div>
           <p className="m-0 text-xs text-muted-foreground">
-            {instances.length === 0
+            {visibleInstances.length === 0
               ? "请联系超级管理员完成插件部署与核验，随后您可在此按需启动已停用或待启用的实例。"
               : "可尝试切换扩展点筛选或清空搜索关键词。"}
           </p>

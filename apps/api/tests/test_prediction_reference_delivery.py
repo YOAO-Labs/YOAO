@@ -68,10 +68,12 @@ async def backend_for(db, project):
     backend, pool = await create_registry_with_pool(
         db,
         name="reference-predict",
-        url="http://owned.invalid",
+        url="http://127.0.0.1:18999",
         state="connected",
         enabled_pool=True,
         is_interactive=False,
+        last_checked_at=datetime.now(timezone.utc),
+        health_meta={"capabilities": {}},
     )
     db.add(ProjectMLBackendPool(project_id=project.id, pool_id=pool.id, enabled=True))
     project.ml_backend_pool_id = pool.id

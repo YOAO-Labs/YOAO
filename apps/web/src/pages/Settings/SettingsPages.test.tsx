@@ -86,8 +86,8 @@ describe("Settings independent pages", () => {
     ["/settings?section=apikeys", "/settings/apikeys", "API 密钥"],
     ["/settings?section=notifications", "/settings/notifications", "通知偏好"],
     [
-      "/settings?section=system&tab=runtime#plugin-egress-allowlists",
-      "/settings/system?tab=runtime#plugin-egress-allowlists",
+      "/settings?section=system&tab=runtime#baseline",
+      "/settings/system?tab=runtime#baseline",
       "高级设置",
     ],
   ])(

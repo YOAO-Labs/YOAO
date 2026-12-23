@@ -254,7 +254,7 @@ type ModelsPanelProps = {
 function inferenceServiceIssues({ backend, enabled }: ProjectMLBackendItem) {
   return [
     ...(!enabled ? ["项目未启用"] : []),
-    ...(!["token", "managed:yolo"].includes(backend.auth_method) ? ["未配置推理认证"] : []),
+    ...(backend.auth_method !== "token" ? ["未配置推理认证"] : []),
     ...(backend.state !== "connected" ? ["服务当前不可用"] : []),
   ];
 }
@@ -570,9 +570,8 @@ function ModelsContent({
     comparisonIdentity(activeModel) !== null &&
     comparisonIdentity(activeModel) === comparisonIdentity(comparison);
   const enabledBackends =
-    backends.data?.items.filter(
-      (item) => item.enabled && ["token", "managed:yolo"].includes(item.backend.auth_method),
-    ) ?? [];
+    backends.data?.items.filter((item) => item.enabled && item.backend.auth_method === "token") ??
+    [];
   const readyBackends = enabledBackends.filter((item) => item.backend.state === "connected");
   const selectedRegistryId =
     registryId || (readyBackends.length === 1 ? readyBackends[0].backend.id : "");
@@ -593,7 +592,7 @@ function ModelsContent({
         : !backends.data.items.some((item) => item.enabled)
           ? "本项目尚未启用推理服务，暂时无法加载此模型。"
           : !enabledBackends.length
-            ? "已启用的推理服务尚未配置系统托管或 Token 认证，无法加载训练权重。"
+            ? "已启用的推理服务尚未配置 Bearer Token 认证，无法加载训练权重。"
             : !readyBackends.length
               ? "已启用且配置认证的推理服务当前均不可用，请恢复服务后重试。"
               : selectedRegistryId && !canDeploy
@@ -1384,16 +1383,16 @@ function ModelsContent({
                           {item.backend.name} ·{" "}
                           {inferenceServiceIssues(item).join("、") || "已就绪"}
                         </span>
-                        {canAccessPage("model-market") && (
+                        {(role === "super_admin" || role === "project_admin") && (
                           <Link
                             className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                            to={`/model-market?${new URLSearchParams({
-                              tab: "registry",
-                              registry_view: "instances",
-                              instance_id: item.backend.id,
+                            to={`/plugins?${new URLSearchParams({
+                              cat: "inference",
+                              project_id: projectId,
+                              return_to: `${location.pathname}${location.search}`,
                             })}`}
                           >
-                            {role === "super_admin" ? "查看并配置" : "查看服务"}
+                            {role === "super_admin" ? "前往插件市场配置" : "查看插件市场"}
                             <span className="sr-only"> {item.backend.name}</span>
                           </Link>
                         )}
@@ -1403,12 +1402,7 @@ function ModelsContent({
                 )}
                 <ol className="mt-2 list-decimal space-y-2 pl-5">
                   <li>
-                    超级管理员：进入「模型市场 → 注册管理 → 实例」，在现有 YOLO
-                    服务的操作菜单点击「编辑」。若实例使用部署指定的 YOLO
-                    可信地址，选择「系统托管」并保存，
-                    平台会初始化并验证凭据。旧服务需先升级镜像并挂载凭据目录；自行配置了
-                    YOLO_MANAGED_MODELS_TOKEN 的服务使用手动 Token（至少 32 个字符）。
-                    已有实例无需重复注册。
+                    超级管理员：进入「插件市场」，选择对应推理服务打开「配置」，完成部署或原地更新访问凭据，无需重复注册已有实例。
                   </li>
                   <li>
                     项目负责人：进入「项目设置 → 模型服务」，点击「管理模型服务」，
@@ -1416,12 +1410,16 @@ function ModelsContent({
                   </li>
                 </ol>
                 <div className="mt-3 flex flex-wrap gap-3">
-                  {canAccessPage("model-market") && (
+                  {(role === "super_admin" || role === "project_admin") && (
                     <Link
                       className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                      to="/model-market?tab=registry&registry_view=instances"
+                      to={`/plugins?${new URLSearchParams({
+                        cat: "inference",
+                        project_id: projectId,
+                        return_to: `${location.pathname}${location.search}`,
+                      })}`}
                     >
-                      {role === "super_admin" ? "去注册管理" : "查看已注册的推理服务"}
+                      前往插件市场配置推理服务
                     </Link>
                   )}
                   <Link

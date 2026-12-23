@@ -162,7 +162,6 @@ export interface ProbeResponse {
 
 export interface RuntimeHints {
   ml_backend_default_url: string | null;
-  managed_backend_urls?: Record<string, string>;
 }
 
 export interface GlobalBackendItem {
@@ -206,10 +205,7 @@ export interface MLBackendOut {
   updated_at: string;
 }
 
-export type MLBackendAuthMethod =
-  | "none"
-  | "token"
-  | `managed:${"gsam2" | "sam3" | "yolo" | "onnxtools" | "rapidocr"}`;
+export type MLBackendAuthMethod = "none" | "token";
 
 export interface MLBackendRegistryUpdatePayload {
   name?: string;
@@ -333,10 +329,9 @@ export interface InferenceConnectInspectResponse {
   latency_ms: number;
   status_code?: number | null;
   message?: string | null;
-  registration_mode?: "external_backend" | "direct_plugin" | null;
   requires_auth: boolean;
   strict_auth_required: boolean;
-  effective_security_profile: "strict" | "lan";
+  security_profile?: "default" | "strict";
   suggested_name?: string | null;
   plugin_id?: string | null;
   version?: string | null;
@@ -395,7 +390,6 @@ export interface InferenceConnectResponse {
   registry_id: string;
   pool_id?: string | null;
   installation_id?: string | null;
-  registration_mode: "external_backend" | "direct_plugin";
   name: string;
   normalized_url: string;
   state: string;

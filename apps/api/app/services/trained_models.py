@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from app.services import training_storage_io as storage_io
 
-from yoao_protocol_v2.backend_auth import managed_provider
-
 from yoao_task_contract import normalize_task, normalize_task_fields
 from training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT, config_task
 
@@ -666,7 +664,11 @@ def wire_reference(ref):
 
 
 async def enabled_backend(db, project_id, registry_id):
+    from app.services.inference_project_availability import (
+        is_registry_available_for_project,
+    )
     from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.project_access import get_workspace_project
     from yoao_inference_contract.plugin import plugin_is_active
 
     topology = InferenceTopologyData(db)
@@ -677,19 +679,26 @@ async def enabled_backend(db, project_id, registry_id):
         raise HTTPException(status_code=409, detail="推理插件安装未启用")
     backend = facts
     assoc = await topology.project_assoc_for_registry(project_id, registry_id)
-    if not (assoc and assoc.enabled):
+    pool = await topology.pool_for_registry(registry_id)
+    members = await topology.pool_members(pool.id) if pool else []
+    member = next((m for m in members if m.registry_id == registry_id), None)
+    project = await get_workspace_project(db, project_id=project_id)
+    available = is_registry_available_for_project(
+        association_enabled=assoc.enabled if assoc is not None else None,
+        pool_enabled=pool.enabled if pool is not None else True,
+        traffic_state=member.traffic_state if member is not None else None,
+        project_data_type=getattr(project, "data_type", None) if project else None,
+        health_meta=backend.health_meta,
+        extra_params=backend.extra_params,
+    )
+    if not available:
         raise HTTPException(status_code=404, detail="推理实例未在当前项目启用")
-    if (
-        backend.auth_method != "token"
-        and managed_provider(backend.auth_method) != "yolo"
-    ) or not backend.credential_configured:
+    if backend.auth_method != "token" or not backend.credential_configured:
         raise HTTPException(
             status_code=422,
             detail=(
-                "推理实例需使用系统托管或手动 Token 认证。"
-                "请在「模型市场 → 注册管理 → 实例 → 编辑」选择系统托管并保存；"
-                "远程或自行配置的 YOLO 需填写与服务端 YOLO_MANAGED_MODELS_TOKEN "
-                "一致且至少 32 个字符的 Token。"
+                "推理实例需启用 Token 认证才能接收训练模型回流。"
+                "请确保服务端已配置 YOAO_PLUGIN_TOKEN_FILE 并在平台保存有效凭据。"
             ),
         )
     return backend

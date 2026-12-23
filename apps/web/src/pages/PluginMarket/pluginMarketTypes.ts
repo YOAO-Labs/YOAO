@@ -1,11 +1,11 @@
 import { createContext, useContext } from "react";
 
+import type { FormatAdapterPluginRecord as ApiFormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
 import {
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   resolveInferencePluginSummary,
   type ManagedModelCompatibility,
   type PluginDesiredState,
-  type PluginInstallationRecoveryFields,
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
 import type {
@@ -13,7 +13,6 @@ import type {
   PluginDeployJobOut,
   RunnerObservedContainerOut,
 } from "@/api/adminPluginDeployments";
-import type { RegisterTrainerPluginRequest } from "@/api/adminTrainerPlugins";
 import type { BuiltinFormatVariant } from "@/api/generated/types.gen";
 import type {
   CustomThemePluginPreference,
@@ -29,6 +28,7 @@ export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
 export const PLUGIN_REMOTE_CATALOG_QUERY_KEY = ["plugins", "remote-catalog"] as const;
+export const PLUGIN_CUSTOM_CATALOG_QUERY_KEY = ["plugins", "custom-catalog"] as const;
 export const MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY = ["plugins", "instances"] as const;
 export const CUSTOM_URL_PLUGINS_QUERY_KEY = (userId: string | null) =>
   ["plugins", "custom-url-installed", userId] as const;
@@ -64,8 +64,10 @@ export type PluginRuntimeKind =
   | "container"
   | "uv_venv"
   | "local_process"
+  | "builtin_org"
   | "builtin_personal"
-  | "builtin";
+  | "builtin"
+  | "stdio";
 
 export type NormalizedLifecycleGroup = "active" | "pending_gate" | "disabled" | "retired";
 
@@ -113,6 +115,7 @@ export interface TrainerPluginRecord {
   revision: number;
   protocol_version: string;
   artifact: string | null;
+  approved_artifact?: Readonly<Record<string, unknown>> | null;
   entrypoint: readonly string[];
   resource?: Readonly<Record<string, unknown>>;
   capabilities: readonly string[];
@@ -141,40 +144,40 @@ export interface FormatAdapterOptionSchema {
   properties?: Readonly<Record<string, FormatAdapterOptionProperty>>;
 }
 
-export interface FormatAdapterPluginRecord {
-  id: string;
-  format_id: string;
-  display_name: string;
-  description: string | null;
-  homepage: string | null;
-  source_tier: PluginSourceTier;
-  mode: "direct" | "managed" | "builtin";
-  status: "prepared" | "active" | "disabled" | "retired";
-  revision: number;
-  endpoint_url: string;
-  protocol_version: string;
-  adapter_version: string;
-  manifest_version: string;
-  media_types: readonly ("image" | "video" | "lidar")[];
-  capabilities: readonly ("import" | "export")[];
-  variants?: readonly BuiltinFormatVariant[];
-  option_schema: FormatAdapterOptionSchema;
-  group?: string | null;
-  group_label?: string | null;
-  group_description?: string | null;
-  import_spec?: {
-    accept?: readonly string[];
-    options?: FormatAdapterOptionSchema;
-  } | null;
-  export_spec?: {
-    options?: FormatAdapterOptionSchema;
-    includes_media?: boolean;
-  } | null;
-  artifact: string | null;
-  required_by?: readonly string[];
-  can_disable?: boolean;
-  disable_blocker_reason?: string | null;
-  updated_at: string;
+export type FormatAdapterPluginRecord = ApiFormatAdapterPluginRecord;
+
+function readOptionPropertyRecord(
+  container: Record<string, unknown> | null | undefined,
+): Record<string, FormatAdapterOptionProperty> {
+  if (!container) return {};
+  const maybeOptions =
+    "options" in container &&
+    container.options &&
+    typeof container.options === "object" &&
+    !Array.isArray(container.options)
+      ? (container.options as Record<string, unknown>)
+      : container;
+  const props = maybeOptions.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) {
+    return {};
+  }
+  return props as Record<string, FormatAdapterOptionProperty>;
+}
+
+export function extractFormatAdapterSpecDetails(record: FormatAdapterPluginRecord): {
+  importAccept: string[];
+  importOptions: Record<string, FormatAdapterOptionProperty>;
+  exportOptions: Record<string, FormatAdapterOptionProperty>;
+  fallbackOptions: Record<string, FormatAdapterOptionProperty>;
+} {
+  const rawAccept = record.import_spec?.accept;
+  const importAccept = Array.isArray(rawAccept) ? rawAccept.map(String).filter(Boolean) : [];
+  return {
+    importAccept,
+    importOptions: readOptionPropertyRecord(record.import_spec),
+    exportOptions: readOptionPropertyRecord(record.export_spec),
+    fallbackOptions: readOptionPropertyRecord(record.option_schema),
+  };
 }
 
 export interface NotificationAddressProperty {
@@ -193,6 +196,22 @@ export interface NotificationAddressSchema {
   properties: Readonly<Record<string, NotificationAddressProperty>>;
 }
 
+export interface NotificationConfigProperty {
+  type?: string;
+  title: string;
+  description?: string;
+  placeholder?: string;
+  secret?: boolean;
+  minLength?: number;
+  maxLength?: number;
+}
+
+export interface NotificationConfigSchema {
+  type?: "object";
+  required?: readonly string[];
+  properties: Readonly<Record<string, NotificationConfigProperty>>;
+}
+
 export interface NotificationChannelAdminRecord {
   id: string;
   channel_id: string;
@@ -200,15 +219,17 @@ export interface NotificationChannelAdminRecord {
   description: string | null;
   homepage: string | null;
   source_tier: ExternalPluginSourceTier;
-  mode: "direct" | "managed" | "builtin_personal";
+  mode: "builtin_org" | "builtin_personal" | "retired_legacy";
   builtin_driver?: string | null;
-  status: "prepared" | "active" | "disabled" | "retired";
+  status: "active" | "disabled" | "retired";
   revision: number;
-  endpoint_url: string;
-  auth_token_sha256: string;
   protocol_version: string;
   capabilities: readonly string[];
   address_schema: NotificationAddressSchema;
+  config_schema?: NotificationConfigSchema | null;
+  has_config?: boolean;
+  config_hint?: string | null;
+  needs_reauth?: boolean;
   rate_limit_per_minute: number;
   consecutive_auth_errors: number;
   updated_at: string;
@@ -220,7 +241,7 @@ export interface UserNotificationChannelRecord {
   description: string | null;
   homepage: string | null;
   source_tier: ExternalPluginSourceTier;
-  mode?: "direct" | "managed" | "builtin_personal";
+  mode?: "builtin_org" | "builtin_personal";
   builtin_driver?: string | null;
   status: "active" | "disabled";
   capabilities: readonly string[];
@@ -334,6 +355,13 @@ export type StaticCatalogPluginManifest =
       customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
+      isPlatformCustomCatalog?: boolean;
+      customCatalogRevision?: number;
+      customCatalogSourceType?: "url" | "manual";
+      customManifestPluginId?: string;
+      customRuntimeFormatId?: string;
+      hasValidManifest?: boolean;
+      installEligible?: boolean;
       remoteSourceUrl?: string;
       remoteCommitSha?: string;
       remoteSyncedAt?: string;
@@ -359,6 +387,13 @@ export type StaticCatalogPluginManifest =
       customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
+      isPlatformCustomCatalog?: boolean;
+      customCatalogRevision?: number;
+      customCatalogSourceType?: "url" | "manual";
+      customManifestPluginId?: string;
+      customRuntimeFormatId?: string;
+      hasValidManifest?: boolean;
+      installEligible?: boolean;
       remoteSourceUrl?: string;
       remoteCommitSha?: string;
       remoteSyncedAt?: string;
@@ -384,6 +419,13 @@ export type StaticCatalogPluginManifest =
       customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
+      isPlatformCustomCatalog?: boolean;
+      customCatalogRevision?: number;
+      customCatalogSourceType?: "url" | "manual";
+      customManifestPluginId?: string;
+      customRuntimeFormatId?: string;
+      hasValidManifest?: boolean;
+      installEligible?: boolean;
       remoteSourceUrl?: string;
       remoteCommitSha?: string;
       remoteSyncedAt?: string;
@@ -393,6 +435,7 @@ export type StaticCatalogPluginManifest =
         extensionPoint: BackendExtensionPoint;
         matchPluginIds: readonly string[];
         supportsWebDirectRegistration: boolean;
+        builtinOrgChannel?: boolean;
         builtinPersonalChannel?: boolean;
         builtinFormat?: boolean;
         requiredBy?: readonly string[];
@@ -400,13 +443,18 @@ export type StaticCatalogPluginManifest =
         disableBlockerReason?: string | null;
         mediaTypes?: readonly string[];
         cliInstallCommand?: string;
-        allowlistSettingHint?: string;
         projectActionLabel?: string;
         projectActionHref?: string;
       };
     };
 
-export type PluginExecutionProfile = "data" | "container" | "direct" | "local_process" | "builtin";
+export type PluginExecutionProfile =
+  | "data"
+  | "container"
+  | "direct"
+  | "local_process"
+  | "builtin"
+  | "stdio";
 
 export const BUILTIN_MEDIA_TYPE_LABELS: Readonly<Record<string, string>> = {
   image: "图像",
@@ -434,10 +482,8 @@ export function formatSourceTierBadgeLabel(tier: PluginSourceTier): string {
   }
 }
 
-export function formatSourceTierFilterLabel(tier: PluginSourceTier): string {
+export function formatSourceTierFilterLabel(tier: ExternalPluginSourceTier): string {
   switch (tier) {
-    case "builtin":
-      return "平台内置";
     case "official":
       return "官方认证";
     case "third_party":
@@ -458,11 +504,6 @@ export interface InferenceRecoveryPresentation {
   recoveryLabel: string | null;
   recoveryDetail: string | null;
   recoveryVariant: "success" | "warning" | "danger" | "default" | "accent";
-  blockerCode: string | null;
-  waitingFor: readonly string[];
-  attemptCount: number | null;
-  maxAttempts: number | null;
-  nextAttemptAt: string | null;
   recoveryJob: PluginDeployJobOut | null;
   observedContainer: RunnerObservedContainerOut | null;
   needsLegacyTakeover: boolean;
@@ -495,28 +536,33 @@ export function formatRecoveryBlockerLabel(code: string | null | undefined): str
 }
 
 export function resolveInferenceRecoveryPresentation(
-  response: PluginInstallationResponse,
+  entry: InstalledPluginEntry,
   deployerStatus?: PluginDeployerStatusOut | null,
-): InferenceRecoveryPresentation {
-  const inst = response.installation as PluginInstallationResponse["installation"] &
-    PluginInstallationRecoveryFields;
+): InferenceRecoveryPresentation | null {
+  if (entry.extensionPoint !== "inference" || entry.runtimeKind !== "container") return null;
+  const inst = entry.raw.installation;
   const installationId = inst.installation_id;
   const desiredState: PluginDesiredState =
     inst.desired_state ?? (inst.status === "active" ? "running" : "stopped");
   const intentRevision = inst.intent_revision ?? 1;
   const desiredLabel = desiredState === "running" ? "期望运行" : "期望停止";
 
-  const observedContainer =
-    (deployerStatus?.nodes ?? [])
-      .flatMap((node) => node.observed_containers ?? [])
-      .find((item) => item.installation_id === installationId) ?? null;
-
+  let observedContainer: RunnerObservedContainerOut | null = null;
+  for (const node of deployerStatus?.nodes ?? []) {
+    if (!node.online || (inst.owner_node_id && node.node_id !== inst.owner_node_id)) continue;
+    const observed = node.observed_containers?.find(
+      (item) => item.installation_id === installationId,
+    );
+    if (observed) {
+      observedContainer = observed;
+      break;
+    }
+  }
   const recoveryJob =
-    (deployerStatus?.jobs ?? []).find(
+    deployerStatus?.jobs.find(
       (job) =>
         job.action === "recover_inference_container" &&
-        job.request_summary &&
-        String(job.request_summary.installation_id ?? "") === installationId,
+        job.request_summary?.installation_id === installationId,
     ) ?? null;
 
   let actualLabel =
@@ -556,11 +602,9 @@ export function resolveInferenceRecoveryPresentation(
   let recoveryLabel: string | null = null;
   let recoveryDetail: string | null = null;
   let recoveryVariant: InferenceRecoveryPresentation["recoveryVariant"] = "default";
-  let blockerCode = recoveryJob?.blocker_code ?? null;
   const waitingFor = recoveryJob?.waiting_for ?? [];
 
   if (needsLegacyTakeover) {
-    blockerCode = "legacy_missing_host_boot_id";
     recoveryLabel = "阻塞：缺少启动 ID";
     recoveryDetail = BLOCKER_LABELS.legacy_missing_host_boot_id;
     recoveryVariant = "warning";
@@ -578,7 +622,7 @@ export function resolveInferenceRecoveryPresentation(
       const attempts = recoveryJob.attempt_count ?? 0;
       const maxAttempts = recoveryJob.max_attempts ?? 5;
       recoveryLabel = `退避等待（${attempts}/${maxAttempts}）`;
-      recoveryDetail = recoveryJob.error ?? `将于下次重试窗口自动继续恢复`;
+      recoveryDetail = recoveryJob.error ?? "将于下次重试窗口自动继续恢复";
       recoveryVariant = "warning";
     } else if (recoveryJob.status === "queued" || recoveryJob.status === "running") {
       recoveryLabel = "自动恢复中";
@@ -605,52 +649,9 @@ export function resolveInferenceRecoveryPresentation(
     recoveryLabel,
     recoveryDetail,
     recoveryVariant,
-    blockerCode,
-    waitingFor,
-    attemptCount: recoveryJob?.attempt_count ?? null,
-    maxAttempts: recoveryJob?.max_attempts ?? null,
-    nextAttemptAt: recoveryJob?.next_attempt_at ?? null,
     recoveryJob,
     observedContainer,
     needsLegacyTakeover,
-  };
-}
-
-export function builtinFormatStatusToCatalogItem(
-  status: PublicBackendPluginStatusItem,
-): Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }> {
-  const mediaTypes = status.media_types ?? [];
-  const requiredBy = status.required_by ?? [];
-  const canDisable = status.can_disable ?? requiredBy.length === 0;
-  const mediaLabels = mediaTypes.map((m) => BUILTIN_MEDIA_TYPE_LABELS[m] ?? m);
-  const capLabels = status.capabilities.map((c) => BUILTIN_CAPABILITY_LABELS[c] ?? c);
-  const capabilities = [
-    ...mediaLabels.map((m) => `${m}项目`),
-    ...capLabels.map((c) => `支持${c}`),
-    ...(canDisable ? [] : ["训练依赖保护"]),
-  ];
-
-  return {
-    catalogId: `builtin.format.${status.plugin_id}`,
-    category: "format_adapter",
-    scopeTier: "platform",
-    displayName: status.display_name,
-    version: status.version,
-    publisher: "YOAO 平台内置",
-    license: "Apache-2.0",
-    sourceTier: "builtin",
-    summary: status.description?.trim() || "YOAO 平台进程内内置数据格式适配器。",
-    capabilities,
-    backendBinding: {
-      extensionPoint: "format_adapter",
-      matchPluginIds: [status.plugin_id],
-      supportsWebDirectRegistration: false,
-      builtinFormat: true,
-      requiredBy,
-      canDisable,
-      disableBlockerReason: status.disable_blocker_reason ?? null,
-      mediaTypes,
-    },
   };
 }
 
@@ -775,71 +776,29 @@ export function buildRegisterPrefillFromCatalogItem(
   };
 }
 
-export type PlatformPluginRegistrationPayload =
-  | {
-      extensionPoint: "inference";
-      name: string;
-      displayName: string;
-      endpointUrl: string;
-      authToken: string;
-      sourceTier: ExternalPluginSourceTier;
-      description?: string;
-      homepage?: string;
-      publisher?: string;
-      license?: string;
-      assetManifestSha256?: string;
-      approvedManagedModelCompatibility: ManagedModelCompatibility[];
-      approvedManagedEvaluation: boolean;
-      observationToken?: string;
-    }
-  | {
-      extensionPoint: "trainer";
-      displayName: string;
-      request: RegisterTrainerPluginRequest;
-    }
-  | {
-      extensionPoint: "format_adapter";
-      displayName: string;
-      endpointUrl: string;
-      authToken: string;
-      mode: "direct" | "managed";
-      sourceTier: ExternalPluginSourceTier;
-      activateImmediately: boolean;
-      description?: string;
-      homepage?: string;
-      manifest?: Record<string, unknown>;
-    }
-  | {
-      extensionPoint: "notification_channel";
-      displayName: string;
-      endpointUrl: string;
-      authToken: string;
-      sourceTier: ExternalPluginSourceTier;
-      activateImmediately: boolean;
-      rateLimitPerMinute: number;
-      description?: string;
-      homepage?: string;
-    };
-
-export type DirectInferenceRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "inference" }
+export type RegisterableExtensionPoint = Exclude<
+  BackendExtensionPoint,
+  "notification_channel" | "trainer"
 >;
 
-export type TrainerRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "trainer" }
->;
+export type PlatformPluginRegistrationPayload = {
+  extensionPoint: "inference";
+  name: string;
+  displayName: string;
+  endpointUrl: string;
+  authToken: string;
+  sourceTier: ExternalPluginSourceTier;
+  description?: string;
+  homepage?: string;
+  publisher?: string;
+  license?: string;
+  assetManifestSha256?: string;
+  approvedManagedModelCompatibility: ManagedModelCompatibility[];
+  approvedManagedEvaluation: boolean;
+  observationToken?: string;
+};
 
-export type FormatAdapterRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "format_adapter" }
->;
-
-export type NotificationChannelRegistrationPayload = Extract<
-  PlatformPluginRegistrationPayload,
-  { extensionPoint: "notification_channel" }
->;
+export type DirectInferenceRegistrationPayload = PlatformPluginRegistrationPayload;
 
 export function toLifecycleGroup(status: RawBackendPluginStatus): NormalizedLifecycleGroup {
   switch (status) {
@@ -954,15 +913,20 @@ export function normalizeInstalledPlugins(input: {
   }
 
   for (const fmt of input.formats) {
+    if (fmt.source_tier === "builtin") {
+      continue;
+    }
     const capText = fmt.capabilities.map((cap) => (cap === "import" ? "导入" : "导出")).join("/");
     const requiredBy = fmt.required_by ?? [];
     const canDisable = fmt.can_disable ?? requiredBy.length === 0;
     const disableBlockerReason = fmt.disable_blocker_reason ?? null;
+    const specDetails = extractFormatAdapterSpecDetails(fmt);
     const optionCount =
       fmt.import_spec || fmt.export_spec
-        ? Object.keys(fmt.import_spec?.options?.properties ?? {}).length +
-          Object.keys(fmt.export_spec?.options?.properties ?? {}).length
-        : Object.keys(fmt.option_schema.properties ?? {}).length;
+        ? Object.keys(specDetails.importOptions).length +
+          Object.keys(specDetails.exportOptions).length
+        : Object.keys(specDetails.fallbackOptions).length;
+    const sourceTier: PluginSourceTier = fmt.source_tier ?? "third_party";
     entries.push({
       uid: `format_adapter:${fmt.format_id}`,
       extensionPoint: "format_adapter",
@@ -970,24 +934,18 @@ export function normalizeInstalledPlugins(input: {
       pluginId: fmt.format_id,
       version: fmt.adapter_version,
       displayName: fmt.display_name,
-      description: fmt.description,
-      homepage: fmt.homepage,
-      publisher:
-        fmt.source_tier === "builtin"
-          ? "YOAO 平台内置"
-          : fmt.source_tier === "official"
-            ? "YOAO Labs"
-            : "第三方团队",
+      description: fmt.description ?? null,
+      homepage: fmt.homepage ?? null,
+      publisher: sourceTier === "official" ? "YOAO Labs" : "第三方团队",
       license: "Apache-2.0",
-      sourceTier: fmt.source_tier,
-      runtimeKind:
-        fmt.mode === "builtin" ? "builtin" : fmt.mode === "managed" ? "container" : "direct",
+      sourceTier,
+      runtimeKind: "stdio",
       rawStatus: fmt.status,
       lifecycleGroup: toLifecycleGroup(fmt.status),
       revision: fmt.revision,
       protocolVersion: fmt.protocol_version,
       capabilities: fmt.capabilities,
-      artifact: fmt.artifact,
+      artifact: fmt.artifact_sha256 ?? null,
       gateSummary: `${fmt.media_types.join("/")} · ${capText} · ${optionCount} 项配置参数`,
       needsAttention: false,
       attentionBadge: null,
@@ -1000,6 +958,19 @@ export function normalizeInstalledPlugins(input: {
 
   for (const ch of input.channels) {
     const isPersonalBuiltin = ch.mode === "builtin_personal";
+    const isOrgBuiltin = ch.mode === "builtin_org";
+    const notRetired = ch.status !== "retired";
+    const attentionBadge: { label: string; variant: "warning" | "danger" } | null =
+      notRetired && ch.needs_reauth
+        ? { label: "需重新授权", variant: "danger" }
+        : notRetired && ch.consecutive_auth_errors > 0
+          ? {
+              label: `连续鉴权失败 ${ch.consecutive_auth_errors} 次`,
+              variant: ch.consecutive_auth_errors >= 3 ? "danger" : "warning",
+            }
+          : notRetired && isOrgBuiltin && !ch.has_config
+            ? { label: "待配置凭据", variant: "warning" }
+            : null;
     entries.push({
       uid: `notification_channel:${ch.channel_id}`,
       extensionPoint: "notification_channel",
@@ -1012,11 +983,7 @@ export function normalizeInstalledPlugins(input: {
       publisher: ch.source_tier === "official" ? "YOAO Labs" : "企业自建集成",
       license: "MIT",
       sourceTier: ch.source_tier,
-      runtimeKind: isPersonalBuiltin
-        ? "builtin_personal"
-        : ch.mode === "managed"
-          ? "container"
-          : "direct",
+      runtimeKind: isPersonalBuiltin ? "builtin_personal" : isOrgBuiltin ? "builtin_org" : "direct",
       rawStatus: ch.status,
       lifecycleGroup: toLifecycleGroup(ch.status),
       revision: ch.revision,
@@ -1025,17 +992,11 @@ export function normalizeInstalledPlugins(input: {
       artifact: null,
       gateSummary: isPersonalBuiltin
         ? `个人免部署 · 每用户限流 ${Math.min(ch.rate_limit_per_minute, 20)} 次/分 · 仅公网 HTTPS`
-        : `限流 ${ch.rate_limit_per_minute} 次/分 · ${
-            ch.capabilities.includes("verify_address") ? "支持投递与地址验证" : "仅单向投递"
-          }`,
-      needsAttention: ch.consecutive_auth_errors > 0 && ch.status !== "retired",
-      attentionBadge:
-        ch.consecutive_auth_errors > 0 && ch.status !== "retired"
-          ? {
-              label: `连续鉴权失败 ${ch.consecutive_auth_errors} 次`,
-              variant: ch.consecutive_auth_errors >= 3 ? "danger" : "warning",
-            }
-          : null,
+        : isOrgBuiltin
+          ? `${ch.has_config ? (ch.config_hint ? `已配置（${ch.config_hint}）` : "已配置组织凭据") : "待配置组织凭据"} · 限流 ${ch.rate_limit_per_minute} 次/分`
+          : `已退役旧版通道 · 限流 ${ch.rate_limit_per_minute} 次/分`,
+      needsAttention: attentionBadge !== null,
+      attentionBadge,
       raw: ch,
     });
   }
@@ -1095,17 +1056,18 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
 
 export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
 export type PluginCatalogView = "catalog" | "enabled";
-export type PluginDetailTab = "readme" | "install" | "manifest" | "subscribe" | "setup";
+export type PluginDetailTab = "overview" | "configure";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
-export type SourceTierFilter = "all" | PluginSourceTier;
+export type SourceTierFilter = "all" | ExternalPluginSourceTier;
 export type RuntimeModeFilter =
   | "all"
   | "direct"
   | "container"
   | "local_process"
+  | "builtin_org"
   | "builtin_personal"
-  | "builtin";
+  | "stdio";
 export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
 
 export interface PluginMarketUrlState {
@@ -1123,7 +1085,7 @@ export interface PluginMarketUrlState {
   installUrl: string;
   detail: string;
   bind: string;
-  register: "" | BackendExtensionPoint;
+  register: "" | RegisterableExtensionPoint;
 }
 
 export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
@@ -1137,7 +1099,7 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
   status: "all",
   retired: false,
   plugin: "",
-  pTab: "readme",
+  pTab: "overview",
   installUrl: "",
   detail: "",
   bind: "",
@@ -1146,13 +1108,21 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
 
 const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "instances", "governance"];
 const VALID_CATALOG_VIEWS: readonly PluginCatalogView[] = ["catalog", "enabled"];
-const VALID_DETAIL_TABS: readonly PluginDetailTab[] = [
-  "readme",
-  "install",
-  "manifest",
-  "subscribe",
-  "setup",
-];
+
+export function normalizeDetailTab(raw: string | null | undefined): PluginDetailTab {
+  switch (raw?.trim()) {
+    case "configure":
+    case "install":
+    case "setup":
+    case "subscribe":
+      return "configure";
+    case "overview":
+    case "readme":
+    case "manifest":
+    default:
+      return "overview";
+  }
+}
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",
   "ui_theme",
@@ -1169,14 +1139,15 @@ const VALID_EXTS: readonly GovernanceExtensionFilter[] = [
   "format_adapter",
   "notification_channel",
 ];
-const VALID_TIERS: readonly SourceTierFilter[] = ["all", "builtin", "official", "third_party"];
+const VALID_TIERS: readonly SourceTierFilter[] = ["all", "official", "third_party"];
 const VALID_MODES: readonly RuntimeModeFilter[] = [
   "all",
   "direct",
   "container",
   "local_process",
+  "builtin_org",
   "builtin_personal",
-  "builtin",
+  "stdio",
 ];
 const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "all",
@@ -1184,12 +1155,7 @@ const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "pending_gate",
   "disabled",
 ];
-const VALID_REGISTERS: readonly BackendExtensionPoint[] = [
-  "inference",
-  "trainer",
-  "format_adapter",
-  "notification_channel",
-];
+const VALID_REGISTERS: readonly RegisterableExtensionPoint[] = ["inference", "format_adapter"];
 
 function pickEnum<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): T {
   if (raw && (allowed as readonly string[]).includes(raw)) {
@@ -1203,7 +1169,7 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
     const params = new URLSearchParams(typeof search === "string" ? search : search.toString());
     const rawRegister = params.get("register")?.trim() ?? "";
     const register = (VALID_REGISTERS as readonly string[]).includes(rawRegister)
-      ? (rawRegister as BackendExtensionPoint)
+      ? (rawRegister as RegisterableExtensionPoint)
       : "";
     const rawTab = params.get("tab");
     const parsedTab = pickEnum(rawTab, VALID_TABS, "catalog");
@@ -1223,8 +1189,10 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
         mode: pickEnum(params.get("mode"), VALID_MODES, "all"),
         status: pickEnum(params.get("status"), VALID_STATUSES, "all"),
         retired: params.get("retired") === "1",
-        plugin: params.get("plugin")?.trim() ?? "",
-        pTab: pickEnum(params.get("pTab"), VALID_DETAIL_TABS, "readme"),
+        plugin: (params.get("plugin")?.trim() ?? "").startsWith("builtin.format.")
+          ? ""
+          : (params.get("plugin")?.trim() ?? ""),
+        pTab: normalizeDetailTab(params.get("pTab")),
         installUrl: params.get("installUrl")?.trim() ?? "",
         detail: params.get("detail")?.trim() ?? "",
         bind: params.get("bind")?.trim() ?? "",
@@ -1249,7 +1217,7 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
     syncKey("status", state.status, PLUGIN_MARKET_URL_DEFAULTS.status);
     syncKey("retired", state.retired ? "1" : "", "");
     syncKey("plugin", state.plugin, "");
-    syncKey("pTab", state.plugin ? state.pTab : "readme", "readme");
+    syncKey("pTab", state.plugin ? state.pTab : "overview", "overview");
     syncKey("installUrl", state.installUrl, "");
     syncKey("detail", state.detail, "");
     syncKey("bind", state.bind, "");
@@ -1274,6 +1242,7 @@ export interface PluginMarketActor {
   role: PlatformRole;
   userId: string | null;
   userName: string;
+  edition?: "team" | "personal";
 }
 
 export const PluginMarketActorContext = createContext<PluginMarketActor | null>(null);
@@ -1287,5 +1256,6 @@ export function usePluginMarketActor(): PluginMarketActor {
     role,
     userId: user?.id ?? null,
     userName: user?.name ?? "当前账号",
+    edition: user?.edition ?? "team",
   };
 }

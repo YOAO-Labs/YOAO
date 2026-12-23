@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 from typing import Any, Literal
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, StrictInt, StrictStr
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import data_channel_jobs as channels
@@ -29,9 +28,7 @@ from app.services.inference_data_channel import (
     evaluate_backend_reachability,
     issue_batch_input_grant,
     probe_platform_to_model,
-    probe_tcp_host_port,
     read_granted_object_stream,
-    resolve_effective_storage_host,
 )
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.plugin_control_access import require_channel_capability
@@ -39,6 +36,7 @@ from app.services.plugin_deploy_operations import (
     PluginDeployJobStore,
     plugin_deploy_operations_directory,
 )
+from app.services.remote_compute_nodes import get_remote_compute_node
 from yoao_inference.input_locators import endpoint_is_colocated
 
 router = APIRouter(
@@ -97,14 +95,6 @@ class InferenceDataChannelStatusOut(BaseModel):
 
 class InferenceDataChannelListOut(BaseModel):
     items: list[InferenceDataChannelStatusOut]
-
-
-class AuthorizeDataChannelIn(channels.ChannelAuthorization):
-    remote_bind_port: StrictInt = Field(default=18940, ge=1024, le=65535)
-
-
-class ConfigureStorageHostIn(BaseModel):
-    target_storage_host: StrictStr | None = Field(default=None, max_length=255)
 
 
 def _is_retired_plugin_registry(backend: Any) -> bool:
@@ -214,11 +204,11 @@ async def get_inference_data_channel(
 async def probe_inference_data_channel(
     registry_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _actor: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+    actor: IdentityActorFacts = Depends(require_plugin_deployer_auth),
     store: InferenceDataChannelStore = Depends(get_data_channel_store),
     deploy_store: PluginDeployJobStore = Depends(get_deploy_job_store),
 ) -> InferenceDataChannelStatusOut:
-    """Separately probe platform -> model and model -> input reachability."""
+    """Probe platform -> model reachability and auto-recover paired SSH reverse tunnel when direct presigned is unavailable."""
     backend = await InferenceTopologyData(db).registry_facts(registry_id)
     if backend is None or _is_retired_plugin_registry(backend):
         raise HTTPException(status_code=404, detail="推理服务实例不存在")
@@ -226,12 +216,42 @@ async def probe_inference_data_channel(
     channel_doc = store.get_channel(registry_id)
     extra = backend.extra_params if isinstance(backend.extra_params, Mapping) else None
     has_ssh = backend_has_ssh_target(extra, deploy_store=deploy_store)
+    inst_id = channel_installation_id(extra)
     return_ok: bool | None = None
-    storage_candidate = resolve_effective_storage_host(channel_doc, extra)
-    if storage_candidate:
-        return_ok, _detail = await asyncio.to_thread(
-            probe_tcp_host_port, storage_candidate
+    if channel_doc and channel_doc.get("direct_presigned_verified") is True:
+        return_ok = True
+    elif (
+        not endpoint_is_colocated(backend.url)
+        and has_ssh
+        and inst_id
+        and (
+            not channel_doc
+            or channel_doc.get("state") not in {"authorized", "connecting", "connected"}
         )
+    ):
+        target = deploy_store.ssh_target_for_installation(inst_id)
+        raw_node_id = (target or {}).get("remote_node_id") or (channel_doc or {}).get(
+            "remote_node_id"
+        )
+        if raw_node_id:
+            try:
+                paired_node = await get_remote_compute_node(
+                    db, uuid.UUID(str(raw_node_id))
+                )
+            except ValueError:
+                paired_node = None
+            if paired_node and paired_node.get("status") == "paired":
+                try:
+                    channel_doc = channels.open_auto_channel(
+                        deploy_store,
+                        store,
+                        str(registry_id),
+                        actor,
+                        remote_node=paired_node,
+                        installation_id=inst_id,
+                    )
+                except HTTPException:
+                    pass
     _state, report = evaluate_backend_reachability(
         endpoint_url=backend.url,
         platform_to_model_ok=p2m_ok,
@@ -249,74 +269,6 @@ async def probe_inference_data_channel(
         live_probe=(p2m_ok, p2m_detail),
         return_probe_ok=return_ok,
     )
-
-
-@router.put("/{registry_id}/storage-host", response_model=InferenceDataChannelStatusOut)
-async def configure_inference_storage_host(
-    registry_id: uuid.UUID,
-    data: ConfigureStorageHostIn,
-    db: AsyncSession = Depends(get_db),
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-    store: InferenceDataChannelStore = Depends(get_data_channel_store),
-    deploy_store: PluginDeployJobStore = Depends(get_deploy_job_store),
-) -> InferenceDataChannelStatusOut:
-    """Configure or clear the target-reachable object storage host:port for direct short-lived signing."""
-    backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None or _is_retired_plugin_registry(backend):
-        raise HTTPException(status_code=404, detail="推理服务实例不存在")
-    try:
-        store.configure_direct_storage_host(
-            registry_id, target_storage_host=data.target_storage_host
-        )
-    except DataChannelAccessError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={"error_code": exc.code, "message": exc.message},
-        ) from None
-    return _build_status_item(backend, store=store, deploy_store=deploy_store)
-
-
-@router.post("/{registry_id}/authorize", response_model=InferenceDataChannelStatusOut)
-async def authorize_inference_data_channel(
-    registry_id: uuid.UUID,
-    data: AuthorizeDataChannelIn,
-    db: AsyncSession = Depends(get_db),
-    actor: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-    store: InferenceDataChannelStore = Depends(get_data_channel_store),
-    deploy_store: PluginDeployJobStore = Depends(get_deploy_job_store),
-) -> InferenceDataChannelStatusOut:
-    """Authorize an isolated time-bounded restricted data forward for a remote inference backend."""
-    backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None or _is_retired_plugin_registry(backend):
-        raise HTTPException(status_code=404, detail="推理服务实例不存在")
-    extra = backend.extra_params if isinstance(backend.extra_params, Mapping) else None
-    inst_id = channel_installation_id(extra)
-    try:
-        channels.open_channel(
-            deploy_store, store, str(registry_id), data, actor, installation_id=inst_id
-        )
-    except DataChannelAccessError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={"error_code": exc.code, "message": exc.message},
-        ) from None
-    return _build_status_item(backend, store=store, deploy_store=deploy_store)
-
-
-@router.post("/{registry_id}/disconnect", response_model=InferenceDataChannelStatusOut)
-async def disconnect_inference_data_channel(
-    registry_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-    _actor: IdentityActorFacts = Depends(require_plugin_deployer_auth),
-    store: InferenceDataChannelStore = Depends(get_data_channel_store),
-    deploy_store: PluginDeployJobStore = Depends(get_deploy_job_store),
-) -> InferenceDataChannelStatusOut:
-    """Immediately disconnect the data channel and revoke all outstanding input grants."""
-    backend = await InferenceTopologyData(db).registry_facts(registry_id)
-    if backend is None:
-        raise HTTPException(status_code=404, detail="推理服务实例不存在")
-    channels.close_channel(deploy_store, store, str(registry_id), _actor)
-    return _build_status_item(backend, store=store, deploy_store=deploy_store)
 
 
 @router.post(

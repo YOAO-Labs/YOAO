@@ -50,31 +50,39 @@ def _write_valid_uv_package(pkg_dir: Path, *, device: str = "cpu") -> Path:
     (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
     (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
     manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
+        "protocol_version": "yoao-inference/v2",
         "plugin_id": "yoao.infer.uvdemo",
         "version": "1.0.0",
+        "display_name": "UV Demo",
         "publisher": "YOAO",
         "license": "Apache-2.0",
-        "execution_mode": "uv_venv",
         "entrypoint": ["python", "server.py", "--port", "18105"],
         "capabilities": ["inference", "ocr"],
-        "models": [
-            {
-                "id": "demo-ocr",
-                "task": "ocr",
-                "is_interactive": False,
-                "supported_prompts": ["auto"],
-                "supported_inputs": ["image"],
-                "supported_geometric_outputs": ["bbox"],
-            }
-        ],
-        "pools": {"ocr": {"cap": 1}},
         "resource": {
-            "device": device,
             "memory_mb": 1024,
-            "gpu_memory_mb": 2048 if device == "cuda" else 0,
+        },
+        "extension": {
+            "execution_mode": "uv_venv",
+            "models": [
+                {
+                    "id": "demo-ocr",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["auto"],
+                    "supported_inputs": ["image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"ocr": {"cap": 1}},
+            "compute": {
+                "device": device,
+                "gpu_memory_mb": 2048 if device == "cuda" else 0,
+            },
         },
     }
-    (pkg_dir / "yoao-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (pkg_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return pkg_dir
 
 
@@ -88,32 +96,73 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
     with pytest.raises(UvPluginError, match="受信任的官方插件包"):
         validate_uv_package_source(pkg, source_tier="third_party")
 
+    flat = _write_valid_uv_package(tmp_path / "flat")
+    (flat / "manifest.json").write_text(validated.manifest.model_dump_json())
+    with pytest.raises(UvPluginError, match="extension.execution_mode"):
+        validate_uv_package_source(flat, source_tier="official")
+
     no_lock = _write_valid_uv_package(tmp_path / "no-lock")
     (no_lock / "requirements.lock").unlink()
     with pytest.raises(UvPluginError, match="锁定依赖文件"):
         validate_uv_package_source(no_lock, source_tier="official")
 
     shell_pkg = _write_valid_uv_package(tmp_path / "shell-pkg")
-    raw = json.loads((shell_pkg / "yoao-plugin.json").read_text(encoding="utf-8"))
+    raw = json.loads((shell_pkg / "manifest.json").read_text(encoding="utf-8"))
     raw["entrypoint"] = ["bash", "-c", "id"]
-    (shell_pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
+    (shell_pkg / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(UvPluginError, match="shell"):
         validate_uv_package_source(shell_pkg, source_tier="official")
 
 
-def test_spawn_uses_selected_package_relative_lockfile(tmp_path, monkeypatch):
+@pytest.mark.parametrize("auth_token", ["", "test"])
+def test_spawn_uses_selected_package_relative_lockfile(
+    tmp_path, monkeypatch, auth_token
+):
     pkg = _write_valid_uv_package(tmp_path / "pkg")
     (pkg / "uv.lock").write_bytes(b"selected")
+    path = pkg / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["entrypoint"] = ["python", "server.py", "--host", "0.0.0.0", "--port=1"]
+    extension = manifest["extension"]
+    extension.update(lockfile="missing.lock", lockfile_sha256="0" * 64)
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(UvPluginError, match="缺少锁定"):
+        validate_uv_package_source(pkg, source_tier="official")
+    extension["lockfile"] = "uv.lock"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(UvPluginError, match="lockfile_sha256"):
+        validate_uv_package_source(pkg, source_tier="official")
+    extension["lockfile_sha256"] = hashlib.sha256(b"selected").hexdigest()
+    path.write_text(json.dumps(manifest))
+    private = tmp_path / "deployer-runner.cap"
+    private.write_text("runner-only")
+    monkeypatch.setenv("YOAO_DEPLOYER_CAP_FILE", str(private))
     (pkg / "server.py").write_text(
         "from pathlib import Path\n"
-        "import os\n"
+        "import os, sys\n"
+        "assert sys.argv[1:] == ['--host', '127.0.0.1', '--port=18105']\n"
+        "assert os.environ['YOAO_PLUGIN_EXECUTION_MODE'] == 'uv_venv'\n"
+        "assert os.environ['YOAO_PLUGIN_HOST'] == '127.0.0.1'\n"
+        "assert os.environ['YOAO_PLUGIN_INSTALLATION_ID']\n"
+        "assert 'YOAO_DEPLOYER_CAP_FILE' not in os.environ\n"
+        f"assert not Path({str(private)!r}).exists()\n"
+        "assert not Path('/run/docker.sock').exists()\n"
+        "Path(os.environ['YOAO_PLUGIN_DATA_DIR'], 'started').write_text('ready')\n"
+        "key = os.environ.get('YOAO_PLUGIN_TOKEN_FILE')\n"
+        f"assert (Path(key).read_text() if key else '') == {auth_token!r}\n"
         "print(Path(os.environ['YOAO_PLUGIN_LOCKFILE']).read_text())\n"
     )
     validated = validate_uv_package_source(pkg, source_tier="official")
     state = tmp_path / "state"
     venv = state / "venv"
     (venv / "bin").mkdir(parents=True)
-    (venv / "bin/python").symlink_to(sys.executable)
+    python = Path(sys.executable).resolve()
+    if auth_token:
+        alias = tmp_path / "uv" / "cpython-current"
+        alias.parent.mkdir()
+        alias.symlink_to(python.parent.parent, target_is_directory=True)
+        python = alias / "bin" / python.name
+    (venv / "bin/python").symlink_to(python)
     monkeypatch.setenv("YOAO_PLUGIN_LOCKFILE", "requirements.lock")
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     processes = []
@@ -134,12 +183,13 @@ def test_spawn_uses_selected_package_relative_lockfile(tmp_path, monkeypatch):
         lockfile_sha256=validated.lockfile_sha256,
         entrypoint_sha256=validated.entrypoint_sha256,
         host_port=18105,
-        auth_token="test",
+        auth_token=auth_token,
         resource=PluginResourceBinding(logical_device="cpu"),
         popen_fn=launch,
     )
     assert processes[0].wait(timeout=5) == 0
     assert (state / "logs/plugin.log").read_text().strip() == "selected"
+    assert (state / "data/started").read_text() == "ready"
 
 
 def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
@@ -472,7 +522,6 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
         validated.lockfile_path,
         validated.lockfile_sha256,
         uv_bin="/usr/bin/uv",
-        python_preference="3.11",
         run_fn=fake_run,
     )
     assert rebuilt1 is True
@@ -484,23 +533,24 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
         validated.lockfile_path,
         validated.lockfile_sha256,
         uv_bin="/usr/bin/uv",
-        python_preference="3.11",
         run_fn=fake_run,
     )
     assert rebuilt2 is False
     assert len(uv_calls) == 2
 
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "new-runner-python"))
     _, rebuilt3 = ensure_isolated_venv(
         venv_dir,
         validated.package_dir,
         validated.lockfile_path,
         validated.lockfile_sha256,
         uv_bin="/usr/bin/uv",
-        python_preference="3.12",
         run_fn=fake_run,
     )
     assert rebuilt3 is True
     assert len(uv_calls) == 4
+    create = uv_calls[2]
+    assert create[create.index("--python") + 1] == sys.executable
 
 
 def test_p2b_stale_generation_guard_and_zero_orphan_descendant_reap(tmp_path):
@@ -683,7 +733,7 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
 
     def _make_version_pkg(version: str) -> Path:
         pkg = _write_valid_uv_package(tmp_path / f"rapidocr-{version}")
-        raw = json.loads((pkg / "yoao-plugin.json").read_text(encoding="utf-8"))
+        raw = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
         raw["version"] = version
         raw["requires_python"] = ">=3.11,<3.14"
         raw["target_artifacts"] = [
@@ -709,7 +759,7 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
                 "source_url": "https://weights.example/det.onnx",
             }
         ]
-        (pkg / "yoao-plugin.json").write_text(json.dumps(raw), encoding="utf-8")
+        (pkg / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
         return pkg
 
     pkg_v1 = _make_version_pkg("1.0.0")

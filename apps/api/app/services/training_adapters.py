@@ -160,12 +160,6 @@ def training_executor_configured(*, include_draining: bool = False) -> bool:
         return False
     from app.services.training_node_registry import TrainingNodeRegistry
 
-    static_ready = bool(
-        len(settings.training_executor_token) >= 32
-        and configured_resource_slots(include_draining=include_draining)
-    )
-    if static_ready:
-        return True
     return TrainingNodeRegistry().has_active_training_slots(
         include_draining=include_draining
     )

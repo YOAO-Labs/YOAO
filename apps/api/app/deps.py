@@ -1,5 +1,4 @@
 import hashlib
-import hmac
 import inspect
 import uuid
 from typing import AsyncGenerator, Callable, Literal, NamedTuple
@@ -7,7 +6,6 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
-from app.config import settings
 from app.db.enums import UserRole
 from app.modules.identity.contract import Principal
 from app.db.base import async_session
@@ -218,7 +216,7 @@ PLUGIN_DEPLOYER_ROLE = "plugin_deployer"
 
 class PluginDeployerAuthContext(NamedTuple):
     auth_kind: Literal[
-        "node_token", "legacy_shared_token", "super_admin", "unauthenticated"
+        "node_token", "deployer_runner", "super_admin", "unauthenticated"
     ]
     node_id: uuid.UUID | None = None
     deployment: str | None = None
@@ -231,13 +229,6 @@ def get_plugin_deployer_auth_context(request: Request) -> PluginDeployerAuthCont
     return PluginDeployerAuthContext(auth_kind="unauthenticated")
 
 
-def _is_valid_plugin_deployer_token(token: str) -> bool:
-    configured = (settings.plugin_deployer_runner_token or "").strip()
-    if not configured or not token:
-        return False
-    return hmac.compare_digest(token, configured)
-
-
 async def require_plugin_deployer_auth(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme_optional),
@@ -245,42 +236,14 @@ async def require_plugin_deployer_auth(
     identity: IdentityGateway = Depends(get_identity_gateway),
 ) -> IdentityActorFacts:
     token = credentials.credentials if credentials is not None else ""
-    if token and token.count(".") != 2:
-        from app.services.inference_topology_data import InferenceTopologyData
+    if token.startswith("yoao_cap_"):
+        from app.services.plugin_control_access import (
+            require_deployer_runner_capability,
+        )
 
-        token_sha = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        try:
-            node = await InferenceTopologyData(db).authenticate_plugin_deploy_node(
-                token_sha
-            )
-        except Exception:
-            rollback = getattr(db, "rollback", None)
-            if callable(rollback):
-                try:
-                    await rollback()
-                except Exception:
-                    pass
-            node = None
-        if node is not None and node.get("status") == "active":
-            node_uuid = uuid.UUID(str(node["node_id"]))
-            deployment_name = str(node["deployment"])
-            request.state.plugin_deployer_auth = PluginDeployerAuthContext(
-                auth_kind="node_token",
-                node_id=node_uuid,
-                deployment=deployment_name,
-            )
-            return IdentityActorFacts(
-                id=node_uuid,
-                name=f"plugin-deployer:{deployment_name}",
-                email=f"plugin-deployer+{deployment_name}@local",
-                role=PLUGIN_DEPLOYER_ROLE,
-                is_active=True,
-            )
-    if _is_valid_plugin_deployer_token(token):
+        require_deployer_runner_capability(f"Bearer {token}")
         request.state.plugin_deployer_auth = PluginDeployerAuthContext(
-            auth_kind="legacy_shared_token",
-            node_id=None,
-            deployment=None,
+            auth_kind="deployer_runner"
         )
         return IdentityActorFacts(
             id=PLUGIN_DEPLOYER_ACTOR_ID,
@@ -289,6 +252,26 @@ async def require_plugin_deployer_auth(
             role=PLUGIN_DEPLOYER_ROLE,
             is_active=True,
         )
+    if token and token.count(".") != 2:
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        node = await InferenceTopologyData(db).authenticate_plugin_deploy_node(
+            hashlib.sha256(token.encode("utf-8")).hexdigest()
+        )
+        if node is not None and node["status"] == "active":
+            node_id = uuid.UUID(str(node["node_id"]))
+            deployment = str(node["deployment"])
+            await db.commit()
+            request.state.plugin_deployer_auth = PluginDeployerAuthContext(
+                auth_kind="node_token", node_id=node_id, deployment=deployment
+            )
+            return IdentityActorFacts(
+                id=node_id,
+                name=f"plugin-deployer:{deployment}",
+                email=f"plugin-deployer+{deployment}@local",
+                role=PLUGIN_DEPLOYER_ROLE,
+                is_active=True,
+            )
     override = request.app.dependency_overrides.get(get_current_user)
     if override is not None:
         resolved = override()

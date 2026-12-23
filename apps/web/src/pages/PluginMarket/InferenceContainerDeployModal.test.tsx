@@ -11,6 +11,9 @@ import {
   type PluginDeployJobOut,
   type ResolvePluginTargetOut,
 } from "@/api/adminPluginDeployments";
+import { adminRemoteNodesApi, type RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
+import { mlBackendsApi } from "@/api/ml-backends";
+import { pluginsApi } from "@/api/plugins";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
 
 vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
@@ -23,10 +26,33 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
       readJob: vi.fn(),
       resolveImage: vi.fn(),
       resolveTarget: vi.fn(),
-      probeSshFingerprint: vi.fn(),
     },
   };
 });
+
+function buildPairedRemoteNode(
+  overrides: Partial<RemoteComputeNodeOut> = {},
+): RemoteComputeNodeOut {
+  return {
+    id: "11111111-2222-4333-8444-555555555555",
+    name: "remote-gpu-1",
+    ssh_host: "remote.example",
+    ssh_port: 22,
+    ssh_username: "deployer",
+    host_key_fingerprint: `SHA256:${"A".repeat(43)}`,
+    host_key_type: "ssh-ed25519",
+    ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+    ssh_key_fingerprint: "SHA256:keyfp",
+    ssh_key_comment: "yoao",
+    key_generation: 1,
+    status: "paired",
+    remote_cleanup_status: "none",
+    created_at: "2026-12-18T10:00:00Z",
+    updated_at: "2026-12-18T10:00:00Z",
+    has_private_key: true,
+    ...overrides,
+  };
+}
 
 function uvNode(overrides: Partial<PluginDeployerNodeOut> = {}): PluginDeployerNodeOut {
   return {
@@ -160,6 +186,10 @@ describe("InferenceContainerDeployModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockReset();
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [],
+    });
     window.sessionStorage.clear();
   });
 
@@ -198,9 +228,11 @@ describe("InferenceContainerDeployModal", () => {
         }),
       );
     });
-    expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBe(
-      fakeJob.id,
-    );
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr") || "null",
+      ),
+    ).toEqual({ jobId: fakeJob.id, projectIds: [] });
   });
 
   it("refuses CUDA image on a node without GPUs instead of falling back to CPU", () => {
@@ -441,87 +473,52 @@ describe("InferenceContainerDeployModal", () => {
     );
   });
 
-  it("preflights SSH only on demand, ignores a late local result, and invalidates the remote package when credentials or GPU change", async () => {
+  it("preflights paired SSH node with remote_node_id, ignores a late local result, and rechecks when GPU changes", async () => {
     const local = Promise.withResolvers<ResolvePluginTargetOut>();
-    const previousHost = Promise.withResolvers<ResolvePluginTargetOut>();
-    const fingerprint = `SHA256:${"A".repeat(43)}`;
-    const password = "private-password";
+    const pairedNode = buildPairedRemoteNode();
     const gpu = "GPU-12345678-1234-1234-1234-123456789abc";
     const remote = officialPackage({
       target: { os: "linux", arch: "arm64", device: "cuda", python_version: "3.11.7" },
       package_url: "https://plugins.example/remote-cuda.tar.gz",
       package_sha256: "c".repeat(64),
     });
-    vi.mocked(adminPluginDeploymentsApi.probeSshFingerprint).mockResolvedValueOnce({
-      host: "remote.example",
-      port: 22,
-      key_type: "ssh-ed25519",
-      fingerprint,
-    });
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     const resolve = vi
       .mocked(adminPluginDeploymentsApi.resolveTarget)
       .mockReturnValueOnce(local.promise)
-      .mockReturnValueOnce(previousHost.promise)
       .mockResolvedValueOnce(officialPackage())
       .mockResolvedValue(remote);
     queueDeploy("deploy_inference_ssh");
     renderModal({ deployerStatus: uvStatus() });
 
-    choose("安装位置", /远程主机（通过 SSH/);
+    fireEvent.click(screen.getByRole("button", { name: /端口设置/ }));
+    fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
     const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
-    const check = screen.getByRole("button", { name: "预检远端并匹配插件包" });
-    expect(check).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("远程主机地址"), {
-      target: { value: "remote.example" },
-    });
-    fireEvent.change(screen.getByLabelText("SSH 账号"), { target: { value: "user" } });
-    fireEvent.click(screen.getByRole("button", { name: "获取并核对主机指纹" }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: /我已核对上述 SSH 主机指纹/ }));
-    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), { target: { value: password } });
+
+    expect(await screen.findByText("remote-gpu-1")).toBeInTheDocument();
+    expect(screen.queryByLabelText("临时 SSH 密码")).toBeNull();
     await act(async () => local.resolve(officialPackage()));
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("已匹配官方插件包")).toBeNull();
-    expect(submit).toBeDisabled();
-    fireEvent.click(check);
-    expect(resolve).toHaveBeenLastCalledWith({
-      plugin_id: "rapidocr",
-      deployment: "bare-uv",
-      execution_mode: "uv_venv",
-      device: "cpu",
-      ssh: {
-        host: "remote.example",
-        port: 22,
-        username: "user",
-        expected_host_key_fingerprint: fingerprint,
-        auth_method: "password",
-        password,
-      },
-    });
-    fireEvent.change(screen.getByLabelText("SSH 账号"), { target: { value: "deployer" } });
-    await act(async () => previousHost.resolve(officialPackage()));
-    expect(submit).toBeDisabled();
-    fireEvent.click(check);
+
+    await waitFor(() =>
+      expect(resolve).toHaveBeenCalledWith({
+        plugin_id: "rapidocr",
+        deployment: "bare-uv",
+        execution_mode: "uv_venv",
+        device: "cpu",
+        remote_node_id: pairedNode.id,
+      }),
+    );
     await screen.findByText("已匹配官方插件包");
     expect(submit).toBeEnabled();
 
-    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), { target: { value: "new-secret" } });
-    expect(submit).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/远端 GPU UUID/), { target: { value: gpu } });
-    expect(resolve).toHaveBeenCalledTimes(3);
-    fireEvent.click(check);
     await screen.findByText("linux/arm64/cuda");
     expect(resolve).toHaveBeenLastCalledWith(
       expect.objectContaining({
         device: "cuda",
-        ssh: expect.objectContaining({ username: "deployer", password: "new-secret" }),
+        remote_node_id: pairedNode.id,
       }),
     );
-    fireEvent.change(screen.getByLabelText(/远端 GPU UUID/), { target: { value: "" } });
-    expect(submit).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/远端 GPU UUID/), { target: { value: gpu } });
-    expect(submit).toBeDisabled();
-    fireEvent.click(check);
-    await screen.findByText("已匹配官方插件包");
     fireEvent.click(submit);
 
     await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1));
@@ -529,20 +526,25 @@ describe("InferenceContainerDeployModal", () => {
     expect(payload).toMatchObject({
       catalog_id: "rapidocr",
       runtime_mode: "uv_venv",
-      ssh_host: "remote.example",
-      ssh_username: "deployer",
-      ssh_password: "new-secret",
+      remote_node_id: pairedNode.id,
       gpu_uuid: gpu,
       package_url: "https://plugins.example/remote-cuda.tar.gz",
       package_sha256: "c".repeat(64),
     });
     expect(payload).not.toHaveProperty("package_path");
     expect(payload).not.toHaveProperty("image");
-    expect(JSON.stringify(window.sessionStorage)).not.toMatch(/new-secret|private-password/);
+    expect(payload).not.toHaveProperty("ssh_password");
   });
 
-  it("restores SSH uv from the failed job only, reports a Python mismatch, and rechecks with a fresh private key", async () => {
-    const fingerprint = `SHA256:${"D".repeat(43)}`;
+  it("restores SSH uv from the failed job using remote_node_id, reports a Python mismatch, and rechecks without credential prompts", async () => {
+    const pairedNode = buildPairedRemoteNode({
+      id: "22222222-3333-4444-8555-666666666666",
+      name: "retry-node",
+      ssh_host: "retry.example",
+      ssh_port: 2222,
+      ssh_username: "runner",
+    });
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     const resolve = vi
       .mocked(adminPluginDeploymentsApi.resolveTarget)
       .mockRejectedValueOnce(
@@ -557,8 +559,7 @@ describe("InferenceContainerDeployModal", () => {
       "yoao:plugin-deploy-draft:v1:rapidocr",
       JSON.stringify({
         installLocation: "local",
-        uvPackagePath: "/stale",
-        sshHost: "stale.example",
+        remoteNodeId: "stale-id",
       }),
     );
     renderModal({
@@ -571,11 +572,7 @@ describe("InferenceContainerDeployModal", () => {
             catalog_id: "rapidocr",
             name: "retry-remote",
             runtime_mode: "uv_venv",
-            ssh_host: "retry.example",
-            ssh_port: 2222,
-            ssh_username: "runner",
-            expected_host_key_fingerprint: fingerprint,
-            auth_method: "private_key",
+            remote_node_id: pairedNode.id,
             package_url: "https://plugins.example/stale.tar.gz",
             package_sha256: "d".repeat(64),
           },
@@ -583,36 +580,20 @@ describe("InferenceContainerDeployModal", () => {
       },
     });
 
-    expect(screen.getByLabelText("远程主机地址")).toHaveValue("retry.example");
+    expect(await screen.findByText("retry-node")).toBeInTheDocument();
     expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
-    const key = screen.getByLabelText(/一次性 SSH 私钥/);
-    expect(key).toHaveValue("");
-    fireEvent.change(key, { target: { value: "retry-private-key" } });
-    fireEvent.change(screen.getByLabelText(/私钥口令/), { target: { value: "unlock-key" } });
-    const check = screen.getByRole("button", { name: "预检远端并匹配插件包" });
-    expect(check).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: /我已核对上述 SSH 主机指纹/ }));
-    expect(resolve).not.toHaveBeenCalled();
-    fireEvent.click(check);
+    expect(screen.queryByLabelText(/一次性 SSH 私钥/)).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("不支持目标机 Python 3.9");
     expect(resolve).toHaveBeenCalledWith({
       plugin_id: "rapidocr",
       execution_mode: "uv_venv",
       deployment: "bare-uv",
       device: "cpu",
-      ssh: {
-        host: "retry.example",
-        port: 2222,
-        username: "runner",
-        expected_host_key_fingerprint: fingerprint,
-        auth_method: "private_key",
-        private_key: "retry-private-key",
-        passphrase: "unlock-key",
-      },
+      remote_node_id: pairedNode.id,
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent("不支持目标机 Python 3.9");
     const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
     expect(submit).toBeDisabled();
-    fireEvent.click(check);
+    fireEvent.click(screen.getByRole("button", { name: "重新预检远端并匹配插件包" }));
     await screen.findByText("已匹配官方插件包");
     fireEvent.click(submit);
     await waitFor(() =>
@@ -621,21 +602,21 @@ describe("InferenceContainerDeployModal", () => {
           action: "deploy_inference_ssh",
           deploy_ssh: expect.objectContaining({
             name: "retry-remote",
-            ssh_host: "retry.example",
-            ssh_port: 2222,
-            ssh_username: "runner",
-            ssh_private_key: "retry-private-key",
-            ssh_passphrase: "unlock-key",
+            remote_node_id: pairedNode.id,
             package_url: "https://plugins.example/rapidocr-cpu.tar.gz",
             package_sha256: "a".repeat(64),
           }),
         }),
       ),
     );
-    expect(JSON.stringify(window.sessionStorage)).not.toMatch(/retry-private-key|unlock-key/);
   });
 
-  it("confines a manual SSH retry to the selected node's roots and submits the path alone", async () => {
+  it("confines a manual SSH retry to the selected node's roots and submits remote_node_id with the path alone", async () => {
+    const pairedNode = buildPairedRemoteNode({
+      id: "33333333-4444-4555-8666-777777777777",
+      name: "manual-node",
+    });
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     queueDeploy("deploy_inference_ssh");
     renderModal({
       deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/srv/packages"] })),
@@ -647,18 +628,14 @@ describe("InferenceContainerDeployModal", () => {
             catalog_id: "rapidocr",
             name: "manual-remote",
             runtime_mode: "uv_venv",
-            ssh_host: "retry.example",
-            ssh_port: 22,
-            ssh_username: "runner",
-            expected_host_key_fingerprint: `SHA256:${"D".repeat(43)}`,
+            remote_node_id: pairedNode.id,
             package_path: "/outside/rapidocr",
           },
         },
       },
     });
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /我已核对上述 SSH 主机指纹/ }));
-    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), { target: { value: "temporary" } });
+    expect(await screen.findByText("manual-node")).toBeInTheDocument();
     const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
     expect(submit).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("受控包根目录");
@@ -670,6 +647,7 @@ describe("InferenceContainerDeployModal", () => {
     const payload = vi.mocked(adminPluginDeploymentsApi.submitJob).mock.calls[0][0].deploy_ssh;
     expect(payload).toMatchObject({
       catalog_id: "rapidocr",
+      remote_node_id: pairedNode.id,
       package_path: "/srv/packages/rapidocr",
       runtime_mode: "uv_venv",
     });
@@ -677,9 +655,13 @@ describe("InferenceContainerDeployModal", () => {
     expect(payload).not.toHaveProperty("package_sha256");
   });
 
-  it("probes and confirms SSH host fingerprint, submits deploy_inference_ssh, and keeps secrets out of sessionStorage", async () => {
-    const fp = `SHA256:${"A".repeat(43)}`;
-    const secretPw = "OneTimeSshSecret#2026";
+  it("deploys via paired remote_node_id in <= 2 clicks without SSH password re-entry", async () => {
+    const pairedNode = buildPairedRemoteNode({
+      id: "44444444-5555-4666-8777-888888888888",
+      name: "paired-gpu-88",
+      ssh_host: "192.168.1.88",
+      ssh_username: "ubuntu",
+    });
     const fakeJob: PluginDeployJobOut = {
       id: "44444444-4444-4444-4444-444444444444",
       action: "deploy_inference_ssh",
@@ -693,43 +675,23 @@ describe("InferenceContainerDeployModal", () => {
       logs: [],
       requires_inspection: false,
     };
-    vi.mocked(adminPluginDeploymentsApi.probeSshFingerprint).mockResolvedValueOnce({
-      host: "192.168.1.88",
-      port: 22,
-      key_type: "ssh-ed25519",
-      fingerprint: fp,
-    });
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
     renderModal();
 
-    fireEvent.click(screen.getByRole("combobox", { name: "安装位置" }));
-    fireEvent.click(screen.getByRole("option", { name: /远程主机（通过 SSH/ }));
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
 
-    fireEvent.change(screen.getByLabelText("远程主机地址"), {
-      target: { value: "192.168.1.88" },
-    });
-    fireEvent.change(screen.getByLabelText("SSH 账号"), {
-      target: { value: "ubuntu" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "获取并核对主机指纹" }));
-
-    await waitFor(() => {
-      expect(screen.getByText(fp)).toBeTruthy();
-    });
+    expect(await screen.findByText("paired-gpu-88")).toBeInTheDocument();
+    expect(screen.queryByLabelText("临时 SSH 密码")).toBeNull();
+    expect(screen.queryByLabelText("一次性引导密码")).toBeNull();
 
     const submitBtn = screen.getByRole("button", {
       name: "通过 SSH 远程安装",
     }) as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(true);
-
-    fireEvent.click(screen.getByRole("checkbox", { name: /我已核对上述 SSH 主机指纹/ }));
     expect(submitBtn.disabled).toBe(false);
-
-    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), {
-      target: { value: secretPw },
-    });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -737,21 +699,12 @@ describe("InferenceContainerDeployModal", () => {
         expect.objectContaining({
           action: "deploy_inference_ssh",
           deploy_ssh: expect.objectContaining({
-            ssh_host: "192.168.1.88",
-            ssh_username: "ubuntu",
-            expected_host_key_fingerprint: fp,
-            auth_method: "password",
-            ssh_password: secretPw,
+            remote_node_id: pairedNode.id,
+            runtime_mode: "container",
           }),
         }),
       );
     });
-
-    for (let idx = 0; idx < window.sessionStorage.length; idx += 1) {
-      const key = window.sessionStorage.key(idx);
-      const val = key ? window.sessionStorage.getItem(key) : "";
-      expect(val ?? "").not.toContain(secretPw);
-    }
   });
 
   it("selects the freshest online node over offline or stale nodes and refreshes status on open", async () => {
@@ -862,7 +815,7 @@ describe("InferenceContainerDeployModal", () => {
     });
   });
 
-  it("omits editable source tier selector and downgrades official prefill when image is modified", async () => {
+  it("hides manual sha256 resolve button for official plugins and exposes image input for custom plugins", async () => {
     const fakeJob: PluginDeployJobOut = {
       id: "66666666-6666-6666-6666-666666666666",
       action: "deploy_inference_container",
@@ -879,13 +832,22 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
-    renderModal();
-
+    const { unmount } = renderModal();
     fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     expect(screen.queryByRole("combobox", { name: "来源层级" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /解析 @sha256/ })).toBeNull();
     expect(screen.getByText("官方认证（目录制品校验）")).toBeTruthy();
+    unmount();
 
     const customImage = `ghcr.io/custom-org/unverified-ocr@sha256:${"c".repeat(64)}`;
+    renderModal({
+      prefill: {
+        catalogId: "custom.ocr",
+        displayName: "Custom OCR",
+        image: "",
+        sourceTier: "third_party",
+      },
+    });
     fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: customImage },
     });
@@ -1021,113 +983,20 @@ describe("InferenceContainerDeployModal", () => {
     expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
 
-  it("submits re-authenticated manage_inference_ssh with expected_revision, blocks on host key drift, and keeps secrets out of storage", async () => {
-    const pinnedFp = `SHA256:${"C".repeat(43)}`;
-    const driftedFp = `SHA256:${"D".repeat(43)}`;
-    const instId = "99999999-9999-4999-8999-999999999999";
-    const secretPw = "ReauthOnlyInMemory#88";
+  it("blocks SSH deployment when no paired remote node exists and auto-expands the pairing wizard", async () => {
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [] });
 
-    vi.mocked(adminPluginDeploymentsApi.probeSshFingerprint).mockResolvedValueOnce({
-      host: "192.168.10.50",
-      port: 22,
-      key_type: "ssh-ed25519",
-      fingerprint: driftedFp,
-    });
+    renderModal();
 
-    const { unmount } = renderModal({
-      prefill: null,
-      sshManageTarget: {
-        installationId: instId,
-        displayName: "RapidOCR 远端容器",
-        expectedRevision: 4,
-        deployment: "local",
-        sshHost: "192.168.10.50",
-        sshPort: 22,
-        sshUsername: "ubuntu",
-        expectedHostKeyFingerprint: pinnedFp,
-        authMethod: "password",
-        runtimeMode: "container",
-        hostPort: 8005,
-        operation: "restart",
-      },
-    });
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "重新探测当前主机指纹" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("指纹已变更");
-    const driftedBtn = screen.getByRole("button", {
-      name: "授权并执行远程动作",
+    expect(await screen.findByText("一次性配对新远端节点")).toBeInTheDocument();
+    const submitBtn = screen.getByRole("button", {
+      name: "通过 SSH 远程安装",
     }) as HTMLButtonElement;
-    expect(driftedBtn.disabled).toBe(true);
-    unmount();
-
-    const manageJob: PluginDeployJobOut = {
-      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      action: "manage_inference_ssh",
-      status: "succeeded",
-      phase: "complete",
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      deployment: "local",
-      events: [],
-      logs: [],
-      result: {
-        installation_id: instId,
-        operation: "uninstall",
-        status: "retired",
-        ssh_disconnected: true,
-      },
-      requires_inspection: false,
-    };
-    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(manageJob);
-    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(manageJob);
-
-    renderModal({
-      prefill: null,
-      sshManageTarget: {
-        installationId: instId,
-        displayName: "RapidOCR 远端容器",
-        expectedRevision: 4,
-        deployment: "local",
-        sshHost: "192.168.10.50",
-        sshPort: 22,
-        sshUsername: "ubuntu",
-        expectedHostKeyFingerprint: pinnedFp,
-        authMethod: "password",
-        runtimeMode: "container",
-        hostPort: 8005,
-        operation: "uninstall",
-      },
-    });
-
-    fireEvent.change(screen.getByLabelText("临时 SSH 密码"), {
-      target: { value: secretPw },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "授权并卸载远端实例" }));
-
-    await waitFor(() => {
-      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "manage_inference_ssh",
-          expected_deployment: "local",
-          manage_ssh: expect.objectContaining({
-            installation_id: instId,
-            expected_revision: 4,
-            ssh_host: "192.168.10.50",
-            expected_host_key_fingerprint: pinnedFp,
-            ssh_password: secretPw,
-            operation: "uninstall",
-          }),
-        }),
-      );
-    });
-
-    for (const storage of [window.sessionStorage, window.localStorage]) {
-      for (let idx = 0; idx < storage.length; idx += 1) {
-        const key = storage.key(idx);
-        const val = key ? storage.getItem(key) : "";
-        expect(val ?? "").not.toContain(secretPw);
-      }
-    }
+    expect(submitBtn.disabled).toBe(true);
+    expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
 
   it("links an installed uv service to weight selection without offering a premature trial", async () => {
@@ -1354,5 +1223,83 @@ describe("InferenceContainerDeployModal", () => {
       name: "一键安装独立 uv 环境",
     }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
+  });
+
+  it("retains succeeded install and retries only failed project enablement without resubmitting deploy job", async () => {
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [
+        {
+          id: "proj-a",
+          name: "Road Det",
+          data_type: "image",
+          compatible: true,
+          incompatible_reason: null,
+          already_enabled: false,
+          explicitly_disabled: false,
+        },
+        {
+          id: "proj-b",
+          name: "LiDAR Cloud",
+          data_type: "lidar",
+          compatible: false,
+          incompatible_reason: "不支持 3D 点云",
+          already_enabled: false,
+          explicitly_disabled: false,
+        },
+      ],
+    });
+    const succeededJob: PluginDeployJobOut = {
+      id: "99999999-9999-4999-8999-999999999999",
+      action: "deploy_inference_container",
+      status: "succeeded",
+      phase: "complete",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deployment: "local",
+      endpoint_host: "127.0.0.1",
+      events: [],
+      logs: [],
+      requires_inspection: false,
+      result: {
+        installation_id: "inst-new-1",
+        registry_id: "reg-new-1",
+        pool_id: "pool-new-1",
+      },
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(succeededJob);
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(succeededJob);
+    const enableSpy = vi
+      .spyOn(mlBackendsApi, "setPoolEnablement")
+      .mockRejectedValueOnce(new Error("project pool bind timeout"))
+      .mockResolvedValueOnce({
+        pool: {
+          id: "pool-new-1",
+          name: "RapidOCR",
+          enabled: true,
+          legacy_instance_id: "reg-new-1",
+          member_count: 1,
+          routing_generation: 1,
+        },
+        enabled: true,
+        default_variants: null,
+      });
+
+    renderModal({ defaultProjectId: "proj-a" });
+
+    expect(await screen.findByText("Road Det")).toBeInTheDocument();
+    expect(screen.getByText("不支持 3D 点云")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
+
+    const retryBtn = await screen.findByRole("button", { name: "仅重试项目启用" });
+    expect(screen.getByRole("alert").textContent).toContain("Road Det");
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(retryBtn);
+
+    expect(await screen.findByText(/已为所选 1 个项目启用该推理服务/)).toBeInTheDocument();
+    expect(enableSpy).toHaveBeenCalledTimes(2);
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1);
   });
 });

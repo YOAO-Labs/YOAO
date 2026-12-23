@@ -1,11 +1,14 @@
 import { ApiError, apiClient } from "./client";
 import type {
+  DirectPluginCredentialsUpdate,
   DirectPluginProbeResponse,
   InferencePluginSummary,
   ManagedModelCompatibility,
   PluginActivateRequest,
   PluginAssetApprovalState,
   PluginAssetApprovalUpdate,
+  PluginDesiredStateRequest,
+  PluginDisableRequest,
   PluginInstallation,
   PluginInstallationCommand,
   PluginInstallationResponse,
@@ -15,10 +18,12 @@ import type {
   PluginPoolTopology,
   PluginQuiesceResponse,
   PluginResourceBinding,
+  PluginSchedulingUpdate,
   RegisterDirectPluginRequest,
 } from "./generated/types.gen";
 
 export type {
+  DirectPluginCredentialsUpdate,
   DirectPluginProbeResponse,
   InferencePluginSummary,
   ManagedModelCompatibility,
@@ -34,16 +39,44 @@ export type {
   PluginPoolTopology,
   PluginQuiesceResponse,
   PluginResourceBinding,
+  PluginSchedulingUpdate,
   RegisterDirectPluginRequest,
 };
 
-export type PluginDesiredState = "running" | "stopped";
+export type PluginDesiredState = PluginDesiredStateRequest["desired_state"];
 
-export type PluginInstallationRecoveryFields = {
-  desired_state?: PluginDesiredState;
-  intent_revision?: number;
-  owner_node_id?: string | null;
-};
+export type PluginRemovalKind = "uninstall" | "disconnect";
+export type PluginRemovalStatus =
+  | "queued"
+  | "draining"
+  | "removing"
+  | "succeeded"
+  | "failed"
+  | "uncertain";
+
+export interface PluginRemovalJobOut {
+  id: string;
+  installation_id: string;
+  registry_id: string;
+  removal_kind: PluginRemovalKind;
+  execution_mode: "container" | "uv_venv" | "direct";
+  status: PluginRemovalStatus;
+  deploy_job_id?: string | null;
+  expected_revision?: number;
+  launch_identity?: Record<string, unknown> | null;
+  requested_by_id?: string | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  dispatch_stopped_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  completed_at?: string | null;
+  deduplicated?: boolean;
+}
+
+export interface PluginRemovalJobListResponse {
+  items: PluginRemovalJobOut[];
+}
 
 export const INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY = [
   "admin",
@@ -51,11 +84,47 @@ export const INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY = [
   "plugin-installations",
 ] as const;
 
+export const PLUGIN_REMOVAL_JOBS_QUERY_KEY = [
+  "admin",
+  "ml-integrations",
+  "plugin-removal-jobs",
+] as const;
+
 export const adminInferencePluginsApi = {
   list: () =>
     apiClient.get<PluginInstallationResponse[]>("/admin/ml-integrations/plugins/installations"),
   get: (id: string) =>
     apiClient.get<PluginInstallationResponse>(`/admin/ml-integrations/plugins/installations/${id}`),
+  configureScheduling: (id: string, payload: PluginSchedulingUpdate) =>
+    apiClient.put<PluginInstallationResponse>(
+      `/admin/ml-integrations/plugins/installations/${id}/scheduling`,
+      payload,
+    ),
+  updateDirectCredentials: (id: string, payload: DirectPluginCredentialsUpdate) =>
+    apiClient.put<PluginInstallationResponse>(
+      `/admin/ml-integrations/plugins/installations/${id}/credentials`,
+      payload,
+    ),
+  removeInstallation: (id: string) =>
+    apiClient.silentPost<PluginRemovalJobOut>(
+      `/admin/ml-integrations/plugins/installations/${id}/remove`,
+      {},
+    ),
+  listRemovalJobs: (installationId?: string) =>
+    apiClient.get<PluginRemovalJobListResponse>(
+      installationId
+        ? `/admin/ml-integrations/plugins/remove-jobs?installation_id=${encodeURIComponent(installationId)}`
+        : "/admin/ml-integrations/plugins/remove-jobs",
+    ),
+  getRemovalJob: (jobId: string) =>
+    apiClient.get<PluginRemovalJobOut>(
+      `/admin/ml-integrations/plugins/remove-jobs/${encodeURIComponent(jobId)}`,
+    ),
+  recheckRemovalJob: (jobId: string) =>
+    apiClient.silentPost<PluginRemovalJobOut>(
+      `/admin/ml-integrations/plugins/remove-jobs/${encodeURIComponent(jobId)}/recheck`,
+      {},
+    ),
   registerDirect: (payload: RegisterDirectPluginRequest) =>
     apiClient.silentPost<PluginInstallationResponse>(
       "/admin/ml-integrations/plugins/direct",
@@ -76,7 +145,7 @@ export const adminInferencePluginsApi = {
       {
         expected_revision: expectedRevision,
         ...(desiredState ? { desired_state: desiredState } : {}),
-      },
+      } satisfies PluginDisableRequest,
     ),
   setDesiredState: (
     id: string,
@@ -92,7 +161,7 @@ export const adminInferencePluginsApi = {
         ...(expectedIntentRevision != null
           ? { expected_intent_revision: expectedIntentRevision }
           : {}),
-      },
+      } satisfies PluginDesiredStateRequest,
     ),
   quiesce: (id: string, expectedRevision: number) =>
     apiClient.silentPost<PluginQuiesceResponse>(
@@ -232,7 +301,7 @@ export function formatInferencePluginError(error: unknown): string {
       );
     case "plugin_installation_host_denied":
       return appendDetail(
-        "目标地址被推理插件出网安全白名单拒绝。私网或本机回环地址需先配置 INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST 或 INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST",
+        "目标地址被安全出网策略拒绝；若部署在严格安全模式下，请检查可信内网网段（TRUSTED_INTERNAL_NETWORKS）配置",
         parsed.message,
       );
     case "plugin_installation_in_use": {
@@ -281,6 +350,35 @@ export function formatInferencePluginError(error: unknown): string {
       return "容器插件激活需要通过 yoao plugins install CLI 提供启动收据。";
     case "plugin_direct_receipt_unexpected":
       return "直连插件激活不接受容器启动收据或资格报告。";
+    case "plugin_not_active":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "只有已启用的实例可以修改配置。请先启用实例。";
+    case "plugin_pause_required":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "请先暂停接流，等待在途任务结束后再保存。";
+    case "plugin_work_pending":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "实例仍有任务或控制操作未结束。请等待结束后再保存。";
+    case "plugin_gpu_not_idle":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "尚未确认显存已释放。请卸载模型，稍后执行健康检查再保存。";
+    case "invalid_plugin_configuration":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "物理 GPU 由部署决定。请刷新配置；如需换卡，请部署新实例。";
+    case "plugin_not_direct":
+      return "仅外部直连推理服务支持原地更新访问凭据。";
+    case "plugin_credentials_auth_required":
+    case "plugin_credentials_auth_failed":
+    case "plugin_credentials_unreachable":
+    case "plugin_credentials_invalid":
+      return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
+        ? parsed.message
+        : "新凭据探测未通过，未修改已保存配置，请检查访问令牌与服务连通性。";
     default:
       return parsed.message && !GENERIC_HTTP_STATUS_TEXTS.has(parsed.message)
         ? parsed.message

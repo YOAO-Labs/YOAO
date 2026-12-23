@@ -49,12 +49,9 @@ services:
       INFERENCE_BACKEND_ENDPOINT_EXECUTION_DATABASE_URL_FILE: /run/secrets/inference_backend_endpoint_execution_database_url
       INFERENCE_GPU_ENDPOINT_HEALTH_OBSERVATION_DATABASE_URL_FILE: /run/secrets/inference_gpu_endpoint_health_observation_database_url
       INFERENCE_GPU_ENDPOINT_GPU_CONTROL_DATABASE_URL_FILE: /run/secrets/inference_gpu_endpoint_gpu_control_database_url
-      INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
-      INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
-      PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-strict}
-      PLUGIN_LAN_POLICY_ENABLED: ${PLUGIN_LAN_POLICY_ENABLED:-false}
-      INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST: ${INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST:-}
-      INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST: ${INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST:-}
+      YOAO_INFERENCE_KEY_FILE: /run/yoao/inference/inference.key
+      PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
+      TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
     secrets:
       - inference_pipelines_database_url
       - inference_control_token
@@ -85,12 +82,7 @@ services:
       - inference_gpu_endpoint_health_observation_database_url
       - inference_gpu_endpoint_gpu_control_database_url
     volumes:
-      - type: bind
-        source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
-        target: /run/secrets/inference_plugin_encryption_key
-        read_only: true
-        bind:
-          create_host_path: false
+      - plugin_inference:/run/yoao/inference:ro
     ports:
       - "127.0.0.1:8768:8768"
     read_only: true
@@ -101,6 +93,9 @@ services:
     pids_limit: 64
     mem_limit: 256m
     cpus: 1
+
+volumes:
+  plugin_inference:
 
 secrets:
   inference_pipelines_database_url:

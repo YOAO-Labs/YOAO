@@ -1,4 +1,6 @@
 import type {
+  CustomCatalogExtensionPoint,
+  CustomPluginCatalogEntryOut,
   DetectedPluginFileOut,
   RemoteCatalogPluginItemOut,
   RemotePluginCatalogResponse,
@@ -7,7 +9,6 @@ import type {
 import {
   measureHexContrastRatio,
   validateThemeContrast,
-  type BackendExtensionPoint,
   type DeclarativeThemePayload,
   type DetectedPluginFile,
   type LocalizedPluginMarkdown,
@@ -193,15 +194,13 @@ function buildRemoteThemePayload(
 }
 
 const DEFAULT_BACKEND_BINDING_META: Record<
-  BackendExtensionPoint,
+  CustomCatalogExtensionPoint,
   {
-    allowlistSettingHint?: string;
     projectActionLabel?: string;
     projectActionHref?: string;
   }
 > = {
   inference: {
-    allowlistSettingHint: "INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST",
     projectActionLabel: "前往服务池与项目绑定",
     projectActionHref: "/model-market?tab=registry",
   },
@@ -210,12 +209,8 @@ const DEFAULT_BACKEND_BINDING_META: Record<
     projectActionHref: "/training?tab=start",
   },
   format_adapter: {
-    allowlistSettingHint: "FORMAT_ADAPTER_HOST_ALLOWLIST",
     projectActionLabel: "前往数据集中心",
     projectActionHref: "/datasets",
-  },
-  notification_channel: {
-    allowlistSettingHint: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
   },
 };
 
@@ -307,8 +302,6 @@ export function remoteItemToCatalogManifest(
       cliInstallCommand:
         staticBackend?.backendBinding.cliInstallCommand ??
         (remote.artifact ? `yoao plugins install ${remote.artifact}` : undefined),
-      allowlistSettingHint:
-        staticBackend?.backendBinding.allowlistSettingHint ?? categoryDefaults.allowlistSettingHint,
       projectActionLabel:
         staticBackend?.backendBinding.projectActionLabel ?? categoryDefaults.projectActionLabel,
       projectActionHref:
@@ -331,7 +324,6 @@ export function mergeRemoteAndStaticCatalog(
   }
 
   const consumedRemoteIds = new Set<string>();
-  const channelIconsByLocalUrl = new Map<string, string>();
   const merged: StaticCatalogPluginManifest[] = [];
 
   for (const staticItem of staticItems) {
@@ -339,7 +331,8 @@ export function mergeRemoteAndStaticCatalog(
     if (
       !matched &&
       staticItem.category !== "ui_theme" &&
-      staticItem.category !== "workbench_preset"
+      staticItem.category !== "workbench_preset" &&
+      staticItem.category !== "notification_channel"
     ) {
       matched = remoteCatalog.items.find(
         (candidate) =>
@@ -352,29 +345,10 @@ export function mergeRemoteAndStaticCatalog(
 
     if (matched) {
       consumedRemoteIds.add(matched.catalog_id);
-      if (
-        staticItem.category === "notification_channel" &&
-        staticItem.brandIconSrc &&
-        matched.icon_data_url
-      ) {
-        channelIconsByLocalUrl.set(staticItem.brandIconSrc, matched.icon_data_url);
-      }
       merged.push(remoteItemToCatalogManifest(matched, staticItem, remoteCatalog.synced_at));
     } else {
       merged.push(staticItem);
     }
-  }
-
-  for (const [index, item] of merged.entries()) {
-    if (
-      item.category !== "notification_channel" ||
-      !item.backendBinding.builtinPersonalChannel ||
-      !item.brandIconSrc
-    ) {
-      continue;
-    }
-    const brandIconSrc = channelIconsByLocalUrl.get(item.brandIconSrc);
-    if (brandIconSrc) merged[index] = { ...item, brandIconSrc };
   }
 
   for (const remoteItem of remoteCatalog.items) {
@@ -384,4 +358,84 @@ export function mergeRemoteAndStaticCatalog(
   }
 
   return merged;
+}
+
+export function customCatalogEntryToManifest(
+  entry: CustomPluginCatalogEntryOut,
+): StaticCatalogPluginManifest {
+  const categoryDefaults = DEFAULT_BACKEND_BINDING_META[entry.extension_point];
+  const remoteFiles = entry.files.length > 0 ? toDetectedPluginFiles(entry.files) : undefined;
+  const customReadmeLocales = buildLocalizedMarkdown({
+    zhCn: entry.readme_markdown_zh_cn,
+    en: entry.readme_markdown_en,
+    fallback: entry.readme_markdown,
+    fallbackLocale: inferFallbackDocLocale(entry.files, "README"),
+  });
+  const customInstallLocales = buildLocalizedMarkdown({
+    zhCn: entry.install_markdown_zh_cn,
+    en: entry.install_markdown_en,
+    fallback: entry.install_markdown,
+    fallbackLocale: inferFallbackDocLocale(entry.files, "INSTALL"),
+  });
+  const matchPluginIds = Array.from(
+    new Set(
+      [
+        ...(entry.runtime_format_id ? [entry.runtime_format_id] : []),
+        ...entry.match_plugin_ids,
+        ...(entry.manifest_plugin_id ? [entry.manifest_plugin_id] : []),
+        entry.catalog_id,
+      ].filter((id) => id.trim().length > 0),
+    ),
+  );
+  const projectedMediaTypes =
+    entry.projected_manifest &&
+    typeof entry.projected_manifest.extension === "object" &&
+    entry.projected_manifest.extension !== null &&
+    Array.isArray((entry.projected_manifest.extension as Record<string, unknown>).media_types)
+      ? ((entry.projected_manifest.extension as Record<string, unknown>).media_types as unknown[])
+          .map(String)
+          .filter(Boolean)
+      : undefined;
+
+  return {
+    catalogId: entry.catalog_id,
+    category: entry.extension_point,
+    scopeTier: "project",
+    displayName: entry.display_name,
+    version: entry.version,
+    publisher: entry.publisher,
+    license: entry.license,
+    sourceTier: "third_party",
+    summary: entry.summary,
+    capabilities: entry.capabilities,
+    homepage: entry.homepage ?? undefined,
+    brandIconSrc: entry.icon_data_url ?? undefined,
+    installedFromUrl: entry.source_url ?? undefined,
+    customReadmeMarkdown: entry.readme_markdown ?? undefined,
+    customReadmeLocales,
+    customInstallLocales,
+    customContentHash: entry.content_hash,
+    customRawManifestJson: entry.projected_manifest
+      ? JSON.stringify(entry.projected_manifest, null, 2)
+      : undefined,
+    isPlatformCustomCatalog: true,
+    customCatalogRevision: entry.revision,
+    customCatalogSourceType: entry.source_type,
+    customManifestPluginId: entry.manifest_plugin_id ?? undefined,
+    customRuntimeFormatId: entry.runtime_format_id ?? undefined,
+    hasValidManifest: entry.has_valid_manifest,
+    installEligible: entry.install_eligible,
+    remoteSourceUrl: entry.normalized_source ?? entry.source_url ?? undefined,
+    remoteFiles,
+    defaultArtifact: entry.artifact ?? undefined,
+    backendBinding: {
+      extensionPoint: entry.extension_point,
+      matchPluginIds,
+      supportsWebDirectRegistration: entry.extension_point !== "trainer",
+      mediaTypes: projectedMediaTypes,
+      cliInstallCommand: entry.artifact ? `yoao plugins install ${entry.artifact}` : undefined,
+      projectActionLabel: categoryDefaults.projectActionLabel,
+      projectActionHref: categoryDefaults.projectActionHref,
+    },
+  };
 }

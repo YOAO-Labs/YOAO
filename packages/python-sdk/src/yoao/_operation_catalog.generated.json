@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 881,
+  "operation_count": 888,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -1291,6 +1291,65 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PluginDeployJobDeleteOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/plugins/custom-catalog/{catalog_id}",
+      "operation_id": "delete_custom_plugin_catalog_entry_api_v1_admin_plugins_custom_catalog__catalog_id__delete",
+      "summary": "Delete Custom Plugin Catalog Entry",
+      "description": "Delete a platform-shared custom catalog entry without uninstalling runtime instances.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "catalog_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Catalog Id",
+            "type": "string"
+          }
+        },
+        {
+          "name": "expected_revision",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Expected Revision",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
               }
             }
           }
@@ -2883,80 +2942,6 @@
       }
     },
     {
-      "name": "DELETE /api/v1/settings/plugins/allowlists/{key}",
-      "method": "DELETE",
-      "path": "/api/v1/settings/plugins/allowlists/{key}",
-      "operation_id": "reset_plugin_allowlist_api_v1_settings_plugins_allowlists__key__delete",
-      "summary": "Reset Plugin Allowlist",
-      "description": null,
-      "tags": [
-        "settings"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "key",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Key",
-            "type": "string",
-            "enum": [
-              "inference_plugin_private_host_allowlist",
-              "inference_plugin_loopback_host_allowlist",
-              "format_adapter_host_allowlist",
-              "format_adapter_allow_insecure_http_hosts",
-              "notification_channel_host_allowlist",
-              "notification_channel_allow_insecure_http_hosts",
-              "personal_notification_egress_host_allowlist",
-              "plugin_catalog_source_host_allowlist"
-            ]
-          }
-        },
-        {
-          "name": "expected_version",
-          "in": "query",
-          "required": false,
-          "schema": {
-            "title": "Expected Version",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginSettingsOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
-    },
-    {
       "name": "DELETE /api/v1/storage-connections/allowlist",
       "method": "DELETE",
       "path": "/api/v1/storage-connections/allowlist",
@@ -3628,6 +3613,34 @@
       "reason": "not-implemented"
     },
     {
+      "name": "GET /api/v1/admin/format-adapters/environment",
+      "method": "GET",
+      "path": "/api/v1/admin/format-adapters/environment",
+      "operation_id": "get_format_adapter_environment_api_v1_admin_format_adapters_environment_get",
+      "summary": "Get Format Adapter Environment",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormatAdapterEnvironmentOut"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /api/v1/admin/format-adapters/{format_id}",
       "method": "GET",
       "path": "/api/v1/admin/format-adapters/{format_id}",
@@ -4001,34 +4014,6 @@
       }
     },
     {
-      "name": "GET /api/v1/admin/ml-integrations/managed-auth",
-      "method": "GET",
-      "path": "/api/v1/admin/ml-integrations/managed-auth",
-      "operation_id": "managed_auth_status_api_v1_admin_ml_integrations_managed_auth_get",
-      "summary": "Managed Auth Status",
-      "description": "Inspect private local defaults without revealing or sending credentials.",
-      "tags": [
-        "admin-ml-integrations"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedAuthStatus"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
-    },
-    {
       "name": "GET /api/v1/admin/ml-integrations/observe",
       "method": "GET",
       "path": "/api/v1/admin/ml-integrations/observe",
@@ -4224,6 +4209,97 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/ml-integrations/plugins/remove-jobs",
+      "method": "GET",
+      "path": "/api/v1/admin/ml-integrations/plugins/remove-jobs",
+      "operation_id": "list_plugin_removal_jobs_api_v1_admin_ml_integrations_plugins_remove_jobs_get",
+      "summary": "List Plugin Removal Jobs",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Installation Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}",
+      "operation_id": "get_plugin_removal_job_api_v1_admin_ml_integrations_plugins_remove_jobs__job_id__get",
+      "summary": "Get Plugin Removal Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/ml-integrations/primary-pool-project-counts",
@@ -5066,6 +5142,155 @@
       }
     },
     {
+      "name": "GET /api/v1/admin/remote-nodes",
+      "method": "GET",
+      "path": "/api/v1/admin/remote-nodes",
+      "operation_id": "list_paired_remote_nodes_api_v1_admin_remote_nodes_get",
+      "summary": "List Paired Remote Nodes",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "include_unpaired",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Unpaired",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeListOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/remote-nodes/{node_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/remote-nodes/{node_id}",
+      "operation_id": "get_paired_remote_node_api_v1_admin_remote_nodes__node_id__get",
+      "summary": "Get Paired Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/remote-nodes/{node_id}/cleanup-command",
+      "method": "GET",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/cleanup-command",
+      "operation_id": "get_remote_node_cleanup_command_api_v1_admin_remote_nodes__node_id__cleanup_command_get",
+      "summary": "Get Remote Node Cleanup Command",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Get Remote Node Cleanup Command Api V1 Admin Remote Nodes  Node Id  Cleanup Command Get",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /api/v1/admin/system-health",
       "method": "GET",
       "path": "/api/v1/admin/system-health",
@@ -5185,9 +5410,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.list_trials"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.trials"
+      ],
       "parameters": [
         {
           "name": "plugin_id",
@@ -5244,8 +5473,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "GET /api/v1/admin/trainer-plugins/trials/{trial_id}",
@@ -5257,9 +5485,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.get_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.trials"
+      ],
       "parameters": [
         {
           "name": "trial_id",
@@ -5293,8 +5525,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "GET /api/v1/admin/trainer-plugins/{plugin_id}",
@@ -14167,6 +14398,38 @@
       "reason": "not-implemented"
     },
     {
+      "name": "GET /api/v1/plugins/custom-catalog",
+      "method": "GET",
+      "path": "/api/v1/plugins/custom-catalog",
+      "operation_id": "list_custom_plugin_catalog_api_v1_plugins_custom_catalog_get",
+      "summary": "List Custom Plugin Catalog",
+      "description": "Return platform-shared third-party custom plugin catalog entries.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Custom Plugin Catalog Api V1 Plugins Custom Catalog Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /api/v1/plugins/instances",
       "method": "GET",
       "path": "/api/v1/plugins/instances",
@@ -14191,6 +14454,95 @@
                 "items": {
                   "$ref": "#/components/schemas/ManageablePluginInstanceOut"
                 }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/plugins/manageable-projects",
+      "method": "GET",
+      "path": "/api/v1/plugins/manageable-projects",
+      "operation_id": "list_manageable_plugin_projects_api_v1_plugins_manageable_projects_get",
+      "summary": "List Manageable Plugin Projects",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "registry_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Registry Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Pool Id",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "plugin_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Plugin Id",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManageablePluginProjectsResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
               }
             }
           }
@@ -34875,11 +35227,11 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/format-adapters",
+      "name": "POST /api/v1/admin/format-adapters/bundles/install",
       "method": "POST",
-      "path": "/api/v1/admin/format-adapters",
-      "operation_id": "register_format_adapter_plugin_api_v1_admin_format_adapters_post",
-      "summary": "Register Format Adapter Plugin",
+      "path": "/api/v1/admin/format-adapters/bundles/install",
+      "operation_id": "install_staged_format_adapter_bundle_api_v1_admin_format_adapters_bundles_install_post",
+      "summary": "Install Staged Format Adapter Bundle",
       "description": null,
       "tags": [
         "format-adapters"
@@ -34916,11 +35268,155 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/RegisterFormatAdapterRequest"
+              "$ref": "#/components/schemas/InstallStagedFormatAdapterRequest"
             }
           }
         }
       }
+    },
+    {
+      "name": "POST /api/v1/admin/format-adapters/bundles/stage-url",
+      "method": "POST",
+      "path": "/api/v1/admin/format-adapters/bundles/stage-url",
+      "operation_id": "stage_format_adapter_bundle_from_url_api_v1_admin_format_adapters_bundles_stage_url_post",
+      "summary": "Stage Format Adapter Bundle From Url",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagedFormatAdapterBundleOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/StageFormatAdapterUrlRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/format-adapters/bundles/upload",
+      "method": "POST",
+      "path": "/api/v1/admin/format-adapters/bundles/upload",
+      "operation_id": "upload_format_adapter_bundle_api_v1_admin_format_adapters_bundles_upload_post",
+      "summary": "Upload Format Adapter Bundle",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagedFormatAdapterBundleOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_upload_format_adapter_bundle_api_v1_admin_format_adapters_bundles_upload_post"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/format-adapters/official/{plugin_id}/enable",
+      "method": "POST",
+      "path": "/api/v1/admin/format-adapters/official/{plugin_id}/enable",
+      "operation_id": "enable_official_format_adapter_api_v1_admin_format_adapters_official__plugin_id__enable_post",
+      "summary": "Enable Official Format Adapter",
+      "description": null,
+      "tags": [
+        "format-adapters"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Plugin Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormatAdapterPluginRecord"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/format-adapters/{format_id}/activate",
@@ -35039,54 +35535,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/format-adapters/{format_id}/probe",
-      "method": "POST",
-      "path": "/api/v1/admin/format-adapters/{format_id}/probe",
-      "operation_id": "probe_format_adapter_plugin_api_v1_admin_format_adapters__format_id__probe_post",
-      "summary": "Probe Format Adapter Plugin",
-      "description": null,
-      "tags": [
-        "format-adapters"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "format_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Format Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FormatAdapterProbeResponse"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
-    },
-    {
       "name": "POST /api/v1/admin/format-adapters/{format_id}/retire",
       "method": "POST",
       "path": "/api/v1/admin/format-adapters/{format_id}/retire",
@@ -35145,120 +35593,12 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/authorize",
-      "method": "POST",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/authorize",
-      "operation_id": "authorize_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__authorize_post",
-      "summary": "Authorize Inference Data Channel",
-      "description": "Authorize an isolated time-bounded restricted data forward for a remote inference backend.",
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/AuthorizeDataChannelIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/disconnect",
-      "method": "POST",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/disconnect",
-      "operation_id": "disconnect_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__disconnect_post",
-      "summary": "Disconnect Inference Data Channel",
-      "description": "Immediately disconnect the data channel and revoke all outstanding input grants.",
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented"
-    },
-    {
       "name": "POST /api/v1/admin/inference-data-channels/{registry_id}/probe",
       "method": "POST",
       "path": "/api/v1/admin/inference-data-channels/{registry_id}/probe",
       "operation_id": "probe_inference_data_channel_api_v1_admin_inference_data_channels__registry_id__probe_post",
       "summary": "Probe Inference Data Channel",
-      "description": "Separately probe platform -> model and model -> input reachability.",
+      "description": "Probe platform -> model reachability and auto-recover paired SSH reverse tunnel when direct presigned is unavailable.",
       "tags": [
         "admin-inference-data-channels"
       ],
@@ -35355,7 +35695,7 @@
       "path": "/api/v1/admin/ml-integrations/connect",
       "operation_id": "connect_inference_service_api_v1_admin_ml_integrations_connect_post",
       "summary": "Connect Inference Service",
-      "description": "统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。",
+      "description": null,
       "tags": [
         "admin-ml-integrations"
       ],
@@ -35404,7 +35744,7 @@
       "path": "/api/v1/admin/ml-integrations/connect/inspect",
       "operation_id": "inspect_inference_service_api_v1_admin_ml_integrations_connect_inspect_post",
       "summary": "Inspect Inference Service",
-      "description": "只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。",
+      "description": null,
       "tags": [
         "admin-ml-integrations"
       ],
@@ -35493,54 +35833,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/GPUArbiterLedgerResetRequest"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/ml-integrations/managed-auth/initialize",
-      "method": "POST",
-      "path": "/api/v1/admin/ml-integrations/managed-auth/initialize",
-      "operation_id": "initialize_managed_backends_api_v1_admin_ml_integrations_managed_auth_initialize_post",
-      "summary": "Initialize Managed Backends",
-      "description": null,
-      "tags": [
-        "admin-ml-integrations"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedAuthStatus"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ManagedAuthInitialize"
             }
           }
         }
@@ -36050,6 +36342,48 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove",
+      "operation_id": "remove_plugin_installation_api_v1_admin_ml_integrations_plugins_installations__installation_id__remove_post",
+      "summary": "Remove Plugin Installation",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire",
       "method": "POST",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/retire",
@@ -36108,6 +36442,48 @@
           }
         }
       }
+    },
+    {
+      "name": "POST /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck",
+      "method": "POST",
+      "path": "/api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck",
+      "operation_id": "recheck_plugin_removal_job_api_v1_admin_ml_integrations_plugins_remove_jobs__job_id__recheck_post",
+      "summary": "Recheck Plugin Removal Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/ml-integrations/probe",
@@ -36627,55 +37003,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/notification-channels",
-      "method": "POST",
-      "path": "/api/v1/admin/notification-channels",
-      "operation_id": "register_admin_notification_channel_api_v1_admin_notification_channels_post",
-      "summary": "Register Admin Notification Channel",
-      "description": null,
-      "tags": [
-        "notification-channels"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "notifications.register_admin_channel"
-      ],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "201": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationChannelAdminOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelRegisterIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/notification-channels/{channel_id}/disable",
       "method": "POST",
       "path": "/api/v1/admin/notification-channels/{channel_id}/disable",
@@ -36837,65 +37164,6 @@
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
               }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/notification-channels/{channel_id}/retire",
-      "method": "POST",
-      "path": "/api/v1/admin/notification-channels/{channel_id}/retire",
-      "operation_id": "retire_admin_notification_channel_api_v1_admin_notification_channels__channel_id__retire_post",
-      "summary": "Retire Admin Notification Channel",
-      "description": null,
-      "tags": [
-        "notification-channels"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "notifications.retire_admin_channel"
-      ],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "channel_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Channel Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationChannelAdminOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelTransitionIn"
             }
           }
         }
@@ -37637,65 +37905,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume",
-      "method": "POST",
-      "path": "/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume",
-      "operation_id": "consume_ephemeral_ssh_credential_api_v1_admin_plugin_deployments_runners_ephemeral_credentials__credential_id__consume_post",
-      "summary": "Consume Ephemeral Ssh Credential",
-      "description": null,
-      "tags": [
-        "admin-plugin-deployments"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "credential_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Credential Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunnerEphemeralConsumeOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RunnerEphemeralConsumeIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/plugin-deployments/runners/heartbeat",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/runners/heartbeat",
@@ -37803,11 +38012,11 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/plugin-deployments/ssh/fingerprint",
+      "name": "POST /api/v1/admin/plugin-deployments/runners/paired-node-credentials",
       "method": "POST",
-      "path": "/api/v1/admin/plugin-deployments/ssh/fingerprint",
-      "operation_id": "probe_remote_ssh_fingerprint_api_v1_admin_plugin_deployments_ssh_fingerprint_post",
-      "summary": "Probe Remote Ssh Fingerprint",
+      "path": "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+      "operation_id": "fetch_runner_paired_node_credentials_api_v1_admin_plugin_deployments_runners_paired_node_credentials_post",
+      "summary": "Fetch Runner Paired Node Credentials",
       "description": null,
       "tags": [
         "admin-plugin-deployments"
@@ -37822,7 +38031,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SshFingerprintProbeOut"
+                "$ref": "#/components/schemas/RunnerPairedNodeCredentialOut"
               }
             }
           }
@@ -37844,7 +38053,57 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/SshFingerprintProbeIn"
+              "$ref": "#/components/schemas/RunnerPairedNodeCredentialIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch",
+      "operation_id": "report_runner_paired_node_fingerprint_mismatch_api_v1_admin_plugin_deployments_runners_paired_node_fingerprint_mismatch_post",
+      "summary": "Report Runner Paired Node Fingerprint Mismatch",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Report Runner Paired Node Fingerprint Mismatch Api V1 Admin Plugin Deployments Runners Paired Node Fingerprint Mismatch Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RunnerFingerprintMismatchIn"
             }
           }
         }
@@ -37958,6 +38217,54 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugins/custom-catalog",
+      "method": "POST",
+      "path": "/api/v1/admin/plugins/custom-catalog",
+      "operation_id": "upsert_custom_plugin_catalog_entry_api_v1_admin_plugins_custom_catalog_post",
+      "summary": "Upsert Custom Plugin Catalog Entry",
+      "description": "Create or revision-checked update a platform-shared third-party catalog entry.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomPluginCatalogMutationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CustomPluginCatalogUpsertRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/preannotate-queue/bulk-clear",
       "method": "POST",
       "path": "/api/v1/admin/preannotate-queue/bulk-clear",
@@ -38009,30 +38316,26 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/trainer-plugins",
+      "name": "POST /api/v1/admin/remote-nodes/fingerprint",
       "method": "POST",
-      "path": "/api/v1/admin/trainer-plugins",
-      "operation_id": "register_trainer_plugin_api_v1_admin_trainer_plugins_post",
-      "summary": "Register Trainer Plugin",
+      "path": "/api/v1/admin/remote-nodes/fingerprint",
+      "operation_id": "probe_remote_node_fingerprint_api_v1_admin_remote_nodes_fingerprint_post",
+      "summary": "Probe Remote Node Fingerprint",
       "description": null,
       "tags": [
-        "admin-trainer-plugins"
+        "admin-remote-nodes"
       ],
-      "status": "covered",
-      "sdk_methods": [
-        "trainer_plugins.register"
-      ],
-      "cli_aliases": [
-        "plugins.trainer.register"
-      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
       "parameters": [],
       "responses": {
-        "201": {
+        "200": {
           "description": "Successful Response",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TrainerPluginRecord"
+                "$ref": "#/components/schemas/RemoteNodeFingerprintProbeOut"
               }
             }
           }
@@ -38048,16 +38351,271 @@
           }
         }
       },
+      "reason": "not-implemented",
       "request_body": {
         "required": true,
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/RegisterTrainerPluginRequest"
+              "$ref": "#/components/schemas/RemoteNodeFingerprintProbeIn"
             }
           }
         }
       }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/pair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/pair",
+      "operation_id": "pair_remote_node_api_v1_admin_remote_nodes_pair_post",
+      "summary": "Pair Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PairRemoteComputeNodeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/confirm-pair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/confirm-pair",
+      "operation_id": "confirm_remote_node_pair_api_v1_admin_remote_nodes__node_id__confirm_pair_post",
+      "summary": "Confirm Remote Node Pair",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/mark-cleaned",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/mark-cleaned",
+      "operation_id": "mark_remote_node_cleaned_api_v1_admin_remote_nodes__node_id__mark_cleaned_post",
+      "summary": "Mark Remote Node Cleaned",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/re-pair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/re-pair",
+      "operation_id": "repair_remote_node_api_v1_admin_remote_nodes__node_id__re_pair_post",
+      "summary": "Repair Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PairRemoteComputeNodeIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/remote-nodes/{node_id}/unpair",
+      "method": "POST",
+      "path": "/api/v1/admin/remote-nodes/{node_id}/unpair",
+      "operation_id": "unpair_remote_node_api_v1_admin_remote_nodes__node_id__unpair_post",
+      "summary": "Unpair Remote Node",
+      "description": null,
+      "tags": [
+        "admin-remote-nodes"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Node Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnpairRemoteComputeNodeOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "POST /api/v1/admin/trainer-plugins/trials",
@@ -38069,9 +38627,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.start_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.trial"
+      ],
       "parameters": [],
       "responses": {
         "202": {
@@ -38095,7 +38657,6 @@
           }
         }
       },
-      "reason": "not-implemented",
       "request_body": {
         "required": true,
         "content": {
@@ -38117,9 +38678,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.cancel_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.cancel-trial"
+      ],
       "parameters": [
         {
           "name": "trial_id",
@@ -38153,8 +38718,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/disable",
@@ -38279,67 +38843,6 @@
       }
     },
     {
-      "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify",
-      "method": "POST",
-      "path": "/api/v1/admin/trainer-plugins/{plugin_id}/qualify",
-      "operation_id": "qualify_trainer_plugin_api_v1_admin_trainer_plugins__plugin_id__qualify_post",
-      "summary": "Qualify Trainer Plugin",
-      "description": null,
-      "tags": [
-        "admin-trainer-plugins"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "trainer_plugins.qualify"
-      ],
-      "cli_aliases": [
-        "plugins.trainer.qualify"
-      ],
-      "parameters": [
-        {
-          "name": "plugin_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Plugin Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainerPluginRecord"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/QualifyTrainerPluginRequest"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/admin/trainer-plugins/{plugin_id}/retire",
       "method": "POST",
       "path": "/api/v1/admin/trainer-plugins/{plugin_id}/retire",
@@ -38410,9 +38913,13 @@
       "tags": [
         "admin-trainer-plugins"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "trainer_plugins.retry_trial"
+      ],
+      "cli_aliases": [
+        "plugins.trainer.retry-trial"
+      ],
       "parameters": [
         {
           "name": "plugin_id",
@@ -38446,7 +38953,6 @@
           }
         }
       },
-      "reason": "not-implemented",
       "request_body": {
         "required": true,
         "content": {
@@ -38549,182 +39055,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/TrainingNodeProvisionIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/ssh-fingerprint",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/ssh-fingerprint",
-      "operation_id": "probe_training_node_ssh_fingerprint_api_v1_admin_training_nodes_ssh_fingerprint_post",
-      "summary": "Probe Training Node Ssh Fingerprint",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/TrainingNodeSshFingerprintProbeIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/authorize",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/authorize",
-      "operation_id": "authorize_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_authorize_post",
-      "summary": "Authorize Training Node Data Channel",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Authorize Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Authorize Post",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ChannelAuthorization"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/training/nodes/{node_id}/data-channel/disconnect",
-      "method": "POST",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/disconnect",
-      "operation_id": "disconnect_training_node_data_channel_api_v1_admin_training_nodes__node_id__data_channel_disconnect_post",
-      "summary": "Disconnect Training Node Data Channel",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Disconnect Training Node Data Channel Api V1 Admin Training Nodes  Node Id  Data Channel Disconnect Post",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": false,
-        "content": {
-          "application/json": {
-            "schema": {
-              "title": "Body",
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/TrainingNodeDataChannelDisconnectIn"
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           }
         }
@@ -58781,65 +59111,6 @@
       }
     },
     {
-      "name": "PUT /api/v1/admin/inference-data-channels/{registry_id}/storage-host",
-      "method": "PUT",
-      "path": "/api/v1/admin/inference-data-channels/{registry_id}/storage-host",
-      "operation_id": "configure_inference_storage_host_api_v1_admin_inference_data_channels__registry_id__storage_host_put",
-      "summary": "Configure Inference Storage Host",
-      "description": "Configure or clear the target-reachable object storage host:port for direct short-lived signing.",
-      "tags": [
-        "admin-inference-data-channels"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "registry_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Registry Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InferenceDataChannelStatusOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ConfigureStorageHostIn"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets",
       "method": "PUT",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets",
@@ -58894,6 +59165,124 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginAssetApprovalUpdate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials",
+      "method": "PUT",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials",
+      "operation_id": "update_direct_credentials_api_v1_admin_ml_integrations_plugins_installations__installation_id__credentials_put",
+      "summary": "Update Direct Credentials",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DirectPluginCredentialsUpdate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling",
+      "method": "PUT",
+      "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling",
+      "operation_id": "configure_plugin_scheduling_api_v1_admin_ml_integrations_plugins_installations__installation_id__scheduling_put",
+      "summary": "Configure Plugin Scheduling",
+      "description": null,
+      "tags": [
+        "admin-plugin-installations"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallationResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginSchedulingUpdate"
             }
           }
         }
@@ -59105,66 +59494,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginUpdatePolicyIn"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "PUT /api/v1/admin/training/nodes/{node_id}/data-channel/storage-host",
-      "method": "PUT",
-      "path": "/api/v1/admin/training/nodes/{node_id}/data-channel/storage-host",
-      "operation_id": "set_training_node_storage_host_api_v1_admin_training_nodes__node_id__data_channel_storage_host_put",
-      "summary": "Set Training Node Storage Host",
-      "description": null,
-      "tags": [
-        "admin-training"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [
-        {
-          "name": "node_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Node Id",
-            "type": "string"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response Set Training Node Storage Host Api V1 Admin Training Nodes  Node Id  Data Channel Storage Host Put",
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/TrainingNodeDataChannelStorageHostIn"
             }
           }
         }
@@ -59927,54 +60256,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ProjectMLBackendEnablement"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "PUT /api/v1/settings/plugins/allowlists",
-      "method": "PUT",
-      "path": "/api/v1/settings/plugins/allowlists",
-      "operation_id": "update_plugin_allowlists_api_v1_settings_plugins_allowlists_put",
-      "summary": "Update Plugin Allowlists",
-      "description": null,
-      "tags": [
-        "settings"
-      ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginSettingsOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "reason": "not-implemented",
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/PluginAllowlistsUpdateIn"
             }
           }
         }
@@ -72220,65 +72501,6 @@
       "external_http": false
     },
     {
-      "name": "notifications.register_admin_channel",
-      "module": "yoao.notifications",
-      "class": "Notifications",
-      "method": "register_admin_channel",
-      "parameters": [
-        {
-          "name": "channel",
-          "kind": "positional_or_keyword",
-          "annotation": "NotificationChannelRegisterRequest",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "NotificationChannelAdmin",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/notification-channels"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/notification-channels"
-      ],
-      "calls": [],
-      "external_http": false
-    },
-    {
-      "name": "notifications.retire_admin_channel",
-      "module": "yoao.notifications",
-      "class": "Notifications",
-      "method": "retire_admin_channel",
-      "parameters": [
-        {
-          "name": "channel_id",
-          "kind": "positional_or_keyword",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "expected_revision",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "NotificationChannelAdmin",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/notification-channels/{channel_id}/retire"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/notification-channels/{channel_id}/retire"
-      ],
-      "calls": [],
-      "external_http": false
-    },
-    {
       "name": "notifications.unread_count",
       "module": "yoao.notifications",
       "class": "Notifications",
@@ -80379,6 +80601,35 @@
       ]
     },
     {
+      "name": "trainer_plugins.cancel_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "cancel_trial",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str | UUID",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.cancel-trial"
+      ]
+    },
+    {
       "name": "trainer_plugins.disable",
       "module": "yoao.trainer_plugins",
       "class": "TrainerPlugins",
@@ -80480,6 +80731,35 @@
       ]
     },
     {
+      "name": "trainer_plugins.get_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "get_trial",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str | UUID",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "GET /api/v1/admin/trainer-plugins/trials/{trial_id}"
+      ],
+      "api_operations": [
+        "GET /api/v1/admin/trainer-plugins/trials/{trial_id}"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.trials"
+      ]
+    },
+    {
       "name": "trainer_plugins.list",
       "module": "yoao.trainer_plugins",
       "class": "TrainerPlugins",
@@ -80516,110 +80796,39 @@
       ]
     },
     {
-      "name": "trainer_plugins.qualify",
+      "name": "trainer_plugins.list_trials",
       "module": "yoao.trainer_plugins",
       "class": "TrainerPlugins",
-      "method": "qualify",
+      "method": "list_trials",
       "parameters": [
         {
           "name": "plugin_id",
           "kind": "positional_or_keyword",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "expected_revision",
-          "kind": "keyword_only",
-          "annotation": "int",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "qualification_report_sha256",
-          "kind": "keyword_only",
-          "annotation": "str",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "qualification_report",
-          "kind": "keyword_only",
-          "annotation": "dict[str, Any]",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "TrainerPluginRecord",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify"
-      ],
-      "calls": [],
-      "external_http": false,
-      "cli_aliases": [
-        "plugins.trainer.qualify"
-      ]
-    },
-    {
-      "name": "trainer_plugins.register",
-      "module": "yoao.trainer_plugins",
-      "class": "TrainerPlugins",
-      "method": "register",
-      "parameters": [
-        {
-          "name": "manifest",
-          "kind": "positional_or_keyword",
-          "annotation": "dict[str, Any]",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "capabilities_snapshot",
-          "kind": "positional_or_keyword",
-          "annotation": "dict[str, Any] | TrainerCapabilitiesV1",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "execution_mode",
-          "kind": "keyword_only",
-          "annotation": "TrainerExecutionMode",
-          "required": false,
-          "default": "container"
-        },
-        {
-          "name": "source_tier",
-          "kind": "keyword_only",
-          "annotation": "TrainerSourceTier",
-          "required": false,
-          "default": "third_party"
-        },
-        {
-          "name": "artifact",
-          "kind": "keyword_only",
           "annotation": "str | None",
           "required": false,
           "default": null
+        },
+        {
+          "name": "limit",
+          "kind": "positional_or_keyword",
+          "annotation": "int",
+          "required": false,
+          "default": 20
         }
       ],
-      "return_type": "TrainerPluginRecord",
+      "return_type": "list[TrainerTrialJob]",
       "python_only": false,
       "constructed_models": [],
       "direct_api_operations": [
-        "POST /api/v1/admin/trainer-plugins"
+        "GET /api/v1/admin/trainer-plugins/trials"
       ],
       "api_operations": [
-        "POST /api/v1/admin/trainer-plugins"
+        "GET /api/v1/admin/trainer-plugins/trials"
       ],
       "calls": [],
       "external_http": false,
       "cli_aliases": [
-        "plugins.trainer.register"
+        "plugins.trainer.trials"
       ]
     },
     {
@@ -80656,6 +80865,127 @@
       "external_http": false,
       "cli_aliases": [
         "plugins.trainer.retire"
+      ]
+    },
+    {
+      "name": "trainer_plugins.retry_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "retry_trial",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "kind": "positional_or_keyword",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "auto_enable",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/trainer-plugins/{plugin_id}/trials"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/trainer-plugins/{plugin_id}/trials"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.retry-trial"
+      ]
+    },
+    {
+      "name": "trainer_plugins.start_trial",
+      "module": "yoao.trainer_plugins",
+      "class": "TrainerPlugins",
+      "method": "start_trial",
+      "parameters": [
+        {
+          "name": "execution_mode",
+          "kind": "keyword_only",
+          "annotation": "TrainerExecutionMode",
+          "required": false,
+          "default": "container"
+        },
+        {
+          "name": "image",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "plugin_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "catalog_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "auto_enable",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "TrainerTrialJob",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/trainer-plugins/trials"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "plugins.trainer.trial"
       ]
     },
     {
@@ -104634,6 +104964,48 @@
       "confirmation": false
     },
     {
+      "path": "yoao plugins trainer cancel-trial",
+      "alias": "plugins.trainer.cancel-trial",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "Trainer trial job UUID to cancel"
+        },
+        {
+          "name": "yes",
+          "kind": "option",
+          "options": [
+            "--yes",
+            "-y"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": "Confirm cancelling this trainer trial job"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.cancel_trial"
+      ],
+      "confirmation": true
+    },
+    {
       "path": "yoao plugins trainer disable",
       "alias": "plugins.trainer.disable",
       "parameters": [
@@ -104813,145 +105185,6 @@
       "confirmation": false
     },
     {
-      "path": "yoao plugins trainer qualify",
-      "alias": "plugins.trainer.qualify",
-      "parameters": [
-        {
-          "name": "plugin_id",
-          "kind": "argument",
-          "options": [],
-          "required": true,
-          "default": null,
-          "type": "str",
-          "description": "Registered trainer plugin_id"
-        },
-        {
-          "name": "expected_revision",
-          "kind": "option",
-          "options": [
-            "--expected-revision"
-          ],
-          "required": true,
-          "default": null,
-          "type": "int",
-          "description": "Current plugin revision for CAS"
-        },
-        {
-          "name": "report",
-          "kind": "option",
-          "options": [
-            "--report"
-          ],
-          "required": true,
-          "default": null,
-          "type": "Path",
-          "description": "Path to trainer qualification report JSON file"
-        },
-        {
-          "name": "report_sha256",
-          "kind": "option",
-          "options": [
-            "--report-sha256"
-          ],
-          "required": false,
-          "default": null,
-          "type": "str | None",
-          "description": "Optional canonical SHA-256 digest of the qualification report"
-        },
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "bool",
-          "description": null
-        }
-      ],
-      "sdk_methods": [
-        "trainer_plugins.qualify"
-      ],
-      "confirmation": false
-    },
-    {
-      "path": "yoao plugins trainer register",
-      "alias": "plugins.trainer.register",
-      "parameters": [
-        {
-          "name": "manifest",
-          "kind": "option",
-          "options": [
-            "--manifest"
-          ],
-          "required": true,
-          "default": null,
-          "type": "Path",
-          "description": "Path to yoao-extension-manifest/v1 JSON file"
-        },
-        {
-          "name": "capabilities",
-          "kind": "option",
-          "options": [
-            "--capabilities"
-          ],
-          "required": true,
-          "default": null,
-          "type": "Path",
-          "description": "Path to TrainerCapabilitiesV1 JSON file"
-        },
-        {
-          "name": "execution_mode",
-          "kind": "option",
-          "options": [
-            "--execution-mode"
-          ],
-          "required": false,
-          "default": "container",
-          "type": "str",
-          "description": "Execution mode (container or local_process)"
-        },
-        {
-          "name": "source_tier",
-          "kind": "option",
-          "options": [
-            "--source-tier"
-          ],
-          "required": false,
-          "default": "third_party",
-          "type": "str",
-          "description": "Authoritative source tier (official or third_party)"
-        },
-        {
-          "name": "artifact",
-          "kind": "option",
-          "options": [
-            "--artifact"
-          ],
-          "required": false,
-          "default": null,
-          "type": "str | None",
-          "description": "Digest-pinned OCI image reference (required for container mode)"
-        },
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "bool",
-          "description": null
-        }
-      ],
-      "sdk_methods": [
-        "trainer_plugins.register"
-      ],
-      "confirmation": false
-    },
-    {
       "path": "yoao plugins trainer retire",
       "alias": "plugins.trainer.retire",
       "parameters": [
@@ -105003,6 +105236,222 @@
         "trainer_plugins.retire"
       ],
       "confirmation": true
+    },
+    {
+      "path": "yoao plugins trainer retry-trial",
+      "alias": "plugins.trainer.retry-trial",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "Registered trainer plugin_id"
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "option",
+          "options": [
+            "--target-resource-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional target executor slot resource ID"
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "option",
+          "options": [
+            "--artifact-digest"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional SHA-256 package digest for local_process mode"
+        },
+        {
+          "name": "auto_enable",
+          "kind": "option",
+          "options": [
+            "--auto-enable/--no-auto-enable"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "Automatically enable after passing executor trial when server policy allows"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.retry_trial"
+      ],
+      "confirmation": false
+    },
+    {
+      "path": "yoao plugins trainer trial",
+      "alias": "plugins.trainer.trial",
+      "parameters": [
+        {
+          "name": "execution_mode",
+          "kind": "option",
+          "options": [
+            "--execution-mode"
+          ],
+          "required": false,
+          "default": "container",
+          "type": "str",
+          "description": "Execution mode (container or local_process)"
+        },
+        {
+          "name": "image",
+          "kind": "option",
+          "options": [
+            "--image"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Trainer container image reference (required for container mode)"
+        },
+        {
+          "name": "plugin_id",
+          "kind": "option",
+          "options": [
+            "--plugin-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Executor-discovered trainer plugin_id (required for local_process mode)"
+        },
+        {
+          "name": "catalog_id",
+          "kind": "option",
+          "options": [
+            "--catalog-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional official catalog identifier"
+        },
+        {
+          "name": "target_resource_id",
+          "kind": "option",
+          "options": [
+            "--target-resource-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional target executor slot resource ID"
+        },
+        {
+          "name": "artifact_digest",
+          "kind": "option",
+          "options": [
+            "--artifact-digest"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Optional SHA-256 package digest for local_process mode"
+        },
+        {
+          "name": "auto_enable",
+          "kind": "option",
+          "options": [
+            "--auto-enable/--no-auto-enable"
+          ],
+          "required": false,
+          "default": null,
+          "type": "bool | None",
+          "description": "Automatically enable after passing executor trial when server policy allows"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.start_trial"
+      ],
+      "confirmation": false
+    },
+    {
+      "path": "yoao plugins trainer trials",
+      "alias": "plugins.trainer.trials",
+      "parameters": [
+        {
+          "name": "trial_id",
+          "kind": "option",
+          "options": [
+            "--trial-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Fetch a single trainer trial job by UUID"
+        },
+        {
+          "name": "plugin_id",
+          "kind": "option",
+          "options": [
+            "--plugin-id"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Filter trial jobs by trainer plugin_id"
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "options": [
+            "--limit"
+          ],
+          "required": false,
+          "default": 20,
+          "type": "int",
+          "description": "Maximum number of trial jobs to return"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": null
+        }
+      ],
+      "sdk_methods": [
+        "trainer_plugins.get_trial",
+        "trainer_plugins.list_trials"
+      ],
+      "confirmation": false
     },
     {
       "path": "yoao plugins uninstall",

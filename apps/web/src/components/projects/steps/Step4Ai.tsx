@@ -2,6 +2,8 @@ import { clsx } from "clsx";
 import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/Icon";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useAuthStore } from "@/stores/authStore";
 import type { FormState } from "../CreateProjectWizard";
 import styles from "../CreateProjectWizard.module.css";
 
@@ -12,6 +14,11 @@ export function Step4Ai({
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
 }) {
+  const edition = useAuthStore((s) => s.user?.edition ?? "team");
+  const { role } = usePermissions();
+  const isPersonal = edition === "personal";
+  const isSuperAdmin = role === "super_admin";
+
   return (
     <div className={styles.formStackAi}>
       <label className={clsx(styles.aiToggle, form.aiEnabled && styles.aiToggleEnabled)}>
@@ -24,23 +31,37 @@ export function Step4Ai({
         <Icon name="sparkles" size={14} className={styles.aiIcon} />
         <div className={styles.aiToggleText}>
           <span className={styles.aiToggleTitle}>启用 AI 预标注</span>
-          <span className={styles.aiToggleHint}>创建后可在项目内接入模型服务</span>
+          <span className={styles.aiToggleHint}>
+            {isPersonal
+              ? "个人版下已启用的兼容推理服务将自动可用"
+              : "创建后可在项目内或插件市场启用模型服务"}
+          </span>
         </div>
       </label>
 
-      {form.aiEnabled && (
-        <>
-          <BackendSourceSelect
-            value={form.mlBackendSourceId}
-            dataType={form.dataType}
-            onChange={(v) => setForm((s) => ({ ...s, mlBackendSourceId: v }))}
-          />
-
+      {form.aiEnabled &&
+        (isPersonal ? (
           <div className={styles.aiHelpBox}>
-            选择已有模型服务后，新项目会启用同一服务并复用其服务池绑定，不会复制服务配置。
+            个人版模式：当前已启用的兼容推理服务会自动对本项目按需可用，无需手动绑定模型服务。
           </div>
-        </>
-      )}
+        ) : isSuperAdmin ? (
+          <>
+            <BackendSourceSelect
+              value={form.mlBackendSourceId}
+              dataType={form.dataType}
+              onChange={(v) => setForm((s) => ({ ...s, mlBackendSourceId: v }))}
+            />
+
+            <div className={styles.aiHelpBox}>
+              选择已有模型服务后，新项目会启用同一服务并复用其服务池绑定，不会复制服务配置。
+            </div>
+          </>
+        ) : (
+          <div className={styles.aiHelpBox}>
+            团队版模式：项目创建后，可在「项目设置 →
+            模型服务」或「插件市场」为本项目启用已部署的兼容模型服务。
+          </div>
+        ))}
     </div>
   );
 }
@@ -79,7 +100,7 @@ function BackendSourceSelect({
         <div className={clsx(styles.input, styles.readonlyInput)}>加载中…</div>
       ) : items.length === 0 ? (
         <div className={clsx(styles.input, styles.readonlyInput)}>
-          系统内尚无已注册的模型服务；项目创建后可在设置页接入。
+          系统内尚无已注册的模型服务；项目创建后可在设置页或插件市场接入。
         </div>
       ) : (
         <select

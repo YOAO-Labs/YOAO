@@ -43,10 +43,6 @@ from app.deps import (
 from app.db.enums import UserRole
 from app.db.models.project import Project
 from app.modules.labeling.format_adapter_contract import FORMAT_ID_PATTERN
-from app.modules.labeling.format_adapter_security import (
-    FormatAdapterCryptoError,
-    FormatAdapterKeyNotConfigured,
-)
 from app.schemas.native_json import ImportErrorEntry, ImportResult
 from app.schemas.prediction import (
     PredictionPurgeCounts,
@@ -359,8 +355,6 @@ async def import_predictions(
 
     try:
         adapter = await resolve_format_adapter(db, format, target="predictions")
-    except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

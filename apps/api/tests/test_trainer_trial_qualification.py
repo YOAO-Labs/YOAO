@@ -611,7 +611,7 @@ def test_shared_enable_gate_blocks_missing_evidence_strict_non_admin_and_infligh
 
             current_actor["actor"] = project_admin_actor
             with patch(
-                "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+                "app.services.plugin_egress_settings.get_inference_security_profile",
                 return_value="strict",
             ):
                 strict_denied = client.post(
@@ -650,18 +650,35 @@ def test_shared_enable_gate_blocks_missing_evidence_strict_non_admin_and_infligh
 
 
 async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_trial_lifecycle(
-    db_session, super_admin, httpx_client, monkeypatch
+    db_session, super_admin, httpx_client, tmp_path, monkeypatch
 ) -> None:
     from app.config import settings
     from app.db.models.trained_model import TrainedModelVersion
+    from app.services.training_node_registry import TrainingNodeRegistry
     from sqlalchemy import func, select
 
-    exec_token = "test-executor-credential-" + "t" * 40
     gpu_uuid = "GPU-11111111-2222-3333-4444-555555555555"
     monkeypatch.setattr(settings, "training_enabled", True)
-    monkeypatch.setattr(settings, "training_executor_token", exec_token)
     monkeypatch.setattr(settings, "training_gpu_uuid", gpu_uuid)
     monkeypatch.setattr(settings, "training_node_id", "test")
+    monkeypatch.setattr(
+        "app.services.training_node_registry.training_nodes_registry_path",
+        lambda base_dir=None: (
+            (base_dir or tmp_path) / "training-nodes" / "registry.json"
+        ),
+    )
+    node_registry = TrainingNodeRegistry(tmp_path)
+    provisioned = node_registry.provision_node(
+        node_id="test",
+        host="127.0.0.1",
+        install_mode="manual",
+        api_base_url="http://127.0.0.1:8000",
+        gpus=[{"physical_gpu_uuid": gpu_uuid}],
+        include_raw_tokens=True,
+    )
+    exec_token = next(
+        s["token"] for s in provisioned["_issued_slots"] if s["purpose"] == "training"
+    )
 
     _owner, token = super_admin
     headers = {"Authorization": f"Bearer {token}"}
@@ -797,7 +814,7 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
     )
     v2_good_artifact = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'4' * 64}"
     monkeypatch.setattr(
-        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
+        "app.services.plugin_egress_settings.get_inference_security_profile",
         lambda: "strict",
     )
     strict_start = await httpx_client.post(
@@ -872,24 +889,24 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
     assert approve.json()["artifact"] == v2_good_artifact
 
     monkeypatch.setattr(
-        "app.services.plugin_egress_settings.get_effective_inference_security_profile",
-        lambda: "lan",
+        "app.services.plugin_egress_settings.get_inference_security_profile",
+        lambda: "default",
     )
-    v3_lan_artifact = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'5' * 64}"
-    lan_start = await httpx_client.post(
+    v3_default_artifact = f"ghcr.io/yoao-labs/trainer-demo@sha256:{'5' * 64}"
+    default_start = await httpx_client.post(
         "/api/v1/admin/trainer-plugins/trials",
         headers=headers,
         json={
             "execution_mode": "container",
-            "image": v3_lan_artifact,
+            "image": v3_default_artifact,
             "plugin_id": "yoao.trainer.pgdemo",
             "auto_enable": True,
         },
     )
-    assert lan_start.status_code == 202
-    assert lan_start.json()["security_profile"] == "lan"
-    assert lan_start.json()["auto_enable"] is True
-    lan_trial_id = lan_start.json()["id"]
+    assert default_start.status_code == 202
+    assert default_start.json()["security_profile"] == "default"
+    assert default_start.json()["auto_enable"] is True
+    default_trial_id = default_start.json()["id"]
 
     claim3 = await httpx_client.post(
         "/api/v1/internal/training/claim",
@@ -908,10 +925,10 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
         },
     )
     claimed3 = claim3.json()["trial_assignment"]
-    assert claimed3["trial_id"] == lan_trial_id
+    assert claimed3["trial_id"] == default_trial_id
 
-    fin_lan = await httpx_client.post(
-        f"/api/v1/internal/training/trials/{lan_trial_id}/finish",
+    fin_default = await httpx_client.post(
+        f"/api/v1/internal/training/trials/{default_trial_id}/finish",
         headers=executor_headers,
         json={
             "executor_id": "exec-trial-1",
@@ -927,9 +944,9 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
             "trial_evidence": _sample_trial_evidence(),
         },
     )
-    assert fin_lan.status_code == 200, fin_lan.text
-    assert fin_lan.json()["result_plugin"]["status"] == "enabled"
-    assert fin_lan.json()["result_plugin"]["version"] == "3.0.0"
+    assert fin_default.status_code == 200, fin_default.text
+    assert fin_default.json()["result_plugin"]["status"] == "enabled"
+    assert fin_default.json()["result_plugin"]["version"] == "3.0.0"
 
     models_after = int(
         (await db_session.scalar(select(func.count(TrainedModelVersion.id)))) or 0
@@ -938,14 +955,14 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
 
 
 @pytest.mark.asyncio
-async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_executor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """R10: Web API must reject local_process trial requests without an allowlisted plugin_id on online executors instead of queuing unclaimable jobs."""
+async def test_r10_local_process_trial_requires_discovered_plugin_on_online_executor() -> (
+    None
+):
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import MagicMock
 
     from fastapi import HTTPException
+    from pydantic import ValidationError
 
     from app.api.v1 import admin_trainer_plugins as trainer_api
 
@@ -958,12 +975,18 @@ async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_exe
         is_active=True,
     )
     fake_db = MagicMock()
+    del fake_db.execute
+
+    with pytest.raises(ValidationError):
+        StartTrainerTrialRequest(
+            execution_mode="local_process",
+            package_path="/opt/untrusted/trainer",
+        )
 
     with pytest.raises(HTTPException) as exc_no_pid:
         await trainer_api.start_trainer_trial_onboarding(
             StartTrainerTrialRequest(
                 execution_mode="local_process",
-                package_path="/opt/untrusted/trainer",
             ),
             request=MagicMock(),
             admin=admin_actor,
@@ -972,17 +995,11 @@ async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_exe
     assert exc_no_pid.value.status_code == 422
     assert exc_no_pid.value.detail["error_code"] == "trainer_local_plugin_id_required"
 
-    monkeypatch.setattr(
-        trainer_api,
-        "_is_local_plugin_allowlisted_on_executors",
-        AsyncMock(return_value=False),
-    )
     with pytest.raises(HTTPException) as exc_unlisted:
         await trainer_api.start_trainer_trial_onboarding(
             StartTrainerTrialRequest(
                 execution_mode="local_process",
                 plugin_id="yoao.trainer.not-on-any-node",
-                package_path="/opt/trainers/not-on-any-node",
             ),
             request=MagicMock(),
             admin=admin_actor,
@@ -990,7 +1007,5 @@ async def test_r10_local_process_trial_requires_allowlisted_plugin_on_online_exe
         )
     assert exc_unlisted.value.status_code == 422
     assert (
-        exc_unlisted.value.detail["error_code"]
-        == "trainer_local_plugin_not_allowlisted"
+        exc_unlisted.value.detail["error_code"] == "trainer_local_plugin_not_discovered"
     )
-    assert "local-plugins.json" in exc_unlisted.value.detail["message"]

@@ -76,7 +76,10 @@ import type { PoolViewModel } from "../runtimeTopology";
 import { derivePoolEffectiveRouting, sortPoolsBySeverity } from "../runtimeTopology";
 import { urlIssuesForView, type RegistryHealthFilter } from "../marketUrlState";
 import { RuntimeStatusBadge } from "../runtime/RuntimeStatusBadge";
-import { GlobalBackendFormModal, type GlobalRegistryEditTarget } from "../GlobalBackendFormModal";
+import {
+  ConnectInferenceServiceModal,
+  type GlobalRegistryEditTarget,
+} from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import {
   useDrainPoolMember,
   useCreateServicePool,
@@ -578,7 +581,8 @@ export function ServicePoolsSection({
 
       <InstanceConfirmDialog confirm={confirm} scope={scope} onClose={() => setConfirm(null)} />
 
-      <GlobalBackendFormModal
+      <ConnectInferenceServiceModal
+        key={editOpen ? editTarget?.id : undefined}
         open={editOpen}
         backend={editTarget}
         onClose={() => setEditOpen(false)}

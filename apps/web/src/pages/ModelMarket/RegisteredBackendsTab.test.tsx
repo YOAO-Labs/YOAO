@@ -362,6 +362,7 @@ describe("RegisteredBackendsTab consolidated view", () => {
       expect.stringContaining("项目绑定"),
       expect.stringContaining("GPU 资源"),
     ]);
+    expect(screen.queryByRole("tab", { name: /远端数据通道/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /^实例/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /问题中心/ })).not.toBeInTheDocument();
 
@@ -594,5 +595,126 @@ describe("RegisteredBackendsTab consolidated view", () => {
     expect(pluginMarketLink).toHaveAttribute("href", "/plugins?tab=governance");
     expect(screen.queryByRole("button", { name: /注册实例/ })).not.toBeInTheDocument();
     expect(await screen.findByText(/请前往「插件市场」安装或连接推理服务/)).toBeVisible();
+  });
+
+  it("falls back to pools without firing channel queries when visiting removed ?registry_view=channels", async () => {
+    seedAuthUser(createTestUser({ role: "super_admin" }));
+    registerRegistryHandlers();
+    let listCalls = 0;
+    server.use(
+      http.get("*/api/v1/admin/inference-data-channels", () => {
+        listCalls += 1;
+        return HttpResponse.json({ items: [] });
+      }),
+    );
+
+    renderWithProviders(<RegisteredBackendsTab />, {
+      initialEntries: ["/model-market?tab=registry&registry_view=channels"],
+    });
+
+    expect(await screen.findByRole("table", { name: "服务池与实例" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: /远端数据通道/ })).not.toBeInTheDocument();
+    expect(listCalls).toBe(0);
+  });
+
+  it("mounts single-instance return path diagnostics inside InstanceDetailSheet only for super_admin and skips retired backends", async () => {
+    seedAuthUser(createTestUser({ role: "super_admin" }));
+    let listCalls = 0;
+    const detailCalls: string[] = [];
+    registerRegistryHandlers();
+    server.use(
+      http.get("*/api/v1/admin/inference-data-channels", () => {
+        listCalls += 1;
+        return HttpResponse.json({ items: [] });
+      }),
+      http.get("*/api/v1/admin/inference-data-channels/:registryId", ({ params }) => {
+        detailCalls.push(String(params.registryId));
+        return HttpResponse.json({
+          registry_id: String(params.registryId),
+          name: "yolo",
+          endpoint_url: "http://10.0.4.11:8003",
+          is_remote: true,
+          has_ssh_target: false,
+          installation_id: null,
+          connection_state: "return_unreachable",
+          channel_epoch: 1,
+          active_input_grants: 0,
+          reachability: {
+            platform_to_model_ok: true,
+            platform_to_model_detail: "HTTP 200",
+            model_to_input_ok: false,
+            model_to_input_mode: "blocked",
+            model_to_input_detail: "未配置",
+          },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<RegisteredBackendsTab />, {
+      initialEntries: ["/model-market?tab=registry&registry_view=instances&instance_id=bk-yolo-1"],
+    });
+
+    const diagRegion = await screen.findByRole("region", { name: "样本回程诊断" });
+    expect(detailCalls).toEqual([]);
+    expect(listCalls).toBe(0);
+
+    await user.click(within(diagRegion).getByRole("button", { name: "查看回程诊断" }));
+    await waitFor(() => {
+      expect(detailCalls).toEqual(["bk-yolo-1"]);
+    });
+    expect(listCalls).toBe(0);
+  });
+
+  it("redirects project_admin away from ?registry_view=channels before mounting or firing any channel query", async () => {
+    seedAuthUser(createTestUser({ role: "project_admin" }));
+    let anyChannelCalls = 0;
+    registerRegistryHandlers();
+    server.use(
+      http.get("*/api/v1/admin/inference-data-channels", () => {
+        anyChannelCalls += 1;
+        return HttpResponse.json({ items: [] });
+      }),
+      http.get("*/api/v1/admin/inference-data-channels/:registryId", () => {
+        anyChannelCalls += 1;
+        return HttpResponse.json({ detail: "forbidden" }, { status: 403 });
+      }),
+    );
+
+    renderWithProviders(<RegisteredBackendsTab />, {
+      initialEntries: ["/model-market?tab=registry&registry_view=channels&instance_id=bk-yolo-1"],
+    });
+
+    expect(await screen.findByRole("table", { name: "服务池与实例" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: /远端数据通道/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).not.toBeInTheDocument();
+    expect(anyChannelCalls).toBe(0);
+  });
+
+  it("hides return path diagnostics in InstanceDetailSheet for retired plugin backends", async () => {
+    seedAuthUser(createTestUser({ role: "super_admin" }));
+    let anyChannelCalls = 0;
+    registerRegistryHandlers({
+      backends: [
+        makeBackend({
+          id: "bk-yolo-1",
+          extra_params: { plugin: { status: "retired", manifest: { plugin_id: "yolo" } } },
+        }),
+      ],
+    });
+    server.use(
+      http.get("*/api/v1/admin/inference-data-channels/:registryId", () => {
+        anyChannelCalls += 1;
+        return HttpResponse.json({ detail: "not found" }, { status: 404 });
+      }),
+    );
+
+    renderWithProviders(<RegisteredBackendsTab />, {
+      initialEntries: ["/model-market?tab=registry&registry_view=instances&instance_id=bk-yolo-1"],
+    });
+
+    expect(await screen.findByRole("link", { name: /在插件详情页查看完整运维/ })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).not.toBeInTheDocument();
+    expect(anyChannelCalls).toBe(0);
   });
 });

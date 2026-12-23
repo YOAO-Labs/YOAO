@@ -8,35 +8,38 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from app.db.models.async_job import AsyncJob
+from app.db.models.training_preview import TrainingPreview, TrainingPreviewResourceLease
+from app.db.models.training_run import TrainingResourceLease
+from app.schemas.training_preview import PreviewClaim, PreviewFinish, PreviewUploads
+from app.schemas.training_run import ExecutorFence
+from app.services import training_artifacts
+from app.services import training_previews as service
+from app.services.training_datasets import bind_training_authority
+from app.services.training_preview_data import get_preview
 from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import select
 from training_contract.preview import POLICY, POLICY_DIGEST
 from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
 
-from tests.trainer_plugin_fixtures import (
-    DEFAULT_TEST_BASE_ASSET_SHAS,
-    ULTRALYTICS_VERSION,
-    closed_mosaic,
-    ultralytics_schema,
-)
-
-from app.db.models.async_job import AsyncJob
-from app.db.models.training_preview import TrainingPreview, TrainingPreviewResourceLease
-from app.db.models.training_run import TrainingResourceLease
-from app.schemas.training_preview import PreviewClaim, PreviewFinish, PreviewUploads
-from app.schemas.training_run import ExecutorFence
-from app.services import training_artifacts, training_previews as service
-from app.services.training_preview_data import get_preview
-from app.services.training_datasets import bind_training_authority
 from tests.factory import create_membership, create_project
 from tests.test_training_dataset_analysis import inputs
 from tests.test_training_runs import (
     GPU,
     IMAGE,
+    PREVIEW_TOKEN,
     TOKEN,
     ready_dataset,
+)
+from tests.test_training_runs import (
     training_config as training_config,
+)
+from tests.trainer_plugin_fixtures import (
+    DEFAULT_TEST_BASE_ASSET_SHAS,
+    ULTRALYTICS_VERSION,
+    closed_mosaic,
+    ultralytics_schema,
 )
 
 
@@ -485,7 +488,7 @@ async def test_internal_preview_http_responses_preserve_idle_lost_stop_and_recei
     _project, dataset, path, headers, body = await preview(
         db_session, httpx_client, super_admin, create=False
     )
-    executor_headers = {"x-training-executor-token": TOKEN}
+    executor_headers = {"x-training-executor-token": PREVIEW_TOKEN}
     claim = claim_body()
     claim_path = "/api/v1/internal/training/previews/claim"
 
@@ -495,7 +498,7 @@ async def test_internal_preview_http_responses_preserve_idle_lost_stop_and_recei
         json=claim.model_dump(mode="json"),
     )
     assert idle.status_code == 200
-    assert idle.json() == {"assignment": None}
+    assert idle.json() == {"assignment": None, "approved_local_plugins": []}
 
     created = await httpx_client.post(path, headers=headers, json=body)
     assert created.status_code == 202, created.text
@@ -634,7 +637,7 @@ async def test_dense_256_box_report_publishes_and_cache_still_verifies_storage(
         db_session, httpx_client, super_admin, boxes=256
     )
     claim = claim_body()
-    executor_headers = {"x-training-executor-token": TOKEN}
+    executor_headers = {"x-training-executor-token": PREVIEW_TOKEN}
     claim_response = await httpx_client.post(
         "/api/v1/internal/training/previews/claim",
         headers=executor_headers,
@@ -952,8 +955,10 @@ async def test_api_key_scopes_and_revocation_are_rechecked_during_execution(
 async def test_slow_expired_storage_cleanup_does_not_block_active_cpu_heartbeat(
     test_engine,
     monkeypatch,
+    tmp_path,
 ):
     import asyncio
+    import hashlib
     import threading
 
     from sqlalchemy import delete, text
@@ -965,6 +970,7 @@ async def test_slow_expired_storage_cleanup_does_not_block_active_cpu_heartbeat(
     from app.db.models.training_dataset import TrainingDatasetVersion
     from app.db.models.user import User
     from app.schemas.training_preview import TrainingPreviewCreate
+    from app.services import training_node_registry as node_registry_mod
     from app.services import training_runs as training_service
     from tests.factory import create_user
     from tests.trainer_plugin_fixtures import seed_enabled_trainer_plugin
@@ -973,9 +979,30 @@ async def test_slow_expired_storage_cleanup_does_not_block_active_cpu_heartbeat(
 
     mock_legacy_transport(monkeypatch)
     monkeypatch.setattr(settings, "training_enabled", True)
-    monkeypatch.setattr(settings, "training_executor_token", TOKEN)
     monkeypatch.setattr(settings, "training_gpu_uuid", GPU)
     monkeypatch.setattr(settings, "training_node_id", "test")
+    reg_path = tmp_path / "training_nodes.json"
+    monkeypatch.setattr(
+        node_registry_mod,
+        "training_nodes_registry_path",
+        lambda base_dir=None: reg_path,
+    )
+    reg = node_registry_mod.TrainingNodeRegistry()
+    reg.provision_node(
+        node_id="test",
+        host="127.0.0.1",
+        install_mode="local",
+        api_base_url="http://127.0.0.1:8000",
+        gpus=[{"physical_gpu_uuid": GPU, "name": "Test GPU"}],
+        cpu_slots=0,
+        state_root=str(tmp_path / "state"),
+    )
+    state = reg._read_raw()
+    for slot in state["nodes"]["test"]["slots"]:
+        token = {"training": TOKEN, "preview": PREVIEW_TOKEN}[slot["purpose"]]
+        slot["token_sha256"] = hashlib.sha256(token.encode("ascii")).hexdigest()
+        slot["installed"] = True
+    reg._write_raw(state)
     monkeypatch.setattr(
         training_service,
         "internal_download",

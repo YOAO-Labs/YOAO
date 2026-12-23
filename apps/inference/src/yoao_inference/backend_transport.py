@@ -4,12 +4,12 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Callable, Protocol
 
 import httpx
-from yoao_protocol_v2.backend_auth import managed_provider
 from yoao_protocol_v2.predict import normalize_context_task
 from yoao_task_contract import (
     TASK_ALIASES,
@@ -20,6 +20,7 @@ from yoao_task_contract import (
 )
 from yoao_protocol_v2.lifecycle import (
     AdmissionScope,
+    DIRECT_BOOT_ID_HEADER,
     DrainTransitionResponse,
     GPU_ADMISSION_TOKEN_HEADER,
     GPU_GENERATION_HEADER,
@@ -38,10 +39,9 @@ from .capabilities import resolve_model_task
 from .plugin_credential_crypto import resolve_endpoint_auth_token
 from .host_guard import (
     build_pinned_http_transport,
-    effective_inference_security_profile,
-    env_host_allowlists,
-    is_external_connect_extra_params,
-    parse_allowlist_env,
+    env_trusted_internal_networks,
+    parse_trusted_internal_networks,
+    resolve_inference_security_profile,
 )
 from .request_tracking import GPU_UNLOAD_ROUTE_EXTENSION, RequestContext, http_client
 
@@ -248,11 +248,12 @@ def get_semaphore(backend_id: str | None, max_cc: int) -> asyncio.Semaphore | No
     if loop_semaphores is None:
         loop_semaphores = {}
         setattr(loop, _SEMAPHORE_CACHE_ATTR, loop_semaphores)
-    sem = loop_semaphores.get(backend_id)
-    if sem is None:
-        sem = asyncio.Semaphore(max(1, int(max_cc)))
-        loop_semaphores[backend_id] = sem
-    return sem
+    limit = max(1, int(max_cc))
+    cached = loop_semaphores.get(backend_id)
+    if cached is None or cached[0] != limit:
+        cached = (limit, asyncio.Semaphore(limit))
+        loop_semaphores[backend_id] = cached
+    return cached[1]
 
 
 @dataclass
@@ -300,41 +301,27 @@ class BackendTransport:
         )
 
     def _pinned_transport(self) -> httpx.AsyncBaseTransport:
-        effective_profile = effective_inference_security_profile(
+        profile = resolve_inference_security_profile(
             getattr(self.options, "plugin_security_profile", None),
-            lan_policy_enabled=getattr(self.options, "plugin_lan_policy_enabled", None),
         )
-        enforce_allowlists = (
-            is_external_connect_extra_params(self._extra_params)
-            and effective_profile == "strict"
+        plugin_block = (
+            self._extra_params.get("plugin")
+            if isinstance(self._extra_params, dict)
+            else None
         )
-        if enforce_allowlists:
-            opt_private = getattr(
-                self.options, "inference_plugin_private_host_allowlist", None
-            )
-            opt_loopback = getattr(
-                self.options, "inference_plugin_loopback_host_allowlist", None
-            )
-            if opt_private is None or opt_loopback is None:
-                env_private, env_loopback = env_host_allowlists()
-            else:
-                env_private, env_loopback = (), ()
-            private_allowlist = (
-                parse_allowlist_env(opt_private)
-                if opt_private is not None
-                else env_private
-            )
-            loopback_allowlist = (
-                parse_allowlist_env(opt_loopback)
-                if opt_loopback is not None
-                else env_loopback
-            )
-        else:
-            private_allowlist, loopback_allowlist = (), ()
+        is_managed = isinstance(plugin_block, dict) and plugin_block.get(
+            "execution_mode"
+        ) in {"container", "uv_venv"}
+        opt_trusted = getattr(self.options, "trusted_internal_networks", None)
+        trusted = (
+            parse_trusted_internal_networks(opt_trusted)
+            if opt_trusted is not None
+            else env_trusted_internal_networks()
+        )
         return build_pinned_http_transport(
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=enforce_allowlists,
+            security_profile=profile,
+            trusted_internal_networks=trusted,
+            is_managed_local=is_managed,
         )
 
     def _http_client(self, *, dispatch_grant=None, **kwargs):
@@ -395,6 +382,34 @@ class BackendTransport:
             headers[GPU_ADMISSION_TOKEN_HEADER] = grant.admission_token
         return headers
 
+    def _prediction_headers(self, grant: BackendDispatchGrant | None) -> dict[str, str]:
+        headers = self._headers(grant)
+        plugin = self._extra_params.get("plugin")
+        if isinstance(plugin, Mapping) and plugin.get("execution_mode") == "direct":
+            lifecycle = self._extra_params.get("plugin_lifecycle")
+            activation = (
+                lifecycle.get("activation") if isinstance(lifecycle, Mapping) else None
+            )
+            residency = (self._backend.health_meta or {}).get("residency")
+            boot_id = (
+                activation.get("boot_id") if isinstance(activation, Mapping) else None
+            )
+            if (
+                plugin.get("installation_id") != self.backend_id
+                or plugin.get("status") != "active"
+                or not isinstance(activation, Mapping)
+                or activation.get("endpoint") != self.base_url
+                or not isinstance(residency, Mapping)
+                or not isinstance(boot_id, str)
+                or not boot_id
+                or boot_id != residency.get("boot_id")
+            ):
+                raise self.error_factory(
+                    status_code=409, detail={"error_code": "plugin_endpoint_mismatch"}
+                )
+            headers[DIRECT_BOOT_ID_HEADER] = boot_id
+        return headers
+
     def _raise_for_backend_status(self, response: httpx.Response) -> None:
         raise_for_backend_status(response, error_factory=self.error_factory)
 
@@ -447,10 +462,6 @@ class BackendTransport:
         ):
             raise ValueError(
                 "gpu_health_challenge must be 64 lowercase hexadecimal characters"
-            )
-        if managed_provider(self.auth_method) is not None and not self.auth_token:
-            raise ValueError(
-                "managed backend credentials were not materialized before capture"
             )
         base_headers = self._headers()
         headers = dict(base_headers)
@@ -597,14 +608,14 @@ class BackendTransport:
                             resp = await client.post(
                                 f"{self.base_url}/predict",
                                 json=payload,
-                                headers=self._headers(grant),
+                                headers=self._prediction_headers(grant),
                             )
                         else:
                             async with client.stream(
                                 "POST",
                                 f"{self.base_url}/predict",
                                 json=payload,
-                                headers=self._headers(grant),
+                                headers=self._prediction_headers(grant),
                             ) as streamed:
                                 resp = await self._bounded_stream_response(
                                     streamed,
@@ -675,7 +686,7 @@ class BackendTransport:
                         ) as client:
                             request_kwargs = {
                                 "json": {"task": task_data, "context": context},
-                                "headers": self._headers(grant),
+                                "headers": self._prediction_headers(grant),
                             }
                             if max_response_bytes is None:
                                 resp = await client.post(

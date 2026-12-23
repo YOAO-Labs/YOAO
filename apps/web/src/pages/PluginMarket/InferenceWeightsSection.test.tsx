@@ -13,6 +13,7 @@ import {
   adminPluginDeploymentsApi,
   type PluginDeployerNodeOut,
 } from "@/api/adminPluginDeployments";
+import { adminRemoteNodesApi } from "@/api/adminRemoteNodes";
 import { apiClient } from "@/api/client";
 import { buildInstallation, buildJob, buildStatus } from "./inferenceUpdateFixtures";
 import type { WeightPlan } from "./inferenceWeights";
@@ -258,7 +259,8 @@ describe("managed uv model weights", () => {
     expect(screen.getByRole("button", { name: "下载并授权" })).toBeDisabled();
   });
 
-  it("uses one-time SSH reauthentication and does not present a failed job as an approval", async () => {
+  it("submits paired remote_node_id directly for SSH weights without credential prompts and does not present a failed job as an approval", async () => {
+    const remoteNodeId = "11111111-2222-4333-8444-555555555555";
     const ssh = {
       installation_id: "A",
       ssh_host: "node.example",
@@ -268,6 +270,28 @@ describe("managed uv model weights", () => {
       runtime_mode: "uv_venv" as const,
       expected_host_key_fingerprint: `SHA256:${"g".repeat(43)}`,
     };
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
+      items: [
+        {
+          id: remoteNodeId,
+          name: "remote-gpu",
+          ssh_host: "node.example",
+          ssh_port: 22,
+          ssh_username: "deploy",
+          host_key_fingerprint: ssh.expected_host_key_fingerprint,
+          host_key_type: "ssh-ed25519",
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+          ssh_key_fingerprint: "SHA256:keyfp",
+          ssh_key_comment: "yoao",
+          key_generation: 1,
+          status: "paired",
+          remote_cleanup_status: "none",
+          created_at: "2026-12-18T10:00:00Z",
+          updated_at: "2026-12-18T10:00:00Z",
+          has_private_key: true,
+        },
+      ],
+    });
     const sshJob = { ...job, action: "manage_inference_ssh" as const };
     const post = vi.spyOn(apiClient, "silentPost").mockResolvedValue(sshJob);
     vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
@@ -276,14 +300,12 @@ describe("managed uv model weights", () => {
       error: "权重校验失败",
     });
     renderDetail({ nodes: [other, { ...owner, ssh_targets: [ssh] }] });
-    fireEvent.click(await screen.findByRole("checkbox", { name: /size=small/ }));
+    const smallBox = await screen.findByRole("checkbox", { name: /size=small/ });
+    await waitFor(() => expect(smallBox).toBeEnabled());
+    fireEvent.click(smallBox);
     fireEvent.click(screen.getByRole("checkbox", { name: /我已阅读/ }));
     fireEvent.click(screen.getByRole("button", { name: "下载并授权" }));
-    expect(post).not.toHaveBeenCalled();
-    fireEvent.change(await screen.findByLabelText("临时 SSH 密码"), {
-      target: { value: "one-time-only" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "确认并执行权重任务" }));
+    expect(screen.queryByLabelText("临时 SSH 密码")).toBeNull();
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/admin/plugin-deployments/jobs", {
         action: "manage_inference_ssh",
@@ -294,14 +316,7 @@ describe("managed uv model weights", () => {
           expected_revision: 2,
           operation: "prepare_weights",
           runtime_mode: "uv_venv",
-          ssh_host: "node.example",
-          ssh_port: 22,
-          ssh_username: "deploy",
-          expected_host_key_fingerprint: ssh.expected_host_key_fingerprint,
-          auth_method: "password",
-          ssh_password: "one-time-only",
-          ssh_private_key: null,
-          ssh_passphrase: null,
+          remote_node_id: remoteNodeId,
           weights: {
             expected_asset_revision: 6,
             descriptor_sha256: "e".repeat(64),

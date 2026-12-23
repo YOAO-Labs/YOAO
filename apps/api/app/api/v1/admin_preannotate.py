@@ -316,27 +316,57 @@ async def list_preannotate_project_summary(
     if not projects:
         return PreannotateProjectSummaryResponse(items=[])
 
+    from app.services.inference_project_availability import is_personal_edition
     from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.ml_backend import MLBackendService
 
     topology_data = InferenceTopologyData(db)
-    all_project_ids = [project.id for project in projects]
-    enabled_project_ids: set[uuid.UUID] = set()
-    for start in range(0, len(all_project_ids), 500):
-        enabled_project_ids.update(
-            await topology_data.enabled_project_ids(
-                all_project_ids[start : start + 500]
+    if is_personal_edition():
+        ml_svc = MLBackendService(db)
+        enabled_projects: list[Project] = []
+        for project in projects:
+            if await ml_svc.list_enabled_for_project(project.id):
+                enabled_projects.append(project)
+        projects = enabled_projects
+    else:
+        all_project_ids = [project.id for project in projects]
+        enabled_project_ids: set[uuid.UUID] = set()
+        for start in range(0, len(all_project_ids), 500):
+            enabled_project_ids.update(
+                await topology_data.enabled_project_ids(
+                    all_project_ids[start : start + 500]
+                )
             )
-        )
-    projects = [project for project in projects if project.id in enabled_project_ids]
+        projects = [
+            project for project in projects if project.id in enabled_project_ids
+        ]
     if not projects:
         return PreannotateProjectSummaryResponse(items=[])
     project_ids = [project.id for project in projects]
 
-    backend_facts = []
-    for start in range(0, len(project_ids), 500):
-        backend_facts.extend(
-            await topology_data.project_backend_facts(project_ids[start : start + 500])
-        )
+    if is_personal_edition():
+        from yoao_inference_contract.topology import ProjectBackendFact
+
+        ml_svc = MLBackendService(db)
+        backend_facts = []
+        for pid in project_ids:
+            for reg in await ml_svc.list_enabled_for_project(pid):
+                backend_facts.append(
+                    ProjectBackendFact(
+                        project_id=pid,
+                        registry_id=reg.id,
+                        state=reg.state,
+                        health_meta=reg.health_meta,
+                    )
+                )
+    else:
+        backend_facts = []
+        for start in range(0, len(project_ids), 500):
+            backend_facts.extend(
+                await topology_data.project_backend_facts(
+                    project_ids[start : start + 500]
+                )
+            )
     bres = await db.execute(
         select(batch_row.project_id, batch_row.status, func.count(batch_row.id))
         .where(batch_row.project_id.in_(project_ids))

@@ -1,108 +1,103 @@
-"""Super-admin REST endpoints for external format adapter plugins."""
+"""Super-admin REST endpoints for stdio format adapter plugins and built-in format governance."""
 
 from __future__ import annotations
 
+import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.enums import UserRole
+from app.deps import get_db, require_roles
 from app.modules.labeling.format_adapter_contract import (
+    FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
     FormatAdapterManifestV1,
     FormatAdapterPluginRecord,
-    FormatAdapterSetupResponseV2,
-    builtin_format_disable_blocker_reason,
     merge_option_schemas,
-    validate_description,
-    validate_display_name,
-    validate_format_id,
-    validate_homepage_url,
-    validate_manifest_matches_setup,
-)
-from app.modules.labeling.format_adapter_security import (
-    FormatAdapterCryptoError,
-    FormatAdapterHostDenied,
-    FormatAdapterHttpError,
-    FormatAdapterKeyNotConfigured,
-    adapter_token_sha256,
-    decrypt_adapter_token,
-    encrypt_adapter_token,
-    validate_adapter_endpoint_url,
-    validate_adapter_token_plaintext,
 )
 from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
 )
-
-from app.db.enums import UserRole
-from app.deps import get_db, require_roles
 from app.services.audit import AuditService
+from app.services.format_adapter_artifacts import (
+    FormatAdapterArtifactError,
+    commit_immutable_artifact,
+    compute_directory_source_digest,
+    load_and_validate_package_manifest,
+    official_format_adapter_source_dir,
+    remove_installed_artifact,
+)
+from app.services.format_adapter_bundle_staging import (
+    FormatAdapterBundleError,
+    MAX_BUNDLE_ARCHIVE_BYTES,
+    StagedFormatAdapterBundleOut,
+    delete_staged_format_adapter_bundle,
+    load_staged_format_adapter_bundle,
+    stage_uploaded_format_adapter_bundle,
+    stage_url_format_adapter_bundle,
+)
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.mask_formats.catalog import registry as format_registry
-from app.services.mask_formats.contracts import FormatDescriptor
+from app.services.mask_formats.contracts import FormatDescriptor, canonical_digest
 from app.services.mask_formats.dynamic_registry import (
-    build_format_adapter_http_client,
-    format_adapter_encryption_key,
     get_builtin_record,
     list_builtin_format_records,
     transition_builtin_family,
 )
-from app.services.plugin_egress_settings import get_format_adapter_allowlists
+from app.services.mask_formats.stdio_runner import (
+    IsolationBackendKind,
+    probe_isolation_environment,
+)
+from app.services.plugin_egress_settings import (
+    get_inference_security_profile,
+    get_trusted_internal_networks,
+)
 
 router = APIRouter()
 
 
-def _encrypt_or_503(plaintext: str) -> tuple[str, str]:
-    try:
-        validated = validate_adapter_token_plaintext(plaintext)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    try:
-        key = format_adapter_encryption_key()
-        return encrypt_adapter_token(validated, key), adapter_token_sha256(validated)
-    except (FormatAdapterKeyNotConfigured, ValueError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
-
-
-def _decrypt_or_503(ciphertext: str | None) -> str:
-    try:
-        return decrypt_adapter_token(ciphertext or "", format_adapter_encryption_key())
-    except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
-
-
-class RegisterFormatAdapterRequest(BaseModel):
+class FormatAdapterEnvironmentOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    endpoint_url: StrictStr = Field(min_length=1, max_length=512)
-    auth_token: StrictStr = Field(min_length=1, max_length=4096)
-    mode: Literal["direct", "managed"] = "direct"
-    source_tier: Literal["official", "third_party"] = "third_party"
+    protocol_version: Literal["yoao-format-adapter/stdio-v1"] = (
+        FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+    )
+    official_backend: IsolationBackendKind
+    official_network_isolated: bool
+    third_party_backend: IsolationBackendKind
+    third_party_available: bool
+    third_party_unavailable_reason: str | None = None
+    runner_id: str | None = None
+
+
+class StageFormatAdapterUrlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: StrictStr = Field(min_length=1, max_length=2048)
+
+
+class InstallStagedFormatAdapterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bundle_id: StrictStr = Field(min_length=1, max_length=64)
+    confirmation_digest: StrictStr = Field(min_length=64, max_length=64)
     activate: bool = True
-    manifest: dict[str, Any] | None = None
-    display_name: StrictStr | None = None
-    description: StrictStr | None = None
-    homepage: StrictStr | None = None
+    idempotency_key: StrictStr | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    replace_existing: bool = False
+    expected_installation_id: uuid.UUID | None = None
+    expected_revision: StrictInt | None = Field(default=None, ge=1, le=2_147_483_647)
 
 
 class TransitionFormatAdapterRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_revision: StrictInt = Field(ge=1, le=2_147_483_647)
-
-
-class FormatAdapterProbeResponse(BaseModel):
-    format_id: str
-    healthy: bool
-    setup_ok: bool
-    protocol_version: str | None = None
-    adapter_version: str | None = None
-    manifest_version: str | None = None
-    media_types: list[str] = Field(default_factory=list)
-    capabilities: list[str] = Field(default_factory=list)
-    detail: str | None = None
+    expected_installation_id: uuid.UUID | None = None
 
 
 def _get_builtin_descriptor(format_id: str) -> FormatDescriptor | None:
@@ -110,6 +105,88 @@ def _get_builtin_descriptor(format_id: str) -> FormatDescriptor | None:
         return format_registry.get(format_id).descriptor
     except ValueError:
         return None
+
+
+def _build_register_payload(
+    *,
+    parsed: FormatAdapterManifestV1,
+    manifest_obj: dict[str, Any],
+    source_tier: Literal["official", "third_party"],
+    installation_id: uuid.UUID,
+    artifact_sha256: str,
+    artifact_path: str,
+    source_origin: dict[str, Any],
+    activate: bool = True,
+    idempotency_key: str | None = None,
+    idempotency_fingerprint: str | None = None,
+    replace_existing: bool = False,
+    expected_installation_id: uuid.UUID | None = None,
+    expected_revision: int | None = None,
+) -> dict[str, Any]:
+    ext = parsed.extension
+    import_spec_dict = (
+        ext.import_spec.model_dump(mode="json") if ext.import_spec is not None else None
+    )
+    export_spec_dict = (
+        ext.export_spec.model_dump(mode="json") if ext.export_spec is not None else None
+    )
+    merged_options = merge_option_schemas(
+        import_spec_dict.get("options") if import_spec_dict else None,
+        export_spec_dict.get("options") if export_spec_dict else None,
+    )
+    payload: dict[str, Any] = {
+        "installation_id": str(installation_id),
+        "plugin_id": parsed.plugin_id,
+        "format_id": ext.format_id,
+        "display_name": parsed.display_name or ext.format_id,
+        "description": parsed.description,
+        "homepage": parsed.homepage,
+        "source_tier": source_tier,
+        "status": "active" if activate else "prepared",
+        "protocol_version": FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
+        "adapter_version": ext.adapter_version,
+        "manifest_version": ext.manifest_version,
+        "media_types": list(ext.media_types),
+        "capabilities": list(parsed.capabilities),
+        "option_schema": merged_options,
+        "group": ext.group,
+        "group_label": ext.group_label,
+        "group_description": ext.group_description,
+        "import_spec": import_spec_dict,
+        "export_spec": export_spec_dict,
+        "entrypoint": list(parsed.entrypoint),
+        "artifact_sha256": artifact_sha256,
+        "artifact_path": artifact_path,
+        "source_origin": source_origin,
+        "manifest": manifest_obj,
+        "replace_existing": replace_existing,
+    }
+    if idempotency_key:
+        payload["idempotency_key"] = idempotency_key
+        payload["idempotency_fingerprint"] = idempotency_fingerprint
+    if expected_installation_id is not None:
+        payload["expected_installation_id"] = str(expected_installation_id)
+    if expected_revision is not None:
+        payload["expected_revision"] = expected_revision
+    return payload
+
+
+@router.get(
+    "/admin/format-adapters/environment",
+    response_model=FormatAdapterEnvironmentOut,
+)
+async def get_format_adapter_environment(
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> FormatAdapterEnvironmentOut:
+    info = probe_isolation_environment()
+    return FormatAdapterEnvironmentOut(
+        official_backend=info.official_backend,
+        official_network_isolated=info.official_network_isolated,
+        third_party_backend=info.third_party_backend,
+        third_party_available=info.third_party_available,
+        third_party_unavailable_reason=info.third_party_unavailable_reason,
+        runner_id=info.runner_id,
+    )
 
 
 @router.get(
@@ -122,10 +199,10 @@ async def list_format_adapter_plugins(
     db: AsyncSession = Depends(get_db),
 ) -> list[FormatAdapterPluginRecord]:
     builtin_records = await list_builtin_format_records(db)
-    remote_records = await FormatAdapterStorePostgresData(db).list_plugins(
+    external_records = await FormatAdapterStorePostgresData(db).list_plugins(
         include_retired=include_retired
     )
-    return [*builtin_records, *remote_records]
+    return [*builtin_records, *external_records]
 
 
 @router.get(
@@ -147,172 +224,117 @@ async def get_format_adapter_plugin(
 
 
 @router.post(
-    "/admin/format-adapters",
+    "/admin/format-adapters/official/{plugin_id}/enable",
     response_model=FormatAdapterPluginRecord,
-    status_code=201,
 )
-async def register_format_adapter_plugin(
-    body: RegisterFormatAdapterRequest,
+async def enable_official_format_adapter(
+    plugin_id: str,
     request: Request,
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterPluginRecord:
-    parsed_manifest: FormatAdapterManifestV1 | None = None
-    if body.mode == "managed":
-        if body.manifest is None:
-            raise HTTPException(
-                status_code=422, detail="managed mode requires manifest"
-            )
-        try:
-            parsed_manifest = FormatAdapterManifestV1.model_validate(body.manifest)
-        except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if parsed_manifest.artifact is None:
-            raise HTTPException(
-                status_code=422,
-                detail="managed manifest must bind an @sha256: artifact digest",
-            )
-    elif body.manifest is not None:
-        try:
-            parsed_manifest = FormatAdapterManifestV1.model_validate(body.manifest)
-        except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    host_allowlist, insecure_hosts = await get_format_adapter_allowlists(db)
     try:
-        validate_adapter_endpoint_url(
-            body.endpoint_url,
-            host_allowlist=host_allowlist,
-            allow_insecure_http_hosts=insecure_hosts,
-        )
-    except FormatAdapterHostDenied as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        source_dir = official_format_adapter_source_dir(plugin_id)
+        parsed, manifest_obj, _ = load_and_validate_package_manifest(source_dir)
+        source_digest = compute_directory_source_digest(source_dir)
+    except FormatAdapterArtifactError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
 
-    ciphertext, token_sha256 = _encrypt_or_503(body.auth_token)
-    client = build_format_adapter_http_client(
-        host_allowlist=host_allowlist,
-        allow_insecure_http_hosts=insecure_hosts,
+    store = FormatAdapterStorePostgresData(db)
+    existing = await store.get_plugin(parsed.extension.format_id)
+
+    if (
+        existing is not None
+        and existing.source_tier == "official"
+        and existing.protocol_version == FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+        and existing.artifact_sha256 == source_digest
+    ):
+        if existing.status == "active":
+            return existing
+        if existing.status in {"prepared", "disabled"}:
+            record = await store.transition_plugin(
+                {
+                    "format_id": existing.format_id,
+                    "expected_revision": existing.revision,
+                    "expected_installation_id": str(existing.installation_id)
+                    if existing.installation_id
+                    else None,
+                    "target_status": "active",
+                }
+            )
+            await AuditService.log(
+                db,
+                actor=admin,
+                action="format_adapter_plugin.activate",
+                target_type="format_adapter_plugin",
+                target_id=record.format_id,
+                request=request,
+                detail={
+                    "format_id": record.format_id,
+                    "installation_id": str(record.installation_id),
+                    "revision": record.revision,
+                    "source_tier": "official",
+                },
+            )
+            await db.commit()
+            return record
+
+    installation_id = uuid.uuid4()
+    try:
+        artifact_rel_path, _ = commit_immutable_artifact(
+            source_dir,
+            installation_id=str(installation_id),
+            expected_digest=source_digest,
+        )
+    except FormatAdapterArtifactError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
+
+    replace_existing = existing is not None and not (
+        existing.status == "retired"
+        and existing.protocol_version != FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+    )
+    payload = _build_register_payload(
+        parsed=parsed,
+        manifest_obj=manifest_obj,
+        source_tier="official",
+        installation_id=installation_id,
+        artifact_sha256=source_digest,
+        artifact_path=artifact_rel_path,
+        source_origin={"kind": "official_catalog", "plugin_id": parsed.plugin_id},
+        activate=True,
+        replace_existing=replace_existing,
+        expected_installation_id=existing.installation_id
+        if replace_existing and existing
+        else None,
+        expected_revision=existing.revision if replace_existing and existing else None,
     )
     try:
-        setup = await client.fetch_setup(body.endpoint_url, body.auth_token)
-    except FormatAdapterHostDenied as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    except FormatAdapterHttpError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
-
-    if parsed_manifest is not None:
-        try:
-            validate_manifest_matches_setup(parsed_manifest, setup)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    try:
-        validate_format_id(setup.format_id)
-        display_name = validate_display_name(
-            body.display_name
-            or (parsed_manifest.display_name if parsed_manifest else None)
-            or setup.display_name
-        )
-        description = validate_description(
-            body.description
-            if body.description is not None
-            else (
-                parsed_manifest.description
-                if parsed_manifest and parsed_manifest.description is not None
-                else setup.description
-            )
-        )
-        homepage = validate_homepage_url(
-            body.homepage
-            if body.homepage is not None
-            else (
-                parsed_manifest.homepage
-                if parsed_manifest and parsed_manifest.homepage is not None
-                else setup.homepage
-            )
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    if isinstance(setup, FormatAdapterSetupResponseV2):
-        import_spec = (
-            setup.import_spec.model_dump(mode="json")
-            if setup.import_spec is not None
-            else (
-                {"accept": [], "options": {}}
-                if "import" in setup.capabilities
-                else None
-            )
-        )
-        export_spec = (
-            setup.export_spec.model_dump(mode="json")
-            if setup.export_spec is not None
-            else (
-                {"options": {}, "includes_media": False}
-                if "export" in setup.capabilities
-                else None
-            )
-        )
-        option_schema = merge_option_schemas(
-            (import_spec or {}).get("options"),
-            (export_spec or {}).get("options"),
-        )
-        group = setup.group
-        group_label = setup.group_label
-        group_description = setup.group_description
-    else:
-        import_spec = None
-        export_spec = None
-        option_schema = setup.option_schema
-        group = None
-        group_label = None
-        group_description = None
-
-    try:
-        record = await FormatAdapterStorePostgresData(db).register_plugin(
-            {
-                "format_id": setup.format_id,
-                "display_name": display_name,
-                "description": description,
-                "homepage": homepage,
-                "source_tier": body.source_tier,
-                "mode": body.mode,
-                "status": "active" if body.activate else "prepared",
-                "endpoint_url": body.endpoint_url,
-                "auth_token_ciphertext": ciphertext,
-                "auth_token_sha256": token_sha256,
-                "protocol_version": setup.protocol_version,
-                "adapter_version": setup.adapter_version,
-                "manifest_version": setup.manifest_version,
-                "media_types": setup.media_types,
-                "capabilities": setup.capabilities,
-                "option_schema": option_schema,
-                "group": group,
-                "group_label": group_label,
-                "group_description": group_description,
-                "import_spec": import_spec,
-                "export_spec": export_spec,
-                "manifest": parsed_manifest.model_dump(mode="json", by_alias=True)
-                if parsed_manifest is not None
-                else None,
-            }
-        )
+        record = await store.register_plugin(payload)
     except FormatAdapterStoreError as exc:
+        remove_installed_artifact(artifact_rel_path)
         raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+    except BaseException:
+        remove_installed_artifact(artifact_rel_path)
+        raise
 
     await AuditService.log(
         db,
         actor=admin,
-        action="format_adapter.register",
+        action="format_adapter_plugin.install_official",
         target_type="format_adapter_plugin",
         target_id=record.format_id,
         request=request,
-        status_code=201,
         detail={
-            "mode": record.mode,
-            "source_tier": record.source_tier,
-            "status": record.status,
-            "adapter_version": record.adapter_version,
+            "plugin_id": parsed.plugin_id,
+            "format_id": record.format_id,
+            "installation_id": str(record.installation_id),
+            "revision": record.revision,
+            "artifact_sha256": source_digest,
+            "source_tier": "official",
         },
     )
     await db.commit()
@@ -320,128 +342,283 @@ async def register_format_adapter_plugin(
 
 
 @router.post(
-    "/admin/format-adapters/{format_id}/probe",
-    response_model=FormatAdapterProbeResponse,
+    "/admin/format-adapters/bundles/upload",
+    response_model=StagedFormatAdapterBundleOut,
 )
-async def probe_format_adapter_plugin(
-    format_id: str,
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+async def upload_format_adapter_bundle(
+    file: UploadFile = File(...),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> StagedFormatAdapterBundleOut:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_BUNDLE_ARCHIVE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail={
+                    "error_code": "bundle_archive_too_large",
+                    "message": f"上传的插件包超过 {MAX_BUNDLE_ARCHIVE_BYTES // (1024 * 1024)} MiB 上限。",
+                },
+            )
+        chunks.append(chunk)
+    try:
+        return stage_uploaded_format_adapter_bundle(
+            filename=file.filename or "bundle.zip",
+            archive_bytes=b"".join(chunks),
+            uploaded_by_id=str(admin.id),
+        )
+    except FormatAdapterBundleError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
+
+
+@router.post(
+    "/admin/format-adapters/bundles/stage-url",
+    response_model=StagedFormatAdapterBundleOut,
+)
+async def stage_format_adapter_bundle_from_url(
+    body: StageFormatAdapterUrlRequest,
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
-) -> FormatAdapterProbeResponse:
-    if _get_builtin_descriptor(format_id) is not None:
+) -> StagedFormatAdapterBundleOut:
+    _ = db
+    try:
+        return await stage_url_format_adapter_bundle(
+            url=body.url,
+            uploaded_by_id=str(admin.id),
+            allow_internal=True,
+            security_profile=get_inference_security_profile(),
+            trusted_internal_networks=get_trusted_internal_networks(),
+        )
+    except FormatAdapterBundleError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
+
+
+@router.post(
+    "/admin/format-adapters/bundles/install",
+    response_model=FormatAdapterPluginRecord,
+    status_code=201,
+)
+async def install_staged_format_adapter_bundle(
+    body: InstallStagedFormatAdapterRequest,
+    request: Request,
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> FormatAdapterPluginRecord:
+    try:
+        staged, source_dir = load_staged_format_adapter_bundle(body.bundle_id)
+    except FormatAdapterBundleError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
+
+    if staged.confirmation_digest != body.confirmation_digest:
         raise HTTPException(
             status_code=409,
-            detail="builtin format adapter runs in-process and cannot be probed",
+            detail={
+                "error_code": "bundle_confirmation_mismatch",
+                "message": "确认摘要不匹配，请重新核对预览权限后再确认安装。",
+            },
         )
-    secret = await FormatAdapterStorePostgresData(db).open_secret(format_id)
-    if secret is None:
-        raise HTTPException(status_code=404, detail="format adapter plugin not found")
-    if secret.status == "retired":
-        raise HTTPException(
-            status_code=409, detail="retired format adapter plugin cannot be probed"
-        )
-    auth_token = _decrypt_or_503(secret.auth_token_ciphertext)
-    host_allowlist, insecure_hosts = await get_format_adapter_allowlists(db)
-    client = build_format_adapter_http_client(
-        host_allowlist=host_allowlist,
-        allow_insecure_http_hosts=insecure_hosts,
+
+    env_info = probe_isolation_environment()
+    current_perms = env_info.permissions_for_tier(
+        source_tier="third_party", capabilities=staged.capabilities
     )
-    healthy = False
+    if sorted(current_perms) != sorted(staged.permissions):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "bundle_permissions_drifted",
+                "message": "宿主执行隔离环境或权限清单自预览以来已发生变化，请重新预览并确认。",
+            },
+        )
+
     try:
-        healthy = await client.check_health(secret.endpoint_url)
-        setup = await client.fetch_setup(secret.endpoint_url, auth_token)
-        return FormatAdapterProbeResponse(
-            format_id=format_id,
-            healthy=healthy,
-            setup_ok=True,
-            protocol_version=setup.protocol_version,
-            adapter_version=setup.adapter_version,
-            manifest_version=setup.manifest_version,
-            media_types=setup.media_types,
-            capabilities=setup.capabilities,
+        parsed, manifest_obj, _ = load_and_validate_package_manifest(source_dir)
+    except FormatAdapterArtifactError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
+
+    installation_id = uuid.uuid4()
+    try:
+        artifact_rel_path, _ = commit_immutable_artifact(
+            source_dir,
+            installation_id=str(installation_id),
+            expected_digest=staged.source_digest,
         )
-    except (FormatAdapterHostDenied, FormatAdapterHttpError) as exc:
-        return FormatAdapterProbeResponse(
-            format_id=format_id,
-            healthy=healthy,
-            setup_ok=False,
-            detail=str(exc),
+    except FormatAdapterArtifactError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_http_detail()
+        ) from None
+
+    idempotency_fingerprint = (
+        canonical_digest(
+            {
+                "bundle_id": body.bundle_id,
+                "confirmation_digest": body.confirmation_digest,
+                "source_digest": staged.source_digest,
+                "format_id": parsed.extension.format_id,
+                "activate": body.activate,
+                "replace_existing": body.replace_existing,
+                "expected_installation_id": str(body.expected_installation_id)
+                if body.expected_installation_id
+                else None,
+                "expected_revision": body.expected_revision,
+            }
         )
+        if body.idempotency_key
+        else None
+    )
+    payload = _build_register_payload(
+        parsed=parsed,
+        manifest_obj=manifest_obj,
+        source_tier="third_party",
+        installation_id=installation_id,
+        artifact_sha256=staged.source_digest,
+        artifact_path=artifact_rel_path,
+        source_origin={
+            "kind": staged.source_kind,
+            "filename": staged.filename,
+            "source_url": staged.source_url,
+            "archive_sha256": staged.archive_sha256,
+        },
+        activate=body.activate,
+        idempotency_key=body.idempotency_key,
+        idempotency_fingerprint=idempotency_fingerprint,
+        replace_existing=body.replace_existing,
+        expected_installation_id=body.expected_installation_id,
+        expected_revision=body.expected_revision,
+    )
+
+    store = FormatAdapterStorePostgresData(db)
+    try:
+        record = await store.register_plugin(payload)
+    except FormatAdapterStoreError as exc:
+        remove_installed_artifact(artifact_rel_path)
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+    except BaseException:
+        remove_installed_artifact(artifact_rel_path)
+        raise
+
+    delete_staged_format_adapter_bundle(body.bundle_id)
+
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="format_adapter_plugin.install_third_party",
+        target_type="format_adapter_plugin",
+        target_id=record.format_id,
+        request=request,
+        detail={
+            "plugin_id": parsed.plugin_id,
+            "format_id": record.format_id,
+            "installation_id": str(record.installation_id),
+            "revision": record.revision,
+            "artifact_sha256": staged.source_digest,
+            "source_kind": staged.source_kind,
+            "source_tier": "third_party",
+        },
+    )
+    await db.commit()
+    return record
 
 
 async def _transition(
-    *,
     db: AsyncSession,
+    *,
+    format_id: str,
+    target_status: Literal["active", "disabled", "retired"],
+    body: TransitionFormatAdapterRequest,
     admin: IdentityActorFacts,
     request: Request,
-    format_id: str,
-    expected_revision: int,
-    target_status: Literal["active", "disabled", "retired"],
-    action: str,
 ) -> FormatAdapterPluginRecord:
-    descriptor = _get_builtin_descriptor(format_id)
-    if descriptor is not None:
+    store = FormatAdapterStorePostgresData(db)
+    builtin_descriptor = _get_builtin_descriptor(format_id)
+    if builtin_descriptor is not None:
         if target_status == "retired":
             raise HTTPException(
                 status_code=409,
-                detail="builtin format adapter cannot be retired",
-            )
-        store = FormatAdapterStorePostgresData(db)
-        record = await get_builtin_record(store, descriptor)
-        if target_status == "disabled" and record.required_by:
-            required_by = record.required_by
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "builtin_format_required",
-                    "required_by": required_by,
-                    "message": builtin_format_disable_blocker_reason(required_by),
-                },
+                detail="built-in format adapters cannot be retired",
             )
         try:
-            state = await transition_builtin_family(
-                store, descriptor, expected_revision, target_status
+            record = await transition_builtin_family(
+                store, builtin_descriptor, body.expected_revision, target_status
             )
         except FormatAdapterStoreError as exc:
+            if exc.reason == "builtin_format_required":
+                current = await get_builtin_record(store, builtin_descriptor)
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error_code": "builtin_format_required",
+                        "required_by": list(current.required_by),
+                        "message": current.disable_blocker_reason
+                        or "平台能力依赖此格式，不可停用",
+                    },
+                ) from None
             raise HTTPException(
                 status_code=exc.status_code, detail=exc.reason
             ) from None
         await AuditService.log(
             db,
             actor=admin,
-            action=action,
+            action=f"format_adapter_plugin.{target_status}",
             target_type="format_adapter_plugin",
-            target_id=format_id,
+            target_id=record.format_id,
             request=request,
-            status_code=200,
             detail={
+                "format_id": record.format_id,
+                "status": record.status,
+                "revision": record.revision,
                 "source_tier": "builtin",
-                "status": state.status,
-                "revision": state.revision,
             },
         )
         await db.commit()
-        return state
+        return record
+
+    existing = await store.get_plugin(format_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="format adapter plugin not found")
 
     try:
-        record = await FormatAdapterStorePostgresData(db).transition_plugin(
+        record = await store.transition_plugin(
             {
                 "format_id": format_id,
-                "expected_revision": expected_revision,
+                "expected_revision": body.expected_revision,
+                "expected_installation_id": str(body.expected_installation_id)
+                if body.expected_installation_id
+                else None,
                 "target_status": target_status,
             }
         )
     except FormatAdapterStoreError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
     await AuditService.log(
         db,
         actor=admin,
-        action=action,
+        action=f"format_adapter_plugin.{target_status}",
         target_type="format_adapter_plugin",
         target_id=record.format_id,
         request=request,
-        status_code=200,
-        detail={"status": record.status, "revision": record.revision},
+        detail={
+            "format_id": record.format_id,
+            "installation_id": str(record.installation_id)
+            if record.installation_id
+            else None,
+            "status": record.status,
+            "revision": record.revision,
+            "source_tier": record.source_tier,
+        },
     )
     await db.commit()
     return record
@@ -459,13 +636,12 @@ async def activate_format_adapter_plugin(
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterPluginRecord:
     return await _transition(
-        db=db,
+        db,
+        format_id=format_id,
+        target_status="active",
+        body=body,
         admin=admin,
         request=request,
-        format_id=format_id,
-        expected_revision=body.expected_revision,
-        target_status="active",
-        action="format_adapter.activate",
     )
 
 
@@ -481,13 +657,12 @@ async def disable_format_adapter_plugin(
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterPluginRecord:
     return await _transition(
-        db=db,
+        db,
+        format_id=format_id,
+        target_status="disabled",
+        body=body,
         admin=admin,
         request=request,
-        format_id=format_id,
-        expected_revision=body.expected_revision,
-        target_status="disabled",
-        action="format_adapter.disable",
     )
 
 
@@ -503,11 +678,10 @@ async def retire_format_adapter_plugin(
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterPluginRecord:
     return await _transition(
-        db=db,
+        db,
+        format_id=format_id,
+        target_status="retired",
+        body=body,
         admin=admin,
         request=request,
-        format_id=format_id,
-        expected_revision=body.expected_revision,
-        target_status="retired",
-        action="format_adapter.retire",
     )

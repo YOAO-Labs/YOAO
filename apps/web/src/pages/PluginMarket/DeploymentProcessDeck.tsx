@@ -1,7 +1,6 @@
 import {
   Cpu,
   Download,
-  FileSearch,
   Hammer,
   Package,
   Rocket,
@@ -144,51 +143,6 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Rocket,
       },
     ];
-  } else if (action === "onboard_trainer_container") {
-    stages = [
-      {
-        id: "validating",
-        label: "节点领取与校验",
-        estimateMs: 3000,
-        accent: STAGE_ACCENTS.sky,
-        icon: ShieldCheck,
-      },
-      {
-        id: "pulling",
-        label: "拉取训练器镜像",
-        estimateMs: 18000,
-        accent: STAGE_ACCENTS.violet,
-        icon: Download,
-      },
-      {
-        id: "describing",
-        label: "断网提取能力快照",
-        estimateMs: 8000,
-        accent: STAGE_ACCENTS.amber,
-        icon: FileSearch,
-      },
-      {
-        id: "preparing",
-        label: "向平台登记清单",
-        estimateMs: 4000,
-        accent: STAGE_ACCENTS.sky,
-        icon: Package,
-      },
-      {
-        id: "qualifying",
-        label: "离线冒烟资格核验",
-        estimateMs: 10000,
-        accent: STAGE_ACCENTS.rose,
-        icon: Cpu,
-      },
-      {
-        id: "activating",
-        label: "启用训练器",
-        estimateMs: 4000,
-        accent: STAGE_ACCENTS.emerald,
-        icon: Rocket,
-      },
-    ];
   } else if (action === "build_plugin_image") {
     stages = [
       {
@@ -220,41 +174,7 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: UploadCloud,
       },
     ];
-  } else if (action === "deploy_notification_channel_container") {
-    stages = [
-      {
-        id: "validating",
-        label: "节点领取与校验",
-        estimateMs: 2500,
-        accent: STAGE_ACCENTS.sky,
-        icon: ShieldCheck,
-      },
-      {
-        id: "pulling",
-        label: "拉取通知插件镜像",
-        estimateMs: 14000,
-        accent: STAGE_ACCENTS.violet,
-        icon: Download,
-      },
-      {
-        id: "preparing",
-        label: "写入密钥文件与凭证",
-        estimateMs: 4000,
-        accent: STAGE_ACCENTS.amber,
-        icon: Package,
-      },
-      {
-        id: "activating",
-        label: "启动容器与平台注册",
-        estimateMs: 10000,
-        accent: STAGE_ACCENTS.emerald,
-        icon: Rocket,
-      },
-    ];
-  } else if (
-    action === "stop_inference_container" ||
-    action === "stop_notification_channel_container"
-  ) {
+  } else if (action === "stop_inference_container") {
     stages = [
       {
         id: "validating",
@@ -271,10 +191,7 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Square,
       },
     ];
-  } else if (
-    action === "retire_inference_container" ||
-    action === "retire_notification_channel_container"
-  ) {
+  } else if (action === "retire_inference_container") {
     stages = [
       {
         id: "validating",
@@ -439,6 +356,16 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         estimateMs: 12000,
         accent: STAGE_ACCENTS.emerald,
         icon: Rocket,
+      },
+    ];
+  } else if (action === "recover_inference_container") {
+    stages = [
+      {
+        id: "recovering",
+        label: "核验离线状态并恢复容器",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.amber,
+        icon: ShieldCheck,
       },
     ];
   } else if (action === "logs_inference_container") {

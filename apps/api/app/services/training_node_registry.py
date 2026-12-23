@@ -501,6 +501,8 @@ class TrainingNodeRegistry:
             runtime_qualified = True
             last_seen_at_iso: str | None = None
             active_subject_id: str | None = None
+            execution_modes: list[str] = []
+            discovered_local_plugins: list[dict[str, Any]] = []
 
             if purpose == "training":
                 lease = t_leases.get(res_id)
@@ -513,6 +515,19 @@ class TrainingNodeRegistry:
                     busy = attempt_id is not None
                     if attempt_id is not None:
                         active_subject_id = str(attempt_id)
+                    if online:
+                        rt = getattr(lease, "runtime", {}) or {}
+                        if isinstance(rt, dict):
+                            execution_modes = [
+                                str(m)
+                                for m in (rt.get("execution_modes") or [])
+                                if isinstance(m, str)
+                            ]
+                            discovered_local_plugins = [
+                                dict(item)
+                                for item in (rt.get("discovered_local_plugins") or [])
+                                if isinstance(item, dict)
+                            ]
             else:
                 lease = p_leases.get(res_id)
                 if lease is not None:
@@ -524,12 +539,20 @@ class TrainingNodeRegistry:
                     busy = preview_id is not None
                     if preview_id is not None:
                         active_subject_id = str(preview_id)
+                    rt = getattr(lease, "runtime", {}) or {}
                     if callable(preview_runtime_qualifier):
-                        runtime_qualified = bool(
-                            preview_runtime_qualifier(
-                                getattr(lease, "runtime", {}) or {}
-                            )
-                        )
+                        runtime_qualified = bool(preview_runtime_qualifier(rt))
+                    if online and isinstance(rt, dict):
+                        execution_modes = [
+                            str(m)
+                            for m in (rt.get("execution_modes") or [])
+                            if isinstance(m, str)
+                        ]
+                        discovered_local_plugins = [
+                            dict(item)
+                            for item in (rt.get("discovered_local_plugins") or [])
+                            if isinstance(item, dict)
+                        ]
 
             if online or last_seen_at_iso is not None:
                 installed = True
@@ -568,6 +591,8 @@ class TrainingNodeRegistry:
                     "lifecycle_state": lifecycle_state,
                     "active_subject_id": active_subject_id,
                     "last_seen_at": last_seen_at_iso,
+                    "execution_modes": execution_modes,
+                    "discovered_local_plugins": discovered_local_plugins,
                     "revoked": revoked,
                     "created_at": str(s["created_at"]),
                     "installed_at": s.get("installed_at"),

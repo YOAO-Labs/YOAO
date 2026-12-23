@@ -32,7 +32,15 @@ DEFAULT_RUNNER_ALLOWED_PORTS = "18100-18120"
 
 _TEMPLATE_TOKEN_RE = re.compile(r"@[A-Z_]+@")
 _SKIP_SEARCH_DIRS = frozenset(
-    {".git", ".venv", "__pycache__", "node_modules", ".mypy_cache", ".pytest_cache"}
+    {
+        ".git",
+        ".venv",
+        "__pycache__",
+        "build",
+        "node_modules",
+        ".mypy_cache",
+        ".pytest_cache",
+    }
 )
 
 
@@ -178,6 +186,14 @@ class RuntimeConfig:
     @property
     def secrets_dir(self) -> Path:
         return self.data_dir / "secrets"
+
+    @property
+    def derived_capabilities_dir(self) -> Path:
+        return self.data_dir / "derived-capabilities"
+
+    @property
+    def deployer_cap_file(self) -> Path:
+        return self.derived_capabilities_dir / "deployer" / "deployer-runner.cap"
 
     @property
     def runner_state_root(self) -> Path:
@@ -535,60 +551,20 @@ def ensure_runtime_dirs(config: RuntimeConfig) -> None:
     materialize_tool_shims(config)
 
 
-def _merge_no_proxy_env(config: RuntimeConfig) -> None:
-    existing = os.environ.get("NO_PROXY") or os.environ.get("no_proxy", "")
-    merged: list[str] = [item.strip() for item in existing.split(",") if item.strip()]
-    hosts = ["127.0.0.1", "localhost", "::1", config.connect_host]
-    if config.bind_host not in {"0.0.0.0", "::"}:
-        hosts.append(config.bind_host)
-    if ":" in config.connect_host:
-        hosts.append(f"[{config.connect_host}]")
-    for host in hosts:
-        if host and host not in merged:
-            merged.append(host)
-    val = ",".join(merged)
-    os.environ["NO_PROXY"] = val
-    os.environ["no_proxy"] = val
-
-
-def apply_runner_runtime(config: RuntimeConfig) -> RuntimeConfig:
-    ensure_runtime_dirs(config)
-    for py_root in reversed(config.python_paths):
-        text = str(py_root)
-        if text not in sys.path:
-            sys.path.insert(0, text)
-    shim = str(config.tool_shim_dir)
-    path_items = [
-        p for p in os.environ.get("PATH", "").split(os.pathsep) if p and p != shim
-    ]
-    os.environ["PATH"] = os.pathsep.join([shim, *path_items])
-    os.environ[CONFIG_ENV_VAR] = str(config.path)
-    os.environ["PLUGIN_DEPLOYER_API_URL"] = config.api_url
-    _merge_no_proxy_env(config)
-    os.environ["PLUGIN_DEPLOYER_STATE_ROOT"] = str(config.runner_state_root)
-    os.environ["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = str(config.runner_package_root)
-    os.environ["PLUGIN_DEPLOYER_ALLOWED_PORTS"] = config.runner_allowed_ports
-    os.environ["PLUGIN_DEPLOYER_ENDPOINT_HOST"] = config.connect_host
-    os.environ["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
-        config.data_dir / "plugin-deploy-operations"
-    )
-    os.environ["XDG_CACHE_HOME"] = str(config.cache_dir)
-    os.environ.setdefault("PYTHONPYCACHEPREFIX", str(config.cache_dir / "pycache"))
-    os.environ["UV_CACHE_DIR"] = str(config.cache_dir / "uv")
-    os.environ["TMPDIR"] = str(config.tmp_dir)
-    os.environ["TEMP"] = str(config.tmp_dir)
-    os.environ["TMP"] = str(config.tmp_dir)
-    token_path = config.secrets_dir / "plugin_deployer_runner_token"
-    if (
-        token_path.is_file()
-        and not os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
-        and not os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", "").strip()
-    ):
-        os.environ["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(token_path)
-    verify_pub = config.secrets_dir / "gpu_lifecycle_verify_public_keys.json"
-    if verify_pub.is_file():
-        os.environ.setdefault("GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE", str(verify_pub))
-    return config
+def deployer_cap_path(
+    env: Mapping[str, str], config: RuntimeConfig | None
+) -> Path | None:
+    selected = env.get("YOAO_DEPLOYER_CAP_FILE", "").strip()
+    if selected:
+        return Path(selected)
+    if config is not None:
+        return config.deployer_cap_file
+    data_dir = env.get("YOAO_DATA_DIR", "").strip()
+    if data_dir:
+        return (
+            Path(data_dir) / "derived-capabilities" / "deployer" / "deployer-runner.cap"
+        )
+    return None
 
 
 def bootstrap_runner_imports(script_file: Path) -> None:
@@ -624,11 +600,28 @@ def bootstrap_runner_runtime(
     argv: Sequence[str] | None = None,
 ) -> tuple[RuntimeConfig | None, list[str] | None]:
     cfg_path, remaining = extract_config_arg(argv)
-    if cfg_path:
-        cfg = apply_runner_runtime(load_runtime_config(cfg_path))
-        return cfg, remaining
-    bootstrap_runner_imports(script_file)
-    return None, remaining
+    cfg = load_runtime_config(cfg_path) if cfg_path else None
+    if cfg is not None:
+        ensure_runtime_dirs(cfg)
+        for py_root in reversed(cfg.python_paths):
+            if str(py_root) not in sys.path:
+                sys.path.insert(0, str(py_root))
+    else:
+        bootstrap_runner_imports(script_file)
+    manifest = load_runtime_manifest(cfg)
+    scoped = manifest.build_manifest_service_env(
+        "plugin-deployer", os.environ, runtime_config=cfg
+    )
+    for key in os.environ.keys() - scoped.keys():
+        del os.environ[key]
+    os.environ.update(scoped)
+    if cfg is not None:
+        verify_pub = cfg.secrets_dir / "gpu_lifecycle_verify_public_keys.json"
+        if verify_pub.is_file():
+            os.environ.setdefault(
+                "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE", str(verify_pub)
+            )
+    return cfg, remaining
 
 
 def port_is_free(host: str, port: int) -> bool:

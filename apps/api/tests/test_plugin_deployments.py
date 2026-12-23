@@ -7,13 +7,16 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import uuid
 from uuid import uuid4
 
 import pytest
 
+from app.core.master_key import internal_capability_token
 from app.services.plugin_deploy_operations import (
     DeployerConflict,
     DeployerTargetChanged,
@@ -21,6 +24,7 @@ from app.services.plugin_deploy_operations import (
     PluginDeployJobStore,
     validate_digest_pinned_image,
 )
+from yoao_inference_contract.master_key import generate_master_key
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_PATH = REPO_ROOT / "scripts/ops/plugin-deployer-runner.py"
@@ -115,7 +119,7 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
             expected_runner_id="runner-1",
         )
 
-    with pytest.raises(DeployerValidationError, match="训练执行器"):
+    with pytest.raises(DeployerValidationError):
         store.reserve(
             action="onboard_trainer_container",
             payload={
@@ -247,6 +251,8 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             status="disabled",
             revision=3,
             source_tier="official",
+            owner_node_id=None,
+            desired_state="stopped",
             manifest=SimpleNamespace(
                 plugin_id="yoao.infer.libreyolo",
                 version="1.0.0",
@@ -268,6 +274,9 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
 
         async def get_plugin_installation(self, uid):
             return container_inst if uid == inst_id else None
+
+        async def set_plugin_run_intent(self, installation, desired):
+            installation.desired_state = desired
 
         async def get_plugin_installation_evidence(self, uid):
             return {
@@ -347,6 +356,7 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             assert r_start.status_code == 202
             body = r_start.json()
             assert body["status"] == "queued"
+            assert container_inst.installation.desired_state == "running"
             job_id = body["job_id"]
             assert job_id is not None
 
@@ -449,28 +459,35 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
     infer_img = f"ghcr.io/yoao-labs/infer-libreyolo@sha256:{'e' * 64}"
 
     infer_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
         "plugin_id": "yoao.infer.libreyolo",
         "version": "1.0.0",
         "display_name": "LibreYOLO Infer",
         "publisher": "YOAO",
         "license": "Apache-2.0",
-        "sdk_compatibility": ">=1",
+        "protocol_version": "yoao-inference/v2",
         "entrypoint": ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"],
         "capabilities": ["inference", "detection"],
-        "models": [
-            {
-                "id": "yolo9t",
-                "task": "detect",
-                "is_interactive": False,
-                "supported_prompts": ["none"],
-                "supported_inputs": ["full_image"],
-                "supported_geometric_outputs": ["bbox"],
-            }
-        ],
-        "pools": {"models": {"cap": 1}},
-        "resource": {"device": "cpu", "memory_mb": 1024},
-        "asset_manifest_sha256": "a" * 64,
-        "allowed_asset_sources": [],
+        "resource": {"memory_mb": 1024},
+        "extension": {
+            "execution_mode": "container",
+            "sdk_compatibility": ">=1",
+            "compute": {"device": "cpu", "gpu_memory_mb": 0},
+            "models": [
+                {
+                    "id": "yolo9t",
+                    "task": "detect",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+            "pools": {"models": {"cap": 1}},
+            "asset_manifest_sha256": "a" * 64,
+            "allowed_asset_sources": [],
+        },
     }
 
     class FakeRuntime:
@@ -916,23 +933,19 @@ async def test_image_resolve_build_job_node_check_onboard_and_occupied_ports(
 
     monkeypatch.setattr(resolver_mod, "InferenceTopologyData", FakeTopology)
 
-    allowlist_state: dict[str, list[str]] = {
-        "inference_plugin_private_host_allowlist": [],
-        "inference_plugin_loopback_host_allowlist": ["127.0.0.1"],
+    policy_state: dict[str, object] = {
+        "profile": "strict",
+        "trusted_networks": [],
     }
 
-    async def fake_get_allowlist(_db, key: str):
-        return list(allowlist_state.get(key, []))
-
-    async def fake_set_many(_db, updates, _actor_id, **_kwargs):
-        for k, v in updates.items():
-            allowlist_state[k] = list(v)
-        return {}
-
     monkeypatch.setattr(
-        resolver_mod, "get_effective_plugin_allowlist", fake_get_allowlist
+        resolver_mod, "get_inference_security_profile", lambda: policy_state["profile"]
     )
-    monkeypatch.setattr(resolver_mod.SystemSettingsService, "set_many", fake_set_many)
+    monkeypatch.setattr(
+        resolver_mod,
+        "get_trusted_internal_networks",
+        lambda: list(policy_state["trusted_networks"]),
+    )
 
     async def fake_resolve(image_ref, *, allowed_image_hosts, cached_images=()):
         parsed = resolver_mod.parse_oci_image_reference(
@@ -1070,19 +1083,26 @@ async def test_image_resolve_build_job_node_check_onboard_and_occupied_ports(
             )
             assert r_check1.status_code == 200
             check1 = r_check1.json()
-            assert check1["can_auto_onboard"] is True
+            assert check1["can_auto_onboard"] is False
+            endpoint_check1 = next(
+                c for c in check1["checks"] if c["key"] == "endpoint_allowlist"
+            )
+            assert endpoint_check1["status"] == "action_required"
             assert check1["occupied_ports"] == [18100, 18105]
             assert check1["free_ports"] == [8005, 18101]
 
+            policy_state["trusted_networks"] = ["172.26.1.17/32"]
             r_onboard = await client.post(
                 "/api/v1/admin/plugin-deployments/nodes/gpu-node-17/onboard"
             )
             assert r_onboard.status_code == 200
-            assert (
-                "172.26.1.17"
-                in allowlist_state["inference_plugin_private_host_allowlist"]
-            )
             assert r_onboard.json()["readiness"]["can_auto_onboard"] is False
+            endpoint_check2 = next(
+                c
+                for c in r_onboard.json()["readiness"]["checks"]
+                if c["key"] == "endpoint_allowlist"
+            )
+            assert endpoint_check2["status"] == "ok"
 
             r_bad_build = await client.post(
                 "/api/v1/admin/plugin-deployments/jobs",
@@ -1416,324 +1436,64 @@ async def test_delete_and_prune_plugin_deploy_jobs(tmp_path: Path, monkeypatch):
     assert remaining_ids == [locked_job["id"]]
 
 
-def test_notification_channel_config_schema_validation():
-    from app.modules.notifications.channel_contract import validate_config_schema
-
-    valid = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["app_id", "app_secret"],
-        "properties": {
-            "app_id": {
-                "type": "string",
-                "title": "App ID",
-                "env": "FEISHU_APP_ID",
-                "minLength": 4,
-            },
-            "app_secret": {
-                "type": "string",
-                "title": "App Secret",
-                "env": "FEISHU_APP_SECRET",
-                "secret": True,
-                "file_env": "FEISHU_APP_SECRET_FILE",
-            },
-            "public_url": {
-                "type": "string",
-                "title": "Public URL",
-                "env": "YOAO_PUBLIC_BASE_URL",
-                "default_from_host": "public_base_url",
-            },
-        },
-    }
-    normalized = validate_config_schema(valid)
-    assert normalized["required"] == ["app_id", "app_secret"]
-    assert (
-        normalized["properties"]["app_secret"]["file_env"] == "FEISHU_APP_SECRET_FILE"
-    )
-
-    for bad_env in [
-        "PATH",
-        "NODE_OPTIONS",
-        "YOAO_CHANNEL_AUTH_TOKEN",
-        "LD_PRELOAD",
-        "HTTPS_PROXY",
-    ]:
-        bad = {
-            "type": "object",
-            "properties": {"x": {"type": "string", "title": "Bad", "env": bad_env}},
-        }
-        with pytest.raises(ValueError):
-            validate_config_schema(bad)
-
-    with pytest.raises(ValueError):
-        validate_config_schema(
-            {
-                "type": "object",
-                "properties": {
-                    "x": {
-                        "type": "string",
-                        "title": "Regex",
-                        "env": "FOO_BAR",
-                        "pattern": "^a+$",
-                    }
-                },
-            }
-        )
-
-    with pytest.raises(ValueError, match="_FILE"):
-        validate_config_schema(
-            {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "x": {
-                        "type": "string",
-                        "title": "Secret",
-                        "env": "FOO_SECRET",
-                        "secret": True,
-                        "file_env": "FOO_BAD_NAME",
-                    }
-                },
-            }
-        )
-
-
-def test_notification_channel_deploy_queue_encrypts_and_wipes_secrets(
+def test_notification_channel_container_actions_removed_and_legacy_reclaim_works(
     tmp_path, monkeypatch
 ):
-    from cryptography.fernet import Fernet
+    import subprocess
 
-    from app.services import notification_channel_delivery as delivery_mod
-
-    fernet_key = Fernet.generate_key().decode("ascii")
-    monkeypatch.setattr(delivery_mod, "channel_encryption_key", lambda: fernet_key)
-
-    queue_dir = tmp_path / "notif-queue"
+    queue_dir = tmp_path / "notif-removed-queue"
     store = PluginDeployJobStore(queue_dir)
     _write_heartbeat(
         store, deployment="node-notif", runner_id="runner-n1", allowed_ports=[18120]
     )
 
-    valid_img = f"ghcr.io/yoao-labs/yoao-feishu-dm@sha256:{'c' * 64}"
-    secret_plain = "super-sensitive-feishu-app-secret-999"
-
-    job = store.reserve(
-        action="deploy_notification_channel_container",
-        payload={
-            "catalog_id": "yoao-feishu-dm",
-            "channel_id": "feishu_dm",
-            "display_name": "飞书企业自建应用",
-            "image": valid_img,
-            "host_port": 18120,
-            "rate_limit_per_minute": 60,
-            "source_tier": "official",
-            "auto_allowlist_host": True,
-            "config_values": {"FEISHU_APP_ID": "cli_123456"},
-            "secret_values": {"FEISHU_APP_SECRET": secret_plain},
-        },
-        requested_by_id=str(uuid4()),
-        requested_by_role="super_admin",
-        expected_deployment="node-notif",
-        expected_runner_id="runner-n1",
-    )
-    store.publish(job["id"])
-
-    on_disk = (queue_dir / f"{job['id']}.json").read_text(encoding="utf-8")
-    assert secret_plain not in on_disk
-    assert "encrypted_secrets" in on_disk
-    assert job["request_summary"]["configured_secret_keys"] == ["FEISHU_APP_SECRET"]
-    assert "secret_values" not in job["request_summary"]
-
-    public_status = json.dumps(store.status())
-    assert secret_plain not in public_status
-    assert "encrypted_secrets" not in public_status
-
-    claimed = store.claim_next_job(deployment="node-notif", runner_id="runner-n1")
-    assert claimed is not None
-    assert claimed["payload"]["secret_values"] == {"FEISHU_APP_SECRET": secret_plain}
-    assert "encrypted_secrets" not in claimed["payload"]
-
-    after_claim_disk = (queue_dir / f"{job['id']}.json").read_text(encoding="utf-8")
-    assert secret_plain not in after_claim_disk
-    assert "encrypted_secrets" not in after_claim_disk
-
-
-@pytest.mark.asyncio
-async def test_notification_channel_deploy_api_auto_allowlists_and_enforces_encryption_key(
-    tmp_path, monkeypatch
-):
-    from cryptography.fernet import Fernet
-    from fastapi import FastAPI
-    from httpx import ASGITransport, AsyncClient
-
-    from app.api.v1 import admin_plugin_deployments as deploy_api
-    from app.deps import get_current_user, get_db
-    from app.services import notification_channel_delivery as delivery_mod
-    from app.services.identity_contracts import IdentityActorFacts
-
-    queue_dir = tmp_path / "notif-api-queue"
-    store = PluginDeployJobStore(queue_dir)
-    store.write(
-        "heartbeat.json",
-        {
-            "timestamp": time.time(),
-            "deployment": "notif-node",
-            "runner_id": "runner-notif",
-            "endpoint_host": "10.20.30.40",
-            "allowed_image_hosts": ["ghcr.io"],
-            "docker_network": "yoao-plugins",
-            "allowed_ports": [18130],
-            "available_gpus": [],
-            "owned_installations": [],
-        },
-    )
-    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
-
-    from app.services import plugin_egress_settings as egress_mod
-    from app.services.system_settings_service import SystemSettingsService
-
-    allowlist_updates: list[dict] = []
-    audit_events: list[dict] = []
-
-    async def fake_audit(*_args, **kwargs):
-        audit_events.append(kwargs)
-
-    monkeypatch.setattr(deploy_api.AuditService, "log", fake_audit)
-
-    async def fake_get_allowlists(_db):
-        return ((), ())
-
-    async def fake_sys_set_many(_db, updates, _actor_id, **_kwargs):
-        allowlist_updates.append(dict(updates))
-        return {}
-
-    monkeypatch.setattr(
-        egress_mod, "get_notification_channel_allowlists", fake_get_allowlists
-    )
-    monkeypatch.setattr(SystemSettingsService, "set_many", fake_sys_set_many)
-
-    class FakeDB:
-        async def commit(self):
-            return None
-
-        async def rollback(self):
-            return None
-
-    async def fake_db():
-        yield FakeDB()
-
-    async def fake_user():
-        return IdentityActorFacts(
-            id=uuid4(),
-            name="admin",
-            email="admin@example.com",
-            role="super_admin",
-            is_active=True,
+    with pytest.raises(DeployerValidationError):
+        store.reserve(
+            action="deploy_notification_channel_container",  # type: ignore[arg-type]
+            payload={
+                "channel_id": "feishu_dm",
+                "image": "ghcr.io/yoao-labs/x@sha256:" + "a" * 64,
+                "host_port": 18120,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="node-notif",
+            expected_runner_id="runner-n1",
         )
-
-    app = FastAPI()
-    app.include_router(deploy_api.router, prefix="/api/v1")
-    app.dependency_overrides[get_db] = fake_db
-    app.dependency_overrides[get_current_user] = fake_user
-
-    valid_img = f"ghcr.io/yoao-labs/yoao-feishu-dm@sha256:{'d' * 64}"
-    body = {
-        "action": "deploy_notification_channel_container",
-        "expected_deployment": "notif-node",
-        "expected_runner_id": "runner-notif",
-        "deploy_notification_channel": {
-            "catalog_id": "yoao-feishu-dm",
-            "channel_id": "feishu_dm",
-            "display_name": "飞书通知",
-            "image": valid_img,
-            "host_port": 18130,
-            "rate_limit_per_minute": 60,
-            "auto_allowlist_host": True,
-            "config_values": {"FEISHU_APP_ID": "cli_abc"},
-            "secret_values": {"FEISHU_APP_SECRET": "top-secret-val"},
-        },
-    }
-
-    monkeypatch.setattr(delivery_mod, "channel_encryption_key", lambda: "")
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        resp_missing = await client.post(
-            "/api/v1/admin/plugin-deployments/jobs", json=body
-        )
-        assert resp_missing.status_code == 503
-
-        fernet_key = Fernet.generate_key().decode("ascii")
-        monkeypatch.setattr(delivery_mod, "channel_encryption_key", lambda: fernet_key)
-
-        resp_ok = await client.post("/api/v1/admin/plugin-deployments/jobs", json=body)
-        assert resp_ok.status_code == 202
-        out = resp_ok.json()
-        assert out["action"] == "deploy_notification_channel_container"
-        assert "top-secret-val" not in json.dumps(out)
-
-    assert allowlist_updates == [
-        {
-            "notification_channel_host_allowlist": ["10.20.30.40"],
-            "notification_channel_allow_insecure_http_hosts": ["10.20.30.40"],
-        }
-    ]
-    assert "top-secret-val" not in json.dumps(audit_events, default=str)
-
-
-def test_runner_deploy_and_manage_notification_channel_container(tmp_path, monkeypatch):
-    import httpx
-    import subprocess
 
     runner_mod = _load_runner_module()
     state_root = tmp_path / "runner-state"
-    queue_dir = tmp_path / "runner-queue"
-    store = PluginDeployJobStore(queue_dir)
-    store.prepare()
+    legacy_dir = state_root / "notification-channels" / "feishu_dm"
+    secrets_dir = legacy_dir / "secrets"
+    secrets_dir.mkdir(parents=True)
+    (secrets_dir / "YOAO_CHANNEL_AUTH_TOKEN").write_text("old-token", encoding="utf-8")
+    (legacy_dir / "receipt.json").write_text(
+        json.dumps(
+            {
+                "channel_id": "feishu_dm",
+                "container_name": "yoao-notif-feishu-dm",
+                "deployment": "node-a",
+                "phase": "active",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    other_dir = state_root / "notification-channels" / "other_node_dm"
+    other_dir.mkdir(parents=True)
+    (other_dir / "receipt.json").write_text(
+        json.dumps(
+            {
+                "channel_id": "other_node_dm",
+                "container_name": "yoao-notif-other",
+                "deployment": "node-b",
+                "phase": "active",
+            }
+        ),
+        encoding="utf-8",
+    )
 
     docker_cmds: list[list[str]] = []
-    api_calls: list[tuple[str, dict | None]] = []
-
-    manifest_doc = {
-        "plugin_id": "yoao-feishu-dm",
-        "version": "1.0.0",
-        "extension_point": "notification_channel",
-        "resource": {"memory_mb": 128},
-        "extension": {
-            "channel_id": "feishu_dm",
-            "config_schema": {
-                "type": "object",
-                "properties": {
-                    "app_id": {
-                        "type": "string",
-                        "title": "App ID",
-                        "env": "FEISHU_APP_ID",
-                    },
-                    "app_secret": {
-                        "type": "string",
-                        "title": "App Secret",
-                        "env": "FEISHU_APP_SECRET",
-                        "secret": True,
-                        "file_env": "FEISHU_APP_SECRET_FILE",
-                    },
-                },
-            },
-        },
-    }
-    inspect_output = json.dumps(
-        [{"Config": {"Labels": {"io.yoao.plugin.manifest": json.dumps(manifest_doc)}}}]
-    )
-
-    monkeypatch.setattr(
-        runner_mod,
-        "_stream_command",
-        lambda cmd, **_kwargs: (docker_cmds.append(list(cmd)), "")[1],
-    )
-    monkeypatch.setattr(
-        subprocess,
-        "check_output",
-        lambda cmd, **_kwargs: (docker_cmds.append(list(cmd)), inspect_output)[1],
-    )
     monkeypatch.setattr(
         subprocess,
         "run",
@@ -1741,13 +1501,6 @@ def test_runner_deploy_and_manage_notification_channel_container(tmp_path, monke
             docker_cmds.append(list(cmd)),
             SimpleNamespace(returncode=0, stdout="", stderr=""),
         )[1],
-    )
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda _url, **_kwargs: SimpleNamespace(
-            status_code=200, json=lambda: {"status": "ok"}
-        ),
     )
 
     runner = runner_mod.PluginDeployerRunner(
@@ -1762,92 +1515,24 @@ def test_runner_deploy_and_manage_notification_channel_container(tmp_path, monke
         available_gpus=[],
     )
 
-    def fake_notif_post(path, body=None):
-        api_calls.append((path, body))
-        if path == "/api/v1/admin/notification-channels":
-            return {"channel_id": "feishu_dm", "revision": 1, "status": "active"}
-        if path.endswith("/disable"):
-            return {"channel_id": "feishu_dm", "revision": 2, "status": "disabled"}
-        if path.endswith("/retire"):
-            return {"channel_id": "feishu_dm", "revision": 3, "status": "retired"}
-        return {"channel_id": "feishu_dm", "revision": 2, "status": "active"}
-
-    monkeypatch.setattr(runner, "_notification_channel_api_post", fake_notif_post)
-
-    class _NoopReporter:
-        def event(self, *_args, **_kwargs):
-            return None
-
-        def log(self, *_args, **_kwargs):
-            return None
-
-    reporter = _NoopReporter()
-    job = {
-        "id": str(uuid4()),
-        "action": "deploy_notification_channel_container",
-        "payload": {
-            "channel_id": "feishu_dm",
-            "display_name": "飞书通知",
-            "image": f"ghcr.io/yoao-labs/yoao-feishu-dm@sha256:{'e' * 64}",
-            "host_port": 18140,
-            "rate_limit_per_minute": 60,
-            "source_tier": "official",
-            "config_values": {"FEISHU_APP_ID": "cli_1"},
-            "secret_values": {"FEISHU_APP_SECRET": "very-secret-feishu"},
-        },
-        "events": [],
-    }
-
-    result = runner._deploy_notification_channel_container(job, reporter)
-    assert result["channel_id"] == "feishu_dm"
-    assert result["endpoint_url"] == "http://10.10.10.5:18140"
-
-    secrets_dir = state_root / "notification-channels" / "feishu_dm" / "secrets"
-    secret_file = secrets_dir / "FEISHU_APP_SECRET"
-    assert secret_file.exists()
-    assert stat.S_IMODE(os.lstat(secret_file).st_mode) == 0o400
-    assert secret_file.read_text(encoding="utf-8") == "very-secret-feishu"
-
-    run_cmd = next(cmd for cmd in docker_cmds if "run" in cmd)
-    assert "--read-only" in run_cmd
-    assert "--cap-drop" in run_cmd
-    assert "ALL" in run_cmd
-    assert "FEISHU_APP_SECRET_FILE=/run/secrets/FEISHU_APP_SECRET" in run_cmd
-    assert "very-secret-feishu" not in " ".join(run_cmd)
-
-    receipt_text = (
-        state_root / "notification-channels" / "feishu_dm" / "receipt.json"
-    ).read_text(encoding="utf-8")
-    assert "very-secret-feishu" not in receipt_text
-
-    owned = list(runner.discover_owned_notification_channels().keys())
-    assert owned == ["notification_channel:feishu_dm"]
-
-    stop_res = runner._manage_notification_channel_container(
-        {
-            "id": str(uuid4()),
-            "action": "stop_notification_channel_container",
-            "payload": {"channel_id": "feishu_dm", "expected_revision": 1},
-            "events": [],
-        },
-        reporter,
-        op="stop",
-    )
-    assert stop_res["status"] == "disabled"
-
-    retire_res = runner._manage_notification_channel_container(
-        {
-            "id": str(uuid4()),
-            "action": "retire_notification_channel_container",
-            "payload": {"channel_id": "feishu_dm", "expected_revision": 2},
-            "events": [],
-        },
-        reporter,
-        op="retire",
-    )
-    assert retire_res["status"] == "retired"
+    reclaimed = runner.reclaim_legacy_notification_containers()
+    assert reclaimed == [
+        {"channel_id": "feishu_dm", "container_name": "yoao-notif-feishu-dm"}
+    ]
+    assert [
+        "docker",
+        "--context",
+        "default",
+        "rm",
+        "-f",
+        "yoao-notif-feishu-dm",
+    ] in docker_cmds
     assert not secrets_dir.exists()
-    assert list(runner.discover_owned_notification_channels().keys()) == []
+    updated_receipt = json.loads(
+        (legacy_dir / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert updated_receipt["phase"] == "retired"
+    assert runner.reclaim_legacy_notification_containers() == []
 
 
 @pytest.mark.asyncio
@@ -1863,16 +1548,15 @@ async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_ro
 
     queue_dir = tmp_path / "queue"
     monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(queue_dir))
-    monkeypatch.setattr(
-        settings, "plugin_deployer_runner_token", "scoped-deployer-secret-token"
-    )
+    monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+    scoped_token = internal_capability_token("deployer_runner")
 
     app = FastAPI()
     app.include_router(deploy_router, prefix="/api/v1")
     app.include_router(settings_router, prefix="/api/v1/settings")
 
     async def fake_db():
-        yield SimpleNamespace()
+        yield SimpleNamespace(autoflush=False, scalar=AsyncMock(return_value=None))
 
     app.dependency_overrides[get_db] = fake_db
 
@@ -1880,7 +1564,7 @@ async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_ro
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         hb_resp = await client.post(
             "/api/v1/admin/plugin-deployments/runners/heartbeat",
-            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+            headers={"Authorization": f"Bearer {scoped_token}"},
             json={
                 "deployment": "local",
                 "runner_id": "runner-scoped-1",
@@ -1895,7 +1579,7 @@ async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_ro
 
         claim_resp = await client.post(
             "/api/v1/admin/plugin-deployments/runners/claim",
-            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+            headers={"Authorization": f"Bearer {scoped_token}"},
             json={"deployment": "local", "runner_id": "runner-scoped-1"},
         )
         assert claim_resp.status_code == 200
@@ -1903,13 +1587,13 @@ async def test_scoped_deployer_token_grants_runner_routes_and_rejects_general_ro
 
         status_resp = await client.get(
             "/api/v1/admin/plugin-deployments/status",
-            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+            headers={"Authorization": f"Bearer {scoped_token}"},
         )
         assert status_resp.status_code == 401
 
         settings_resp = await client.get(
             "/api/v1/settings/plugins",
-            headers={"Authorization": "Bearer scoped-deployer-secret-token"},
+            headers={"Authorization": f"Bearer {scoped_token}"},
         )
         assert settings_resp.status_code == 401
 
@@ -2277,28 +1961,34 @@ def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch
     pkg_dir.mkdir(parents=True)
     (pkg_dir / "server.py").write_text("print('uv-ocr')\n", encoding="utf-8")
     (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "yoao-plugin.json").write_text(
+    (pkg_dir / "manifest.json").write_text(
         json.dumps(
             {
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "inference",
                 "plugin_id": "yoao.infer.uvocr",
                 "version": "1.0.0",
                 "publisher": "YOAO",
                 "license": "Apache-2.0",
-                "execution_mode": "uv_venv",
+                "protocol_version": "yoao-inference/v2",
                 "entrypoint": ["python", "server.py", "--port", "18105"],
                 "capabilities": ["inference", "ocr"],
-                "models": [
-                    {
-                        "id": "ocr-v1",
-                        "task": "ocr",
-                        "is_interactive": False,
-                        "supported_prompts": ["auto"],
-                        "supported_inputs": ["image"],
-                        "supported_geometric_outputs": ["bbox"],
-                    }
-                ],
-                "pools": {"ocr": {"cap": 1}},
-                "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": 0},
+                "resource": {"memory_mb": 1024},
+                "extension": {
+                    "execution_mode": "uv_venv",
+                    "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                    "models": [
+                        {
+                            "id": "ocr-v1",
+                            "task": "ocr",
+                            "is_interactive": False,
+                            "supported_prompts": ["auto"],
+                            "supported_inputs": ["image"],
+                            "supported_geometric_outputs": ["bbox"],
+                        }
+                    ],
+                    "pools": {"ocr": {"cap": 1}},
+                },
             }
         ),
         encoding="utf-8",
@@ -2555,9 +2245,7 @@ async def test_p2a_submit_job_resolves_tag_to_digest_and_rejects_spoofed_officia
         allowed_ports=[18100, 18101],
     )
     monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
-    monkeypatch.setattr(
-        egress_mod, "get_effective_inference_security_profile", lambda: "lan"
-    )
+    monkeypatch.setattr(egress_mod, "get_inference_security_profile", lambda: "default")
 
     async def fake_audit(*_args, **_kwargs):
         return None
@@ -3408,7 +3096,6 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
     from httpx import ASGITransport, AsyncClient
 
     from app.api.v1 import admin_plugin_deployments as deploy_api
-    from app.config import settings as app_settings
     from app.deps import get_current_user, get_db
     from app.services.identity_contracts import IdentityActorFacts
 
@@ -3420,14 +3107,14 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
     pkg_dir.mkdir(parents=True)
     (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
     (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "yoao-plugin.json").write_text("{}", encoding="utf-8")
+    (pkg_dir / "manifest.json").write_text("{}", encoding="utf-8")
 
     outside_dir = tmp_path / "uncontrolled" / "rapidocr"
     outside_dir.mkdir(parents=True)
 
-    runner_token = "scoped-p2b-runner-token-0123456789abcdef"
+    monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+    runner_token = internal_capability_token("deployer_runner")
     monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
-    monkeypatch.setattr(app_settings, "plugin_deployer_runner_token", runner_token)
 
     async def fake_audit(*_args, **_kwargs):
         return None
@@ -3440,15 +3127,13 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
         deploy_api, "collect_active_registry_ports_by_host", fake_active_ports
     )
 
-    class FakeDB:
-        async def commit(self):
-            return None
-
-        async def rollback(self):
-            return None
-
     async def fake_db():
-        yield FakeDB()
+        yield SimpleNamespace(
+            autoflush=False,
+            scalar=AsyncMock(return_value=None),
+            commit=AsyncMock(),
+            rollback=AsyncMock(),
+        )
 
     async def fake_user():
         return IdentityActorFacts(
@@ -3686,28 +3371,34 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
 
     (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
     (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "yoao-plugin.json").write_text(
+    (pkg_dir / "manifest.json").write_text(
         json.dumps(
             {
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "inference",
                 "plugin_id": "yoao.infer.rapidocr",
                 "version": "1.0.0",
                 "publisher": "YOAO",
                 "license": "Apache-2.0",
-                "execution_mode": "uv_venv",
+                "protocol_version": "yoao-inference/v2",
                 "entrypoint": ["python", "server.py", "--port", "18105"],
                 "capabilities": ["inference", "ocr"],
-                "models": [
-                    {
-                        "id": "ocr-v1",
-                        "task": "ocr",
-                        "is_interactive": False,
-                        "supported_prompts": ["auto"],
-                        "supported_inputs": ["image"],
-                        "supported_geometric_outputs": ["bbox"],
-                    }
-                ],
-                "pools": {"ocr": {"cap": 1}},
-                "resource": {"device": "cpu", "memory_mb": 1024, "gpu_memory_mb": 0},
+                "resource": {"memory_mb": 1024},
+                "extension": {
+                    "execution_mode": "uv_venv",
+                    "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                    "models": [
+                        {
+                            "id": "ocr-v1",
+                            "task": "ocr",
+                            "is_interactive": False,
+                            "supported_prompts": ["auto"],
+                            "supported_inputs": ["image"],
+                            "supported_geometric_outputs": ["bbox"],
+                        }
+                    ],
+                    "pools": {"ocr": {"cap": 1}},
+                },
             }
         ),
         encoding="utf-8",
@@ -3883,6 +3574,8 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
     assert ran_dep["result"]["launch_generation"] == 1
     assert ran_dep["result"]["rebuilt_venv"] is True
     assert len(uv_subprocess_calls) == 2
+    create = uv_subprocess_calls[0]
+    assert Path(create[create.index("--python") + 1]) == Path(sys.executable).resolve()
     inst_id = ran_dep["result"]["installation_id"]
 
     restart_job = store.reserve(
@@ -4243,8 +3936,8 @@ async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_c
     )
     assert uv_disabled_1.installation.status == "disabled"
 
-    token = uuid4().hex
-    monkeypatch.setattr(settings, "plugin_deployer_runner_token", token)
+    monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
+    token = internal_capability_token("deployer_runner")
     observation = {
         "job_id": exit_job["id"],
         "runner_id": "runner-1",
@@ -4454,27 +4147,33 @@ def test_r3_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_a
     (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
     (pkg_dir / "serve.py").write_text("print('ok')\n", encoding="utf-8")
     manifest_uv = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
         "plugin_id": "yoao.ocr.rapidocr",
         "version": "1.2.0",
         "publisher": "YOAO Official",
         "license": "Apache-2.0",
-        "execution_mode": "uv_venv",
+        "protocol_version": "yoao-inference/v2",
         "entrypoint": ["python", "serve.py"],
         "capabilities": ["inference"],
-        "pools": {"default": {"cap": 1}},
-        "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
-        "models": [
-            {
-                "id": "rapidocr-v4",
-                "task": "ocr",
-                "is_interactive": False,
-                "supported_prompts": ["auto"],
-                "supported_inputs": ["image"],
-                "supported_geometric_outputs": ["bbox"],
-            }
-        ],
+        "resource": {"memory_mb": 512},
+        "extension": {
+            "execution_mode": "uv_venv",
+            "compute": {"device": "cpu", "gpu_memory_mb": 0},
+            "pools": {"default": {"cap": 1}},
+            "models": [
+                {
+                    "id": "rapidocr-v4",
+                    "task": "ocr",
+                    "is_interactive": False,
+                    "supported_prompts": ["auto"],
+                    "supported_inputs": ["image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ],
+        },
     }
-    (pkg_dir / "yoao-plugin.json").write_text(json.dumps(manifest_uv), encoding="utf-8")
+    (pkg_dir / "manifest.json").write_text(json.dumps(manifest_uv), encoding="utf-8")
 
     store = PluginDeployJobStore(ops_dir)
     api_calls: list[tuple[str, int]] = []

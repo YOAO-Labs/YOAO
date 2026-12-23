@@ -46,15 +46,24 @@ export const STATUS_BADGE_META: Record<
 };
 
 export const RUNTIME_KIND_LABELS: Record<
-  "direct" | "container" | "uv_venv" | "local_process" | "builtin_personal" | "builtin",
+  | "direct"
+  | "container"
+  | "uv_venv"
+  | "local_process"
+  | "builtin_org"
+  | "builtin_personal"
+  | "builtin"
+  | "stdio",
   string
 > = {
   direct: "HTTP 直连",
   container: "受管容器",
   uv_venv: "独立 uv 环境",
   local_process: "本地隔离进程",
+  builtin_org: "组织内置",
   builtin_personal: "个人免部署",
   builtin: "进程内内置",
+  stdio: "受限子进程 (stdio)",
 };
 
 export function NotificationChannelBindModal({
@@ -147,7 +156,12 @@ export function NotificationChannelBindModal({
   );
 }
 
-export type GovernanceConfirmKind = "disable" | "retire" | "cancel_prepared";
+export type GovernanceConfirmKind =
+  | "disable"
+  | "retire"
+  | "cancel_prepared"
+  | "uninstall"
+  | "disconnect";
 
 export function GovernanceConfirmDialog({
   target,
@@ -170,25 +184,44 @@ export function GovernanceConfirmDialog({
     !target.quiescedAtCurrentRevision;
 
   const title =
-    kind === "disable"
-      ? `确认停用「${target?.displayName ?? ""}」`
-      : kind === "cancel_prepared"
-        ? `确认取消预留「${target?.displayName ?? ""}」`
-        : `确认永久退役「${target?.displayName ?? ""}」`;
+    kind === "uninstall"
+      ? `确认卸载「${target?.displayName ?? ""}」`
+      : kind === "disconnect"
+        ? `确认断开「${target?.displayName ?? ""}」`
+        : kind === "disable"
+          ? `确认停用「${target?.displayName ?? ""}」`
+          : kind === "cancel_prepared"
+            ? `确认取消预留「${target?.displayName ?? ""}」`
+            : `确认永久退役「${target?.displayName ?? ""}」`;
 
   const isBuiltinFormat =
     target?.extensionPoint === "format_adapter" && target.runtimeKind === "builtin";
 
   const description =
-    kind === "disable"
-      ? isBuiltinFormat
-        ? "停用后该内置格式将立即从项目导入向导、预测导入与导出格式列表中隐藏，且拒绝新的导入导出请求；所有已落库的历史标注保持完整可读，随时可重新启用。"
-        : "停用将立即阻止新的推理路由、训练作业、格式解析或外部消息投递准入；所有已落库的历史标注、快照与审计记录保持完整可读。"
-      : kind === "cancel_prepared"
-        ? "取消预留将释放当前未激活的安装占位记录，并不可逆地清除预存凭据。"
-        : requiresQuiesceStep
-          ? "退役会不可逆地抹除运行态访问令牌密文。当前修订版本尚未取得排空证明，请先点击「第 1 步：执行在途排空」确认无在途请求后再执行永久退役。"
-          : "退役将不可逆地抹除已存管的访问令牌密文，同时完整保留历史审计日志与业务外键关联。此操作不可撤销。";
+    kind === "uninstall"
+      ? "将立即停止向该实例派发新的推理请求，并在后台清理受管容器或独立运行环境；所有历史标注、预测与审计记录保持完整可读。"
+      : kind === "disconnect"
+        ? "将立即停止向该服务派发新的推理请求并清除平台内保存的访问凭据，不会停止或改动您外部独立运行的服务进程；所有历史标注与审计记录保持完整可读。"
+        : kind === "disable"
+          ? isBuiltinFormat
+            ? "停用后该内置格式将立即从项目导入向导、预测导入与导出格式列表中隐藏，且拒绝新的导入导出请求；所有已落库的历史标注保持完整可读，随时可重新启用。"
+            : "停用将立即阻止新的推理路由、训练作业、格式解析或外部消息投递准入；所有已落库的历史标注、快照与审计记录保持完整可读。"
+          : kind === "cancel_prepared"
+            ? "取消预留将释放当前未激活的安装占位记录，并不可逆地清除预存凭据。"
+            : requiresQuiesceStep
+              ? "退役会不可逆地抹除运行态访问令牌密文。当前修订版本尚未取得排空证明，请先点击「第 1 步：执行在途排空」确认无在途请求后再执行永久退役。"
+              : "退役将不可逆地抹除已存管的访问令牌密文，同时完整保留历史审计日志与业务外键关联。此操作不可撤销。";
+
+  const confirmLabel =
+    kind === "uninstall"
+      ? "卸载"
+      : kind === "disconnect"
+        ? "断开"
+        : kind === "disable"
+          ? "停用"
+          : kind === "cancel_prepared"
+            ? "取消预留"
+            : "永久退役";
 
   return (
     <AlertDialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -216,13 +249,47 @@ export function GovernanceConfirmDialog({
                 if (target && kind) onConfirm(target, kind);
               }}
             >
-              {kind === "disable"
-                ? "停用插件"
-                : kind === "cancel_prepared"
-                  ? "取消预留"
-                  : "永久退役"}
+              {confirmLabel}
             </AlertDialogAction>
           )}
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+export function CatalogDeleteConfirmDialog({
+  target,
+  onClose,
+  onConfirm,
+}: {
+  target: { catalogId: string; displayName: string; isPersonalTheme?: boolean } | null;
+  onClose: () => void;
+  onConfirm: (catalogId: string) => void;
+}): ReactNode {
+  const open = target !== null;
+  return (
+    <AlertDialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>确认删除「{target?.displayName ?? ""}」</AlertDialogTitle>
+          <AlertDialogDescription>
+            {target?.isPersonalTheme
+              ? "仅从当前账号的个人主题目录中删除该主题条目，不会影响其他用户或平台插件实例。"
+              : "仅删除自定义目录中的登记条目，不会卸载或停止任何已在运行的插件实例。"}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={(event) => {
+              event.preventDefault();
+              if (target) onConfirm(target.catalogId);
+            }}
+          >
+            删除
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

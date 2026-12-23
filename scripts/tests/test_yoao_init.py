@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS_DIR = ROOT / "scripts" / "ops"
@@ -27,6 +29,7 @@ from yoao_credentials import (  # noqa: E402
     grants_plan,
     initialize_credentials,
     parse_env_file,
+    resolve_offline_master_key,
     restore_credentials,
     rotate_credential,
 )
@@ -39,6 +42,17 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.env_file = self.root / ".env"
         self.secrets_dir = self.root / "secrets"
+        self.master = self.root / "plugin-keys" / "master.key"
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in (
+            "YOAO_MASTER_KEY",
+            "YOAO_MASTER_KEY_FILE",
+            "YOAO_DATA_DIR",
+            "YOAO_RUNTIME_CONFIG",
+        ):
+            os.environ.pop(name, None)
 
     def test_fresh_init_idempotent_zero_manual_keys_and_strict_permissions(
         self,
@@ -60,15 +74,17 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(first["ok"], first["errors"])
         self.assertEqual(first["manual_internal_keys_required"], 0)
         self.assertEqual(first["unexpected_rotations"], 0)
-        self.assertIn("format_adapter_key", first["created"])
-        self.assertIn("notification_channel_key", first["created"])
+        self.assertIn("yoao_master_key", first["created"])
+        self.assertNotIn("notification_channel_key", first["created"])
+        self.assertNotIn("inference_plugin_key", first["created"])
+        self.assertNotIn("plugin_deployer_runner_token", first["created"])
         self.assertIn("connector_encryption_key", first["created"])
         self.assertIn("gpu_lifecycle_signing_keys", first["created"])
 
         self.assertEqual(stat.S_IMODE(self.secrets_dir.stat().st_mode), 0o700)
         env_map = parse_env_file(self.env_file)
         self.assertEqual(env_map["PLUGIN_SECURITY_PROFILE"], "strict")
-        self.assertEqual(env_map["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_map)
         self.assertEqual(
             env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"],
             env_map["CONNECTOR_ENCRYPTION_KEY_FILE"],
@@ -82,10 +98,13 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             env_map["NOTIFICATION_PUBLISH_API_TOKEN_FILE"],
         )
 
+        self.assertEqual(Path(env_map["YOAO_DATA_DIR"]), self.root)
+        self.assertFalse(env_map.get("YOAO_MASTER_KEY_FILE"))
+        self.assertFalse((self.secrets_dir / "master.key").exists())
+        self.assertEqual(stat.S_IMODE(self.master.stat().st_mode), 0o600)
+        original_master = self.master.read_bytes()
         secret_values: dict[str, str] = {}
         for var in (
-            "FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
-            "NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
             "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE",
             "NOTIFICATION_PUBLICATION_TOKEN_FILE",
             "ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE",
@@ -97,6 +116,12 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertNotEqual(content, env_map["SECRET_KEY"])
             secret_values[var] = content
 
+        deployer_cap = (
+            self.root / "derived-capabilities" / "deployer" / "deployer-runner.cap"
+        )
+        self.assertTrue(deployer_cap.is_file())
+        self.assertEqual(stat.S_IMODE(deployer_cap.stat().st_mode), 0o600)
+
         pub_path = self.secrets_dir / "gpu_lifecycle_verify_public_keys.json"
         self.assertTrue(pub_path.is_file())
         pub_keys = json.loads(pub_path.read_text(encoding="utf-8"))
@@ -106,7 +131,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
             mode="compose",
-            security_profile="lan",
+            security_profile="default",
             capabilities=(
                 "core",
                 "format",
@@ -119,6 +144,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(second["ok"])
         self.assertEqual(second["created"], [])
         self.assertEqual(second["unexpected_rotations"], 0)
+        self.assertEqual(self.master.read_bytes(), original_master)
         env_after = parse_env_file(self.env_file)
         self.assertEqual(env_after["PLUGIN_SECURITY_PROFILE"], "strict")
         for var, expected in secret_values.items():
@@ -126,7 +152,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 Path(env_after[var]).read_text(encoding="utf-8").strip(), expected
             )
 
-    def test_fresh_init_defaults_to_lan_and_legacy_lan_upgrade_preserves_strict(
+    def test_fresh_init_defaults_to_default_profile_and_only_strict_sets_env(
         self,
     ) -> None:
         fresh = initialize_credentials(
@@ -137,54 +163,54 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         )
         self.assertTrue(fresh["ok"], fresh["errors"])
         fresh_env = parse_env_file(self.env_file)
-        self.assertEqual(fresh_env["PLUGIN_SECURITY_PROFILE"], "lan")
-        self.assertEqual(fresh_env["PLUGIN_LAN_POLICY_ENABLED"], "true")
+        self.assertNotIn("PLUGIN_SECURITY_PROFILE", fresh_env)
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", fresh_env)
+        self.assertTrue(self.master.is_file())
 
-        legacy_env_file = self.root / "legacy.env"
-        legacy_secrets = self.root / "legacy_secrets"
-        legacy_env_file.write_text("PLUGIN_SECURITY_PROFILE=lan\n", encoding="utf-8")
-        upgraded = initialize_credentials(
-            env_file=legacy_env_file,
-            secrets_dir=legacy_secrets,
+        strict_env_file = self.root / "strict.env"
+        strict_secrets = self.root / "strict_secrets"
+        strict_res = initialize_credentials(
+            env_file=strict_env_file,
+            secrets_dir=strict_secrets,
             mode="compose",
+            security_profile="strict",
             capabilities=("core",),
         )
-        self.assertTrue(upgraded["ok"], upgraded["errors"])
-        upgraded_env = parse_env_file(legacy_env_file)
-        self.assertEqual(upgraded_env["PLUGIN_SECURITY_PROFILE"], "lan")
-        self.assertEqual(upgraded_env["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertTrue(strict_res["ok"], strict_res["errors"])
+        strict_env = parse_env_file(strict_env_file)
+        self.assertEqual(strict_env["PLUGIN_SECURITY_PROFILE"], "strict")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", strict_env)
 
     def test_mutual_exclusion_and_existing_value_precedence(self) -> None:
-        from cryptography.fernet import Fernet
+        from yoao_inference_contract.master_key import generate_master_key
 
-        existing_key = Fernet.generate_key().decode("ascii")
+        existing_key = generate_master_key()
         self.env_file.write_text(
-            f"FORMAT_ADAPTER_ENCRYPTION_KEY={existing_key}\n",
+            f"YOAO_MASTER_KEY={existing_key}\n",
             encoding="utf-8",
         )
         res = initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertTrue(res["ok"], res["errors"])
-        self.assertIn("format_adapter_key", res["preserved"])
+        self.assertIn("yoao_master_key", res["preserved"])
         env_map = parse_env_file(self.env_file)
-        self.assertEqual(env_map["FORMAT_ADAPTER_ENCRYPTION_KEY"], existing_key)
-        self.assertFalse(env_map.get("FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"))
+        self.assertEqual(env_map["YOAO_MASTER_KEY"], existing_key)
+        self.assertFalse(env_map.get("YOAO_MASTER_KEY_FILE"))
 
         conflict_file = self.secrets_dir / "conflict_key"
         conflict_file.write_text(existing_key + "\n", encoding="utf-8")
         conflict_file.chmod(0o600)
         self.env_file.write_text(
-            f"FORMAT_ADAPTER_ENCRYPTION_KEY={existing_key}\n"
-            f"FORMAT_ADAPTER_ENCRYPTION_KEY_FILE={conflict_file}\n",
+            f"YOAO_MASTER_KEY={existing_key}\nYOAO_MASTER_KEY_FILE={conflict_file}\n",
             encoding="utf-8",
         )
         check = check_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertFalse(check["ok"])
         self.assertTrue(any("Mutual exclusion" in err for err in check["errors"]))
@@ -192,7 +218,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             initialize_credentials(
                 env_file=self.env_file,
                 secrets_dir=self.secrets_dir,
-                capabilities=("core", "format"),
+                capabilities=("core", "notifications"),
             )
 
     def test_existing_data_missing_key_and_overly_permissive_mode_fail_closed(
@@ -205,7 +231,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             initialize_credentials(
                 env_file=self.env_file,
                 secrets_dir=self.secrets_dir,
-                capabilities=("core", "format"),
+                capabilities=("core", "notifications"),
                 existing_data=True,
             )
         self.assertIn("Restore", str(ctx.exception))
@@ -213,41 +239,373 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         os.chmod(self.secrets_dir, 0o755)
         check_dir = check_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertFalse(check_dir["ok"])
         self.assertTrue(any("chmod 700" in err for err in check_dir["errors"]))
 
         os.chmod(self.secrets_dir, 0o700)
-        key_file = Path(
-            parse_env_file(self.env_file)["FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"]
-        )
-        os.chmod(key_file, 0o644)
+        os.chmod(self.master, 0o644)
         check_file = check_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format"),
+            capabilities=("core", "notifications"),
         )
         self.assertFalse(check_file["ok"])
         self.assertTrue(any("chmod 600" in err for err in check_file["errors"]))
 
+    def test_init_reuses_compose_api_root_and_refuses_a_second_source(self) -> None:
+        from yoao_inference_contract.master_key import generate_master_key
+
+        self.master.parent.mkdir(mode=0o700)
+        original = generate_master_key()
+        self.master.write_text(original + "\n")
+        self.master.chmod(0o600)
+        options = dict(env_file=self.env_file, secrets_dir=self.secrets_dir)
+        report = initialize_credentials(**options, mode="compose")
+        self.assertIn("yoao_master_key", report["preserved"])
+        self.assertFalse((self.secrets_dir / "master.key").exists())
+        self.assertEqual(self.master.read_text().strip(), original)
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(**options, mode="bare-metal")
+        self.assertFalse((self.root / "master.key").exists())
+        with patch.dict(os.environ, YOAO_MASTER_KEY=generate_master_key()):
+            with self.assertRaises(CredentialInitError):
+                backup_credentials(**options, backup_dir=self.root / "conflict")
+        self.assertFalse((self.root / "conflict").exists())
+
+    def test_init_refuses_nonempty_data_missing_or_replaced_root(self) -> None:
+        from yoao_inference_contract.master_key import generate_master_key
+
+        options = dict(env_file=self.env_file, secrets_dir=self.secrets_dir)
+        prior = self.root / "postgres"
+        prior.mkdir()
+        (prior / "PG_VERSION").write_text("16")
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(**options)
+        self.assertFalse(self.master.exists())
+        self.assertFalse(self.env_file.exists())
+        self.env_file.write_text(f"YOAO_DATA_DIR={self.root / 'new'}\n")
+        initialize_credentials(**options)
+        key = self.root / "new/plugin-keys/master.key"
+        deployer = self.root / "new/derived-capabilities/deployer/deployer-runner.cap"
+        before = deployer.read_bytes()
+        key.write_text(generate_master_key())
+        wrong = key.read_bytes()
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(**options)
+        self.assertFalse(check_credentials(**options)["ok"])
+        self.assertEqual(key.read_bytes(), wrong)
+        self.assertEqual(deployer.read_bytes(), before)
+        key.unlink()
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(**options)
+        self.assertFalse(key.exists())
+
+    def test_concurrent_first_init_uses_one_host_root(self) -> None:
+        from yoao_inference_contract.master_key import (
+            derive_capability_token,
+            resolve_master_key_bytes,
+        )
+
+        def start(_):
+            result = initialize_credentials(
+                env_file=self.env_file, secrets_dir=self.secrets_dir, mode="bare-metal"
+            )
+            self.assertTrue(result["ok"], result["errors"])
+            return (self.root / "master.key").read_bytes()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            versions = list(pool.map(start, range(4)))
+        self.assertEqual(len(set(versions)), 1)
+        master = resolve_master_key_bytes(data_dir=self.root, environ={})
+        self.assertEqual(
+            (self.root / "derived-capabilities/schedule/schedule.cap")
+            .read_text()
+            .strip(),
+            derive_capability_token(master, "schedule"),
+        )
+        self.assertFalse(self.master.exists())
+
+    def test_external_roots_require_separate_recovery_and_are_not_archived(
+        self,
+    ) -> None:
+        from yoao_inference_contract.master_key import generate_master_key
+
+        for source in ("YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE"):
+            with self.subTest(source=source):
+                data = self.root / source
+                secrets = data / "secrets"
+                secrets.mkdir(parents=True, mode=0o700)
+                env = data / "yoao.env"
+                key = generate_master_key()
+                external = secrets / "managed-elsewhere"
+                if source.endswith("_FILE"):
+                    external.write_text(key)
+                    external.chmod(0o600)
+                setting = str(external) if source.endswith("_FILE") else key
+                env.write_text(f'{source}="{setting}"\n')
+                initialize_credentials(env_file=env, secrets_dir=secrets)
+                backup = data / "snapshot"
+                backup_credentials(env_file=env, secrets_dir=secrets, backup_dir=backup)
+                self.assertFalse((backup / "master.key").exists())
+                for path in backup.rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn(key.encode(), path.read_bytes())
+                target = data / "recovered"
+                restored_env = target / "yoao.env"
+                options = dict(
+                    env_file=restored_env,
+                    secrets_dir=target / "secrets",
+                    backup_dir=backup,
+                )
+                with self.assertRaises(CredentialInitError):
+                    restore_credentials(**options)
+                self.assertFalse(target.exists())
+                target.mkdir()
+                restored_env.write_text(f"YOAO_MASTER_KEY={generate_master_key()}\n")
+                untouched = restored_env.read_bytes()
+                with self.assertRaises(CredentialInitError):
+                    restore_credentials(**options)
+                self.assertEqual(restored_env.read_bytes(), untouched)
+                self.assertFalse((target / "secrets").exists())
+                restored_env.write_text(f"{source}={setting}\n")
+                restore_credentials(**options)
+                self.assertEqual(parse_env_file(restored_env)[source], setting)
+                self.assertFalse((target / "plugin-keys/master.key").exists())
+                self.assertEqual(
+                    (
+                        target / "derived-capabilities/notification/notification.key"
+                    ).read_bytes(),
+                    (
+                        data / "derived-capabilities/notification/notification.key"
+                    ).read_bytes(),
+                )
+
+    def test_cutover_uses_the_configured_compose_root_without_creating_one(
+        self,
+    ) -> None:
+        from yoao_inference_contract.master_key import (
+            generate_master_key,
+            resolve_master_key_bytes,
+        )
+
+        self.env_file.write_text("YOAO_DATA_DIR=state\n")
+        options = dict(
+            env_file=self.env_file,
+            secrets_dir=None,
+            runtime_config=None,
+            mode=None,
+            master_key_file=None,
+        )
+        with self.assertRaises(CredentialInitError):
+            resolve_offline_master_key(**options, master_key=None)
+        self.assertFalse((self.root / "state").exists())
+        keys = self.root / "state/plugin-keys"
+        keys.mkdir(parents=True)
+        path = keys / "master.key"
+        path.write_text(generate_master_key())
+        path.chmod(0o600)
+        expected = resolve_master_key_bytes(data_dir=keys, environ={})
+        self.assertEqual(
+            resolve_offline_master_key(**options, master_key=None), expected
+        )
+        with self.assertRaises(CredentialInitError):
+            resolve_offline_master_key(**options, master_key=generate_master_key())
+        self.assertFalse((self.root / "state/master.key").exists())
+
+    def test_process_only_root_never_becomes_a_local_default(self) -> None:
+        from yoao_inference_contract.master_key import generate_master_key
+
+        options = dict(env_file=self.env_file, secrets_dir=self.secrets_dir)
+        material = generate_master_key()
+        with patch.dict(os.environ, YOAO_MASTER_KEY=material):
+            initialize_credentials(**options)
+            self.assertNotIn(material, self.env_file.read_text())
+            self.assertFalse(self.master.exists())
+        with self.assertRaises(CredentialInitError):
+            initialize_credentials(**options)
+        self.assertFalse(self.master.exists())
+        with patch.dict(os.environ, YOAO_MASTER_KEY=generate_master_key()):
+            self.assertFalse(check_credentials(**options)["ok"])
+
+    def test_cli_uses_host_config_for_init_snapshot_and_restore(self) -> None:
+        from yoao_runtime_config import configure_runtime
+
+        def runtime(name):
+            base = self.root / name
+            return configure_runtime(
+                path=base / "runtime.json",
+                program_dir=ROOT,
+                data_dir=base / "state",
+                cache_dir=base / "cache",
+                tmp_dir=base / "tmp",
+                python=Path(sys.executable),
+            )
+
+        def cli(command, cfg, *args):
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(OPS_DIR / "yoao-init.py"),
+                    command,
+                    "--config",
+                    str(cfg.path),
+                    "--json",
+                    *args,
+                ],
+                capture_output=True,
+                cwd=self.root,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout or proc.stderr)
+            return json.loads(proc.stdout)
+
+        first = runtime("first")
+        second = runtime("second")
+        report = cli("init", first)
+        self.assertEqual(report["mode"], "bare-metal")
+        source = first.data_dir / "master.key"
+        cap = Path(report["host_runner"]["deployer_cap_file"])
+        dump = self.root / "database.sql"
+        archive = self.root / "artifacts.tar"
+        fingerprint = (first.data_dir / "master.key.fingerprint").read_text().strip()
+        dump.write_text(
+            "COPY public.system_settings (key, value_json) FROM stdin;\n"
+            f'master_key_fingerprint\t"{fingerprint}"\n'
+            "\\.\n-- PostgreSQL database dump complete\n"
+        )
+        archive.write_bytes(b"plugin-artifacts")
+        snapshot = [
+            "--backup-dir",
+            str(self.root / "snapshot"),
+            "--database-dump",
+            str(dump),
+            "--artifacts-archive",
+            str(archive),
+        ]
+        cli("backup", first, *snapshot)
+        cli("restore", second, *snapshot)
+        checked = cli("check", second, "--existing-data")
+        self.assertTrue(checked["ok"])
+        self.assertEqual(
+            (second.data_dir / "master.key").read_bytes(), source.read_bytes()
+        )
+        restored_cap = Path(checked["host_runner"]["deployer_cap_file"])
+        self.assertTrue(restored_cap.is_relative_to(second.data_dir))
+        self.assertEqual(restored_cap.read_bytes(), cap.read_bytes())
+        self.assertFalse((self.root / "data").exists())
+        self.assertFalse(self.env_file.exists())
+
+    def test_snapshot_binds_dump_and_artifacts_before_cross_directory_restore(
+        self,
+    ) -> None:
+        from yoao_inference_contract.master_key import (
+            compute_master_key_fingerprint,
+            generate_master_key,
+            resolve_master_key_bytes,
+        )
+
+        source = self.root / "source"
+        options = dict(env_file=source / "yoao.env", secrets_dir=source / "secrets")
+        initialize_credentials(**options, mode="bare-metal")
+        master = resolve_master_key_bytes(data_dir=source, environ={})
+        fp = compute_master_key_fingerprint(master)
+        dump = self.root / "database.sql"
+        archive = self.root / "artifacts.tar"
+        archive.write_bytes(b"plugin-artifacts")
+        backup = self.root / "snapshot"
+        bundle = dict(backup_dir=backup, database_dump=dump, artifacts_archive=archive)
+
+        def write_dump(fingerprint):
+            dump.write_text(
+                "COPY public.system_settings (value_type, key, value_json) FROM stdin;\n"
+                f'str\tmaster_key_fingerprint\t"{fingerprint}"\n'
+                "\\.\n-- PostgreSQL database dump complete\n"
+            )
+
+        write_dump("0" * 64)
+        with self.assertRaises(CredentialInitError):
+            backup_credentials(**options, **bundle)
+        self.assertFalse(backup.exists())
+        write_dump(fp)
+        backup_credentials(**options, **bundle)
+        target = self.root / "target"
+        dest = dict(env_file=target / "app.env", secrets_dir=target / "secrets")
+        with self.assertRaises(CredentialInitError):
+            restore_credentials(**dest, backup_dir=backup)
+        archive.write_bytes(b"different-artifacts")
+        with self.assertRaises(CredentialInitError):
+            restore_credentials(**dest, **bundle)
+        self.assertFalse(target.exists())
+        archive.write_bytes(b"plugin-artifacts")
+        restore_credentials(**dest, **bundle)
+        root = target / "master.key"
+        self.assertEqual(root.read_bytes(), (source / "master.key").read_bytes())
+        self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o600)
+        env = parse_env_file(dest["env_file"])
+        self.assertEqual(Path(env["YOAO_DATA_DIR"]), target)
+        connector = Path(env["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"])
+        self.assertEqual(connector.parent, dest["secrets_dir"])
+        self.assertEqual(
+            connector.read_bytes(), (source / "secrets" / connector.name).read_bytes()
+        )
+        self.assertTrue(
+            (target / "derived-capabilities/inference/inference.key").exists()
+        )
+        before = root.stat().st_ino
+        restore_credentials(**dest, **bundle)
+        self.assertEqual(root.stat().st_ino, before)
+        root.write_text(generate_master_key())
+        wrong = root.read_bytes()
+        connector.write_bytes(b"untouched")
+        with self.assertRaises(CredentialInitError):
+            restore_credentials(**dest, **bundle)
+        self.assertEqual(root.read_bytes(), wrong)
+        self.assertEqual(connector.read_bytes(), b"untouched")
+
+    def test_incomplete_or_redirected_snapshot_cannot_write_targets(self) -> None:
+        options = dict(env_file=self.env_file, secrets_dir=self.secrets_dir)
+        initialize_credentials(**options)
+        backup = self.root / "snapshot"
+        backup_credentials(**options, backup_dir=backup)
+        manifest = backup / "manifest.json"
+        original = manifest.read_bytes()
+        target = self.root / "target"
+        dest = dict(
+            env_file=target / ".env", secrets_dir=target / "secrets", backup_dir=backup
+        )
+        for field in (
+            "master.key",
+            "env.backup",
+            "secrets/assets_source_connector_encryption_key",
+        ):
+            with self.subTest(field=field):
+                snapshot = json.loads(original)
+                snapshot["files"]["../escape"] = snapshot["files"].pop(field)
+                manifest.write_text(json.dumps(snapshot))
+                with self.assertRaises(CredentialInitError):
+                    restore_credentials(**dest)
+                self.assertFalse(target.exists())
+        snapshot = json.loads(original)
+        snapshot["master_key_fingerprint"] = "f" * 64
+        manifest.write_text(json.dumps(snapshot))
+        with self.assertRaises(CredentialInitError):
+            restore_credentials(**dest)
+        self.assertFalse(target.exists())
+        manifest.write_bytes(original)
+        (backup / "master.key").unlink()
+        with self.assertRaises(CredentialInitError):
+            restore_credentials(**dest)
+        self.assertFalse(target.exists())
+
     def test_backup_restore_and_two_phase_rotation_with_real_consumers(self) -> None:
-        from app.modules.labeling.format_adapter_security import (
-            decrypt_adapter_token,
-            encrypt_adapter_token,
-            reencrypt_adapter_token,
-        )
-        from app.modules.notifications.channel_crypto import (
-            decrypt_channel_token,
-            encrypt_channel_token,
-            reencrypt_channel_token,
-        )
         from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
         from yoao_storage_gateway.connectors.crypto import (
             decrypt_secret,
@@ -259,22 +617,15 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
-            capabilities=("core", "format", "notifications", "connectors", "gpu"),
+            capabilities=("core", "notifications", "connectors", "gpu"),
         )
         env_map = parse_env_file(self.env_file)
-        fmt_path = Path(env_map["FORMAT_ADAPTER_ENCRYPTION_KEY_FILE"])
-        notif_path = Path(env_map["NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE"])
+        master_path = self.master
         conn_path = Path(env_map["ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY_FILE"])
         gpu_path = Path(env_map["GPU_LIFECYCLE_SIGNING_KEYS_FILE"])
 
-        old_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
-        old_notif_key = notif_path.read_text(encoding="utf-8").strip()
+        old_master_key = master_path.read_text(encoding="utf-8").strip()
         old_conn_key = conn_path.read_text(encoding="utf-8").strip()
-
-        fmt_ct = encrypt_adapter_token("fmt-bearer-secret-1234567890", old_fmt_key)
-        notif_ct = encrypt_channel_token(
-            "notif-bearer-secret-1234567890", old_notif_key
-        )
         conn_ct = encrypt_secret({"access_key": "ak", "secret_key": "sk"}, old_conn_key)
 
         backup_dir = self.root / "backup-1"
@@ -282,58 +633,6 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
             backup_dir=backup_dir,
-        )
-
-        stage_fmt = rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="format_adapter_key",
-            phase="stage",
-        )
-        self.assertEqual(stage_fmt["active_key_count"], 2)
-        staged_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            decrypt_adapter_token(fmt_ct, staged_fmt_key),
-            "fmt-bearer-secret-1234567890",
-        )
-        fmt_ct_new = reencrypt_adapter_token(fmt_ct, staged_fmt_key)
-        rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="format_adapter_key",
-            phase="finalize",
-        )
-        final_fmt_key = fmt_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            decrypt_adapter_token(fmt_ct_new, final_fmt_key),
-            "fmt-bearer-secret-1234567890",
-        )
-        with self.assertRaises(Exception):
-            decrypt_adapter_token(fmt_ct, final_fmt_key)
-
-        rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="notification_channel_key",
-            phase="stage",
-        )
-        staged_notif_key = notif_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            decrypt_channel_token(notif_ct, staged_notif_key),
-            "notif-bearer-secret-1234567890",
-        )
-        notif_ct_new = reencrypt_channel_token(notif_ct, staged_notif_key)
-        rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="notification_channel_key",
-            phase="finalize",
-        )
-        self.assertEqual(
-            decrypt_channel_token(
-                notif_ct_new, notif_path.read_text(encoding="utf-8").strip()
-            ),
-            "notif-bearer-secret-1234567890",
         )
 
         rotate_credential(
@@ -405,9 +704,8 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             secrets_dir=self.secrets_dir,
             backup_dir=backup_dir,
         )
-        self.assertEqual(fmt_path.read_text(encoding="utf-8").strip(), old_fmt_key)
         self.assertEqual(
-            decrypt_adapter_token(fmt_ct, old_fmt_key), "fmt-bearer-secret-1234567890"
+            master_path.read_text(encoding="utf-8").strip(), old_master_key
         )
 
     def test_grants_plan_and_cli_entrypoint(self) -> None:
@@ -463,69 +761,429 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         check_payload = json.loads(check_proc.stdout)
         self.assertTrue(check_payload["ok"])
 
-    def test_training_lease_signing_keys_support_two_phase_versioned_rotation(
+    def test_w2_cutover_reencrypts_verifies_reenters_idempotently_and_refuses_wrong_key(
         self,
     ) -> None:
-        from app.services.training_lease_tokens import (
-            issue_versioned_lease_token,
-            verify_versioned_lease_token,
+        import importlib.util
+        from cryptography.fernet import Fernet
+        from sqlalchemy import create_engine, text
+        from yoao_inference_contract.plugin import (
+            PluginInstallation,
+            parse_inference_manifest,
+        )
+        from app.modules.notifications.channel_crypto import (
+            decrypt_channel_config,
+            decrypt_personal_secrets,
+            encrypt_channel_config,
+            encrypt_personal_secrets,
+        )
+        from yoao_inference.plugin_credential_crypto import (
+            decrypt_plugin_token,
+            encrypt_plugin_token,
+        )
+        from yoao_inference_contract.master_key import (
+            MasterKeyMismatchError,
+            compute_master_key_fingerprint,
+            derive_fernet_key,
+            generate_master_key,
+            resolve_master_key_bytes,
         )
 
-        init_res = initialize_credentials(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            capabilities=("core", "training"),
+        spec = importlib.util.spec_from_file_location(
+            "yoao_init_cli", OPS_DIR / "yoao-init.py"
         )
-        self.assertTrue(init_res["ok"])
-        env_map = parse_env_file(self.env_file)
-        lease_path = Path(env_map["TRAINING_LEASE_SIGNING_KEY_FILE"])
-        v1_keyring = lease_path.read_text(encoding="utf-8").strip()
-        self.assertTrue(v1_keyring.startswith("v1:"))
+        assert spec and spec.loader
+        yoao_init_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(yoao_init_mod)
 
-        in_flight_token = issue_versioned_lease_token(
-            domain="training",
-            resource_id="node-1/GPU-0",
-            subject_id="att-1",
-            claim_id="claim-1",
-            fence_token=1,
-            keyring_raw=v1_keyring,
+        legacy_inf_key = Fernet.generate_key().decode("ascii")
+        legacy_notif_key = Fernet.generate_key().decode("ascii")
+        unknown_key = Fernet.generate_key().decode("ascii")
+        master_key_a = generate_master_key()
+        master_key_b = generate_master_key()
+        master_bytes_a = resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": master_key_a}, auto_create=False
         )
-
-        staged = rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="training_lease_signing_key",
-            phase="stage",
-        )
-        self.assertEqual(staged["phase"], "stage")
-        self.assertEqual(staged["active_version"], "v2")
-        self.assertEqual(staged["retained_versions"], ["v2", "v1"])
-        staged_keyring = lease_path.read_text(encoding="utf-8").strip()
-        self.assertEqual(
-            verify_versioned_lease_token(
-                in_flight_token,
-                domain="training",
-                resource_id="node-1/GPU-0",
-                subject_id="att-1",
-                claim_id="claim-1",
-                fence_token=1,
-                keyring_raw=staged_keyring,
-            ),
-            "v1",
+        master_bytes_b = resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": master_key_b}, auto_create=False
         )
 
-        finalized = rotate_credential(
-            env_file=self.env_file,
-            secrets_dir=self.secrets_dir,
-            spec_id="training_lease_signing_key",
-            phase="finalize",
+        manifest = parse_inference_manifest(
+            {
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "inference",
+                "plugin_id": "remote-ocr",
+                "version": "1.0",
+                "publisher": "Team",
+                "license": "MIT",
+                "protocol_version": "yoao-inference/v2",
+                "capabilities": ["inference", "ocr"],
+                "extension": {
+                    "execution_mode": "direct",
+                    "models": [
+                        {
+                            "id": "ocr",
+                            "task": "ocr",
+                            "is_interactive": False,
+                            "supported_prompts": ["none"],
+                            "supported_inputs": ["full_image"],
+                            "supported_geometric_outputs": ["polygon"],
+                        }
+                    ],
+                    "pools": {"ocr": {"cap": 1}},
+                    "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                },
+            }
         )
-        self.assertEqual(finalized["phase"], "finalize")
-        self.assertEqual(finalized["active_version"], "v2")
-        self.assertEqual(finalized["retired_versions"], ["v1"])
-        final_keyring = lease_path.read_text(encoding="utf-8").strip()
-        self.assertTrue(final_keyring.startswith("v2:"))
-        self.assertNotIn("v1:", final_keyring)
+        installation = PluginInstallation(
+            installation_id="25ed2397-8764-4798-a769-e311dceaa5b9",
+            manifest=manifest,
+            revision=1,
+            status="active",
+            execution_mode="direct",
+            resource={"logical_device": "cpu"},
+        )
+        secret_plain = "legacy-plain-bearer-token-999"
+        secret_enc = "legacy-enc-bearer-token-888"
+        org_secret = {"app_id": "cli_w2", "app_secret": "org-top-secret-xyz"}
+        user_secret = {"webhook_secret": "user-hook-secret-abc"}
+
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as conn:
+            conn.execute(text("ATTACH DATABASE ':memory:' AS public"))
+            conn.execute(text("ATTACH DATABASE ':memory:' AS yoao_notifications_v1"))
+            conn.execute(
+                text(
+                    "CREATE TABLE public.system_settings ("
+                    "key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE public.ml_backend_registry ("
+                    "id TEXT PRIMARY KEY, auth_method TEXT, auth_token TEXT, "
+                    "state TEXT, error_message TEXT, extra_params TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE yoao_notifications_v1.notification_channels ("
+                    "id TEXT PRIMARY KEY, channel_id TEXT, status TEXT, "
+                    "config_ciphertext TEXT, needs_reauth BOOLEAN, disabled_at TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE yoao_notifications_v1.user_notification_channel_bindings ("
+                    "id TEXT PRIMARY KEY, secret_ciphertext TEXT, secret_hint TEXT, "
+                    "verified_at TEXT, updated_at TEXT)"
+                )
+            )
+
+            conn.execute(
+                text(
+                    "INSERT INTO public.ml_backend_registry "
+                    "(id, auth_method, auth_token, state, error_message, extra_params) VALUES "
+                    "('reg-plain', 'bearer', :plain_tok, 'connected', NULL, :plugin_extra), "
+                    "('reg-enc', 'bearer', :enc_tok, 'connected', NULL, :plugin_extra), "
+                    "('reg-bad', 'bearer', :bad_tok, 'connected', NULL, :plugin_extra), "
+                    "('reg-none', 'none', NULL, 'connected', NULL, '{}'), "
+                    "('reg-retired', 'bearer', 'retired-sha256:deadbeef', 'disconnected', NULL, '{}')"
+                ),
+                {
+                    "plain_tok": secret_plain,
+                    "enc_tok": encrypt_plugin_token(secret_enc, legacy_inf_key),
+                    "bad_tok": encrypt_plugin_token(
+                        "unrecoverable-secret", unknown_key
+                    ),
+                    "plugin_extra": json.dumps(
+                        {"plugin": installation.model_dump(mode="json")}
+                    ),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO yoao_notifications_v1.notification_channels "
+                    "(id, channel_id, status, config_ciphertext, needs_reauth) VALUES "
+                    "('ch-ok', 'feishu_dm', 'active', :ok_ct, 0), "
+                    "('ch-bad', 'dingtalk_dm', 'active', :bad_ct, 0)"
+                ),
+                {
+                    "ok_ct": encrypt_channel_config(org_secret, legacy_notif_key),
+                    "bad_ct": encrypt_channel_config(
+                        {"app_secret": "lost"}, unknown_key
+                    ),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO yoao_notifications_v1.user_notification_channel_bindings "
+                    "(id, secret_ciphertext, secret_hint, verified_at) VALUES "
+                    "('b-ok', :ok_ct, 'hint-1', '2026-01-01T00:00:00Z'), "
+                    "('b-bad', :bad_ct, 'hint-2', '2026-01-01T00:00:00Z')"
+                ),
+                {
+                    "ok_ct": encrypt_personal_secrets(user_secret, legacy_notif_key),
+                    "bad_ct": encrypt_personal_secrets(
+                        {"webhook_secret": "lost"}, unknown_key
+                    ),
+                },
+            )
+
+            first = yoao_init_mod.run_w2_cutover_on_connection(
+                conn,
+                master_key_bytes=master_bytes_a,
+                legacy_inference_key=legacy_inf_key,
+                legacy_notification_key=legacy_notif_key,
+            )
+            serialized = json.dumps(first)
+            for secret_val in (
+                secret_plain,
+                secret_enc,
+                "org-top-secret-xyz",
+                "user-hook-secret-abc",
+            ):
+                self.assertNotIn(secret_val, serialized)
+
+            self.assertTrue(first["ok"])
+            self.assertEqual(
+                first["master_key_fingerprint"],
+                compute_master_key_fingerprint(master_bytes_a),
+            )
+            self.assertEqual(first["ml_backend_registry"]["migrated"], 2)
+            self.assertEqual(first["ml_backend_registry"]["verified_readback"], 2)
+            self.assertEqual(first["ml_backend_registry"]["marked_needs_reauth"], 1)
+            self.assertEqual(
+                first["ml_backend_registry"]["marked_needs_reauth_ids"], ["reg-bad"]
+            )
+            self.assertEqual(first["notification_channels"]["migrated"], 1)
+            self.assertEqual(first["notification_channels"]["marked_needs_reauth"], 1)
+            self.assertEqual(
+                first["notification_channels"]["marked_needs_reauth_ids"],
+                ["dingtalk_dm"],
+            )
+            self.assertEqual(first["user_notification_channel_bindings"]["migrated"], 1)
+            self.assertEqual(
+                first["user_notification_channel_bindings"]["marked_needs_reauth"], 1
+            )
+
+            new_inf_key = derive_fernet_key(master_bytes_a, "inference_credentials")
+            new_notif_key = derive_fernet_key(
+                master_bytes_a, "notification_credentials"
+            )
+            row_plain = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-plain'"
+                )
+            ).scalar_one()
+            row_enc = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-enc'"
+                )
+            ).scalar_one()
+            row_bad = conn.execute(
+                text(
+                    "SELECT state, auth_token, extra_params FROM public.ml_backend_registry WHERE id = 'reg-bad'"
+                )
+            ).one()
+            self.assertEqual(decrypt_plugin_token(row_plain, new_inf_key), secret_plain)
+            self.assertEqual(decrypt_plugin_token(row_enc, new_inf_key), secret_enc)
+            self.assertEqual(row_bad[0], "disconnected")
+            self.assertIsNone(row_bad[1])
+            bad_extra = json.loads(row_bad[2])
+            self.assertNotIn("needs_reauth", bad_extra)
+            disabled = PluginInstallation.model_validate(bad_extra["plugin"])
+            self.assertEqual(disabled.status, "disabled")
+            self.assertEqual(disabled.installation_id, installation.installation_id)
+
+            ch_ok = conn.execute(
+                text(
+                    "SELECT config_ciphertext FROM yoao_notifications_v1.notification_channels WHERE id = 'ch-ok'"
+                )
+            ).scalar_one()
+            ch_bad = conn.execute(
+                text(
+                    "SELECT status, needs_reauth, config_ciphertext "
+                    "FROM yoao_notifications_v1.notification_channels WHERE id = 'ch-bad'"
+                )
+            ).one()
+            self.assertEqual(decrypt_channel_config(ch_ok, new_notif_key), org_secret)
+            self.assertEqual(ch_bad[0], "disabled")
+            self.assertTrue(bool(ch_bad[1]))
+            self.assertIsNone(ch_bad[2])
+
+            b_ok = conn.execute(
+                text(
+                    "SELECT secret_ciphertext FROM yoao_notifications_v1.user_notification_channel_bindings WHERE id = 'b-ok'"
+                )
+            ).scalar_one()
+            b_bad = conn.execute(
+                text(
+                    "SELECT secret_ciphertext, secret_hint, verified_at "
+                    "FROM yoao_notifications_v1.user_notification_channel_bindings WHERE id = 'b-bad'"
+                )
+            ).one()
+            self.assertEqual(decrypt_personal_secrets(b_ok, new_notif_key), user_secret)
+            self.assertEqual(b_bad, (None, None, None))
+
+            bad_extra["plugin"]["needs_reauth"] = True
+            conn.execute(
+                text(
+                    "UPDATE public.ml_backend_registry SET extra_params=:extra WHERE id='reg-bad'"
+                ),
+                {"extra": json.dumps(bad_extra)},
+            )
+            second = yoao_init_mod.run_w2_cutover_on_connection(
+                conn,
+                master_key_bytes=master_bytes_a,
+            )
+            self.assertTrue(second["ok"])
+            self.assertEqual(second["ml_backend_registry"]["migrated"], 0)
+            self.assertEqual(second["ml_backend_registry"]["already_migrated"], 2)
+            self.assertEqual(second["ml_backend_registry"]["marked_needs_reauth"], 0)
+            repaired = conn.execute(
+                text(
+                    "SELECT extra_params FROM public.ml_backend_registry WHERE id='reg-bad'"
+                )
+            ).scalar_one()
+            self.assertEqual(
+                PluginInstallation.model_validate(json.loads(repaired)["plugin"]),
+                disabled,
+            )
+            self.assertEqual(second["notification_channels"]["migrated"], 0)
+            self.assertEqual(second["notification_channels"]["already_migrated"], 1)
+            self.assertEqual(
+                second["user_notification_channel_bindings"]["migrated"], 0
+            )
+            self.assertEqual(
+                second["user_notification_channel_bindings"]["already_migrated"], 1
+            )
+
+            with self.assertRaises(MasterKeyMismatchError):
+                yoao_init_mod.run_w2_cutover_on_connection(
+                    conn,
+                    master_key_bytes=master_bytes_b,
+                )
+
+            fp_after_refusal = json.loads(
+                conn.execute(
+                    text(
+                        "SELECT value_json FROM public.system_settings WHERE key = 'master_key_fingerprint'"
+                    )
+                ).scalar_one()
+            )
+            self.assertEqual(
+                fp_after_refusal, compute_master_key_fingerprint(master_bytes_a)
+            )
+            self.assertEqual(
+                decrypt_plugin_token(
+                    conn.execute(
+                        text(
+                            "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-enc'"
+                        )
+                    ).scalar_one(),
+                    new_inf_key,
+                ),
+                secret_enc,
+            )
+
+        engine.dispose()
+
+    def test_w2_cutover_rolls_back_on_error_and_ignores_runtime_legacy_env(
+        self,
+    ) -> None:
+        import importlib.util
+        from cryptography.fernet import Fernet
+        from sqlalchemy import create_engine, text
+        from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
+        from yoao_inference_contract.master_key import (
+            generate_master_key,
+            resolve_master_key_bytes,
+        )
+
+        spec = importlib.util.spec_from_file_location(
+            "yoao_init_cli_tx", OPS_DIR / "yoao-init.py"
+        )
+        assert spec and spec.loader
+        yoao_init_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(yoao_init_mod)
+
+        legacy_inf_key = Fernet.generate_key().decode("ascii")
+        master_key = generate_master_key()
+        master_bytes = resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": master_key}, auto_create=False
+        )
+        original_ct = encrypt_plugin_token("rollback-secret-token", legacy_inf_key)
+
+        db_path = self.root / "rollback.sqlite"
+        engine = create_engine(f"sqlite:///{db_path}")
+        with engine.begin() as conn:
+            conn.execute(text("ATTACH DATABASE ':memory:' AS public"))
+            conn.execute(text("ATTACH DATABASE ':memory:' AS yoao_notifications_v1"))
+            conn.execute(
+                text(
+                    "CREATE TABLE public.system_settings ("
+                    "key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE public.ml_backend_registry ("
+                    "id TEXT PRIMARY KEY, auth_method TEXT, auth_token TEXT, "
+                    "state TEXT, error_message TEXT, extra_params TEXT, updated_at TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO public.ml_backend_registry "
+                    "(id, auth_method, auth_token, state, error_message, extra_params) VALUES "
+                    "('reg-1', 'bearer', :ct, 'connected', NULL, '{}')"
+                ),
+                {"ct": original_ct},
+            )
+            with self.assertRaises(Exception):
+                with conn.begin_nested():
+                    yoao_init_mod.run_w2_cutover_on_connection(
+                        conn,
+                        master_key_bytes=master_bytes,
+                        legacy_inference_key=legacy_inf_key,
+                    )
+            remaining_ct = conn.execute(
+                text(
+                    "SELECT auth_token FROM public.ml_backend_registry WHERE id = 'reg-1'"
+                )
+            ).scalar_one()
+            self.assertEqual(remaining_ct, original_ct)
+            fp_row = conn.execute(
+                text(
+                    "SELECT value_json FROM public.system_settings WHERE key = 'master_key_fingerprint'"
+                )
+            ).scalar_one_or_none()
+            self.assertIsNone(fp_row)
+        engine.dispose()
+
+        prev_inf = os.environ.get("INFERENCE_PLUGIN_ENCRYPTION_KEY")
+        prev_notif = os.environ.get("NOTIFICATION_CHANNEL_ENCRYPTION_KEY")
+        os.environ["INFERENCE_PLUGIN_ENCRYPTION_KEY"] = legacy_inf_key
+        os.environ["NOTIFICATION_CHANNEL_ENCRYPTION_KEY"] = legacy_inf_key
+        try:
+            resolved_inf = yoao_init_mod._resolve_optional_legacy_key(
+                inline_value=None, file_path=None, label="legacy-inference-key"
+            )
+            resolved_notif = yoao_init_mod._resolve_optional_legacy_key(
+                inline_value=None, file_path=None, label="legacy-notification-key"
+            )
+            self.assertIsNone(resolved_inf)
+            self.assertIsNone(resolved_notif)
+        finally:
+            if prev_inf is None:
+                os.environ.pop("INFERENCE_PLUGIN_ENCRYPTION_KEY", None)
+            else:
+                os.environ["INFERENCE_PLUGIN_ENCRYPTION_KEY"] = prev_inf
+            if prev_notif is None:
+                os.environ.pop("NOTIFICATION_CHANNEL_ENCRYPTION_KEY", None)
+            else:
+                os.environ["NOTIFICATION_CHANNEL_ENCRYPTION_KEY"] = prev_notif
 
     def test_relative_secrets_dir_writes_absolute_paths_readable_from_other_cwd(
         self,
@@ -542,7 +1200,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 "--mode",
                 "bare-metal",
                 "--capabilities",
-                "core,training",
+                "core,connectors",
                 "--json",
             ],
             cwd=str(self.root),
@@ -562,10 +1220,14 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertTrue(val.is_absolute(), f"{key} was relative: {val}")
             self.assertTrue(val.is_file(), f"{key} missing at {val}")
 
-    def test_plugin_deployer_runner_token_created_and_isolated_to_api_and_deployer(
+    def test_master_key_isolated_to_api_and_derived_deployer_capability_materialized(
         self,
     ) -> None:
         from yoao_host import build_host_service_plan, build_service_env
+        from yoao_inference_contract.master_key import (
+            derive_capability_token,
+            resolve_master_key_bytes,
+        )
         from yoao_runtime_config import configure_runtime
 
         res = initialize_credentials(
@@ -575,18 +1237,27 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             capabilities=("core",),
         )
         self.assertTrue(res["ok"], res["errors"])
-        self.assertIn("plugin_deployer_runner_token", res["created"])
+        self.assertIn("yoao_master_key", res["created"])
         env_map = parse_env_file(self.env_file)
-        token_file = Path(env_map["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-        self.assertTrue(token_file.is_file())
-        self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+        master_file = self.root / "master.key"
+        self.assertTrue(master_file.is_file())
+        self.assertEqual(stat.S_IMODE(master_file.stat().st_mode), 0o600)
+
+        cap_file = Path(res["host_runner"]["deployer_cap_file"])
+        self.assertTrue(cap_file.is_file())
+        self.assertEqual(stat.S_IMODE(cap_file.stat().st_mode), 0o600)
+        master_bytes = resolve_master_key_bytes(environ=env_map, auto_create=False)
+        self.assertEqual(
+            cap_file.read_text(encoding="utf-8").strip(),
+            derive_capability_token(master_bytes, "deployer_runner"),
+        )
 
         api_env = build_service_env("api", env_map)
         deployer_env = build_service_env("plugin-deployer", env_map)
         worker_env = build_service_env("celery-worker", env_map)
-        self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", api_env)
-        self.assertIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", deployer_env)
-        self.assertNotIn("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", worker_env)
+        self.assertEqual(Path(api_env["YOAO_DATA_DIR"]), self.root)
+        self.assertNotIn("YOAO_MASTER_KEY_FILE", deployer_env)
+        self.assertNotIn("YOAO_MASTER_KEY_FILE", worker_env)
 
         cfg = configure_runtime(
             path=self.root / "etc" / "runtime.json",
@@ -602,6 +1273,69 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         deployer_cmd = next(item for item in plan if item.name == "plugin-deployer")
         self.assertIn("plugin-deployer-runner.py", " ".join(deployer_cmd.argv))
         self.assertIn("http://127.0.0.1:18210", deployer_cmd.argv)
+
+    def test_install_paired_node_identity_preserves_role_key_and_fails_closed(self):
+        from uuid import uuid4
+
+        from yoao_host import verify_plugin_deployer_preflight
+
+        node = {"node_id": str(uuid4()), "deployment": "gpu-host", "token": "n" * 48}
+        source = self.root / "paired.json"
+        source.write_text(json.dumps(node))
+        source.chmod(0o600)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(OPS_DIR / "yoao-init.py"),
+                "init",
+                "--mode",
+                "bare-metal",
+                "--env-file",
+                str(self.env_file),
+                "--secrets-dir",
+                str(self.root / "data" / "secrets"),
+                "--node-credential-file",
+                str(source),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn(node["token"], proc.stdout + proc.stderr)
+        source.unlink()
+        env = parse_env_file(self.env_file)
+        self.assertEqual(env["PLUGIN_DEPLOYER_DEPLOYMENT_NAME"], node["deployment"])
+        installed = Path(env["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"])
+        runner = json.loads(proc.stdout)["host_runner"]
+        cap = Path(runner["deployer_cap_file"])
+        for key in ("preflight_argv", "exec_argv"):
+            argv = runner[key]
+            self.assertEqual(
+                argv[argv.index("--node-credential-file") + 1], str(installed)
+            )
+            self.assertEqual(
+                argv[argv.index("--deployment-name") + 1], node["deployment"]
+            )
+        self.assertEqual(installed.parent, cap.parent)
+        self.assertEqual(json.loads(installed.read_text()), node)
+        self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o600)
+        self.assertTrue(cap.read_text().startswith("yoao_cap_deployer_runner_"))
+
+        def preflight():
+            return verify_plugin_deployer_preflight(
+                env_map=env,
+                require_non_root=False,
+                require_docker=False,
+                port_checker=lambda *_: True,
+                which_fn=lambda name: f"/usr/bin/{name}",
+            )
+
+        self.assertTrue(preflight()["ok"])
+        installed.unlink()
+        self.assertIn("deployer_token", preflight()["failed_components"])
+        del env["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"]
+        self.assertTrue(preflight()["ok"])
 
     def test_p2a_init_renders_non_root_runner_units_and_compose_vs_bare_metal_defaults(
         self,
@@ -757,7 +1491,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(init_doc["ok"], init_doc)
         env_before = parse_env_file(cfg.env_file)
         self.assertEqual(env_before["PLUGIN_SECURITY_PROFILE"], "strict")
-        self.assertEqual(env_before["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_before)
         self.assertEqual(
             env_before["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18311"
         )
@@ -768,11 +1502,8 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             Path(env_before["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"]),
             cfg.runner_package_root,
         )
-        token_before = (
-            Path(env_before["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-            .read_text(encoding="utf-8")
-            .strip()
-        )
+        master_before = (cfg.data_dir / "master.key").read_bytes()
+        cap_before = cfg.deployer_cap_file.read_text(encoding="utf-8").strip()
         unit_text = Path(init_doc["host_runner"]["user_unit_path"]).read_text(
             encoding="utf-8"
         )
@@ -782,7 +1513,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         updated_cfg = with_ports(cfg, {"api": 18322})
         reinit = initialize_credentials(
             mode="bare-metal",
-            security_profile="lan",
+            security_profile="default",
             capabilities=("core", "format", "inference"),
             allow_no_docker=True,
             runtime_config=updated_cfg,
@@ -791,14 +1522,12 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertEqual(reinit["created"], [])
         env_after = parse_env_file(cfg.env_file)
         self.assertEqual(env_after["PLUGIN_SECURITY_PROFILE"], "strict")
-        self.assertEqual(env_after["PLUGIN_LAN_POLICY_ENABLED"], "false")
+        self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_after)
         self.assertEqual(env_after["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18322")
-        token_after = (
-            Path(env_after["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"])
-            .read_text(encoding="utf-8")
-            .strip()
-        )
-        self.assertEqual(token_before, token_after)
+        master_after = (updated_cfg.data_dir / "master.key").read_bytes()
+        cap_after = updated_cfg.deployer_cap_file.read_text(encoding="utf-8").strip()
+        self.assertEqual(master_before, master_after)
+        self.assertEqual(cap_before, cap_after)
 
     def test_r8_compose_init_without_program_dir_renders_units_and_reports_blockers(
         self,
@@ -918,12 +1647,17 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_plugin_control_state_is_private_to_api(self) -> None:
         import yaml
 
+        class ComposeLoader(yaml.SafeLoader):
+            pass
+
+        ComposeLoader.add_constructor("!reset", lambda _loader, _node: None)
+
         for compose_rel in (
             "docker-compose.lan-prod.yml",
-            "infra/compose/docker-compose.plugin-deployer.yml",
+            "docker-compose.prod.yml",
         ):
-            compose_doc = yaml.safe_load(
-                (ROOT / compose_rel).read_text(encoding="utf-8")
+            compose_doc = yaml.load(
+                (ROOT / compose_rel).read_text(encoding="utf-8"), Loader=ComposeLoader
             )
             self.assertIn("plugin_control_state", compose_doc.get("volumes") or {})
             services = compose_doc["services"]
@@ -932,7 +1666,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 services["api"]["volumes"],
             )
             for svc_name, svc in services.items():
-                vols = svc.get("volumes") or []
+                vols = (svc or {}).get("volumes") or []
                 vol_strs = [
                     v if isinstance(v, str) else f"{v.get('source')}:{v.get('target')}"
                     for v in vols
@@ -947,13 +1681,9 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                     f"{compose_rel}:{svc_name} must never mount docker.sock",
                 )
                 if svc_name != "api":
-                    env_block = svc.get("environment") or {}
-                    self.assertEqual(
-                        env_block.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", ""), ""
-                    )
-                    self.assertEqual(
-                        env_block.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE", ""), ""
-                    )
+                    env_block = (svc or {}).get("environment") or {}
+                    self.assertEqual(env_block.get("YOAO_MASTER_KEY", ""), "")
+                    self.assertEqual(env_block.get("YOAO_MASTER_KEY_FILE", ""), "")
 
 
 if __name__ == "__main__":

@@ -47,7 +47,10 @@ import type { RegistryScope } from "./registryTypes";
 import type { MemberViewModel } from "../runtimeTopology";
 import { evaluateUnloadGate } from "../runtimeTopology";
 import { RuntimeStatusBadge } from "../runtime/RuntimeStatusBadge";
-import type { GlobalRegistryEditTarget } from "../GlobalBackendFormModal";
+import {
+  registryEditTarget,
+  type GlobalRegistryEditTarget,
+} from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import {
   useDeleteRegistry,
   useDrainPoolMember,
@@ -55,6 +58,15 @@ import {
   useRegistryUnload,
   useResumePoolMember,
 } from "../useGlobalRegistry";
+import { InstanceReturnPathDiagnosticsSection } from "../../PluginMarket/InstanceReturnPathDiagnosticsSection";
+
+function isRetiredPluginBackend(backend: GlobalBackendItem): boolean {
+  const extra = backend.extra_params;
+  if (!extra || typeof extra !== "object") return false;
+  const plugin = "plugin" in extra ? extra.plugin : null;
+  if (!plugin || typeof plugin !== "object") return false;
+  return "status" in plugin && plugin.status === "retired";
+}
 
 export interface InstanceDetailState {
   backend: GlobalBackendItem;
@@ -113,15 +125,7 @@ export function InstanceActionsMenu({
   };
 
   const onEditClick = () => {
-    onEdit({
-      id: backend.id,
-      name: backend.name,
-      url: backend.url,
-      auth_method: backend.auth_method,
-      gpu_resource_id: backend.gpu_resource_id,
-      vram_budget_mb: backend.vram_budget_mb,
-      eviction_priority: backend.eviction_priority ?? 0,
-    });
+    onEdit(registryEditTarget(backend, member?.traffic_state === "active" ? poolId : null));
   };
 
   const onDrain = () => {
@@ -487,6 +491,13 @@ function DetailBody({
             </span>
           </DetailRow>
         </DetailSection>
+
+        {isSuperAdmin && Boolean(backend.id?.trim()) && !isRetiredPluginBackend(backend) && (
+          <InstanceReturnPathDiagnosticsSection
+            key={backend.id.trim()}
+            registryId={backend.id.trim()}
+          />
+        )}
 
         {gpuConfig && (
           <DetailSection title="GPU 仲裁">

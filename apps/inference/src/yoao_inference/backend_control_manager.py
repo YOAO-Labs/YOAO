@@ -57,9 +57,9 @@ from .host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
     build_pinned_http_transport,
-    effective_inference_security_profile,
-    env_host_allowlists,
-    parse_allowlist_env,
+    env_trusted_internal_networks,
+    parse_trusted_internal_networks,
+    resolve_inference_security_profile,
 )
 from .request_tracking import RequestContext
 
@@ -361,38 +361,19 @@ class BackendControlManager:
     def _request_only_transport(
         self, *, enforce_policy: bool
     ) -> httpx.AsyncBaseTransport:
-        effective_profile = effective_inference_security_profile(
+        profile = resolve_inference_security_profile(
             getattr(self.options, "plugin_security_profile", None),
-            lan_policy_enabled=getattr(self.options, "plugin_lan_policy_enabled", None),
         )
-        enforce_allowlist = enforce_policy and effective_profile == "strict"
-        if enforce_allowlist:
-            opt_private = getattr(
-                self.options, "inference_plugin_private_host_allowlist", None
-            )
-            opt_loopback = getattr(
-                self.options, "inference_plugin_loopback_host_allowlist", None
-            )
-            if opt_private is None or opt_loopback is None:
-                env_private, env_loopback = env_host_allowlists()
-            else:
-                env_private, env_loopback = (), ()
-            private_allowlist = (
-                parse_allowlist_env(opt_private)
-                if opt_private is not None
-                else env_private
-            )
-            loopback_allowlist = (
-                parse_allowlist_env(opt_loopback)
-                if opt_loopback is not None
-                else env_loopback
-            )
-        else:
-            private_allowlist, loopback_allowlist = (), ()
+        opt_trusted = getattr(self.options, "trusted_internal_networks", None)
+        trusted = (
+            parse_trusted_internal_networks(opt_trusted)
+            if opt_trusted is not None
+            else env_trusted_internal_networks()
+        )
         return build_pinned_http_transport(
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=enforce_allowlist,
+            security_profile=profile,
+            trusted_internal_networks=trusted,
+            is_managed_local=not enforce_policy,
         )
 
     async def _execute_request_only(

@@ -10,53 +10,49 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import re
 import time
+import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
-
-import uuid
 from uuid import UUID
 
 import httpx
-from yoao_inference.gpu.contracts import (
-    GPUArbiterDispatchError,
-    GPUArbiterErrorCode,
-)
-from yoao_inference.gpu.policy import GPUClaimConfigurationError
-from yoao_inference_contract.topology import to_record
-from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
-from yoao_protocol_v2.backend_auth import normalized_backend_url
-from yoao_inference.gpu.policy import strict_gpu_loaded_evidence
-from yoao_inference.host_guard import (
-    InferenceAllowlistInvalid,
-    InferenceHostDenied,
-    is_direct_plugin_extra_params,
-    normalize_inference_address,
-    resolve_pinned_inference_ips,
-)
-from yoao_inference.plugin_credential_crypto import plugin_token_sha256
-from yoao_inference_contract.plugin import (
-    ManagedModelCompatibility,
-    PluginSourceTier,
-    RegisterDirectPluginRequest,
-    has_reserved_plugin_metadata,
-)
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from yoao_inference.gpu.contracts import (
+    GPUArbiterDispatchError,
+    GPUArbiterErrorCode,
+)
+from yoao_inference.gpu.policy import (
+    GPUClaimConfigurationError,
+    strict_gpu_loaded_evidence,
+)
+from yoao_inference.host_guard import (
+    InferenceAllowlistInvalid,
+    InferenceHostDenied,
+    normalize_inference_address,
+    resolve_pinned_inference_ips,
+)
+from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
+from yoao_inference_contract.plugin import (
+    ManagedModelCompatibility,
+    PluginSourceTier,
+    RegisterDirectPluginRequest,
+    has_reserved_plugin_metadata,
+)
+from yoao_inference_contract.topology import to_record
 
 from app.application.ml_registry_deletion import (
     delete_registry as delete_registry_command,
 )
 from app.config import settings
-from app.services.system_settings_service import SystemSettingsService
 from app.db.enums import UserRole
 from app.db.models.project import Project
 from app.deps import get_db, require_plugin_deployer_auth, require_roles, require_scopes
@@ -68,10 +64,10 @@ from app.schemas.ml_backend import (
     HealthMeta,
     MLBackendHealthResponse,
     MLBackendOut,
-    MLBackendUnloadResponse,
     MLBackendRegistryConflictResponse,
     MLBackendRegistryCreate,
     MLBackendRegistryUpdate,
+    MLBackendUnloadResponse,
     RequestValidationErrorResponse,
     ResidencyInfo,
 )
@@ -81,7 +77,6 @@ from app.schemas.ml_routing import (
     TopologyResponse,
 )
 from app.schemas.storage import BucketsResponse
-from app.services.storage_usage import read_usage, require_admin
 from app.services.audit import AuditService
 from app.services.identity_commands import IdentityCommandService
 from app.services.identity_contracts import IdentityActorFacts
@@ -92,7 +87,6 @@ from app.services.inference_backend_control import (
 from app.services.inference_gpu import gpu_authority_client
 from app.services.inference_gpu_data import bind_gpu_authority_data
 from app.services.inference_topology_data import InferenceTopologyData
-from app.services.managed_inference_auth import local_managed_headers
 from app.services.ml_backend import (
     GPUBackendManagedMutationBlocked,
     MLBackendCapabilityRevalidationError,
@@ -102,12 +96,14 @@ from app.services.ml_backend import (
     MLBackendService,
     MLBackendURLConflict,
 )
-from app.services.project_aggregates import count_visible_projects_by_primary_pool
 from app.services.plugin_egress_settings import (
-    get_effective_inference_security_profile,
-    get_inference_plugin_allowlists,
+    get_inference_security_profile,
+    get_trusted_internal_networks,
 )
 from app.services.plugin_installation_observation import inspect_inference_address
+from app.services.project_aggregates import count_visible_projects_by_primary_pool
+from app.services.storage_usage import read_usage, require_admin
+from app.services.system_settings_service import SystemSettingsService
 from app.services.workspace_read_relations import project_rows
 
 
@@ -313,15 +309,14 @@ async def probe_backend(
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
     """探测一个 ML backend URL 的 /health 端点; 不写 DB."""
-    effective_profile = get_effective_inference_security_profile()
-    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    effective_profile = get_inference_security_profile()
+    trusted_networks = get_trusted_internal_networks()
     try:
         normalized_url = normalize_inference_address(payload.url)
         resolve_pinned_inference_ips(
             normalized_url,
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            enforce_private_and_loopback=(effective_profile == "strict"),
+            security_profile=effective_profile,
+            trusted_internal_networks=trusted_networks,
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -392,10 +387,9 @@ class InferenceConnectInspectResponse(BaseModel):
     latency_ms: int
     status_code: int | None = None
     message: str | None = None
-    registration_mode: Literal["external_backend", "direct_plugin"] | None = None
     requires_auth: bool = False
     strict_auth_required: bool = False
-    effective_security_profile: Literal["strict", "lan"] = "strict"
+    security_profile: Literal["default", "strict"] = "default"
     suggested_name: str | None = None
     plugin_id: str | None = None
     version: str | None = None
@@ -452,7 +446,6 @@ class InferenceConnectResponse(BaseModel):
     registry_id: UUID
     pool_id: UUID | None = None
     installation_id: UUID | None = None
-    registration_mode: Literal["external_backend", "direct_plugin"]
     name: str
     normalized_url: str
     state: str
@@ -529,167 +522,55 @@ def _static_target_identity_matches(
     *,
     existing: Any,
     inspected: Mapping[str, Any],
-    token: str | None,
-    require_name_match: bool,
-    explicit_name: str | None = None,
-    derived_name: str | None = None,
 ) -> tuple[bool, UUID | None]:
     if _is_retired_plugin_registry(existing):
-        return False, None
-    if (
-        require_name_match
-        and explicit_name is not None
-        and getattr(existing, "name", None) != explicit_name
-    ):
-        return False, None
-    if (
-        require_name_match
-        and explicit_name is None
-        and derived_name is not None
-        and getattr(existing, "name", None) != derived_name
-    ):
         return False, None
 
     extra = getattr(existing, "extra_params", None)
     extra_map = extra if isinstance(extra, Mapping) else {}
-    registration_mode = inspected.get("registration_mode") or "external_backend"
 
-    if has_reserved_plugin_metadata(extra_map):
-        if (
-            registration_mode != "direct_plugin"
-            or token is None
-            or getattr(existing, "auth_method", None) != "token"
-            or not is_direct_plugin_extra_params(extra_map)
-        ):
-            return False, None
-        plugin_meta = extra_map.get("plugin")
-        if not isinstance(plugin_meta, Mapping):
-            return False, None
-        stored_plugin_sha = extra_map.get(
-            "plugin_auth_token_sha256"
-        ) or plugin_meta.get("auth_token_sha256")
-        if not (
-            isinstance(stored_plugin_sha, str)
-            and stored_plugin_sha
-            and hmac.compare_digest(stored_plugin_sha, plugin_token_sha256(token))
-        ):
-            return False, None
-        manifest = plugin_meta.get("manifest")
-        if not isinstance(manifest, Mapping):
-            return False, None
-        if manifest.get("plugin_id") != inspected.get("plugin_id") or manifest.get(
-            "version"
-        ) != inspected.get("version"):
-            return False, None
-        recorded_asset_sha = manifest.get("asset_manifest_sha256")
-        live_asset_sha = inspected.get("asset_manifest_sha256")
-        if (recorded_asset_sha or live_asset_sha) and (
-            recorded_asset_sha != live_asset_sha
-        ):
-            return False, None
-        manifest_res = manifest.get("resource")
-        recorded_device = (
-            manifest_res.get("device") if isinstance(manifest_res, Mapping) else None
-        )
-        live_device = inspected.get("device")
-        if (
-            recorded_device
-            and live_device
-            and str(recorded_device).lower() != str(live_device).lower()
-        ):
-            return False, None
-        recorded_models = _observed_model_ids(manifest.get("models"))
-        live_models = _observed_model_ids(inspected.get("models"))
-        if recorded_models and live_models and recorded_models != live_models:
-            return False, None
-        raw_inst_id = plugin_meta.get("installation_id")
-        try:
-            inst_id = UUID(str(raw_inst_id)) if raw_inst_id is not None else None
-        except (TypeError, ValueError):
-            return False, None
-        return (inst_id is not None), inst_id
-
-    if registration_mode != "external_backend":
+    if not has_reserved_plugin_metadata(extra_map):
         return False, None
-    if getattr(existing, "source", None) != "manual":
+    plugin_meta = extra_map.get("plugin")
+    if (
+        not isinstance(plugin_meta, Mapping)
+        or plugin_meta.get("execution_mode") != "direct"
+    ):
         return False, None
-    if extra_map.get("connection_mode") != "external_backend":
+    manifest = plugin_meta.get("manifest")
+    if not isinstance(manifest, Mapping):
         return False, None
-    expected_auth = "token" if token is not None else "none"
-    if getattr(existing, "auth_method", None) != expected_auth:
+    if manifest.get("plugin_id") != inspected.get("plugin_id") or manifest.get(
+        "version"
+    ) != inspected.get("version"):
         return False, None
-    if token is not None:
-        stored_sha = extra_map.get("auth_token_sha256")
-        if not (
-            isinstance(stored_sha, str)
-            and stored_sha
-            and hmac.compare_digest(stored_sha, plugin_token_sha256(token))
-        ):
-            return False, None
-    health_meta = getattr(existing, "health_meta", None)
-    caps = health_meta.get("capabilities") if isinstance(health_meta, Mapping) else None
-    recorded_models = (
-        _observed_model_ids(caps.get("models")) if isinstance(caps, Mapping) else []
+    recorded_asset_sha = manifest.get("asset_manifest_sha256")
+    live_asset_sha = inspected.get("asset_manifest_sha256")
+    if (recorded_asset_sha or live_asset_sha) and (
+        recorded_asset_sha != live_asset_sha
+    ):
+        return False, None
+    manifest_res = manifest.get("resource")
+    recorded_device = (
+        manifest_res.get("device") if isinstance(manifest_res, Mapping) else None
     )
+    live_device = inspected.get("device")
+    if (
+        recorded_device
+        and live_device
+        and str(recorded_device).lower() != str(live_device).lower()
+    ):
+        return False, None
+    recorded_models = _observed_model_ids(manifest.get("models"))
     live_models = _observed_model_ids(inspected.get("models"))
     if recorded_models and live_models and recorded_models != live_models:
         return False, None
-    return True, None
-
-
-async def _refresh_external_registry_health(
-    db: AsyncSession,
-    *,
-    registry_id: UUID,
-    normalized_url: str,
-    token: str | None,
-    gpu_resource_id: str | None,
-    vram_budget_mb: int | None,
-    extra_params: Mapping[str, Any],
-    health_timeout: float,
-    private_allowlist: list[str],
-    loopback_allowlist: list[str],
-) -> bool:
-    if settings.inference_health_observation_url:
-        healthy = await backend_control_service(db).check_health(registry_id)
-        await db.commit()
-        return bool(healthy)
-
-    from types import SimpleNamespace
-    from yoao_inference.backend_transport import BackendTransport
-    from yoao_inference.health import BackendHealthCoordinator
-    from app.services.inference_health_data import InferenceHealthData
-    from app.services.inference_limits import capability_limits_from_settings
-
-    opts = SimpleNamespace(
-        ml_health_timeout=float(health_timeout or 10.0),
-        ml_predict_timeout=float(settings.ml_predict_timeout),
-        inference_plugin_private_host_allowlist=tuple(private_allowlist),
-        inference_plugin_loopback_host_allowlist=tuple(loopback_allowlist),
-        plugin_security_profile=settings.plugin_security_profile,
-        plugin_lan_policy_enabled=settings.plugin_lan_policy_enabled,
-    )
-
-    def _direct_factory(_backend_fact):
-        ep = SimpleNamespace(
-            id=registry_id,
-            url=normalized_url,
-            auth_method="token" if token is not None else "none",
-            auth_token=token,
-            gpu_resource_id=gpu_resource_id,
-            vram_budget_mb=vram_budget_mb,
-            extra_params=dict(extra_params),
-            health_meta=None,
-        )
-        return BackendTransport(ep, options=opts, dispatch_context=None, observe=None)
-
-    healthy = await BackendHealthCoordinator(
-        InferenceHealthData(db),
-        client_factory=_direct_factory,
-        capability_limits_factory=capability_limits_from_settings,
-    ).check_health(registry_id)
-    await db.commit()
-    return bool(healthy)
+    raw_inst_id = plugin_meta.get("installation_id")
+    try:
+        inst_id = UUID(str(raw_inst_id)) if raw_inst_id is not None else None
+    except (TypeError, ValueError):
+        return False, None
+    return (inst_id is not None), inst_id
 
 
 @router.post("/connect/inspect", response_model=InferenceConnectInspectResponse)
@@ -698,22 +579,16 @@ async def inspect_inference_service(
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> InferenceConnectInspectResponse:
-    """只填地址自动补全协议并探测 /health 与 /setup，识别名称、模型、设备与认证需求。"""
-    effective_profile = get_effective_inference_security_profile()
-    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    effective_profile = get_inference_security_profile()
+    trusted_networks = get_trusted_internal_networks()
     health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
-    token = (
-        payload.auth_token.strip()
-        if payload.auth_token and payload.auth_token.strip()
-        else None
-    )
+    token = payload.auth_token
     try:
         result = await inspect_inference_address(
             raw_address=payload.address,
             auth_token=token,
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            effective_security_profile=effective_profile,
+            security_profile=effective_profile,
+            trusted_internal_networks=trusted_networks,
             timeout_seconds=float(health_timeout or 10.0),
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
@@ -739,8 +614,6 @@ async def inspect_inference_service(
             matched, _ = _static_target_identity_matches(
                 existing=existing,
                 inspected=result,
-                token=token,
-                require_name_match=False,
             )
             result["existing_resumable"] = matched
     return InferenceConnectInspectResponse(**result)
@@ -753,26 +626,49 @@ async def connect_inference_service(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> InferenceConnectResponse:
-    """统一地址直连接入：有完整插件凭据走直连插件，无控制凭据走外部推理后端并自动就绪。"""
-    effective_profile = get_effective_inference_security_profile()
-    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
+    effective_profile = get_inference_security_profile()
+    trusted_networks = get_trusted_internal_networks()
     health_timeout = float(
         (await SystemSettingsService.get(db, "ml_health_timeout")) or 10.0
     )
-    token = (
-        payload.auth_token.strip()
-        if payload.auth_token and payload.auth_token.strip()
-        else None
+    token = payload.auth_token
+
+    from app.api.v1.admin_plugin_installations import (
+        register_observed_direct,
+        require_ready_direct,
     )
 
+    explicit_name = (
+        payload.name.strip()[:120] if payload.name and payload.name.strip() else None
+    )
+    try:
+        direct_req = RegisterDirectPluginRequest(
+            name=explicit_name or "inspect",
+            url=payload.address,
+            auth_token=token,
+            source_tier=payload.source_tier,
+            display_name=payload.display_name,
+            description=payload.description,
+            homepage=payload.homepage,
+            publisher=payload.publisher,
+            license=payload.license,
+            asset_manifest_sha256=payload.asset_manifest_sha256,
+            approved_managed_model_compatibility=payload.approved_managed_model_compatibility,
+            approved_managed_evaluation=payload.approved_managed_evaluation,
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "plugin_installation_invalid_endpoint"},
+        ) from None
     try:
         inspected = await inspect_inference_address(
             raw_address=payload.address,
             auth_token=token,
-            private_host_allowlist=private_allowlist,
-            loopback_host_allowlist=loopback_allowlist,
-            effective_security_profile=effective_profile,
+            security_profile=effective_profile,
+            trusted_internal_networks=trusted_networks,
             timeout_seconds=health_timeout,
+            registration=direct_req,
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
         raise HTTPException(
@@ -783,83 +679,15 @@ async def connect_inference_service(
             },
         ) from None
 
-    status = inspected["status"]
-    if status == "auth_required":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "inference_auth_required",
-                "upstream_status_code": inspected["status_code"] or 401,
-                "message": inspected["message"]
-                or "该服务需要认证凭据，请提供 Bearer Token。",
-            },
-        )
-    if status == "auth_failed":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "inference_auth_failed",
-                "upstream_status_code": inspected["status_code"] or 401,
-                "message": inspected["message"] or "凭据认证失败，不会降级为匿名连接。",
-            },
-        )
-    if status == "gpu_collision":
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_direct_gpu_local_collision",
-                "message": inspected["message"] or "外部 GPU 服务与本机受管 GPU 冲突。",
-            },
-        )
-    if status == "incompatible":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "inference_protocol_incompatible",
-                "message": inspected["message"] or "服务协议不兼容或缺少推理能力。",
-                "missing_capabilities": inspected["missing_capabilities"],
-            },
-        )
-    if status != "ready":
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error_code": "inference_endpoint_unreachable",
-                "message": inspected["message"] or "无法连接到目标推理服务。",
-            },
-        )
-
-    if effective_profile == "strict" and token is None:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "strict_mode_requires_auth",
-                "message": "严格模式要求提供访问令牌，不允许匿名连接外部推理服务。",
-            },
-        )
-
-    if payload.source_tier == "official":
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "unverified_official_source_tier",
-                "message": "地址直连不包含已验证的官方目录制品，不接受自报 official 来源。",
-            },
-        )
+    require_ready_direct(direct_req, inspected, effective_profile)
 
     if payload.project_id is not None:
         await _verify_project_bind_access(db, admin, payload.project_id)
 
     normalized_url = inspected["normalized_url"]
-    explicit_name = (
-        payload.name.strip()[:120] if payload.name and payload.name.strip() else None
-    )
     derived_name = (explicit_name or (inspected["suggested_name"] or normalized_url))[
         :120
     ]
-    registration_mode: Literal["external_backend", "direct_plugin"] = (
-        inspected["registration_mode"] or "external_backend"
-    )
 
     svc = MLBackendService(db)
     topology = InferenceTopologyData(db)
@@ -898,29 +726,21 @@ async def connect_inference_service(
             if hasattr(db, "scalar")
             else None
         )
-        static_same_target, static_inst_id = _static_target_identity_matches(
+        static_same_target, matched_inst_id = _static_target_identity_matches(
             existing=existing,
             inspected=inspected,
-            token=token,
-            require_name_match=False,
         )
-        matched, matched_inst_id = _static_target_identity_matches(
-            existing=existing,
-            inspected=inspected,
-            token=token,
-            require_name_match=(payload.resume_registry_id != existing.id),
-            explicit_name=explicit_name,
-            derived_name=derived_name,
+        matched = static_same_target and (
+            payload.resume_registry_id == existing.id or existing.name == derived_name
         )
         probe_failed = False
-        probe_inst_id = matched_inst_id or static_inst_id
-        if static_same_target and probe_inst_id is not None and hasattr(db, "scalar"):
+        if static_same_target and matched_inst_id is not None and hasattr(db, "scalar"):
             from app.services.plugin_installation_observation import (
                 probe_plugin_installation,
             )
 
-            existing_inst = await topology.get_plugin_installation(probe_inst_id)
-            if existing_inst is None:
+            existing_inst = await topology.get_plugin_installation(matched_inst_id)
+            if existing_inst is None or existing_inst.installation.status != "active":
                 matched = False
                 probe_failed = True
             else:
@@ -939,7 +759,7 @@ async def connect_inference_service(
                 conflict_message = f"该地址已连接为同名/异名推理服务 ({existing.name})，经核验为同一实例，确认后可续绑到项目。"
             else:
                 conflict_reason = "identity_mismatch"
-                conflict_message = f"该地址已连接为其他推理服务 ({existing.name})，目标身份、凭据或模型清单不一致，禁止覆盖或续绑。"
+                conflict_message = f"该地址已连接为其他推理服务 ({existing.name})，目标身份或模型清单不一致，禁止覆盖或续绑。"
             conflict_next_step: ConnectNextStep | None = None
             if resumable:
                 conflict_next_step = (
@@ -970,106 +790,46 @@ async def connect_inference_service(
         state = getattr(existing, "state", "connected") or "connected"
         pool_id = existing_pool.id if existing_pool is not None else None
 
-        if registration_mode == "external_backend":
-            existing_extra = (
-                dict(existing.extra_params)
-                if isinstance(getattr(existing, "extra_params", None), Mapping)
-                else {}
-            )
-            try:
-                if existing_pool is not None:
-                    members = await topology.pool_members(existing_pool.id)
-                    member = next(
-                        (m for m in members if m.registry_id == registry_id), None
-                    )
-                    if member is not None and member.traffic_state != "active":
-                        await topology.resume_member(existing_pool.id, registry_id)
-                        await db.commit()
-                healthy = await _refresh_external_registry_health(
-                    db,
-                    registry_id=registry_id,
-                    normalized_url=normalized_url,
-                    token=token,
-                    gpu_resource_id=getattr(existing, "gpu_resource_id", None),
-                    vram_budget_mb=getattr(existing, "vram_budget_mb", None),
-                    extra_params=existing_extra,
-                    health_timeout=health_timeout,
-                    private_allowlist=private_allowlist,
-                    loopback_allowlist=loopback_allowlist,
-                )
-                pool = await topology.pool_for_registry(registry_id)
-                if (
-                    healthy
-                    and pool is not None
-                    and pool.capability_fingerprint is not None
-                    and not pool.enabled
-                ):
-                    await topology.patch_pool(pool.id, {"enabled": True})
-                    await db.commit()
-                    pool = await topology.pool_for_registry(registry_id)
-                pool_id = pool.id if pool is not None else pool_id
-                fresh = await svc.get_registry(registry_id)
-                state = fresh.state if fresh is not None else state
-                if not healthy or pool is None or not pool.enabled:
-                    next_step = (
-                        "check_health_then_bind"
-                        if payload.project_id is not None
-                        else "check_health"
-                    )
-                    bind_error = "服务已登记，但服务池尚未就绪，请重试健康检测与启用。"
-            except Exception as exc:
-                await db.rollback()
-                next_step = (
-                    "check_health_then_bind"
-                    if payload.project_id is not None
-                    else "check_health"
-                )
-                bind_error = _extract_bind_error_message(exc)
-        else:
-            from app.api.v1.admin_plugin_installations import (
-                _enable_singleton_pool_for_active_plugin,
-            )
-
-            try:
-                await _enable_singleton_pool_for_active_plugin(
-                    db, topology, registry_id
-                )
-                await db.commit()
-                pool = await topology.pool_for_registry(registry_id)
-                pool_id = pool.id if pool is not None else pool_id
-                if pool is None or not pool.enabled:
-                    next_step = (
-                        "check_health_then_bind"
-                        if payload.project_id is not None
-                        else "check_health"
-                    )
-                    bind_error = "直连插件已登记，但服务池尚未启用，请重试。"
-            except Exception as exc:
-                await db.rollback()
-                next_step = (
-                    "check_health_then_bind"
-                    if payload.project_id is not None
-                    else "check_health"
-                )
-                bind_error = _extract_bind_error_message(exc)
-    elif registration_mode == "direct_plugin" and token is not None:
-        from app.api.v1.admin_plugin_installations import register_direct
-
-        direct_req = RegisterDirectPluginRequest(
-            name=derived_name,
-            url=normalized_url,
-            auth_token=token,
-            source_tier="third_party",
-            display_name=payload.display_name or derived_name[:64],
-            description=payload.description,
-            homepage=payload.homepage,
-            publisher=payload.publisher,
-            license=payload.license,
-            asset_manifest_sha256=payload.asset_manifest_sha256,
-            approved_managed_model_compatibility=payload.approved_managed_model_compatibility,
-            approved_managed_evaluation=payload.approved_managed_evaluation,
+        from app.api.v1.admin_plugin_installations import (
+            _enable_singleton_pool_for_active_plugin,
         )
-        installed = await register_direct(direct_req, request, db=db, admin=admin)
+
+        try:
+            await _enable_singleton_pool_for_active_plugin(
+                db,
+                topology,
+                registry_id,
+                direct_boot_id=inspected["evidence"]["boot_id"],
+            )
+            await db.commit()
+            pool = await topology.pool_for_registry(registry_id)
+            pool_id = pool.id if pool is not None else pool_id
+            if pool is None or not pool.enabled:
+                next_step = (
+                    "check_health_then_bind"
+                    if payload.project_id is not None
+                    else "check_health"
+                )
+                bind_error = "直连插件已登记，但服务池尚未启用，请重试。"
+        except Exception as exc:
+            await db.rollback()
+            next_step = (
+                "check_health_then_bind"
+                if payload.project_id is not None
+                else "check_health"
+            )
+            bind_error = _extract_bind_error_message(exc)
+    else:
+        evidence = inspected["evidence"]
+        if direct_req.display_name is None:
+            evidence["manifest"]["display_name"] = derived_name[:64]
+        installed = await register_observed_direct(
+            direct_req.model_copy(update={"name": derived_name, "url": normalized_url}),
+            evidence,
+            request,
+            db,
+            admin,
+        )
         registry_id = installed.registry_id
         installation_id = installed.installation.installation_id
         pool = await topology.pool_for_registry(registry_id)
@@ -1082,106 +842,6 @@ async def connect_inference_service(
                 else "check_health"
             )
             bind_error = "直连插件已登记，但服务池尚未启用，请重试。"
-    else:
-        extra_params: dict[str, Any] = {"connection_mode": "external_backend"}
-        if token is not None:
-            extra_params["auth_token_sha256"] = plugin_token_sha256(token)
-        if payload.max_concurrency is not None:
-            extra_params["max_concurrency"] = payload.max_concurrency
-        try:
-            backend = await svc.create_registry(
-                name=derived_name,
-                url=normalized_url,
-                source="manual",
-                is_interactive=bool(inspected["is_interactive"]),
-                auth_method="token" if token is not None else "none",
-                auth_token=token,
-                extra_params=extra_params,
-                gpu_resource_id=payload.gpu_resource_id,
-                vram_budget_mb=payload.vram_budget_mb,
-                eviction_priority=payload.eviction_priority,
-            )
-        except MLBackendURLConflict as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "ml_backend_url_conflict",
-                    "message": f"该地址已连接为推理服务 ({exc.backend_name})",
-                },
-            ) from exc
-        except GPUClaimConfigurationError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error_code": "gpu_config_invalid",
-                    "message": str(exc),
-                    "diagnostics": [
-                        to_record(diagnostic) for diagnostic in exc.diagnostics
-                    ],
-                },
-            ) from exc
-        registry_id = backend.id
-        await AuditService.log(
-            db,
-            actor=admin,
-            action="ml_registry.connected",
-            target_type="ml_backend",
-            target_id=str(registry_id),
-            request=request,
-            status_code=201,
-            detail={
-                "name": derived_name,
-                "url": normalized_url,
-                "registration_mode": "external_backend",
-                "auth_method": "token" if token is not None else "none",
-            },
-        )
-        await db.commit()
-        try:
-            healthy = await _refresh_external_registry_health(
-                db,
-                registry_id=registry_id,
-                normalized_url=normalized_url,
-                token=token,
-                gpu_resource_id=payload.gpu_resource_id,
-                vram_budget_mb=payload.vram_budget_mb,
-                extra_params=extra_params,
-                health_timeout=health_timeout,
-                private_allowlist=private_allowlist,
-                loopback_allowlist=loopback_allowlist,
-            )
-            pool = await topology.pool_for_registry(registry_id)
-            if (
-                healthy
-                and pool is not None
-                and pool.capability_fingerprint is not None
-                and not pool.enabled
-            ):
-                await topology.patch_pool(pool.id, {"enabled": True})
-                await db.commit()
-                pool = await topology.pool_for_registry(registry_id)
-            pool_id = pool.id if pool is not None else None
-            fresh = await svc.get_registry(registry_id)
-            state = fresh.state if fresh is not None else "connected"
-            if not healthy or pool is None or not pool.enabled:
-                next_step = (
-                    "check_health_then_bind"
-                    if payload.project_id is not None
-                    else "check_health"
-                )
-                bind_error = "服务已登记，但服务池尚未完成健康初始化，请重试启用。"
-        except Exception as exc:
-            await db.rollback()
-            pool = await topology.pool_for_registry(registry_id)
-            pool_id = pool.id if pool is not None else None
-            fresh = await svc.get_registry(registry_id)
-            state = fresh.state if fresh is not None else "disconnected"
-            next_step = (
-                "check_health_then_bind"
-                if payload.project_id is not None
-                else "check_health"
-            )
-            bind_error = _extract_bind_error_message(exc)
 
     project_enabled = False
     if payload.project_id is not None:
@@ -1217,7 +877,6 @@ async def connect_inference_service(
         registry_id=registry_id,
         pool_id=pool_id,
         installation_id=installation_id,
-        registration_mode=registration_mode,
         name=derived_name,
         normalized_url=normalized_url,
         state=state,
@@ -1293,10 +952,7 @@ async def disconnect_registry(
 
 
 class RuntimeHints(BaseModel):
-    """前端 modal 启动时一次性查; 提供注册 form 的 placeholder hint."""
-
     ml_backend_default_url: str | None = None
-    managed_backend_urls: dict[str, str] = Field(default_factory=dict)
 
 
 @router.get("/runtime-hints", response_model=RuntimeHints)
@@ -1307,204 +963,7 @@ async def runtime_hints(
 ):
     return RuntimeHints(
         ml_backend_default_url=settings.ml_backend_default_url or None,
-        managed_backend_urls=settings.ml_managed_backend_urls,
     )
-
-
-ManagedProvider = Literal["gsam2", "sam3", "yolo", "onnxtools", "rapidocr"]
-
-
-class ManagedAuthRegistry(BaseModel):
-    id: UUID
-    name: str
-    auth_method: str
-    state: str
-
-
-class ManagedAuthItem(BaseModel):
-    provider: ManagedProvider
-    service_name: str
-    url: str
-    credential_state: Literal["missing", "ready", "invalid"]
-    registries: list[ManagedAuthRegistry] = Field(default_factory=list)
-    outcome: (
-        Literal["synced", "initialized", "unavailable", "manual_preserved", "error"]
-        | None
-    ) = None
-    message: str | None = None
-
-
-class ManagedAuthStatus(BaseModel):
-    items: list[ManagedAuthItem]
-
-
-class ManagedAuthInitialize(BaseModel):
-    model_config = {"extra": "forbid"}
-    providers: list[ManagedProvider] | None = Field(
-        default=None, min_length=1, max_length=5
-    )
-
-
-async def _managed_auth_status(db: AsyncSession) -> ManagedAuthStatus:
-    from yoao_protocol_v2.backend_auth import BACKEND_SERVICES
-    from yoao_protocol_v2.managed_credential import CredentialFileError, read_credential
-    from app.services.managed_inference_auth import (
-        configured_backends,
-        credential_directory,
-        provider_for_url,
-    )
-
-    catalog = await InferenceTopologyData(db).registry_catalog()
-    items = []
-    for provider, url in configured_backends().items():
-        directory = credential_directory(provider)
-        try:
-            if not (directory / "token").exists():
-                state = "missing"
-            else:
-                read_credential(directory)
-                state = "ready"
-        except (OSError, CredentialFileError):
-            state = "invalid"
-        items.append(
-            ManagedAuthItem(
-                provider=provider,
-                service_name=BACKEND_SERVICES[provider],
-                url=url,
-                credential_state=state,
-                registries=[
-                    ManagedAuthRegistry(
-                        id=row.id,
-                        name=row.name,
-                        auth_method=row.auth_method,
-                        state=row.state,
-                    )
-                    for row in catalog
-                    if provider_for_url(row.url) == provider
-                ],
-            )
-        )
-    return ManagedAuthStatus(items=items)
-
-
-@router.get("/managed-auth", response_model=ManagedAuthStatus)
-async def managed_auth_status(
-    db: AsyncSession = Depends(get_db),
-    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-):
-    """Inspect private local defaults without revealing or sending credentials."""
-    return await _managed_auth_status(db)
-
-
-@router.post("/managed-auth/initialize", response_model=ManagedAuthStatus)
-async def initialize_managed_backends(
-    payload: ManagedAuthInitialize,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-):
-    from yoao_protocol_v2.backend_auth import managed_provider
-    from yoao_protocol_v2.managed_credential import (
-        CredentialFileError,
-        ensure_credential,
-    )
-    from app.services.managed_inference_auth import (
-        configured_backends,
-        credential_directory,
-    )
-
-    status = await _managed_auth_status(db)
-    selected = set(
-        payload.providers if payload.providers is not None else configured_backends()
-    )
-    if selected - configured_backends().keys():
-        raise HTTPException(422, "当前部署未为所选服务配置系统托管的可信地址。")
-    for item in status.items:
-        if item.provider not in selected:
-            continue
-        try:
-            ensure_credential(credential_directory(item.provider))
-            item.credential_state = "ready"
-        except (OSError, CredentialFileError):
-            item.outcome = "error"
-            item.message = "本地凭据目录不可用，请检查归属、私有权限和文件完整性。"
-            continue
-        if not item.registries:
-            item.outcome = "initialized"
-            item.message = "默认凭据已初始化；尚未注册此服务，没有实例需要同步。"
-            continue
-        synced = 0
-        preserved = 0
-        failures: list[str] = []
-        for registry in item.registries:
-            if (
-                registry.auth_method != "none"
-                and managed_provider(registry.auth_method) is None
-            ):
-                preserved += 1
-                continue
-            try:
-                async with db.begin_nested():
-                    updated = await MLBackendService(db).update(
-                        registry.id,
-                        preserve_manual_auth=True,
-                        auth_method=f"managed:{item.provider}",
-                    )
-                    if updated is None:
-                        raise HTTPException(409, "实例已删除，请刷新后重试。")
-                    await AuditService.log(
-                        db,
-                        actor=admin,
-                        action="ml_registry.managed_auth_synced",
-                        target_type="ml_backend",
-                        target_id=str(registry.id),
-                        request=request,
-                        status_code=200,
-                        detail={"provider": item.provider},
-                    )
-                    registry.auth_method = updated.auth_method
-                    registry.state = updated.state
-                await db.commit()
-                synced += 1
-            except HTTPException as exc:
-                manual = (
-                    isinstance(exc.detail, dict)
-                    and exc.detail.get("error_code") == "manual_auth_preserved"
-                )
-                if manual:
-                    preserved += 1
-                else:
-                    failures.append(str(exc.detail))
-        if failures:
-            item.outcome = "unavailable"
-            item.message = (
-                f"已同步 {synced} 个实例，保留 {preserved} 个手动认证实例；"
-                f"{len(failures)} 个实例未完成同步：{failures[0]}"
-            )
-        elif preserved:
-            item.outcome = "manual_preserved"
-            item.message = (
-                f"已同步 {synced} 个实例，保留 {preserved} 个手动认证实例；"
-                "如需改用系统托管，请在实例编辑中明确切换。"
-            )
-        else:
-            item.outcome = "synced"
-            item.message = (
-                f"已验证并同步 {synced} 个实例的认证；"
-                "请执行实例健康检查以更新服务状态。"
-            )
-    await AuditService.log(
-        db,
-        actor=admin,
-        action="ml_registry.managed_auth_initialized",
-        target_type="ml_backend",
-        target_id="managed",
-        request=request,
-        status_code=200,
-        detail={"providers": sorted(selected)},
-    )
-    await db.commit()
-    return status
 
 
 class GlobalBackendItem(BaseModel):
@@ -2011,71 +1470,60 @@ async def update_registry(
     updates = data.model_dump(exclude_unset=True)
     current = await svc.get_registry(registry_id)
     if current is not None:
-        current_extra = (
-            dict(current.extra_params)
-            if isinstance(getattr(current, "extra_params", None), Mapping)
-            else {}
-        )
-        if current_extra.get("connection_mode") == "external_backend":
-            effective_profile = get_effective_inference_security_profile()
-            if "url" in updates and updates["url"] is not None:
-                (
-                    private_allowlist,
-                    loopback_allowlist,
-                ) = await get_inference_plugin_allowlists(db)
-                try:
-                    normalized_target = normalize_inference_address(updates["url"])
-                    resolve_pinned_inference_ips(
-                        normalized_target,
-                        private_host_allowlist=private_allowlist,
-                        loopback_host_allowlist=loopback_allowlist,
-                        enforce_private_and_loopback=(effective_profile == "strict"),
-                    )
-                except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
-                    raise HTTPException(
-                        status_code=422,
-                        detail={
-                            "error_code": "plugin_installation_host_denied",
-                            "message": str(exc),
-                        },
-                    ) from None
-                updates["url"] = normalized_target
-            next_auth_method = updates.get("auth_method", current.auth_method)
-            if effective_profile == "strict" and next_auth_method == "none":
+        effective_profile = get_inference_security_profile()
+        trusted_networks = get_trusted_internal_networks()
+        if "url" in updates and updates["url"] is not None:
+            try:
+                normalized_target = normalize_inference_address(updates["url"])
+                resolve_pinned_inference_ips(
+                    normalized_target,
+                    security_profile=effective_profile,
+                    trusted_internal_networks=trusted_networks,
+                )
+            except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
                 raise HTTPException(
                     status_code=422,
                     detail={
-                        "error_code": "strict_mode_requires_auth",
-                        "message": "严格模式要求提供访问令牌，不允许将外部推理服务降级为匿名连接。",
+                        "error_code": "plugin_installation_host_denied",
+                        "message": str(exc),
+                    },
+                ) from None
+            updates["url"] = normalized_target
+        next_auth_method = updates.get("auth_method", current.auth_method)
+        if effective_profile == "strict" and next_auth_method == "none":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "strict_mode_requires_auth",
+                    "message": "严格模式要求提供访问令牌，不允许将外部推理服务降级为匿名连接。",
+                },
+            )
+        if "auth_token" in updates:
+            raw_next_token = updates["auth_token"]
+            cleaned_token = (
+                raw_next_token.strip()
+                if isinstance(raw_next_token, str) and raw_next_token.strip()
+                else None
+            )
+            if next_auth_method == "token" and cleaned_token is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error_code": "inference_auth_failed",
+                        "message": "访问令牌不能为空，不会降级为匿名连接。",
                     },
                 )
-            if "auth_token" in updates:
-                raw_next_token = updates["auth_token"]
-                cleaned_token = (
-                    raw_next_token.strip()
-                    if isinstance(raw_next_token, str) and raw_next_token.strip()
-                    else None
+            if cleaned_token is not None:
+                from app.core.master_key import inference_credential_fernet_key
+                from yoao_inference.plugin_credential_crypto import (
+                    encrypt_plugin_token,
                 )
-                if next_auth_method == "token" and cleaned_token is None:
-                    raise HTTPException(
-                        status_code=422,
-                        detail={
-                            "error_code": "inference_auth_failed",
-                            "message": "访问令牌不能为空，不会降级为匿名连接。",
-                        },
-                    )
-                updates["auth_token"] = cleaned_token
-            merged_extra = dict(updates.get("extra_params") or current_extra)
-            merged_extra["connection_mode"] = "external_backend"
-            if next_auth_method == "none":
-                merged_extra.pop("auth_token_sha256", None)
-            elif "auth_token" in updates and updates["auth_token"] is not None:
-                merged_extra["auth_token_sha256"] = plugin_token_sha256(
-                    updates["auth_token"]
+
+                updates["auth_token"] = encrypt_plugin_token(
+                    cleaned_token, inference_credential_fernet_key()
                 )
-            elif "auth_token_sha256" in current_extra:
-                merged_extra["auth_token_sha256"] = current_extra["auth_token_sha256"]
-            updates["extra_params"] = merged_extra
+            else:
+                updates["auth_token"] = None
     try:
         backend = await svc.update(registry_id, **updates)
     except GPUClaimConfigurationError as exc:
@@ -2326,29 +1774,15 @@ def _extract_supported_variants(setup: dict | None) -> list[dict]:
 
 
 def _observation_registry(url: str, registry_facts):
-    origin = normalized_backend_url(url)
-    matches = [
-        row
-        for row in registry_facts
-        if (
-            origin
-            and normalized_backend_url(row.url) == origin
-            or not origin
-            and row.url.rstrip("/") == url.rstrip("/")
-        )
-    ]
+    normalized = url.rstrip("/")
+    matches = [row for row in registry_facts if row.url.rstrip("/") == normalized]
     if len(matches) > 1:
         raise HTTPException(409, detail="模型服务注册信息存在歧义")
     return matches[0] if matches else None
 
 
 def _unregistered_observation_endpoint(url: str) -> BackendRequestOnlyEndpoint:
-    authorization = local_managed_headers(url).get("Authorization")
-    return BackendRequestOnlyEndpoint(
-        url=url,
-        auth_method="token" if authorization else "none",
-        auth_token=authorization.removeprefix("Bearer ") if authorization else None,
-    )
+    return BackendRequestOnlyEndpoint(url=url, auth_method="none", auth_token=None)
 
 
 def _probe_one(fact) -> ObserveTarget:

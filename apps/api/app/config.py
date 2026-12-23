@@ -243,14 +243,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "connector_host_allowlist",
-        "notification_channel_host_allowlist",
-        "notification_channel_allow_insecure_http_hosts",
-        "personal_notification_egress_host_allowlist",
-        "format_adapter_host_allowlist",
-        "format_adapter_allow_insecure_http_hosts",
-        "inference_plugin_private_host_allowlist",
-        "inference_plugin_loopback_host_allowlist",
-        "plugin_catalog_source_host_allowlist",
+        "trusted_internal_networks",
         mode="before",
     )
     @classmethod
@@ -297,12 +290,6 @@ class Settings(BaseSettings):
     minio_training_bucket: str = "training"
     minio_inputs_bucket: str = "accepted-inputs"
     training_enabled: bool = False
-    training_executor_token: str = Field(default="", repr=False)
-    training_executor_token_file: str = ""
-    training_lease_signing_key: str = Field(default="", repr=False)
-    training_lease_signing_key_file: str = ""
-    training_preview_lease_signing_key: str = Field(default="", repr=False)
-    training_preview_lease_signing_key_file: str = ""
     training_node_id: str = "local"
     training_gpu_uuid: str = ""
     training_gpu_uuids: str = ""
@@ -334,28 +321,21 @@ class Settings(BaseSettings):
     notification_publish_redis_url_file: str = ""
     notification_subscribe_redis_url: str = Field(default="", repr=False)
     notification_subscribe_redis_url_file: str = ""
-    notification_channel_encryption_key: str = Field(default="", repr=False)
-    notification_channel_encryption_key_file: str = ""
-    notification_channel_host_allowlist: Annotated[list[str], NoDecode] = []
-    notification_channel_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
-    personal_notification_egress_host_allowlist: Annotated[list[str], NoDecode] = []
     notification_channel_delivery_database_url: str = Field(default="", repr=False)
     notification_channel_delivery_database_url_file: str = ""
     notification_channel_verify_rate_limit_per_minute: int = Field(
         default=5, ge=1, le=60
     )
     notification_channel_sweep_interval_seconds: int = Field(default=10, ge=2, le=300)
-    format_adapter_encryption_key: str = Field(default="", repr=False)
-    format_adapter_encryption_key_file: str = ""
-    inference_plugin_encryption_key: str = Field(default="", repr=False)
-    inference_plugin_encryption_key_file: str = ""
-    plugin_security_profile: Literal["strict", "lan"] = "strict"
-    plugin_lan_policy_enabled: bool = False
-    format_adapter_host_allowlist: Annotated[list[str], NoDecode] = []
-    format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
-    inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []
-    inference_plugin_loopback_host_allowlist: Annotated[list[str], NoDecode] = []
-    plugin_catalog_source_host_allowlist: Annotated[list[str], NoDecode] = []
+    yoao_master_key: str = Field(default="", repr=False)
+    yoao_master_key_file: str = ""
+    yoao_inference_key_uid: int | None = Field(default=None, gt=0)
+    yoao_data_dir: str = str(
+        _PARENTS[3] / "data" if len(_PARENTS) > 3 else Path("/var/lib/yoao")
+    )
+    yoao_edition: Literal["team", "personal"] = "team"
+    plugin_security_profile: Literal["default", "strict"] = "default"
+    trusted_internal_networks: Annotated[list[str], NoDecode] = []
     identity_presence_database_url: str = Field(default="", repr=False)
     identity_presence_database_url_file: str = ""
     identity_recovery_database_url: str = Field(default="", repr=False)
@@ -571,16 +551,6 @@ class Settings(BaseSettings):
 
     ml_backend_storage_host: str = ""
 
-    ml_managed_backend_urls: Annotated[dict[str, str], NoDecode] = {
-        "yolo": "http://172.17.0.1:8003",
-        "onnxtools": "http://172.17.0.1:8004",
-        "rapidocr": "http://172.17.0.1:8005",
-    }
-    ml_managed_auth_dir: str = str(
-        _PARENTS[3] / "data" / "inference-auth"
-        if len(_PARENTS) > 3
-        else Path("/run/aap-inference-auth")
-    )
     ml_backend_operations_dir: str = str(
         _PARENTS[3] / "data" / "backend-manager"
         if len(_PARENTS) > 3
@@ -591,8 +561,6 @@ class Settings(BaseSettings):
         if len(_PARENTS) > 3
         else Path("/run/aap-plugin-deployer")
     )
-    plugin_deployer_runner_token: str = Field(default="", repr=False)
-    plugin_deployer_runner_token_file: str = ""
     plugin_official_catalog_repo: str = "YOAO-Labs/YOAO-Plugins"
     plugin_official_catalog_ref: str = "main"
     plugin_catalog_github_token: str | None = Field(default=None, repr=False)
@@ -601,7 +569,7 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
-        "ml_managed_auth_dir",
+        "yoao_data_dir",
         "ml_backend_operations_dir",
         "plugin_deploy_operations_dir",
     )
@@ -622,16 +590,6 @@ class Settings(BaseSettings):
         path = Path(cleaned).expanduser()
         root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
         return str(path if path.is_absolute() else root / path)
-
-    @field_validator("ml_managed_backend_urls", mode="before")
-    @classmethod
-    def _managed_backend_urls(cls, value):
-        from yoao_protocol_v2.backend_auth import validate_backend_urls
-
-        if isinstance(value, str) and not value.strip():
-            value = cls.model_fields["ml_managed_backend_urls"].default
-        parsed = json.loads(value) if isinstance(value, str) else value
-        return validate_backend_urls(parsed)
 
     ml_backend_default_url: str = ""
 
@@ -786,17 +744,9 @@ class Settings(BaseSettings):
     login_failed_window_seconds: int = 3600
 
     @model_validator(mode="after")
-    def _resolve_training_executor_token(self):
-        self.training_executor_token = resolve_optional_secret(
-            self.training_executor_token,
-            self.training_executor_token_file,
-            "TRAINING_EXECUTOR_TOKEN",
-        )
-        self.plugin_deployer_runner_token = resolve_optional_secret(
-            self.plugin_deployer_runner_token,
-            self.plugin_deployer_runner_token_file,
-            "PLUGIN_DEPLOYER_RUNNER_TOKEN",
-        )
+    def _validate_master_key_exclusivity(self):
+        if self.yoao_master_key.strip() and self.yoao_master_key_file.strip():
+            raise ValueError("Set only one of YOAO_MASTER_KEY and YOAO_MASTER_KEY_FILE")
         return self
 
     @property
@@ -818,6 +768,16 @@ class Settings(BaseSettings):
             return self.require_email_verification
         return self.environment == "production"
 
+    def __init__(self, **values):
+        if os.environ.get("YOAO_DISABLE_DOTENV", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            values["_env_file"] = None
+        super().__init__(**values)
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -827,17 +787,7 @@ class Settings(BaseSettings):
         dotenv_settings,
         file_secret_settings,
     ):
-        disable_dotenv = str(
-            env_settings.env_vars.get(
-                "yoao_disable_dotenv",
-                os.environ.get("YOAO_DISABLE_DOTENV", ""),
-            )
-            or ""
-        ).strip().lower() in {"1", "true", "yes", "on"}
-
         def configured(key):
-            if disable_dotenv:
-                return env_settings.env_vars.get(key)
             return env_settings.env_vars.get(key, dotenv_settings.env_vars.get(key))
 
         for key in _RETIRED_HOST_BINDINGS:
@@ -856,8 +806,6 @@ class Settings(BaseSettings):
             "f",
         }:
             raise RuntimeError("JOBS_DISPATCH_RELAY_ENABLED selects a retired service")
-        if disable_dotenv:
-            return init_settings, env_settings, file_secret_settings
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     class Config:

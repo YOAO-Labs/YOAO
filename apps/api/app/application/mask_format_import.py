@@ -13,7 +13,10 @@ from app.services.project_access import get_workspace_project
 from app.schemas.mask_format import MaskFormatPlan
 from app.services import jobs_lifecycle_data as async_job_svc
 from app.services.async_job_notify import notify_job_terminal
-from app.services.mask_formats.contracts import canonical_digest
+from app.services.mask_formats.contracts import (
+    PreparedImportExecution,
+    canonical_digest,
+)
 from app.services.mask_formats.dynamic_registry import resolve_format_adapter
 from app.services.mask_formats.runtime import format_host
 from app.services.mask_formats.service import (
@@ -26,6 +29,10 @@ from app.services.mask_formats.service import (
     read_import,
     record_import_item_result,
 )
+
+
+class _BatchExecutionAbort(RuntimeError):
+    """Batch-level abort (parse failure, adapter disabled, or installation changed)."""
 
 
 async def run_mask_format_import(
@@ -52,6 +59,7 @@ async def run_mask_format_import(
         await db.commit()
         return True
 
+    prepared_execution: PreparedImportExecution | None = None
     try:
         async with session_factory() as db:
             batch = await lock_import(db, import_id=import_id)
@@ -84,6 +92,13 @@ async def run_mask_format_import(
             staged_sha256 = batch.staged_sha256
             adapter_version = batch.adapter_version
             manifest_version = batch.manifest_version
+            expected_installation_id = (
+                str(batch.adapter_installation_id)
+                if batch.adapter_installation_id is not None
+                else None
+            )
+            expected_installation_revision = batch.adapter_revision
+            expected_artifact_sha256 = batch.adapter_artifact_sha256
             mapping_digest = batch.mapping_digest
             options_digest = batch.options_digest
             plan_digest = batch.plan_digest
@@ -94,6 +109,28 @@ async def run_mask_format_import(
             or adapter.descriptor.manifest_version != manifest_version
         ):
             raise RuntimeError("format_adapter_version_conflict")
+        initial_execution_identity = (
+            adapter.execution_identity()
+            if hasattr(adapter, "execution_identity")
+            else None
+        )
+        if adapter.descriptor.runtime == "stdio":
+            if (
+                expected_installation_id is None
+                or expected_installation_revision is None
+                or not expected_artifact_sha256
+            ):
+                raise RuntimeError("format_adapter_installation_missing")
+            if (
+                initial_execution_identity is None
+                or initial_execution_identity.installation_id
+                != expected_installation_id
+                or initial_execution_identity.installation_revision
+                != expected_installation_revision
+                or initial_execution_identity.artifact_sha256
+                != expected_artifact_sha256
+            ):
+                raise RuntimeError("format_adapter_installation_changed")
 
         async with AsyncExitStack() as stack:
             materialize_db = await stack.enter_async_context(session_factory())
@@ -136,8 +173,12 @@ async def run_mask_format_import(
             typed_plan = MaskFormatPlan.model_validate(plan)
             completed = failed = skipped = 0
             total = len(typed_plan.items)
-            for item_index, _item in enumerate(typed_plan.items):
+            for item_index, plan_item in enumerate(typed_plan.items):
                 key = str(item_index)
+                item_needs_commit = (
+                    plan_item.loss_class != "unsupported"
+                    and plan_item.task_id is not None
+                )
                 async with session_factory() as db:
                     batch = await lock_import(db, import_id=import_id)
                     if batch is None:
@@ -164,28 +205,92 @@ async def run_mask_format_import(
                         raise RuntimeError("format import project or actor missing")
                     host, project_ctx = format_host(db, project)
                     try:
-                        adapter = await resolve_format_adapter(db, format_id)
+                        try:
+                            adapter = await resolve_format_adapter(db, format_id)
+                        except Exception as exc:
+                            raise _BatchExecutionAbort(str(exc)) from exc
                         if (
                             adapter.descriptor.adapter_version != adapter_version
                             or adapter.descriptor.manifest_version != manifest_version
                         ):
-                            raise ValueError("format_adapter_version_conflict")
-                        item_result = await adapter.execute_import_item(
-                            host,
-                            project=project_ctx,
-                            staged=staged,
-                            plan=typed_plan,
-                            item_index=item_index,
-                            operator_user_id=requested_by_id,
-                            mapping=mapping,
-                            options=options,
+                            raise _BatchExecutionAbort(
+                                "format_adapter_version_conflict"
+                            )
+                        current_identity = (
+                            adapter.execution_identity()
+                            if hasattr(adapter, "execution_identity")
+                            else None
                         )
+                        if adapter.descriptor.runtime == "stdio" and (
+                            current_identity is None
+                            or current_identity.installation_id
+                            != expected_installation_id
+                            or current_identity.installation_revision
+                            != expected_installation_revision
+                            or current_identity.artifact_sha256
+                            != expected_artifact_sha256
+                        ):
+                            raise _BatchExecutionAbort(
+                                "format_adapter_installation_changed"
+                            )
+                        if (
+                            initial_execution_identity is not None
+                            and current_identity != initial_execution_identity
+                        ):
+                            raise _BatchExecutionAbort(
+                                "format_adapter_installation_changed"
+                            )
+                        prepare_fn = getattr(adapter, "prepare_import_execution", None)
+                        if (
+                            item_needs_commit
+                            and prepared_execution is None
+                            and callable(prepare_fn)
+                        ):
+                            try:
+                                prepared_execution = await prepare_fn(
+                                    batch_id=import_id,
+                                    project=project_ctx,
+                                    staged=staged,
+                                    mapping=mapping,
+                                    options=options,
+                                )
+                            except Exception as exc:
+                                raise _BatchExecutionAbort(
+                                    f"format_adapter_parse_failed:{exc}"
+                                ) from exc
+                        if callable(prepare_fn):
+                            item_result = await adapter.execute_import_item(
+                                host,
+                                project=project_ctx,
+                                staged=staged,
+                                plan=typed_plan,
+                                item_index=item_index,
+                                operator_user_id=requested_by_id,
+                                mapping=mapping,
+                                options=options,
+                                prepared_execution=prepared_execution,
+                                batch_id=import_id,
+                            )
+                        else:
+                            item_result = await adapter.execute_import_item(
+                                host,
+                                project=project_ctx,
+                                staged=staged,
+                                plan=typed_plan,
+                                item_index=item_index,
+                                operator_user_id=requested_by_id,
+                                mapping=mapping,
+                                options=options,
+                            )
                         await record_import_item_result(db, batch, key, item_result)
                         await db.commit()
                         if item_result.get("status") == "committed":
                             completed += 1
                         else:
                             skipped += 1
+                    except _BatchExecutionAbort:
+                        await db.rollback()
+                        raise
                     except Exception as exc:
                         await db.rollback()
                         batch = await lock_import(db, import_id=import_id)
@@ -259,3 +364,5 @@ async def run_mask_format_import(
                     await notify_job_terminal(db, job_id=batch.async_job_id)
                 await db.commit()
         raise
+    finally:
+        prepared_execution = None

@@ -35,7 +35,17 @@ test-results/
 docs-site/
 
 data/duckdb/
+/data/master.key
+/data/master.key.fingerprint
+/data/.master.key.*.tmp
+/data/plugin-keys/
+/data/derived-capabilities/
+/data/secrets/
+/data/backups/
+.backups/
+data/plugin-deployer/
 apps/api/data/duckdb/
+data/plugin-deployer/
 /data/onnxtools-models/
 /data/rapidocr-models/
 

@@ -4,27 +4,21 @@ watched_tags = ["*"]
 [operations]
 "GET /api/v1/admin/trainer-plugins" = { status = "covered" }
 "GET /api/v1/admin/trainer-plugins/{plugin_id}" = { status = "covered" }
-"POST /api/v1/admin/trainer-plugins" = { status = "covered" }
-"POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify" = { status = "covered" }
 "POST /api/v1/admin/trainer-plugins/{plugin_id}/enable" = { status = "covered" }
 "POST /api/v1/admin/trainer-plugins/{plugin_id}/disable" = { status = "covered" }
 "POST /api/v1/admin/trainer-plugins/{plugin_id}/retire" = { status = "covered" }
-"GET /api/v1/admin/trainer-plugins/trials" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/trainer-plugins/trials" = { status = "uncovered", reason = "not-implemented" }
-"GET /api/v1/admin/trainer-plugins/trials/{trial_id}" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/trainer-plugins/{plugin_id}/trials" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/trainer-plugins/trials" = { status = "covered" }
+"POST /api/v1/admin/trainer-plugins/trials" = { status = "covered" }
+"GET /api/v1/admin/trainer-plugins/trials/{trial_id}" = { status = "covered" }
+"POST /api/v1/admin/trainer-plugins/trials/{trial_id}/cancel" = { status = "covered" }
+"POST /api/v1/admin/trainer-plugins/{plugin_id}/trials" = { status = "covered" }
 "POST /api/v1/admin/training/leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/preview-leases/force-release" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/training/nodes" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/nodes/provision" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/training/nodes/ssh-fingerprint" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/training/nodes/{node_id}/revoke" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/training/nodes/{node_id}/data-channel" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/training/nodes/{node_id}/data-channel/authorize" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/training/nodes/{node_id}/data-channel/disconnect" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/internal/training/channel/probe" = { status = "uncovered", reason = "not-implemented" }
-"PUT /api/v1/admin/training/nodes/{node_id}/data-channel/storage-host" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/ml-integrations/plugins/direct" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations" = { status = "covered" }
@@ -38,6 +32,12 @@ watched_tags = ["*"]
 "POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/cancel-prepared" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
 "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets" = { status = "covered" }
+"PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling" = { status = "uncovered", reason = "not-implemented" }
+"PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/ml-integrations/plugins/remove-jobs" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/ml-integrations/plugins/remove-jobs/{job_id}/recheck" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/trained-models/{version_id}/deployments/{deployment_id}/stop-references" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/trained-models/{version_id}/deployments/{deployment_id}/retire" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/tasks/{task_id}/predictions/{prediction_id}/mask-content/{shape_index}" = { status = "uncovered", reason = "not-implemented" }
@@ -452,6 +452,7 @@ watched_tags = ["*"]
 "DELETE /api/v1/videos/{dataset_item_id}/chapters/{chapter_id}" = { status = "covered" }
 "GET /api/v1/admin/analytics/{panel_name}" = { status = "covered" }
 "GET /api/v1/admin/format-adapters" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/format-adapters/environment" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/format-adapters/{format_id}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/notification-channels" = { status = "covered" }
 "GET /api/v1/admin/notification-channels/{channel_id}" = { status = "covered" }
@@ -493,6 +494,7 @@ watched_tags = ["*"]
 "GET /api/v1/notifications" = { status = "covered" }
 "GET /api/v1/notifications/unread-count" = { status = "covered" }
 "GET /api/v1/plugins/catalog-status" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/plugins/manageable-projects" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/point-cloud-quality/issues/{issue_id}" = { status = "covered" }
 "GET /api/v1/project-pipelines" = { status = "covered" }
 "GET /api/v1/project-pipelines/{pipeline_id}" = { status = "covered" }
@@ -574,16 +576,16 @@ watched_tags = ["*"]
 "PATCH /api/v1/users/{user_id}/group" = { status = "covered" }
 "PATCH /api/v1/users/{user_id}/role" = { status = "covered" }
 "PATCH /api/v1/videos/{dataset_item_id}/chapters/{chapter_id}" = { status = "covered" }
-"POST /api/v1/admin/format-adapters" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/format-adapters/bundles/install" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/format-adapters/bundles/stage-url" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/format-adapters/bundles/upload" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/format-adapters/official/{plugin_id}/enable" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/activate" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/disable" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/format-adapters/{format_id}/probe" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/format-adapters/{format_id}/retire" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/notification-channels" = { status = "covered" }
 "POST /api/v1/admin/notification-channels/{channel_id}/disable" = { status = "covered" }
 "POST /api/v1/admin/notification-channels/{channel_id}/enable" = { status = "covered" }
 "POST /api/v1/admin/notification-channels/{channel_id}/probe" = { status = "covered" }
-"POST /api/v1/admin/notification-channels/{channel_id}/retire" = { status = "covered" }
 "POST /api/v1/admin/preannotate-queue/bulk-clear" = { status = "covered" }
 "POST /api/v1/annotations/{annotation_id}/comment-attachments/upload-init" = { status = "covered" }
 "POST /api/v1/annotations/{annotation_id}/comments" = { status = "covered" }
@@ -662,13 +664,11 @@ watched_tags = ["*"]
 
 "GET /api/v1/projects/{project_id}/guide-assets/content" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/guide-assets/upload" = { status = "covered" }
-"GET /api/v1/admin/ml-integrations/managed-auth" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/items/{item_id}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/items/{item_id}/preview" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/scene-options" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/workbench" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/datasets/{dataset_id}/training-versions" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/ml-integrations/managed-auth/initialize" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/datasets/{dataset_id}/lifecycle" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/lifecycle-preview" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/training-datasets/{version_id}/storage-pin" = { status = "uncovered", reason = "not-implemented" }
@@ -850,10 +850,11 @@ watched_tags = ["*"]
 "POST /api/v1/annotations/{annotation_id}/comment-attachments/upload" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/bug_reports/screenshot/upload" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/settings/plugins" = { status = "uncovered", reason = "not-implemented" }
-"PUT /api/v1/settings/plugins/allowlists" = { status = "uncovered", reason = "not-implemented" }
-"DELETE /api/v1/settings/plugins/allowlists/{key}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/plugins/catalog" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/plugins/custom-catalog" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/plugins/catalog/sync" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugins/custom-catalog" = { status = "uncovered", reason = "not-implemented" }
+"DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/plugins/instances" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/plugins/instances/{extension_point}/{instance_id}/start" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-deployments/status" = { status = "uncovered", reason = "not-implemented" }
@@ -880,8 +881,8 @@ watched_tags = ["*"]
 "DELETE /api/v1/admin/plugin-bundles/exports/{export_id}" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-bundles/exports/{export_id}/cancel" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-bundles/exports/{export_id}/download" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/plugin-deployments/ssh/fingerprint" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/runners/paired-node-credentials" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-deployments/updates/status" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/updates/check" = { status = "uncovered", reason = "not-implemented" }
 "PUT /api/v1/admin/plugin-deployments/updates/{installation_id}/policy" = { status = "uncovered", reason = "not-implemented" }
@@ -889,8 +890,14 @@ watched_tags = ["*"]
 "GET /api/v1/admin/inference-data-channels" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/inference-data-channels/inputs/{grant_token}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/inference-data-channels/{registry_id}" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/inference-data-channels/{registry_id}/authorize" = { status = "uncovered", reason = "not-implemented" }
-"POST /api/v1/admin/inference-data-channels/{registry_id}/disconnect" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/channel-state" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/inference-data-channels/{registry_id}/probe" = { status = "uncovered", reason = "not-implemented" }
-"PUT /api/v1/admin/inference-data-channels/{registry_id}/storage-host" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/remote-nodes" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/remote-nodes/{node_id}" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/remote-nodes/{node_id}/cleanup-command" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/remote-nodes/fingerprint" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/remote-nodes/pair" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/remote-nodes/{node_id}/confirm-pair" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/remote-nodes/{node_id}/mark-cleaned" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/remote-nodes/{node_id}/re-pair" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/remote-nodes/{node_id}/unpair" = { status = "uncovered", reason = "not-implemented" }

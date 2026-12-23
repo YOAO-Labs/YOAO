@@ -34,7 +34,7 @@ interface TargetInputs {
   location: "local" | "ssh";
   deviceId: string | null;
   image: string;
-  ssh?: ResolvePluginTargetIn["ssh"];
+  remoteNodeId?: string | null;
   sshTargetPort?: string;
 }
 
@@ -45,20 +45,20 @@ export function useInferenceDeployTarget({
   location,
   deviceId,
   image,
-  ssh,
+  remoteNodeId,
   sshTargetPort,
 }: TargetInputs) {
   const { deployment, runner_id, host_os, host_arch, python_version } = node ?? {};
   const target = useMemo(() => {
     if (!deployment || !catalogId) return null;
-    if (location === "ssh" ? !ssh : !host_os || !host_arch) return null;
+    if (location === "ssh" ? !remoteNodeId : !host_os || !host_arch) return null;
     const request: ResolvePluginTargetIn = {
       deployment,
       plugin_id: catalogId,
       execution_mode: mode,
       device: deviceId ? "cuda" : "cpu",
-      ...(ssh
-        ? { ssh }
+      ...(location === "ssh"
+        ? { remote_node_id: remoteNodeId }
         : {
             target_os: host_os,
             target_arch: host_arch,
@@ -66,7 +66,7 @@ export function useInferenceDeployTarget({
             image_ref: mode === "container" ? image || null : null,
           }),
     };
-    return { request, identity: { runner_id, deviceId, sshTargetPort } };
+    return { request, identity: { runner_id, deviceId, remoteNodeId, sshTargetPort } };
   }, [
     deployment,
     runner_id,
@@ -74,7 +74,7 @@ export function useInferenceDeployTarget({
     mode,
     location,
     deviceId,
-    ssh,
+    remoteNodeId,
     sshTargetPort,
     host_os,
     host_arch,
@@ -103,7 +103,7 @@ export function useInferenceDeployTarget({
   }, [target]);
 
   useEffect(() => {
-    if (target && !target.request.ssh) void resolve();
+    if (target) void resolve();
   }, [target, resolve]);
 
   return {

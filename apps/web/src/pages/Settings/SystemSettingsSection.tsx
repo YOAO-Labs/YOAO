@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Check, Copy, RefreshCw, RotateCcw, Search, X } from "lucide-react";
 
+import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
 import { ApiError } from "@/api/client";
 import type {
   SystemSettingKey,
@@ -36,10 +38,16 @@ import {
   useTestSmtp,
   useUpdateSystemSettings,
 } from "@/hooks/useSystemSettings";
+import {
+  BuiltinFormatGovernanceSection,
+  isBuiltinFormatRecord,
+  matchesBuiltinFormatRecord,
+} from "./BuiltinFormatGovernanceSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
 import { PluginSecuritySettingsSection } from "./PluginSecuritySettingsSection";
 import { RuntimeBaselinePanel } from "./RuntimeBaselinePanel";
 import { SmtpSettingsBlock, type SmtpDraft, type SmtpFieldErrors } from "./SmtpSettingsBlock";
+import { ADMIN_FORMAT_ADAPTERS_QUERY_KEY } from "@/pages/PluginMarket/pluginMarketTypes";
 import {
   ADVANCED_TABS,
   bytesToGib,
@@ -164,17 +172,25 @@ function matchesAllowlistSearch(search: string): boolean {
     "连接器",
     "allowlist",
     "connector",
-    "plugin",
-    "插件",
     "s3",
     "oss",
     "sftp",
     "ssrf",
-    "回环",
-    "loopback",
     "http",
-    "加密密钥",
-    "fernet",
+  ].some((term) => term.includes(needle));
+}
+
+function matchesPluginRuntimeSearch(search: string): boolean {
+  const needle = search.trim().toLocaleLowerCase();
+  if (!needle) return false;
+  return [
+    "plugin",
+    "插件",
+    "训练执行器",
+    "通知巡检",
+    "trusted_internal_networks",
+    "可信内网",
+    "严格安全模式",
   ].some((term) => term.includes(needle));
 }
 
@@ -187,13 +203,11 @@ function matchesMlOpsSearch(search: string): boolean {
     "compose",
     "容器",
     "镜像",
-    "托管认证",
     "yolo",
     "sam3",
     "gsam2",
     "rapidocr",
     "onnxtools",
-    "ml_managed_backend_urls",
   ].some((term) => term.includes(needle));
 }
 
@@ -235,12 +249,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
   const pushToast = useToastStore((state) => state.push);
 
   const tabFromUrl = searchParams.get("tab");
-  const activeTab: AdvancedSettingsTabKey =
-    location.hash === "#plugin-egress-allowlists"
-      ? "allowlists"
-      : isEditableTabKey(tabFromUrl)
-        ? tabFromUrl
-        : "auth";
+  const activeTab: AdvancedSettingsTabKey = isEditableTabKey(tabFromUrl) ? tabFromUrl : "auth";
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [drafts, setDraftsState] = useState<Drafts>({});
@@ -269,13 +278,6 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
   const baselineRef = useRef<Drafts>({});
   const smtpDraftRef = useRef(smtpDraft);
   const smtpBaselineRef = useRef(smtpBaseline);
-
-  useEffect(() => {
-    if (location.hash === "#plugin-egress-allowlists") {
-      setSearch("");
-      setStatusFilter("all");
-    }
-  }, [location.hash]);
 
   const setActiveTab = useCallback(
     (next: AdvancedSettingsTabKey) => {
@@ -503,7 +505,27 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
   }, [data?.runtime_baseline, search, statusFilter]);
 
   const showAllowlistsInFiltered = statusFilter === "all" && matchesAllowlistSearch(search);
+  const showPluginRuntimeInFiltered = statusFilter === "all" && matchesPluginRuntimeSearch(search);
   const showMlOpsInFiltered = statusFilter === "all" && matchesMlOpsSearch(search);
+
+  const builtinFormatsQ = useQuery({
+    queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY,
+    queryFn: () => adminFormatAdaptersApi.list(true),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const builtinFormats = useMemo(
+    () => (builtinFormatsQ.data ?? []).filter(isBuiltinFormatRecord),
+    [builtinFormatsQ.data],
+  );
+
+  const filteredBuiltinFormats = useMemo(() => {
+    if (statusFilter !== "all" || !search.trim()) return [];
+    return builtinFormats.filter((record) => matchesBuiltinFormatRecord(record, search));
+  }, [builtinFormats, search, statusFilter]);
+
+  const showBuiltinFormatsInFiltered = filteredBuiltinFormats.length > 0;
 
   const validateSingleDefinition = useCallback(
     (definition: SettingDefinition, value: DraftValue): SystemSettingsPatch | string => {
@@ -844,7 +866,9 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
     showSmtpInFiltered ||
     filteredBaselineItems.length > 0 ||
     showAllowlistsInFiltered ||
-    showMlOpsInFiltered;
+    showPluginRuntimeInFiltered ||
+    showMlOpsInFiltered ||
+    showBuiltinFormatsInFiltered;
 
   return (
     <div className="flex flex-col gap-5">
@@ -855,7 +879,7 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
               {formatEnvironmentLabel(data.environment)}
             </Badge>
             <span>
-              {SETTING_DEFINITIONS.length + SMTP_KEYS.length} 项可调参数 · 8 组出网白名单
+              {SETTING_DEFINITIONS.length + SMTP_KEYS.length} 项可调参数 · 1 组连接器出网白名单
               {baselineCount > 0 ? ` · ${baselineCount} 项部署基线` : ""}
             </span>
             {overrideKeys.size > 0 && <Badge variant="accent">已覆盖 {overrideKeys.size} 项</Badge>}
@@ -1034,10 +1058,30 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
                 </form>
               )}
 
+              {showBuiltinFormatsInFiltered && (
+                <div className="border-t border-border pt-6">
+                  <BuiltinFormatGovernanceSection
+                    records={filteredBuiltinFormats}
+                    isLoading={builtinFormatsQ.isPending}
+                    isError={builtinFormatsQ.isError}
+                    errorMessage={
+                      builtinFormatsQ.error instanceof Error ? builtinFormatsQ.error.message : null
+                    }
+                    onRefetch={() => void builtinFormatsQ.refetch()}
+                    headingId="filtered-builtin-format-governance-heading"
+                  />
+                </div>
+              )}
+
               {showAllowlistsInFiltered && (
-                <div className="flex flex-col gap-8 border-t border-border pt-6">
+                <div className="border-t border-border pt-6">
                   <ConnectorAllowlistSettings surface="flat" />
-                  <PluginSecuritySettingsSection surface="flat" />
+                </div>
+              )}
+
+              {showPluginRuntimeInFiltered && (
+                <div className="border-t border-border pt-6">
+                  <PluginSecuritySettingsSection />
                 </div>
               )}
 
@@ -1132,24 +1176,37 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
                     {renderEditableSaveBar()}
                   </fieldset>
                 </form>
+
+                {group.key === "imports" && (
+                  <div className="mt-8 border-t border-border pt-6">
+                    <BuiltinFormatGovernanceSection
+                      records={builtinFormats}
+                      isLoading={builtinFormatsQ.isPending}
+                      isError={builtinFormatsQ.isError}
+                      errorMessage={
+                        builtinFormatsQ.error instanceof Error
+                          ? builtinFormatsQ.error.message
+                          : null
+                      }
+                      onRefetch={() => void builtinFormatsQ.refetch()}
+                    />
+                  </div>
+                )}
               </TabsContent>
             );
           })}
 
           <TabsContent value="allowlists">
-            <div className="flex flex-col gap-8">
+            <div className="flex flex-col gap-6">
               <div className="flex items-center gap-1.5 border-b border-border pb-3">
-                <h2 className="m-0 text-sm font-semibold text-foreground">出网白名单与插件安全</h2>
+                <h2 className="m-0 text-sm font-semibold text-foreground">连接器出网白名单</h2>
                 <InfoHint
                   kind="help"
-                  label="查看出网白名单说明"
-                  content="统一管理存储连接器及推理插件、格式适配器、通知渠道、插件市场源的私网与明文 HTTP 放行规则。"
+                  label="查看连接器出网白名单说明"
+                  content="管理存储连接器的私网主机与明文 HTTP 放行规则。"
                 />
               </div>
               <ConnectorAllowlistSettings surface="flat" />
-              <div className="border-t border-border pt-6">
-                <PluginSecuritySettingsSection surface="flat" />
-              </div>
             </div>
           </TabsContent>
 
@@ -1158,7 +1215,12 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
           </TabsContent>
 
           <TabsContent value="runtime">
-            <RuntimeBaselinePanel items={data.runtime_baseline ?? []} />
+            <div className="flex flex-col gap-6">
+              <RuntimeBaselinePanel items={data.runtime_baseline ?? []} />
+              <div className="border-t border-border pt-6">
+                <PluginSecuritySettingsSection />
+              </div>
+            </div>
           </TabsContent>
         </Tabs>
       )}

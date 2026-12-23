@@ -38,8 +38,42 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 插件市场、格式导入、通知、训练与远端节点共用一次前向迁移（`bo0573` → `bo0574`）。升级前备份数据库，暂停旧任务；迁移后同步刷新角色授权、API、Worker 和部署进程。旧格式 HTTP 接入与凭据不会保留。
+- 远端计算节点一次配对、按执行位置自动选路与随机端口受限反向通道（同步更新 Python SDK 与 `YOAO-Docs`）：
+  - 新增 `yoao_inference_topology_v1.remote_compute_nodes` 及 `/api/v1/admin/remote-nodes/*` 一次配对体系：首次添加或显式重新配对时核对并固定主机指纹，为目标节点生成专属受限 Ed25519 密钥对（远端 `~/.ssh/authorized_keys` 限定 `restrict,port-forwarding,permitlisten="127.0.0.1:*"`），私钥由平台经 `HKDF-SHA256`（`node_ssh_key_wrap`）加密保管并纳入主根密钥守卫（`has_encrypted_remote_node_keys()`）。
+  - 远端推理部署、启停/日志/权重/卸载、上游升级与训练节点安装统一复用已配对 `remote_node_id`，彻底删除 180 秒临时 SSH 凭据库（`ssh_ephemeral_credentials.py`）、`ssh_reauth` / `reauth_preflight`、`POST /runners/ephemeral-credentials/{id}/consume` 及常规操作中的密码/私钥重填表单；主机指纹变化时立即置为 `fingerprint_mismatch` 并中止操作，直至管理员重新确认指纹。
+  - 解除配对立即在本地清零加密私钥、断开关联推理/训练通道并撤销输入与训练槽位授权，同时核实远端 `authorized_keys` 清理状态，离线时明确区分本地已撤销与远端待清理（`cleanup_pending`）并提供一键清理命令。
+  - 删除手工数据通道开关页与 `PUT/POST .../storage-host|authorize|disconnect`、固定端口 `18940`/`19444` 及 TTL 表单；改由模型实际执行命名空间（宿主机进程或目标容器）实测预签名对象可读性，直连可用时直接签发单对象短期只读 URL 且不建隧道，仅在直连不可达且节点已配对时自动建立操作系统分配随机回环端口（`0`）的受限反向通道，绝不自动接管无 SSH 管理权的外部服务。
+- 训练器接入改为在线执行器自动发现与试训核验，移除手工清单登记与本机白名单文件（同步更新 Python SDK 与 `YOAO-Docs`）：
+  - 删除 `POST /api/v1/admin/trainer-plugins`、`POST /api/v1/admin/trainer-plugins/{plugin_id}/qualify`、对应 Python SDK / CLI 命令与 `TrainerRegisterModal` 手工粘贴 `TrainerCapabilitiesV1` / 上传资格报告入口，以及 `TRAINING_LOCAL_PLUGINS_FILE`、`TRAINING_LOCAL_PLUGINS_JSON`、`local-plugins.json` 和旧 SSH 本机白名单探测。
+  - 在线训练执行器（`training_executor`）支持无 Docker 本地进程模式（`TRAINING_CONTAINER_RUNTIME=none`），按次动态发现 `TRAINING_LOCAL_PLUGIN_ROOTS` 下的 `yoao-extension-manifest/v1` 本机训练器包并上报完整 `artifact_identity`（节点、目录、入口、依赖锁、`manifest.json` 与全包树摘要 `package_digest`），每次启动前在盘复算全树摘要并在文件变更时拒绝执行。
+  - 平台在 `yoao_learning_v1.trainer_plugins` 固化获准的 `approved_artifact` 并在 `/claim` 与 `/previews/claim` 心跳同步 `approved_local_plugins`（节点级生效、停用即时撤销且无需重启执行器）；正式训练与预览领取均复核数据库启用态、试训证据与节点级 `approved_artifact` 摘要；前端 `TrainerContainerOnboardModal` 与 `TrainingNodeSetupPanel` 展示在线槽位运行模式与实时发现的本机训练器，无需手工填写宿主机路径或重启执行器。
+- 插件市场抽屉、统一推理连接/编辑、版本化项目可用性与单次确认异步移除（同步吸收 `yolo-setup-review` 交互改进与更新 `YOAO-Docs`）：
+  - 插件市场目录改为右侧双标签抽屉（`概览` / `配置`，支持深链归一化、Escape 关闭与焦点恢复），收起目录头部角色徽章与门禁计数噪音，折叠技术元数据与 CLI 命令，移除浏览器本地旧自定义目录迁移 UI 与 `yoao:plugin-market:custom-catalog:v1` 读写（不改动用户既有 `localStorage`，平台自定义目录继续跨浏览器共享）。
+  - 合并 `GlobalBackendFormModal` 与 `ConnectInferenceServiceModal` 为统一连接与编辑弹窗：直连接入按 `/health` 与 `/setup` 结构化探测结果展开凭据输入并支持原地纠错；支持直连服务就地更新凭据（`PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/credentials`）、停流后在线调整并发/显存预算/驱逐优先级，以及折叠已通过的就绪检查项并前置模型权重审批入口；工作台空状态与项目设置直达插件市场并携带来源项目，非管理员成员仅展示联系管理员提示。
+  - 官方推理安装通过 `POST /api/v1/admin/ml-integrations/plugins/deployments/resolve-target` 自动选择唯一本机目标与空闲端口，团队版通过 `GET /api/v1/plugins/manageable-projects` 仅列出当前账号有管理权的兼容项目并在项目启用部分失败时提供 `仅重试项目启用`；新增显式运行版本配置 `YOAO_EDITION`（`team` 默认 / `personal`，经 `GET /api/v1/auth/me` 返回 `edition`），个人版对已获准且兼容的推理服务按需实时对新旧项目可用而不批量写入 `project_ml_backend_pool`（显式停用仍优先）。
+  - 受管实例「卸载」与外部直连服务「断开」收口为单次确认异步作业（`POST /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/remove` 返回 `202`，支持去重、`GET /remove-jobs` 跨刷新展示 `正在移除` 与 `POST /remove-jobs/{job_id}/recheck` 的 `继续核对`）：立即停止新派发、后台排空在途任务后清理平台记录，断开外部直连服务绝不停止外部进程。
+- 推理插件协议、单根密钥与网络策略一次切换（同步更新 `Plugin-SDK`、`YOAO-Plugins` 与 `YOAO-Docs`）：
+  - 统一推理接入身份与协议：删除 `managed:<provider>`、`/api/v1/admin/ml-integrations/managed-auth`、`ML_MANAGED_BACKEND_URLS`/`ML_MANAGED_AUTH_DIR`、`registration_mode`（`external_backend` 与 `direct_plugin` 分支）以及旧令牌别名（`YOAO_PLUGIN_AUTH_TOKEN_FILE`、`ROUTE_CONTROL_TOKEN*`、`BACKEND_AUTH_DIR`、`YOLO_MANAGED_MODELS_TOKEN`、`AAP_*`）。插件运行时仅读取 `YOAO_PLUGIN_TOKEN_FILE`（仅受监督的回环本机插件可免令牌，无效文件拒启；`/health` 公开，`/setup`、`/predict`、`/control/*`、`/v1/yoao-routing/*` 共用同一令牌），并新增停流后在线修改调度参数接口 `PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/scheduling`。
+  - 统一扩展清单：全部官方推理插件（`yolo`、`rapidocr`、`sam3`、`grounded-sam2`、`onnxtools`、`libreyolo`）与 SDK/OCI/uv 校验收口为单一分层 `manifest.json`（`yoao-extension-manifest/v1`），移除 `yoao-plugin.json`、平铺清单兼容与 `catalog-artifacts.json` 重复身份字段。 目录不再从包名和说明文档猜测插件身份、版本或能力。
+  - 生产与 LAN Compose 重建 API 容器后保留原根密钥。Host 与 Compose 按职责分发凭据，不再要求手工配置插件密钥或执行器令牌。备份和恢复必须同时提供数据库导出和制品归档；缺钥、错钥或文件不配套时停止，不覆盖原密钥。
+  - 彻底移除 4 组剩余插件出站白名单矩阵、`PUT/DELETE /api/v1/settings/plugins/allowlists`、`PLUGIN_LAN_POLICY_ENABLED` 与旧 `lan` 枚举：`PLUGIN_SECURITY_PROFILE` 仅保留 `default`（默认允许授权管理员接入回环与 RFC1918 内网，硬拦截元数据/链接本地/危险 IPv6/混合 DNS/3xx 重定向，公网仅限 HTTPS）与 `strict`（仅允许 `TRUSTED_INTERNAL_NETWORKS` 且强制 Bearer 认证）；高级设置仅保留存储连接器出网白名单。
+- 通知渠道退出插件容器部署体系，改为平台内置出站集成（同步更新 [ADR-0217](docs/adr/0217-notification-channel-managed-deploy-and-personal-channels.md)）：
+  - 飞书私信（`feishu_dm`）、钉钉企业通知（`dingtalk_dm`）、企业微信应用通知（`wecom_dm`）收口为平台内置组织出站驱动（`mode = 'builtin_org'`），超级管理员仅填写供应商必需字段（飞书 `App ID`/`App Secret`、钉钉 `AppKey`/`AppSecret`/`RobotCode`、企微 `CorpID`/`AgentId`/`Secret`）并启用即可生效，无需部署通知容器、监听端口或维护入站令牌；成员在同页绑定 `open_id`/`user_id`/`userid` 并管理事件订阅。
+  - 8 种个人内置出站通道（飞书/钉钉/企微机器人、WxPusher、Server酱、Bark、Slack、自定义 Webhook）保持可用；普通成员自填的自定义 Webhook 与自建 Bark 地址在保存、验证与实际投递统一执行公网 HTTPS 与拨号 IP 固定校验，不再依赖人工域名白名单。
+  - 删除 `yoao-notification-channel/v1`、`direct`/`managed` 通知服务模式、4 项通知容器部署动作、2 项通知服务出站白名单（`notification_channel_host_allowlist` / `notification_channel_allow_insecure_http_hosts`）、`NotificationChannelConnectModal` 与 `NotificationChannelDeployModal`、`POST /api/v1/admin/notification-channels` 与 `POST /api/v1/admin/notification-channels/{channel_id}/retire`；升级时结清旧待投递作业并保留成员绑定、订阅与历史投递，旧官方渠道标为待重新授权且不复用旧入站令牌。
+- 格式适配器插件统一为 `yoao-format-adapter/stdio-v1` 按作业子进程/沙箱协议，移除格式 HTTP 接入全链路：
+  - 官方 `LabelMe JSON` 格式适配器改为在「插件市场」一次点击启用并通过断网受限子进程按需运行，无需 Docker、长驻进程、监听端口、Bearer 令牌或系统加密密钥；大体积（> 32 MiB）导入导出改为流式 NDJSON 分块与受限媒体句柄传输，并继续冻结 `installation_id`、`revision` 与 `artifact_sha256` 制品摘要。
+  - 新增「安装格式插件包」弹窗，支持管理员通过本地归档上传或 URL 暂存预检并固化不可变第三方格式制品；第三方格式仅在可证明断网、只读包、限资源隔离环境（宿主机 `bwrap` 或在线宿主 Deployer Runner 临时容器）执行，隔离不可用时直接拒绝（`503 format_adapter_isolation_unavailable`），不退回裸进程。
+  - 删除格式 HTTP v1/v2 协议、`RemoteFormatAdapter`、`FormatAdapterConnectModal`、`FORMAT_ADAPTER_ENCRYPTION_KEY`、`FORMAT_ADAPTER_*_ALLOWLIST` 三项系统出站白名单及 `/api/v1/admin/format-adapters/{connect/inspect,probe}` 等旧 HTTP 管理接口；升级时自动停用旧 HTTP 记录并保留历史导入作业事实。
+
 ### Added
 
+- 平台共享自定义插件目录持久化与旧本地目录迁移：
+  - 新增 `GET /api/v1/plugins/custom-catalog`（全登录角色并行只读，固定 `third_party` 投影，不含凭据或敏感参数）、`POST /api/v1/admin/plugins/custom-catalog` 与 `DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}`（仅超管、显式挂载于 `/api/v1/admin/plugins`、支持 `expected_revision` 乐观并发、审计日志与官方/内置标识冲突拦截）；同步 `infra/docker/{m2b-runtime-grants,ordinary-runtime-verify,module-data-grants}.sql` 最小权限授权。
+  - 停止将无账号归属的 `localStorage`（`yoao:plugin-market:custom-catalog:v1`）作为当前插件目录，改为仅向超级管理员提供手动「预览并迁移旧目录记录」弹窗（支持部分勾选、冲突修订覆盖重试，仅清理服务端已确认且本地未变更的条目，不自动上传也不向普通角色展示）；区分 `catalog_id`、`manifest.plugin_id` 与 `extension.format_id`，确保自定义格式卡片准确匹配运行态状态且个人主题仍严格隔离于账号偏好。
 - 本机 GPU 推理插件跨宿主机重启无人值守恢复与三态治理（前向 Alembic 迁移 `bo0573`，详见 [ADR-0180](docs/adr/0180-installable-inference-plugins.md)）：
   - **节点独立身份与期望状态治理**：为部署节点新增独立配对凭据（`/api/v1/admin/plugin-deployments/nodes/{pair,revoke}`）、安装级 `desired_state`（`running` / `stopped`）与单调递增 `intent_revision`（`POST /api/v1/admin/ml-integrations/plugins/installations/{id}/desired-state`），以及本地收据与控制面的 `host_boot_id` 采集；管理员手动停止的实例在宿主机重启后保持 `stopped` 不再拉起。
   - **跨宿主机重启离线终止证明与路由收口**：GPU 仲裁器与路由层新增 `host_reboot` 与 `legacy_host_reboot_takeover` 离线终止证明路径，强制越过 `token_expiry_high_water` 令牌高水位围栏，定向结清目标后端旧代次 Redis 残留租约而不影响同卡其他后端，并安全收口旧 `boot_id` 下的 `uncertain` / 过期 `reserved` / SAM3 `tracker` 作用域。
@@ -49,7 +83,6 @@
 - 主开发环境存储配置保护与故障恢复工具链（`scripts/ops/development-restart.py`、`scripts/ops/primary_dev_storage_guard.py`、`scripts/ops/primary_dev_db_probe.py` 与 `infra/systemd/` 模板）：
   - 在 `apps/api/app/services/storage_identity.py` 提取不依赖 `app.config.settings` 的纯内置存储位置校验（由 `original_sources.py`、`managed_s3_target.py` 与只读数据库探针共用），并在 `docker-compose.yml` 的 `x-celery-env` 补齐 `MINIO_USE_SSL` 与 `ML_BACKEND_STORAGE_HOST` 透传（保持 `celery-worker-jobs-recovery` 隔离）。
   - 扩展主检出维护入口支持全量只读存储漂移诊断（`--check` / `--json`，同时核对数据库权威身份、systemd drop-in、叶子进程 `/proc/<pid>/environ`、Compose 展开与运行容器实况）、普通更新漂移拦截、显式非密钥配置代次修复与安全回退（`--repair-storage-config` / `--rollback-storage-config`）、冷启动 `Linger`/`FreeBind=yes`/基础容器自启与两步通道就绪校验（`--install-host-guard` / `--ensure-channels`），以及基于受限 `0600` 只读 API Key 的存量原图、Web `/minio` 代理与 Worker 容器内读通性验收（`--verify-stock-data`）和无密钥维护回执。
-
 - 全模态数据集接入与存储管理体验升级（前向 Alembic 迁移 `bo0572`，详见 [ADR-0220](docs/adr/0220-multimodal-dataset-source-intake-and-execution-ownership.md)）：
   - **全模态 `DatasetSource` 后端闭环**：新增 `GET /api/v1/dataset-sources/capabilities` 权威能力表与只读 `GET /api/v1/storage-locations/{location_id}/scan-nodes` 扫描节点自动发现接口，`POST /api/v1/storage-connections` 同步返回服务端核验的 `location_id`；将图像、视频（5 GiB）、3D 点云（512 MiB，支持 PCD/PLY/BIN/LAS）与多模态（`lidar/` + `camera/` + `calib/` 增量 Scene 组帧与多视角相机授权读取）统一纳入受控目录、S3 兼容存储、合资格 SFTP 与站点 Agent（`extended_reads` 能力协商）的 `reference` 与 `managed_copy` 链路，并支持视频引用派生播放、Worker 分段续租围栏以及首次人工确认入库后的延迟 24 小时 `pure_additions` 定时同步交接。
   - **统一新建与追加向导及共享来源体验**：新建向导重构为「基本信息（定模态与坐标系）→ 接入方式（多文件/ZIP/挂载存储源）→ 传输或预检」，追加数据自动继承既有模态与坐标系；收敛数据集顶栏、空态与仪表盘入口为单一「新建数据集」，移除独立「接入服务器目录」弹窗、旧版手填连接器 Tab 与跨页 `sessionStorage` 草稿恢复区（保留后端 `POST /api/v1/datasets/{dataset_id}/import-from-connection` 与 SDK 契约）；共享来源表单自动隐藏并静默绑定单在线节点，按模态生成大小写无关格式胶囊，右侧内联懒加载目录树与原地二级弹窗新建 S3/SFTP/受控目录连接；首次扫描自动只读预检并提供纯新增「确认入库（N 项）」直通按钮。
@@ -141,6 +174,10 @@
 
 ### Changed
 
+- 按功能域重组插件市场目录并按需加载运行态与弹窗（拆分 `PluginCatalogView`、`PluginGovernanceTable`、`PluginMarketModalHost`）：目录按「AI 推理与训练」「数据与格式扩展」「通知与协作」「外观与工作台预设」分组并以徽章区分官方与第三方来源，普通成员与只读成员优先展示可直接启用的主题、预设与个人通知；冷启动浏览目录与插件 README 不再预取 `/api/v1/admin/ml-integrations/*`、`/api/v1/settings/plugins` 或挂载关闭态重型弹窗；推理插件「部署与启动」解除对 5 项全局拓扑查询的耦合，保留健康检查、就绪清单与远端推理数据通道并将流量/池/GPU/项目绑定精确跳转至模型市场对应锚点；由 `ActiveThemePluginHost` 唯一负责主题注入以避免站内切换闪烁或清空，并修复插件添加弹窗指向 `/models` 的错链。
+- 将平台内置数据格式（11 个家族）的启停治理迁入「系统设置 > 高级设置 > 数据导入与格式」（`/settings/system?tab=imports`），独立于批量系统参数表单即时生效且支持顶部搜索，保留训练依赖保护（Ultralytics YOLO 不可停用）；同时将内置格式的启用与停用统一收归超级管理员（`GET /api/v1/plugins/instances` 对项目管理员返回内置项 `can_start=false` 及阻断说明，`POST /api/v1/plugins/instances/format_adapter/{id}/start` 拦截项目管理员对内置家族、子目标及别名的启动请求返回 `403`）。插件市场目录、已启用、治理与实例列表不再混入内置格式，并在项目标注导入、预测导入、项目导出与数据管理器选任务导出弹窗中按角色提供跳转 `/plugins?cat=format_adapter` 的格式插件入口。
+- 外部格式适配器导入作业改为在单次 Worker 执行内按需复用一次 stdio 解析结果（仅首个待提交项触发，全跳过、已全部提交或执行前取消不发解析请求），同时保留逐项独立事务、取消检查、停用/同版本换装拦截与断点恢复语义。
+- 远端推理数据通道不再常驻挂载在插件市场页面底部，改为按需折叠嵌入推理治理详情、插件运行态与模型市场实例抽屉（单实例展开仅调用单实例状态接口，收起或关闭后停止轮询），并在模型市场注册页新增仅超级管理员可见的「远端数据通道」总览页签（`/model-market?tab=registry&registry_view=channels`）。
 - 优化存储管理「存储位置详情」悬浮弹窗布局与可访问性：顶部收拢位置状态与声明能力摘要，主体按职责拆分为「概览与诊断」「原图缓存」「维护与影响」页签（按需懒加载维护盘点），移除弹窗内嵌套卡片边框与重复刷新按钮，将大段统计口径说明收纳至按需展开的提示气泡，并修复远端连接地址单行截断与密钥状态徽章对比度不足问题。
 - 数据集挂载向导中新建 SFTP 连接时，根目录固定为 `/`，不再显示「Base path」输入框。存储管理中仍可自定义路径。
 - 插件市场将 22 个内置目标归为 11 张格式家族卡，详情列出变体和适用模态。家族统一启停，训练依赖的 YOLO 始终可用。原先部分停用的其他家族需要管理员整组重新启用。Pascal VOC 仍可通过原同步接口导出。
@@ -274,6 +311,8 @@
 
 ### Fixed
 
+- 修复插件市场连接已有服务时，免认证服务能探测却无法预测、独立启动的插件缺少身份，以及连接失败后地址被占用的问题。已由平台管理的服务请从原安装启用项目。断开直连不会停止外部进程。
+- 修复多版本 Python 共存时本机插件预检通过却选错解释器的问题。推理服务健康检查过期时，预标注会提示刷新状态，不再误报权重不可用。
 - 修复在存储管理中删除远端连接成功后，详情弹窗仍提示位置不存在或无权查看的问题。
 - 修复通过内网 HTTP 访问平台时，在数据集接入向导中新建 S3 或 SFTP 连接会因 UUID 格式错误而失败的问题。
 - 修复引用视频跨节点生成派生文件和播放兼容转码时的校验失败。时序点云挂载后可首次关联场景项目；不同数据源的同名帧和标定不再混用。同步时，迟到相机、传感器冲突和影响已有帧的标定进入人工复核，登记部分失败时不自动建任务。

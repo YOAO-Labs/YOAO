@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import fcntl
 import grp
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,18 @@ from typing import Literal, Mapping
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+_SDK_SRC = Path(__file__).resolve().parents[2] / "packages" / "python-sdk" / "src"
+if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(_SDK_SRC))
+
+from yoao_inference_contract.master_key import (  # noqa: E402
+    MasterKeyError,
+    compute_master_key_fingerprint,
+    derive_capability_token,
+    hkdf_sha256,
+    materialize_role_credentials,
+    resolve_master_key_bytes,
+)
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
     _find_in_tree,
@@ -30,10 +44,8 @@ _UNIX_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
 _DOCKER_NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
 Mode = Literal["compose", "bare-metal"]
-SecurityProfile = Literal["strict", "lan"]
-SecretKind = Literal[
-    "fernet", "token", "versioned_hmac", "ed25519_keyring", "jwt_secret"
-]
+SecurityProfile = Literal["default", "strict"]
+SecretKind = Literal["master_key", "fernet", "token", "ed25519_keyring", "jwt_secret"]
 
 _DEFAULT_INSECURE_SECRET_KEYS = frozenset(
     {
@@ -44,7 +56,9 @@ _DEFAULT_INSECURE_SECRET_KEYS = frozenset(
 )
 _KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _RAW_ED25519_SEED_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
-_ENV_LINE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_ENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+_MASTER_VARS = ("YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE")
+_DIGEST = re.compile(r"[a-f0-9]{64}")
 
 ALL_CAPABILITIES: tuple[str, ...] = (
     "core",
@@ -112,58 +126,16 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         description="API media signing and embedded JWT secret; never shared with domain or worker services.",
     ),
     CredentialSpec(
-        spec_id="plugin_deployer_runner_token",
+        spec_id="yoao_master_key",
         capability="core",
-        kind="token",
-        primary_var="PLUGIN_DEPLOYER_RUNNER_TOKEN",
-        file_var="PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE",
+        kind="master_key",
+        primary_var="YOAO_MASTER_KEY",
+        file_var="YOAO_MASTER_KEY_FILE",
         paired_file_vars=(),
-        filename="plugin_deployer_runner_token",
-        consumers=("api", "plugin-deployer"),
-        description="Scoped bearer token for the authorized local plugin deployer runner; never shared with general workers or granted general super_admin access.",
-    ),
-    CredentialSpec(
-        spec_id="format_adapter_key",
-        capability="format",
-        kind="fernet",
-        primary_var="FORMAT_ADAPTER_ENCRYPTION_KEY",
-        file_var="FORMAT_ADAPTER_ENCRYPTION_KEY_FILE",
-        paired_file_vars=(),
-        filename="format_adapter_encryption_key",
-        consumers=("api", "celery-worker", "celery-worker-export"),
+        filename="master.key",
+        consumers=("api",),
         encryption_at_rest=True,
-        description="Fernet keyring for external format adapter Bearer tokens.",
-    ),
-    CredentialSpec(
-        spec_id="inference_plugin_key",
-        capability="inference",
-        kind="fernet",
-        primary_var="INFERENCE_PLUGIN_ENCRYPTION_KEY",
-        file_var="INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE",
-        paired_file_vars=(),
-        filename="inference_plugin_encryption_key",
-        consumers=(
-            "api",
-            "inference",
-            "celery-worker",
-            "celery-worker-gpu",
-            "celery-worker-cpu",
-            "celery-worker-gpu-control",
-        ),
-        encryption_at_rest=True,
-        description="Fernet keyring for inference plugin Bearer tokens at rest.",
-    ),
-    CredentialSpec(
-        spec_id="notification_channel_key",
-        capability="notifications",
-        kind="fernet",
-        primary_var="NOTIFICATION_CHANNEL_ENCRYPTION_KEY",
-        file_var="NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE",
-        paired_file_vars=(),
-        filename="notification_channel_encryption_key",
-        consumers=("api", "celery-worker"),
-        encryption_at_rest=True,
-        description="Fernet keyring for external notification channel and personal channel secrets.",
+        description="Authoritative root master key for HKDF-SHA256 derivation; mounted only to api.",
     ),
     CredentialSpec(
         spec_id="notification_publication_token",
@@ -397,39 +369,6 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         public_keys_filename="gpu_lifecycle_verify_public_keys.json",
         description="Ed25519 private signing keyring for GPU lifecycle tokens; plugins receive only public keys.",
     ),
-    CredentialSpec(
-        spec_id="training_executor_token",
-        capability="training",
-        kind="token",
-        primary_var="TRAINING_EXECUTOR_TOKEN",
-        file_var="TRAINING_EXECUTOR_TOKEN_FILE",
-        paired_file_vars=(),
-        filename="training_executor_token",
-        consumers=("api", "celery-worker", "training-executor"),
-        description="Paired credential between platform training control plane and node executor.",
-    ),
-    CredentialSpec(
-        spec_id="training_lease_signing_key",
-        capability="training",
-        kind="versioned_hmac",
-        primary_var="TRAINING_LEASE_SIGNING_KEY",
-        file_var="TRAINING_LEASE_SIGNING_KEY_FILE",
-        paired_file_vars=(),
-        filename="training_lease_signing_key",
-        consumers=("api", "celery-worker"),
-        description="Server-only versioned HMAC keyring for training lease claim tokens (never given to nodes).",
-    ),
-    CredentialSpec(
-        spec_id="training_preview_lease_signing_key",
-        capability="training",
-        kind="versioned_hmac",
-        primary_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY",
-        file_var="TRAINING_PREVIEW_LEASE_SIGNING_KEY_FILE",
-        paired_file_vars=(),
-        filename="training_preview_lease_signing_key",
-        consumers=("api", "celery-worker"),
-        description="Server-only versioned HMAC keyring for CPU augmentation preview lease tokens (never given to nodes).",
-    ),
 )
 
 EXTERNAL_DEPENDENCIES: tuple[ExternalDependencySpec, ...] = (
@@ -564,8 +503,12 @@ class CredentialInitError(RuntimeError):
 def parse_env_file(path: Path) -> dict[str, str]:
     if not path.exists():
         return {}
+    return _parse_env(path.read_text(encoding="utf-8"))
+
+
+def _parse_env(text: str) -> dict[str, str]:
     result: dict[str, str] = {}
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
@@ -575,26 +518,37 @@ def parse_env_file(path: Path) -> dict[str, str]:
         key, value = match.group(1), match.group(2).strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
             value = value[1:-1]
+        if (
+            key in (*_MASTER_VARS, "YOAO_DATA_DIR")
+            and key in result
+            and result[key] != value
+        ):
+            raise CredentialInitError(
+                f"Conflicting {key} assignments in environment file"
+            )
         result[key] = value
     return result
 
 
 def write_env_file_atomic(path: Path, updates: Mapping[str, str]) -> None:
-    existing_lines = (
-        path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    )
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    _atomic_write_bytes(path, _render_env(existing, updates))
+
+
+def _render_env(existing: str, updates: Mapping[str, str]) -> bytes:
     remaining = dict(updates)
     output_lines: list[str] = []
-    for raw_line in existing_lines:
+    for raw_line in existing.splitlines():
         stripped = raw_line.strip()
         match = (
             _ENV_LINE_RE.match(stripped)
             if stripped and not stripped.startswith("#")
             else None
         )
-        if match and match.group(1) in remaining:
+        if match and match.group(1) in updates:
             key = match.group(1)
-            output_lines.append(f"{key}={remaining.pop(key)}")
+            if key in remaining:
+                output_lines.append(f"{key}={remaining.pop(key)}")
         else:
             output_lines.append(raw_line)
     if remaining:
@@ -602,12 +556,13 @@ def write_env_file_atomic(path: Path, updates: Mapping[str, str]) -> None:
             output_lines.append("")
         for key, value in remaining.items():
             output_lines.append(f"{key}={value}")
-    payload = ("\n".join(output_lines) + "\n").encode("utf-8")
-    _atomic_write_bytes(path, payload, mode=0o600)
+    return ("\n".join(output_lines) + "\n").encode("utf-8")
 
 
-def _atomic_write_bytes(target: Path, data: bytes, *, mode: int = 0o600) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
+def _atomic_write_bytes(
+    target: Path, data: bytes, *, mode: int = 0o600, replace: bool = True
+) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -616,14 +571,12 @@ def _atomic_write_bytes(target: Path, data: bytes, *, mode: int = 0o600) -> None
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp_path, target)
-        os.chmod(target, mode)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+        if replace:
+            os.replace(tmp_path, target)
+        else:
+            os.link(tmp_path, target)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def validate_allowed_build_roots_config(
@@ -786,6 +739,20 @@ def _default_plugin_deployer_api_url(
     return "http://127.0.0.1:8000"
 
 
+def _external_master_mask(env_file: Path) -> str:
+    configured = parse_env_file(env_file).get("YOAO_MASTER_KEY_FILE", "").strip()
+    inherited = os.environ.get("YOAO_MASTER_KEY_FILE", "").strip()
+    if not (configured or inherited):
+        return ""
+    base = env_file.absolute().parent if configured else Path.cwd()
+    path = str((base / Path(configured or inherited).expanduser()).resolve())
+    escaped = "".join(
+        f"\\x{ord(char):02x}" if char in "\\\"'@" or char.isspace() else char
+        for char in path.replace("%", "%%")
+    )
+    return f"InaccessiblePaths=-{escaped}"
+
+
 def render_plugin_deployer_systemd_units(
     *,
     runtime_config: RuntimeConfig | None = None,
@@ -862,6 +829,7 @@ def render_plugin_deployer_systemd_units(
                 "@RUNNER_USER@": identity["runner_user"],
                 "@RUNNER_GROUP@": identity["runner_group"],
                 "@DOCKER_GROUP@": identity["docker_group"],
+                "@MASTER_KEY_MASK@": _external_master_mask(resolved_env),
             },
         )
     elif resolved_prog is not None:
@@ -883,6 +851,7 @@ def render_plugin_deployer_systemd_units(
                 "@RUNNER_USER@": identity["runner_user"],
                 "@RUNNER_GROUP@": identity["runner_group"],
                 "@DOCKER_GROUP@": identity["docker_group"],
+                "@MASTER_KEY_MASK@": _external_master_mask(resolved_env),
             }
             system_unit = raw_template
             for token, val in replacements.items():
@@ -993,34 +962,6 @@ def is_valid_fernet_keyring(raw: str) -> bool:
     return True
 
 
-def _parse_versioned_hmac_keyring(raw: str) -> list[tuple[str, str]]:
-    parts = [item.strip() for item in raw.split(",") if item.strip()]
-    if not parts:
-        raise ValueError("keyring must contain at least one entry")
-    entries: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for idx, part in enumerate(parts):
-        if ":" in part:
-            version, secret = part.split(":", 1)
-            version = version.strip()
-            secret = secret.strip()
-        else:
-            version, secret = f"v{idx + 1}", part
-        if not version or len(secret) < 16 or version in seen:
-            raise ValueError(f"invalid versioned HMAC key entry at position {idx + 1}")
-        seen.add(version)
-        entries.append((version, secret))
-    return entries
-
-
-def _next_hmac_version(entries: list[tuple[str, str]]) -> str:
-    highest = 0
-    for version, _ in entries:
-        if version.startswith("v") and version[1:].isdigit():
-            highest = max(highest, int(version[1:]))
-    return f"v{highest + 1}"
-
-
 def resolve_capabilities(selected: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     normalized = [item.strip().lower() for item in selected if item.strip()]
     if not normalized or "all" in normalized:
@@ -1087,28 +1028,323 @@ def _read_spec_state(
     return None, None, errors
 
 
+@dataclass(frozen=True)
+class _MasterRoot:
+    mode: Mode
+    data_dir: Path
+    external: dict[str, str] = field(repr=False)
+
+    @property
+    def source(self) -> str:
+        return next(iter(self.external), "automatic")
+
+    @property
+    def path(self) -> Path:
+        if "YOAO_MASTER_KEY_FILE" in self.external:
+            return Path(self.external["YOAO_MASTER_KEY_FILE"])
+        parent = (
+            self.data_dir / "plugin-keys" if self.mode == "compose" else self.data_dir
+        )
+        return parent / "master.key"
+
+    @property
+    def fingerprint_file(self) -> Path:
+        return self.data_dir / "master.key.fingerprint"
+
+    @property
+    def deployer_cap_file(self) -> Path:
+        return self.data_dir / "derived-capabilities/deployer/deployer-runner.cap"
+
+    def verify(self, master: bytes) -> str:
+        fingerprint = compute_master_key_fingerprint(master)
+        if self.fingerprint_file.exists():
+            if self.fingerprint_file.read_bytes().strip() != fingerprint.encode():
+                raise CredentialInitError(
+                    "Wrong master key. Restore the matching key and data."
+                )
+        elif self.deployer_cap_file.is_file():
+            expected = derive_capability_token(master, "deployer_runner").encode()
+            if not secrets.compare_digest(
+                self.deployer_cap_file.read_bytes().strip(), expected
+            ):
+                raise CredentialInitError(
+                    "Master key does not match persisted deployer credentials. Restore the matching key and data."
+                )
+        return fingerprint
+
+    def read(self, *, create: bool = False) -> bytes:
+        if self.source != "YOAO_MASTER_KEY" and (not create or self.path.exists()):
+            issue = check_secret_file_permissions(self.path)
+            if issue:
+                raise CredentialInitError(f"{issue}. Restore the original master key.")
+        try:
+            master = resolve_master_key_bytes(
+                environ=self.external, data_dir=self.path.parent, auto_create=create
+            )
+        except MasterKeyError as exc:
+            raise CredentialInitError(
+                f"{exc}. Restore the original master key."
+            ) from exc
+        self.verify(master)
+        return master
+
+
+def _credential_paths(
+    env_file: Path | None, secrets_dir: Path | None, cfg: RuntimeConfig | None
+) -> tuple[Path, Path]:
+    if env_file is None:
+        if cfg is None:
+            raise CredentialInitError("env_file or runtime_config is required")
+        env_file = cfg.env_file
+    env_file = env_file.expanduser().absolute()
+    if secrets_dir is None:
+        if cfg is not None:
+            secrets_dir = cfg.secrets_dir
+        else:
+            configured = parse_env_file(env_file).get("YOAO_DATA_DIR", "").strip()
+            inherited = os.environ.get("YOAO_DATA_DIR", "").strip()
+            base = env_file.parent if configured or not inherited else Path.cwd()
+            secrets_dir = (
+                base / Path(configured or inherited or "data").expanduser() / "secrets"
+            )
+    secrets_dir = Path(os.path.abspath(secrets_dir.expanduser()))
+    if secrets_dir.is_symlink():
+        raise CredentialInitError("Secrets directory must not be a symbolic link")
+    return env_file, secrets_dir
+
+
+def _master_root(
+    env_file: Path,
+    secrets_dir: Path,
+    env_map: Mapping[str, str],
+    cfg: RuntimeConfig | None,
+    mode: Mode | None,
+    *,
+    overrides: Mapping[str, str] | None = None,
+) -> _MasterRoot:
+    data_dirs = {cfg.data_dir.resolve()} if cfg else set()
+    external: dict[str, str] = {}
+    for values, base in (
+        (env_map, env_file.absolute().parent),
+        (os.environ, Path.cwd()),
+        (overrides or {}, Path.cwd()),
+    ):
+        raw_dir = values.get("YOAO_DATA_DIR", "").strip()
+        if raw_dir:
+            data_dirs.add((base / Path(raw_dir).expanduser()).resolve())
+        for name in _MASTER_VARS:
+            value = values.get(name, "").strip()
+            if not value:
+                continue
+            if name == "YOAO_MASTER_KEY_FILE":
+                value = os.path.abspath(base / Path(value).expanduser())
+            if name in external and external[name] != value:
+                raise CredentialInitError(
+                    f"Conflicting {name} sources. Restore the original configuration."
+                )
+            external[name] = value
+    if len(data_dirs) > 1:
+        raise CredentialInitError("Conflicting YOAO_DATA_DIR and runtime configuration")
+    if len(external) > 1:
+        raise CredentialInitError(
+            "Mutual exclusion violation: set only one of YOAO_MASTER_KEY and YOAO_MASTER_KEY_FILE"
+        )
+    data_dir = next(iter(data_dirs), secrets_dir.parent)
+    if data_dir == Path("/"):
+        raise CredentialInitError("YOAO_DATA_DIR cannot be the filesystem root")
+    host = data_dir / "master.key"
+    compose = data_dir / "plugin-keys/master.key"
+    if mode is None:
+        mode = "bare-metal" if cfg or host.exists() else "compose"
+    root = _MasterRoot(mode, data_dir, external)
+    candidates = {
+        host,
+        compose,
+        secrets_dir / "master.key",
+        secrets_dir.parent / "master.key",
+        secrets_dir.parent / "plugin-keys/master.key",
+    }
+    for candidate in candidates:
+        if candidate.is_symlink() or (
+            candidate.exists()
+            and (root.source == "YOAO_MASTER_KEY" or candidate != root.path)
+        ):
+            raise CredentialInitError(
+                f"Conflicting master key at {candidate}. Restore the original key and configuration."
+            )
+    derived = data_dir / "derived-capabilities"
+    for directory in (
+        compose.parent,
+        derived,
+        derived / "deployer",
+        derived / "schedule",
+        derived / "channel",
+        derived / "notification",
+        derived / "inference",
+    ):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise CredentialInitError("Expected real key and role directories")
+    for path in (root.fingerprint_file, root.deployer_cap_file):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise CredentialInitError("Invalid fingerprint or deployer credential file")
+    env_path = env_file.resolve()
+    if env_path in {
+        root.path,
+        root.fingerprint_file,
+        secrets_dir,
+    } or env_path.is_relative_to(derived):
+        raise CredentialInitError(
+            "Environment file conflicts with the persisted credentials"
+        )
+    if not root.external and root.path.is_relative_to(secrets_dir):
+        raise CredentialInitError(
+            "Automatic master keys cannot be stored in the secrets directory"
+        )
+    if root.source == "YOAO_MASTER_KEY_FILE":
+        reserved = {
+            secrets_dir / name
+            for spec in CREDENTIAL_SPECS
+            if spec.kind != "master_key"
+            for name in (spec.filename, spec.public_keys_filename)
+            if name
+        }
+        if (
+            root.path in reserved
+            or root.path == root.fingerprint_file
+            or root.path.is_relative_to(derived)
+        ):
+            raise CredentialInitError(
+                "External master key file conflicts with a generated credential"
+            )
+    return root
+
+
+def resolve_offline_master_key(
+    *,
+    env_file: Path,
+    secrets_dir: Path | None,
+    runtime_config: RuntimeConfig | None,
+    mode: Mode | None,
+    master_key: str | None,
+    master_key_file: Path | None,
+) -> bytes:
+    env_file, secrets_dir = _credential_paths(env_file, secrets_dir, runtime_config)
+    root = _master_root(
+        env_file,
+        secrets_dir,
+        parse_env_file(env_file),
+        runtime_config,
+        mode,
+        overrides={
+            "YOAO_MASTER_KEY": master_key or "",
+            "YOAO_MASTER_KEY_FILE": str(master_key_file) if master_key_file else "",
+        },
+    )
+    return root.read()
+
+
+def _has_existing_data(
+    root: _MasterRoot, env_file: Path, secrets_dir: Path, cfg: RuntimeConfig | None
+) -> bool:
+    if secrets_dir.exists() and any(secrets_dir.iterdir()):
+        return True
+    if not root.data_dir.exists():
+        return False
+    allowed = {env_file.absolute(), secrets_dir, root.data_dir / "plugin-keys"}
+    if cfg:
+        allowed.update(
+            (
+                cfg.path,
+                cfg.state_dir,
+                cfg.beat_schedule.parent,
+                cfg.runner_state_root.parent,
+                cfg.runner_package_root,
+            )
+        )
+        if cfg.state_dir.exists() and any(
+            child != cfg.tool_shim_dir for child in cfg.state_dir.iterdir()
+        ):
+            return True
+        for path in (
+            cfg.runner_state_root,
+            cfg.runner_package_root,
+            cfg.beat_schedule.parent,
+        ):
+            if path.exists() and any(path.iterdir()):
+                return True
+    compose_keys = root.data_dir / "plugin-keys"
+    return any(child not in allowed for child in root.data_dir.iterdir()) or (
+        compose_keys.exists() and any(compose_keys.iterdir())
+    )
+
+
+def _runner_owner(runner_user: str | None) -> pwd.struct_passwd | None:
+    if not runner_user:
+        if os.geteuid() != 0:
+            return None
+        runner_user = resolve_non_root_runner_identity()["runner_user"]
+    try:
+        owner = pwd.getpwnam(runner_user)
+    except KeyError:
+        raise CredentialInitError(f"Unknown runner account {runner_user}") from None
+    if owner.pw_uid == 0 or os.geteuid() not in (0, owner.pw_uid):
+        raise CredentialInitError(
+            "Use the non-root runner account or run init as root with --runner-user"
+        )
+    return owner
+
+
+def _issue_credentials(
+    root: _MasterRoot, master: bytes, owner: pwd.struct_passwd | None
+) -> None:
+    if not root.fingerprint_file.exists():
+        _atomic_write_bytes(
+            root.fingerprint_file,
+            (compute_master_key_fingerprint(master) + "\n").encode(),
+            replace=False,
+        )
+    deployer_dir = root.deployer_cap_file.parent
+    if owner is not None and os.geteuid() == 0:
+        deployer_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        deployer_dir.chmod(0o700)
+        os.chown(deployer_dir, owner.pw_uid, owner.pw_gid)
+        for parent in (root.data_dir, deployer_dir.parent):
+            parent.chmod(stat.S_IMODE(parent.stat().st_mode) | 0o011)
+    materialize_role_credentials(master, root.data_dir)
+
+
 def check_credentials(
     *,
     env_file: Path | None = None,
     secrets_dir: Path | None = None,
-    mode: Mode = "compose",
+    mode: Mode | None = None,
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
     runtime_config: RuntimeConfig | None = None,
 ) -> dict[str, object]:
     cfg = runtime_config or load_optional_runtime_config()
-    if env_file is None:
-        if cfg is None:
-            raise CredentialInitError("env_file or runtime_config is required")
-        env_file = cfg.env_file
-    if secrets_dir is None:
-        if cfg is None:
-            raise CredentialInitError("secrets_dir or runtime_config is required")
-        secrets_dir = cfg.secrets_dir
-    secrets_dir = secrets_dir.expanduser().resolve()
     caps = resolve_capabilities(capabilities)
     specs = _selected_specs(caps)
-    env_map = parse_env_file(env_file)
+    try:
+        env_file, secrets_dir = _credential_paths(env_file, secrets_dir, cfg)
+        env_map = parse_env_file(env_file)
+        root = _master_root(env_file, secrets_dir, env_map, cfg, mode)
+        mode = root.mode
+        if root.external or root.path.exists():
+            root.read()
+            env_map.update(root.external or {"YOAO_MASTER_KEY_FILE": str(root.path)})
+        elif existing_data or _has_existing_data(root, env_file, secrets_dir, cfg):
+            raise CredentialInitError(
+                "Existing data requires its original master.key. Restore from backup."
+            )
+    except CredentialInitError as exc:
+        return {
+            "ok": False,
+            "errors": [str(exc)],
+            "recovery_hints": [
+                "Restore the matching master key and data before starting."
+            ],
+        }
     errors: list[str] = []
     warnings: list[str] = []
     recovery_hints: list[str] = []
@@ -1149,13 +1385,6 @@ def check_credentials(
                 )
             elif spec.kind == "token" and len(value) < 32:
                 errors.append(f"{spec.spec_id} token must be at least 32 characters.")
-            elif spec.kind == "versioned_hmac":
-                try:
-                    _parse_versioned_hmac_keyring(value)
-                except ValueError as exc:
-                    errors.append(
-                        f"{spec.spec_id} invalid versioned HMAC keyring: {exc}"
-                    )
             elif spec.kind == "jwt_secret" and len(value) < 32:
                 errors.append("SECRET_KEY must be at least 32 characters.")
             elif spec.kind == "ed25519_keyring":
@@ -1176,7 +1405,7 @@ def check_credentials(
                 errors.append(
                     f"JWT isolation violation: {spec.spec_id} reuses SECRET_KEY. Generate an independent credential."
                 )
-            if spec.kind in {"fernet", "token", "versioned_hmac"}:
+            if spec.kind in {"master_key", "fernet", "token"}:
                 resolved_values[spec.spec_id] = value
 
             for paired_var in spec.paired_file_vars:
@@ -1295,8 +1524,18 @@ def check_credentials(
     default_state_root = (
         cfg.runner_state_root
         if cfg is not None
-        else (secrets_dir.parent / "plugin-deployer-state").resolve()
+        else root.data_dir / "plugin-deployer-state"
     )
+    derived_deployer_path = root.deployer_cap_file
+    deployer_cap_ok = False
+    if derived_deployer_path.exists():
+        deployer_perm_err = check_secret_file_permissions(derived_deployer_path)
+        if deployer_perm_err:
+            errors.append(deployer_perm_err)
+        else:
+            deployer_cap_ok = bool(
+                derived_deployer_path.read_text(encoding="utf-8").strip()
+            )
     host_runner_summary = {
         "deployment_name": env_map.get(
             "PLUGIN_DEPLOYER_DEPLOYMENT_NAME", "local"
@@ -1316,11 +1555,8 @@ def check_credentials(
         ).strip(),
         "state_root": raw_state_root or str(default_state_root),
         "allowed_build_roots": parsed_build_roots,
-        "token_configured": any(
-            item["spec_id"] == "plugin_deployer_runner_token"
-            and item["status"] == "configured"
-            for item in generated_items
-        ),
+        "deployer_cap_file": str(derived_deployer_path),
+        "token_configured": deployer_cap_ok,
     }
 
     return {
@@ -1343,8 +1579,8 @@ def initialize_credentials(
     *,
     env_file: Path | None = None,
     secrets_dir: Path | None = None,
-    mode: Mode = "compose",
-    security_profile: SecurityProfile = "lan",
+    mode: Mode | None = None,
+    security_profile: SecurityProfile = "default",
     capabilities: tuple[str, ...] = ("core", "format", "notifications", "connectors"),
     existing_data: bool = False,
     dry_run: bool = False,
@@ -1356,43 +1592,90 @@ def initialize_credentials(
     runtime_config: RuntimeConfig | None = None,
 ) -> dict[str, object]:
     cfg = runtime_config or load_optional_runtime_config()
-    if env_file is None:
-        if cfg is None:
-            raise CredentialInitError("env_file or runtime_config is required")
-        env_file = cfg.env_file
-    if secrets_dir is None:
-        if cfg is None:
-            raise CredentialInitError("secrets_dir or runtime_config is required")
-        secrets_dir = cfg.secrets_dir
-    secrets_dir = secrets_dir.expanduser().resolve()
+    env_file, secrets_dir = _credential_paths(env_file, secrets_dir, cfg)
     caps = resolve_capabilities(capabilities)
+    root = _master_root(env_file, secrets_dir, parse_env_file(env_file), cfg, mode)
+    lock = None
+    if not dry_run:
+        root.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = os.open(root.data_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        env_map = parse_env_file(env_file)
+        if _master_root(env_file, secrets_dir, env_map, cfg, mode) != root:
+            raise CredentialInitError(
+                "Master key configuration changed during initialization"
+            )
+        return _initialize(
+            env_file=env_file,
+            secrets_dir=secrets_dir,
+            caps=caps,
+            root=root,
+            env_map=env_map,
+            cfg=cfg,
+            existing_data=existing_data,
+            dry_run=dry_run,
+            security_profile=security_profile,
+            runner_user=runner_user,
+            runner_group=runner_group,
+            docker_group=docker_group,
+            allow_no_docker=allow_no_docker,
+            program_dir=program_dir,
+        )
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def _initialize(
+    *,
+    env_file: Path,
+    secrets_dir: Path,
+    caps: tuple[str, ...],
+    root: _MasterRoot,
+    env_map: dict[str, str],
+    cfg: RuntimeConfig | None,
+    existing_data: bool,
+    dry_run: bool,
+    security_profile: SecurityProfile,
+    runner_user: str | None,
+    runner_group: str | None,
+    docker_group: str,
+    allow_no_docker: bool,
+    program_dir: Path | None,
+) -> dict[str, object]:
+    mode = root.mode
     specs = _selected_specs(caps)
-    env_map = parse_env_file(env_file)
-
-    dir_issues = ensure_private_dir(secrets_dir, create=not dry_run)
-    if dir_issues:
-        raise CredentialInitError("\n".join(dir_issues))
-
+    if secrets_dir.exists():
+        issues = ensure_private_dir(secrets_dir, create=False)
+        if issues:
+            raise CredentialInitError("\n".join(issues))
+    owner = _runner_owner(runner_user)
+    fresh = not root.external and not root.path.exists()
+    if fresh and (
+        existing_data or _has_existing_data(root, env_file, secrets_dir, cfg)
+    ):
+        raise CredentialInitError(
+            "Refusing to create a new master key for existing data. Restore the original master key."
+        )
+    master = None if fresh and dry_run else root.read(create=fresh)
+    if not dry_run:
+        secrets_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     updates: dict[str, str] = {}
+    if env_map.get("YOAO_DATA_DIR") != str(root.data_dir):
+        updates["YOAO_DATA_DIR"] = str(root.data_dir)
     created: list[str] = []
     preserved: list[str] = []
     paired_assignments: dict[str, str] = {}
 
-    if "PLUGIN_SECURITY_PROFILE" not in env_map:
-        effective_init_profile: SecurityProfile = (
-            "strict" if existing_data else security_profile
-        )
-        updates["PLUGIN_SECURITY_PROFILE"] = effective_init_profile
-        if "PLUGIN_LAN_POLICY_ENABLED" not in env_map:
-            updates["PLUGIN_LAN_POLICY_ENABLED"] = (
-                "true"
-                if (effective_init_profile == "lan" and not existing_data)
-                else "false"
-            )
-    elif "PLUGIN_LAN_POLICY_ENABLED" not in env_map:
-        updates["PLUGIN_LAN_POLICY_ENABLED"] = "false"
+    if "PLUGIN_SECURITY_PROFILE" not in env_map and security_profile == "strict":
+        updates["PLUGIN_SECURITY_PROFILE"] = "strict"
 
     for spec in specs:
+        if spec.kind == "master_key":
+            (created if fresh else preserved).append(spec.spec_id)
+            continue
         value, source, spec_errors = _read_spec_state(spec, env_map)
         if spec_errors:
             raise CredentialInitError("\n".join(spec_errors))
@@ -1421,8 +1704,6 @@ def initialize_credentials(
                 raise CredentialInitError(perm_err)
             existing_disk_value = target_path.read_text(encoding="utf-8").strip()
             if existing_disk_value:
-                if existing_data and spec.encryption_at_rest:
-                    pass
                 if spec.kind == "jwt_secret":
                     updates[spec.primary_var] = existing_disk_value
                 elif spec.kind == "ed25519_keyring":
@@ -1473,20 +1754,6 @@ def initialize_credentials(
                     updates[paired_var] = str(target_path)
                     paired_assignments[paired_var] = str(target_path)
             created.append(spec.spec_id)
-        elif spec.kind == "versioned_hmac":
-            new_entry = f"v1:{generate_token(36)}"
-            if not dry_run:
-                _atomic_write_bytes(
-                    target_path, (new_entry + "\n").encode("ascii"), mode=0o600
-                )
-            if spec.file_var:
-                updates[spec.file_var] = str(target_path)
-                if spec.primary_var != spec.file_var:
-                    updates[spec.primary_var] = ""
-                for paired_var in spec.paired_file_vars:
-                    updates[paired_var] = str(target_path)
-                    paired_assignments[paired_var] = str(target_path)
-            created.append(spec.spec_id)
         elif spec.kind == "ed25519_keyring":
             kid, seed_b64, pub_b64 = generate_ed25519_keypair()
             private_payload = (
@@ -1516,7 +1783,7 @@ def initialize_credentials(
             else (
                 cfg.runner_state_root
                 if cfg is not None
-                else (secrets_dir.parent / "plugin-deployer-state").resolve()
+                else root.data_dir / "plugin-deployer-state"
             )
         )
         state_issues = ensure_private_dir(state_root_path, create=not dry_run)
@@ -1533,7 +1800,7 @@ def initialize_credentials(
             default_package_root = (
                 cfg.runner_package_root
                 if cfg is not None
-                else (secrets_dir.parent / "plugin-packages").absolute()
+                else root.data_dir / "plugin-packages"
             )
             normalized_roots, build_root_issues = validate_allowed_build_roots_config(
                 str(default_package_root), create_missing=not dry_run
@@ -1581,7 +1848,7 @@ def initialize_credentials(
             runtime_config=cfg,
             program_dir=program_dir,
             env_file=env_file,
-            runtime_dir=cfg.data_dir if cfg is not None else secrets_dir.parent,
+            runtime_dir=root.data_dir,
             runner_user=runner_user,
             runner_group=runner_group,
             docker_group=docker_group,
@@ -1590,6 +1857,9 @@ def initialize_credentials(
 
     if updates and not dry_run:
         write_env_file_atomic(env_file, updates)
+
+    if master is not None and not dry_run:
+        _issue_credentials(root, master, owner)
 
     report = check_credentials(
         env_file=env_file,
@@ -1612,103 +1882,422 @@ def initialize_credentials(
     }
 
 
+def _paired_exports(
+    database_dump: Path | None, artifacts_archive: Path | None, fingerprint: str
+) -> dict[str, str]:
+    if database_dump is None and artifacts_archive is None:
+        return {}
+    if database_dump is None or artifacts_archive is None:
+        raise CredentialInitError(
+            "Provide both --database-dump and --artifacts-archive"
+        )
+    for path in (database_dump, artifacts_archive):
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise CredentialInitError(f"Missing or empty offline export: {path}")
+    if database_dump.samefile(artifacts_archive):
+        raise CredentialInitError(
+            "The database and artifact exports must be separate files"
+        )
+
+    digest = hashlib.sha256()
+    columns: list[bytes] | None = None
+    found = complete = False
+    with database_dump.open("rb") as stream:
+        for line in stream:
+            digest.update(line)
+            if columns is None:
+                if line.startswith(b"COPY public.system_settings ("):
+                    match = re.fullmatch(
+                        rb"COPY public\.system_settings \(([^)]+)\) FROM stdin;",
+                        line.rstrip(),
+                    )
+                    if not match:
+                        raise CredentialInitError("Invalid system_settings COPY header")
+                    columns = [item.strip(b' "') for item in match[1].split(b",")]
+                    if columns.count(b"key") != 1 or columns.count(b"value_json") != 1:
+                        raise CredentialInitError(
+                            "Missing key or value_json in system_settings"
+                        )
+                elif line.rstrip() == b"-- PostgreSQL database dump complete":
+                    complete = True
+                continue
+            if line.rstrip() == b"\\.":
+                columns = None
+                continue
+            row = line.rstrip(b"\r\n").split(b"\t")
+            if len(row) != len(columns):
+                raise CredentialInitError("Incomplete system_settings COPY row")
+            if row[columns.index(b"key")] == b"master_key_fingerprint":
+                if (
+                    found
+                    or row[columns.index(b"value_json")]
+                    != json.dumps(fingerprint).encode()
+                ):
+                    raise CredentialInitError(
+                        "Database dump and master key do not match"
+                    )
+                found = True
+    if not found or not complete or columns is not None:
+        raise CredentialInitError(
+            "Expected a complete plain pg_dump with the master key fingerprint"
+        )
+    with artifacts_archive.open("rb") as stream:
+        artifact_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"database_dump": digest.hexdigest(), "artifacts_archive": artifact_digest}
+
+
+def _manifest_mac(master: bytes, manifest: dict[str, object]) -> str:
+    key = hkdf_sha256(master, info=b"yoao/v1/credential-backup")
+    payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.digest(key, payload, "sha256").hex()
+
+
+def _snapshot_environment(
+    text: str,
+    *,
+    source_data: Path,
+    source_secrets: Path,
+    data_dir: Path,
+    secrets_dir: Path,
+    files: Mapping[str, bytes],
+    external: Mapping[str, str],
+) -> bytes:
+    updates = {"YOAO_DATA_DIR": str(data_dir), **external}
+    for name, value in _parse_env(text).items():
+        if name in _MASTER_VARS:
+            raise CredentialInitError(
+                "Backup must not contain external master key settings"
+            )
+        if name.endswith("_FILE") and value:
+            path = Path(value)
+            if path.parent == source_secrets:
+                if f"secrets/{path.name}" not in files:
+                    raise CredentialInitError(
+                        f"Backup is missing the file referenced by {name}"
+                    )
+                updates[name] = str(secrets_dir / path.name)
+        if name in {
+            "PLUGIN_DEPLOYER_STATE_ROOT",
+            "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS",
+        }:
+            updates[name] = ",".join(
+                str(data_dir / path.relative_to(source_data))
+                if path.is_relative_to(source_data)
+                else str(path)
+                for path in map(Path, value.split(","))
+            )
+    return _render_env(text, updates)
+
+
 def backup_credentials(
-    *, env_file: Path, secrets_dir: Path, backup_dir: Path
+    *,
+    env_file: Path | None = None,
+    secrets_dir: Path | None = None,
+    backup_dir: Path,
+    mode: Mode | None = None,
+    runtime_config: RuntimeConfig | None = None,
+    database_dump: Path | None = None,
+    artifacts_archive: Path | None = None,
 ) -> dict[str, object]:
-    secrets_dir = secrets_dir.expanduser().resolve()
-    dir_issues = ensure_private_dir(secrets_dir, create=False)
-    if dir_issues:
-        raise CredentialInitError("\n".join(dir_issues))
-    backup_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-    os.chmod(backup_dir, 0o700)
+    cfg = runtime_config or load_optional_runtime_config()
+    env_file, secrets_dir = _credential_paths(env_file, secrets_dir, cfg)
+    if secrets_dir.exists():
+        issues = ensure_private_dir(secrets_dir, create=False)
+        if issues:
+            raise CredentialInitError("\n".join(issues))
+    env_text = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
+    root = _master_root(env_file, secrets_dir, _parse_env(env_text), cfg, mode)
+    master = root.read()
+    fingerprint = compute_master_key_fingerprint(master)
+    exports = _paired_exports(database_dump, artifacts_archive, fingerprint)
+    if backup_dir.resolve().is_relative_to(secrets_dir.resolve()):
+        raise CredentialInitError("Store the backup outside the secrets directory")
+    if backup_dir.is_symlink() or (
+        backup_dir.exists() and (not backup_dir.is_dir() or any(backup_dir.iterdir()))
+    ):
+        raise CredentialInitError("Use a new or empty backup directory")
 
-    manifest_files: dict[str, dict[str, object]] = {}
-    secrets_backup = backup_dir / "secrets"
-    secrets_backup.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(secrets_backup, 0o700)
+    files: dict[str, bytes] = {}
+    if secrets_dir.exists():
+        for child in secrets_dir.iterdir():
+            if child == root.path or child == env_file.absolute():
+                continue
+            if child.is_symlink() or not child.is_file():
+                raise CredentialInitError(f"Expected a regular secret file: {child}")
+            files[f"secrets/{child.name}"] = child.read_bytes()
 
-    for child in sorted(secrets_dir.iterdir()):
-        if not child.is_file() or child.is_symlink():
-            continue
-        data = child.read_bytes()
-        mode = stat.S_IMODE(child.stat().st_mode)
-        dest = secrets_backup / child.name
-        _atomic_write_bytes(dest, data, mode=mode)
-        manifest_files[f"secrets/{child.name}"] = {
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "mode": mode,
-            "target": "secrets",
-            "name": child.name,
-        }
-
-    if env_file.exists():
-        env_data = env_file.read_bytes()
-        _atomic_write_bytes(backup_dir / "env.backup", env_data, mode=0o600)
-        manifest_files["env.backup"] = {
-            "sha256": hashlib.sha256(env_data).hexdigest(),
-            "mode": 0o600,
-            "target": "env",
-            "name": env_file.name,
-        }
-
-    manifest = {"version": 1, "files": manifest_files}
-    _atomic_write_bytes(
-        backup_dir / "manifest.json",
-        (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"),
-        mode=0o600,
+    clean_env = "\n".join(
+        line
+        for line in env_text.splitlines()
+        if not (
+            (match := _ENV_LINE_RE.match(line.strip())) and match[1] in _MASTER_VARS
+        )
     )
-    return {"backup_dir": str(backup_dir), "file_count": len(manifest_files)}
+    files["env.backup"] = _snapshot_environment(
+        clean_env,
+        source_data=root.data_dir,
+        source_secrets=secrets_dir,
+        data_dir=root.data_dir,
+        secrets_dir=secrets_dir,
+        files=files,
+        external={},
+    )
+    if root.source == "YOAO_MASTER_KEY":
+        raw = root.external[root.source].encode()
+    else:
+        raw = root.path.read_bytes()
+    if not raw.strip() or any(raw.strip() in data for data in files.values()):
+        raise CredentialInitError(
+            "Master key material must not be reused in other credentials"
+        )
+    if not root.external:
+        if not secrets.compare_digest(_snapshot_master(raw), master):
+            raise CredentialInitError("Master key changed while preparing the snapshot")
+        files["master.key"] = raw
+    manifest: dict[str, object] = {
+        "version": 2,
+        "mode": root.mode,
+        "master_key_source": root.source,
+        "requires_external_master_key": bool(root.external),
+        "master_key_fingerprint": fingerprint,
+        "data_dir": str(root.data_dir),
+        "secrets_dir": str(secrets_dir),
+        "paired_exports": exports,
+        "files": {
+            name: hashlib.sha256(data).hexdigest() for name, data in files.items()
+        },
+    }
+    manifest["mac"] = _manifest_mac(master, manifest)
+    backup_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=backup_dir.parent) as tmp:
+        staging = Path(tmp)
+        (staging / "secrets").mkdir(mode=0o700)
+        for name, data in files.items():
+            _atomic_write_bytes(staging / name, data)
+        _atomic_write_bytes(
+            staging / "manifest.json",
+            (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode(),
+        )
+        staging.rename(backup_dir)
+    return {
+        "backup_dir": str(backup_dir),
+        "file_count": len(files),
+        "master_key_source": root.source,
+        "requires_external_master_key": bool(root.external),
+        "paired_exports": bool(exports),
+    }
+
+
+def _snapshot_master(raw: bytes) -> bytes:
+    if not raw.strip():
+        raise CredentialInitError("Empty backed-up master key")
+    try:
+        return resolve_master_key_bytes(
+            environ={"YOAO_MASTER_KEY": raw.decode("ascii")}
+        )
+    except (UnicodeError, MasterKeyError):
+        raise CredentialInitError("Invalid backed-up master key") from None
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise CredentialInitError("Duplicate field in backup manifest")
+    return result
+
+
+def _read_snapshot(backup_dir: Path) -> tuple[dict, dict[str, bytes]]:
+    for directory in (backup_dir, backup_dir / "secrets"):
+        issues = ensure_private_dir(directory, create=False)
+        if issues:
+            raise CredentialInitError("\n".join(issues))
+    manifest_path = backup_dir / "manifest.json"
+    issue = check_secret_file_permissions(manifest_path)
+    if issue:
+        raise CredentialInitError(issue)
+    try:
+        manifest = json.loads(
+            manifest_path.read_bytes(), object_pairs_hook=_unique_fields
+        )
+    except (UnicodeError, ValueError):
+        raise CredentialInitError("Invalid backup manifest JSON") from None
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest)
+        != {
+            "version",
+            "mode",
+            "master_key_source",
+            "master_key_fingerprint",
+            "requires_external_master_key",
+            "data_dir",
+            "secrets_dir",
+            "files",
+            "paired_exports",
+            "mac",
+        }
+        or type(manifest["version"]) is not int
+        or manifest["version"] != 2
+        or manifest["mode"] not in ("compose", "bare-metal")
+        or manifest["master_key_source"] not in ("automatic", *_MASTER_VARS)
+        or manifest["requires_external_master_key"]
+        is not (manifest["master_key_source"] != "automatic")
+        or not isinstance(manifest["files"], dict)
+        or not isinstance(manifest["paired_exports"], dict)
+        or not all(
+            isinstance(manifest[key], str) and Path(manifest[key]).is_absolute()
+            for key in ("data_dir", "secrets_dir")
+        )
+        or not all(
+            isinstance(manifest[key], str) and _DIGEST.fullmatch(manifest[key])
+            for key in ("master_key_fingerprint", "mac")
+        )
+    ):
+        raise CredentialInitError("Invalid or unsupported backup manifest")
+    expected = {"env.backup", "manifest.json", "secrets"}
+    if manifest["master_key_source"] == "automatic":
+        expected.add("master.key")
+    if {p.name for p in backup_dir.iterdir()} != expected:
+        raise CredentialInitError("Incomplete backup or unexpected backup files")
+    names = expected - {"manifest.json", "secrets"}
+    names.update(f"secrets/{p.name}" for p in (backup_dir / "secrets").iterdir())
+    if names != manifest["files"].keys():
+        raise CredentialInitError("Backup files do not match the manifest")
+    files: dict[str, bytes] = {}
+    for name in names:
+        path = backup_dir / name
+        issue = check_secret_file_permissions(path)
+        if issue:
+            raise CredentialInitError(issue)
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != manifest["files"][name]:
+            raise CredentialInitError(f"Backup checksum mismatch for {name}")
+        files[name] = data
+    return manifest, files
 
 
 def restore_credentials(
-    *, env_file: Path, secrets_dir: Path, backup_dir: Path
+    *,
+    env_file: Path | None = None,
+    secrets_dir: Path | None = None,
+    backup_dir: Path,
+    mode: Mode | None = None,
+    runtime_config: RuntimeConfig | None = None,
+    database_dump: Path | None = None,
+    artifacts_archive: Path | None = None,
+    runner_user: str | None = None,
 ) -> dict[str, object]:
-    secrets_dir = secrets_dir.expanduser().resolve()
-    manifest_path = backup_dir / "manifest.json"
-    if not manifest_path.is_file():
-        raise CredentialInitError(f"Backup manifest missing: {manifest_path}")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    files = manifest.get("files")
-    if not isinstance(files, dict) or not files:
-        raise CredentialInitError("Backup manifest contains no files")
+    manifest, files = _read_snapshot(backup_dir)
+    cfg = runtime_config or load_optional_runtime_config()
+    env_file, secrets_dir = _credential_paths(env_file, secrets_dir, cfg)
+    if secrets_dir.exists():
+        issues = ensure_private_dir(secrets_dir, create=False)
+        if issues:
+            raise CredentialInitError("\n".join(issues))
+    if env_file.is_symlink() or (env_file.exists() and not env_file.is_file()):
+        raise CredentialInitError("Restore requires a regular environment file")
+    env_map = parse_env_file(env_file)
+    root = _master_root(
+        env_file,
+        secrets_dir,
+        env_map,
+        cfg,
+        mode or ("bare-metal" if cfg else manifest["mode"]),
+    )
+    owner = _runner_owner(runner_user)
+    install_root = not root.external and not root.path.exists()
+    if "master.key" in files:
+        if root.external:
+            raise CredentialInitError(
+                "Automatic backup conflicts with the external master key configuration"
+            )
+        master = _snapshot_master(files["master.key"])
+        if not install_root and not secrets.compare_digest(root.read(), master):
+            raise CredentialInitError("Refusing to overwrite a different master key")
+    else:
+        if not root.external:
+            raise CredentialInitError(
+                "Configure the original externally managed master key before recovery"
+            )
+        master = root.read()
+    fingerprint = root.verify(master)
+    signature = manifest.pop("mac")
+    if fingerprint != manifest["master_key_fingerprint"] or not secrets.compare_digest(
+        _manifest_mac(master, manifest), signature
+    ):
+        raise CredentialInitError("Backup does not match the original key or manifest")
+    if manifest["paired_exports"] != _paired_exports(
+        database_dump, artifacts_archive, fingerprint
+    ):
+        raise CredentialInitError(
+            "Provide the database dump and artifact archive paired with this backup"
+        )
 
-    verified: list[tuple[Path, bytes, int]] = []
-    for rel_path, meta in files.items():
-        source = backup_dir / rel_path
-        if not source.is_file():
-            raise CredentialInitError(f"Backup file missing: {source}")
-        data = source.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
-        if digest != meta.get("sha256"):
-            raise CredentialInitError(f"Backup checksum mismatch for {rel_path}")
-        mode = int(meta.get("mode", 0o600))
-        if meta.get("target") == "env":
-            verified.append((env_file, data, 0o600))
-        else:
-            verified.append((secrets_dir / str(meta["name"]), data, mode))
+    try:
+        text = files["env.backup"].decode("utf-8")
+    except UnicodeError:
+        raise CredentialInitError("Invalid backup environment encoding") from None
+    restored_env = _snapshot_environment(
+        text,
+        source_data=Path(manifest["data_dir"]),
+        source_secrets=Path(manifest["secrets_dir"]),
+        data_dir=root.data_dir,
+        secrets_dir=secrets_dir,
+        files=files,
+        external={
+            key: value for key, value in root.external.items() if env_map.get(key)
+        },
+    )
+    targets = {env_file.absolute(): restored_env}
+    for name, data in files.items():
+        if not name.startswith("secrets/"):
+            continue
+        target = secrets_dir / Path(name).name
+        if (
+            target in targets
+            or target in (root.path, root.fingerprint_file)
+            or target.is_symlink()
+            or (target.exists() and not target.is_file())
+        ):
+            raise CredentialInitError("Unsafe or conflicting secret restore target")
+        targets[target] = data
 
-    ensure_private_dir(secrets_dir, create=True)
-    for target, data, mode in verified:
-        _atomic_write_bytes(target, data, mode=mode)
+    if install_root:
+        _atomic_write_bytes(root.path, files["master.key"], replace=False)
+    secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    public_keys = secrets_dir / "gpu_lifecycle_verify_public_keys.json"
+    for target, data in targets.items():
+        public = target == public_keys and target != env_file
+        _atomic_write_bytes(target, data, mode=0o644 if public else 0o600)
+    _issue_credentials(root, master, owner)
     return {
-        "restored_count": len(verified),
+        "restored_count": len(files),
         "secrets_dir": str(secrets_dir),
         "env_file": str(env_file),
+        "master_key_source": root.source,
+        "paired_exports": bool(manifest["paired_exports"]),
     }
 
 
 def rotate_credential(
     *,
-    env_file: Path,
-    secrets_dir: Path,
+    env_file: Path | None = None,
+    secrets_dir: Path | None = None,
     spec_id: str,
     phase: Literal["stage", "activate", "finalize"] = "stage",
+    mode: Mode | None = None,
+    runtime_config: RuntimeConfig | None = None,
 ) -> dict[str, object]:
-    secrets_dir = secrets_dir.expanduser().resolve()
+    cfg = runtime_config or load_optional_runtime_config()
+    env_file, secrets_dir = _credential_paths(env_file, secrets_dir, cfg)
     spec = _SPEC_BY_ID.get(spec_id)
     if spec is None:
         raise CredentialInitError(
             f"Unknown credential spec_id: {spec_id}. Valid: {', '.join(sorted(_SPEC_BY_ID))}"
+        )
+    if spec.kind == "master_key":
+        raise CredentialInitError(
+            "The root key cannot be rotated independently of stored data"
         )
     env_map = parse_env_file(env_file)
     value, source, spec_errors = _read_spec_state(spec, env_map)
@@ -1716,10 +2305,22 @@ def rotate_credential(
         raise CredentialInitError("\n".join(spec_errors))
     if value is None:
         raise CredentialInitError(f"Cannot rotate unconfigured credential {spec_id}")
+    if source == "file" and spec.file_var:
+        root = _master_root(env_file, secrets_dir, env_map, cfg, mode)
+        if root.path.exists() and root.path.samefile(env_map[spec.file_var]):
+            raise CredentialInitError(
+                "A credential rotation cannot replace the root key"
+            )
 
-    backup_root = secrets_dir / ".backups" / f"rotate-{spec_id}-{secrets.token_hex(4)}"
+    backup_root = (
+        secrets_dir.parent / ".backups" / f"rotate-{spec_id}-{secrets.token_hex(4)}"
+    )
     backup_credentials(
-        env_file=env_file, secrets_dir=secrets_dir, backup_dir=backup_root
+        env_file=env_file,
+        secrets_dir=secrets_dir,
+        backup_dir=backup_root,
+        mode=mode,
+        runtime_config=cfg,
     )
 
     if spec.kind == "fernet":
@@ -1832,55 +2433,6 @@ def rotate_credential(
                 "retired_kids": sorted(k for k in keyring if k != active_kid),
                 "backup_dir": str(backup_root),
             }
-
-    if spec.kind == "versioned_hmac":
-        entries = _parse_versioned_hmac_keyring(value)
-        if phase == "stage":
-            next_version = _next_hmac_version(entries)
-            updated_entries = [(next_version, generate_token(36)), *entries]
-            serialized = ",".join(f"{ver}:{sec}" for ver, sec in updated_entries)
-            if source == "file" and spec.file_var:
-                target_path = Path(env_map[spec.file_var])
-                _atomic_write_bytes(
-                    target_path, (serialized + "\n").encode("ascii"), mode=0o600
-                )
-            else:
-                write_env_file_atomic(env_file, {spec.primary_var: serialized})
-            return {
-                "spec_id": spec_id,
-                "phase": "stage",
-                "active_version": next_version,
-                "active_key_count": len(updated_entries),
-                "retained_versions": [ver for ver, _ in updated_entries],
-                "backup_dir": str(backup_root),
-                "next_step": "Reload API/workers so new claims sign with the new version while in-flight leases verify prior versions, then run rotate --phase finalize.",
-            }
-        if phase == "finalize":
-            if len(entries) < 2:
-                raise CredentialInitError(
-                    f"{spec_id} has only {len(entries)} version; stage a rotation before finalizing."
-                )
-            active_version, active_secret = entries[0]
-            retired_versions = [ver for ver, _ in entries[1:]]
-            serialized = f"{active_version}:{active_secret}"
-            if source == "file" and spec.file_var:
-                target_path = Path(env_map[spec.file_var])
-                _atomic_write_bytes(
-                    target_path, (serialized + "\n").encode("ascii"), mode=0o600
-                )
-            else:
-                write_env_file_atomic(env_file, {spec.primary_var: serialized})
-            return {
-                "spec_id": spec_id,
-                "phase": "finalize",
-                "active_version": active_version,
-                "active_key_count": 1,
-                "retired_versions": retired_versions,
-                "backup_dir": str(backup_root),
-            }
-        raise CredentialInitError(
-            f"Unsupported phase {phase!r} for versioned HMAC key rotation"
-        )
 
     if spec.kind == "token":
         new_token = generate_token(36)

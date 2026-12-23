@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -29,9 +29,8 @@ from yoao_inference_contract.topology import (
     to_record,
 )
 from yoao_inference_contract.plugin import (
+    PluginInstallation,
     PluginInstallationResponse,
-    PluginManifest,
-    PluginResourceBinding,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
 )
@@ -177,12 +176,32 @@ _LOCK_VIDEO_PREDICTION_REGISTRY = text(
     "CAST(:registry_id AS uuid))"
 )
 _LOCK_VIDEO_PREDICTION_POOL = text(
-    f"SELECT {_SCHEMA}.lock_video_prediction_pool("
-    "CAST(:project_id AS uuid), CAST(:registry_id AS uuid), CAST(:expected_pool_id AS uuid))"
+    f"SELECT {_SCHEMA}.lock_video_prediction_pool_for_edition("
+    "CAST(:project_id AS uuid), CAST(:registry_id AS uuid), "
+    "CAST(:expected_pool_id AS uuid), CAST(:personal_default AS boolean))"
 )
 _LOCK_NATIVE_PREDICTION_ROUTE = text(
-    f"SELECT {_SCHEMA}.lock_native_prediction_route("
-    "CAST(:project_id AS uuid), CAST(:pool_id AS uuid), CAST(:registry_id AS uuid))"
+    f"SELECT {_SCHEMA}.lock_native_prediction_route_for_edition("
+    "CAST(:project_id AS uuid), CAST(:pool_id AS uuid), "
+    "CAST(:registry_id AS uuid), CAST(:personal_default AS boolean))"
+)
+_UPDATE_DIRECT_PLUGIN_CREDENTIALS = text(
+    f"SELECT {_SCHEMA}.update_direct_plugin_credentials("
+    "CAST(:id AS uuid), CAST(:expected_revision AS integer), "
+    "CAST(:auth_method AS text), CAST(:auth_token AS text), "
+    "CAST(:auth_token_sha256 AS text))"
+)
+_ENQUEUE_PLUGIN_REMOVAL_JOB = text(
+    f"SELECT {_SCHEMA}.enqueue_plugin_removal_job(CAST(:payload AS jsonb))"
+)
+_GET_PLUGIN_REMOVAL_JOB = text(
+    f"SELECT {_SCHEMA}.get_plugin_removal_job(CAST(:job_id AS uuid))"
+)
+_LIST_PLUGIN_REMOVAL_JOBS = text(
+    f"SELECT {_SCHEMA}.list_plugin_removal_jobs(CAST(:installation_id AS uuid))"
+)
+_UPDATE_PLUGIN_REMOVAL_JOB = text(
+    f"SELECT {_SCHEMA}.update_plugin_removal_job(CAST(:payload AS jsonb))"
 )
 _UPSERT_MEMBER = text(
     f"SELECT {_SCHEMA}.upsert_member(CAST(:pool_id AS uuid),"
@@ -450,29 +469,15 @@ class InferenceTopologyData:
             raise
 
     def _prepare_plugin_auth_token(self, plaintext: str) -> tuple[str, str]:
-        from app.config import resolve_optional_secret, settings
+        from app.core.master_key import inference_credential_fernet_key
         from yoao_inference.plugin_credential_crypto import (
             encrypt_plugin_token,
             plugin_token_sha256,
-            resolve_runtime_inference_plugin_key,
         )
 
         digest = plugin_token_sha256(plaintext)
-        key = (
-            resolve_optional_secret(
-                settings.inference_plugin_encryption_key,
-                settings.inference_plugin_encryption_key_file,
-                "INFERENCE_PLUGIN_ENCRYPTION_KEY",
-            )
-            or resolve_runtime_inference_plugin_key()
-        )
-        if key:
-            return encrypt_plugin_token(plaintext, key), digest
-        if settings.environment == "production":
-            raise ValueError(
-                "INFERENCE_PLUGIN_ENCRYPTION_KEY is required to store inference plugin credentials in production"
-            )
-        return plaintext, digest
+        key = inference_credential_fernet_key()
+        return encrypt_plugin_token(plaintext, key), digest
 
     async def prepare_plugin_installation(
         self, payload: PreparePluginInstallation
@@ -506,62 +511,31 @@ class InferenceTopologyData:
         self,
         installation_id: UUID,
         payload: RegisterDirectPluginRequest,
+        evidence: Mapping[str, Any],
     ) -> PluginInstallationResponse:
         from yoao_inference.topology import BackendTopologyCoordinator
 
-        normalized_url = payload.url.rstrip("/")
-        if not normalized_url:
-            raise ValueError("invalid plugin endpoint URL")
-        provisional_manifest = PluginManifest.model_validate(
-            {
-                "manifest_schema": "yoao-extension-manifest/v1",
-                "plugin_id": "pending.direct",
-                "version": "0",
-                "display_name": payload.display_name,
-                "description": payload.description,
-                "homepage": payload.homepage,
-                "publisher": payload.publisher or "direct",
-                "license": payload.license or "unspecified",
-                "protocol_version": "yoao-inference/v2",
-                "execution_mode": "direct",
-                "sdk_compatibility": None,
-                "entrypoint": None,
-                "capabilities": ["inference"],
-                "models": [
-                    {
-                        "id": "pending",
-                        "task": "detect",
-                        "is_interactive": False,
-                        "supported_prompts": ["none"],
-                        "supported_inputs": ["full_image"],
-                        "supported_geometric_outputs": ["bbox"],
-                    }
-                ],
-                "pools": {"default": {"cap": 1}},
-                "resource": {"device": "cpu", "memory_mb": None, "gpu_memory_mb": 0},
-                "asset_manifest_sha256": None,
-                "managed_model_compatibility": [],
-                "allowed_asset_sources": [],
-                "artifact": None,
-            }
-        )
-        resource = PluginResourceBinding(
-            gpu_resource_id=None,
-            physical_gpu_uuid=None,
-            logical_device="cpu",
-        )
-        stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
-        intent = {
+        if payload.auth_token is not None:
+            stored_token, token_sha256 = self._prepare_plugin_auth_token(
+                payload.auth_token
+            )
+            auth_method = "token"
+        else:
+            stored_token, token_sha256 = None, None
+            auth_method = "none"
+        intent: dict[str, Any] = {
             "installation_id": str(installation_id),
             "name": payload.name,
-            "url": normalized_url,
+            "url": evidence["endpoint"],
+            "auth_method": auth_method,
             "auth_token": stored_token,
-            "auth_token_sha256": token_sha256,
-            "manifest": provisional_manifest.model_dump(mode="json"),
-            "resource": resource.model_dump(mode="json"),
+            "manifest": evidence["manifest"],
+            "resource": evidence["resource"],
             "execution_mode": "direct",
             "source_tier": payload.source_tier,
         }
+        if token_sha256 is not None:
+            intent["auth_token_sha256"] = token_sha256
         row = await self._plugin_scalar(_PREPARE_PLUGIN, {"intent": _json(intent)})
         response = PluginInstallationResponse.model_validate(_object(row))
         await BackendTopologyCoordinator(self).ensure_singleton_pool(
@@ -591,6 +565,71 @@ class InferenceTopologyData:
             },
         )
         return PluginInstallationResponse.model_validate(_object(row))
+
+    async def update_direct_plugin_credentials(
+        self,
+        installation_id: UUID,
+        *,
+        expected_revision: int,
+        auth_token: str | None,
+    ) -> PluginInstallationResponse:
+        if auth_token is not None and auth_token.strip():
+            stored_token, token_sha256 = self._prepare_plugin_auth_token(
+                auth_token.strip()
+            )
+            auth_method = "token"
+        else:
+            stored_token, token_sha256 = None, None
+            auth_method = "none"
+        row = await self._plugin_scalar(
+            _UPDATE_DIRECT_PLUGIN_CREDENTIALS,
+            {
+                "id": installation_id,
+                "expected_revision": expected_revision,
+                "auth_method": auth_method,
+                "auth_token": stored_token,
+                "auth_token_sha256": token_sha256,
+            },
+        )
+        return PluginInstallationResponse.model_validate(_object(row))
+
+    async def enqueue_plugin_removal_job(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        row = _object(
+            await self._plugin_scalar(
+                _ENQUEUE_PLUGIN_REMOVAL_JOB, {"payload": _json(payload)}
+            )
+        )
+        if row is None:
+            raise RuntimeError("enqueue_plugin_removal_job returned no row")
+        return dict(row)
+
+    async def get_plugin_removal_job(self, job_id: UUID) -> dict[str, Any] | None:
+        row = _object(
+            await self._plugin_scalar(_GET_PLUGIN_REMOVAL_JOB, {"job_id": job_id})
+        )
+        return dict(row) if row is not None else None
+
+    async def list_plugin_removal_jobs(
+        self, installation_id: UUID | None = None
+    ) -> list[dict[str, Any]]:
+        rows = _array(
+            await self._plugin_scalar(
+                _LIST_PLUGIN_REMOVAL_JOBS, {"installation_id": installation_id}
+            )
+        )
+        return [dict(item) for item in rows]
+
+    async def update_plugin_removal_job(
+        self, payload: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        row = _object(
+            await self._plugin_scalar(
+                _UPDATE_PLUGIN_REMOVAL_JOB, {"payload": _json(payload)}
+            )
+        )
+        return dict(row) if row is not None else None
 
     async def get_plugin_installation(
         self, installation_id: UUID
@@ -746,6 +785,20 @@ class InferenceTopologyData:
         )
         return PluginInstallationResponse.model_validate(_object(row))
 
+    async def set_plugin_run_intent(
+        self, installation: PluginInstallation, desired: Literal["running", "stopped"]
+    ) -> None:
+        if installation.desired_state != desired:
+            await self.command_plugin_installation(
+                installation.installation_id,
+                installation.revision,
+                "set_desired_state",
+                {
+                    "desired_state": desired,
+                    "expected_intent_revision": installation.intent_revision,
+                },
+            )
+
     async def authorize_plugin_routing_replacement(
         self,
         installation_id: UUID,
@@ -763,7 +816,7 @@ class InferenceTopologyData:
         if (container_id is None) == (process_identity is None):
             raise ValueError("invalid_identity")
         if container_id is not None:
-            if container_id != "direct" and (
+            if (
                 not isinstance(container_id, str)
                 or re.fullmatch(r"^[0-9a-f]{64}$", container_id) is None
             ):
@@ -1119,21 +1172,31 @@ class InferenceTopologyData:
     async def lock_video_prediction_pool(
         self, project_id: UUID, registry_id: UUID, expected_pool_id: UUID | None
     ) -> UUID | None:
+        from app.services.inference_project_availability import is_personal_edition
+
         return await self._scalar(
             _LOCK_VIDEO_PREDICTION_POOL,
             {
                 "project_id": project_id,
                 "registry_id": registry_id,
                 "expected_pool_id": expected_pool_id,
+                "personal_default": is_personal_edition(),
             },
         )
 
     async def lock_native_prediction_route(
         self, project_id: UUID, pool_id: UUID | None, registry_id: UUID
     ) -> bool:
+        from app.services.inference_project_availability import is_personal_edition
+
         return await self._scalar(
             _LOCK_NATIVE_PREDICTION_ROUTE,
-            {"project_id": project_id, "pool_id": pool_id, "registry_id": registry_id},
+            {
+                "project_id": project_id,
+                "pool_id": pool_id,
+                "registry_id": registry_id,
+                "personal_default": is_personal_edition(),
+            },
         )
 
     async def upsert_member(

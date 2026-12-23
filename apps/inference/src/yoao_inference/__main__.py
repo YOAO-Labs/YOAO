@@ -15,7 +15,10 @@ from .backend_probe_manager import BackendProbeManager
 from .backend_probe_postgres import BackendProbePostgresData
 from .health_observation_manager import BackendHealthObservationManager
 from .health_observation_postgres import BackendHealthObservationPostgresData
-from .host_guard import env_host_allowlists
+from .host_guard import (
+    env_trusted_internal_networks,
+    resolve_inference_security_profile,
+)
 from .pipeline_manager import PipelineManager
 from .pipeline_postgres import PipelinePostgresData
 from .pipeline_server import PipelineHttpServer
@@ -74,10 +77,8 @@ def _boolean_setting(name: str, default: bool = False) -> bool:
 class _BackendOptions:
     ml_health_timeout: int
     ml_predict_timeout: int
-    inference_plugin_private_host_allowlist: tuple[str, ...] = ()
-    inference_plugin_loopback_host_allowlist: tuple[str, ...] = ()
-    plugin_security_profile: str = "strict"
-    plugin_lan_policy_enabled: bool = False
+    plugin_security_profile: str = "default"
+    trusted_internal_networks: tuple[str, ...] = ()
 
 
 class _SystemClock:
@@ -283,20 +284,13 @@ async def run() -> None:
     max_concurrency = _integer_setting("INFERENCE_MAX_CONCURRENCY", 8, 1, 64)
     required_value = os.environ.get("INFERENCE_REQUIRED_CAPABILITIES", "")
     required = tuple(required_value.split(",")) if required_value else ()
-    private_allowlist, loopback_allowlist = env_host_allowlists()
-    raw_security_profile = (
-        os.environ.get("PLUGIN_SECURITY_PROFILE", "strict").strip().lower()
-    )
-    if raw_security_profile not in {"strict", "lan"}:
-        raise ValueError(f"Invalid PLUGIN_SECURITY_PROFILE: {raw_security_profile!r}")
-    lan_policy_enabled = _boolean_setting("PLUGIN_LAN_POLICY_ENABLED", False)
+    security_profile = resolve_inference_security_profile()
+    trusted_networks = env_trusted_internal_networks()
     options = _BackendOptions(
         ml_health_timeout=int(os.environ.get("ML_HEALTH_TIMEOUT", "10")),
         ml_predict_timeout=int(os.environ.get("ML_PREDICT_TIMEOUT", "100")),
-        inference_plugin_private_host_allowlist=private_allowlist,
-        inference_plugin_loopback_host_allowlist=loopback_allowlist,
-        plugin_security_profile=raw_security_profile,
-        plugin_lan_policy_enabled=lan_policy_enabled,
+        plugin_security_profile=security_profile,
+        trusted_internal_networks=trusted_networks,
     )
     limits = CapabilityLimits(
         video_tracker_window_size_frames=int(

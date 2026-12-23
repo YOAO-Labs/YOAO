@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
-  Wrench,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,45 +80,15 @@ export interface PluginImageBuildPrefill {
   injectSdk?: boolean;
 }
 
-export interface NotificationChannelConfigField {
-  env: string;
-  title: string;
-  description?: string;
-  placeholder?: string;
-  required?: boolean;
-  secret?: boolean;
-  fileEnv?: string;
-  defaultValue?: string;
-  defaultFromHost?: "public_base_url";
-}
-
-export interface NotificationChannelContainerDeployPrefill {
-  catalogId?: string;
-  channelId?: string;
-  displayName?: string;
-  description?: string;
-  homepage?: string;
-  image?: string;
-  sourceTier?: ExternalPluginSourceTier;
-  deployment?: string;
-  hostPort?: number;
-  rateLimitPerMinute?: number;
-  autoAllowlistHost?: boolean;
-  configFields?: readonly NotificationChannelConfigField[];
-  isRetry?: boolean;
-}
-
 export type PluginContainerDeployTarget =
   | ({ kind: "inference" } & InferenceContainerDeployPrefill)
   | ({ kind: "trainer" } & TrainerContainerOnboardPrefill)
-  | ({ kind: "notification_channel" } & NotificationChannelContainerDeployPrefill)
   | ({ kind: "build_image" } & PluginImageBuildPrefill);
 
 export type PluginDeployModalState =
   | { kind: "closed" }
   | { kind: "inference"; prefill: InferenceContainerDeployPrefill }
   | { kind: "trainer"; prefill: TrainerContainerOnboardPrefill }
-  | { kind: "notification_channel"; prefill: NotificationChannelContainerDeployPrefill }
   | { kind: "build_image"; prefill: PluginImageBuildPrefill }
   | { kind: "job"; jobId: string; title?: string };
 
@@ -346,8 +315,8 @@ function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boole
           </div>
 
           <p className="m-0 text-xs text-muted-foreground">
-            节点上报心跳后，点击上方「节点自检」可自动核验私网白名单、GPU Arbiter 显存账本与 Docker
-            仓库信任，并支持一键放行私网白名单。
+            节点上报心跳后，点击上方「节点自检」可自动核验节点连通性、GPU Arbiter 显存账本与 Docker
+            仓库信任。
           </p>
         </div>
       )}
@@ -390,7 +359,6 @@ export function DeployerStatusBanner({
   const pushToast = useToastStore((s) => s.push);
   const [acknowledging, setAcknowledging] = useState(false);
   const [checkingNode, setCheckingNode] = useState(false);
-  const [onboardingNode, setOnboardingNode] = useState(false);
   const [readinessReport, setReadinessReport] = useState<NodeReadinessCheckOut | null>(null);
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
@@ -445,30 +413,6 @@ export function DeployerStatusBanner({
       });
     } finally {
       setCheckingNode(false);
-    }
-  };
-
-  const handleOnboardNode = async () => {
-    if (!activeNode) return;
-    setOnboardingNode(true);
-    try {
-      const res = await adminPluginDeploymentsApi.onboardNode(activeNode.deployment);
-      setReadinessReport(res.readiness);
-      pushToast({
-        msg:
-          res.actions_taken.length > 0
-            ? res.actions_taken.join("；")
-            : `节点 ${activeNode.deployment} 平台白名单已就绪`,
-        kind: "success",
-      });
-      onRefreshStatus();
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "一键放行接入失败",
-        kind: "error",
-      });
-    } finally {
-      setOnboardingNode(false);
     }
   };
 
@@ -569,18 +513,6 @@ export function DeployerStatusBanner({
               </Badge>
             </div>
             <div className="flex items-center gap-1.5">
-              {readinessReport.can_auto_onboard && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="primary"
-                  disabled={onboardingNode}
-                  onClick={() => void handleOnboardNode()}
-                >
-                  <Wrench size={12} />
-                  {onboardingNode ? "放行中…" : "一键放行并接入"}
-                </Button>
-              )}
               <Button
                 type="button"
                 size="xs"
@@ -815,8 +747,6 @@ export function DeployJobProgressPanel({
     (activeJob.action === "deploy_inference_container" ||
       activeJob.action === "deploy_inference_uv" ||
       activeJob.action === "deploy_inference_ssh" ||
-      activeJob.action === "onboard_trainer_container" ||
-      activeJob.action === "deploy_notification_channel_container" ||
       activeJob.action === "build_plugin_image") &&
     onRetryJob,
   );

@@ -1,4 +1,4 @@
-"""Lease-based delivery worker for external notification channel plugins."""
+"""Lease-based delivery worker for built-in organization and personal notification channels."""
 
 from __future__ import annotations
 
@@ -10,24 +10,22 @@ from typing import Any, Protocol
 from pydantic import ValidationError
 
 from .channel_contract import (
-    ChannelDeliverRequest,
-    ChannelDeliveryOutcome,
     NotificationChannelEnvelope,
     validate_recipient_address,
 )
 from .channel_crypto import (
     NotificationChannelCryptoError,
     NotificationChannelKeyNotConfigured,
-    decrypt_channel_token,
+    decrypt_channel_config,
     decrypt_personal_secrets,
 )
-from .channel_http_client import NotificationChannelHttpClient
-from .personal_drivers import PersonalChannelDispatcher
 from .delivery_read import (
     PRIVATE_MIGRATION_JOB_KINDS,
     NotificationDeliveryReadData,
     NotificationDeliveryReadPolicy,
 )
+from .org_drivers import OrgChannelDispatcher
+from .personal_drivers import PersonalChannelDispatcher
 
 _LABELING_TARGET_TYPES = frozenset(
     {"task", "batch", "feedback", "annotation_comment", "failed_prediction"}
@@ -79,14 +77,14 @@ def _optional_uuid(value: Any) -> uuid.UUID | None:
 
 
 class NotificationChannelDeliveryWorker:
-    """Claims outbox rows, runs authoritative pre-delivery checks, and calls plugins."""
+    """Claims outbox rows, runs authoritative pre-delivery checks, and calls built-in outbound drivers."""
 
     def __init__(
         self,
         data: NotificationChannelDeliveryData,
-        http_client: NotificationChannelHttpClient,
         *,
         encryption_key: str,
+        org_dispatcher: OrgChannelDispatcher | None = None,
         personal_dispatcher: PersonalChannelDispatcher | None = None,
         worker_id: uuid.UUID | None = None,
         limit: int = 16,
@@ -94,8 +92,8 @@ class NotificationChannelDeliveryWorker:
         logger: logging.Logger | None = None,
     ) -> None:
         self.data = data
-        self.http_client = http_client
         self.encryption_key = encryption_key
+        self.org_dispatcher = org_dispatcher or OrgChannelDispatcher()
         self.personal_dispatcher = personal_dispatcher or PersonalChannelDispatcher()
         self.worker_id = worker_id or uuid.uuid4()
         self.limit = limit
@@ -211,8 +209,10 @@ class NotificationChannelDeliveryWorker:
             return await finish("permanent", reason="invalid_delivery_request")
 
         locale = str(item.get("locale") or "zh-CN")
-        if item.get("channel_mode") == "builtin_personal":
-            driver_id = str(item.get("builtin_driver") or "")
+        channel_mode = item.get("channel_mode")
+        driver_id = str(item.get("builtin_driver") or "")
+
+        if channel_mode == "builtin_personal":
             secret_cipher = item.get("binding_secret_ciphertext")
             if not secret_cipher:
                 return await finish("skipped", reason="binding_secret_missing")
@@ -243,37 +243,36 @@ class NotificationChannelDeliveryWorker:
                 retry_after_seconds=outcome.retry_after_seconds,
             )
 
-        ciphertext = item.get("auth_token_ciphertext")
-        try:
-            token = decrypt_channel_token(ciphertext, self.encryption_key)
-        except (NotificationChannelKeyNotConfigured, NotificationChannelCryptoError):
-            return await finish(
-                "retryable",
-                reason="channel_key_unavailable",
-                retry_after_seconds=60,
-            )
-
-        try:
-            request = ChannelDeliverRequest(
-                channel_id=str(item["channel_id"]),
+        if channel_mode == "builtin_org":
+            config_cipher = item.get("channel_config_ciphertext")
+            if not config_cipher:
+                return await finish("skipped", reason="channel_config_missing")
+            try:
+                org_config = decrypt_channel_config(config_cipher, self.encryption_key)
+            except (
+                NotificationChannelKeyNotConfigured,
+                NotificationChannelCryptoError,
+            ):
+                return await finish(
+                    "retryable",
+                    reason="channel_key_unavailable",
+                    retry_after_seconds=60,
+                )
+            outcome = await self.org_dispatcher.deliver(
+                driver_id=driver_id,
+                config=org_config,
                 envelope=envelope,
-                recipient_address=recipient_address,
+                address=recipient_address,
                 locale=locale,
             )
-        except (ValidationError, ValueError):
-            return await finish("permanent", reason="invalid_delivery_request")
+            return await finish(
+                outcome.outcome,
+                reason=outcome.reason,
+                provider_message_id=outcome.provider_message_id,
+                retry_after_seconds=outcome.retry_after_seconds,
+            )
 
-        outcome: ChannelDeliveryOutcome = await self.http_client.deliver(
-            endpoint_url=str(item["endpoint_url"]),
-            auth_token=token,
-            request=request,
-        )
-        return await finish(
-            outcome.outcome,
-            reason=outcome.reason,
-            provider_message_id=outcome.provider_message_id,
-            retry_after_seconds=outcome.retry_after_seconds,
-        )
+        return await finish("skipped", reason="unsupported_channel_mode")
 
     async def run_once(self) -> dict[str, int]:
         if not self._policy_verified:
@@ -299,8 +298,9 @@ class NotificationChannelDeliveryWorker:
                 if outcome in counts:
                     counts[outcome] += 1
             except Exception:
-                self.logger.exception(
-                    "external channel delivery processing failed delivery=%s",
+                self.logger.warning(
+                    "notification channel delivery failed delivery=%s",
                     item.get("delivery_id"),
+                    exc_info=True,
                 )
         return counts

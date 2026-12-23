@@ -146,6 +146,13 @@ export function formatShortGpuId(gpuResourceId: string): string {
   return `${segment.slice(0, 12)}…`;
 }
 
+export function formatGpuResourceLabel(id: string): string {
+  const separator = id.lastIndexOf("/");
+  const device = id.slice(separator + 1);
+  if (device.length <= 16) return id;
+  return `${id.slice(0, separator + 1)}${formatShortGpuId(id)}${device.slice(-4)}`;
+}
+
 export function formatRoutingModeDiff(desired: string, effective: string): string {
   if (desired === effective) return effective;
   return `${desired} → ${effective}`;

@@ -141,6 +141,13 @@ _VIDEO_INPUT_IMAGE_MARKERS = {
 }
 
 
+def _preannotation_backend_error(code: str) -> HTTPException:
+    detail = {"error_code": code}
+    if code == "health_stale":
+        detail["message"] = "推理服务的健康检查已过期，请刷新服务状态后重试。"
+    return HTTPException(status_code=409, detail=detail)
+
+
 def _preannotation_execution_unit(body: preannotate_schemas.PreannotateRequest):
     if not body.pipeline_stages:
         return None
@@ -1546,7 +1553,7 @@ async def trigger_preannotation(
             db, backend, body.model_id, body.model_variants
         )
         if code:
-            raise HTTPException(status_code=409, detail={"error_code": code})
+            raise _preannotation_backend_error(code)
 
     retry_context = build_predict_context(
         prompt=body.prompt,
@@ -1973,7 +1980,7 @@ async def trigger_preannotation(
                     stage.get("model_variants") or {},
                 )
                 if code:
-                    raise HTTPException(status_code=409, detail={"error_code": code})
+                    raise _preannotation_backend_error(code)
                 metadata, _ = native_metadata(
                     stage_backend, model, stage.get("model_variants") or {}
                 )

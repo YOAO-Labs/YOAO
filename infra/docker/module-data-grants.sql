@@ -2264,6 +2264,8 @@ ALTER FUNCTION yoao_inference_routing_v1.routing_policy()
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1.routing_step(text, text)
     OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_routing_v1.reconcile_offline_host_reboot_scopes(uuid,text,text)
+    OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1._routing_step_0279(text, text)
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1.scope_retirement_step(text, text)
@@ -5003,6 +5005,19 @@ ALTER FUNCTION yoao_settings_v1.read_smtp_test(uuid,uuid) OWNER TO :"settings_ow
 ALTER FUNCTION yoao_settings_v1.claim_smtp_test() OWNER TO :"settings_owner";
 ALTER FUNCTION yoao_settings_v1.finish_smtp_test(uuid,uuid,text,text,text,integer)
     OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.custom_plugin_catalog_entries OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1._custom_catalog_projection(
+    yoao_settings_v1.custom_plugin_catalog_entries
+) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.list_custom_plugin_catalog_entries() OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_custom_plugin_catalog_entry(text) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.upsert_custom_plugin_catalog_entry(jsonb)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.delete_custom_plugin_catalog_entry(text,integer)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_master_key_fingerprint() OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.set_master_key_fingerprint_if_absent(text)
+    OWNER TO :"settings_owner";
 REVOKE CREATE ON SCHEMA yoao_settings_v1 FROM :"settings_owner";
 
 GRANT USAGE ON SCHEMA yoao_identity_v1 TO :"settings_owner", :"diagnostics_owner";
@@ -6814,9 +6829,8 @@ ALTER FUNCTION yoao_notifications_v1._channel_public_projection(
 ) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.list_notification_channels(boolean) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.get_notification_channel(text) OWNER TO :"notifications_owner";
-ALTER FUNCTION yoao_notifications_v1.register_notification_channel(jsonb) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.transition_notification_channel(jsonb) OWNER TO :"notifications_owner";
-ALTER FUNCTION yoao_notifications_v1.open_notification_channel_secret(text) OWNER TO :"notifications_owner";
+ALTER FUNCTION yoao_notifications_v1.open_notification_channel_config(text) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.open_user_channel_binding_secret(uuid,text) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.list_user_channel_bindings(uuid) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.upsert_user_channel_binding(jsonb) OWNER TO :"notifications_owner";
@@ -6829,6 +6843,7 @@ ALTER FUNCTION yoao_notifications_v1.has_terminal_channel_delivery(uuid,text,uui
 ALTER FUNCTION yoao_notifications_v1.channel_delivery_policy() OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.claim_channel_deliveries(jsonb) OWNER TO :"notifications_owner";
 ALTER FUNCTION yoao_notifications_v1.finish_channel_delivery(jsonb) OWNER TO :"notifications_owner";
+ALTER FUNCTION yoao_notifications_v1.has_encrypted_notification_credentials() OWNER TO :"notifications_owner";
 REVOKE CREATE ON SCHEMA yoao_notifications_v1 FROM :"notifications_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_labeling_v1 TO :"labeling_owner";
@@ -6837,6 +6852,7 @@ ALTER FUNCTION yoao_labeling_v1._notification_task_visible(uuid,text,uuid,uuid)
 ALTER FUNCTION yoao_labeling_v1.notification_target_visible_to_actor(uuid,text,uuid,uuid,uuid)
     OWNER TO :"labeling_owner";
 ALTER TABLE yoao_labeling_v1.format_adapter_plugins OWNER TO :"labeling_owner";
+ALTER TABLE yoao_labeling_v1.format_adapter_idempotency OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1._format_adapter_public_projection(
     yoao_labeling_v1.format_adapter_plugins
 ) OWNER TO :"labeling_owner";
@@ -6847,8 +6863,6 @@ ALTER FUNCTION yoao_labeling_v1.get_format_adapter_plugin(text)
 ALTER FUNCTION yoao_labeling_v1.register_format_adapter_plugin(jsonb)
     OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.transition_format_adapter_plugin(jsonb)
-    OWNER TO :"labeling_owner";
-ALTER FUNCTION yoao_labeling_v1.open_format_adapter_plugin_secret(text)
     OWNER TO :"labeling_owner";
 REVOKE CREATE ON SCHEMA yoao_labeling_v1 FROM :"labeling_owner";
 
@@ -6900,10 +6914,53 @@ ALTER FUNCTION yoao_learning_v1.heartbeat_trainer_trial_job(jsonb) OWNER TO :"le
 ALTER FUNCTION yoao_learning_v1.finish_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.recover_trainer_trial_job(jsonb) OWNER TO :"learning_owner";
 ALTER FUNCTION yoao_learning_v1.count_blocking_runs_for_trainer(text,text) OWNER TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.list_approved_local_trainer_artifacts(text,text) OWNER TO :"learning_owner";
 REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
 
 GRANT USAGE, CREATE ON SCHEMA yoao_inference_topology_v1 TO :"inference_owner";
 ALTER FUNCTION yoao_inference_topology_v1.migrate_plugin_project_pool_bindings(uuid,uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_plugin_credentials()
+    OWNER TO :"inference_owner";
+ALTER TABLE yoao_inference_topology_v1.plugin_deploy_nodes
+    OWNER TO :"inference_owner";
+ALTER TABLE yoao_inference_topology_v1.remote_compute_nodes
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1._remote_compute_node_projection(yoao_inference_topology_v1.remote_compute_nodes,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.list_remote_compute_nodes(boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.get_remote_compute_node(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.get_remote_compute_node_secret(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.upsert_remote_compute_node(jsonb)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.confirm_remote_compute_node_pair(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.mark_remote_compute_node_fingerprint_mismatch(uuid,text)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.revoke_remote_compute_node(uuid,text,text,text)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.has_encrypted_remote_node_keys()
+    OWNER TO :"inference_owner";
+ALTER TABLE yoao_inference_topology_v1.plugin_removal_jobs
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.lock_video_prediction_pool_for_edition(uuid,uuid,uuid,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.lock_native_prediction_route_for_edition(uuid,uuid,uuid,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.update_direct_plugin_credentials(uuid,integer,text,text,text)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1._plugin_removal_job_projection(yoao_inference_topology_v1.plugin_removal_jobs,boolean)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.enqueue_plugin_removal_job(jsonb)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.get_plugin_removal_job(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.list_plugin_removal_jobs(uuid)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.update_plugin_removal_job(jsonb)
     OWNER TO :"inference_owner";
 REVOKE CREATE ON SCHEMA yoao_inference_topology_v1 FROM :"inference_owner";
 

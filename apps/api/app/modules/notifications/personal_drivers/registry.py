@@ -9,7 +9,14 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from ..channel_host_guard import _host_matches_entries, normalize_channel_allowlist
+from ..channel_host_guard import (
+    ChannelHostDenied,
+    DnsResolver,
+    _hard_blocked,
+    _host_matches_entries,
+    normalize_channel_allowlist,
+    resolve_pinned_channel_ips,
+)
 
 _SENDKEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 _DEVICE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
@@ -192,7 +199,7 @@ PERSONAL_DRIVER_SPECS: tuple[PersonalDriverSpec, ...] = (
         driver_id="bark",
         channel_id="personal_bark",
         display_name="Bark iOS 推送（个人免部署）",
-        description="使用官方 api.day.app 或白名单内的自建公网 HTTPS Bark 服务向 iPhone/iPad 发送原生推送。",
+        description="使用官方 api.day.app 或自建公网 HTTPS Bark 服务向 iPhone/iPad 发送原生推送。",
         address_schema={
             "type": "object",
             "additionalProperties": False,
@@ -201,7 +208,7 @@ PERSONAL_DRIVER_SPECS: tuple[PersonalDriverSpec, ...] = (
                 "server_url": {
                     "type": "string",
                     "title": "自建 Bark 公网根地址（可选）",
-                    "description": "留空默认使用 https://api.day.app；自建域名须为公网 HTTPS 且已加入平台个人出网白名单。",
+                    "description": "留空默认使用 https://api.day.app；自建域名须为公网 HTTPS（拒绝私网、回环和重定向）。",
                     "placeholder": "https://api.day.app",
                     "maxLength": 255,
                 }
@@ -250,7 +257,7 @@ PERSONAL_DRIVER_SPECS: tuple[PersonalDriverSpec, ...] = (
         driver_id="generic_webhook",
         channel_id="personal_generic_webhook",
         display_name="自定义 HTTPS Webhook（个人免部署）",
-        description="向管理员放行的公网 HTTPS 域名发送签名 JSON 通知（兼容 ntfy、Gotify、自建中继等）。",
+        description="向公网 HTTPS 端点发送可选 HMAC-SHA256 签名的标准 JSON 通知（兼容 ntfy、Gotify、自建中继等）。",
         address_schema=_optional_label_schema(),
         secret_schema={
             "type": "object",
@@ -260,7 +267,7 @@ PERSONAL_DRIVER_SPECS: tuple[PersonalDriverSpec, ...] = (
                 "webhook_url": {
                     "type": "string",
                     "title": "公网 HTTPS Webhook 地址",
-                    "description": "必须为公网 https:// 地址，且目标域名已在平台「个人自定义 Webhook 公网域名白名单」中放行。",
+                    "description": "必须为公网 https:// 地址（拒绝私网、回环、云元数据和重定向，无需人工域名名单）。",
                     "placeholder": "https://hooks.example.com/yoao",
                     "maxLength": 512,
                 },
@@ -303,11 +310,13 @@ def get_personal_driver_spec_by_channel_id(
 def _validate_https_url(
     raw_url: str,
     *,
-    allowed_hosts: Sequence[str],
+    allowed_hosts: Sequence[str] | None = None,
     allow_query: bool = False,
     required_path_prefix: str | None = None,
     required_exact_path: str | None = None,
     required_query_param: str | None = None,
+    check_dns: bool = False,
+    resolver: DnsResolver | None = None,
 ) -> str:
     url = raw_url.strip()
     if not url or len(url) > 512:
@@ -335,18 +344,37 @@ def _validate_https_url(
         raise PersonalSecretValidationError("个人免部署通道仅允许默认 HTTPS 443 端口")
     if hostname == "localhost" or hostname.endswith(".localhost"):
         raise PersonalSecretValidationError("禁止指向 localhost 或回环地址")
+    is_ip = False
     try:
         ip = ipaddress.ip_address(hostname)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or not ip.is_global:
+        is_ip = True
+        if _hard_blocked(ip):
             raise PersonalSecretValidationError("禁止指向私网、回环或非公网 IP 地址")
     except ValueError:
         pass
+    if not is_ip and "." not in hostname:
+        raise PersonalSecretValidationError("禁止指向单段内网主机名，请填写公网域名")
 
-    normalized_hosts = normalize_channel_allowlist(allowed_hosts)
-    if not normalized_hosts or not _host_matches_entries(hostname, normalized_hosts):
-        raise PersonalSecretValidationError(
-            f"目标主机 {hostname} 不在允许的公网域名范围内"
-        )
+    if allowed_hosts is not None:
+        normalized_hosts = normalize_channel_allowlist(allowed_hosts)
+        if not normalized_hosts or not _host_matches_entries(
+            hostname, normalized_hosts
+        ):
+            raise PersonalSecretValidationError(
+                f"目标主机 {hostname} 不在允许的官方公网域名范围内"
+            )
+    elif check_dns:
+        try:
+            resolve_pinned_channel_ips(
+                hostname,
+                allow_insecure_http_hosts=(),
+                host_allowlist=(),
+                resolver=resolver,
+            )
+        except ChannelHostDenied as exc:
+            raise PersonalSecretValidationError(
+                f"目标主机 {hostname} 无法解析为公网地址：{exc}"
+            ) from exc
 
     if required_exact_path is not None and parsed.path != required_exact_path:
         raise PersonalSecretValidationError(f"URL 路径必须为 {required_exact_path}")
@@ -408,7 +436,10 @@ def validate_personal_binding_inputs(
     secrets: Mapping[str, Any] | None,
     existing_has_secret: bool,
     custom_egress_allowlist: Sequence[str] = (),
+    check_dns: bool = False,
+    resolver: DnsResolver | None = None,
 ) -> tuple[dict[str, str] | None, str | None]:
+    _ = custom_egress_allowlist
     spec = get_personal_driver_spec(driver_id)
     if spec is None:
         raise PersonalSecretValidationError(f"不支持的个人通知驱动: {driver_id}")
@@ -416,11 +447,12 @@ def validate_personal_binding_inputs(
     if driver_id == "bark":
         raw_server = address.get("server_url")
         if isinstance(raw_server, str) and raw_server.strip():
-            allowed = (*spec.allowed_public_hosts, *custom_egress_allowlist)
             _validate_https_url(
                 raw_server.strip().rstrip("/"),
-                allowed_hosts=allowed,
+                allowed_hosts=None,
                 allow_query=False,
+                check_dns=check_dns,
+                resolver=resolver,
             )
 
     if secrets is None or len(secrets) == 0:
@@ -500,14 +532,12 @@ def validate_personal_binding_inputs(
             required_path_prefix="/services/",
         )
     elif driver_id == "generic_webhook":
-        if not custom_egress_allowlist:
-            raise PersonalSecretValidationError(
-                "管理员尚未在「系统设置 → 插件出网白名单」配置个人自定义 Webhook 公网域名白名单"
-            )
         cleaned["webhook_url"] = _validate_https_url(
             cleaned["webhook_url"],
-            allowed_hosts=custom_egress_allowlist,
+            allowed_hosts=None,
             allow_query=True,
+            check_dns=check_dns,
+            resolver=resolver,
         )
 
     return cleaned, mask_personal_secret_hint(driver_id, cleaned)

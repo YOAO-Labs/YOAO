@@ -33,6 +33,7 @@ from pydantic import (
 GPU_GENERATION_HEADER = "X-YOAO-GPU-Generation"
 GPU_ADMISSION_TOKEN_HEADER = "X-YOAO-GPU-Admission-Token"
 GPU_HEALTH_CHALLENGE_HEADER = "X-YOAO-GPU-Health-Challenge"
+DIRECT_BOOT_ID_HEADER = "X-YOAO-Direct-Boot-ID"
 GPU_HEALTH_CHALLENGE_QUERY_PARAM = "yoao_gpu_health_challenge"
 GPU_LIFECYCLE_AUDIENCE = "aap-gpu-lifecycle"
 GPU_ADMISSION_TOKEN_TYPE = "aap-gpu+jwt"
@@ -819,6 +820,7 @@ __all__ = [
     "GPU_ADMISSION_TOKEN_TYPE",
     "GPU_GENERATION_HEADER",
     "GPU_HEALTH_CHALLENGE_HEADER",
+    "DIRECT_BOOT_ID_HEADER",
     "GPU_HEALTH_CHALLENGE_QUERY_PARAM",
     "GPU_LIFECYCLE_AUDIENCE",
     "GenerationTransitionRequest",

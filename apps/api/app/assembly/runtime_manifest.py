@@ -25,7 +25,19 @@ _APP_SERVICES: tuple[str, ...] = (
     "mask-store",
 )
 
+ROLE_CREDENTIALS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "YOAO_SCHEDULE_CAP_FILE": ("schedule/schedule.cap", ("celery-worker",)),
+    "YOAO_NOTIFICATION_KEY_FILE": ("notification/notification.key", ("celery-worker",)),
+    "YOAO_CHANNEL_CAP_FILE": (
+        "channel/channel.cap",
+        ("celery-worker-cpu", "celery-worker-gpu"),
+    ),
+    "YOAO_INFERENCE_KEY_FILE": ("inference/inference.key", ("inference",)),
+    "YOAO_DEPLOYER_CAP_FILE": ("deployer/deployer-runner.cap", ("plugin-deployer",)),
+}
+
 PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
+    **{key: services for key, (_, services) in ROLE_CREDENTIALS.items()},
     "SECRET_KEY": _APP_SERVICES,
     "DATABASE_URL": _APP_SERVICES,
     "REDIS_URL": _APP_SERVICES,
@@ -58,22 +70,11 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
         "celery-worker-cpu",
     ),
     "NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL": ("celery-worker",),
-    "FORMAT_ADAPTER_ENCRYPTION_KEY": ("api", "celery-worker", "celery-worker-export"),
-    "NOTIFICATION_CHANNEL_ENCRYPTION_KEY": ("api", "celery-worker"),
     "NOTIFICATION_PUBLICATION_TOKEN": ("api", "celery-worker", "celery-worker-export"),
     "NOTIFICATION_PUBLISH_API_TOKEN": ("api", "celery-worker", "celery-worker-export"),
-    "INFERENCE_PLUGIN_ENCRYPTION_KEY": (
-        "api",
-        "celery-worker",
-        "celery-worker-gpu",
-        "celery-worker-cpu",
-        "celery-worker-gpu-control",
-        "inference",
-    ),
+    "YOAO_MASTER_KEY": ("api",),
     "IDENTITY_RECOVERY_MAIL_KEY": ("api",),
     "IDENTITY_RUNTIME_RECOVERY_MAIL_KEY": ("api",),
-    "TRAINING_LEASE_SIGNING_KEY": ("api", "celery-worker"),
-    "TRAINING_PREVIEW_LEASE_SIGNING_KEY": ("api", "celery-worker"),
     "MEDIA_PROBE_TOKEN": ("api", "celery-worker", "media-probe"),
     "GPU_LIFECYCLE_SIGNING_KEYS_FILE": (
         "api",
@@ -83,13 +84,11 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
         "inference",
     ),
     "GPU_ARBITER_COLLECTOR_DATABASE_URL": ("celery-worker-gpu-control", "inference"),
-    "PLUGIN_DEPLOYER_RUNNER_TOKEN": ("api", "plugin-deployer"),
     "PLUGIN_CATALOG_GITHUB_TOKEN": ("api",),
     "PLUGIN_DEPLOY_OPERATIONS_DIR": ("api", "plugin-deployer"),
-    "PLUGIN_DEPLOYER_STATE_ROOT": ("api", "plugin-deployer"),
-    "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ("api", "plugin-deployer"),
-    "PLUGIN_SCHEDULE_CAPABILITY_DIR": ("api", "celery-worker"),
-    "PLUGIN_CHANNEL_CAPABILITY_DIR": ("api", "celery-worker-gpu", "celery-worker-cpu"),
+    "PLUGIN_DEPLOYER_STATE_ROOT": ("plugin-deployer",),
+    "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE": ("plugin-deployer",),
+    "PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS": ("plugin-deployer",),
     "PLUGIN_CONTROL_API_URL": (
         "celery-worker",
         "celery-worker-gpu",
@@ -300,7 +299,8 @@ def build_manifest_service_env(
 ) -> dict[str, str]:
     env = dict(base_env)
     if runtime_config is not None:
-        env["YOAO_RUNTIME_CONFIG"] = str(runtime_config.path)
+        if service_name == "plugin-deployer":
+            env["YOAO_RUNTIME_CONFIG"] = str(runtime_config.path)
         env["YOAO_PYTHON_BIN"] = str(runtime_config.python)
         if runtime_config.uv is not None:
             env["YOAO_UV_BIN"] = str(runtime_config.uv)
@@ -325,20 +325,11 @@ def build_manifest_service_env(
             "DUCKDB_PATH", str(runtime_config.data_dir / "duckdb" / "analytics.duckdb")
         )
         env.setdefault(
-            "ML_MANAGED_AUTH_DIR", str(runtime_config.data_dir / "ml-managed-auth")
-        )
-        env.setdefault(
             "ML_BACKEND_OPERATIONS_DIR",
             str(runtime_config.data_dir / "ml-backend-operations"),
         )
         env["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
             runtime_config.data_dir / "plugin-deploy-operations"
-        )
-        env["PLUGIN_SCHEDULE_CAPABILITY_DIR"] = str(
-            runtime_config.data_dir / "plugin-schedule-capability"
-        )
-        env["PLUGIN_CHANNEL_CAPABILITY_DIR"] = str(
-            runtime_config.data_dir / "plugin-channel-capability"
         )
         env["PLUGIN_CONTROL_API_URL"] = runtime_config.api_url
         env["PLUGIN_DEPLOYER_STATE_ROOT"] = str(runtime_config.runner_state_root)
@@ -396,16 +387,37 @@ def build_manifest_service_env(
                     env[url_key] = svc_url
 
     allowed = service_privileged_env_keys(service_name)
-    for key in PRIVILEGED_ENV_KEYS:
-        if key not in allowed:
-            env.pop(key, None)
+    for key in tuple(env):
+        name = key.upper()
+        if (
+            (name in PRIVILEGED_ENV_KEYS and (name not in allowed or key != name))
+            or (
+                name.startswith("YOAO_")
+                and (key != name or name.endswith("_CREDENTIAL_FILE"))
+            )
+            or (name == "YOAO_RUNTIME_CONFIG" and service_name != "plugin-deployer")
+            or (
+                service_name != "plugin-deployer"
+                and name.startswith(("DOCKER_", "SSH_"))
+            )
+            or (
+                service_name not in {"api", "plugin-deployer"}
+                and name.startswith("PLUGIN_DEPLOYER_")
+            )
+        ):
+            del env[key]
+    if runtime_config is not None:
+        env["YOAO_DATA_DIR"] = str(runtime_config.data_dir)
+        for key, (relative_path, _) in ROLE_CREDENTIALS.items():
+            if key in allowed:
+                env[key] = str(runtime_config.derived_capabilities_dir / relative_path)
     if service_name != "migrate":
         env["ALEMBIC_AUTO_UPGRADE"] = "false"
     env["YOAO_DISABLE_DOTENV"] = "1"
     env.pop("E2E_SEED_ENABLED", None)
+    env["YOAO_SUPERVISOR_SERVICE"] = service_name
     if launch_id:
         env["YOAO_SUPERVISOR_LAUNCH_ID"] = launch_id
-        env["YOAO_SUPERVISOR_SERVICE"] = service_name
     return env
 
 

@@ -12,96 +12,22 @@ x-yoao-host-plugin-deployer:
   docker_network: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
   allowed_image_hosts: ${PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS:-ghcr.io,docker.io}
   allowed_ports: ${PLUGIN_DEPLOYER_ALLOWED_PORTS:-18100-18120}
-  token_file: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-./data/secrets/plugin_deployer_runner_token}
+  deployer_cap_file: ${YOAO_DATA_DIR:-./data}/derived-capabilities/deployer/deployer-runner.cap
   state_root: ${PLUGIN_DEPLOYER_STATE_ROOT:-./data/plugin-deployer-state}
-
-x-strip-plugin-deployer-token: &strip-plugin-deployer-token
-  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
-  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
-  PLUGIN_DEPLOY_OPERATIONS_DIR: ""
-  PLUGIN_DEPLOYER_STATE_ROOT: ""
-  PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS: ""
-  PLUGIN_CATALOG_GITHUB_TOKEN: ""
-  PLUGIN_CONTROL_API_URL: ""
-  PLUGIN_SCHEDULE_CAPABILITY_DIR: ""
-  PLUGIN_CHANNEL_CAPABILITY_DIR: ""
 
 services:
   api:
-    environment:
-      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
-      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
-      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
-      PLUGIN_CONTROL_API_URL: ""
-      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
-    volumes:
-      - type: bind
-        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
-        target: /run/secrets/plugin_deployer_runner_token
-        read_only: true
-        bind:
-          create_host_path: false
-      - plugin_control_state:/var/lib/yoao-plugin-control
-      - plugin_schedule_capability:/run/yoao-plugin-schedule
-      - plugin_channel_capability:/run/yoao-plugin-channel
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-worker:
-    environment:
-      <<: *strip-plugin-deployer-token
-      PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
-    volumes:
-      - plugin_schedule_capability:/run/yoao-plugin-schedule:ro
-
-  celery-worker-maintenance:
-    environment:
-      <<: *strip-plugin-deployer-token
-
   celery-worker-gpu:
-    environment:
-      <<: *strip-plugin-deployer-token
-      PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
-    volumes:
-      - plugin_channel_capability:/run/yoao-plugin-channel:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
   celery-worker-cpu:
-    environment:
-      <<: *strip-plugin-deployer-token
-      PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
-    volumes:
-      - plugin_channel_capability:/run/yoao-plugin-channel:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-worker-export:
-    environment:
-      <<: *strip-plugin-deployer-token
-
-  celery-worker-image-pyramid:
-    environment:
-      <<: *strip-plugin-deployer-token
-
   celery-worker-gpu-control:
-    environment:
-      <<: *strip-plugin-deployer-token
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  celery-beat:
-    environment:
-      <<: *strip-plugin-deployer-token
-
-volumes:
-  plugin_control_state:
-  plugin_schedule_capability:
-  plugin_channel_capability:
 
 networks:
   yoao-plugins:

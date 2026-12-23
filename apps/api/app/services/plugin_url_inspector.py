@@ -12,10 +12,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 import httpx
 from pydantic import BaseModel, Field
+from yoao_inference_contract.plugin import InferenceExtensionManifestV1
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
 
@@ -85,13 +86,42 @@ _GITHUB_SHORTHAND_RE = re.compile(
 _NUMERIC_HOST_RE = re.compile(
     r"^(?:[0-9]+|0[xX][0-9a-fA-F]+)(?:\.(?:[0-9]+|0[xX][0-9a-fA-F]+)){0,3}$"
 )
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "token",
+        "access_token",
+        "auth",
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "key",
+        "api_key",
+        "apikey",
+        "signature",
+        "sig",
+        "x-amz-signature",
+        "x-amz-credential",
+        "x-amz-security-token",
+        "private_token",
+        "glpat",
+        "ghp",
+        "bearer",
+        "authorization",
+        "jwt",
+        "session",
+        "cookie",
+        "credential",
+        "credentials",
+        "client_secret",
+    }
+)
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
 
 _PROTOCOLS_BY_POINT: dict[str, tuple[str, ...]] = {
     "inference": ("yoao-inference/v2",),
     "trainer": ("yoao-trainer/v1",),
-    "notification_channel": ("yoao-notification-channel/v1",),
-    "format_adapter": ("yoao-format-adapter/v1", "yoao-format-adapter/v2"),
+    "format_adapter": ("yoao-format-adapter/stdio-v1",),
     "theme": ("yoao-theme/v1",),
 }
 
@@ -113,7 +143,6 @@ _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
         }
     ),
     "trainer": frozenset({"train", "evaluate", "preview", "export_weights"}),
-    "notification_channel": frozenset({"deliver", "verify_address"}),
     "format_adapter": frozenset({"import", "export"}),
     "theme": frozenset({"light", "dark", "theme.light", "theme.dark", "wcag-aa"}),
 }
@@ -255,9 +284,7 @@ def append_detected_doc_files(
 
 class InspectedManifestSummaryOut(BaseModel):
     manifest_schema: str
-    extension_point: Literal[
-        "inference", "trainer", "notification_channel", "format_adapter", "theme"
-    ]
+    extension_point: Literal["inference", "trainer", "format_adapter", "theme"]
     plugin_id: str
     version: str
     display_name: str
@@ -282,11 +309,18 @@ class PluginUrlInspectResponse(BaseModel):
     normalized_source: str | None = None
     pinned_ref: str | None = None
     content_hash: str | None = None
-    execution: Literal["data", "container", "direct", "local_process"] | None = None
+    execution: (
+        Literal["data", "container", "direct", "local_process", "stdio"] | None
+    ) = None
     needs_approval: bool = True
     approval_fingerprint: str | None = None
     execution_summary: str | None = None
     grants: list[str] = Field(default_factory=list)
+    can_install: bool = False
+    install_ineligible_reason: str | None = None
+    required_permissions: list[str] = Field(default_factory=list)
+    artifact_identity: str | None = None
+    runtime_format_id: str | None = None
     files: list[DetectedPluginFileOut] = Field(default_factory=list)
     manifest: InspectedManifestSummaryOut | None = None
     raw_manifest_json: str | None = None
@@ -325,6 +359,41 @@ def is_forbidden_public_host(hostname: str) -> bool:
             return True
         return False
     return not ip.is_global
+
+
+def _has_sensitive_query_params(query: str) -> bool:
+    if not query:
+        return False
+    for raw_key, _ in parse_qsl(query, keep_blank_values=True):
+        key = raw_key.strip().lower()
+        if key in _SENSITIVE_QUERY_KEYS or any(
+            key.endswith(f"_{suffix}") or key.startswith(f"{suffix}_")
+            for suffix in ("token", "secret", "password", "key", "sig", "auth")
+        ):
+            return True
+    return False
+
+
+def validate_public_https_url(raw_url: str, *, field_name: str = "url") -> str:
+    if not isinstance(raw_url, str) or len(raw_url) > 255:
+        raise ValueError(f"{field_name} must be a string <= 255 characters")
+    cleaned = raw_url.strip()
+    if _CREDENTIAL_URL_RE.match(cleaned):
+        raise ValueError("url_credentials_refused")
+    parsed = urlparse(cleaned)
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("url_credentials_refused")
+    if parsed.fragment:
+        raise ValueError("url_fragment_refused")
+    if _has_sensitive_query_params(parsed.query):
+        raise ValueError("url_sensitive_query_refused")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or is_forbidden_public_host(parsed.hostname)
+    ):
+        raise ValueError(f"{field_name} must be a public https:// URL")
+    return cleaned
 
 
 def validate_safe_relative_path(raw: str) -> str:
@@ -431,15 +500,7 @@ def validate_extension_manifest_v1(
 
     homepage = parsed.get("homepage")
     if homepage is not None:
-        if not isinstance(homepage, str) or len(homepage) > 255:
-            raise ValueError("homepage must be a string <= 255 characters")
-        hp = urlparse(homepage)
-        if (
-            hp.scheme != "https"
-            or not hp.hostname
-            or is_forbidden_public_host(hp.hostname)
-        ):
-            raise ValueError("homepage must be a public https:// URL")
+        homepage = validate_public_https_url(homepage, field_name="homepage")
 
     protocol_version = parsed.get("protocol_version")
     allowed_protocols = _PROTOCOLS_BY_POINT[point]
@@ -487,6 +548,9 @@ def validate_extension_manifest_v1(
             raise ValueError("entrypoint must be a non-empty array of strings")
         if entrypoint[0].lower() in _SHELL_EXECUTABLES:
             raise ValueError("entrypoint must not invoke a shell executable")
+
+    if point == "inference":
+        InferenceExtensionManifestV1.model_validate(parsed)
 
     if point != "theme" and point != "inference" and entrypoint is None:
         raise ValueError(f"{point} manifest requires entrypoint")
@@ -536,7 +600,36 @@ def _is_hard_blocked_url_host(hostname: str) -> bool:
     )
 
 
-def _host_in_allowlist(hostname: str, allowlisted_hosts: frozenset[str]) -> bool:
+def _is_rfc1918_or_loopback_host(hostname: str) -> bool:
+    candidate = hostname.strip().lower().rstrip(".")
+    stripped_v6 = (
+        candidate[1:-1]
+        if candidate.startswith("[") and candidate.endswith("]")
+        else candidate
+    )
+    if candidate == "localhost" or candidate.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(stripped_v6)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.is_loopback:
+            return True
+        return False
+    return addr.is_loopback or any(
+        addr in net
+        for net in (
+            ipaddress.IPv4Network("10.0.0.0/8"),
+            ipaddress.IPv4Network("172.16.0.0/12"),
+            ipaddress.IPv4Network("192.168.0.0/16"),
+        )
+    )
+
+
+def _host_in_allowlist(
+    hostname: str, allowlisted_hosts: frozenset[str] | tuple[str, ...]
+) -> bool:
     if not allowlisted_hosts or _is_hard_blocked_url_host(hostname):
         return False
     candidate = hostname.strip().lower().rstrip(".")
@@ -583,7 +676,11 @@ def _host_in_allowlist(hostname: str, allowlisted_hosts: frozenset[str]) -> bool
 
 
 def resolve_source_layout(
-    raw_url: str, *, allowlisted_hosts: frozenset[str] = frozenset()
+    raw_url: str,
+    *,
+    allow_internal: bool = False,
+    security_profile: str = "default",
+    trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
 ) -> ResolvedSourceLayout:
     """Resolve GitHub shorthand, repo URL, tree subpath URL, or raw manifest.json URL."""
     cleaned = raw_url.strip()
@@ -618,12 +715,24 @@ def resolve_source_layout(
         raise ValueError("invalid_source_url")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("url_credentials_refused")
+    if parsed.fragment:
+        raise ValueError("url_fragment_refused")
+    if _has_sensitive_query_params(parsed.query):
+        raise ValueError("url_sensitive_query_refused")
 
     host_lower = parsed.hostname.lower().rstrip(".")
-    is_allowlisted = _host_in_allowlist(host_lower, allowlisted_hosts)
-    if parsed.scheme != "https" and not is_allowlisted:
+    if _is_hard_blocked_url_host(host_lower):
+        raise ValueError("host_denied")
+    is_trusted_internal = allow_internal and (
+        (security_profile == "default" and _is_rfc1918_or_loopback_host(host_lower))
+        or (
+            security_profile == "strict"
+            and _host_in_allowlist(host_lower, trusted_internal_networks)
+        )
+    )
+    if parsed.scheme != "https" and not is_trusted_internal:
         raise ValueError("insecure_http_refused")
-    if not is_allowlisted and is_forbidden_public_host(host_lower):
+    if not is_trusted_internal and is_forbidden_public_host(host_lower):
         raise ValueError("host_denied")
 
     path_parts = [p for p in parsed.path.split("/") if p]
@@ -716,12 +825,19 @@ _contrast_ratio_hex = contrast_ratio_hex
 async def inspect_plugin_url(
     raw_url: str,
     *,
-    allowlisted_hosts: frozenset[str] = frozenset(),
+    allow_internal: bool = False,
+    security_profile: str = "default",
+    trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
     fetcher: UrlFetcher = default_http_fetcher,
 ) -> PluginUrlInspectResponse:
     """Inspect a third-party plugin URL offline-safely without executing any remote code."""
     try:
-        layout = resolve_source_layout(raw_url, allowlisted_hosts=allowlisted_hosts)
+        layout = resolve_source_layout(
+            raw_url,
+            allow_internal=allow_internal,
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+        )
     except ValueError as exc:
         code = str(exc)
         if code == "empty_source_url":
@@ -740,6 +856,24 @@ async def inspect_plugin_url(
                 title="已拒绝携带内嵌凭据的 URL",
                 message="检测到链接包含明文用户名或访问令牌。为防止密钥进入日志或注册表，平台严禁在 URL 中内嵌凭据。",
                 recovery_hint="请改用公开 Release / Tag 链接，或由宿主机凭据助手托管私有仓库认证。",
+                source_url=raw_url,
+            )
+        if code == "url_sensitive_query_refused":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="已拒绝携带敏感查询参数的 URL",
+                message="检测到链接查询参数包含令牌、密钥或签名字段，禁止写入插件目录或日志。",
+                recovery_hint="请移除查询参数中的认证或签名字段后重新检测。",
+                source_url=raw_url,
+            )
+        if code == "url_fragment_refused":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="已拒绝携带片段标识（#）的 URL",
+                message="插件来源链接不允许携带 # 片段，请提供规范的仓库路径或 manifest.json 链接。",
+                recovery_hint="请移除链接末尾的 # 片段后重试。",
                 source_url=raw_url,
             )
         if code == "insecure_http_refused":
@@ -1056,26 +1190,61 @@ async def inspect_plugin_url(
 
     content_hash = hasher.hexdigest()
     is_data_only = manifest.extension_point == "theme"
+    execution: Literal["data", "container", "direct", "local_process", "stdio"] = "data"
     if is_data_only:
-        execution: Literal["data", "container", "direct", "local_process"] = "data"
         grants = [
             "仅写入当前登录账号 ui.custom_url_plugins 与 active_theme_plugin 偏好，零脚本执行，零网络出站"
         ]
         execution_summary = "纯声明式数据扩展（yoao-theme/v1，execution: data），不运行任何脚本或进程，全角色免超管审批可直接安装启用。"
+    elif manifest.extension_point == "format_adapter":
+        execution = "stdio"
+        from app.services.mask_formats.stdio_runner import probe_isolation_environment
+
+        env_info = probe_isolation_environment()
+        grants = [
+            "按作业启动无网受限 stdio 子进程/沙箱（yoao-format-adapter/stdio-v1），仅访问本次输入输出",
+            f"第三方执行隔离环境：{env_info.third_party_backend}"
+            + (
+                ""
+                if env_info.third_party_available
+                else f"（当前不可用：{env_info.third_party_unavailable_reason}）"
+            ),
+            "目录收录不授予执行权；确认安装后将固化不可变只读制品",
+        ]
+        execution_summary = "无网 stdio 格式插件（yoao-format-adapter/stdio-v1），无需独立端口、密钥或容器常驻服务。"
     else:
         ext_mode = manifest.extension.get("execution_mode")
-        execution = (
-            "direct"
-            if ext_mode == "direct"
-            or manifest.extension_point in ("format_adapter", "notification_channel")
-            else "container"
-        )
+        execution = "direct" if ext_mode == "direct" else "container"
         grants = [
             f"扩展点 {manifest.extension_point}（{manifest.protocol_version}）涉及受管容器或独立 HTTP 端点",
             "安装与启用必须由超级管理员核验审批指纹并在平台实例治理台完成准入",
             "核心不授予插件数据库直连或长期高权限用户 Token",
         ]
         execution_summary = f"隔离服务扩展（execution: {execution}），须由超级管理员核验审批指纹后部署，普通成员可先预览 README 与 manifest.json。"
+
+    raw_fmt_id = (
+        manifest.extension.get("format_id")
+        if manifest.extension_point == "format_adapter"
+        and isinstance(manifest.extension, dict)
+        else None
+    )
+    runtime_format_id = (
+        raw_fmt_id.strip()
+        if isinstance(raw_fmt_id, str) and raw_fmt_id.strip()
+        else None
+    )
+    can_install = False
+    install_ineligible_reason: str | None = None
+    if is_data_only:
+        can_install = True
+    elif manifest.artifact:
+        can_install = True
+    elif manifest.extension_point == "format_adapter":
+        can_install = True
+    else:
+        install_ineligible_reason = (
+            "该清单未提供带 @sha256: 摘要锁定的受管容器制品，仅可作为目录信息展示。"
+        )
 
     return PluginUrlInspectResponse(
         ok=True,
@@ -1088,6 +1257,11 @@ async def inspect_plugin_url(
         approval_fingerprint=None if is_data_only else f"ap1-{content_hash[:16]}",
         execution_summary=execution_summary,
         grants=grants,
+        can_install=can_install,
+        install_ineligible_reason=install_ineligible_reason,
+        required_permissions=list(grants),
+        artifact_identity=manifest.artifact,
+        runtime_format_id=runtime_format_id,
         files=files,
         manifest=manifest,
         raw_manifest_json=json.dumps(parsed_manifest, indent=2, ensure_ascii=False),

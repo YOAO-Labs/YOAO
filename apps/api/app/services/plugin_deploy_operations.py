@@ -23,6 +23,7 @@ DeployAction = Literal[
     "close_inference_data_channel",
     "open_training_data_channel",
     "close_training_data_channel",
+    "probe_inference_return_path",
     "deploy_inference_container",
     "deploy_inference_uv",
     "deploy_inference_ssh",
@@ -34,12 +35,8 @@ DeployAction = Literal[
     "retire_inference_container",
     "recover_inference_container",
     "logs_inference_container",
-    "onboard_trainer_container",
     "build_plugin_image",
-    "deploy_notification_channel_container",
-    "start_notification_channel_container",
-    "stop_notification_channel_container",
-    "retire_notification_channel_container",
+    "run_format_adapter_stdio",
 ]
 
 DeployPhase = Literal[
@@ -125,7 +122,6 @@ _ALLOWED_SSH_MANAGE_OPERATIONS = frozenset(
         "restart",
         "stop",
         "uninstall",
-        "reauth_preflight",
         "recover",
         "prepare_weights",
     }
@@ -376,11 +372,19 @@ def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
             and item["last_verified_at"].strip()
             else None
         )
+        raw_remote_node_id = item.get("remote_node_id")
+        remote_node_id = None
+        if isinstance(raw_remote_node_id, str) and raw_remote_node_id.strip():
+            try:
+                remote_node_id = str(uuid.UUID(raw_remote_node_id.strip()))
+            except ValueError:
+                remote_node_id = None
         seen_ids.add(normalized_id)
         result.append(
             {
                 "installation_id": normalized_id,
                 "pending_start_job_id": pending_id,
+                "remote_node_id": remote_node_id,
                 "ssh_host": ssh_host.strip(),
                 "ssh_port": int(ssh_port),
                 "ssh_username": ssh_username.strip(),
@@ -485,8 +489,6 @@ def build_request_summary(
         )
     elif action.endswith("_data_channel"):
         keys = ("registry_id", "node_id", "channel_epoch", "remote_bind_port")
-    elif action == "onboard_trainer_container":
-        keys = ("execution_mode", "image", "package_path", "source_tier", "auto_enable")
     elif action == "build_plugin_image":
         keys = (
             "catalog_id",
@@ -504,37 +506,6 @@ def build_request_summary(
             "push",
             "inject_sdk",
         )
-    elif action == "deploy_notification_channel_container":
-        summary: dict[str, Any] = {
-            k: payload[k]
-            for k in (
-                "catalog_id",
-                "channel_id",
-                "display_name",
-                "image",
-                "host_port",
-                "rate_limit_per_minute",
-                "source_tier",
-                "auto_allowlist_host",
-            )
-            if k in payload
-        }
-        raw_cfg = payload.get("config_values")
-        raw_sec_keys = payload.get("configured_secret_keys")
-        raw_sec = payload.get("secret_values")
-        if isinstance(raw_cfg, Mapping):
-            summary["configured_config_keys"] = sorted(str(k) for k in raw_cfg)
-        if isinstance(raw_sec_keys, list):
-            summary["configured_secret_keys"] = sorted(str(k) for k in raw_sec_keys)
-        elif isinstance(raw_sec, Mapping):
-            summary["configured_secret_keys"] = sorted(str(k) for k in raw_sec)
-        return summary
-    elif action in {
-        "start_notification_channel_container",
-        "stop_notification_channel_container",
-        "retire_notification_channel_container",
-    }:
-        keys = ("channel_id", "expected_revision")
     elif action == "logs_inference_container":
         keys = ("installation_id", "expected_revision", "tail")
     elif action == "recover_inference_container":
@@ -944,16 +915,17 @@ def _matches_pending_start(
         payload.get("pending_start_job_id") == pending["id"]
         and payload.get("reconcile_job_id")
         == (pending["id"] if payload.get("operation") == "recover" else None)
-        and payload.get("operation")
-        in {"logs", "reauth_preflight", "stop", "uninstall", "recover"}
+        and payload.get("operation") in {"logs", "stop", "uninstall", "recover"}
         and all(
             original.get(key) == payload.get(key)
             for key in (
+                "remote_node_id",
                 "ssh_host",
                 "ssh_port",
                 "expected_host_key_fingerprint",
                 "runtime_mode",
             )
+            if key != "remote_node_id" or original.get(key)
         )
     )
 
@@ -1397,12 +1369,19 @@ class PluginDeployJobStore:
             return None
         return online[0]
 
-    def node_for_installation(self, installation_id: str) -> dict[str, Any] | None:
-        normalized = str(installation_id)
+    def node_for_installation(
+        self, installation_id: str, *, owner_node_id: uuid.UUID | None = None
+    ) -> dict[str, Any] | None:
+        owner = str(owner_node_id) if owner_node_id is not None else None
+        match = None
         for node in self.online_nodes():
-            if normalized in node["owned_installations"]:
-                return node
-        return None
+            if owner is not None and node["node_id"] != owner:
+                continue
+            if installation_id in node["owned_installations"]:
+                if match is not None:
+                    return None
+                match = node
+        return match
 
     def ssh_target_for_installation(
         self, installation_id: str
@@ -1483,7 +1462,7 @@ class PluginDeployJobStore:
                                 job["action"] == "manage_inference_ssh"
                                 and (
                                     payload.get("operation")
-                                    in {"logs", "reauth_preflight", "prepare_weights"}
+                                    in {"logs", "prepare_weights"}
                                     or payload.get("pending_start_job_id")
                                 )
                             )
@@ -1573,27 +1552,6 @@ class PluginDeployJobStore:
             if chosen["action"] == "recover_inference_container":
                 chosen["next_attempt_at"] = None
                 chosen["waiting_for"] = []
-            transient_secrets: dict[str, str] | None = None
-            if chosen.get(
-                "action"
-            ) == "deploy_notification_channel_container" and isinstance(
-                chosen.get("payload"), dict
-            ):
-                enc_blob = chosen["payload"].pop("encrypted_secrets", None)
-                if isinstance(enc_blob, str) and enc_blob:
-                    from app.modules.notifications.channel_crypto import (
-                        decrypt_channel_token,
-                    )
-                    from app.services.notification_channel_delivery import (
-                        channel_encryption_key,
-                    )
-
-                    raw_json = decrypt_channel_token(enc_blob, channel_encryption_key())
-                    parsed = json.loads(raw_json)
-                    if isinstance(parsed, dict):
-                        transient_secrets = {str(k): str(v) for k, v in parsed.items()}
-                chosen["payload"]["secret_values"] = {}
-
             updated = self._record_event_unlocked(
                 chosen,
                 "validating",
@@ -1601,12 +1559,7 @@ class PluginDeployJobStore:
                 status="running",
                 kind="info",
             )
-            claimed_out = copy.deepcopy(updated)
-            if transient_secrets is not None and isinstance(
-                claimed_out.get("payload"), dict
-            ):
-                claimed_out["payload"]["secret_values"] = transient_secrets
-            return claimed_out
+            return copy.deepcopy(updated)
 
     def _append_logs_to_job(
         self,
@@ -1968,7 +1921,6 @@ class PluginDeployJobStore:
                     not in {
                         "encrypted_secrets",
                         "secret_values",
-                        "ephemeral_credential_id",
                         "ssh_password",
                         "ssh_private_key",
                         "ssh_passphrase",
@@ -2104,16 +2056,22 @@ class PluginDeployJobStore:
                     raise DeployerValidationError(
                         f"所选 GPU 槽位不在部署节点 {hb['deployment']} 上报的可用 GPU 列表中"
                     )
-        elif action in {"deploy_inference_ssh", "manage_inference_ssh"}:
+        elif action in {
+            "deploy_inference_ssh",
+            "manage_inference_ssh",
+            "probe_inference_return_path",
+        }:
             if any(
                 payload.get(k) not in (None, "") for k in _FORBIDDEN_PERSISTED_SSH_KEYS
             ):
+                raise DeployerValidationError("SSH 密码或私钥禁止写入持久化任务队列")
+            remote_node_id = str(payload.get("remote_node_id") or "").strip()
+            try:
+                uuid.UUID(remote_node_id)
+            except ValueError:
                 raise DeployerValidationError(
-                    "临时 SSH 密码或私钥禁止写入持久化任务队列"
-                )
-            cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-            if not cred_id:
-                raise DeployerValidationError("缺少一次性 SSH 凭据引用")
+                    "缺少有效的已配对远端节点 ID（remote_node_id）"
+                ) from None
             ssh_host = str(payload.get("ssh_host") or "").strip()
             if not _SSH_HOST_RE.fullmatch(ssh_host):
                 raise DeployerValidationError("无效的远程 SSH 主机地址")
@@ -2134,8 +2092,6 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     "必须先核对并固定远程主机的 SHA256 SSH 主机指纹"
                 )
-            if payload.get("auth_method") not in {"password", "private_key"}:
-                raise DeployerValidationError("不支持的 SSH 认证方式")
             runtime_mode = str(payload.get("runtime_mode") or "container")
             if runtime_mode not in {"container", "uv_venv"}:
                 raise DeployerValidationError("不支持的远程运行方式")
@@ -2231,13 +2187,14 @@ class PluginDeployJobStore:
                         f"目标远程实例不由部署节点 {hb['deployment']} 纳管，拒绝越权操作"
                     )
                 if (
-                    target["ssh_host"] != ssh_host
+                    target["remote_node_id"] != remote_node_id
+                    or target["ssh_host"] != ssh_host
+                    or target["ssh_username"] != ssh_user
                     or target["ssh_port"] != ssh_port
                     or target["runtime_mode"] != runtime_mode
-                    or target["expected_host_key_fingerprint"] != fingerprint
                 ):
                     raise DeployerValidationError(
-                        "SSH 主机、指纹或运行模式与登记实例不匹配"
+                        "SSH 主机、配对节点或运行模式与登记实例不匹配"
                     )
                 if payload.get("operation") == "recover":
                     if (
@@ -2247,6 +2204,10 @@ class PluginDeployJobStore:
                     ):
                         raise DeployerValidationError(
                             "恢复必须指定该实例当前待核查的启动作业"
+                        )
+                    if target["expected_host_key_fingerprint"] != fingerprint:
+                        raise DeployerValidationError(
+                            "恢复待核查启动作业时 SSH 主机密钥指纹必须与登记实例一致"
                         )
                 elif payload.get("reconcile_job_id") is not None:
                     raise DeployerValidationError("仅恢复操作可以指定待核查作业")
@@ -2291,11 +2252,13 @@ class PluginDeployJobStore:
             ):
                 raise DeployerTargetChanged()
             if inst_id in ssh_owned or bool(payload.get("is_ssh_managed")):
-                cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-                if not cred_id:
+                remote_node_id = str(payload.get("remote_node_id") or "").strip()
+                try:
+                    uuid.UUID(remote_node_id)
+                except ValueError:
                     raise DeployerValidationError(
-                        "SSH 远端实例升级缺少一次性重新授权凭据"
-                    )
+                        "远端受管实例升级缺少有效的已配对节点 ID（remote_node_id）"
+                    ) from None
             candidate_image = str(payload.get("candidate_image") or "").strip()
             if candidate_image:
                 try:
@@ -2375,8 +2338,13 @@ class PluginDeployJobStore:
             if not payload.get("node_id" if "training" in action else "registry_id"):
                 raise DeployerValidationError("数据通道缺少目标")
             if action.startswith("open_"):
-                if not payload.get("ephemeral_credential_id"):
-                    raise DeployerValidationError("数据通道缺少一次性凭据")
+                remote_node_id = str(payload.get("remote_node_id") or "").strip()
+                try:
+                    uuid.UUID(remote_node_id)
+                except ValueError:
+                    raise DeployerValidationError(
+                        "数据通道缺少有效的已配对远端节点 ID"
+                    ) from None
                 if action == "open_inference_data_channel" and not any(
                     all(
                         payload.get(key) == target[key]
@@ -2391,11 +2359,9 @@ class PluginDeployJobStore:
                     and payload.get("execution_mode") == target["runtime_mode"]
                     for target in hb["ssh_targets"]
                 ):
-                    raise DeployerValidationError("SSH 目标已变化，请重新授权")
-        elif action == "onboard_trainer_container":
-            raise DeployerValidationError(
-                "训练器接入已统一迁移至训练执行器试训接口（/api/v1/admin/trainer-plugins/trials）"
-            )
+                    raise DeployerValidationError(
+                        "SSH 目标已变化，请刷新节点状态后重试"
+                    )
         elif action == "build_plugin_image":
             if not bool(hb.get("build_enabled", False)):
                 raise DeployerValidationError(
@@ -2476,66 +2442,25 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     f"目标镜像仓库 {target_registry!r} 不在节点允许的仓库白名单内"
                 )
-        elif action == "deploy_notification_channel_container":
-            from app.modules.notifications.channel_contract import (
-                validate_channel_id,
-                validate_config_env_map,
-            )
-
-            image = str(payload.get("image") or "")
-            try:
-                validate_digest_pinned_image(image, hb["allowed_image_hosts"])
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
-            host_port = payload.get("host_port")
-            allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
-            if not isinstance(host_port, int) or host_port not in allowed_ports:
+        elif action == "run_format_adapter_stdio":
+            if not hb.get("docker_available", False):
                 raise DeployerValidationError(
-                    f"宿主端口 {host_port} 不在部署节点 {hb['deployment']} 允许的端口白名单内"
+                    f"目标部署节点 {hb['deployment']} 未启用容器执行能力，无法隔离运行第三方格式插件"
                 )
-            channel_id = payload.get("channel_id")
-            if channel_id is not None and str(channel_id).strip():
-                try:
-                    validate_channel_id(str(channel_id).strip())
-                except ValueError as exc:
-                    raise DeployerValidationError(str(exc)) from None
-            rate_limit = payload.get("rate_limit_per_minute", 60)
+            op_name = payload.get("operation")
+            if op_name not in {"parse_import", "render_export"}:
+                raise DeployerValidationError("无效的格式插件操作类型")
+            entrypoint = payload.get("entrypoint")
             if (
-                isinstance(rate_limit, bool)
-                or not isinstance(rate_limit, int)
-                or not (1 <= rate_limit <= 600)
+                not isinstance(entrypoint, list)
+                or not entrypoint
+                or not all(isinstance(part, str) and part for part in entrypoint)
             ):
-                raise DeployerValidationError("限流配额必须为 1..600 之间的整数")
-            try:
-                cfg_map = validate_config_env_map(
-                    payload.get("config_values") or {}, label="config_values"
-                )
-                sec_map = validate_config_env_map(
-                    payload.get("secret_values") or {}, label="secret_values"
-                )
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
-            overlap = set(cfg_map) & set(sec_map)
-            if overlap:
+                raise DeployerValidationError("无效的格式插件入口命令")
+            digest = str(payload.get("artifact_sha256") or "")
+            if not _DIGEST_ONLY_RE.fullmatch(digest):
                 raise DeployerValidationError(
-                    f"配置项与密钥项不能包含重复环境变量名: {sorted(overlap)}"
-                )
-        elif action in {
-            "start_notification_channel_container",
-            "stop_notification_channel_container",
-            "retire_notification_channel_container",
-        }:
-            from app.modules.notifications.channel_contract import validate_channel_id
-
-            raw_cid = str(payload.get("channel_id") or "").strip()
-            try:
-                cid = validate_channel_id(raw_cid)
-            except ValueError as exc:
-                raise DeployerValidationError(str(exc)) from None
-            owned = {str(x) for x in hb.get("owned_installations") or []}
-            if f"notification_channel:{cid}" not in owned:
-                raise DeployerValidationError(
-                    f"目标通知渠道容器 {cid!r} 不由部署节点 {hb['deployment']} 纳管"
+                    "格式插件制品摘要必须为 sha256:<64位十六进制>"
                 )
         else:
             raise DeployerValidationError(f"不支持的部署动作: {action}")
@@ -2549,6 +2474,7 @@ class PluginDeployJobStore:
         requested_by_role: str,
         expected_deployment: str,
         expected_runner_id: str,
+        expected_node_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         if action not in DEPLOY_ACTIONS:
             raise DeployerValidationError(f"未知部署动作: {action}")
@@ -2560,7 +2486,14 @@ class PluginDeployJobStore:
                 (item for item in online if item["deployment"] == expected_deployment),
                 None,
             )
-            if hb is None or hb["runner_id"] != expected_runner_id:
+            if (
+                hb is None
+                or hb["runner_id"] != expected_runner_id
+                or (
+                    expected_node_id is not None
+                    and hb["node_id"] != str(expected_node_id)
+                )
+            ):
                 raise DeployerTargetChanged()
             self._validate_against_heartbeat(action, payload, hb)
             stored_payload = dict(payload)
@@ -2574,7 +2507,10 @@ class PluginDeployJobStore:
                 pending_id = target.get("pending_start_job_id")
                 if pending_id:
                     stored_payload["pending_start_job_id"] = pending_id
-            if action in {"stop_inference_container", "retire_inference_container"}:
+            if action in {"stop_inference_container", "retire_inference_container"} or (
+                action == "manage_inference_ssh"
+                and stored_payload.get("operation") in {"stop", "uninstall"}
+            ):
                 target_inst = str(stored_payload.get("installation_id") or "").strip()
                 if target_inst:
                     for existing in self.jobs():
@@ -2613,35 +2549,6 @@ class PluginDeployJobStore:
                     "未找到该实例待核查的启动作业，请刷新节点状态"
                 )
             now_iso = utc_now_iso()
-            if action == "deploy_notification_channel_container":
-                raw_secrets = stored_payload.get("secret_values")
-                secret_dict = (
-                    {str(k): str(v) for k, v in raw_secrets.items() if str(v)}
-                    if isinstance(raw_secrets, Mapping)
-                    else {}
-                )
-                stored_payload["configured_secret_keys"] = sorted(secret_dict)
-                stored_payload["secret_values"] = {}
-                if secret_dict:
-                    from app.modules.notifications.channel_crypto import (
-                        encrypt_channel_token,
-                    )
-                    from app.services.notification_channel_delivery import (
-                        channel_encryption_key,
-                    )
-
-                    key = channel_encryption_key()
-                    if not key:
-                        raise DeployerValidationError(
-                            "服务端未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加密托管通知渠道密钥"
-                        )
-                    stored_payload["encrypted_secrets"] = encrypt_channel_token(
-                        json.dumps(
-                            secret_dict, separators=(",", ":"), ensure_ascii=False
-                        ),
-                        key,
-                    )
-
             job = {
                 "id": str(uuid.uuid4()),
                 "action": action,

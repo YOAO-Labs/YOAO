@@ -19,6 +19,7 @@ apps/web/node_modules/
 **/.env
 **/.env.*
 **/*.key
+**/.backups/
 **/*.pem
 **/*.p12
 **/*.pfx

@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { adminInferenceDataChannelsApi } from "@/api/adminInferenceDataChannels";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import {
@@ -283,7 +284,7 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
       plugin_id: "yoao.trainer.demo",
       execution_mode: "container",
       artifact: `ghcr.io/yoao-labs/trainer-demo@sha256:${"a".repeat(64)}`,
-      package_path: null,
+      artifact_identity: null,
       source_tier: "third_party",
       security_profile: "strict",
       auto_enable: false,
@@ -473,21 +474,85 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("renders three-state recovery governance, read-only log button, backoff, cancel, and legacy takeover preflight", async () => {
+  it("displays verified approved_artifact summary for local_process trainers", async () => {
+    const baseEntry = makeTrainerEntry("enabled", "c".repeat(64), null, {
+      executionMode: "local_process",
+    });
+    if (baseEntry.extensionPoint !== "trainer") throw new Error("expected trainer entry");
+    const localEntry: InstalledPluginEntry = {
+      ...baseEntry,
+      raw: {
+        ...baseEntry.raw,
+        approved_artifact: {
+          node_id: "node-local-1",
+          resource_id: "node-local-1/cpu-0",
+          entrypoint: ["python3", "/opt/trainers/libreyolo/run.py"],
+          package_digest: "ab12cd34ef56" + "0".repeat(52),
+        },
+      },
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <GovernanceInstanceDetailModal
+          entry={localEntry}
+          open={true}
+          onClose={vi.fn()}
+          onApproveInferenceAssets={vi.fn()}
+          onUpdateChannel={vi.fn()}
+          onEnableEntry={vi.fn()}
+          onProbe={vi.fn()}
+          probing={false}
+          probeMessage={null}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("已核验本机包制品身份")).toBeInTheDocument();
+    expect(screen.getByText("node-local-1/cpu-0")).toBeInTheDocument();
+    expect(screen.getByText("python3 /opt/trainers/libreyolo/run.py")).toBeInTheDocument();
+    expect(screen.getByText("ab12cd34ef56…")).toBeInTheDocument();
+  });
+});
+
+describe("PluginGovernanceDetailModal (container recovery)", () => {
+  beforeEach(() => {
+    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
+      gpu_arbiter_global_mode: "enforce",
+      gpu_arbiter_rollout_enabled: true,
+      items: [],
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({ items: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("binds recovery cancellation and audited takeover to the observed installation", async () => {
     const instId = "11111111-1111-4111-8111-111111111111";
     const nodeId = "22222222-2222-4222-8222-222222222222";
     const bootId = "33333333-3333-4333-8333-333333333333";
     const containerId = "a".repeat(64);
-    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
-      items: [],
-      checked_at: null,
+    const installation = buildInstallation(instId, 3);
+    installation.installation.desired_state = "running";
+    installation.installation.intent_revision = 2;
+    installation.installation.owner_node_id = nodeId;
+    installation.installation.manifest.resource.device = "cuda";
+    installation.installation.resource = {
+      logical_device: "cuda:0",
+      gpu_resource_id: "gpu-0",
+      physical_gpu_uuid: "GPU-11111111-1111-1111-1111-111111111111",
+    };
+    const [entry] = normalizeInstalledPlugins({
+      inference: [installation],
+      trainers: [],
+      channels: [],
+      formats: [],
     });
-    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
-      items: [],
-    } as never);
     const setDesiredSpy = vi
       .spyOn(adminInferencePluginsApi, "setDesiredState")
-      .mockResolvedValue({} as never);
+      .mockResolvedValue(installation);
     const preflightSpy = vi
       .spyOn(adminPluginDeploymentsApi, "getLegacyTakeoverPreflight")
       .mockResolvedValue({
@@ -526,77 +591,9 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
       });
     const takeoverSpy = vi
       .spyOn(adminPluginDeploymentsApi, "triggerLegacyHostRebootTakeover")
-      .mockResolvedValue({
-        id: "44444444-4444-4444-8444-444444444444",
-        action: "recover_inference_container",
-        status: "queued",
-        phase: "queued",
-        created_at: "2026-12-22T06:10:00Z",
-        updated_at: "2026-12-22T06:10:00Z",
-        deployment: "gpu-host",
-        events: [],
-        requires_inspection: false,
-      });
-
-    const entry: InstalledPluginEntry = {
-      uid: `inference:${instId}`,
-      extensionPoint: "inference",
-      primaryId: instId,
-      pluginId: "libreyolo",
-      displayName: "YOLO GPU-0",
-      version: "1.0.0",
-      publisher: "yoao",
-      license: "Apache-2.0",
-      sourceTier: "official",
-      runtimeKind: "container",
-      rawStatus: "active",
-      lifecycleGroup: "active",
-      revision: 3,
-      protocolVersion: "2.0",
-      artifact: "ghcr.io/yoao/yolo@sha256:" + "b".repeat(64),
-      capabilities: ["inference", "detection"],
-      gateSummary: "运行中",
-      description: null,
-      homepage: null,
-      needsAttention: false,
-      attentionBadge: null,
-      assetApproved: true,
-      quiescedAtCurrentRevision: false,
-      raw: {
-        registry_id: instId,
-        installation: {
-          installation_id: instId,
-          status: "active",
-          revision: 3,
-          execution_mode: "container",
-          source_tier: "official",
-          endpoint_url: "http://127.0.0.1:18100",
-          desired_state: "running",
-          intent_revision: 2,
-          owner_node_id: nodeId,
-          resource: {
-            logical_device: "cuda:0",
-            gpu_resource_id: "gpu-0",
-            physical_gpu_uuid: "GPU-11111111-1111-1111-1111-111111111111",
-          },
-          manifest: {
-            plugin_id: "libreyolo",
-            version: "1.0.0",
-            publisher: "yoao",
-            license: "Apache-2.0",
-            artifact: "ghcr.io/yoao/yolo@sha256:" + "b".repeat(64),
-            sdk_compatibility: ">=1",
-            entrypoint: ["python", "-m", "plugin"],
-            capabilities: ["inference"],
-            models: [],
-            pools: {},
-            resource: { device: "cuda", memory_mb: 1024, gpu_memory_mb: 2048 },
-            allowed_asset_sources: [],
-            managed_model_compatibility: [],
-          },
-        },
-      } as never,
-    };
+      .mockResolvedValue(
+        buildJob({ action: "recover_inference_container", deployment: "gpu-host" }),
+      );
 
     const legacyStatus: PluginDeployerStatusOut = {
       available: true,
@@ -644,13 +641,13 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
       <QueryClientProvider client={qc}>
         <GovernanceInstanceDetailModal
           entry={entry}
-          open={true}
+          open
+          isSuperAdmin
           deployerStatus={legacyStatus}
           onViewContainerLogs={onViewLogs}
           onClose={vi.fn()}
           onApproveInferenceAssets={vi.fn()}
           onUpdateChannel={vi.fn()}
-          onEnableEntry={vi.fn()}
           onProbe={vi.fn()}
           probing={false}
           probeMessage={null}
@@ -664,7 +661,7 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
     expect(screen.getByText("阻塞：缺少启动 ID")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "查看容器日志（只读）" }));
-    expect(onViewLogs).toHaveBeenCalledTimes(1);
+    expect(onViewLogs).toHaveBeenCalledWith(entry);
 
     fireEvent.click(screen.getByRole("button", { name: "只读预检存量接管" }));
     await waitFor(() => {
@@ -673,7 +670,12 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "授权一次性接管并写入新启动 ID" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认超管一次性接管" }));
+    expect(takeoverSpy).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/审计原因/), { target: { value: "   " } });
+    const confirm = screen.getByRole("button", { name: "确认超管一次性接管" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/审计原因/), { target: { value: "已核实宿主机重启" } });
+    fireEvent.click(confirm);
     await waitFor(() => {
       expect(takeoverSpy).toHaveBeenCalledWith(
         instId,
@@ -684,13 +686,109 @@ describe("PluginGovernanceDetailModal (trainer executor qualification)", () => {
           owner_node_id: nodeId,
           current_host_boot_id: bootId,
           deployment: "gpu-host",
+          reason: "已核实宿主机重启",
         }),
       );
     });
 
+    await screen.findByText(/已签发一次性存量接管任务/);
     fireEvent.click(screen.getByRole("button", { name: "取消自动恢复" }));
     await waitFor(() => {
       expect(setDesiredSpy).toHaveBeenCalledWith(instId, 3, "stopped", 2);
     });
+  });
+});
+
+describe("PluginGovernanceDetailModal (remote data channel guards)", () => {
+  beforeEach(() => {
+    vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
+      gpu_arbiter_global_mode: "enforce",
+      gpu_arbiter_rollout_enabled: true,
+      items: [],
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({ items: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("mounts single-instance data channel only for super_admin on non-retired registered inference entries", async () => {
+    const getChannelSpy = vi.spyOn(adminInferenceDataChannelsApi, "getChannel").mockResolvedValue({
+      registry_id: "registry-A",
+      name: "remote-a",
+      endpoint_url: "http://10.0.0.10:8001",
+      is_remote: true,
+      has_ssh_target: false,
+      installation_id: "A",
+      connection_state: "return_unreachable",
+      channel_epoch: 1,
+      active_input_grants: 0,
+      reachability: {
+        platform_to_model_ok: true,
+        platform_to_model_detail: "HTTP 200",
+        model_to_input_ok: false,
+        model_to_input_mode: "blocked",
+        model_to_input_detail: "未配置",
+      },
+    });
+    const listChannelsSpy = vi.spyOn(adminInferenceDataChannelsApi, "listChannels");
+
+    const active = normalizeInstalledPlugins({
+      inference: [buildInstallation("A", 1, "active")],
+      trainers: [],
+      channels: [],
+      formats: [],
+    })[0];
+    const retired = normalizeInstalledPlugins({
+      inference: [buildInstallation("R", 1, "retired")],
+      trainers: [],
+      channels: [],
+      formats: [],
+    })[0];
+    const unregisteredRaw = buildInstallation("U", 1, "active");
+    unregisteredRaw.registry_id = "";
+    const unregistered = normalizeInstalledPlugins({
+      inference: [unregisteredRaw],
+      trainers: [],
+      channels: [],
+      formats: [],
+    })[0];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderModal = (entry: InstalledPluginEntry, isSuperAdmin: boolean) => (
+      <QueryClientProvider client={qc}>
+        <GovernanceInstanceDetailModal
+          entry={entry}
+          open
+          isSuperAdmin={isSuperAdmin}
+          onClose={vi.fn()}
+          onApproveInferenceAssets={vi.fn()}
+          onUpdateChannel={vi.fn()}
+          onProbe={vi.fn()}
+          probing={false}
+          probeMessage={null}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderModal(active, false));
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).toBeNull();
+
+    rerender(renderModal(retired, true));
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).toBeNull();
+
+    rerender(renderModal(unregistered, true));
+    expect(screen.queryByRole("region", { name: "样本回程诊断" })).toBeNull();
+
+    rerender(renderModal(active, true));
+    expect(screen.getByRole("region", { name: "样本回程诊断" })).toBeInTheDocument();
+    expect(getChannelSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看回程诊断" }));
+    await waitFor(() => {
+      expect(getChannelSpy).toHaveBeenCalledWith("registry-A", expect.any(AbortSignal));
+    });
+    expect(listChannelsSpy).not.toHaveBeenCalled();
   });
 });

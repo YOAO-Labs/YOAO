@@ -438,8 +438,9 @@ class TrainingRemoteChannelStore:
         self,
         node_id: str,
         *,
-        remote_bind_port: int,
+        remote_bind_port: int = 0,
         ttl_seconds: int = DEFAULT_CHANNEL_TTL_SECONDS,
+        remote_node_id: str | None = None,
         ssh_host: str | None = None,
         ssh_port: int | None = None,
         ssh_username: str | None = None,
@@ -459,11 +460,11 @@ class TrainingRemoteChannelStore:
         if (
             isinstance(remote_bind_port, bool)
             or not isinstance(remote_bind_port, int)
-            or not (1024 <= remote_bind_port <= 65535)
+            or not (remote_bind_port == 0 or 1024 <= remote_bind_port <= 65535)
         ):
             raise TrainingChannelError(
                 "invalid_remote_bind_port",
-                "受限训练转发端口必须在 1024..65535 之间。",
+                "受限训练转发端口必须为 0（自动分配）或 1024..65535 之间。",
                 status_code=422,
             )
         bounded_ttl = max(60, min(int(ttl_seconds), MAX_CHANNEL_TTL_SECONDS))
@@ -474,6 +475,7 @@ class TrainingRemoteChannelStore:
             record: dict[str, Any] = {
                 "node_id": cleaned_node,
                 "remote_node": True,
+                "remote_node_id": remote_node_id or prev.get("remote_node_id"),
                 "channel_epoch": int(prev.get("channel_epoch") or 0) + 1,
                 "state": "authorized",
                 "remote_bind_host": "127.0.0.1",
@@ -512,6 +514,7 @@ class TrainingRemoteChannelStore:
         consumer_probe_ok: bool | None = None,
         control_path_verified: bool | None = None,
         owner_runner_id: str | None = None,
+        remote_bind_port: int | None = None,
     ) -> dict[str, Any] | None:
         cleaned_node = _validate_node_id(node_id)
         with self.lock():
@@ -523,6 +526,7 @@ class TrainingRemoteChannelStore:
                 state=state,
                 forwarder_pid=forwarder_pid,
                 reason=reason,
+                remote_bind_port=remote_bind_port,
                 consumer_probe_ok=consumer_probe_ok,
                 control_path_verified=control_path_verified,
                 owner_runner_id=owner_runner_id,

@@ -1,7 +1,9 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { FormatDescriptor } from "@/api/maskFormats";
+import { useAuthStore } from "@/stores/authStore";
 
 const { listFormats, initImportUpload, preflightImport, executeImport } = vi.hoisted(() => ({
   listFormats: vi.fn(),
@@ -35,7 +37,7 @@ function makeFormat(
     format_id: formatId,
     label,
     description: opts.description ?? null,
-    source_tier: opts.runtime === "remote" ? "official" : "builtin",
+    source_tier: opts.runtime === "stdio" ? "official" : "builtin",
     runtime: opts.runtime ?? "in_process",
     adapter_version: "1.0.0",
     manifest_version: "1",
@@ -72,7 +74,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
       }),
       makeFormat("labelme-json", "LabelMe JSON", {
         description: "LabelMe 2D JSON 格式插件。",
-        runtime: "remote",
+        runtime: "stdio",
         accept: [],
         options: {
           type: "object",
@@ -122,7 +124,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
       }),
       makeFormat("strict-import", "Strict Import", {
         description: "带必填选项的导入格式。",
-        runtime: "remote",
+        runtime: "stdio",
         accept: [".json"],
         options: {
           type: "object",
@@ -300,7 +302,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
     const user = userEvent.setup();
     listFormats.mockResolvedValueOnce([
       makeFormat("evil-plugin", "Evil Plugin", {
-        runtime: "remote",
+        runtime: "stdio",
         accept: [".json"],
         options: {
           type: "object",
@@ -382,7 +384,7 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
         group_label: "LabelMe",
         group_description: "LabelMe 格式族",
         source_tier: "official",
-        runtime: "remote",
+        runtime: "stdio",
         adapter_version: "2.0.0",
         manifest_version: "1",
         media_types: ["image"],
@@ -433,5 +435,75 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
     const optionsSection = screen.getByTestId("mask-import-format-options");
     expect(within(optionsSection).getByLabelText("忽略不支持形状")).toBeInTheDocument();
     expect(within(optionsSection).queryByLabelText("包含原始图像")).toBeNull();
+  });
+
+  afterEach(() => {
+    useAuthStore.getState().logout();
+  });
+
+  it("renders role-aware format plugin market links, closes modal before navigating, and stays safe without Router", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u1",
+      name: "Admin",
+      email: "admin@test.local",
+      role: "super_admin",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+
+    function LocationEcho() {
+      const loc = useLocation();
+      return <output data-testid="loc">{`${loc.pathname}${loc.search}`}</output>;
+    }
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/projects/p1"]}>
+        <LocationEcho />
+        <MaskFormatImportWizard open projectId="p1" onClose={onClose} />
+      </MemoryRouter>,
+    );
+
+    const adminLink = await screen.findByRole("link", { name: "接入自定义格式插件" });
+    expect(adminLink).toHaveAttribute("href", "/plugins?cat=format_adapter");
+    await user.click(adminLink);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("loc")).toHaveTextContent("/plugins?cat=format_adapter");
+    unmount();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u2",
+      name: "PM",
+      email: "pm@test.local",
+      role: "project_admin",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    const onCloseNoRouter = vi.fn();
+    const { unmount: unmountPm } = render(
+      <MaskFormatImportWizard open projectId="p1" onClose={onCloseNoRouter} />,
+    );
+    const pmLink = await screen.findByRole("link", { name: "查看可用格式插件" });
+    expect(pmLink).toHaveAttribute("href", "/plugins?cat=format_adapter");
+    await user.click(pmLink);
+    expect(onCloseNoRouter).toHaveBeenCalledTimes(1);
+    unmountPm();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u3",
+      name: "Emp",
+      email: "emp@test.local",
+      role: "employee",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    render(<MaskFormatImportWizard open projectId="p1" onClose={() => {}} />);
+    await screen.findByLabelText("格式");
+    expect(screen.queryByRole("link", { name: /格式插件/ })).toBeNull();
   });
 });

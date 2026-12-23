@@ -14,6 +14,7 @@ from yoao_lifecycle_contract import (
 )
 from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
 from yoao_inference.host_guard import InferenceHostDenied
+from yoao_inference.plugin_credential_crypto import validate_plugin_token_plaintext
 from yoao_inference.gpu.policy import (
     direct_remote_gpu_collides_with_local,
     observed_gpu_device_uuids,
@@ -766,6 +767,8 @@ def _validate_direct_boot_id(residency: BackendResidency) -> str:
         type(boot_id) is not str
         or not boot_id
         or len(boot_id) > 128
+        or not boot_id.isascii()
+        or not boot_id.isprintable()
         or boot_id.strip() != boot_id
     ):
         raise PluginObservationRejected("residency boot_id is missing or invalid")
@@ -777,6 +780,16 @@ def _direct_terminal_drain_supported(setup: dict[str, Any]) -> bool:
     return type(terminal) is dict and (
         terminal.get("terminal_drain_endpoint") == "/lifecycle/terminal-drain"
     )
+
+
+def _require_unbound_service(setup: dict[str, Any]) -> None:
+    if any(
+        setup.get(key) is not None
+        for key in ("registry_id", "gpu_resource_id", "physical_gpu_uuid")
+    ):
+        raise PluginObservationRejected(
+            "服务已绑定受管实例，不能按地址重复登记。请从原安装启用项目，或连接独立启动的服务。"
+        )
 
 
 def derive_direct_plugin_observation(
@@ -803,6 +816,7 @@ def derive_direct_plugin_observation(
         raise PluginObservationRejected(
             "backend protocol differs from the supported version"
         )
+    _require_unbound_service(setup)
     identity = setup.get("plugin_identity")
     if (
         type(identity) is not dict
@@ -949,7 +963,6 @@ def verify_direct_endpoint_observation(
     healthy: bool,
     health: Any,
     setup: Any,
-    for_drain: bool = False,
     gpu_config: GPUAuthoritySettings | None = None,
 ) -> dict[str, Any]:
     """Validate live facts for an already-frozen D1 direct plugin installation."""
@@ -973,6 +986,7 @@ def verify_direct_endpoint_observation(
         raise PluginObservationRejected(
             "backend protocol differs from the supported version"
         )
+    _require_unbound_service(setup)
     if setup.get("plugin_identity") != {
         "plugin_id": manifest.plugin_id,
         "version": manifest.version,
@@ -1015,13 +1029,12 @@ def verify_direct_endpoint_observation(
     ):
         raise PluginObservationRejected("asset_manifest_sha256 differs from manifest")
     validate_manifest_capabilities(manifest)
-    if not for_drain:
-        if not _model_capabilities_match(manifest, setup.get("models")):
-            raise PluginObservationRejected("model capabilities differ from manifest")
-        if not _pool_topology_matches(manifest, setup.get("pool_topology")):
-            raise PluginObservationRejected("pool topology differs from manifest")
-        if not _pool_topology_matches(manifest, health.get("pool_topology")):
-            raise PluginObservationRejected("live pool topology differs from manifest")
+    if not _model_capabilities_match(manifest, setup.get("models")):
+        raise PluginObservationRejected("model capabilities differ from manifest")
+    if not _pool_topology_matches(manifest, setup.get("pool_topology")):
+        raise PluginObservationRejected("pool topology differs from manifest")
+    if not _pool_topology_matches(manifest, health.get("pool_topology")):
+        raise PluginObservationRejected("live pool topology differs from manifest")
     try:
         residency = _parse_residency(health.get("residency"))
     except (TypeError, ValueError):
@@ -1049,61 +1062,6 @@ def verify_direct_endpoint_observation(
     }
 
 
-async def observe_direct_plugin_registration(
-    db,
-    reserved: PluginInstallationResponse,
-    request: RegisterDirectPluginRequest,
-) -> dict[str, Any]:
-    registry = await InferenceTopologyData(db).registry_facts(reserved.registry_id)
-    if registry is None:
-        raise PluginObservationRejected("reserved registry no longer exists")
-    client = HealthObservationClient(db, registry)
-    challenge = secrets.token_hex(32)
-    healthy, health = await client.health_meta(gpu_health_challenge=challenge)
-    try:
-        setup = await client.setup()
-    except Exception:
-        raise PluginObservationRejected("authenticated setup unavailable") from None
-    return derive_direct_plugin_observation(
-        request,
-        endpoint=registry.url,
-        challenge=challenge,
-        healthy=healthy,
-        health=health,
-        setup=setup,
-    )
-
-
-def _infer_external_device(
-    health: dict[str, Any], setup: dict[str, Any]
-) -> tuple[str, str]:
-    runtime = setup.get("runtime_info")
-    compute = health.get("compute")
-    if isinstance(runtime, dict) and runtime.get("device") in {"cpu", "cuda"}:
-        device = str(runtime["device"])
-        logical = (
-            str(compute.get("configured_device"))
-            if isinstance(compute, dict)
-            and isinstance(compute.get("configured_device"), str)
-            else device
-        )
-        return device, logical
-    if isinstance(compute, dict):
-        eff = compute.get("effective_device") or compute.get("configured_device")
-        if isinstance(eff, str) and eff.strip():
-            lowered = eff.strip().lower()
-            if (
-                lowered == "cuda"
-                or lowered.startswith("cuda:")
-                or lowered.startswith("gpu")
-            ):
-                return "cuda", eff.strip()
-            return "cpu", eff.strip()
-    if isinstance(health.get("gpu_info"), dict) and health["gpu_info"]:
-        return "cuda", "cuda"
-    return "cpu", "cpu"
-
-
 def _derive_suggested_name(
     normalized_url: str, setup: dict[str, Any], models: list[dict[str, Any]]
 ) -> str:
@@ -1127,34 +1085,16 @@ def _derive_suggested_name(
     return f"{host}:{parsed.port}" if parsed.port else host
 
 
-def _check_external_gpu_boundary(
-    *,
-    device: str,
-    health: dict[str, Any],
-    gpu_config: GPUAuthoritySettings,
-) -> None:
-    if device != "cuda":
-        return
-    if gpu_config.gpu_arbiter_resources:
-        if direct_remote_gpu_collides_with_local(health, config=gpu_config):
-            raise PluginLocalGPUCollision(
-                "external GPU service collides with a locally managed GPU arbiter resource or unverifiable index:* host GPU config"
-            )
-        if not observed_gpu_device_uuids(health):
-            raise PluginLocalGPUCollision(
-                "external GPU service must report gpu_info.device_uuid when local GPU arbiter resources are configured"
-            )
-
-
 async def inspect_inference_address(
     *,
     raw_address: str,
     auth_token: str | None = None,
-    private_host_allowlist: list[str] | tuple[str, ...] = (),
-    loopback_host_allowlist: list[str] | tuple[str, ...] = (),
-    effective_security_profile: str = "strict",
+    security_profile: str = "default",
+    trusted_internal_networks: list[str] | tuple[str, ...] = (),
     timeout_seconds: float = 10.0,
     gpu_config: GPUAuthoritySettings | None = None,
+    registration: RegisterDirectPluginRequest | None = None,
+    expected_installation: PluginInstallationResponse | None = None,
 ) -> dict[str, Any]:
     """Normalize, guard, and live-inspect an inference service via /health and /setup.
 
@@ -1170,6 +1110,7 @@ async def inspect_inference_address(
         is_loopback_url,
         is_running_in_container,
         normalize_inference_address,
+        resolve_inference_security_profile,
         resolve_pinned_inference_ips,
     )
     from yoao_protocol_v2.lifecycle import (
@@ -1178,29 +1119,14 @@ async def inspect_inference_address(
     )
 
     normalized_url = normalize_inference_address(raw_address)
-    enforce_allowlists = effective_security_profile == "strict"
+    effective_profile = resolve_inference_security_profile(security_profile)
     resolve_pinned_inference_ips(
         normalized_url,
-        private_host_allowlist=private_host_allowlist,
-        loopback_host_allowlist=loopback_host_allowlist,
-        enforce_private_and_loopback=enforce_allowlists,
+        security_profile=effective_profile,
+        trusted_internal_networks=trusted_internal_networks,
     )
 
-    token = (
-        auth_token.strip()
-        if isinstance(auth_token, str) and auth_token.strip()
-        else None
-    )
-    headers: dict[str, str] = {"Cache-Control": "no-cache"}
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-
-    transport = build_pinned_http_transport(
-        private_host_allowlist=private_host_allowlist,
-        loopback_host_allowlist=loopback_host_allowlist,
-        enforce_private_and_loopback=enforce_allowlists,
-    )
-    challenge = secrets.token_hex(32)
+    token = auth_token
     started = time.monotonic()
 
     def _base(
@@ -1216,12 +1142,10 @@ async def inspect_inference_address(
             "latency_ms": max(0, int((time.monotonic() - started) * 1000)),
             "status_code": status_code,
             "message": message,
-            "registration_mode": None,
             "requires_auth": token is not None
             or status in {"auth_required", "auth_failed"},
-            "strict_auth_required": effective_security_profile == "strict"
-            and token is None,
-            "effective_security_profile": effective_security_profile,
+            "strict_auth_required": effective_profile == "strict" and token is None,
+            "security_profile": effective_profile,
             "suggested_name": None,
             "plugin_id": None,
             "version": None,
@@ -1236,6 +1160,22 @@ async def inspect_inference_address(
             "missing_capabilities": missing_capabilities or [],
         }
 
+    headers = {"Cache-Control": "no-cache"}
+    if token is not None:
+        try:
+            validate_plugin_token_plaintext(token)
+        except ValueError:
+            return _base(
+                status="auth_failed",
+                message="访问令牌格式无效，请检查空格和不可见字符。",
+            )
+        headers["Authorization"] = f"Bearer {token}"
+
+    transport = build_pinned_http_transport(
+        security_profile=effective_profile,
+        trusted_internal_networks=trusted_internal_networks,
+    )
+    challenge = secrets.token_hex(32)
     try:
         async with httpx.AsyncClient(
             transport=transport,
@@ -1249,13 +1189,6 @@ async def inspect_inference_address(
                 params={GPU_HEALTH_CHALLENGE_QUERY_PARAM: challenge},
                 headers=health_headers,
             )
-            response_challenge: str | None = challenge
-            if health_resp.status_code in {400, 422}:
-                health_resp = await client.get(
-                    f"{normalized_url}/health",
-                    headers=headers,
-                )
-                response_challenge = None
             if health_resp.status_code in {401, 403}:
                 if token is not None:
                     return _base(
@@ -1296,13 +1229,9 @@ async def inspect_inference_address(
                     message="目标服务 /health 响应格式无效。",
                     missing_capabilities=["/health 必须返回 JSON 对象"],
                 )
-            echoed = (
-                health_resp.headers.get(GPU_HEALTH_CHALLENGE_HEADER)
-                if response_challenge is not None
-                else None
-            )
-            if echoed and echoed == response_challenge:
-                health = {**health, GPU_HEALTH_CHALLENGE_ECHO_MARKER: echoed}
+            health.pop(GPU_HEALTH_CHALLENGE_ECHO_MARKER, None)
+            if health_resp.headers.get_list(GPU_HEALTH_CHALLENGE_HEADER) == [challenge]:
+                health[GPU_HEALTH_CHALLENGE_ECHO_MARKER] = challenge
 
             setup_resp = await client.get(f"{normalized_url}/setup", headers=headers)
             if setup_resp.status_code in {401, 403}:
@@ -1377,39 +1306,21 @@ async def inspect_inference_address(
 
     raw_models = setup.get("models")
     has_explicit_models = isinstance(raw_models, list) and len(raw_models) > 0
-    caps = extract_capabilities(setup)
-    has_legacy_caps = any(
-        (
-            bool(setup.get("is_interactive")),
-            bool(setup.get("supported_prompts")),
-            bool(setup.get("supported_trackers")),
-            bool(setup.get("supported_geometric_outputs")),
-            bool(setup.get("supported_text_outputs")),
-            bool(setup.get("model_version")),
-        )
-    )
-    if not has_explicit_models and not has_legacy_caps:
-        missing_capabilities.append(
-            "/setup 未声明任何可用模型 (models) 或推理能力，不注册空实例"
-        )
+    if not has_explicit_models:
+        missing_capabilities.append("/setup 缺少有效的 models 能力声明")
+    identity = setup.get("plugin_identity")
+    if not isinstance(identity, dict):
+        missing_capabilities.append("/setup 缺少 plugin_identity 声明")
     if missing_capabilities:
         return _base(
             status="incompatible",
             status_code=200,
-            message="服务协议不兼容或缺少必要能力，无法注册。",
+            message="服务协议不兼容或缺少必要能力，无法连接。",
             missing_capabilities=missing_capabilities,
         )
 
-    device, logical_device = _infer_external_device(health, setup)
+    caps = extract_capabilities(setup)
     effective_gpu_config = gpu_config or _direct_gpu_settings()
-
-    registration_mode = "external_backend"
-    plugin_id: str | None = None
-    version: str | None = (
-        str(health.get("model_version"))
-        if isinstance(health.get("model_version"), str) and health.get("model_version")
-        else None
-    )
     observed_compat: list[dict[str, Any]] = []
     managed_eval_supported = setup.get("managed_evaluation") is True
     asset_sha = (
@@ -1425,62 +1336,47 @@ async def inspect_inference_address(
     except PluginObservationRejected:
         observed_compat = []
 
-    identity = setup.get("plugin_identity")
-    if isinstance(identity, dict):
-        if isinstance(identity.get("plugin_id"), str):
-            plugin_id = identity["plugin_id"]
-        if isinstance(identity.get("version"), str):
-            version = identity["version"]
+    try:
+        facts = {
+            "endpoint": normalized_url,
+            "challenge": challenge,
+            "healthy": True,
+            "health": health,
+            "setup": setup,
+            "gpu_config": effective_gpu_config,
+        }
+        if expected_installation is not None:
+            verify_direct_endpoint_observation(expected_installation, **facts)
+        observed = derive_direct_plugin_observation(
+            registration
+            or RegisterDirectPluginRequest(name="inspect", url=normalized_url),
+            **facts,
+        )
+    except PluginLocalGPUCollision as exc:
+        return _base(
+            status="gpu_collision",
+            status_code=409,
+            message=str(exc),
+        )
+    except PluginObservationRejected as exc:
+        return _base(
+            status="incompatible",
+            status_code=200,
+            message=str(exc),
+            missing_capabilities=[str(exc)],
+        )
 
-    if token is not None and len(token) >= 32 and isinstance(identity, dict):
-        try:
-            probe_request = RegisterDirectPluginRequest(
-                name="inspect",
-                url=normalized_url,
-                auth_token=token,
-            )
-            observed = derive_direct_plugin_observation(
-                probe_request,
-                endpoint=normalized_url,
-                challenge=challenge,
-                healthy=True,
-                health=health,
-                setup=setup,
-                gpu_config=effective_gpu_config,
-            )
-            registration_mode = "direct_plugin"
-            plugin_id = observed["manifest"]["plugin_id"]
-            version = observed["manifest"]["version"]
-            device = observed["manifest"]["resource"]["device"]
-            logical_device = observed["resource"]["logical_device"]
-        except PluginLocalGPUCollision as exc:
-            return _base(
-                status="gpu_collision",
-                status_code=409,
-                message=str(exc),
-            )
-        except PluginObservationRejected:
-            registration_mode = "external_backend"
-
-    if registration_mode == "external_backend":
-        try:
-            _check_external_gpu_boundary(
-                device=device,
-                health=health,
-                gpu_config=effective_gpu_config,
-            )
-        except PluginLocalGPUCollision as exc:
-            return _base(
-                status="gpu_collision",
-                status_code=409,
-                message=str(exc),
-            )
+    plugin_id = observed["manifest"]["plugin_id"]
+    version = observed["manifest"]["version"]
+    device = observed["manifest"]["resource"]["device"]
+    logical_device = observed["resource"]["logical_device"]
 
     models_list = list(caps.get("models") or [])
     result = _base(status="ready", status_code=200)
+    if registration is not None:
+        result["evidence"] = observed
     result.update(
         {
-            "registration_mode": registration_mode,
             "suggested_name": _derive_suggested_name(
                 normalized_url, setup, models_list
             ),
@@ -1502,8 +1398,6 @@ async def inspect_inference_address(
 async def observe_direct_plugin_endpoint(
     db,
     installation: PluginInstallationResponse,
-    *,
-    for_drain: bool = False,
 ) -> dict[str, Any]:
     registry = await InferenceTopologyData(db).registry_facts(installation.registry_id)
     if registry is None:
@@ -1522,7 +1416,6 @@ async def observe_direct_plugin_endpoint(
         healthy=healthy,
         health=health,
         setup=setup,
-        for_drain=for_drain,
     )
 
 
@@ -1601,6 +1494,12 @@ async def probe_plugin_installation(
     mismatch_reason = None
     if item.execution_mode == "direct":
         try:
+            if item.status == "active":
+                activation = registry.extra_params["plugin_lifecycle"]["activation"]
+                if activation["boot_id"] != boot_id:
+                    raise PluginObservationRejected(
+                        "direct plugin boot identity changed"
+                    )
             verify_direct_endpoint_observation(
                 installation,
                 endpoint=registry.url,

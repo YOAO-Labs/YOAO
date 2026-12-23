@@ -570,11 +570,20 @@ class FixtureInferenceServices:
         }
         atomic_json(self.marker_path, marker)
         self.control_path = control_directory / "control.sock"
+        backend_env = self.backend.environment()
         environment = {
             key: os.environ[key]
             for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "PYTHONPATH")
             if key in os.environ
         }
+        yoao_data_dir = backend_env.get("YOAO_DATA_DIR", "").strip()
+        if yoao_data_dir:
+            environment["YOAO_INFERENCE_KEY_FILE"] = str(
+                Path(yoao_data_dir)
+                / "derived-capabilities"
+                / "inference"
+                / "inference.key"
+            )
         script = self.code_root / "scripts/fixture_inference_services.py"
         self.process = subprocess.Popen(
             [sys.executable, str(script), "--serve"],
@@ -596,7 +605,6 @@ class FixtureInferenceServices:
         self.record = {**marker, **handle, "phase": "running"}
         atomic_json(self.marker_path, self.record)
         values = self._credentials
-        backend_env = self.backend.environment()
         minio_endpoint = backend_env.get("MINIO_ENDPOINT", "")
         minio_use_ssl = str(backend_env.get("MINIO_USE_SSL", "")).lower() in {
             "1",

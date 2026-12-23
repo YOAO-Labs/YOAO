@@ -1106,23 +1106,25 @@ def fixture_provider_host(owner):
 
 def require_broker_idle(queue, paused_run_ids):
     """Keep passive bindings and sealed workers' expiring heartbeat metadata."""
-    heartbeats = [
-        f"celery:hb:aap-fixture-{uuid.UUID(run_id).hex}-{kind}@127.0.0.1"
+    workers = [
+        f"aap-fixture-{uuid.UUID(run_id).hex}-{kind}@127.0.0.1"
         for run_id in paused_run_ids
         for kind in ("media", "pyramid")
     ]
     blocked = queue.eval_ro(
         """
         local bindings = '_kombu.binding.'
-        local heartbeats = {}
-        for _, key in ipairs(ARGV) do heartbeats[key] = true end
+        local workers = {}
+        for _, worker in ipairs(ARGV) do workers[worker] = true end
         for _, key in ipairs(redis.call('KEYS', '*')) do
             local kind = redis.call('TYPE', key).ok
             local passive = kind == 'set'
                 and string.sub(key, 1, string.len(bindings)) == bindings
-            if not passive and heartbeats[key] and kind == 'string' then
-                passive = redis.call('PTTL', key) > 0
-                    and string.match(redis.call('GET', key), '^%d+$') ~= nil
+            if not passive and kind == 'string' and redis.call('PTTL', key) > 0 then
+                local worker = string.match(key, '^celery:hb[^:]*:(.+)$')
+                if worker and workers[worker] then
+                    passive = true
+                end
             end
             if not passive then
                 local size = -1
@@ -1139,11 +1141,12 @@ def require_broker_idle(queue, paused_run_ids):
         return {}
         """,
         0,
-        *heartbeats,
+        *workers,
     )
     if blocked:
         error = ContractError("raster_queue_not_empty")
         error.broker_observation = {
+            "key": blocked[0].decode("utf-8", errors="replace"),
             "key_hex": blocked[0].hex(),
             "type": blocked[1].decode("ascii"),
             "size": blocked[2],

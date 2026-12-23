@@ -265,8 +265,25 @@ async def claim(
             status_code=403, detail="预览执行器令牌仅限绑定槽位使用，禁止跨槽领取"
         )
     result = await service.claim(db, body, training_authority=training_authority)
+    approved_local_plugins: list[dict] = []
+    if db is not None and hasattr(db, "scalar"):
+        from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+
+        rt = body.runtime if isinstance(body.runtime, dict) else {}
+        node_id = getattr(identity, "node_id", None) or (
+            str(rt.get("node_id") or "").strip() or None
+        )
+        approved_local_plugins = await TrainerPluginsPostgresData(
+            db
+        ).list_approved_local_artifacts(
+            node_id=node_id,
+            resource_id=None,
+        )
     await db.commit()
-    return {"assignment": result}
+    return {
+        "assignment": result,
+        "approved_local_plugins": approved_local_plugins,
+    }
 
 
 @executor_router.post(

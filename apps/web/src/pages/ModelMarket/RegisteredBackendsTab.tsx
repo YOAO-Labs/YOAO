@@ -230,7 +230,8 @@ export function RegisteredBackendsTab(): ReactNode {
   const showIssuesTab = isSuperAdmin && (issueCount > 0 || url.registryView === "issues");
 
   const activeTab: ActiveRegistryTab =
-    url.registryView === "projects" || url.registryView === "gpu" || url.registryView === "issues"
+    isSuperAdmin &&
+    (url.registryView === "projects" || url.registryView === "gpu" || url.registryView === "issues")
       ? url.registryView
       : "pools";
 

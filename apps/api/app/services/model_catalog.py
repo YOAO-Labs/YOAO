@@ -8,7 +8,6 @@ from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
-from yoao_protocol_v2.backend_auth import managed_provider
 from yoao_protocol_v2.model_metadata import ModelMetadataResponse, classes_digest
 from yoao_inference_contract.topology import to_record
 from yoao_inference_contract.plugin_assets import (
@@ -157,21 +156,25 @@ async def pool_asset_candidates(db, backend, model_id, variants):
         reason = plugin_asset_reason(backend.extra_params, state, model_id, variants)
         return ([backend.id] if reason is None else []), reason
     members = await topology.pool_members(pool.id)
-    if not any(
+    requires_approval = any(
         plugin_requires_asset_approval(member.registry.extra_params)
         for member in members
-    ):
-        return None, None
+    )
     active_count = sum(member.traffic_state == "active" for member in members)
     approved = []
     denied = None
+    unavailable = None
     for member in members:
         candidate = member.registry
         code, _ = backend_reason(
             candidate, pool, member, enabled=True, member_count=active_count
         )
         if code is not None:
+            if unavailable is None or code == "health_stale":
+                unavailable = code
             continue
+        if not requires_approval:
+            return None, None
         state = (
             await topology.get_plugin_asset_approval(candidate.id)
             if plugin_requires_asset_approval(candidate.extra_params)
@@ -182,7 +185,7 @@ async def pool_asset_candidates(db, backend, model_id, variants):
             approved.append(candidate.id)
         else:
             denied = denied or reason
-    return approved, None if approved else denied or "plugin_asset_unavailable"
+    return approved, None if approved else denied or unavailable
 
 
 def native_metadata(backend, model, variants):
@@ -502,10 +505,7 @@ async def list_catalog(
                 if (
                     policy is None
                     or not policy.auth_token_length_valid
-                    or (
-                        policy.auth_method != "token"
-                        and managed_provider(policy.auth_method) != "yolo"
-                    )
+                    or policy.auth_method != "token"
                 ):
                     code, reason = (
                         "authentication_required",

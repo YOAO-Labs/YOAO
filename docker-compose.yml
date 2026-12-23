@@ -1,4 +1,6 @@
 x-celery-env: &celery-env
+  YOAO_SUPERVISOR_SERVICE: worker
+  YOAO_DISABLE_DOTENV: "1"
   CELERY_BROKER_URL: ${CELERY_BROKER_URL:-}
   MINIO_ENDPOINT: ${MINIO_ENDPOINT_DOCKER:-minio:9000}
   MINIO_USE_SSL: ${MINIO_USE_SSL:-false}
@@ -64,42 +66,6 @@ x-jobs-publication-secret: &jobs-publication-secret
   type: bind
   source: ${JOBS_PUBLICATION_DATABASE_URL_FILE:-/dev/null}
   target: /run/secrets/jobs_publication_database_url
-  read_only: true
-  bind:
-    create_host_path: false
-
-x-format-adapter-key-env: &format-adapter-key-env
-  FORMAT_ADAPTER_ENCRYPTION_KEY: ${FORMAT_ADAPTER_ENCRYPTION_KEY:-}
-  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:+/run/secrets/format_adapter_encryption_key}
-
-x-format-adapter-key-secret: &format-adapter-key-secret
-  type: bind
-  source: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/format_adapter_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
-
-x-notification-channel-key-env: &notification-channel-key-env
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY:-}
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:+/run/secrets/notification_channel_encryption_key}
-
-x-notification-channel-key-secret: &notification-channel-key-secret
-  type: bind
-  source: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/notification_channel_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
-
-x-inference-plugin-key-env: &inference-plugin-key-env
-  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
-  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
-
-x-inference-plugin-key-secret: &inference-plugin-key-secret
-  type: bind
-  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/inference_plugin_encryption_key
   read_only: true
   bind:
     create_host_path: false
@@ -223,7 +189,6 @@ services:
       TEST_DATABASE_URL: ""
       PLAYWRIGHT_E2E_DATABASE_URL: ""
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
@@ -272,9 +237,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *format-adapter-key-env,
-          *notification-channel-key-env,
-          *inference-plugin-key-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
       NOTIFICATION_PUBLISH_DATABASE_URL_FILE: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:+/run/secrets/notification_publish_database_url}
@@ -284,18 +246,14 @@ services:
       ASSETS_MEDIA_NATIVE_IMAGE_STORAGE_TOKEN_FILE: ${ASSETS_MEDIA_NATIVE_IMAGE_STORAGE_TOKEN_FILE:+/run/secrets/assets_media_native_image_storage_token}
       MIGRATION_DATABASE_URL: ""
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
       TRAINING_ENABLED: ${TRAINING_ENABLED:-false}
-      TRAINING_EXECUTOR_TOKEN: ${TRAINING_EXECUTOR_TOKEN:-}
       TRAINING_NODE_ID: ${TRAINING_NODE_ID:-local}
       TRAINING_GPU_UUID: ${TRAINING_GPU_UUID:-}
       TRAINING_CATALOG_JSON: ${TRAINING_CATALOG_JSON:-{}}
       CONNECTOR_HOST_ALLOWLIST: ${CONNECTOR_HOST_ALLOWLIST:-}
-      FORMAT_ADAPTER_HOST_ALLOWLIST: ${FORMAT_ADAPTER_HOST_ALLOWLIST:-}
-      FORMAT_ADAPTER_ALLOW_INSECURE_HTTP_HOSTS: ${FORMAT_ADAPTER_ALLOW_INSECURE_HTTP_HOSTS:-}
       STORAGE_FILESYSTEM_ROOTS: "${STORAGE_FILESYSTEM_ROOTS:-{}}"
       STORAGE_SFTP_ROOTS: "${STORAGE_SFTP_ROOTS:-{}}"
       GPU_ARBITER_MODE: ${GPU_ARBITER_MODE:-off}
@@ -309,6 +267,7 @@ services:
       IMAGE_PYRAMID_GC_GRACE_HOURS: ${IMAGE_PYRAMID_GC_GRACE_HOURS:-24}
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
+      YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
     volumes:
       - *jobs-publication-secret
@@ -319,9 +278,6 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
-      - *format-adapter-key-secret
-      - *notification-channel-key-secret
-      - *inference-plugin-key-secret
       - type: bind
         source: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:-/dev/null}
         target: /run/secrets/notification_publish_database_url
@@ -335,6 +291,7 @@ services:
         bind:
           create_host_path: false
       - ./data/duckdb:/var/lib/duckdb
+      - ${YOAO_DATA_DIR:-./data}/derived-capabilities/notification:/run/yoao/notification:ro
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
       - /app/.venv
@@ -365,7 +322,6 @@ services:
       <<: [*celery-env, *assets-celery-image-env, *assets-source-read-env, *assets-source-write-env]
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
@@ -415,10 +371,9 @@ services:
       dockerfile: infra/docker/Dockerfile.api
     command: celery -A app.workers.celery_app worker -l info -Q gpu.control --concurrency=1 --prefetch-multiplier=1
     environment:
-      <<: [*celery-env, *inference-plugin-key-env]
+      <<: *celery-env
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
@@ -431,7 +386,6 @@ services:
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
     volumes:
-      - *inference-plugin-key-secret
       - ./apps/api:/app
       - /app/.venv
       - type: bind
@@ -476,12 +430,10 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *inference-plugin-key-env,
         ]
       ASSETS_MASK_CONTENT_URL: ${ASSETS_MASK_CONTENT_URL:-}
       ASSETS_MASK_CONTENT_TOKEN: ${ASSETS_MASK_CONTENT_TOKEN:-}
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
@@ -501,7 +453,6 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
-      - *inference-plugin-key-secret
       - ./data/duckdb:/var/lib/duckdb
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
@@ -544,10 +495,8 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *inference-plugin-key-env,
         ]
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
@@ -564,7 +513,6 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
-      - *inference-plugin-key-secret
       - ./data/duckdb:/var/lib/duckdb
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
@@ -600,11 +548,9 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *format-adapter-key-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
@@ -612,8 +558,6 @@ services:
       GPU_ARBITER_ROLLOUT_ENABLED: ${GPU_ARBITER_ROLLOUT_ENABLED:-false}
       GPU_ARBITER_RESOURCES_JSON: ${GPU_ARBITER_RESOURCES_JSON:-{}}
       GPU_ARBITER_RESIDENCY_COOLDOWN_SECONDS: ${GPU_ARBITER_RESIDENCY_COOLDOWN_SECONDS:-30}
-      FORMAT_ADAPTER_HOST_ALLOWLIST: ${FORMAT_ADAPTER_HOST_ALLOWLIST:-}
-      FORMAT_ADAPTER_ALLOW_INSECURE_HTTP_HOSTS: ${FORMAT_ADAPTER_ALLOW_INSECURE_HTTP_HOSTS:-}
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
     volumes:
       - *jobs-publication-secret
@@ -621,7 +565,6 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
-      - *format-adapter-key-secret
       - *export-execution-secret
       - ./data/duckdb:/var/lib/duckdb
       - ./apps/api:/app
@@ -690,7 +633,6 @@ services:
       NOTIFICATION_PUBLICATION_URL: ${NOTIFICATION_PUBLICATION_URL:-}
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
       ALEMBIC_AUTO_UPGRADE: "false"
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://172.17.0.1:8003","onnxtools":"http://172.17.0.1:8004","rapidocr":"http://172.17.0.1:8005"}}'
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}

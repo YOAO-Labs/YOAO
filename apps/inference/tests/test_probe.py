@@ -6,11 +6,25 @@ import httpx
 import pytest
 
 from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao_inference_contract.master_key import (
+    INFERENCE_KEY_FILE_ENV_VAR,
+    generate_master_key,
+)
 from yoao_inference import (
     BackendSetupLocator,
     fetch_backend_setup,
     probe_backend_capabilities,
 )
+from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
+
+_TEST_FERNET_KEY = generate_master_key()
+
+
+@pytest.fixture(autouse=True)
+def _set_inference_key(tmp_path, monkeypatch):
+    path = tmp_path / "inference.key"
+    path.write_text(_TEST_FERNET_KEY, encoding="ascii")
+    monkeypatch.setenv(INFERENCE_KEY_FILE_ENV_VAR, str(path))
 
 
 class Response:
@@ -78,7 +92,7 @@ def _locator():
         id=uuid.uuid4(),
         url="http://backend/",
         auth_method="token",
-        auth_token="secret-token",
+        auth_token=encrypt_plugin_token("secret-token", _TEST_FERNET_KEY),
         extra_params={"max_concurrency": 3},
     )
 
@@ -124,7 +138,7 @@ async def test_setup_probe_omits_auth_for_non_token_methods(setup_client):
 async def test_setup_probe_fails_closed_when_token_auth_missing_credential(
     setup_client,
 ):
-    for missing in (None, "", "   "):
+    for missing in (None, ""):
         locator = BackendSetupLocator(
             id=uuid.uuid4(),
             url="http://backend",

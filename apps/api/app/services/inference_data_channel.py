@@ -360,9 +360,10 @@ class InferenceDataChannelStore:
         self,
         registry_id: str | uuid.UUID,
         *,
-        remote_bind_port: int,
+        remote_bind_port: int = 0,
         ttl_seconds: int = DEFAULT_CHANNEL_TTL_SECONDS,
         installation_id: str | None = None,
+        remote_node_id: str | None = None,
         ssh_host: str | None = None,
         ssh_port: int | None = None,
         ssh_username: str | None = None,
@@ -395,11 +396,11 @@ class InferenceDataChannelStore:
         if (
             isinstance(remote_bind_port, bool)
             or not isinstance(remote_bind_port, int)
-            or not (1024 <= remote_bind_port <= 65535)
+            or not (remote_bind_port == 0 or 1024 <= remote_bind_port <= 65535)
         ):
             raise DataChannelAccessError(
                 "invalid_remote_bind_port",
-                "受限数据转发端口必须在 1024..65535 之间。",
+                "受限数据转发端口必须为 0（自动分配）或 1024..65535 之间。",
                 status_code=422,
             )
         bounded_ttl = max(60, min(int(ttl_seconds), MAX_CHANNEL_TTL_SECONDS))
@@ -411,8 +412,10 @@ class InferenceDataChannelStore:
             record: dict[str, Any] = {
                 "registry_id": reg_key,
                 "installation_id": installation_id,
+                "remote_node_id": remote_node_id or prev.get("remote_node_id"),
                 "channel_epoch": int(prev.get("channel_epoch") or 0) + 1,
                 "state": "authorized",
+                "preferred_transport": "ssh_data_channel",
                 "execution_mode": execution_mode or "uv_venv",
                 "remote_bind_host": "127.0.0.1",
                 "remote_bind_port": remote_bind_port,
@@ -420,6 +423,8 @@ class InferenceDataChannelStore:
                 "consumer_probe_ok": False,
                 "consumer_probe_namespace": None,
                 "consumer_probe_detail": None,
+                "direct_presigned_verified": False,
+                "direct_presigned_origin": prev.get("direct_presigned_origin"),
                 "owner_runner_id": owner_runner_id,
                 "owner_deployment": owner_deployment,
                 "job_id": job_id,
@@ -444,6 +449,35 @@ class InferenceDataChannelStore:
             self._write_atomic(self._channel_path(reg_key), record)
             return record
 
+    def record_direct_presigned_probe(
+        self,
+        registry_id: str | uuid.UUID,
+        *,
+        verified: bool,
+        verified_origin: str | None = None,
+        namespace: str | None = None,
+        detail: str | None = None,
+    ) -> dict[str, Any]:
+        reg_key = str(uuid.UUID(str(registry_id)))
+        with self.lock():
+            now = _utc_now()
+            current = self.get_channel(reg_key) or {
+                "registry_id": reg_key,
+                "channel_epoch": 1,
+                "state": "disconnected",
+            }
+            current["direct_presigned_verified"] = bool(verified)
+            current["direct_presigned_origin"] = verified_origin if verified else None
+            current["direct_presigned_namespace"] = namespace
+            current["direct_presigned_detail"] = detail
+            current["direct_presigned_checked_at"] = _iso(now)
+            if verified and verified_origin:
+                current["target_storage_host"] = verified_origin
+                current["preferred_transport"] = "direct_url"
+            current["updated_at"] = _iso(now)
+            self._write_atomic(self._channel_path(reg_key), current)
+            return current
+
     def update_forwarder_state(
         self,
         registry_id: str | uuid.UUID,
@@ -457,6 +491,7 @@ class InferenceDataChannelStore:
         consumer_probe_namespace: str | None = None,
         consumer_access_host: str | None = None,
         owner_runner_id: str | None = None,
+        remote_bind_port: int | None = None,
     ) -> dict[str, Any] | None:
         reg_key = str(uuid.UUID(str(registry_id)))
         with self.lock():
@@ -468,6 +503,7 @@ class InferenceDataChannelStore:
                 state=state,
                 forwarder_pid=forwarder_pid,
                 reason=reason,
+                remote_bind_port=remote_bind_port,
                 consumer_probe_ok=consumer_probe_ok,
                 consumer_probe_detail=consumer_probe_detail,
                 consumer_probe_namespace=consumer_probe_namespace,
@@ -817,6 +853,21 @@ def evaluate_backend_reachability(
             model_to_input_ok=True,
             model_to_input_mode="colocated",
             model_to_input_detail="推理实例与平台同机或同容器网络，可直接读取内部对象存储。",
+        )
+
+    if (
+        channel_doc is not None
+        and channel_doc.get("direct_presigned_verified") is True
+        and channel_doc.get("direct_presigned_origin")
+    ):
+        origin = str(channel_doc["direct_presigned_origin"])
+        return "bidirectional", ReachabilitySplitReport(
+            platform_to_model_ok=platform_to_model_ok,
+            platform_to_model_detail=platform_to_model_detail,
+            model_to_input_ok=True,
+            model_to_input_mode="direct_url",
+            model_to_input_detail=f"消费端实测可直连预签名存储（{origin}），直接签发单对象短期只读 URL，不建立反向通道。",
+            target_storage_host=origin,
         )
 
     if channel_doc is not None and ssh_selected(channel_doc):

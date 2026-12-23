@@ -41,14 +41,17 @@ from .process_identity import (
 from .plugin_runner import (
     JobHandle,
     LeaseRetainedError,
+    LocalPluginTrustError,
     build_preview_container_spec,
+    discover_local_trainer_plugins,
+    index_approved_local_plugins,
     launch_container_job,
     launch_local_process,
-    load_local_plugins_allowlist,
     preview_container_labels,
     preview_container_name,
     reconcile_container_by_id_or_name,
     reconcile_orphan_containers,
+    resolve_approved_local_identity,
     resolve_local_plugin_entrypoint,
 )
 from .worker import (
@@ -149,12 +152,26 @@ class PreviewSupervisor:
     def __init__(self, training):
         self.state = training.state
         self.models = training.models
-        self.runtime = training.runtime
+        self.runtime = dict(training.runtime)
         self.container_runtime = getattr(training, "container_runtime", None)
-        self.local_plugins = getattr(training, "local_plugins", None)
         self.executor_id, self.boot = training.executor_id, training.boot
-        node_id = os.environ.get("TRAINING_NODE_ID", "local").strip() or "local"
+        node_id = (
+            getattr(training, "node_id", None)
+            or os.environ.get("TRAINING_NODE_ID", "local").strip()
+            or "local"
+        )
+        self.node_id = node_id
         self.resource = f"{node_id}/augmentation-preview/cpu-0"
+        self.local_plugin_roots = getattr(training, "local_plugin_roots", None)
+        self.discovered_local_plugins: list[dict[str, Any]] = []
+        self.approved_local_plugins: dict[str, dict[str, Any]] = dict(
+            getattr(training, "approved_local_plugins", {}) or {}
+        )
+        self._has_synced_approved_local_plugins = bool(
+            getattr(training, "_has_synced_approved_local_plugins", False)
+        )
+        self._local_plugins_lock = threading.RLock()
+        self.refresh_local_plugins()
         self.redaction_secrets = getattr(training, "redaction_secrets", ())
         self.executor_token = getattr(training, "executor_token", None)
         self.dataset_cache_dir = getattr(
@@ -206,8 +223,66 @@ class PreviewSupervisor:
     def endpoint(self, journal, suffix):
         return journal["assignment"]["preview_id"] + "/" + suffix
 
+    def refresh_local_plugins(self) -> list[dict[str, Any]]:
+        roots = getattr(self, "local_plugin_roots", None)
+        node_id = getattr(self, "node_id", None)
+        resource_id = getattr(self, "resource", None)
+        discovered = discover_local_trainer_plugins(
+            roots, node_id=node_id, resource_id=resource_id
+        )
+        lock = getattr(self, "_local_plugins_lock", None)
+        if lock is not None:
+            with lock:
+                self.discovered_local_plugins = [dict(item) for item in discovered]
+                if isinstance(getattr(self, "runtime", None), dict):
+                    self.runtime["discovered_local_plugins"] = [
+                        dict(item) for item in discovered
+                    ]
+        else:
+            self.discovered_local_plugins = [dict(item) for item in discovered]
+            if isinstance(getattr(self, "runtime", None), dict):
+                self.runtime["discovered_local_plugins"] = [
+                    dict(item) for item in discovered
+                ]
+        return discovered
+
+    def sync_approved_local_plugins(
+        self, raw_approved: Any
+    ) -> dict[str, dict[str, Any]]:
+        indexed = index_approved_local_plugins(raw_approved)
+        lock = getattr(self, "_local_plugins_lock", None)
+        if lock is not None:
+            with lock:
+                self.approved_local_plugins = indexed
+                self._has_synced_approved_local_plugins = True
+        else:
+            self.approved_local_plugins = indexed
+            self._has_synced_approved_local_plugins = True
+        return dict(indexed)
+
+    def _approved_local_plugins_snapshot(
+        self,
+    ) -> tuple[dict[str, dict[str, Any]], bool]:
+        lock = getattr(self, "_local_plugins_lock", None)
+        if lock is not None:
+            with lock:
+                return (
+                    dict(getattr(self, "approved_local_plugins", {}) or {}),
+                    bool(getattr(self, "_has_synced_approved_local_plugins", False)),
+                )
+        return (
+            dict(getattr(self, "approved_local_plugins", {}) or {}),
+            bool(getattr(self, "_has_synced_approved_local_plugins", False)),
+        )
+
     def claim(self, journal):
-        assignment = self.api("claim", journal["claim"])["assignment"]
+        self.refresh_local_plugins()
+        if isinstance(journal.get("claim"), dict):
+            journal["claim"]["runtime"] = dict(self.runtime)
+        body = self.api("claim", journal["claim"])
+        if isinstance(body, Mapping) and "approved_local_plugins" in body:
+            self.sync_approved_local_plugins(body["approved_local_plugins"])
+        assignment = body.get("assignment")
         if assignment:
             journal["assignment"], journal["phase"] = assignment, "preparing"
             self.save(journal)
@@ -532,13 +607,31 @@ class PreviewSupervisor:
         container_runtime = getattr(self, "container_runtime", None)
         if execution_mode == "container" and container_runtime is None:
             raise ValueError("Container runtime is unavailable for plugin preview")
-        local_allowlist = getattr(self, "local_plugins", None)
-        if local_allowlist is None:
-            local_allowlist = load_local_plugins_allowlist()
+        approved_local_identity: dict[str, Any] | None = None
         if execution_mode == "local_process":
+            raw_claim_approved = (
+                assignment.get("approved_artifact")
+                or spec.get("approved_artifact")
+                or plugin.get("approved_artifact")
+                or assignment.get("artifact_identity")
+                or plugin.get("artifact_identity")
+            )
+            if raw_claim_approved is not None and not isinstance(
+                raw_claim_approved, Mapping
+            ):
+                raise LocalPluginTrustError(
+                    "Preview approved_artifact must be a mapping"
+                )
+            synced_approved, has_synced = self._approved_local_plugins_snapshot()
+            approved_local_identity = resolve_approved_local_identity(
+                plugin_id,
+                synced_approved=synced_approved,
+                claim_approved_artifact=raw_claim_approved,
+                has_synced_approved=has_synced,
+            )
             resolve_local_plugin_entrypoint(
                 plugin_id,
-                local_allowlist,
+                approved_local_identity,
                 requested_entrypoint=plugin.get("entrypoint"),
             )
         input_dir = directory / "input"
@@ -687,9 +780,10 @@ class PreviewSupervisor:
             with (directory / "preview.log").open("ab") as log:
                 self.process_exited = False
                 try:
+                    assert approved_local_identity is not None
                     handle = self.process = launch_local_process(
                         plugin_id=plugin_id,
-                        allowlist=local_allowlist,
+                        approved_identity=approved_local_identity,
                         requested_entrypoint=plugin.get("entrypoint"),
                         args=[
                             "preview",

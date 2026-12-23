@@ -4,9 +4,10 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { mlBackendsApi } from "@/api/ml-backends";
-import { projectsApi } from "@/api/projects";
+import { pluginsApi } from "@/api/plugins";
 import { RequireAuth } from "@/components/routing/RequireAuth";
 import { server } from "@/mocks/server";
 import { useAuthStore } from "@/stores/authStore";
@@ -14,6 +15,7 @@ import { createTestUser, resetAuthUser } from "@/test/auth";
 import {
   ConnectInferenceServiceModal,
   TRIAL_BACKEND_STORAGE_PREFIX,
+  type GlobalRegistryEditTarget,
 } from "./ConnectInferenceServiceModal";
 
 function RouteProbe() {
@@ -24,9 +26,13 @@ function RouteProbe() {
 function renderModal({
   onClose = vi.fn(),
   defaultProjectId = null,
+  backend = null,
+  edition,
 }: {
   onClose?: () => void;
   defaultProjectId?: string | null;
+  backend?: GlobalRegistryEditTarget | null;
+  edition?: "team" | "personal";
 } = {}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -44,7 +50,9 @@ function renderModal({
                   <RouteProbe />
                   <ConnectInferenceServiceModal
                     open
+                    backend={backend}
                     defaultProjectId={defaultProjectId}
+                    edition={edition}
                     onClose={onClose}
                   />
                 </RequireAuth>
@@ -80,12 +88,20 @@ describe("ConnectInferenceServiceModal", () => {
     vi.restoreAllMocks();
     sessionStorage.clear();
     useAuthStore.getState().setAuth("yoao-session-jwt", createTestUser({ role: "super_admin" }));
-    vi.spyOn(projectsApi, "list").mockResolvedValue([
-      {
-        id: "proj-1",
-        name: "Demo Project",
-      } as never,
-    ]);
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [
+        {
+          id: "proj-1",
+          name: "Demo Project",
+          data_type: "image",
+          compatible: true,
+          incompatible_reason: null,
+          already_enabled: false,
+          explicitly_disabled: false,
+        },
+      ],
+    });
   });
 
   afterEach(() => {
@@ -100,7 +116,6 @@ describe("ConnectInferenceServiceModal", () => {
       registry_id: "reg-1",
       pool_id: "pool-1",
       installation_id: null,
-      registration_mode: "external_backend",
       name: "YOLO11s",
       normalized_url: "http://192.168.1.100:8080",
       state: "connected",
@@ -150,10 +165,9 @@ describe("ConnectInferenceServiceModal", () => {
       latency_ms: 14,
       status_code: 401,
       message: "该服务需要认证凭据，请提供 Bearer Token 后重新检测。",
-      registration_mode: null,
       requires_auth: true,
       strict_auth_required: false,
-      effective_security_profile: "lan",
+      security_profile: "default",
       suggested_name: null,
       plugin_id: null,
       version: null,
@@ -206,7 +220,6 @@ describe("ConnectInferenceServiceModal", () => {
             registry_id: "reg-auth-1",
             pool_id: "pool-auth-1",
             installation_id: null,
-            registration_mode: "external_backend",
             name: "AuthService",
             normalized_url: "http://192.168.1.100:8080",
             state: "connected",
@@ -283,7 +296,6 @@ describe("ConnectInferenceServiceModal", () => {
       registry_id: "reg-persisted",
       pool_id: "pool-persisted",
       installation_id: null,
-      registration_mode: "external_backend",
       name: "PersistedYOLO",
       normalized_url: "http://192.168.1.100:8080",
       state: "connected",
@@ -321,7 +333,7 @@ describe("ConnectInferenceServiceModal", () => {
     expect(screen.getByRole("alert").textContent).toContain("项目服务池绑定请求超时");
     expect(screen.queryByRole("button", { name: "前往项目试跑" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "继续为该项目启用" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "仅重试项目启用" })[0]);
 
     await waitFor(() => {
       expect(setPoolSpy).toHaveBeenCalledWith("proj-1", "pool-persisted", { enabled: true });
@@ -341,10 +353,9 @@ describe("ConnectInferenceServiceModal", () => {
       latency_ms: 8,
       status_code: 200,
       message: null,
-      registration_mode: "external_backend",
       requires_auth: false,
       strict_auth_required: false,
-      effective_security_profile: "lan",
+      security_profile: "default",
       suggested_name: "ExistingYOLO",
       plugin_id: null,
       version: "1.4.0",
@@ -367,7 +378,6 @@ describe("ConnectInferenceServiceModal", () => {
       registry_id: "reg-existing",
       pool_id: "pool-existing",
       installation_id: null,
-      registration_mode: "external_backend",
       name: "ExistingYOLO",
       normalized_url: "http://192.168.1.100:8080",
       state: "connected",
@@ -423,7 +433,6 @@ describe("ConnectInferenceServiceModal", () => {
               registry_id: "reg-conflict-1",
               pool_id: "pool-conflict-1",
               installation_id: null,
-              registration_mode: "external_backend",
               name: "ExistingYOLO",
               normalized_url: "http://192.168.1.100:8080",
               state: "connected",
@@ -518,7 +527,6 @@ describe("ConnectInferenceServiceModal", () => {
             registry_id: "reg-drained-1",
             pool_id: "pool-drained-1",
             installation_id: null,
-            registration_mode: "external_backend",
             name: "DrainedYOLO",
             normalized_url: "http://192.168.1.100:8080",
             state: "connected",
@@ -568,10 +576,9 @@ describe("ConnectInferenceServiceModal", () => {
       latency_ms: 10,
       status_code: 200,
       message: "服务协议不兼容或缺少必要能力，无法注册。",
-      registration_mode: null,
       requires_auth: false,
       strict_auth_required: false,
-      effective_security_profile: "lan",
+      security_profile: "default",
       suggested_name: null,
       plugin_id: null,
       version: null,
@@ -600,5 +607,134 @@ describe("ConnectInferenceServiceModal", () => {
     expect((screen.getByRole("button", { name: "连接并启用" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  it("shows on-demand availability note in personal edition without bulk project binding", async () => {
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "personal",
+      items: [
+        {
+          id: "proj-1",
+          name: "Demo Project",
+          data_type: "image",
+          compatible: true,
+          incompatible_reason: null,
+          already_enabled: false,
+          explicitly_disabled: false,
+        },
+      ],
+    });
+    const connectSpy = vi.spyOn(adminMlIntegrationsApi, "connectService").mockResolvedValue({
+      registry_id: "reg-personal",
+      pool_id: "pool-personal",
+      installation_id: null,
+      name: "PersonalYOLO",
+      normalized_url: "http://127.0.0.1:8080",
+      state: "connected",
+      version: "1.0.0",
+      device: "cpu",
+      models: [],
+      is_interactive: false,
+      project_id: null,
+      project_enabled: false,
+      reused_existing: false,
+      next_step: "ready",
+      bind_error: null,
+    });
+
+    renderModal({ defaultProjectId: "proj-1", edition: "personal" });
+
+    expect(await screen.findByText(/个人版模式：连接并启用后/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Demo Project/)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("服务地址"), {
+      target: { value: "127.0.0.1:8080" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "连接并启用" }));
+
+    await waitFor(() => {
+      expect(connectSpy).toHaveBeenCalledWith({
+        address: "127.0.0.1:8080",
+      });
+    });
+  });
+
+  it("supports scheduling edit and in-place direct credential update in unified edit mode", async () => {
+    vi.spyOn(adminMlIntegrationsApi, "gpuResources").mockResolvedValue({
+      global_desired_mode: "enforce",
+      rollout_enabled: true,
+      runtime_ready: true,
+      observe_runtime_ready: true,
+      enforce_runtime_ready: true,
+      resources: [],
+      diagnostics: [],
+    });
+    const credsSpy = vi
+      .spyOn(adminInferencePluginsApi, "updateDirectCredentials")
+      .mockResolvedValue({
+        registry_id: "reg-direct-1",
+        installation: {
+          installation_id: "inst-direct-1",
+          revision: 4,
+          status: "active",
+          execution_mode: "direct",
+        },
+      } as never);
+    const schedSpy = vi.spyOn(adminInferencePluginsApi, "configureScheduling").mockResolvedValue({
+      registry_id: "reg-direct-1",
+      installation: {
+        installation_id: "inst-direct-1",
+        revision: 5,
+        status: "active",
+        execution_mode: "direct",
+      },
+    } as never);
+
+    renderModal({
+      backend: {
+        id: "reg-direct-1",
+        name: "DirectYOLO",
+        url: "http://10.0.0.5:8080",
+        auth_method: "token",
+        gpu_resource_id: null,
+        vram_budget_mb: null,
+        eviction_priority: 0,
+        plugin: {
+          id: "inst-direct-1",
+          revision: 3,
+          active: true,
+          executionMode: "direct",
+          maxConcurrency: 4,
+          activePoolId: "pool-direct-1",
+        },
+      },
+    });
+
+    fireEvent.change(screen.getByLabelText("新的 Bearer Token"), {
+      target: { value: "rotated-secret-token" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "验证并更新凭据" }));
+
+    await waitFor(() => {
+      expect(credsSpy).toHaveBeenCalledWith("inst-direct-1", {
+        expected_revision: 3,
+        auth_token: "rotated-secret-token",
+      });
+    });
+    expect(await screen.findByText(/访问凭据已通过探活验证并更新/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("最大并发"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(schedSpy).toHaveBeenCalledWith("inst-direct-1", {
+        expected_revision: 4,
+        name: "DirectYOLO",
+        gpu_resource_id: null,
+        vram_budget_mb: null,
+        eviction_priority: 0,
+        max_concurrency: 8,
+      });
+    });
   });
 });

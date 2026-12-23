@@ -115,7 +115,10 @@ def uses_contract(project, targets):
 
 
 async def _format_adapters(db, targets):
-    """Bind each plugin target to the active adapter versions seen at freeze time."""
+    """Bind each plugin target to the active adapter installation and versions seen at freeze time."""
+    from app.modules.labeling.format_adapter_store_postgres import (
+        FormatAdapterStorePostgresData,
+    )
     from app.services.mask_formats.dynamic_registry import list_format_descriptors
 
     plugins = [target for target in targets if target not in TARGETS]
@@ -127,15 +130,22 @@ async def _format_adapters(db, targets):
             db, media_type="image", direction="export"
         )
     }
+    store = FormatAdapterStorePostgresData(db)
     result = {}
     for format_id in plugins:
         descriptor = descriptors.get(format_id)
         if descriptor is None or descriptor.export_capability is None:
             reject("image_export_format_adapter_unavailable")
+        plugin = await store.get_plugin(format_id)
+        if plugin is None or plugin.status != "active" or not plugin.artifact_sha256:
+            reject("image_export_format_adapter_unavailable")
         result[format_id] = {
             "format_id": format_id,
             "adapter_version": descriptor.adapter_version,
             "manifest_version": descriptor.manifest_version,
+            "installation_id": str(plugin.installation_id or plugin.id),
+            "revision": plugin.revision,
+            "artifact_sha256": plugin.artifact_sha256,
         }
     return result
 

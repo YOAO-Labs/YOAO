@@ -1,7 +1,8 @@
-"""Bind a registered consumer to one runner, one opening job and one live SSH session."""
+"""Bind a registered consumer to one runner, one automatic ephemeral-port tunnel job, and one live SSH session."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
@@ -18,7 +19,6 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
-    model_validator,
 )
 
 from app.services.identity_contracts import IdentityActorFacts
@@ -30,10 +30,6 @@ from app.services.plugin_deploy_operations import (
     DeployerValidationError,
     PluginDeployJobStore,
 )
-from app.services.ssh_ephemeral_credentials import (
-    EphemeralSshCredential,
-    ssh_ephemeral_vault,
-)
 from app.services.training_node_registry import (
     TrainingNodeRegistry,
     channel_slots_sha256,
@@ -44,31 +40,7 @@ from app.services.training_remote_channel import (
 )
 
 ChannelStore = InferenceDataChannelStore | TrainingRemoteChannelStore
-
-
-class ChannelAuthorization(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    remote_bind_port: StrictInt = Field(ge=1024, le=65535)
-    ttl_seconds: StrictInt = Field(default=3600, ge=60, le=86400)
-    deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
-    auth_method: Literal["password", "private_key"]
-    ssh_password: StrictStr | None = Field(
-        default=None, min_length=1, max_length=512, repr=False
-    )
-    ssh_private_key: StrictStr | None = Field(
-        default=None, min_length=1, max_length=16384, repr=False
-    )
-    ssh_passphrase: StrictStr | None = Field(default=None, max_length=512, repr=False)
-
-    @model_validator(mode="after")
-    def validate_auth(self):
-        if self.auth_method == "password":
-            if not self.ssh_password or self.ssh_private_key or self.ssh_passphrase:
-                raise ValueError("密码认证只能提交临时 SSH 密码")
-        elif not (self.ssh_private_key or "").strip() or self.ssh_password:
-            raise ValueError("密钥认证需要临时 SSH 私钥，不能提交密码")
-        return self
+DEFAULT_AUTO_CHANNEL_TTL_SECONDS = 14400
 
 
 class RunnerChannelState(BaseModel):
@@ -81,24 +53,34 @@ class RunnerChannelState(BaseModel):
     node_id: StrictStr | None = None
     channel_epoch: StrictInt = Field(ge=1)
     state: Literal["connected", "disconnected"]
+    remote_bind_port: StrictInt | None = Field(default=None, ge=1024, le=65535)
     forwarder_pid: StrictInt | None = Field(default=None, ge=1)
     consumer_probe_ok: StrictBool = False
     consumer_probe_namespace: Literal["host", "container"] | None = None
     consumer_access_host: Literal["127.0.0.1"] | None = None
     control_path_verified: StrictBool = False
+    direct_presigned_verified: StrictBool = False
+    direct_presigned_origin: StrictStr | None = Field(default=None, max_length=255)
     reason: StrictStr | None = Field(default=None, max_length=255)
 
 
-def open_channel(
+def open_auto_channel(
     queue: PluginDeployJobStore,
     store: ChannelStore,
     key: str,
-    body: ChannelAuthorization,
     actor: IdentityActorFacts,
     *,
+    remote_node: Mapping[str, Any],
     installation_id: str | None = None,
+    deployment: str | None = None,
+    ttl_seconds: int = DEFAULT_AUTO_CHANNEL_TTL_SECONDS,
 ) -> dict[str, Any]:
-    deployment = body.deployment
+    if str(remote_node.get("status") or "") != "paired":
+        raise HTTPException(
+            409,
+            "远端节点未处于已配对状态，请先完成配对或重新确认主机指纹。",
+        )
+    remote_node_id = str(remote_node["id"])
     if isinstance(store, InferenceDataChannelStore):
         target = (
             queue.ssh_target_for_installation(installation_id)
@@ -112,13 +94,11 @@ def open_channel(
         deployment = target["deployment"]
         action = "open_inference_data_channel"
         ssh = {
-            k: target[k]
-            for k in (
-                "ssh_host",
-                "ssh_port",
-                "ssh_username",
-                "expected_host_key_fingerprint",
-            )
+            "remote_node_id": remote_node_id,
+            "ssh_host": str(remote_node["ssh_host"]),
+            "ssh_port": int(remote_node["ssh_port"]),
+            "ssh_username": str(remote_node["ssh_username"]),
+            "expected_host_key_fingerprint": str(remote_node["host_key_fingerprint"]),
         }
         binding = {
             "installation_id": installation_id,
@@ -135,14 +115,16 @@ def open_channel(
         if not slots:
             raise HTTPException(409, "没有已安装且有效的训练或预览槽位。")
         action = "open_training_data_channel"
-        ssh = dict(
-            ssh_host=node["host"],
-            ssh_port=target["port"],
-            ssh_username=target["username"],
-            expected_host_key_fingerprint=target["host_key_fingerprint"],
-        )
+        ssh = {
+            "remote_node_id": remote_node_id,
+            "ssh_host": str(remote_node["ssh_host"]),
+            "ssh_port": int(remote_node["ssh_port"]),
+            "ssh_username": str(remote_node["ssh_username"]),
+            "expected_host_key_fingerprint": str(remote_node["host_key_fingerprint"]),
+        }
         binding = {"slots_sha256": channel_slots_sha256(slots)}
         payload = {"node_id": key, "training_slots": slots}
+
     nodes = [
         n
         for n in queue.status()["nodes"]
@@ -152,19 +134,9 @@ def open_channel(
         and (not deployment or deployment == n["deployment"])
     ]
     if len(nodes) != 1:
-        raise HTTPException(409, "请选择一个在线且支持受限 SSH 通道的部署节点。")
+        raise HTTPException(409, "未找到唯一在线且支持受限反向通道的部署节点。")
     runner = nodes[0]
     deployment = runner["deployment"]
-    credential_id = ssh_ephemeral_vault.put(
-        EphemeralSshCredential(
-            body.auth_method,
-            body.ssh_password,
-            body.ssh_private_key,
-            body.ssh_passphrase,
-        ),
-        deployment=deployment,
-        action=action,
-    )
     job = doc = None
     published = False
     try:
@@ -173,10 +145,8 @@ def open_channel(
             payload=dict(
                 payload,
                 **ssh,
-                auth_method=body.auth_method,
-                remote_bind_port=body.remote_bind_port,
-                ttl_seconds=body.ttl_seconds,
-                ephemeral_credential_id=credential_id,
+                remote_bind_port=0,
+                ttl_seconds=ttl_seconds,
             ),
             requested_by_id=str(actor.id),
             requested_by_role=actor.role,
@@ -187,8 +157,8 @@ def open_channel(
             key,
             **ssh,
             **binding,
-            remote_bind_port=body.remote_bind_port,
-            ttl_seconds=body.ttl_seconds,
+            remote_bind_port=0,
+            ttl_seconds=ttl_seconds,
             owner_runner_id=runner["runner_id"],
             owner_deployment=deployment,
             job_id=job["id"],
@@ -197,12 +167,11 @@ def open_channel(
         published = True
         return doc
     except (DeployerConflict, DeployerUnavailable, DeployerTargetChanged):
-        raise HTTPException(409, "部署节点忙碌或已变化，请刷新后重新授权。") from None
+        raise HTTPException(409, "部署节点忙碌或已变化，请稍后重试。") from None
     except DeployerValidationError as exc:
         raise HTTPException(422, str(exc)) from None
     finally:
         if not published:
-            ssh_ephemeral_vault.revoke(credential_id)
             if doc:
                 store.update_forwarder_state(
                     key,
@@ -293,17 +262,14 @@ def _current(
     return doc
 
 
-def consume_opening(
+def issue_channel_probe_for_job(
     queue: PluginDeployJobStore,
-    credential_id: str,
     *,
+    job_id: uuid.UUID,
     action: str,
     deployment: str,
-    runner_id: str | None,
-    job_id: uuid.UUID | None,
-) -> dict[str, Any]:
-    if not job_id or not runner_id:
-        raise HTTPException(422, "开通作业需要 Runner 与作业标识。")
+    runner_id: str,
+) -> dict[str, str]:
     try:
         job = queue.read(f"{job_id}.json")
     except FileNotFoundError:
@@ -315,31 +281,23 @@ def consume_opening(
         or not job["submitted"]
         or job["deployment"] != deployment
         or job["runner_id"] != runner_id
-        or payload["ephemeral_credential_id"] != credential_id
     ):
-        raise HTTPException(409, "没有此 Runner 已领取的匹配作业。")
+        raise HTTPException(409, "没有此 Runner 已领取的匹配通道作业。")
     if "node_id" in payload:
-        store, key = get_training_channel_store(), payload["node_id"]
+        store: ChannelStore = get_training_channel_store()
+        key = payload["node_id"]
     else:
-        store, key = InferenceDataChannelStore(), payload["registry_id"]
+        store = InferenceDataChannelStore()
+        key = payload["registry_id"]
     _current(store, key, str(job_id), payload["channel_epoch"], deployment, runner_id)
-    cred = ssh_ephemeral_vault.consume(
-        credential_id, deployment=deployment, action=action
-    )
-    if cred is None:
-        raise HTTPException(404, "临时 SSH 凭据已失效，请重新授权。")
     now = time.monotonic()
     for old in [k for k, probe in _probes.items() if probe.expires <= now]:
         del _probes[old]
     challenge = _probes[str(job_id)] = _Probe()
-    return dict(
-        auth_method=cred.auth_method,
-        password=cred.password,
-        private_key=cred.private_key,
-        passphrase=cred.passphrase,
-        probe_token=challenge.token,
-        probe_sha256=hashlib.sha256(challenge.content).hexdigest(),
-    )
+    return {
+        "probe_token": challenge.token,
+        "probe_sha256": hashlib.sha256(challenge.content).hexdigest(),
+    }
 
 
 def probe_response(
@@ -382,12 +340,32 @@ def report_channel(
         raise HTTPException(422, "请指定唯一的通道目标。")
     job_id = str(report.job_id)
     key = report.node_id or str(report.registry_id)
-    store = (
+    store: ChannelStore = (
         get_training_channel_store() if report.node_id else InferenceDataChannelStore()
     )
     doc = _current(
         store, key, job_id, report.channel_epoch, report.deployment, report.runner_id
     )
+    if (
+        not report.node_id
+        and report.direct_presigned_verified
+        and isinstance(store, InferenceDataChannelStore)
+    ):
+        store.record_direct_presigned_probe(
+            key,
+            verified=True,
+            verified_origin=report.direct_presigned_origin,
+            namespace=report.consumer_probe_namespace,
+            detail="消费端直连预签名读取探测通过，无需建立反向通道。",
+        )
+        store.disconnect_channel(key, reason="direct_presigned_verified")
+        _probes.pop(job_id, None)
+        return {
+            "ok": True,
+            "state": "disconnected",
+            "direct_presigned_verified": True,
+            "channel_epoch": report.channel_epoch,
+        }
     if report.state == "connected":
         heartbeat = queue.heartbeat(report.deployment)
         if (
@@ -399,7 +377,7 @@ def report_channel(
         if report.node_id:
             slots = TrainingNodeRegistry().channel_slots(key)
             if not slots or channel_slots_sha256(slots) != doc.get("slots_sha256"):
-                raise HTTPException(409, "训练槽位已更换，请重新授权。")
+                raise HTTPException(409, "训练槽位已更换，请重新同步。")
         if doc["state"] != "connected":
             probe = _probes.get(job_id)
             if (
@@ -424,6 +402,7 @@ def report_channel(
         state=report.state,
         forwarder_pid=report.forwarder_pid,
         consumer_probe_ok=report.consumer_probe_ok,
+        remote_bind_port=report.remote_bind_port,
         reason=report.reason,
         **evidence,
     )
@@ -434,4 +413,5 @@ def report_channel(
         "ok": True,
         "state": updated["state"],
         "channel_epoch": updated["channel_epoch"],
+        "remote_bind_port": updated.get("remote_bind_port"),
     }

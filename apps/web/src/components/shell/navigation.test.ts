@@ -343,9 +343,9 @@ describe("independent settings navigation", () => {
     expect(settingsSectionPath("profile")).toBe("/settings/profile");
     expect(settingsSectionPath("apikeys")).toBe("/settings/apikeys");
     expect(settingsSectionPath("notifications")).toBe("/settings/notifications");
-    expect(
-      settingsSectionPath("system", "?section=system&tab=runtime", "#plugin-egress-allowlists"),
-    ).toBe("/settings/system?tab=runtime#plugin-egress-allowlists");
+    expect(settingsSectionPath("system", "?section=system&tab=runtime", "#baseline")).toBe(
+      "/settings/system?tab=runtime#baseline",
+    );
   });
 
   it("resolves active settings section from pathname and legacy query and highlights sidebar items", () => {

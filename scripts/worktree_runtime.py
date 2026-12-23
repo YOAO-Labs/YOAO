@@ -1245,6 +1245,21 @@ def run_processes(
                             worker_environment.update(
                                 backend.assets_worker_environment()
                             )
+                            roles = (
+                                Path(environment["YOAO_DATA_DIR"])
+                                / "derived-capabilities"
+                            )
+                            worker_environment.update(
+                                YOAO_SCHEDULE_CAP_FILE=str(
+                                    roles / "schedule/schedule.cap"
+                                ),
+                                YOAO_CHANNEL_CAP_FILE=str(
+                                    roles / "channel/channel.cap"
+                                ),
+                                YOAO_NOTIFICATION_KEY_FILE=str(
+                                    roles / "notification/notification.key"
+                                ),
+                            )
                         if role == "maintenance_worker" or ai_request_worker:
                             worker_environment["JOBS_PUBLICATION_DATABASE_URL"] = ""
                     worker = launch(
@@ -1265,6 +1280,7 @@ def run_processes(
                         root / "apps/api",
                         child_environment={
                             **worker_environment,
+                            "YOAO_SUPERVISOR_SERVICE": role,
                             "DATABASE_URL": database_url,
                         },
                     )

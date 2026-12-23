@@ -96,12 +96,15 @@ x-private-env: &private-env
   ASSETS_IMAGES_NATIVE_STORAGE_TOKEN_FILE: ""
   CONNECTOR_ENCRYPTION_KEY: ""
   CONNECTOR_ENCRYPTION_KEY_FILE: ""
-  FORMAT_ADAPTER_ENCRYPTION_KEY: ""
-  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ""
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ""
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ""
-  INFERENCE_PLUGIN_ENCRYPTION_KEY: ""
-  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ""
+  YOAO_MASTER_KEY: ""
+  YOAO_MASTER_KEY_FILE: ""
+  YOAO_SUPERVISOR_SERVICE: worker
+  YOAO_DISABLE_DOTENV: "1"
+  YOAO_DEPLOYER_CAP_FILE: ""
+  YOAO_CHANNEL_CAP_FILE: ""
+  YOAO_SCHEDULE_CAP_FILE: ""
+  YOAO_NOTIFICATION_KEY_FILE: ""
+  YOAO_INFERENCE_KEY_FILE: ""
   ASSETS_SOURCE_URL: ""
   ASSETS_SOURCE_DATABASE_URL: ""
   ASSETS_SOURCE_DATABASE_URL_FILE: ""
@@ -146,11 +149,7 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_DATABASE_URL_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
-  PLUGIN_DEPLOYER_RUNNER_TOKEN: ""
-  PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ""
   PLUGIN_CONTROL_API_URL: ""
-  PLUGIN_SCHEDULE_CAPABILITY_DIR: ""
-  PLUGIN_CHANNEL_CAPABILITY_DIR: ""
 
 x-jobs-publication-env: &jobs-publication-env
   JOBS_PUBLICATION_DATABASE_URL: ${JOBS_PUBLICATION_DATABASE_URL:-}
@@ -197,49 +196,12 @@ x-prod-infra-env: &prod-infra-env
   DATABASE_URL: ${DATABASE_URL:?.env.production 必须设置 DATABASE_URL}
   MIGRATION_DATABASE_URL: ""
   ALEMBIC_AUTO_UPGRADE: "false"
-  ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://yolo-backend:8003","onnxtools":"http://onnxtools-backend:8004","rapidocr":"http://rapidocr-backend:8005"}}'
   STORAGE_FILESYSTEM_ROOTS: "${STORAGE_FILESYSTEM_ROOTS:-{}}"
   REDIS_URL: ${REDIS_URL:?.env.production 必须设置 REDIS_URL}
   MINIO_ENDPOINT: ${MINIO_ENDPOINT:?.env.production 必须设置 MINIO_ENDPOINT}
   MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
   MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?.env.production 必须设置 MINIO_ACCESS_KEY}
   MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?.env.production 必须设置 MINIO_SECRET_KEY}
-
-x-format-adapter-key-env: &format-adapter-key-env
-  FORMAT_ADAPTER_ENCRYPTION_KEY: ${FORMAT_ADAPTER_ENCRYPTION_KEY:-}
-  FORMAT_ADAPTER_ENCRYPTION_KEY_FILE: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:+/run/secrets/format_adapter_encryption_key}
-
-x-format-adapter-key-secret: &format-adapter-key-secret
-  type: bind
-  source: ${FORMAT_ADAPTER_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/format_adapter_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
-
-x-notification-channel-key-env: &notification-channel-key-env
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY:-}
-  NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:+/run/secrets/notification_channel_encryption_key}
-
-x-notification-channel-key-secret: &notification-channel-key-secret
-  type: bind
-  source: ${NOTIFICATION_CHANNEL_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/notification_channel_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
-
-x-inference-plugin-key-env: &inference-plugin-key-env
-  INFERENCE_PLUGIN_ENCRYPTION_KEY: ${INFERENCE_PLUGIN_ENCRYPTION_KEY:-}
-  INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:+/run/secrets/inference_plugin_encryption_key}
-
-x-inference-plugin-key-secret: &inference-plugin-key-secret
-  type: bind
-  source: ${INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE:-/dev/null}
-  target: /run/secrets/inference_plugin_encryption_key
-  read_only: true
-  bind:
-    create_host_path: false
 
 x-notification-publication-secret: &notification-publication-secret
   type: bind
@@ -273,9 +235,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *format-adapter-key-env,
-          *notification-channel-key-env,
-          *inference-plugin-key-env,
           *private-env,
         ]
       ASSETS_SOURCE_CONNECTIONS_TOKEN_FILE: ${ASSETS_SOURCE_CLIENT_CONNECTIONS_TOKEN_FILE:+/run/secrets/assets_source_connections_token}
@@ -291,20 +250,24 @@ services:
       IDENTITY_RECOVERY_MAIL_KEY_FILE: ${IDENTITY_RECOVERY_MAIL_KEY_FILE:+/run/secrets/identity_recovery_mail_key}
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
-      PLUGIN_DEPLOYER_RUNNER_TOKEN: ${PLUGIN_DEPLOYER_RUNNER_TOKEN:-}
-      PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:+/run/secrets/plugin_deployer_runner_token}
-      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
-      ML_MANAGED_BACKEND_URLS: '${ML_MANAGED_BACKEND_URLS:-{"yolo":"http://yolo-backend:8003","onnxtools":"http://onnxtools-backend:8004","rapidocr":"http://rapidocr-backend:8005"}}'
-      ML_MANAGED_AUTH_DIR: /run/aap-inference-auth
+      YOAO_MASTER_KEY: ${YOAO_MASTER_KEY:-}
+      YOAO_MASTER_KEY_FILE: ${YOAO_MASTER_KEY_FILE:+/run/secrets/yoao_master_key}
+      YOAO_DATA_DIR: /var/lib/yoao
+      YOAO_SUPERVISOR_SERVICE: api
+      YOAO_INFERENCE_KEY_UID: "10008"
+      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
+      PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
+      TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
       ML_BACKEND_OPERATIONS_DIR: /run/aap-backend-manager
     volumes:
-      - plugin_schedule_capability:/run/yoao-plugin-schedule
-      - plugin_channel_capability:/run/yoao-plugin-channel
+      - ${YOAO_DATA_DIR:-./data}/plugin-keys:/var/lib/yoao
+      - ${YOAO_DATA_DIR:-./data}/derived-capabilities/deployer:/var/lib/yoao/derived-capabilities/deployer
+      - plugin_control_state:/var/lib/yoao-plugin-control
+      - plugin_schedule:/var/lib/yoao/derived-capabilities/schedule
+      - plugin_channel:/var/lib/yoao/derived-capabilities/channel
+      - plugin_notification:/var/lib/yoao/derived-capabilities/notification
+      - plugin_inference:/var/lib/yoao/derived-capabilities/inference
       - *notification-publication-secret
-      - *format-adapter-key-secret
-      - *notification-channel-key-secret
-      - *inference-plugin-key-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE:-/dev/null}
         target: /run/secrets/assets_source_saved_io_read_token
@@ -360,8 +323,8 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE:-/dev/null}
-        target: /run/secrets/plugin_deployer_runner_token
+        source: ${YOAO_MASTER_KEY_FILE:-/dev/null}
+        target: /run/secrets/yoao_master_key
         read_only: true
         bind:
           create_host_path: false
@@ -369,11 +332,6 @@ services:
       - type: bind
         source: ${ML_BACKEND_OPERATIONS_DIR:-./data/backend-manager}
         target: /run/aap-backend-manager
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${ML_MANAGED_AUTH_DIR:-./data/inference-auth}
-        target: /run/aap-inference-auth
         bind:
           create_host_path: false
       - type: bind
@@ -444,9 +402,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *format-adapter-key-env,
-          *notification-channel-key-env,
-          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       NOTIFICATION_PUBLISH_DATABASE_URL: ${NOTIFICATION_PUBLISH_DATABASE_URL:-}
@@ -455,10 +410,12 @@ services:
       NOTIFICATION_PUBLISH_REDIS_URL_FILE: ${NOTIFICATION_PUBLISH_REDIS_URL_FILE:+/run/secrets/notification_publish_redis_url}
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
       PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_SCHEDULE_CAPABILITY_DIR: /run/yoao-plugin-schedule
+      YOAO_SCHEDULE_CAP_FILE: /run/yoao/schedule/schedule.cap
+      YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
     volumes:
       - *worker-source
-      - plugin_schedule_capability:/run/yoao-plugin-schedule:ro
+      - plugin_schedule:/run/yoao/schedule:ro
+      - plugin_notification:/run/yoao/notification:ro
 
   celery-worker-image-pyramid:
     env_file:
@@ -478,7 +435,7 @@ services:
     env_file:
       - .env.production
     environment:
-      <<: [*inference-plugin-key-env, *prod-infra-env]
+      <<: *prod-infra-env
     volumes:
       - *worker-source
     extra_hosts:
@@ -495,7 +452,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       ASSETS_MASK_CLEANUP_URL: ""
@@ -503,10 +459,10 @@ services:
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
       PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
+      YOAO_CHANNEL_CAP_FILE: /run/yoao/channel/channel.cap
     volumes:
       - *worker-source
-      - plugin_channel_capability:/run/yoao-plugin-channel:ro
+      - plugin_channel:/run/yoao/channel:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -521,15 +477,14 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *inference-plugin-key-env,
           *prod-infra-env,
         ]
       DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
       PLUGIN_CONTROL_API_URL: http://api:8000
-      PLUGIN_CHANNEL_CAPABILITY_DIR: /run/yoao-plugin-channel
+      YOAO_CHANNEL_CAP_FILE: /run/yoao/channel/channel.cap
     volumes:
       - *worker-source
-      - plugin_channel_capability:/run/yoao-plugin-channel:ro
+      - plugin_channel:/run/yoao/channel:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -544,7 +499,6 @@ services:
           *assets-source-read-env,
           *assets-source-write-env,
           *assets-source-cleanup-env,
-          *format-adapter-key-env,
           *prod-infra-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
@@ -584,5 +538,8 @@ services:
           create_host_path: false
 
 volumes:
-  plugin_schedule_capability:
-  plugin_channel_capability:
+  plugin_control_state:
+  plugin_schedule:
+  plugin_channel:
+  plugin_notification:
+  plugin_inference:

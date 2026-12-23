@@ -202,9 +202,7 @@ async def execute_backend_scope_retirement(
                 timeout=httpx.Timeout(_TIMEOUT_SECONDS),
                 follow_redirects=False,
                 trust_env=False,
-                transport=build_pinned_http_transport(
-                    enforce_private_and_loopback=False
-                ),
+                transport=build_pinned_http_transport(is_managed_local=True),
             ) as client:
                 async with client.stream(
                     "POST",

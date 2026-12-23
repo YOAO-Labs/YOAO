@@ -1369,9 +1369,7 @@ def _resolve_runner_uv_package_dir(
     for root in allowed_build_roots:
         for rel_cand in candidates:
             probe = Path(root) / rel_cand
-            if (probe / "yoao-plugin.json").is_file() or (
-                probe / "plugin-manifest.json"
-            ).is_file():
+            if (probe / "manifest.json").is_file():
                 return probe
 
     for root in allowed_build_roots:

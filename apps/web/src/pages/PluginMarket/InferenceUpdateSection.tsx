@@ -7,14 +7,11 @@ import {
   type PluginUpdateApplyIn,
   type PluginUpdateLastResultOut,
   type PluginUpdatePolicy,
-  type PluginUpdateSshReauthIn,
 } from "@/api/adminPluginDeployments";
 import { ApiError } from "@/api/client";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
-import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
-import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 
@@ -33,11 +30,6 @@ const POLICY_HINTS: Record<PluginUpdatePolicy, string> = {
   pinned: "锁定当前已安装版本，不自动执行任何版本升级。",
   external_manual: "由外部主机自行维护升级，平台仅检查并通知版本变化。",
 };
-
-const SSH_AUTH_OPTIONS: Array<{ value: "password" | "private_key"; label: string }> = [
-  { value: "password", label: "密码认证" },
-  { value: "private_key", label: "私钥认证" },
-];
 
 const CLASSIFICATION_LABEL: Record<
   PluginInstallationUpdateStatusOut["change_classification"],
@@ -72,7 +64,7 @@ const LAST_RESULT_TITLE: Record<PluginUpdateLastResultOut["status"], string> = {
 
 const APPLY_ERROR_CODE_MESSAGES: Record<string, string> = {
   plugin_update_external_manual_only: "外部手动维护的实例不支持由平台直接执行升级。",
-  plugin_update_ssh_reauth_required: "远端 SSH 托管实例需要提供一次性 SSH 认证凭据。",
+  remote_node_not_paired: "该远端实例对应的节点未配对或指纹已变化，请先重新配对后再更新。",
   plugin_update_incompatible: "存在不兼容变更，请先勾选允许不兼容升级确认项。",
   plugin_update_permission_reconfirm_required: "权限或来源范围发生变化，请先勾选重确认项。",
   plugin_update_strict_approval_required: "当前安全档要求先勾选人工审批确认项。",
@@ -83,11 +75,6 @@ const APPLY_ERROR_CODE_MESSAGES: Record<string, string> = {
 
 const POLL_INTERVAL_MS = 2000;
 
-function shortDigest(digest?: string | null): string | null {
-  if (!digest) return null;
-  return digest.length > 19 ? digest.slice(0, 19) : digest;
-}
-
 function formatApplyError(err: unknown): string {
   if (err instanceof ApiError && err.code && APPLY_ERROR_CODE_MESSAGES[err.code]) {
     return APPLY_ERROR_CODE_MESSAGES[err.code];
@@ -96,16 +83,10 @@ function formatApplyError(err: unknown): string {
 }
 
 function renderVersionWithDigest(version?: string | null, digest?: string | null): ReactNode {
-  const short = shortDigest(digest);
   return (
     <>
       <span className="font-mono">{version || "-"}</span>
-      {short ? (
-        <>
-          {" · "}
-          <span className="font-mono">{short}</span>
-        </>
-      ) : null}
+      {digest && <span className="block break-all font-mono text-muted-foreground">{digest}</span>}
     </>
   );
 }
@@ -168,11 +149,6 @@ function InstallationUpdates({
   const [confirmReconfirm, setConfirmReconfirm] = useState(false);
   const [allowIncompatible, setAllowIncompatible] = useState(false);
   const [confirmStrictApproval, setConfirmStrictApproval] = useState(false);
-
-  const [sshAuthMethod, setSshAuthMethod] = useState<"password" | "private_key">("password");
-  const [sshPassword, setSshPassword] = useState("");
-  const [sshPrivateKey, setSshPrivateKey] = useState("");
-  const [sshPassphrase, setSshPassphrase] = useState("");
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -288,9 +264,6 @@ function InstallationUpdates({
     status?.recommended_strategy ?? (isGpuInstance ? "drain_and_replace" : "blue_green");
   const needsInterruptionConfirm =
     Boolean(status?.interruption_expected) || effectiveStrategy === "drain_and_replace";
-  const needsSshReauth = Boolean(status?.is_ssh_managed || status?.requires_reauth);
-  const hasValidSshReauth =
-    sshAuthMethod === "password" ? sshPassword.length > 0 : sshPrivateKey.trim().length > 0;
 
   const handleApplyUpdate = async () => {
     if (!status) return;
@@ -298,21 +271,6 @@ function InstallationUpdates({
     setErrorMsg(null);
     setNotice(null);
     try {
-      let sshReauth: PluginUpdateSshReauthIn | undefined;
-      if (needsSshReauth) {
-        sshReauth =
-          sshAuthMethod === "password"
-            ? {
-                auth_method: "password",
-                ssh_password: sshPassword,
-              }
-            : {
-                auth_method: "private_key",
-                ssh_private_key: sshPrivateKey,
-                ...(sshPassphrase ? { ssh_passphrase: sshPassphrase } : {}),
-              };
-      }
-
       const payload: PluginUpdateApplyIn = {
         cutover_strategy: effectiveStrategy,
         confirm_interruption: needsInterruptionConfirm ? confirmInterruption : false,
@@ -320,13 +278,9 @@ function InstallationUpdates({
         allow_incompatible: !status.compatible ? allowIncompatible : false,
         confirm_strict_approval: status.requires_approval ? confirmStrictApproval : false,
         defer_when_busy: true,
-        ...(sshReauth ? { ssh_reauth: sshReauth } : {}),
       };
 
       const job = await adminPluginDeploymentsApi.applyUpdate(installationId, payload);
-      setSshPassword("");
-      setSshPrivateKey("");
-      setSshPassphrase("");
       if (job.status !== "queued" && job.status !== "running") {
         setView({ kind: "loading" });
         return;
@@ -354,11 +308,13 @@ function InstallationUpdates({
 
   const policySelectId = `${idPrefix}-policy-select`;
   const policyHintId = `${idPrefix}-policy-hint`;
-  const sshAuthSelectId = `${idPrefix}-ssh-auth-select`;
-  const sshAuthHintId = `${idPrefix}-ssh-auth-hint`;
-  const sshPasswordId = `${idPrefix}-ssh-password`;
-  const sshPrivateKeyId = `${idPrefix}-ssh-private-key`;
-  const sshPassphraseId = `${idPrefix}-ssh-passphrase`;
+  const blockedReasons = status && status.blocked_reasons.length > 0 && (
+    <ul className="m-0 list-disc pl-4 text-xs text-status-caution">
+      {status.blocked_reasons.map((reason) => (
+        <li key={reason}>{reason}</li>
+      ))}
+    </ul>
+  );
 
   const renderLastResult = (result: PluginUpdateLastResultOut, trafficHalted: boolean) => {
     const triggerLabel = result.trigger === "scheduled" ? "定时自动触发" : "手动触发";
@@ -507,40 +463,49 @@ function InstallationUpdates({
         </span>
       ) : status && !readOnly ? (
         <>
-          <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4 max-sm:grid-cols-1">
-            <div className="flex flex-col gap-0.5">
-              <dt className="text-xs text-muted-foreground">上游可用版本</dt>
-              <dd className="m-0 text-xs text-foreground">
-                {status.upstream_available_version ? (
-                  renderVersionWithDigest(status.upstream_available_version, status.upstream_digest)
-                ) : (
-                  <span className="text-muted-foreground">未检测到</span>
-                )}
-              </dd>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <dt className="text-xs text-muted-foreground">已安装版本</dt>
-              <dd className="m-0 text-xs text-foreground">
-                {renderVersionWithDigest(status.installed_version, status.installed_digest)}
-              </dd>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <dt className="text-xs text-muted-foreground">实际运行版本</dt>
-              <dd className="m-0 text-xs text-foreground">
-                {renderVersionWithDigest(status.running_version, status.running_digest)}
-              </dd>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <dt className="text-xs text-muted-foreground">上次成功检查</dt>
-              <dd className="m-0 text-xs text-foreground">
-                {status.last_successful_check_at ? (
-                  <span className="font-mono">{status.last_successful_check_at}</span>
-                ) : (
-                  <span className="text-muted-foreground">尚未检查</span>
-                )}
-              </dd>
-            </div>
-          </dl>
+          <details className="min-w-0 text-xs [overflow-wrap:anywhere]">
+            <summary className="mb-2 w-fit cursor-pointer text-muted-foreground">
+              部署与运行版本
+            </summary>
+            <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4 max-sm:grid-cols-1">
+              <div className="flex flex-col gap-0.5">
+                <dt className="text-xs text-muted-foreground">上游可用版本</dt>
+                <dd className="m-0 text-xs text-foreground">
+                  {status.upstream_available_version ? (
+                    renderVersionWithDigest(
+                      status.upstream_available_version,
+                      status.upstream_digest,
+                    )
+                  ) : (
+                    <span className="text-muted-foreground">未检测到</span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <dt className="text-xs text-muted-foreground">已安装版本</dt>
+                <dd className="m-0 text-xs text-foreground">
+                  {renderVersionWithDigest(status.installed_version, status.installed_digest)}
+                </dd>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <dt className="text-xs text-muted-foreground">实际运行版本</dt>
+                <dd className="m-0 text-xs text-foreground">
+                  {renderVersionWithDigest(status.running_version, status.running_digest)}
+                </dd>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <dt className="text-xs text-muted-foreground">上次成功检查</dt>
+                <dd className="m-0 text-xs text-foreground">
+                  {status.last_successful_check_at ? (
+                    <span className="font-mono">{status.last_successful_check_at}</span>
+                  ) : (
+                    <span className="text-muted-foreground">尚未检查</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+            {status.execution_mode === "direct" && blockedReasons}
+          </details>
 
           {(status.offline || status.last_check_error || status.candidate_artifact) && (
             <div className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -596,31 +561,31 @@ function InstallationUpdates({
             </div>
           )}
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor={policySelectId} className="text-xs font-medium text-foreground">
-              更新策略
-            </label>
-            <Select
-              id={policySelectId}
-              label="更新策略"
-              aria-describedby={policyHintId}
-              className="w-full"
-              value={status.policy}
-              disabled={!writable || status.execution_mode === "direct"}
-              onValueChange={(next) => void handlePolicyChange(next)}
-              items={POLICY_OPTIONS}
-            />
-            <span id={policyHintId} className="text-xs text-muted-foreground">
-              {POLICY_HINTS[status.policy]}
-            </span>
-            {status.blocked_reasons.length > 0 && (
-              <ul className="m-0 list-disc pl-4 text-xs text-status-caution">
-                {status.blocked_reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {status.execution_mode === "direct" ? (
+            <p className="m-0 text-xs text-muted-foreground">
+              直连服务由外部维护。请在服务所在主机升级后，重新探活。
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={policySelectId} className="text-xs font-medium text-foreground">
+                更新策略
+              </label>
+              <Select
+                id={policySelectId}
+                label="更新策略"
+                aria-describedby={policyHintId}
+                className="w-full"
+                value={status.policy}
+                disabled={!writable}
+                onValueChange={(next) => void handlePolicyChange(next)}
+                items={POLICY_OPTIONS}
+              />
+              <span id={policyHintId} className="text-xs text-muted-foreground">
+                {POLICY_HINTS[status.policy]}
+              </span>
+              {blockedReasons}
+            </div>
+          )}
 
           {status.can_platform_update && needsInterruptionConfirm && (
             <div className="flex flex-col gap-1.5 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution">
@@ -668,114 +633,39 @@ function InstallationUpdates({
             </label>
           )}
 
-          {status.can_platform_update && needsSshReauth && (
-            <div className="flex flex-col gap-2 border-t border-border pt-3">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={sshAuthSelectId} className="text-xs font-medium text-foreground">
-                  SSH 认证方式
-                </label>
-                <Select
-                  id={sshAuthSelectId}
-                  label="SSH 认证方式"
-                  aria-describedby={sshAuthHintId}
-                  className="w-full"
-                  value={sshAuthMethod}
-                  onValueChange={(next) => {
-                    setSshAuthMethod(next === "private_key" ? "private_key" : "password");
-                    setSshPassword("");
-                    setSshPrivateKey("");
-                    setSshPassphrase("");
-                  }}
-                  items={SSH_AUTH_OPTIONS}
-                />
-                <span id={sshAuthHintId} className="text-xs text-muted-foreground">
-                  远端 SSH 托管实例不持久化凭据，仅在本次更新内存中单次使用。
-                </span>
-              </div>
-
-              {sshAuthMethod === "password" ? (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={sshPasswordId} className="text-xs font-medium text-foreground">
-                    SSH 密码
-                  </label>
-                  <Input
-                    id={sshPasswordId}
-                    type="password"
-                    autoComplete="off"
-                    value={sshPassword}
-                    onChange={(e) => setSshPassword(e.target.value)}
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor={sshPrivateKeyId}
-                      className="text-xs font-medium text-foreground"
-                    >
-                      SSH 私钥
-                    </label>
-                    <Textarea
-                      id={sshPrivateKeyId}
-                      rows={3}
-                      value={sshPrivateKey}
-                      onChange={(e) => setSshPrivateKey(e.target.value)}
-                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor={sshPassphraseId}
-                      className="text-xs font-medium text-foreground"
-                    >
-                      私钥口令（可选）
-                    </label>
-                    <Input
-                      id={sshPassphraseId}
-                      type="password"
-                      autoComplete="off"
-                      value={sshPassphrase}
-                      onChange={(e) => setSshPassphrase(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
+          {status.execution_mode !== "direct" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={
+                  !writable ||
+                  !status.update_available ||
+                  !status.can_platform_update ||
+                  (needsInterruptionConfirm && !confirmInterruption) ||
+                  (status.requires_reconfirmation && !confirmReconfirm) ||
+                  (!status.compatible && !allowIncompatible) ||
+                  (status.requires_approval && !confirmStrictApproval)
+                }
+                onClick={() => void handleApplyUpdate()}
+              >
+                {applying ? <Spinner className="size-3.5" /> : <ArrowUpCircle size={14} />}
+                {applying
+                  ? "提交更新中…"
+                  : isJobPendingInspection
+                    ? "原更新任务待核查…"
+                    : isJobActive
+                      ? "受控更新执行中…"
+                      : "一键更新"}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {status.can_platform_update
+                  ? "试跑通过后切换流量，失败时自动回滚。"
+                  : "请在服务所在主机升级后，重新探活。"}
+              </span>
             </div>
           )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="primary"
-              disabled={
-                !writable ||
-                !status.update_available ||
-                !status.can_platform_update ||
-                (needsInterruptionConfirm && !confirmInterruption) ||
-                (status.requires_reconfirmation && !confirmReconfirm) ||
-                (!status.compatible && !allowIncompatible) ||
-                (status.requires_approval && !confirmStrictApproval) ||
-                (needsSshReauth && !hasValidSshReauth)
-              }
-              onClick={() => void handleApplyUpdate()}
-            >
-              {applying ? <Spinner className="size-3.5" /> : <ArrowUpCircle size={14} />}
-              {applying
-                ? "提交更新中…"
-                : isJobPendingInspection
-                  ? "原更新任务待核查…"
-                  : isJobActive
-                    ? "受控更新执行中…"
-                    : "一键更新（试跑后切流，失败自动回滚）"}
-            </Button>
-            {!status.can_platform_update && (
-              <span className="text-xs text-muted-foreground">
-                外部自行维护的服务请前往目标主机手动升级后刷新探活。
-              </span>
-            )}
-          </div>
         </>
       ) : (
         <span role="status" className="text-xs text-status-caution">

@@ -51,7 +51,7 @@ class MLBackendCreate(BaseModel):
     name: str
     url: str
     is_interactive: bool = False
-    auth_method: str = "none"
+    auth_method: Literal["none", "token"] = "none"
     auth_token: str | None = None
     extra_params: dict = Field(default_factory=dict)
 
@@ -65,7 +65,7 @@ class MLBackendUpdate(BaseModel):
     name: str | None = None
     url: str | None = None
     is_interactive: bool | None = None
-    auth_method: str | None = None
+    auth_method: Literal["none", "token"] | None = None
     auth_token: str | None = None
     extra_params: dict | None = None
 

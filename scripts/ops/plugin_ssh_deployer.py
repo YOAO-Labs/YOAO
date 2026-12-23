@@ -31,16 +31,12 @@ _PINNED_IMAGE_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 _IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
-_ALLOWED_REMOTE_OPERATIONS = frozenset(
-    {"logs", "restart", "stop", "uninstall", "reauth_preflight"}
-)
+_ALLOWED_REMOTE_OPERATIONS = frozenset({"logs", "restart", "stop", "uninstall"})
 _CONTAINER_LOCAL_HOSTNAME_MARKERS = frozenset(
     {"localhost", "minio", "api", "redis", "postgres", "host.docker.internal"}
 )
 
-RemoteManageOperation = Literal[
-    "logs", "restart", "stop", "uninstall", "reauth_preflight"
-]
+RemoteManageOperation = Literal["logs", "restart", "stop", "uninstall"]
 
 
 class SshDeployError(RuntimeError):
@@ -48,7 +44,16 @@ class SshDeployError(RuntimeError):
 
 
 class SshHostKeyMismatchError(SshDeployError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        observed_fingerprint: str | None = None,
+        expected_fingerprint: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.observed_fingerprint = observed_fingerprint
+        self.expected_fingerprint = expected_fingerprint
 
 
 class SshPreflightError(SshDeployError):
@@ -233,7 +238,9 @@ class StrictPinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
         observed = compute_host_key_fingerprint(key)
         if observed != self.expected_fingerprint:
             raise SshHostKeyMismatchError(
-                f"目标主机 {hostname} 的 SSH 密钥指纹已变更（期望 {self.expected_fingerprint}，实际 {observed}），已拒绝连接"
+                f"目标主机 {hostname} 的 SSH 密钥指纹已变更（期望 {self.expected_fingerprint}，实际 {observed}），已拒绝连接",
+                observed_fingerprint=observed,
+                expected_fingerprint=self.expected_fingerprint,
             )
 
 
@@ -962,9 +969,7 @@ def _build_remote_container_env(
     if image_id:
         env["YOAO_PLUGIN_IMAGE_ID"] = image_id
     if has_auth_token:
-        env["YOAO_PLUGIN_AUTH_TOKEN_FILE"] = f"{data_target}/token"
         env["YOAO_PLUGIN_TOKEN_FILE"] = f"{data_target}/token"
-        env["ROUTE_CONTROL_TOKEN_FILE"] = f"{data_target}/token"
     if registry_id:
         env["YOAO_PLUGIN_REGISTRY_ID"] = registry_id
         env["ROUTE_REGISTRY_ID"] = registry_id
@@ -1663,19 +1668,17 @@ def inspect_remote_uv_package(
         "if not lock_name:\n"
         "    sys.exit('missing_lockfile')\n"
         "manifest_raw = None\n"
-        "for mc in ('yoao-plugin.json', 'plugin-manifest.json'):\n"
-        "    mp = os.path.join(pkg, mc)\n"
-        "    if os.path.lexists(mp):\n"
-        "        mst = os.lstat(mp)\n"
-        "        if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):\n"
-        "            sys.exit(f'bad_manifest:{mc}')\n"
-        "        with open(mp, 'r', encoding='utf-8') as fh:\n"
-        "            manifest_raw = fh.read()\n"
-        "        break\n"
+        "mp = os.path.join(pkg, 'manifest.json')\n"
+        "if os.path.lexists(mp):\n"
+        "    mst = os.lstat(mp)\n"
+        "    if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):\n"
+        "        sys.exit('bad_manifest:manifest.json')\n"
+        "    with open(mp, 'r', encoding='utf-8') as fh:\n"
+        "        manifest_raw = fh.read()\n"
         "if manifest_raw is None:\n"
         "    sys.exit('missing_manifest')\n"
         "doc = json.loads(manifest_raw)\n"
-        "ep = doc.get('entrypoint') or (doc.get('extension') or {}).get('entrypoint') or []\n"
+        "ep = doc.get('entrypoint') or []\n"
         "h = hashlib.sha256()\n"
         "h.update(json.dumps(list(ep), separators=(',', ':')).encode('utf-8'))\n"
         "for tok in ep:\n"
@@ -1707,7 +1710,7 @@ def inspect_remote_uv_package(
                 "远端插件包缺少依赖锁文件（uv.lock 或 requirements.lock）"
             )
         if "missing_manifest" in detail:
-            raise SshDeployError("远端插件包缺少清单文件（yoao-plugin.json）")
+            raise SshDeployError("远端插件包缺少清单文件（manifest.json）")
         if "symlink" in detail or "not_regular_dir" in detail or "escaped" in detail:
             raise SshDeployError(f"远端插件包目录或入口存在符号链接/越界风险：{detail}")
         raise SshDeployError(f"远端核验 uv 插件包失败：{detail or rc}")
@@ -1730,9 +1733,9 @@ def inspect_remote_uv_package(
         if isinstance(raw_manifest.get("extension"), Mapping)
         else {}
     )
-    plugin_id_hint = str(
-        raw_manifest.get("plugin_id") or raw_manifest.get("id") or real_pkg
-    ).strip()
+    if ext_raw.get("lockfile") not in (None, lock_name):
+        raise SshDeployError("远端 uv 环境与插件包声明的依赖锁文件不一致")
+    plugin_id_hint = str(raw_manifest.get("plugin_id") or "").strip()
     raw_targets = raw_manifest.get("target_artifacts") or ext_raw.get(
         "target_artifacts"
     )
@@ -1804,9 +1807,7 @@ def inspect_remote_uv_package(
         entrypoint=validated_ep,
         entrypoint_sha256=entrypoint_sha256,
         python_requirement=python_requirement,
-        declared_execution_mode=raw_manifest.get(
-            "execution_mode", ext_raw.get("execution_mode")
-        ),
+        declared_execution_mode=manifest.execution_mode,
     )
 
 
@@ -2109,9 +2110,7 @@ def deploy_remote_uv(
         "if spec['asset_manifest_sha256']:\n"
         "    env['YOAO_PLUGIN_ASSET_MANIFEST_SHA256'] = spec['asset_manifest_sha256']\n"
         "if spec.get('has_auth_token'):\n"
-        "    env['YOAO_PLUGIN_AUTH_TOKEN_FILE'] = tok\n"
         "    env['YOAO_PLUGIN_TOKEN_FILE'] = tok\n"
-        "    env['ROUTE_CONTROL_TOKEN_FILE'] = tok\n"
         "if spec.get('registry_id'):\n"
         "    env['YOAO_PLUGIN_REGISTRY_ID'] = spec['registry_id']\n"
         "    env['ROUTE_REGISTRY_ID'] = spec['registry_id']\n"
@@ -2744,6 +2743,252 @@ def _inspect_remote_container_identity(
     return True, actual_cid, actual_img, running
 
 
+_INSTALL_PAIRED_KEY_SCRIPT = """\
+import base64, json, os, sys, tempfile
+from pathlib import Path
+
+doc = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
+line = doc["restricted_line"]
+comment = doc["key_comment"]
+ssh_dir = Path.home() / ".ssh"
+ssh_dir.mkdir(parents=True, exist_ok=True)
+os.chmod(ssh_dir, 0o700)
+auth_path = ssh_dir / "authorized_keys"
+if auth_path.is_symlink():
+    raise SystemExit("authorized_keys must not be a symlink")
+existing = (
+    auth_path.read_text(encoding="utf-8").splitlines()
+    if auth_path.exists()
+    else []
+)
+kept = [item for item in existing if comment not in item]
+kept.append(line)
+fd, tmp_name = tempfile.mkstemp(dir=ssh_dir, prefix=".authorized_keys.")
+try:
+    os.chmod(tmp_name, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("\\n".join(kept) + "\\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp_name, auth_path)
+    os.chmod(auth_path, 0o600)
+finally:
+    if os.path.exists(tmp_name):
+        os.unlink(tmp_name)
+"""
+
+_REMOVE_PAIRED_KEY_SCRIPT = """\
+import base64, json, os, sys, tempfile
+from pathlib import Path
+
+doc = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
+comment = doc["key_comment"]
+ssh_dir = Path.home() / ".ssh"
+auth_path = ssh_dir / "authorized_keys"
+if not auth_path.exists():
+    print(json.dumps({"removed": False, "remaining": 0}))
+    raise SystemExit(0)
+if auth_path.is_symlink():
+    raise SystemExit("authorized_keys must not be a symlink")
+existing = auth_path.read_text(encoding="utf-8").splitlines()
+kept = [item for item in existing if comment not in item]
+removed_count = len(existing) - len(kept)
+if removed_count > 0:
+    fd, tmp_name = tempfile.mkstemp(dir=ssh_dir, prefix=".authorized_keys.")
+    try:
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if kept:
+                handle.write("\\n".join(kept) + "\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, auth_path)
+        os.chmod(auth_path, 0o600)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+reread = auth_path.read_text(encoding="utf-8").splitlines()
+remaining = sum(1 for item in reread if comment in item)
+print(json.dumps({"removed": removed_count > 0 and remaining == 0, "remaining": remaining}))
+"""
+
+_PRESIGNED_PROBE_SCRIPT = """\
+import hashlib, json, sys, urllib.error, urllib.request
+
+cfg = json.loads(sys.stdin.readline())
+url = cfg["url"]
+expected = cfg["expected_sha256"]
+timeout = float(cfg["timeout"])
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+req = urllib.request.Request(url, method="GET")
+try:
+    with opener.open(req, timeout=timeout) as resp:
+        status = int(getattr(resp, "status", 200))
+        hasher = hashlib.sha256()
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+        observed = hasher.hexdigest()
+        if status != 200:
+            out = {"ok": False, "status_code": status, "detail": f"http_{status}"}
+        elif observed != expected:
+            out = {"ok": False, "status_code": status, "detail": f"sha256_mismatch:{observed}"}
+        else:
+            out = {"ok": True, "status_code": status, "detail": "ok"}
+except urllib.error.HTTPError as err:
+    out = {"ok": False, "status_code": int(err.code), "detail": f"http_{err.code}"}
+except Exception as exc:
+    out = {"ok": False, "status_code": None, "detail": str(exc)}
+print(json.dumps(out))
+"""
+
+
+def _validate_single_line_token(value: str, label: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or any(ch in cleaned for ch in ("\n", "\r", "\x00")):
+        raise SshDeployError(f"无效的{label}")
+    return cleaned
+
+
+def _build_b64_python_command(script: str, payload: Mapping[str, Any]) -> str:
+    b64_script = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    b64_payload = base64.b64encode(
+        json.dumps(payload, ensure_ascii=True).encode("utf-8")
+    ).decode("ascii")
+    runner = f"import base64; exec(base64.b64decode({b64_script!r}).decode('utf-8'))"
+    return shlex.join(["python3", "-I", "-c", runner, b64_payload])
+
+
+def install_paired_public_key(
+    client: paramiko.SSHClient,
+    *,
+    restricted_line: str,
+    key_comment: str,
+) -> None:
+    cleaned_line = _validate_single_line_token(restricted_line, "受限公钥行")
+    cleaned_comment = _validate_single_line_token(key_comment, "配对公钥标识")
+    cmd = _build_b64_python_command(
+        _INSTALL_PAIRED_KEY_SCRIPT,
+        {"restricted_line": cleaned_line, "key_comment": cleaned_comment},
+    )
+    rc, _out, err = _exec_fixed(client, cmd, timeout=20.0)
+    if rc != 0:
+        raise SshDeployError(f"安装远端节点配对公钥失败：{err.strip() or rc}")
+
+
+def remove_paired_public_key(
+    client: paramiko.SSHClient,
+    *,
+    key_comment: str,
+) -> dict[str, Any]:
+    cleaned_comment = _validate_single_line_token(key_comment, "配对公钥标识")
+    cmd = _build_b64_python_command(
+        _REMOVE_PAIRED_KEY_SCRIPT,
+        {"key_comment": cleaned_comment},
+    )
+    rc, out, err = _exec_fixed(client, cmd, timeout=20.0)
+    if rc != 0:
+        raise SshDeployError(f"清理远端节点配对公钥失败：{err.strip() or rc}")
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if not lines:
+        raise SshDeployError("清理远端节点配对公钥返回为空")
+    try:
+        parsed = json.loads(lines[-1])
+    except ValueError as exc:
+        raise SshDeployError(f"清理远端节点配对公钥返回非法 JSON：{exc}") from None
+    if not isinstance(parsed, Mapping):
+        raise SshDeployError("清理远端节点配对公钥返回格式异常")
+    remaining = int(parsed.get("remaining", 0))
+    removed = bool(parsed.get("removed", False)) and remaining == 0
+    return {"removed": removed, "remaining": remaining}
+
+
+def probe_consumer_presigned_url(
+    client: paramiko.SSHClient,
+    *,
+    presigned_url: str,
+    expected_sha256: str,
+    runtime_mode: str,
+    container_id: str | None = None,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    cleaned_url = _validate_single_line_token(presigned_url, "预签名探测地址")
+    if not (cleaned_url.startswith("http://") or cleaned_url.startswith("https://")):
+        raise SshDeployError("预签名探测地址必须为 http:// 或 https:// URL")
+    cleaned_sha = expected_sha256.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", cleaned_sha):
+        raise SshDeployError("预签名探测摘要必须为 64 位小写十六进制 SHA-256")
+    effective_timeout = max(1.0, float(timeout))
+    if runtime_mode == "container" and container_id:
+        cleaned_cid = container_id.strip().lower()
+        if not _CONTAINER_ID_RE.fullmatch(cleaned_cid):
+            raise SshDeployError("无效的远端容器标识")
+        namespace: Literal["container", "host"] = "container"
+        cmd = [
+            "docker",
+            "exec",
+            "-i",
+            cleaned_cid,
+            "python3",
+            "-I",
+            "-c",
+            _PRESIGNED_PROBE_SCRIPT,
+        ]
+    else:
+        namespace = "host"
+        cmd = ["python3", "-I", "-c", _PRESIGNED_PROBE_SCRIPT]
+    stdin, stdout, stderr = client.exec_command(
+        shlex.join(cmd), timeout=effective_timeout + 5.0
+    )
+    payload = (
+        json.dumps(
+            {
+                "url": cleaned_url,
+                "expected_sha256": cleaned_sha,
+                "timeout": effective_timeout,
+            },
+            ensure_ascii=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    try:
+        stdin.write(payload)
+        stdin.flush()
+        stdin.channel.shutdown_write()
+    finally:
+        stdin.close()
+    rc = stdout.channel.recv_exit_status()
+    out = stdout.read().decode("utf-8", errors="replace")
+    err = stderr.read().decode("utf-8", errors="replace")
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if rc == 0 and lines:
+        try:
+            parsed = json.loads(lines[-1])
+            if isinstance(parsed, Mapping):
+                raw_status = parsed.get("status_code")
+                status_code = (
+                    int(raw_status)
+                    if isinstance(raw_status, int) and not isinstance(raw_status, bool)
+                    else None
+                )
+                return {
+                    "ok": bool(parsed.get("ok")),
+                    "namespace": namespace,
+                    "status_code": status_code,
+                    "detail": str(parsed.get("detail") or ""),
+                }
+        except ValueError:
+            pass
+    return {
+        "ok": False,
+        "namespace": namespace,
+        "status_code": None,
+        "detail": err.strip() or out.strip() or f"exit_{rc}",
+    }
+
+
 def _remove_remote_uv_state(
     client: paramiko.SSHClient, installation_id: str, state_rel: str
 ) -> None:
@@ -2753,6 +2998,100 @@ def _remove_remote_uv_state(
         raise SshUncertainExitError(
             f"清理远端 uv 实例状态目录失败：{err.strip() or rc}"
         )
+
+
+def _resolve_remote_uv_proc_meta(
+    client: paramiko.SSHClient,
+    *,
+    state_rel: str,
+    expected_process: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    proc_meta: dict[str, Any] = dict(expected_process) if expected_process else {}
+    if not proc_meta:
+        mrc, mout, _ = _exec_fixed(
+            client, f"cat {state_rel}/launch-meta.json 2>/dev/null", timeout=10
+        )
+        if mrc == 0 and mout.strip():
+            try:
+                loaded_meta = json.loads(mout)
+                if isinstance(loaded_meta, dict):
+                    proc_meta = loaded_meta
+            except ValueError:
+                proc_meta = {}
+    return proc_meta
+
+
+def verify_remote_instance_identity(
+    client: paramiko.SSHClient,
+    *,
+    installation_id: str,
+    runtime_mode: Literal["container", "uv_venv"],
+    expected_container_id: str | None = None,
+    expected_image_id: str | None = None,
+    expected_process: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    if not _SAFE_ID_RE.fullmatch(installation_id):
+        raise SshDeployError("无效的安装标识")
+    if runtime_mode == "container":
+        exists, actual_cid, actual_img, running = _inspect_remote_container_identity(
+            client,
+            installation_id=installation_id,
+            expected_container_id=expected_container_id,
+        )
+        if not exists or not running:
+            raise SshDeployError("远端受管容器不存在或未运行，身份核验未通过")
+        if expected_image_id and actual_img and actual_img != expected_image_id:
+            raise SshTargetIdentityMismatchError("远端运行容器镜像摘要与受管记录不一致")
+        return {
+            "ok": True,
+            "verified_container_id": actual_cid,
+            "verified_image_id": actual_img,
+        }
+    state_rel = f'"$HOME/.local/state/yoao-remote-plugins/{installation_id}"'
+    proc_meta = _resolve_remote_uv_proc_meta(
+        client, state_rel=state_rel, expected_process=expected_process
+    )
+    if not proc_meta or not proc_meta.get("pid"):
+        raise SshTargetIdentityMismatchError(
+            "缺少远端受管 uv 进程的启动身份证据（PID/start_ticks/launch_generation），拒绝盲目操作"
+        )
+    pid = int(proc_meta["pid"])
+    pgid = int(proc_meta["pgid"]) if proc_meta.get("pgid") is not None else None
+    start_ticks = (
+        str(proc_meta["start_ticks"])
+        if proc_meta.get("start_ticks") is not None
+        else None
+    )
+    venv_path = str(proc_meta.get("venv_path") or "")
+    host_boot_id = (
+        str(proc_meta["host_boot_id"])
+        if proc_meta.get("host_boot_id") is not None
+        else None
+    )
+    active_gen = int(proc_meta.get("launch_generation") or 1)
+    expected_gen = int(proc_meta.get("expected_launch_generation") or active_gen)
+    status_doc = _verify_or_stop_remote_uv_process(
+        client,
+        installation_id=installation_id,
+        pid=pid,
+        pgid=pgid,
+        expected_start_ticks=start_ticks,
+        expected_venv_path=venv_path,
+        expected_host_boot_id=host_boot_id,
+        expected_launch_generation=expected_gen,
+        active_launch_generation=active_gen,
+        stop=False,
+    )
+    if not status_doc.get("alive"):
+        raise SshDeployError(
+            f"远端受管 uv 进程当前未运行（{status_doc.get('status')}）"
+        )
+    return {
+        "ok": True,
+        "pid": pid,
+        "pgid": pgid,
+        "launch_generation": active_gen,
+    }
 
 
 def manage_remote_instance(
@@ -2781,19 +3120,6 @@ def manage_remote_instance(
             installation_id=installation_id,
             expected_container_id=expected_container_id,
         )
-        if operation == "reauth_preflight":
-            if not exists or not running:
-                raise SshDeployError("远端受管容器不存在或未运行，预检未通过")
-            if expected_image_id and actual_img and actual_img != expected_image_id:
-                raise SshTargetIdentityMismatchError(
-                    "远端运行容器镜像摘要与受管记录不一致"
-                )
-            return {
-                "operation": "reauth_preflight",
-                "ok": True,
-                "verified_container_id": actual_cid,
-                "verified_image_id": actual_img,
-            }
         if operation == "logs":
             if not exists and expected_container_id:
                 raise SshDeployError("远端受管容器不存在，无法读取日志")
@@ -2920,18 +3246,9 @@ def manage_remote_instance(
             "lines": [ln for ln in out.splitlines() if ln.strip()],
         }
 
-    proc_meta: dict[str, Any] = dict(expected_process) if expected_process else {}
-    if not proc_meta:
-        mrc, mout, _ = _exec_fixed(
-            client, f"cat {state_rel}/launch-meta.json 2>/dev/null", timeout=10
-        )
-        if mrc == 0 and mout.strip():
-            try:
-                loaded_meta = json.loads(mout)
-                if isinstance(loaded_meta, dict):
-                    proc_meta = loaded_meta
-            except ValueError:
-                proc_meta = {}
+    proc_meta = _resolve_remote_uv_proc_meta(
+        client, state_rel=state_rel, expected_process=expected_process
+    )
 
     if not proc_meta or not proc_meta.get("pid"):
         if operation == "uninstall" and not expected_process:
@@ -2971,31 +3288,6 @@ def manage_remote_instance(
         )
         or active_gen
     )
-
-    if operation == "reauth_preflight":
-        status_doc = _verify_or_stop_remote_uv_process(
-            client,
-            installation_id=installation_id,
-            pid=pid,
-            pgid=pgid,
-            expected_start_ticks=start_ticks,
-            expected_venv_path=venv_path,
-            expected_host_boot_id=host_boot_id,
-            expected_launch_generation=expected_gen,
-            active_launch_generation=active_gen,
-            stop=False,
-        )
-        if not status_doc.get("alive"):
-            raise SshDeployError(
-                f"远端受管 uv 进程当前未运行（{status_doc.get('status')}）"
-            )
-        return {
-            "operation": "reauth_preflight",
-            "ok": True,
-            "pid": pid,
-            "pgid": pgid,
-            "launch_generation": active_gen,
-        }
 
     if operation in {"stop", "uninstall"}:
         stop_doc = _verify_or_stop_remote_uv_process(
@@ -3290,17 +3582,6 @@ def provision_remote_training_node(
                     f"{effective_repo_root}/apps/training-executor/.venv/bin/python"
                 )
 
-    remote_local_plugins_file: str | None = None
-    lp_rc, lp_out, _ = _exec_fixed(
-        client,
-        'if [ -f "$HOME/.config/yoao-training-slots/local-plugins.json" ]; then realpath "$HOME/.config/yoao-training-slots/local-plugins.json"; fi',
-        timeout=10,
-    )
-    if lp_rc == 0 and lp_out.strip():
-        cand_lp = lp_out.strip().splitlines()[-1].strip()
-        if cand_lp.startswith("/"):
-            remote_local_plugins_file = cand_lp
-
     sftp = client.open_sftp()
     try:
         if unit_template_text:
@@ -3409,10 +3690,6 @@ def provision_remote_training_node(
                     f"TRAINING_EXECUTOR_TOKEN_FILE={token_path}",
                 ]
             )
-            if remote_local_plugins_file:
-                env_lines.append(
-                    f"TRAINING_LOCAL_PLUGINS_FILE={remote_local_plugins_file}"
-                )
             with sftp.open(env_path, "wb") as handle:
                 handle.write(("\n".join(env_lines) + "\n").encode("utf-8"))
             sftp.chmod(env_path, 0o600)

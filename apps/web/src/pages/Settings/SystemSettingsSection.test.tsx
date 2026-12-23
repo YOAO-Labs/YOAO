@@ -1,11 +1,99 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { adminFormatAdaptersApi, type FormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
+import { ApiError } from "@/api/client";
+import { pluginSettingsApi } from "@/api/pluginSettings";
 import { settingsApi, type SystemSettingsResponse } from "@/api/settings";
 import { useAuthStore } from "@/stores/authStore";
 import { SystemSettingsSection } from "./SystemSettingsSection";
+
+const YOLO_BLOCKER = "在线学习（Ultralytics YOLO 训练数据集冻结）依赖此格式，不可停用";
+
+const MOCK_BUILTIN_FORMATS: FormatAdapterPluginRecord[] = [
+  {
+    id: "00000000-0000-5000-8000-000000000001",
+    format_id: "coco",
+    display_name: "COCO",
+    description: "图像、逐帧和多相机标注。",
+    homepage: null,
+    source_tier: "builtin",
+    status: "active",
+    revision: 1,
+    protocol_version: "yoao-format-adapter/builtin",
+    adapter_version: "1.0.0",
+    manifest_version: "1",
+    media_types: ["image", "video", "lidar"],
+    capabilities: ["import", "export"],
+    option_schema: {},
+    manifest: null,
+    required_by: [],
+    can_disable: true,
+    disable_blocker_reason: null,
+    created_at: "1970-01-01T00:00:00Z",
+    updated_at: "1970-01-01T00:00:00Z",
+    disabled_at: null,
+    retired_at: null,
+  },
+  {
+    id: "00000000-0000-5000-8000-000000000002",
+    format_id: "yolo",
+    display_name: "Ultralytics YOLO",
+    description: "图像与视频目标检测、分割。",
+    homepage: null,
+    source_tier: "builtin",
+    status: "active",
+    revision: 1,
+    protocol_version: "yoao-format-adapter/builtin",
+    adapter_version: "1.0.0",
+    manifest_version: "1",
+    media_types: ["image", "video"],
+    variants: [
+      {
+        format_id: "yolo-det",
+        label: "YOLO 检测",
+        media_types: ["image"],
+        capabilities: ["import", "export"],
+      },
+    ],
+    capabilities: ["import", "export"],
+    option_schema: {},
+    manifest: null,
+    required_by: ["training:ultralytics-yolo"],
+    can_disable: false,
+    disable_blocker_reason: YOLO_BLOCKER,
+    created_at: "1970-01-01T00:00:00Z",
+    updated_at: "1970-01-01T00:00:00Z",
+    disabled_at: null,
+    retired_at: null,
+  },
+  {
+    id: "00000000-0000-5000-8000-000000000003",
+    format_id: "nuscenes",
+    display_name: "nuScenes",
+    description: "自动驾驶点云与多相机标注格式。",
+    homepage: null,
+    source_tier: "builtin",
+    status: "active",
+    revision: 1,
+    protocol_version: "yoao-format-adapter/builtin",
+    adapter_version: "1.0.0",
+    manifest_version: "1",
+    media_types: ["lidar"],
+    capabilities: ["export"],
+    option_schema: {},
+    manifest: null,
+    required_by: [],
+    can_disable: true,
+    disable_blocker_reason: null,
+    created_at: "1970-01-01T00:00:00Z",
+    updated_at: "1970-01-01T00:00:00Z",
+    disabled_at: null,
+    retired_at: null,
+  },
+];
 
 const MOCK_RESPONSE: SystemSettingsResponse = {
   version: "v1-abcdef1234567890abcdef1234567890",
@@ -80,13 +168,16 @@ function renderSection(initialEntry = "/settings?section=system") {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <SystemSettingsSection />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  return {
+    qc,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <SystemSettingsSection />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 describe("SystemSettingsSection", () => {
@@ -102,6 +193,18 @@ describe("SystemSettingsSection", () => {
       created_at: "2026-01-01T00:00:00Z",
     });
     vi.spyOn(settingsApi, "getSystem").mockResolvedValue(MOCK_RESPONSE);
+    vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue(MOCK_BUILTIN_FORMATS);
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
+      version: "v1-default",
+      readiness: {
+        plugin_security_profile: "default",
+        trusted_internal_networks: [],
+        training_enabled: true,
+        training_heartbeat_timeout_seconds: 60,
+        notification_channel_verify_rate_limit_per_minute: 5,
+        notification_channel_sweep_interval_seconds: 10,
+      },
+    });
   });
 
   afterEach(() => {
@@ -198,5 +301,77 @@ describe("SystemSettingsSection", () => {
     expect(screen.getByRole("tab", { name: "账号与安全" }).getAttribute("aria-selected")).toBe(
       "true",
     );
+  });
+
+  it("governs built-in formats outside the batch form without touching dirty drafts and invalidates format queries", async () => {
+    const disableSpy = vi.spyOn(adminFormatAdaptersApi, "disable").mockResolvedValue({
+      ...MOCK_BUILTIN_FORMATS[0],
+      status: "disabled",
+      revision: 2,
+      disabled_at: "2026-12-15T00:00:00Z",
+    });
+
+    const { qc } = renderSection("/settings/system?tab=imports");
+    qc.setQueryData(["plugins", "catalog-status"], []);
+    qc.setQueryData(["plugins", "instances"], []);
+    qc.setQueryData(["projects", "p1", "formats", "export"], ["coco"]);
+    qc.setQueryData(["projects", "p1", "tasks"], ["t1"]);
+
+    expect(await screen.findByRole("tab", { name: "数据导入与格式" })).toBeInTheDocument();
+    const maxFilesInput = (await screen.findByLabelText(
+      "单次连接器导入文件数上限",
+    )) as HTMLInputElement;
+    fireEvent.change(maxFilesInput, { target: { value: "60000" } });
+    expect(screen.getByText(/有 1 项未保存更改/)).toBeInTheDocument();
+
+    const yoloSwitch = await screen.findByRole("switch", { name: "开关：Ultralytics YOLO" });
+    expect(yoloSwitch).toBeDisabled();
+    expect(yoloSwitch).toHaveAttribute("aria-checked", "true");
+    expect(yoloSwitch).toHaveAttribute("title", YOLO_BLOCKER);
+    expect(screen.getByText(YOLO_BLOCKER)).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "格式变体" })).toHaveTextContent("YOLO 检测");
+
+    const cocoSwitch = screen.getByRole("switch", { name: "开关：COCO" });
+    expect(cocoSwitch.closest("form")).toBeNull();
+    fireEvent.click(cocoSwitch);
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/确认停用内置格式「COCO」/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认停用" }));
+
+    await waitFor(() => {
+      expect(disableSpy).toHaveBeenCalledWith("coco", 1);
+    });
+    await waitFor(() => {
+      expect(qc.getQueryState(["plugins", "catalog-status"])?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(["plugins", "instances"])?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(["projects", "p1", "formats", "export"])?.isInvalidated).toBe(true);
+    });
+    expect(qc.getQueryState(["projects", "p1", "tasks"])?.isInvalidated).toBe(false);
+    expect(maxFilesInput.value).toBe("60000");
+    expect(screen.getByText(/有 1 项未保存更改/)).toBeInTheDocument();
+  });
+
+  it("matches built-in formats via top search (e.g. nuScenes) and refreshes on 409 conflict", async () => {
+    const listSpy = vi
+      .spyOn(adminFormatAdaptersApi, "list")
+      .mockResolvedValue(MOCK_BUILTIN_FORMATS);
+    vi.spyOn(adminFormatAdaptersApi, "disable").mockRejectedValue(
+      new ApiError(409, "conflict", { error_code: "format_adapter_revision_conflict" }),
+    );
+
+    renderSection("/settings/system");
+    const search = await screen.findByLabelText("搜索高级设置");
+    fireEvent.change(search, { target: { value: "nuScenes" } });
+
+    const nuscenesSwitch = await screen.findByRole("switch", { name: "开关：nuScenes" });
+    expect(screen.queryByRole("switch", { name: "开关：COCO" })).toBeNull();
+    fireEvent.click(nuscenesSwitch);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认停用" }));
+
+    await waitFor(() => {
+      expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
   });
 });

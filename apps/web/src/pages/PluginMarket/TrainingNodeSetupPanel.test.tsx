@@ -1,18 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  adminPluginDeploymentsApi,
-  type PluginDeployerNodeOut,
-} from "@/api/adminPluginDeployments";
+import { adminRemoteNodesApi, type RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
 import {
   adminTrainingNodesApi,
-  type TrainingDataChannelOut,
   type TrainingNodeOut,
   type TrainingNodeProvisionOut,
 } from "@/api/adminTrainingNodes";
-import { apiClient } from "@/api/client";
 import { TrainingNodeSetupPanel } from "./TrainingNodeSetupPanel";
 
 vi.mock("@/api/adminTrainingNodes", async (importOriginal) => {
@@ -22,12 +17,20 @@ vi.mock("@/api/adminTrainingNodes", async (importOriginal) => {
     adminTrainingNodesApi: {
       ...actual.adminTrainingNodesApi,
       listNodes: vi.fn(),
-      probeSshFingerprint: vi.fn(),
       provisionNode: vi.fn(),
       revokeNode: vi.fn(),
     },
   };
 });
+
+function renderPanel() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <TrainingNodeSetupPanel selectedDeployerNode={null} />
+    </QueryClientProvider>,
+  );
+}
 
 describe("TrainingNodeSetupPanel", () => {
   beforeEach(() => {
@@ -132,7 +135,26 @@ describe("TrainingNodeSetupPanel", () => {
     expect(screen.getByText("唯一 CPU 预览")).toBeTruthy();
   });
 
-  it("submits single-use SSH credentials and clears password from form state immediately", async () => {
+  it("binds SSH training node provisioning to a paired remote_node_id without SSH password inputs", async () => {
+    const pairedRemoteNode: RemoteComputeNodeOut = {
+      id: "44444444-5555-4666-8777-888888888888",
+      name: "gpu-worker-88",
+      ssh_host: "192.168.1.88",
+      ssh_port: 22,
+      ssh_username: "ubuntu",
+      host_key_fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      host_key_type: "ssh-ed25519",
+      ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+      ssh_key_fingerprint: "SHA256:keyfp",
+      ssh_key_comment: "yoao",
+      key_generation: 1,
+      status: "paired",
+      remote_cleanup_status: "none",
+      created_at: "2026-12-18T10:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      has_private_key: true,
+    };
+
     const sshNode: TrainingNodeOut = {
       node_id: "ssh-gpu-1",
       host: "192.168.1.88",
@@ -140,6 +162,12 @@ describe("TrainingNodeSetupPanel", () => {
       api_base_url: "http://192.168.1.10:8000",
       preview_slot_id: "preview-cpu",
       lifecycle_state: "installed",
+      ssh_target: {
+        port: 22,
+        username: "ubuntu",
+        host_key_fingerprint: pairedRemoteNode.host_key_fingerprint,
+        remote_node_id: pairedRemoteNode.id,
+      },
       revoked: false,
       created_at: "2026-12-18T10:00:00Z",
       updated_at: "2026-12-18T10:00:00Z",
@@ -171,15 +199,12 @@ describe("TrainingNodeSetupPanel", () => {
       ],
     };
 
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
+      items: [pairedRemoteNode],
+    });
     vi.mocked(adminTrainingNodesApi.listNodes)
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([sshNode]);
-    vi.mocked(adminTrainingNodesApi.probeSshFingerprint).mockResolvedValueOnce({
-      host: "192.168.1.88",
-      port: 22,
-      key_type: "ssh-ed25519",
-      fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    });
     vi.mocked(adminTrainingNodesApi.provisionNode).mockResolvedValueOnce({
       node: sshNode,
       reused_existing: false,
@@ -193,49 +218,34 @@ describe("TrainingNodeSetupPanel", () => {
       contains_lease_signing_key: false,
     });
 
-    render(<TrainingNodeSetupPanel selectedDeployerNode={null} />);
+    renderPanel();
     await screen.findByText("首次使用需配置节点");
 
     fireEvent.change(screen.getByLabelText("训练节点标识"), {
       target: { value: "ssh-gpu-1" },
     });
-    fireEvent.change(screen.getByLabelText("目标主机地址"), {
-      target: { value: "192.168.1.88" },
-    });
 
     fireEvent.click(screen.getByRole("combobox", { name: "配置方式" }));
     fireEvent.click(await screen.findByText("SSH 安装"));
 
-    fireEvent.change(screen.getByLabelText("SSH 用户名"), {
-      target: { value: "ubuntu" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "获取指纹" }));
-    await waitFor(() => {
-      expect((screen.getByLabelText("目标主机 SSH 指纹") as HTMLInputElement).value).toBe(
-        "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      );
-    });
+    expect(await screen.findByText("gpu-worker-88")).toBeInTheDocument();
+    expect(screen.queryByLabelText("一次性 SSH 密码")).toBeNull();
+    expect(screen.queryByLabelText("一次性引导密码")).toBeNull();
 
-    const passInput = screen.getByLabelText("一次性 SSH 密码") as HTMLInputElement;
-    fireEvent.change(passInput, { target: { value: "ephemeral-secret-pass" } });
     fireEvent.click(screen.getByRole("button", { name: "配置 / 复用训练节点" }));
 
     await waitFor(() => {
       expect(adminTrainingNodesApi.provisionNode).toHaveBeenCalledWith(
         expect.objectContaining({
           node_id: "ssh-gpu-1",
+          host: "192.168.1.88",
           install_mode: "ssh",
-          ssh: expect.objectContaining({
-            username: "ubuntu",
-            expected_host_key_fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-            auth_method: "password",
-            password: "ephemeral-secret-pass",
-          }),
+          remote_node_id: pairedRemoteNode.id,
         }),
       );
     });
-    expect(passInput.value).toBe("");
     expect(await screen.findByText("已安装")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "配置训练数据通道" })).toBeNull();
   });
 
   it("renders manual one-time 0600 setup command with registered and draining badges", async () => {
@@ -309,162 +319,61 @@ describe("TrainingNodeSetupPanel", () => {
     expect(screen.getByText("已登记")).toBeTruthy();
     expect(screen.getByText("排空中")).toBeTruthy();
   });
-});
 
-describe("Training node data channel", () => {
-  const node: TrainingNodeOut = {
-    node_id: "gpu-node",
-    host: "10.0.0.9",
-    install_mode: "ssh",
-    ssh_target: { username: "trainer", port: 22, host_key_fingerprint: "SHA256:registered" },
-    api_base_url: "http://10.0.0.1:8000",
-    preview_slot_id: "preview-cpu",
-    revoked: false,
-    created_at: "2026-12-18T10:00:00Z",
-    updated_at: "2026-12-18T10:00:00Z",
-    slots: [],
-  };
-  const runner: PluginDeployerNodeOut & { supports_data_channels: boolean } = {
-    deployment: "first",
-    runner_id: "runner-1",
-    transport: "http",
-    online: true,
-    available: false,
-    supports_data_channels: true,
-    allowed_image_hosts: [],
-    docker_network: "",
-    allowed_ports: [],
-    available_gpus: [],
-    owned_installations: [],
-    requires_inspection: false,
-    last_seen_at: "2026-12-18T10:00:00Z",
-  };
-  const registered: TrainingDataChannelOut = {
-    node_id: node.node_id,
-    channel_epoch: 4,
-    state: "authorized",
-    remote_bind_port: 19555,
-    expires_at: "2026-12-18T11:00:00Z",
-    disconnect_reason: null,
-  };
-  const path = "/admin/training/nodes/gpu-node/data-channel";
+  it("displays online slot execution modes and discovered local trainer packages without local-plugins.json prose", async () => {
+    const localNode: TrainingNodeOut = {
+      node_id: "local-dev",
+      host: "127.0.0.1",
+      install_mode: "local",
+      api_base_url: "http://127.0.0.1:8000",
+      preview_slot_id: "preview-cpu",
+      lifecycle_state: "claimable",
+      revoked: false,
+      created_at: "2026-12-18T10:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      slots: [
+        {
+          slot_id: "cpu-0",
+          purpose: "training",
+          resource_id: "local-dev/cpu-0",
+          device_kind: "cpu",
+          state_dir: "/var/lib/yoao-training-executor/local-dev/cpu-0",
+          token_id: "tok-cpu",
+          installed: true,
+          online: true,
+          claimable: true,
+          lifecycle_state: "claimable",
+          execution_modes: ["local_process", "container"],
+          discovered_local_plugins: [
+            {
+              plugin_id: "yoao.trainer.libreyolo",
+              version: "1.2.0",
+              package_dir: "/opt/trainers/libreyolo",
+              package_digest: "deadbeefcafe" + "1".repeat(52),
+              manifest_sha256: "2".repeat(64),
+              entrypoint_sha256: "3".repeat(64),
+              entrypoint: ["python3", "-m", "libreyolo_trainer"],
+            },
+          ],
+          revoked: false,
+          created_at: "2026-12-18T10:00:00Z",
+        },
+      ],
+    };
 
-  async function openChannelSetup(nodes: (typeof runner)[]) {
-    vi.mocked(adminTrainingNodesApi.listNodes).mockResolvedValueOnce([node]);
-    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
-      available: false,
-      allowed_image_hosts: [],
-      allowed_ports: [],
-      available_gpus: [],
-      owned_installations: [],
-      requires_inspection: false,
-      jobs: [],
-      nodes,
-    });
-    const get = vi.spyOn(apiClient, "silentGet").mockResolvedValueOnce({
-      node_id: node.node_id,
-      mode: "blocked",
-      detail: "训练回程不可达",
-      channel: null,
-    });
-    const post = vi.spyOn(apiClient, "silentPost");
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <TrainingNodeSetupPanel selectedDeployerNode={null} />
-      </QueryClientProvider>,
-    );
-    await screen.findByText("已配置 1 个节点");
+    vi.mocked(adminTrainingNodesApi.listNodes).mockResolvedValueOnce([localNode]);
+
+    render(<TrainingNodeSetupPanel selectedDeployerNode={null} />);
+
+    await screen.findByText("可领取 1 / 1 个节点");
     fireEvent.click(screen.getByRole("button", { name: "配置或复用训练节点" }));
-    expect(await screen.findByText("训练回程不可达")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "配置训练数据通道" }));
-    return { get, post };
-  }
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("selects an eligible Runner, waits for verified return paths and disconnects the registered node", async () => {
-    const { get, post } = await openChannelSetup([
-      runner,
-      { ...runner, deployment: "second", runner_id: "runner-2" },
-      { ...runner, deployment: "offline", online: false },
-      { ...runner, deployment: "inspect", requires_inspection: true },
-      { ...runner, deployment: "unsupported", supports_data_channels: false },
-    ]);
-    expect(get).toHaveBeenCalledWith(
-      path,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    const selector = await screen.findByRole("combobox", { name: "通道 Runner" });
-    expect(screen.queryByLabelText("通道 SSH 密码")).not.toBeInTheDocument();
-    fireEvent.click(selector);
-    fireEvent.click(await screen.findByText("first"));
-    fireEvent.change(screen.getByLabelText("通道 SSH 密码"), { target: { value: "old" } });
-    fireEvent.click(selector);
-    const second = await screen.findByText("second");
-    expect(screen.queryByText("offline")).not.toBeInTheDocument();
-    expect(screen.queryByText("inspect")).not.toBeInTheDocument();
-    expect(screen.queryByText("unsupported")).not.toBeInTheDocument();
-    fireEvent.click(second);
-    const password = screen.getByLabelText("通道 SSH 密码");
-    expect(password).toHaveValue("");
-    fireEvent.change(password, { target: { value: "one-time" } });
-    fireEvent.change(screen.getByLabelText("受限转发端口"), { target: { value: "19555" } });
-    post.mockResolvedValueOnce(registered);
-    fireEvent.click(screen.getByRole("button", { name: "授权受限数据通道" }));
-    expect(password).toHaveValue("");
-    expect(post).toHaveBeenCalledWith(`${path}/authorize`, {
-      deployment: "second",
-      remote_bind_port: 19555,
-      ttl_seconds: 3600,
-      auth_method: "password",
-      ssh_password: "one-time",
-    });
-    expect(await screen.findByText(/已授权，等待/)).toBeInTheDocument();
-    expect(screen.queryByText("训练通道已连接")).not.toBeInTheDocument();
-    get.mockResolvedValueOnce({
-      node_id: node.node_id,
-      mode: "ssh_data_channel",
-      detail: "数据与控制回程验证通过",
-      channel: { ...registered, state: "connected" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "刷新通道状态" }));
-    expect(await screen.findByText("训练通道已连接")).toBeInTheDocument();
-    expect(screen.getByText("数据与控制回程验证通过")).toBeInTheDocument();
-    post.mockResolvedValueOnce({
-      ...registered,
-      state: "disconnected",
-      disconnect_reason: "操作员断开",
-    });
-    fireEvent.click(screen.getByRole("button", { name: "断开训练数据通道" }));
-    expect(post).toHaveBeenCalledWith(`${path}/disconnect`, {});
-    expect(await screen.findByText("训练通道已断开")).toBeInTheDocument();
-    expect(screen.getByText(/断开原因：操作员断开/)).toBeInTheDocument();
-    expect(screen.queryByText("数据与控制回程验证通过")).not.toBeInTheDocument();
-  });
-
-  it("uses a sole Runner without a picker and clears credentials if the queue rejects the request", async () => {
-    const { post } = await openChannelSetup([runner]);
-    const password = await screen.findByLabelText("通道 SSH 密码");
-    expect(screen.queryByRole("combobox", { name: "通道 Runner" })).not.toBeInTheDocument();
-    fireEvent.change(password, { target: { value: "discard-on-failure" } });
-    post.mockRejectedValueOnce(new Error("无法提交训练通道作业"));
-    const authorize = screen.getByRole("button", { name: "授权受限数据通道" });
-    fireEvent.click(authorize);
-    expect(post).toHaveBeenCalledWith(
-      `${path}/authorize`,
-      expect.objectContaining({ deployment: "first" }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent("无法提交训练通道作业");
-    expect(password).toHaveValue("");
-    expect(authorize).toBeDisabled();
-  });
-
-  it("does not collect credentials until an eligible Runner is available", async () => {
-    const { post } = await openChannelSetup([{ ...runner, supports_data_channels: false }]);
-    expect(await screen.findByText(/没有可用的通道 Runner/)).toBeInTheDocument();
-    expect(screen.queryByLabelText("通道 SSH 密码")).not.toBeInTheDocument();
-    expect(post).not.toHaveBeenCalled();
+    expect(await screen.findByText("本机进程")).toBeInTheDocument();
+    expect(screen.getByText("容器")).toBeInTheDocument();
+    expect(screen.getByText("已发现 1 个本机包")).toBeInTheDocument();
+    expect(screen.getByText("yoao.trainer.libreyolo")).toBeInTheDocument();
+    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("deadbeefcafe")).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("local-plugins.json");
   });
 });

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
 import uuid
 
 from yoao_inference_contract.plugin import has_reserved_plugin_metadata
 from yoao_inference_contract.topology import RegistryPublicFacts
-from yoao_protocol_v2.backend_auth import managed_provider
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,6 +71,25 @@ _REGISTRY_MUTABLE_FIELDS = {
     "vram_budget_mb",
     "eviction_priority",
 }
+
+
+def _encrypt_auth_token_for_storage(raw_token: Any) -> Any:
+    if not isinstance(raw_token, str):
+        return raw_token
+    stripped = raw_token.strip()
+    if not stripped:
+        return None
+    from yoao_inference.plugin_credential_crypto import (
+        encrypt_plugin_token,
+        is_encrypted_plugin_token,
+        is_retired_plugin_token,
+    )
+
+    if is_encrypted_plugin_token(stripped) or is_retired_plugin_token(stripped):
+        return stripped
+    from app.core.master_key import inference_credential_fernet_key
+
+    return encrypt_plugin_token(stripped, inference_credential_fernet_key())
 
 
 class MLBackendService:
@@ -155,26 +174,8 @@ class MLBackendService:
             extra_params=kwargs.get("extra_params"),
             config=settings,
         )
-        env_managed_default = False
-        if "auth_method" not in kwargs:
-            from app.services.managed_inference_auth import provider_for_url
-
-            provider = provider_for_url(url)
-            if provider:
-                kwargs["auth_method"] = f"managed:{provider}"
-                env_managed_default = source == "env"
-        if managed_provider(kwargs.get("auth_method")) is not None:
-            if env_managed_default:
-                from yoao_protocol_v2.managed_credential import ensure_credential
-                from app.services.managed_inference_auth import credential_directory
-
-                kwargs["auth_token"] = ensure_credential(credential_directory(provider))
-            else:
-                from app.services.managed_inference_auth import initialize_managed_auth
-
-                kwargs["auth_token"] = await initialize_managed_auth(
-                    url, kwargs.get("auth_token"), kwargs["auth_method"]
-                )
+        if "auth_token" in kwargs:
+            kwargs["auth_token"] = _encrypt_auth_token_for_storage(kwargs["auth_token"])
         return await self._topology_call(
             self._topology().create_registry(name, url, source=source, **kwargs)
         )
@@ -302,11 +303,7 @@ class MLBackendService:
             raise GPUBackendManagedMutationBlocked(
                 "Plugin installation changes require the installation owner"
             )
-        if (
-            preserve_manual_auth
-            and snapshot["auth_method"] != "none"
-            and managed_provider(snapshot["auth_method"]) is None
-        ):
+        if preserve_manual_auth and snapshot["auth_method"] != "none":
             raise HTTPException(
                 409,
                 detail={
@@ -323,27 +320,6 @@ class MLBackendService:
             if conflict is not None and conflict.id != row.id:
                 raise MLBackendURLConflict(conflict.name)
             kwargs["url"] = normalized_url
-        next_method = kwargs.get("auth_method", snapshot["auth_method"])
-        if managed_provider(next_method) is not None and (
-            "auth_method" in kwargs or "url" in kwargs or "auth_token" in kwargs
-        ):
-            from app.services.managed_inference_auth import initialize_managed_auth
-
-            kwargs["auth_token"] = await initialize_managed_auth(
-                kwargs.get("url", snapshot["url"]),
-                kwargs.get("auth_token"),
-                next_method,
-            )
-        elif (
-            managed_provider(snapshot["auth_method"]) is not None
-            and managed_provider(next_method) is None
-        ):
-            if next_method == "token" and not kwargs.get("auth_token"):
-                raise HTTPException(
-                    422, "改用手动 Token 时必须填写服务端令牌；系统托管凭据不能沿用。"
-                )
-            if next_method != "token":
-                kwargs["auth_token"] = None
         validate_gpu_claim(
             kwargs.get("gpu_resource_id", row.gpu_resource_id),
             kwargs.get("vram_budget_mb", row.vram_budget_mb),
@@ -352,6 +328,8 @@ class MLBackendService:
         )
         if "eviction_priority" in kwargs and kwargs["eviction_priority"] is None:
             raise ValueError("eviction_priority must not be null")
+        if "auth_token" in kwargs:
+            kwargs["auth_token"] = _encrypt_auth_token_for_storage(kwargs["auth_token"])
         return await self._topology_call(
             coordinator.update_registry(registry_id, expected_auth=snapshot, **kwargs)
         )
@@ -371,14 +349,167 @@ class MLBackendService:
     async def pool_id_for_registry(self, registry_id: uuid.UUID) -> uuid.UUID | None:
         return await self._topology().pool_id_for_registry(registry_id)
 
+    async def _project_data_type(self, project_id: uuid.UUID) -> str | None:
+        project = await get_workspace_project(self.db, project_id=project_id)
+        return getattr(project, "data_type", None) if project is not None else None
+
+    async def _active_removal_installation_ids(self) -> set[uuid.UUID]:
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        try:
+            jobs = await InferenceTopologyData(self.db).list_plugin_removal_jobs()
+        except Exception:
+            return set()
+        return {
+            uuid.UUID(str(job["installation_id"]))
+            for job in jobs
+            if job.get("status") in {"queued", "draining", "removing", "uncertain"}
+            and job.get("installation_id")
+        }
+
     async def list_enabled_for_project(self, project_id: uuid.UUID):
-        return await self._topology().list_enabled_for_project(project_id)
+        from app.services.inference_project_availability import (
+            is_personal_edition,
+            is_registry_available_for_project,
+        )
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        if not is_personal_edition():
+            project_data_type = await self._project_data_type(project_id)
+            removing_ids = await self._active_removal_installation_ids()
+            topology = InferenceTopologyData(self.db)
+            pools_by_id = {p.id: p for p in await topology.pool_catalog()}
+            facts = await topology.project_backend_catalog(project_id)
+            out = []
+            for fact in facts:
+                if fact.association is None or not fact.association.enabled:
+                    continue
+                pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
+                if is_registry_available_for_project(
+                    edition="team",
+                    association_enabled=fact.association.enabled,
+                    pool_enabled=pool.enabled if pool is not None else True,
+                    traffic_state=fact.traffic_state,
+                    project_data_type=project_data_type,
+                    health_meta=fact.registry.health_meta,
+                    extra_params=fact.registry.extra_params,
+                    has_active_removal=fact.registry.id in removing_ids,
+                ):
+                    out.append(fact.registry)
+            return out
+
+        project_data_type = await self._project_data_type(project_id)
+        removing_ids = await self._active_removal_installation_ids()
+        topology = InferenceTopologyData(self.db)
+        pools_by_id = {p.id: p for p in await topology.pool_catalog()}
+        facts = await topology.project_backend_catalog(project_id)
+        out = []
+        for fact in facts:
+            pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
+            assoc_enabled = (
+                fact.association.enabled if fact.association is not None else None
+            )
+            if is_registry_available_for_project(
+                edition="personal",
+                association_enabled=assoc_enabled,
+                pool_enabled=pool.enabled if pool is not None else True,
+                traffic_state=fact.traffic_state,
+                project_data_type=project_data_type,
+                health_meta=fact.registry.health_meta,
+                extra_params=fact.registry.extra_params,
+                has_active_removal=fact.registry.id in removing_ids,
+            ):
+                out.append(fact.registry)
+        return out
 
     async def list_available_for_project(self, project_id: uuid.UUID):
-        return await self._topology().list_available_for_project(project_id)
+        from yoao_inference_contract.topology import ProjectAssociationFacts
+        from app.services.inference_project_availability import (
+            is_personal_edition,
+            is_registry_available_for_project,
+        )
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        if not is_personal_edition():
+            return await self._topology().list_available_for_project(project_id)
+
+        project_data_type = await self._project_data_type(project_id)
+        removing_ids = await self._active_removal_installation_ids()
+        topology = InferenceTopologyData(self.db)
+        pools_by_id = {p.id: p for p in await topology.pool_catalog()}
+        facts = await topology.project_backend_catalog(project_id)
+        items = []
+        for fact in facts:
+            pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
+            assoc = fact.association
+            if assoc is None and fact.pool_id is not None:
+                if is_registry_available_for_project(
+                    edition="personal",
+                    association_enabled=None,
+                    pool_enabled=pool.enabled if pool is not None else True,
+                    traffic_state=fact.traffic_state,
+                    project_data_type=project_data_type,
+                    health_meta=fact.registry.health_meta,
+                    extra_params=fact.registry.extra_params,
+                    has_active_removal=fact.registry.id in removing_ids,
+                ):
+                    assoc = ProjectAssociationFacts(
+                        id=uuid.uuid5(project_id, f"personal-auto:{fact.pool_id}"),
+                        project_id=project_id,
+                        pool_id=fact.pool_id,
+                        enabled=True,
+                        default_variants=None,
+                    )
+            items.append((fact.registry, assoc))
+        return items
 
     async def list_pools_available_for_project(self, project_id: uuid.UUID):
-        return await self._topology().list_pools_available_for_project(project_id)
+        from yoao_inference_contract.topology import ProjectAssociationFacts
+        from app.services.inference_project_availability import (
+            is_personal_edition,
+            is_registry_available_for_project,
+        )
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        if not is_personal_edition():
+            return await self._topology().list_pools_available_for_project(project_id)
+
+        project_data_type = await self._project_data_type(project_id)
+        removing_ids = await self._active_removal_installation_ids()
+        topology = InferenceTopologyData(self.db)
+        backend_facts = await topology.project_backend_catalog(project_id)
+        by_pool: dict[uuid.UUID, list] = {}
+        for bf in backend_facts:
+            if bf.pool_id is not None:
+                by_pool.setdefault(bf.pool_id, []).append(bf)
+        pool_facts = await topology.project_pool_catalog(project_id)
+        out = []
+        for pf in pool_facts:
+            assoc = pf.association
+            if assoc is None and pf.pool.enabled:
+                members = by_pool.get(pf.pool.id, [])
+                if any(
+                    is_registry_available_for_project(
+                        edition="personal",
+                        association_enabled=None,
+                        pool_enabled=pf.pool.enabled,
+                        traffic_state=m.traffic_state,
+                        project_data_type=project_data_type,
+                        health_meta=m.registry.health_meta,
+                        extra_params=m.registry.extra_params,
+                        has_active_removal=m.registry.id in removing_ids,
+                    )
+                    for m in members
+                ):
+                    assoc = ProjectAssociationFacts(
+                        id=uuid.uuid5(project_id, f"personal-auto:{pf.pool.id}"),
+                        project_id=project_id,
+                        pool_id=pf.pool.id,
+                        enabled=True,
+                        default_variants=None,
+                    )
+            out.append((pf.pool, pf.member_count, assoc))
+        return out
 
     async def set_pool_enabled(
         self,
@@ -395,7 +526,56 @@ class MLBackendService:
         return await self._topology().get_assoc(project_id, registry_id)
 
     async def is_enabled(self, project_id: uuid.UUID, registry_id: uuid.UUID) -> bool:
-        return await self._topology().is_enabled(project_id, registry_id)
+        from app.services.inference_project_availability import (
+            is_personal_edition,
+            is_registry_available_for_project,
+        )
+        from app.services.inference_topology_data import InferenceTopologyData
+
+        topology = InferenceTopologyData(self.db)
+        assoc = await topology.project_assoc_for_registry(project_id, registry_id)
+        if not is_personal_edition():
+            if not (assoc and assoc.enabled):
+                return False
+            registry = await topology.registry_facts(registry_id)
+            if registry is None:
+                return False
+            removing_ids = await self._active_removal_installation_ids()
+            pool = await topology.pool_for_registry(registry_id)
+            members = await topology.pool_members(pool.id) if pool else []
+            member = next((m for m in members if m.registry_id == registry_id), None)
+            project_data_type = await self._project_data_type(project_id)
+            return is_registry_available_for_project(
+                edition="team",
+                association_enabled=True,
+                pool_enabled=pool.enabled if pool is not None else True,
+                traffic_state=member.traffic_state if member is not None else None,
+                project_data_type=project_data_type,
+                health_meta=registry.health_meta,
+                extra_params=registry.extra_params,
+                has_active_removal=registry_id in removing_ids,
+            )
+
+        if assoc is not None and assoc.enabled is False:
+            return False
+        registry = await topology.registry_facts(registry_id)
+        if registry is None:
+            return False
+        removing_ids = await self._active_removal_installation_ids()
+        pool = await topology.pool_for_registry(registry_id)
+        members = await topology.pool_members(pool.id) if pool else []
+        member = next((m for m in members if m.registry_id == registry_id), None)
+        project_data_type = await self._project_data_type(project_id)
+        return is_registry_available_for_project(
+            edition="personal",
+            association_enabled=assoc.enabled if assoc is not None else None,
+            pool_enabled=pool.enabled if pool is not None else True,
+            traffic_state=member.traffic_state if member is not None else None,
+            project_data_type=project_data_type,
+            health_meta=registry.health_meta,
+            extra_params=registry.extra_params,
+            has_active_removal=registry_id in removing_ids,
+        )
 
     async def set_enabled(
         self,
@@ -456,13 +636,37 @@ class MLBackendService:
         )
 
     async def get_interactive_backend(self, project_id: uuid.UUID):
-        return await self._topology().get_interactive_backend(project_id)
+        from app.services.inference_project_availability import is_personal_edition
+
+        if not is_personal_edition():
+            return await self._topology().get_interactive_backend(project_id)
+        enabled = await self.list_enabled_for_project(project_id)
+        return next(
+            (b for b in enabled if b.is_interactive and b.state == "connected"),
+            None,
+        )
 
     async def get_project_backend(self, project_id: uuid.UUID):
+        from app.services.inference_project_availability import is_personal_edition
+
         project = await get_workspace_project(self.db, project_id=project_id)
         primary_pool_id = project.ml_backend_pool_id if project is not None else None
-        return await self._topology().get_project_backend(
-            project_id, primary_pool_id=primary_pool_id
+        if not is_personal_edition():
+            return await self._topology().get_project_backend(
+                project_id, primary_pool_id=primary_pool_id
+            )
+        enabled = await self.list_enabled_for_project(project_id)
+        if primary_pool_id is not None:
+            pool = await self._topology().get_pool(primary_pool_id)
+            if pool is not None and pool.legacy_instance_id is not None:
+                match = next(
+                    (b for b in enabled if b.id == pool.legacy_instance_id), None
+                )
+                if match is not None:
+                    return match
+        return next(
+            (b for b in enabled if b.is_interactive and b.state == "connected"),
+            None,
         )
 
     async def get_tracker_backend(self, project_id: uuid.UUID, model_key: str):
@@ -471,8 +675,38 @@ class MLBackendService:
     async def get_tracker_backend_for_capabilities(
         self, project_id: uuid.UUID, model_keys: list[str]
     ):
+        from app.services.inference_project_availability import is_personal_edition
+
         project = await get_workspace_project(self.db, project_id=project_id)
         primary_pool_id = project.ml_backend_pool_id if project is not None else None
-        return await self._topology().get_tracker_backend_for_capabilities(
-            project_id, model_keys, primary_pool_id=primary_pool_id
-        )
+        if not is_personal_edition():
+            return await self._topology().get_tracker_backend_for_capabilities(
+                project_id, model_keys, primary_pool_id=primary_pool_id
+            )
+        required = set(model_keys)
+        if not required:
+            return None
+        enabled = await self.list_enabled_for_project(project_id)
+        supporting = [
+            backend
+            for backend in enabled
+            if backend.state == "connected"
+            and required.issubset(
+                set(
+                    ((backend.health_meta or {}).get("capabilities") or {}).get(
+                        "supported_trackers"
+                    )
+                    or []
+                )
+            )
+        ]
+        if not supporting:
+            return None
+        if primary_pool_id is not None:
+            pool = await self._topology().get_pool(primary_pool_id)
+            bound_id = pool.legacy_instance_id if pool is not None else None
+            if bound_id is not None:
+                for backend in supporting:
+                    if backend.id == bound_id:
+                        return backend
+        return supporting[0]

@@ -1,4 +1,4 @@
-"""SSRF host guard and connection-time IP pinning for external inference plugins."""
+"""SSRF host guard and connection-time IP pinning for inference plugins."""
 
 from __future__ import annotations
 
@@ -15,32 +15,34 @@ from urllib.parse import urlsplit
 
 import httpx
 
-INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST_ENV = "INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST"
-INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST_ENV = (
-    "INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST"
-)
 PLUGIN_SECURITY_PROFILE_ENV = "PLUGIN_SECURITY_PROFILE"
-PLUGIN_LAN_POLICY_ENABLED_ENV = "PLUGIN_LAN_POLICY_ENABLED"
-EffectiveInferenceSecurityProfile = Literal["strict", "lan"]
+TRUSTED_INTERNAL_NETWORKS_ENV = "TRUSTED_INTERNAL_NETWORKS"
+InferenceSecurityProfile = Literal["default", "strict"]
 
 _DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _IPV4_THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
+_IPV4_RFC1918 = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+)
+_IPV4_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 _CLOUD_METADATA_IPV4 = ipaddress.IPv4Address("100.100.100.200")
 _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _NAT64_LOCAL_USE = ipaddress.IPv6Network("64:ff9b:1::/48")
 _SIIT_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
-_MAX_ALLOWLIST_ENTRIES = 256
-_MAX_ALLOWLIST_ENTRY_LENGTH = 253
+_MAX_TRUSTED_ENTRIES = 256
+_MAX_TRUSTED_ENTRY_LENGTH = 253
 
 DnsResolver = Callable[[str], list[str]]
 
 
 class InferenceHostDenied(Exception):
-    """Inference plugin endpoint violates scheme, allowlist, or SSRF guard."""
+    """Inference plugin endpoint violates scheme, security profile, or SSRF guard."""
 
 
 class InferenceAllowlistInvalid(ValueError):
-    """Inference plugin host allowlist contains invalid syntax."""
+    """Trusted internal networks list contains invalid syntax."""
 
 
 def _unwrap_ip(
@@ -51,25 +53,53 @@ def _unwrap_ip(
     return address
 
 
-def _normalize_entry(entry: str) -> str:
+def _is_rfc1918(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return isinstance(address, ipaddress.IPv4Address) and any(
+        address in net for net in _IPV4_RFC1918
+    )
+
+
+def _normalize_trusted_entry(entry: str) -> str:
     value = entry.strip()
     if not value:
         return ""
-    if len(value) > _MAX_ALLOWLIST_ENTRY_LENGTH:
-        raise InferenceAllowlistInvalid("allowlist entry is too long")
+    if len(value) > _MAX_TRUSTED_ENTRY_LENGTH:
+        raise InferenceAllowlistInvalid("trusted network entry is too long")
     if "://" in value:
-        raise InferenceAllowlistInvalid("allowlist entries cannot contain a URL scheme")
+        raise InferenceAllowlistInvalid(
+            "trusted network entries cannot contain a URL scheme"
+        )
     if "*" in value:
         raise InferenceAllowlistInvalid("use a leading dot for suffix domains")
     try:
-        return str(_unwrap_ip(ipaddress.ip_address(value)))
-    except ValueError:
-        pass
+        addr = _unwrap_ip(ipaddress.ip_address(value))
+        if _hard_blocked(addr):
+            raise InferenceAllowlistInvalid(
+                "trusted internal networks cannot include link-local, metadata, or reserved addresses"
+            )
+        return str(addr)
+    except ValueError as exc:
+        if "cannot include" in str(exc):
+            raise
     if "/" in value:
         try:
-            return str(ipaddress.ip_network(value, strict=False))
+            net = ipaddress.ip_network(value, strict=False)
         except ValueError as exc:
             raise InferenceAllowlistInvalid("invalid CIDR entry") from exc
+        if (
+            (
+                isinstance(net, ipaddress.IPv4Network)
+                and (net.overlaps(_IPV4_THIS_NETWORK) or _CLOUD_METADATA_IPV4 in net)
+            )
+            or net.is_link_local
+            or net.is_multicast
+            or net.is_unspecified
+            or net.is_reserved
+        ):
+            raise InferenceAllowlistInvalid(
+                "trusted internal networks cannot include link-local, metadata, or reserved CIDRs"
+            )
+        return str(net)
     if ":" in value or "\\" in value:
         raise InferenceAllowlistInvalid("domain entries cannot contain ports or paths")
     suffix = value.startswith(".")
@@ -80,14 +110,16 @@ def _normalize_entry(entry: str) -> str:
         ascii_domain = domain.encode("idna").decode("ascii").lower()
     except UnicodeError as exc:
         raise InferenceAllowlistInvalid("invalid domain entry") from exc
-    if len(ascii_domain) > _MAX_ALLOWLIST_ENTRY_LENGTH or any(
+    if len(ascii_domain) > _MAX_TRUSTED_ENTRY_LENGTH or any(
         not _DOMAIN_LABEL.fullmatch(label) for label in ascii_domain.split(".")
     ):
         raise InferenceAllowlistInvalid("invalid domain entry")
     return f".{ascii_domain}" if suffix else ascii_domain
 
 
-def parse_allowlist_env(raw: str | Sequence[str] | None) -> tuple[str, ...]:
+def parse_trusted_internal_networks(
+    raw: str | Sequence[str] | None,
+) -> tuple[str, ...]:
     if raw is None:
         return ()
     if isinstance(raw, str):
@@ -98,77 +130,60 @@ def parse_allowlist_env(raw: str | Sequence[str] | None) -> tuple[str, ...]:
             try:
                 loaded = json.loads(text)
             except json.JSONDecodeError as exc:
-                raise InferenceAllowlistInvalid("invalid JSON allowlist") from exc
+                raise InferenceAllowlistInvalid(
+                    "invalid JSON trusted_internal_networks"
+                ) from exc
             if not isinstance(loaded, list) or any(
                 not isinstance(item, str) for item in loaded
             ):
-                raise InferenceAllowlistInvalid("allowlist JSON must be a string list")
-            return normalize_inference_allowlist(loaded)
-        return normalize_inference_allowlist(text.split(","))
-    return normalize_inference_allowlist(raw)
+                raise InferenceAllowlistInvalid(
+                    "trusted_internal_networks JSON must be a string list"
+                )
+            return normalize_trusted_internal_networks(loaded)
+        return normalize_trusted_internal_networks(text.split(","))
+    return normalize_trusted_internal_networks(raw)
 
 
-def normalize_inference_allowlist(entries: Sequence[str]) -> tuple[str, ...]:
-    if len(entries) > _MAX_ALLOWLIST_ENTRIES:
-        raise InferenceAllowlistInvalid("allowlist has too many entries")
+def normalize_trusted_internal_networks(entries: Sequence[str]) -> tuple[str, ...]:
+    if len(entries) > _MAX_TRUSTED_ENTRIES:
+        raise InferenceAllowlistInvalid(
+            "trusted_internal_networks has too many entries"
+        )
     normalized: list[str] = []
     seen: set[str] = set()
     for entry in entries:
-        value = _normalize_entry(entry)
+        value = _normalize_trusted_entry(entry)
         if value and value not in seen:
             seen.add(value)
             normalized.append(value)
     return tuple(normalized)
 
 
-def env_host_allowlists() -> tuple[tuple[str, ...], tuple[str, ...]]:
-    return (
-        parse_allowlist_env(
-            os.environ.get(INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST_ENV)
-        ),
-        parse_allowlist_env(
-            os.environ.get(INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST_ENV)
-        ),
-    )
+def env_trusted_internal_networks(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    source = os.environ if environ is None else environ
+    return parse_trusted_internal_networks(source.get(TRUSTED_INTERNAL_NETWORKS_ENV))
 
 
-def _parse_bool_env(raw: str | bool | None) -> bool:
-    if isinstance(raw, bool):
-        return raw
-    if raw is None:
-        return False
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def effective_inference_security_profile(
+def resolve_inference_security_profile(
     profile: str | None = None,
     *,
-    lan_policy_enabled: bool | None = None,
-) -> EffectiveInferenceSecurityProfile:
-    """Resolve the active inference egress policy.
-
-    Legacy deployments that previously set PLUGIN_SECURITY_PROFILE=lan as a
-    display-only label stay effective 'strict' until PLUGIN_LAN_POLICY_ENABLED=true
-    is explicitly set (or generated by a fresh self-hosted init).
-    """
+    environ: Mapping[str, str] | None = None,
+) -> InferenceSecurityProfile:
+    source = os.environ if environ is None else environ
     raw_profile = (
         profile
         if profile is not None
-        else os.environ.get(PLUGIN_SECURITY_PROFILE_ENV, "strict")
+        else source.get(PLUGIN_SECURITY_PROFILE_ENV, "default")
     )
-    normalized = str(raw_profile or "strict").strip().lower()
-    if normalized not in {"strict", "lan"}:
+    normalized = str(raw_profile or "default").strip().lower()
+    if normalized not in {"default", "strict"}:
         raise InferenceAllowlistInvalid(
-            f"unsupported {PLUGIN_SECURITY_PROFILE_ENV}: {raw_profile!r}"
+            f"unsupported {PLUGIN_SECURITY_PROFILE_ENV}: {raw_profile!r} "
+            "(allowed: 'default', 'strict')"
         )
-    lan_enabled = (
-        bool(lan_policy_enabled)
-        if lan_policy_enabled is not None
-        else _parse_bool_env(os.environ.get(PLUGIN_LAN_POLICY_ENABLED_ENV))
-    )
-    if normalized == "lan" and lan_enabled:
-        return "lan"
-    return "strict"
+    return normalized  # type: ignore[return-value]
 
 
 def is_running_in_container() -> bool:
@@ -193,7 +208,6 @@ def is_loopback_url(url: str) -> bool:
 
 
 def normalize_inference_address(raw: str) -> str:
-    """Normalize an address such as '192.168.1.100:8080' into a validated HTTP(S) base URL."""
     if type(raw) is not str:
         raise InferenceHostDenied("invalid inference plugin endpoint URL")
     trimmed = raw.strip()
@@ -201,29 +215,6 @@ def normalize_inference_address(raw: str) -> str:
         raise InferenceHostDenied("inference endpoint address cannot be empty")
     candidate = trimmed if "://" in trimmed else f"http://{trimmed}"
     return validate_inference_plugin_url(candidate)
-
-
-def is_direct_plugin_extra_params(extra_params: object) -> bool:
-    if not isinstance(extra_params, Mapping):
-        return False
-    plugin = extra_params.get("plugin")
-    if not isinstance(plugin, Mapping):
-        return False
-    manifest = plugin.get("manifest")
-    return (
-        plugin.get("execution_mode") == "direct"
-        and isinstance(manifest, Mapping)
-        and manifest.get("execution_mode") == "direct"
-    )
-
-
-def is_external_connect_extra_params(extra_params: object) -> bool:
-    if is_direct_plugin_extra_params(extra_params):
-        return True
-    return (
-        isinstance(extra_params, Mapping)
-        and extra_params.get("connection_mode") == "external_backend"
-    )
 
 
 def _host_matches_entries(host: str, entries: Sequence[str]) -> bool:
@@ -343,7 +334,6 @@ def _default_dns_resolve(host: str) -> list[str]:
 
 
 def validate_inference_plugin_url(url: str) -> str:
-    """Validate URL shape and scheme for an inference plugin endpoint."""
     if type(url) is not str or not url or url != url.strip() or len(url) > 512:
         raise InferenceHostDenied("invalid inference plugin endpoint URL")
     if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in url):
@@ -380,33 +370,47 @@ def validate_inference_plugin_url(url: str) -> str:
     return url.rstrip("/")
 
 
+def _classify_address(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> Literal["loopback", "rfc1918", "other_private", "public"]:
+    if address.is_loopback:
+        return "loopback"
+    if _is_rfc1918(address):
+        return "rfc1918"
+    if isinstance(address, ipaddress.IPv4Address) and address in _IPV4_CGNAT:
+        return "other_private"
+    if address.is_private or not address.is_global:
+        return "other_private"
+    return "public"
+
+
 def resolve_pinned_inference_ips(
     host_or_url: str,
     *,
-    private_host_allowlist: Sequence[str] = (),
-    loopback_host_allowlist: Sequence[str] = (),
+    scheme: str | None = None,
+    security_profile: str | None = None,
+    trusted_internal_networks: Sequence[str] | None = None,
     resolver: DnsResolver | None = None,
-    enforce_private_and_loopback: bool = True,
+    is_managed_local: bool = False,
 ) -> tuple[str, list[str]]:
-    """Resolve and validate every IP at connection time, returning (host, pinned_ips)."""
     if "://" in host_or_url:
         normalized_url = validate_inference_plugin_url(host_or_url)
-        host = urlsplit(normalized_url).hostname or ""
+        parsed = urlsplit(normalized_url)
+        host = parsed.hostname or ""
+        effective_scheme = (scheme or parsed.scheme).lower()
     else:
         host = host_or_url.strip()
         if not host:
             raise InferenceHostDenied("empty inference endpoint host")
+        effective_scheme = (scheme or "").lower()
 
-    normalized_private = normalize_inference_allowlist(private_host_allowlist)
-    normalized_loopback = normalize_inference_allowlist(loopback_host_allowlist)
-    private_host_allowed = _host_matches_entries(host, normalized_private)
-    loopback_host_allowed = _host_matches_entries(host, normalized_loopback)
-
-    if enforce_private_and_loopback and _is_loopback_hostname(host):
-        if not loopback_host_allowed:
-            raise InferenceHostDenied(
-                "inference loopback host requires explicit INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST entry"
-            )
+    profile = resolve_inference_security_profile(security_profile)
+    trusted = (
+        normalize_trusted_internal_networks(trusted_internal_networks)
+        if trusted_internal_networks is not None
+        else env_trusted_internal_networks()
+    )
+    trusted_host_match = _host_matches_entries(host, trusted)
 
     try:
         raw_ips = [
@@ -418,6 +422,9 @@ def resolve_pinned_inference_ips(
         raw_ips = (resolver or _default_dns_resolve)(host)
 
     pinned: list[str] = []
+    saw_public = False
+    saw_internal = False
+
     for raw_ip in raw_ips:
         try:
             parsed_ip = ipaddress.ip_address(raw_ip)
@@ -430,30 +437,48 @@ def resolve_pinned_inference_ips(
             raise InferenceHostDenied(
                 "inference target resolves to a forbidden address (link-local/metadata/multicast/reserved)"
             )
-        if enforce_private_and_loopback:
-            check_targets = (
-                (addr, *_embedded_ipv4_targets(parsed_ip))
-                if isinstance(parsed_ip, ipaddress.IPv6Address)
-                else (addr,)
+        if isinstance(parsed_ip, ipaddress.IPv6Address) and (
+            parsed_ip.ipv4_mapped is not None
+            or parsed_ip in _NAT64_WELL_KNOWN
+            or parsed_ip in _NAT64_LOCAL_USE
+            or parsed_ip in _SIIT_TRANSLATED
+            or parsed_ip.sixtofour is not None
+            or parsed_ip.teredo is not None
+        ):
+            raise InferenceHostDenied(
+                "IPv6-translated or IPv4-mapped inference targets are forbidden"
             )
-            for target_addr in check_targets:
-                if target_addr.is_loopback:
-                    if not (
-                        loopback_host_allowed
-                        or _address_matches_entries(target_addr, normalized_loopback)
-                    ):
-                        raise InferenceHostDenied(
-                            "inference target resolves to a loopback address not in INFERENCE_PLUGIN_LOOPBACK_HOST_ALLOWLIST"
-                        )
-                elif target_addr.is_private or not target_addr.is_global:
-                    if not (
-                        private_host_allowed
-                        or _address_matches_entries(target_addr, normalized_private)
-                    ):
-                        raise InferenceHostDenied(
-                            "inference target resolves to a private network not in INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST"
-                        )
+
+        kind = _classify_address(addr)
+        if kind == "public":
+            saw_public = True
+        else:
+            saw_internal = True
+
+        if kind == "other_private":
+            if not (
+                is_managed_local
+                or (
+                    profile == "strict"
+                    and (trusted_host_match or _address_matches_entries(addr, trusted))
+                )
+            ):
+                raise InferenceHostDenied(
+                    "inference target resolves to a non-RFC1918 private network"
+                )
+        elif kind in {"loopback", "rfc1918"}:
+            if profile == "strict" and not is_managed_local:
+                if not (trusted_host_match or _address_matches_entries(addr, trusted)):
+                    raise InferenceHostDenied(
+                        "strict security profile blocks internal targets outside TRUSTED_INTERNAL_NETWORKS"
+                    )
+
         pinned.append(str(addr))
+
+    if saw_public and saw_internal:
+        raise InferenceHostDenied("mixed public and internal DNS results are forbidden")
+    if saw_public and effective_scheme == "http":
+        raise InferenceHostDenied("public inference endpoints must use https://")
     if not pinned:
         raise InferenceHostDenied("inference target resolved to no usable addresses")
     return host, pinned
@@ -461,12 +486,12 @@ def resolve_pinned_inference_ips(
 
 def build_pinned_network_backend(
     *,
-    private_host_allowlist: Sequence[str] = (),
-    loopback_host_allowlist: Sequence[str] = (),
+    scheme: str | None = None,
+    security_profile: str | None = None,
+    trusted_internal_networks: Sequence[str] | None = None,
     resolver: DnsResolver | None = None,
-    enforce_private_and_loopback: bool = True,
+    is_managed_local: bool = False,
 ):
-    """Build an httpcore AsyncNetworkBackend that pins TCP dials to validated IPs."""
     import httpcore
 
     class _PinnedInferenceBackend(httpcore.AsyncNetworkBackend):
@@ -483,10 +508,11 @@ def build_pinned_network_backend(
         ):
             _, ips = resolve_pinned_inference_ips(
                 host,
-                private_host_allowlist=private_host_allowlist,
-                loopback_host_allowlist=loopback_host_allowlist,
+                scheme=scheme,
+                security_profile=security_profile,
+                trusted_internal_networks=trusted_internal_networks,
                 resolver=resolver,
-                enforce_private_and_loopback=enforce_private_and_loopback,
+                is_managed_local=is_managed_local,
             )
             last_error: Exception | None = None
             for ip in ips:
@@ -556,22 +582,31 @@ def _map_httpcore_exceptions():
 
 def build_pinned_http_transport(
     *,
-    private_host_allowlist: Sequence[str] = (),
-    loopback_host_allowlist: Sequence[str] = (),
+    security_profile: str | None = None,
+    trusted_internal_networks: Sequence[str] | None = None,
     resolver: DnsResolver | None = None,
-    enforce_private_and_loopback: bool = True,
+    is_managed_local: bool = False,
 ) -> httpx.AsyncBaseTransport:
-    """Build an httpx AsyncBaseTransport backed by the IP-pinning network backend."""
     import httpcore
 
-    backend = build_pinned_network_backend(
-        private_host_allowlist=private_host_allowlist,
-        loopback_host_allowlist=loopback_host_allowlist,
-        resolver=resolver,
-        enforce_private_and_loopback=enforce_private_and_loopback,
+    http_pool = httpcore.AsyncConnectionPool(
+        network_backend=build_pinned_network_backend(
+            scheme="http",
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+            resolver=resolver,
+            is_managed_local=is_managed_local,
+        ),
+        retries=0,
     )
-    pool = httpcore.AsyncConnectionPool(
-        network_backend=backend,
+    https_pool = httpcore.AsyncConnectionPool(
+        network_backend=build_pinned_network_backend(
+            scheme="https",
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+            resolver=resolver,
+            is_managed_local=is_managed_local,
+        ),
         retries=0,
     )
 
@@ -591,8 +626,13 @@ def build_pinned_http_transport(
 
     class _PinnedInferenceTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            scheme = request.url.scheme.lower()
+            if scheme not in {"http", "https"}:
+                raise InferenceHostDenied(
+                    f"unsupported inference endpoint scheme: {scheme!r}"
+                )
             extensions = dict(request.extensions)
-            if request.url.scheme == "https" and "sni_hostname" not in extensions:
+            if scheme == "https" and "sni_hostname" not in extensions:
                 extensions["sni_hostname"] = request.url.raw_host
             req = httpcore.Request(
                 method=request.method.encode("ascii"),
@@ -606,8 +646,13 @@ def build_pinned_http_transport(
                 content=request.stream,
                 extensions=extensions,
             )
+            pool = https_pool if scheme == "https" else http_pool
             with _map_httpcore_exceptions():
                 resp = await pool.handle_async_request(req)
+            if 300 <= resp.status < 400:
+                if hasattr(resp.stream, "aclose"):
+                    await resp.stream.aclose()
+                raise InferenceHostDenied("inference endpoint redirect is forbidden")
             return httpx.Response(
                 status_code=resp.status,
                 headers=resp.headers,
@@ -616,6 +661,7 @@ def build_pinned_http_transport(
             )
 
         async def aclose(self) -> None:
-            await pool.aclose()
+            await http_pool.aclose()
+            await https_pool.aclose()
 
     return _PinnedInferenceTransport()

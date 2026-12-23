@@ -31,15 +31,17 @@ from app.services.storage import StorageService
 from app.services.training_datasets import bind_training_authority
 from tests.factory import create_membership, create_project
 
-TOKEN = "test-executor-credential-" + "a" * 40
+TOKEN = "yoao_tn_" + "a" * 40
+PREVIEW_TOKEN = "yoao_tn_" + "b" * 40
 GPU = "GPU-11111111-2222-3333-4444-555555555555"
 IMAGE = "sha256:" + "1" * 64
 TRAINER_VERSION = "8.4.177"
 
 
 @pytest.fixture
-async def training_config(request, db_session, monkeypatch):
+async def training_config(request, db_session, monkeypatch, tmp_path):
     import inspect
+    from app.services import training_node_registry as node_registry_mod
     from tests.trainer_plugin_fixtures import (
         ULTRALYTICS_VERSION,
         seed_enabled_trainer_plugin,
@@ -48,9 +50,31 @@ async def training_config(request, db_session, monkeypatch):
 
     mock_legacy_transport(monkeypatch)
     monkeypatch.setattr(settings, "training_enabled", True)
-    monkeypatch.setattr(settings, "training_executor_token", TOKEN)
     monkeypatch.setattr(settings, "training_gpu_uuid", GPU)
     monkeypatch.setattr(settings, "training_node_id", "test")
+    reg_path = tmp_path / "training_nodes.json"
+    monkeypatch.setattr(
+        node_registry_mod,
+        "training_nodes_registry_path",
+        lambda base_dir=None: reg_path,
+    )
+    reg = node_registry_mod.TrainingNodeRegistry()
+    reg.provision_node(
+        node_id="test",
+        host="127.0.0.1",
+        install_mode="local",
+        api_base_url="http://127.0.0.1:8000",
+        gpus=[{"physical_gpu_uuid": GPU, "name": "Test GPU"}],
+        cpu_slots=0,
+        state_root=str(tmp_path / "state"),
+    )
+    state = reg._read_raw()
+    test_node = state["nodes"]["test"]
+    for slot in test_node["slots"]:
+        token = {"training": TOKEN, "preview": PREVIEW_TOKEN}[slot["purpose"]]
+        slot["token_sha256"] = hashlib.sha256(token.encode("ascii")).hexdigest()
+        slot["installed"] = True
+    reg._write_raw(state)
     monkeypatch.setattr(
         service,
         "internal_download",
@@ -282,7 +306,10 @@ async def test_executor_http_responses_match_worker_contract(
         json=claim_body,
     )
     assert idle.status_code == 200
-    assert idle.json() == {"assignment": None}
+    assert idle.json() == {
+        "assignment": None,
+        "approved_local_plugins": [],
+    }
 
     project, dataset = await ready_dataset(db_session, owner)
     run_data, _ = await create_run(httpx_client, token, project, dataset)
@@ -933,7 +960,6 @@ async def test_libreyolo_catalog_freezes_native_options_and_return_capability(
 async def test_inflight_and_resumable_runs_block_trainer_switch_and_stay_pinned_to_v1_artifact(
     db_session, super_admin, httpx_client, training_config
 ):
-    from app.schemas.trainer_plugin import TrainerPluginRecord
     from app.services.trainer_plugins import build_verified_qualification_report
     from tests.trainer_plugin_fixtures import (
         ULTRALYTICS_VERSION,
@@ -967,19 +993,21 @@ async def test_inflight_and_resumable_runs_block_trainer_switch_and_stay_pinned_
             },
         },
     )
-    reg_res = await httpx_client.post(
-        "/api/v1/admin/trainer-plugins",
-        headers=auth,
-        json={
-            "execution_mode": "container",
-            "source_tier": "official",
-            "artifact": v2_artifact,
-            "manifest": v2_manifest,
-            "capabilities_snapshot": v2_caps.model_dump(mode="json"),
-        },
+    from app.schemas.trainer_plugin import RegisterTrainerPluginRequest
+    from app.services.trainer_plugins import validate_registration_payload
+    from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+
+    store = TrainerPluginsPostgresData(db_session)
+    v2_payload = validate_registration_payload(
+        RegisterTrainerPluginRequest(
+            execution_mode="container",
+            source_tier="official",
+            artifact=v2_artifact,
+            manifest=v2_manifest,
+            capabilities_snapshot=v2_caps,
+        )
     )
-    assert reg_res.status_code == 201, reg_res.text
-    v2_record = TrainerPluginRecord.model_validate(reg_res.json())
+    v2_record = await store.register_plugin(v2_payload)
     v2_report, v2_sha = build_verified_qualification_report(
         v2_record,
         trial_evidence={
@@ -1001,17 +1029,15 @@ async def test_inflight_and_resumable_runs_block_trainer_switch_and_stay_pinned_
             "loaded_members": ["img_0001", "img_0002"],
         },
     )
-    qual_res = await httpx_client.post(
-        "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics-v2/qualify",
-        headers=auth,
-        json={
+    v2_qualified_rec = await store.qualify_plugin(
+        {
+            "plugin_id": v2_record.plugin_id,
             "expected_revision": v2_record.revision,
             "qualification_report_sha256": v2_sha,
             "qualification_report": v2_report,
-        },
+        }
     )
-    assert qual_res.status_code == 200, qual_res.text
-    v2_qualified = qual_res.json()
+    v2_qualified = v2_qualified_rec.model_dump(mode="json")
 
     switch_inflight = await httpx_client.post(
         "/api/v1/admin/trainer-plugins/yoao.trainer.ultralytics-v2/enable",

@@ -22,7 +22,6 @@ def _fake_settings(*, mode: str, rollout: bool, gpu_mode: str = "enforce"):
                 physical_device_token="GPU-1",
             )
         },
-        inference_plugin_private_host_allowlist="",
         ml_backend_storage_host="http://127.0.0.1:9000",
         minio_endpoint="127.0.0.1:9000",
         minio_access_key="k",
@@ -56,15 +55,9 @@ async def test_inspect_node_readiness_warns_when_gpu_arbiter_in_observe_mode(
 ):
     fake_settings = _fake_settings(mode="observe", rollout=False, gpu_mode="observe")
     monkeypatch.setattr("app.services.plugin_image_resolver.settings", fake_settings)
-    with (
-        patch(
-            "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
-            new=AsyncMock(return_value={}),
-        ),
-        patch(
-            "app.services.plugin_image_resolver.get_effective_plugin_allowlist",
-            new=AsyncMock(return_value=[]),
-        ),
+    with patch(
+        "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
+        new=AsyncMock(return_value={}),
     ):
         report = await inspect_node_readiness(MagicMock(), _sample_node())
     gpu_check = next(c for c in report["checks"] if c["key"] == "gpu_arbiter")
@@ -75,15 +68,9 @@ async def test_inspect_node_readiness_warns_when_gpu_arbiter_in_observe_mode(
 async def test_inspect_node_readiness_ready_when_gpu_arbiter_enforced(monkeypatch):
     fake_settings = _fake_settings(mode="enforce", rollout=True, gpu_mode="enforce")
     monkeypatch.setattr("app.services.plugin_image_resolver.settings", fake_settings)
-    with (
-        patch(
-            "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
-            new=AsyncMock(return_value={}),
-        ),
-        patch(
-            "app.services.plugin_image_resolver.get_effective_plugin_allowlist",
-            new=AsyncMock(return_value=[]),
-        ),
+    with patch(
+        "app.services.plugin_image_resolver.collect_active_registry_ports_by_host",
+        new=AsyncMock(return_value={}),
     ):
         report = await inspect_node_readiness(MagicMock(), _sample_node())
     gpu_check = next(c for c in report["checks"] if c["key"] == "gpu_arbiter")

@@ -10,6 +10,7 @@ import os
 import secrets
 import socket
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -64,9 +65,14 @@ class FixtureBackendRuntime:
         self.url = ""
         self.offline_sealed = False
         self.offline_active = 0
+        fd, token_path = tempfile.mkstemp(prefix="yoao-e2e-token-", suffix=".tok")
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"{self.token}\n")
+        self._token_file = Path(token_path)
         app = FastAPI()
         self.controller = install_backend_routing_controller(
-            app, environ={"ROUTE_CONTROL_TOKEN": self.token}
+            app, environ={"YOAO_PLUGIN_TOKEN_FILE": str(self._token_file)}
         )
         app.add_middleware(FixtureOfflineFence, runtime=self)
 
@@ -277,6 +283,7 @@ class FixtureBackendRuntime:
             await self.task
         if self.listener is not None:
             self.listener.close()
+        self._token_file.unlink(missing_ok=True)
 
     def control(self, action: str, value):
         if action == "registry":

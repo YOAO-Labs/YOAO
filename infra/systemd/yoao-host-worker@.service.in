@@ -4,11 +4,13 @@ After=yoao-host-api.service
 
 [Service]
 Type=simple
+User=@HOST_USER@
+Group=@HOST_GROUP@
 WorkingDirectory=@DATA_DIR@
 Environment=ALEMBIC_AUTO_UPGRADE=false
 Environment=YOAO_DISABLE_DOTENV=1
 Environment=YOAO_RUNTIME_CONFIG=@RUNTIME_CONFIG@
-UnsetEnvironment=MIGRATION_DATABASE_URL MIGRATION_DATABASE_URL_FILE
+UnsetEnvironment=@UNSET_ENV@
 ExecStart=@PYTHON_BIN@ @OPS_DIR@/yoao-host.py --config @RUNTIME_CONFIG@ run-worker %i
 Restart=on-failure
 RestartSec=5

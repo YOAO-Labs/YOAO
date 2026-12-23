@@ -6,7 +6,6 @@ from app.services import training_storage_io as storage_io
 from app.services import storage_access
 
 import hashlib
-import hmac
 import logging
 import tempfile
 from collections import Counter
@@ -389,14 +388,8 @@ def token_for(
     resource_id_override: str | None = None,
     fence_epoch: int | None = None,
 ):
-    from app.config import resolve_optional_secret
-    from app.services.training_lease_tokens import issue_versioned_lease_token
+    from app.services.training_lease_tokens import issue_lease_token
 
-    lease_key = resolve_optional_secret(
-        settings.training_preview_lease_signing_key,
-        settings.training_preview_lease_signing_key_file,
-        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
-    )
     resolved_resource = str(
         resource_id_override
         if resource_id_override is not None
@@ -407,81 +400,13 @@ def token_for(
         if fence_epoch is not None
         else int(getattr(preview, "lease_fence_epoch", 0) or 0)
     )
-    if lease_key:
-        return issue_versioned_lease_token(
-            domain="preview",
-            resource_id=resolved_resource,
-            subject_id=str(preview.id),
-            claim_id=str(claim_id),
-            fence_token=resolved_fence,
-            keyring_raw=lease_key,
-        )
-    fallback_secret = (
-        settings.training_executor_token.encode()
-        if settings.training_executor_token
-        else f"yoao-preview-lease:{settings.secret_key}".encode()
+    return issue_lease_token(
+        domain="preview",
+        resource_id=resolved_resource,
+        subject_id=str(preview.id),
+        claim_id=str(claim_id),
+        fence_token=resolved_fence,
     )
-    return hmac.new(
-        fallback_secret,
-        f"preview:{preview.id}:{claim_id}".encode(),
-        hashlib.sha256,
-    ).hexdigest()
-
-
-def candidate_preview_tokens(
-    preview,
-    claim_id,
-    *,
-    resource_id_override: str | None = None,
-    fence_epoch: int | None = None,
-) -> list[str]:
-    from app.config import resolve_optional_secret
-    from app.services.training_lease_tokens import candidate_versioned_lease_tokens
-
-    lease_key = resolve_optional_secret(
-        settings.training_preview_lease_signing_key,
-        settings.training_preview_lease_signing_key_file,
-        "TRAINING_PREVIEW_LEASE_SIGNING_KEY",
-    )
-    resolved_resource = str(
-        resource_id_override
-        if resource_id_override is not None
-        else (getattr(preview, "resource_id", "") or resource_id())
-    )
-    resolved_fence = (
-        int(fence_epoch)
-        if fence_epoch is not None
-        else int(getattr(preview, "lease_fence_epoch", 0) or 0)
-    )
-    candidates: list[str] = []
-    if lease_key:
-        candidates.extend(
-            candidate_versioned_lease_tokens(
-                domain="preview",
-                resource_id=resolved_resource,
-                subject_id=str(preview.id),
-                claim_id=str(claim_id),
-                fence_token=resolved_fence,
-                keyring_raw=lease_key,
-            )
-        )
-    if settings.training_executor_token:
-        legacy = hmac.new(
-            settings.training_executor_token.encode(),
-            f"preview:{preview.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if legacy not in candidates:
-            candidates.append(legacy)
-    elif not lease_key:
-        fallback = hmac.new(
-            f"yoao-preview-lease:{settings.secret_key}".encode(),
-            f"preview:{preview.id}:{claim_id}".encode(),
-            hashlib.sha256,
-        ).hexdigest()
-        if fallback not in candidates:
-            candidates.append(fallback)
-    return candidates
 
 
 async def terminal(db, preview, status, error=None):
@@ -593,7 +518,7 @@ async def assignment(
                 return
             error = redact_text(
                 f"预览材料签发或通道分发失败：{exc}",
-                (settings.training_executor_token, proof.lease_token),
+                (proof.lease_token,),
             )[:1000]
             await finish(
                 db,
@@ -665,22 +590,19 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 if preview.lease_fence_epoch is not None
                 else int(lease.fence_epoch or 0)
             )
-            for candidate in candidate_preview_tokens(
-                preview,
-                body.claim_id,
-                resource_id_override=preview.resource_id or body.resource_id,
-                fence_epoch=replay_fence,
-            ):
-                proof = ExecutorFence(
-                    executor_id=body.executor_id,
-                    boot_id=body.boot_id,
-                    lease_token=candidate,
-                )
-                if await data.preview_matches(db, preview.id, proof):
-                    break
-            else:
+            proof = ExecutorFence(
+                executor_id=body.executor_id,
+                boot_id=body.boot_id,
+                lease_token=token_for(
+                    preview,
+                    body.claim_id,
+                    resource_id_override=preview.resource_id or body.resource_id,
+                    fence_epoch=replay_fence,
+                ),
+            )
+            if not await data.preview_matches(db, preview.id, proof):
                 raise HTTPException(
-                    status_code=409, detail="执行器密钥变化，CPU 租约需要协调"
+                    status_code=409, detail="CPU 租约签名不匹配，请先协调旧租约"
                 )
             _, preview = await fenced(db, preview.id, proof)
             stop = bool(due_to_stop(preview))
@@ -730,6 +652,56 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             _preview_runtime_config(preview.spec["config"]), body.runtime
         ):
             continue
+        if db is not None and hasattr(db, "scalar"):
+            from app.services.trainer_plugins import (
+                verify_local_plugin_matches_runtime,
+                verify_record_qualification_evidence,
+            )
+            from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+
+            preview_plugin_cfg = (preview.spec.get("config") or {}).get(
+                "trainer_plugin"
+            )
+            if isinstance(preview_plugin_cfg, dict):
+                preview_plugin_id = preview_plugin_cfg.get("plugin_id")
+                current_plugin = (
+                    await TrainerPluginsPostgresData(db).get_plugin(preview_plugin_id)
+                    if isinstance(preview_plugin_id, str) and preview_plugin_id
+                    else None
+                )
+                qualification_ok = False
+                if current_plugin is not None:
+                    try:
+                        verify_record_qualification_evidence(current_plugin)
+                        qualification_ok = True
+                    except ValueError:
+                        qualification_ok = False
+                if (
+                    current_plugin is None
+                    or current_plugin.status != "enabled"
+                    or not qualification_ok
+                    or current_plugin.capabilities_digest
+                    != preview_plugin_cfg.get("capabilities_digest")
+                    or current_plugin.artifact != preview_plugin_cfg.get("artifact")
+                    or (
+                        current_plugin.execution_mode == "local_process"
+                        and current_plugin.approved_artifact
+                        != preview_plugin_cfg.get("approved_artifact")
+                    )
+                ):
+                    await terminal(
+                        db,
+                        preview,
+                        "cancelled",
+                        "训练器插件已停用、退役或定义已变更，取消排队预览",
+                    )
+                    continue
+                if not verify_local_plugin_matches_runtime(
+                    current_plugin,
+                    body.runtime if isinstance(body.runtime, dict) else None,
+                    resource_id=None,
+                ):
+                    continue
         try:
             storage_owner(preview)
         except HTTPException as exc:
@@ -1181,9 +1153,7 @@ async def finish(db, preview_id, body, *, training_authority: TrainingAuthorityP
             verified_artifacts = artifacts
     error = None if status == "succeeded" else (stop or body.error_message)
     if error:
-        error = redact_text(
-            error, (settings.training_executor_token, body.lease_token)
-        )[:1000]
+        error = redact_text(error, (body.lease_token,))[:1000]
     at = now()
     await data.finish_executor(
         db, preview.id, body, status, at, error, receipt, verified_artifacts
@@ -1253,7 +1223,7 @@ async def recover(db, preview_id, body):
     )
     error = redact_text(
         body.error_message or "执行器重启后确认旧 CPU 预览进程退出",
-        (settings.training_executor_token, body.lease_token),
+        (body.lease_token,),
     )[:1000]
     at = now()
     await data.recover_preview(db, preview.id, body, status, at, error)

@@ -11,13 +11,14 @@ import {
   type PluginDeployJobOut,
   type PrepareInferenceWeights,
 } from "@/api/adminPluginDeployments";
+import {
+  adminRemoteNodesApi,
+  adminRemoteNodesListQueryKey,
+  findPairedRemoteNodeForTarget,
+} from "@/api/adminRemoteNodes";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Button } from "@/components/ui/Button";
 
-import {
-  InferenceContainerDeployModal,
-  type SshManageTargetPrefill,
-} from "./InferenceContainerDeployModal";
 import {
   formatAssetBytes,
   reviewWeights,
@@ -31,7 +32,6 @@ import type { InstalledPluginEntry } from "./pluginMarketTypes";
 type RequestState =
   | { kind: "editing" }
   | { kind: "submitting" }
-  | { kind: "ssh"; target: SshManageTargetPrefill }
   | WeightSubmission
   | { kind: "succeeded"; id: string; assetRevision: number; downloaded: number; cacheHits: number };
 
@@ -44,7 +44,7 @@ interface Props {
 }
 
 export function InferenceWeightsSection({ entry, plan, canWrite, onRefresh, onSuccess }: Props) {
-  const { primaryId, revision, displayName } = entry;
+  const { primaryId, revision } = entry;
   const [request, setRequest] = useState<RequestState>({ kind: "editing" });
   const status = useQuery({
     queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
@@ -52,6 +52,20 @@ export function InferenceWeightsSection({ entry, plan, canWrite, onRefresh, onSu
     retry: false,
   });
   const owner = weightOwner(status.data, primaryId);
+  const remoteNodesQuery = useQuery({
+    queryKey: adminRemoteNodesListQueryKey(false),
+    queryFn: ({ signal }) => adminRemoteNodesApi.listNodes(false, signal),
+    enabled: Boolean(owner?.ssh),
+    staleTime: 15_000,
+    retry: false,
+  });
+  const pairedRemoteNode = useMemo(() => {
+    if (!owner?.ssh) return null;
+    return findPairedRemoteNodeForTarget(remoteNodesQuery.data?.items ?? [], owner.ssh);
+  }, [owner?.ssh, remoteNodesQuery.data?.items]);
+  const resolvedRemoteNodeId = owner?.ssh?.remote_node_id ?? pairedRemoteNode?.id ?? null;
+  const missingPairedRemoteNode =
+    Boolean(owner?.ssh) && !remoteNodesQuery.isPending && !resolvedRemoteNodeId;
   const host = owner?.ssh?.ssh_host ?? owner?.node.endpoint_host ?? owner?.node.hostname;
   const running = status.data?.jobs.find(
     (job) =>
@@ -91,45 +105,49 @@ export function InferenceWeightsSection({ entry, plan, canWrite, onRefresh, onSu
     !owner.node.available ||
     owner.node.requires_inspection ||
     !!owner.node.active_job_id ||
-    !!owner.ssh?.pending_start_job_id;
-  const busy = request.kind === "submitting" || request.kind === "ssh";
+    !!owner.ssh?.pending_start_job_id ||
+    missingPairedRemoteNode;
+  const busy = request.kind === "submitting";
   const active = entry.rawStatus === "active";
   const editable =
-    !busy && canWrite && active && !unavailable && !status.isFetching && !assets.isFetching;
+    !busy &&
+    canWrite &&
+    active &&
+    !unavailable &&
+    !status.isFetching &&
+    !assets.isFetching &&
+    !(owner?.ssh && remoteNodesQuery.isFetching);
 
   async function prepare(weights: PrepareInferenceWeights) {
     if (!editable || !owner) return;
     const { node, ssh } = owner;
-    if (ssh) {
-      setRequest({
-        kind: "ssh",
-        target: {
-          installationId: primaryId,
-          displayName,
-          expectedRevision: revision,
-          deployment: node.deployment,
-          runnerId: node.runner_id,
-          sshHost: ssh.ssh_host,
-          sshPort: ssh.ssh_port,
-          sshUsername: ssh.ssh_username,
-          expectedHostKeyFingerprint: ssh.expected_host_key_fingerprint,
-          authMethod: ssh.auth_method,
-          runtimeMode: ssh.runtime_mode,
-          hostPort: ssh.host_port,
-          operation: "prepare_weights",
-          weights,
-        },
-      });
-      return;
-    }
     setRequest({ kind: "submitting" });
     try {
-      const job = await adminPluginDeploymentsApi.submitJob({
-        action: "prepare_inference_weights",
-        expected_deployment: node.deployment,
-        expected_runner_id: node.runner_id,
-        manage_inference: { installation_id: primaryId, expected_revision: revision, weights },
-      });
+      const job = ssh
+        ? await (async () => {
+            if (!resolvedRemoteNodeId) {
+              throw new Error("该远端实例对应的节点未配对或指纹已变化，请先重新配对后再操作。");
+            }
+            return adminPluginDeploymentsApi.submitJob({
+              action: "manage_inference_ssh",
+              expected_deployment: node.deployment,
+              expected_runner_id: node.runner_id,
+              manage_ssh: {
+                installation_id: primaryId,
+                expected_revision: revision,
+                remote_node_id: resolvedRemoteNodeId,
+                runtime_mode: ssh.runtime_mode,
+                operation: "prepare_weights",
+                weights,
+              },
+            });
+          })()
+        : await adminPluginDeploymentsApi.submitJob({
+            action: "prepare_inference_weights",
+            expected_deployment: node.deployment,
+            expected_runner_id: node.runner_id,
+            manage_inference: { installation_id: primaryId, expected_revision: revision, weights },
+          });
       setRequest({ kind: "tracking", id: job.id });
     } catch (error) {
       setRequest({
@@ -241,28 +259,15 @@ export function InferenceWeightsSection({ entry, plan, canWrite, onRefresh, onSu
             !status.isPending &&
             unavailable && (
               <p role="alert" className="m-0 text-xs text-status-caution">
-                {status.error?.message ||
-                  owner?.node.reason ||
-                  "无法确认唯一可用的在线管理节点，请检查节点状态后刷新。"}
+                {missingPairedRemoteNode
+                  ? "该远端实例对应的节点未配对或指纹已变化，请先重新配对后再操作。"
+                  : status.error?.message ||
+                    owner?.node.reason ||
+                    "无法确认唯一可用的在线管理节点，请检查节点状态后刷新。"}
               </p>
             )
           )}
         </>
-      )}
-      {request.kind === "ssh" && (
-        <InferenceContainerDeployModal
-          open
-          prefill={null}
-          sshManageTarget={request.target}
-          deployerStatus={
-            canWrite && active && !stale && !unavailable ? (status.data ?? null) : null
-          }
-          statusLoading={status.isPending}
-          onRefreshStatus={status.refetch}
-          onClose={() => setRequest({ kind: "editing" })}
-          onWeightSubmission={setRequest}
-          onJobCompleted={onSuccess}
-        />
       )}
     </section>
   );

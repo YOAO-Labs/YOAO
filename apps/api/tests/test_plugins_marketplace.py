@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-import pytest
 
+import pytest
 from app.api.v1.plugins import PublicPluginCatalogStatusItem
 from app.modules.identity.preferences import (
     PreferenceValidationError,
@@ -14,6 +14,8 @@ from app.services.plugin_url_inspector import (
     inspect_plugin_url,
     resolve_source_layout,
 )
+
+from tests.plugin_catalog_fixtures import inference_manifest_bytes
 
 
 def _valid_theme_entry() -> dict:
@@ -213,10 +215,9 @@ async def test_inspect_url_backend_plugin_requires_superadmin_approval():
         "display_name": "LabelMe JSON",
         "publisher": "YOAO Official",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "src/server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import", "export"],
-        "resource": {"memory_mb": 128},
         "extension": {"format_id": "labelme-json"},
     }
 
@@ -232,7 +233,7 @@ async def test_inspect_url_backend_plugin_requires_superadmin_approval():
         fetcher=fake_fetch,
     )
     assert res.ok is True
-    assert res.execution == "direct"
+    assert res.execution == "stdio"
     assert res.needs_approval is True
     assert res.approval_fingerprint is not None
     assert res.approval_fingerprint.startswith("ap1-")
@@ -351,7 +352,7 @@ async def test_inspect_url_extracts_safe_png_icon_and_blocks_unsafe_svg():
 
 
 @pytest.mark.asyncio
-async def test_inspect_url_allows_intranet_host_when_allowlisted_but_hard_blocks_link_local():
+async def test_inspect_url_enforces_security_profile_and_hard_blocks_link_local():
     manifest = {
         "manifest_schema": "yoao-extension-manifest/v1",
         "extension_point": "format_adapter",
@@ -360,8 +361,8 @@ async def test_inspect_url_allows_intranet_host_when_allowlisted_but_hard_blocks
         "display_name": "Corp Format",
         "publisher": "Corp",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "main.mjs"],
         "capabilities": ["import"],
         "extension": {"format_id": "corp-custom"},
     }
@@ -371,61 +372,56 @@ async def test_inspect_url_allows_intranet_host_when_allowlisted_but_hard_blocks
             return 200, json.dumps(manifest).encode("utf-8")
         return 404, b""
 
-    ok_res = await inspect_plugin_url(
+    ok_default = await inspect_plugin_url(
         "http://10.24.8.15/plugins/corp/manifest.json",
-        allowlisted_hosts=frozenset({"10.24.0.0/16"}),
+        allow_internal=True,
+        security_profile="default",
         fetcher=fake_fetch,
     )
-    assert ok_res.ok is True
-    assert ok_res.manifest is not None
-    assert ok_res.manifest.plugin_id == "corp.format.custom"
+    assert ok_default.ok is True
+    assert ok_default.manifest is not None
+    assert ok_default.manifest.plugin_id == "corp.format.custom"
 
-    ok_suffix = await inspect_plugin_url(
+    ok_strict_trusted = await inspect_plugin_url(
         "https://git.internal.corp/plugins/corp/manifest.json",
-        allowlisted_hosts=frozenset({".internal.corp"}),
+        allow_internal=True,
+        security_profile="strict",
+        trusted_internal_networks=(".internal.corp",),
         fetcher=fake_fetch,
     )
-    assert ok_suffix.ok is True
+    assert ok_strict_trusted.ok is True
 
     blocked_ll = await inspect_plugin_url(
         "http://169.254.169.254/latest/meta-data/manifest.json",
-        allowlisted_hosts=frozenset({"169.254.169.254"}),
+        allow_internal=True,
+        security_profile="default",
+        trusted_internal_networks=("169.254.169.254",),
         fetcher=fake_fetch,
     )
     assert blocked_ll.ok is False
     assert blocked_ll.error_code in {"host_denied", "insecure_http_refused"}
 
 
-def test_normalize_plugin_allowlist_enforces_loopback_and_ssrf_rules():
-    from app.services.plugin_egress_settings import normalize_plugin_allowlist
+def test_normalize_trusted_internal_networks_enforces_ssrf_rules():
+    from yoao_inference.host_guard import (
+        normalize_trusted_internal_networks,
+        resolve_inference_security_profile,
+    )
 
-    assert normalize_plugin_allowlist(
-        "inference_plugin_private_host_allowlist",
-        [" 10.0.1.0/24 ", ".Corp.Local.", "10.0.1.0/24"],
-    ) == ["10.0.1.0/24", ".corp.local"]
+    assert resolve_inference_security_profile("default") == "default"
+    assert resolve_inference_security_profile("strict") == "strict"
+    with pytest.raises(ValueError):
+        resolve_inference_security_profile("lan")
 
-    assert normalize_plugin_allowlist(
-        "inference_plugin_loopback_host_allowlist",
-        ["127.0.0.1", "localhost", "::1"],
-    ) == ["127.0.0.1", "localhost", "::1"]
+    assert normalize_trusted_internal_networks(
+        [" 10.0.1.0/24 ", ".Corp.Local", "10.0.1.0/24"]
+    ) == ("10.0.1.0/24", ".corp.local")
 
-    with pytest.raises(ValueError, match="回环"):
-        normalize_plugin_allowlist(
-            "format_adapter_host_allowlist",
-            ["127.0.0.1"],
-        )
+    with pytest.raises(ValueError):
+        normalize_trusted_internal_networks(["169.254.169.254"])
 
-    with pytest.raises(ValueError, match="链路本地"):
-        normalize_plugin_allowlist(
-            "inference_plugin_private_host_allowlist",
-            ["169.254.169.254"],
-        )
-
-    with pytest.raises(ValueError, match="URL scheme"):
-        normalize_plugin_allowlist(
-            "plugin_catalog_source_host_allowlist",
-            ["https://gitlab.internal.corp"],
-        )
+    with pytest.raises(ValueError):
+        normalize_trusted_internal_networks(["https://gitlab.internal.corp"])
 
 
 def test_manageable_plugin_instance_schema_has_no_sensitive_fields():
@@ -591,12 +587,10 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
         description=None,
         homepage=None,
         source_tier="official",
-        mode="direct",
         status="disabled",
         revision=2,
         media_types=["image"],
         capabilities=["import", "export"],
-        endpoint_url="http://10.0.0.88:9100",
     )
     builtin_fmt_states: dict[str, SimpleNamespace] = {}
 
@@ -647,12 +641,14 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
         "description": None,
         "homepage": None,
         "source_tier": "official",
-        "mode": "direct",
-        "status": "prepared",
+        "mode": "builtin_org",
+        "builtin_driver": "feishu_dm",
+        "status": "disabled",
         "revision": 1,
-        "capabilities": ["deliver"],
-        "endpoint_url": "http://10.0.0.77:9200",
-        "auth_token_sha256": "f" * 64,
+        "has_config": True,
+        "config_hint": "App ID: cli_****1234",
+        "needs_reauth": False,
+        "capabilities": ["deliver", "verify_address"],
     }
 
     class FakeChannelStore:
@@ -987,32 +983,18 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "description": "LabelMe adapter",
         "publisher": "YOAO Official",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "src/server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import", "export"],
         "extension": {"format_id": "labelme-json"},
     }
-    channel_manifest = {
-        "manifest_schema": "yoao-extension-manifest/v1",
-        "extension_point": "notification_channel",
-        "plugin_id": "yoao-feishu-dm",
-        "version": "1.0.0",
-        "display_name": "飞书私信",
-        "description": "飞书通知渠道",
-        "publisher": "YOAO Official",
-        "license": "MIT",
-        "protocol_version": "yoao-notification-channel/v1",
-        "entrypoint": ["node", "/app/src/server.mjs"],
-        "capabilities": ["deliver", "verify_address"],
-        "extension": {"channel_id": "feishu_dm"},
-    }
-    yolo_pyproject = (
-        "[project]\n"
-        'name = "yoao-yolo-plugin"\n'
-        'version = "0.2.0"\n'
-        'description = "YOLO inference backend"\n'
-        'license = "MIT"\n'
-    ).encode("utf-8")
+    yolo_manifest = inference_manifest_bytes(
+        "yolo",
+        "0.2.0",
+        display_name="Ultralytics YOLO 推理插件",
+        description="目标检测服务",
+        license="AGPL-3.0-only",
+    )
     yolo_readme = (
         "# Ultralytics YOLO 推理插件\n\n"
         "[English](README.md) | 简体中文\n\n"
@@ -1027,7 +1009,7 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "plugins/theme/github/tokens.json": json.dumps(theme_tokens).encode("utf-8"),
         "plugins/theme/github/README.zh-CN.md": b"# GitHub Theme\n",
         "plugins/theme/github/icon.svg": valid_svg,
-        "plugins/inference/yolo/pyproject.toml": yolo_pyproject,
+        "plugins/inference/yolo/manifest.json": yolo_manifest,
         "plugins/inference/yolo/README.zh-CN.md": yolo_readme,
         "plugins/inference/yolo/LICENSE": b"MIT License\n",
         "plugins/inference/yolo/AGPL-3.0.txt": b"GNU AFFERO GENERAL PUBLIC LICENSE\n",
@@ -1043,11 +1025,6 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         ).encode("utf-8"),
         "plugins/format-adapter/labelme-json/README.zh-CN.md": b"# LabelMe\n",
         "plugins/format-adapter/labelme-json/icon.png": valid_png,
-        "plugins/notification-channel/feishu-dm/manifest.json": json.dumps(
-            channel_manifest
-        ).encode("utf-8"),
-        "plugins/notification-channel/feishu-dm/README.zh-CN.md": b"# Feishu\n",
-        "plugins/notification-channel/feishu-dm/icon.png": valid_png,
     }
 
 
@@ -1066,6 +1043,9 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert empty_cached.items == []
 
     blobs_v1 = _sample_five_kind_blobs()
+    blobs_v1["plugins/inference/not-a-plugin/pyproject.toml"] = (
+        b'[project]\nname = "legacy"\nversion = "1"\n'
+    )
     jf1, bf1 = _build_fake_remote_repo(
         commit_sha="1" * 40,
         tree_sha="a" * 40,
@@ -1083,17 +1063,15 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert res1.ref == "main"
     assert res1.commit_sha == "1" * 40
     assert res1.cached is True
-    assert res1.warnings == []
     assert res1.removed_ids == []
     assert res1.updated_ids == []
     assert res1.unchanged_count == 0
-    assert len(res1.items) == 5
+    assert len(res1.items) == 4
     assert set(res1.added_ids) == {
         "yoao.theme.github",
         "yolo",
         "yoao.trainer.libreyolo",
         "yoao.format.labelme-json",
-        "yoao-feishu-dm",
     }
 
     by_id = {item.catalog_id: item for item in res1.items}
@@ -1111,36 +1089,24 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert yolo_item.extension_point == "inference"
     assert yolo_item.scope_tier == "project"
     assert yolo_item.display_name == "Ultralytics YOLO 推理插件"
-    assert (
-        yolo_item.summary
-        == "yoao-yolo-plugin 提供目标检测与实例分割推理能力，支持受管训练模型。"
-    )
+    assert yolo_item.summary == "目标检测服务"
     assert yolo_item.version == "0.2.0"
     assert yolo_item.license == "AGPL-3.0-only"
     assert yolo_item.publisher == "YOAO Official"
-    assert yolo_item.raw_manifest_json is None
-    assert yolo_item.match_plugin_ids == [
-        "yolo",
-        "yoao.yolo",
-        "yolo-backend",
-        "ultralytics-inference",
-        "yoao-yolo-plugin",
-    ]
+    assert json.loads(yolo_item.raw_manifest_json)["plugin_id"] == "yolo"
+    assert yolo_item.match_plugin_ids == ["yolo"]
     assert any(
-        f.path == "pyproject.toml"
-        and f.role_label == "Python 项目清单"
-        and f.status == "valid"
-        for f in yolo_item.files
+        "not-a-plugin" in warning and "manifest.json" in warning
+        for warning in res1.warnings
+    )
+    assert any(
+        f.path == "manifest.json" and f.status == "valid" for f in yolo_item.files
     )
     assert len(yolo_item.content_hash) == 64
 
     assert by_id["yoao.format.labelme-json"].match_plugin_ids == [
         "yoao.format.labelme-json",
         "labelme-json",
-    ]
-    assert by_id["yoao-feishu-dm"].match_plugin_ids == [
-        "yoao-feishu-dm",
-        "feishu_dm",
     ]
     assert by_id["yoao.trainer.libreyolo"].icon_data_url is not None
     assert by_id["yoao.trainer.libreyolo"].icon_data_url.startswith(
@@ -1150,26 +1116,19 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     cached_after = get_cached_official_plugin_catalog(cache_dir=cache_dir)
     assert cached_after.cached is True
     assert cached_after.commit_sha == "1" * 40
-    assert len(cached_after.items) == 5
+    assert len(cached_after.items) == 4
 
     blobs_v2 = {
         k: v
         for k, v in blobs_v1.items()
-        if not k.startswith("plugins/notification-channel/feishu-dm/")
+        if not k.startswith("plugins/format-adapter/labelme-json/")
     }
-    blobs_v2["plugins/inference/yolo/pyproject.toml"] = (
-        "[project]\n"
-        'name = "yoao-yolo-plugin"\n'
-        'version = "0.3.0"\n'
-        'description = "YOLO inference backend"\n'
-        'license = "MIT"\n'
-    ).encode("utf-8")
-    blobs_v2["plugins/inference/rapidocr/pyproject.toml"] = (
-        "[project]\n"
-        'name = "yoao-rapidocr-plugin"\n'
-        'version = "0.1.0"\n'
-        'license = { file = "LICENSE" }\n'
-    ).encode("utf-8")
+    blobs_v2["plugins/inference/yolo/manifest.json"] = inference_manifest_bytes(
+        "yolo", "0.3.0"
+    )
+    blobs_v2["plugins/inference/rapidocr/manifest.json"] = inference_manifest_bytes(
+        "rapidocr", "0.1.0"
+    )
     blobs_v2["plugins/inference/rapidocr/README.zh-CN.md"] = (
         "# RapidOCR 推理插件\n\n[English](README.md) | 简体中文\n\n轻量 OCR 推理插件。\n"
     ).encode("utf-8")
@@ -1189,8 +1148,8 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     )
     assert res2.added_ids == ["rapidocr"]
     assert res2.updated_ids == ["yolo"]
-    assert res2.removed_ids == ["yoao-feishu-dm"]
-    assert res2.unchanged_count == 3
+    assert res2.removed_ids == ["yoao.format.labelme-json"]
+    assert res2.unchanged_count == 2
     rapidocr = next(i for i in res2.items if i.catalog_id == "rapidocr")
     assert rapidocr.license == "Apache-2.0"
 
@@ -1239,7 +1198,7 @@ async def test_sync_official_plugin_catalog_isolates_invalid_entries_and_preserv
         json_fetcher=jf,
         bytes_fetcher=bf,
     )
-    assert len(res.items) == 5
+    assert len(res.items) == 4
     assert len(res.warnings) == 2
     assert any("lowcontrast" in w and "WCAG" in w for w in res.warnings)
     assert any("trainer/broken" in w for w in res.warnings)
@@ -1261,7 +1220,7 @@ async def test_sync_official_plugin_catalog_isolates_invalid_entries_and_preserv
     preserved = get_cached_official_plugin_catalog(cache_dir=cache_dir)
     assert preserved.cached is True
     assert preserved.commit_sha == "3" * 40
-    assert len(preserved.items) == 5
+    assert len(preserved.items) == 4
 
 
 @pytest.mark.asyncio
@@ -1540,8 +1499,8 @@ async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_leg
         "description": "Adapter without markdown files",
         "publisher": "YOAO Official",
         "license": "MIT",
-        "protocol_version": "yoao-format-adapter/v1",
-        "entrypoint": ["node", "server.mjs"],
+        "protocol_version": "yoao-format-adapter/stdio-v1",
+        "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import"],
         "extension": {"format_id": "nodocs"},
     }
@@ -1552,20 +1511,20 @@ async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_leg
             "--sc-foreground": "#e6edf3",
         }
     }
-    yolo_pyproject = (
-        "[project]\n"
-        'name = "yoao-yolo-plugin"\n'
-        'version = "0.2.0"\n'
-        'description = "YOLO inference backend"\n'
-        'license = "MIT"\n'
-    ).encode("utf-8")
+    yolo_manifest = inference_manifest_bytes(
+        "yolo",
+        "0.2.0",
+        display_name="Ultralytics YOLO 推理插件",
+        description="目标检测服务",
+        license="AGPL-3.0-only",
+    )
     zh_readme = "# YOLO 推理插件\n\n支持目标检测。\n" + ("说明内容。\n" * 900)
     en_readme = "# YOLO Inference Plugin\n\nSupports video tracking and OCR.\n"
     zh_install = "# 安装指南\n\n运行 `docker compose up`。\n"
     en_install = "# Installation\n\nRun `docker compose up`.\n"
 
     blobs = {
-        "plugins/inference/yolo/pyproject.toml": yolo_pyproject,
+        "plugins/inference/yolo/manifest.json": yolo_manifest,
         "plugins/inference/yolo/README.zh-CN.md": zh_readme.encode("utf-8"),
         "plugins/inference/yolo/README.md": en_readme.encode("utf-8"),
         "plugins/inference/yolo/INSTALL.zh-CN.md": zh_install.encode("utf-8"),
@@ -1600,7 +1559,7 @@ async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_leg
     assert yolo.install_markdown == zh_install
     assert yolo.install_markdown_zh_cn == zh_install
     assert yolo.install_markdown_en == en_install
-    assert {"detection", "video_tracking", "ocr"}.issubset(set(yolo.capabilities))
+    assert yolo.capabilities == ["inference", "detection"]
     yolo_files = {f.path: f for f in yolo.files}
     assert yolo_files["README.zh-CN.md"].status == "valid"
     assert yolo_files["README.zh-CN.md"].role_label == "详情页说明文档（中文）"
@@ -1881,10 +1840,11 @@ def test_custom_theme_plugin_preference_accepts_bilingual_docs_and_legacy_payloa
 
 
 @pytest.mark.asyncio
-async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypatch):
+async def test_notification_channel_delivery_worker_uses_builtin_dispatchers(
+    monkeypatch,
+):
     from contextlib import asynccontextmanager
     from app.services import notification_channel_delivery as delivery_mod
-    from app.services import plugin_egress_settings as egress_mod
     from app.services.system_settings_service import SystemSettingsService
 
     captured: dict[str, object] = {}
@@ -1893,44 +1853,32 @@ async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypa
     async def fake_session_factory():
         yield object()
 
-    async def fake_get_allowlists(_db):
-        return (["notify-gw.internal"], ["notify-gw.internal"])
-
-    async def fake_get_personal_allowlist(_db):
-        return ["hooks.example.com"]
-
     async def fake_frontend_base(_db):
         return "https://yoao.example.com"
 
-    def fake_build_client(*, host_allowlist=None, allow_insecure_http_hosts=None):
-        captured["host_allowlist"] = list(host_allowlist or [])
-        captured["allow_insecure_http_hosts"] = list(allow_insecure_http_hosts or [])
-        return object()
-
     class FakeWorker:
         def __init__(
-            self, data, http_client, *, encryption_key, personal_dispatcher=None
+            self,
+            data,
+            *,
+            encryption_key,
+            org_dispatcher=None,
+            personal_dispatcher=None,
         ):
             captured["encryption_key"] = encryption_key
-            captured["personal_allowlist"] = (
-                list(personal_dispatcher._custom_egress_allowlist)
+            captured["org_public_base"] = (
+                org_dispatcher._public_base_url if org_dispatcher is not None else None
+            )
+            captured["personal_public_base"] = (
+                personal_dispatcher._public_base_url
                 if personal_dispatcher is not None
-                else []
+                else None
             )
 
         async def run_once(self):
             return {"claimed": 0, "delivered": 0}
 
-    monkeypatch.setattr(
-        egress_mod, "get_notification_channel_allowlists", fake_get_allowlists
-    )
-    monkeypatch.setattr(
-        egress_mod,
-        "get_personal_notification_egress_allowlist",
-        fake_get_personal_allowlist,
-    )
     monkeypatch.setattr(SystemSettingsService, "frontend_base_url", fake_frontend_base)
-    monkeypatch.setattr(delivery_mod, "build_channel_http_client", fake_build_client)
     monkeypatch.setattr(delivery_mod, "NotificationChannelDeliveryWorker", FakeWorker)
     monkeypatch.setattr(
         delivery_mod, "optional_notification_secret", lambda *_args: None
@@ -1940,9 +1888,8 @@ async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypa
         session_factory=fake_session_factory
     )
     assert result == {"claimed": 0, "delivered": 0}
-    assert captured["host_allowlist"] == ["notify-gw.internal"]
-    assert captured["allow_insecure_http_hosts"] == ["notify-gw.internal"]
-    assert captured["personal_allowlist"] == ["hooks.example.com"]
+    assert captured["org_public_base"] == "https://yoao.example.com"
+    assert captured["personal_public_base"] == "https://yoao.example.com"
 
 
 @pytest.mark.asyncio
@@ -1965,6 +1912,8 @@ async def test_list_user_notification_channels_includes_enabled_event_counts(
                     "description": None,
                     "homepage": None,
                     "source_tier": "official",
+                    "mode": "builtin_org",
+                    "builtin_driver": "feishu_dm",
                     "status": "active",
                     "capabilities": ["deliver", "verify_address"],
                     "address_schema": {

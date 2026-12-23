@@ -38,6 +38,7 @@ class TrainerPluginRecord(BaseModel):
     revision: int
     protocol_version: str
     artifact: str | None = None
+    approved_artifact: dict[str, Any] | None = None
     entrypoint: list[str]
     resource: dict[str, Any] = Field(default_factory=dict)
     capabilities: list[str]
@@ -62,6 +63,7 @@ class RegisterTrainerPluginRequest(BaseModel):
     execution_mode: TrainerExecutionMode = "container"
     source_tier: TrainerSourceTier = "third_party"
     artifact: StrictStr | None = None
+    approved_artifact: dict[str, Any] | None = None
 
 
 class QualifyTrainerPluginRequest(BaseModel):

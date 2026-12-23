@@ -140,6 +140,13 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             PACKAGES / "requirements-plugin-runtime.txt",
         )
         run("uv", "pip", "check", "--python", python)
+        run(
+            python,
+            "-I",
+            "-c",
+            "from yoao_plugin_sdk.inference.runtime.plugin_service import install_plugin_boundary; "
+            "from yoao_inference_contract.plugin import parse_inference_manifest",
+        )
         run(python.parent / "yoao", "--version")
 
         sdk = unpack_tests(dist, "yoao_sdk", work)

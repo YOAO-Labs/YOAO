@@ -1,24 +1,43 @@
 import { ChevronDown, ChevronRight, RefreshCw, Server, Trash2 } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { PluginDeployerNodeOut } from "@/api/adminPluginDeployments";
+import type { RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
 import {
   adminTrainingNodesApi,
   type TrainingNodeLifecycleState,
   type TrainingNodeOut,
   type TrainingNodeProvisionOut,
+  type TrainingNodeSlotOut,
 } from "@/api/adminTrainingNodes";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
-import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { TrainingNodeChannel } from "./TrainingNodeSetupPanelChannel";
+import { RemoteNodePairingSection } from "./RemoteNodePairingSection";
 
 export interface TrainingNodeSetupPanelProps {
   selectedDeployerNode: PluginDeployerNodeOut | null;
+  externalNodes?: TrainingNodeOut[];
+  externalLoading?: boolean;
+  onNodesChange?: (nodes: TrainingNodeOut[]) => void;
+}
+
+function isSlotOnline(slot: TrainingNodeSlotOut): boolean {
+  return (
+    !slot.revoked &&
+    (Boolean(slot.online) ||
+      slot.lifecycle_state === "online" ||
+      slot.lifecycle_state === "claimable")
+  );
+}
+
+function formatExecutionModeLabel(mode: string): string {
+  if (mode === "container") return "容器";
+  if (mode === "local_process") return "本机进程";
+  return mode;
 }
 
 const LIFECYCLE_META: Record<
@@ -37,105 +56,98 @@ const LIFECYCLE_META: Record<
 
 const INSTALL_MODE_HINTS: Record<"local" | "ssh" | "manual", string> = {
   local: "直接在本机安装并启动槽位训练监督器与单个 CPU 预览监督器，凭据写入私密 0600 文件。",
-  ssh: "使用一次性 SSH 凭据安装并启动远端监督器，安装完成后立即断开且不留存连接凭据。",
+  ssh: "复用已配对远端节点安装并启动远端监督器，按需自动建立受限回程通道，无需重复输入密码或私钥。",
   manual: "生成一次性安装命令，在目标机私密写入 0600 凭据文件并启动监督器服务。",
 };
 
 export function TrainingNodeSetupPanel({
   selectedDeployerNode,
+  externalNodes,
+  externalLoading,
+  onNodesChange,
 }: TrainingNodeSetupPanelProps): ReactNode {
   const idPrefix = useId();
   const [expanded, setExpanded] = useState(false);
-  const [nodes, setNodes] = useState<TrainingNodeOut[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [internalNodes, setInternalNodes] = useState<TrainingNodeOut[]>([]);
+  const [internalLoading, setInternalLoading] = useState(false);
+  const hasAutoExpandedRef = useRef(false);
+  const onNodesChangeRef = useRef(onNodesChange);
+  onNodesChangeRef.current = onNodesChange;
+  const isControlled = externalNodes !== undefined;
+  const nodes = isControlled ? externalNodes : internalNodes;
+  const loading = isControlled ? Boolean(externalLoading) : internalLoading;
   const [nodeId, setNodeId] = useState("");
   const [host, setHost] = useState("");
   const [installMode, setInstallMode] = useState<"local" | "ssh" | "manual">("local");
   const [apiBaseUrl, setApiBaseUrl] = useState(() =>
     typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000",
   );
-  const [sshPort, setSshPort] = useState("22");
-  const [sshUsername, setSshUsername] = useState("");
-  const [sshFingerprint, setSshFingerprint] = useState("");
-  const [sshAuthMethod, setSshAuthMethod] = useState<"password" | "private_key">("password");
-  const [sshPassword, setSshPassword] = useState("");
-  const [sshPrivateKey, setSshPrivateKey] = useState("");
-  const [sshPassphrase, setSshPassphrase] = useState("");
-  const [probingSsh, setProbingSsh] = useState(false);
+  const [selectedRemoteNode, setSelectedRemoteNode] = useState<RemoteComputeNodeOut | null>(null);
   const [provisioning, setProvisioning] = useState(false);
   const [result, setResult] = useState<TrainingNodeProvisionOut | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const clearEphemeralSshSecrets = () => {
-    setSshPassword("");
-    setSshPrivateKey("");
-    setSshPassphrase("");
-  };
-
-  const loadNodes = async () => {
-    setLoading(true);
+  const loadNodes = useCallback(async () => {
+    setInternalLoading(true);
     try {
       const list = await adminTrainingNodesApi.listNodes();
-      setNodes(list);
+      setInternalNodes(list);
+      onNodesChangeRef.current?.(list);
       if (list.length === 0) setExpanded(true);
     } catch {
-      setNodes([]);
+      setInternalNodes([]);
+      onNodesChangeRef.current?.([]);
     } finally {
-      setLoading(false);
+      setInternalLoading(false);
     }
-  };
-
-  useEffect(() => {
-    void loadNodes();
   }, []);
 
   useEffect(() => {
-    if (!selectedDeployerNode) return;
+    if (isControlled) return;
+    void loadNodes();
+  }, [isControlled, loadNodes]);
+
+  useEffect(() => {
+    if (!isControlled || externalLoading || hasAutoExpandedRef.current) return;
+    hasAutoExpandedRef.current = true;
+    if (externalNodes.length === 0) {
+      setExpanded(true);
+    }
+  }, [isControlled, externalLoading, externalNodes]);
+
+  useEffect(() => {
+    if (!selectedDeployerNode || installMode === "ssh") return;
     if (!nodeId) setNodeId(selectedDeployerNode.deployment);
     if (!host) setHost(selectedDeployerNode.endpoint_host || "127.0.0.1");
-  }, [selectedDeployerNode, nodeId, host]);
+  }, [selectedDeployerNode, installMode, nodeId, host]);
 
-  const handleProbeFingerprint = async () => {
-    if (!host.trim()) return;
-    setErrorMsg(null);
-    setProbingSsh(true);
-    try {
-      const portNum = Number.parseInt(sshPort, 10) || 22;
-      const probed = await adminTrainingNodesApi.probeSshFingerprint({
-        host: host.trim(),
-        port: portNum,
-      });
-      setSshFingerprint(probed.fingerprint);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "获取目标主机 SSH 指纹失败。");
-    } finally {
-      setProbingSsh(false);
+  const handleSelectRemoteNode = useCallback((node: RemoteComputeNodeOut | null) => {
+    setSelectedRemoteNode(node);
+    if (node) {
+      setHost(node.ssh_host);
+      setNodeId((prev) => prev || node.name.replace(/[^a-zA-Z0-9_-]+/g, "-") || "remote-node");
     }
-  };
+  }, []);
 
   const handleProvision = async (opts?: { rePair?: boolean; targetNode?: TrainingNodeOut }) => {
     setErrorMsg(null);
     setProvisioning(true);
     const targetMode = opts?.targetNode ? opts.targetNode.install_mode : installMode;
     const targetNodeId = (opts?.targetNode ? opts.targetNode.node_id : nodeId).trim() || "local";
-    const targetHost = (opts?.targetNode ? opts.targetNode.host : host).trim() || "127.0.0.1";
+    const targetHost =
+      (opts?.targetNode
+        ? opts.targetNode.host
+        : targetMode === "ssh" && selectedRemoteNode
+          ? selectedRemoteNode.ssh_host
+          : host
+      ).trim() || "127.0.0.1";
     const targetApiUrl = (opts?.targetNode ? opts.targetNode.api_base_url : apiBaseUrl).trim();
+    const targetRemoteNodeId =
+      targetMode === "ssh"
+        ? (opts?.targetNode?.ssh_target?.remote_node_id ?? selectedRemoteNode?.id ?? null)
+        : null;
 
     try {
-      const sshPayload =
-        targetMode === "ssh"
-          ? {
-              port: Number.parseInt(sshPort, 10) || 22,
-              username: sshUsername.trim(),
-              expected_host_key_fingerprint: sshFingerprint.trim(),
-              auth_method: sshAuthMethod,
-              password: sshAuthMethod === "password" ? sshPassword : null,
-              private_key: sshAuthMethod === "private_key" ? sshPrivateKey : null,
-              passphrase: sshAuthMethod === "private_key" && sshPassphrase ? sshPassphrase : null,
-            }
-          : null;
-
-      clearEphemeralSshSecrets();
       const res = await adminTrainingNodesApi.provisionNode({
         node_id: targetNodeId,
         host: targetHost,
@@ -149,7 +161,7 @@ export function TrainingNodeSetupPanel({
                 name: g.name ?? null,
               }))
             : [],
-        ssh: sshPayload,
+        ...(targetRemoteNodeId ? { remote_node_id: targetRemoteNodeId } : {}),
       });
       setResult(res);
       await loadNodes();
@@ -179,20 +191,10 @@ export function TrainingNodeSetupPanel({
   const apiUrlInput = `${idPrefix}-api-url`;
   const installModeSelectId = `${idPrefix}-install-mode`;
   const installModeHintId = `${idPrefix}-install-mode-hint`;
-  const sshPortInput = `${idPrefix}-ssh-port`;
-  const sshUserInput = `${idPrefix}-ssh-user`;
-  const sshFpInput = `${idPrefix}-ssh-fp`;
-  const sshAuthSelectId = `${idPrefix}-ssh-auth`;
-  const sshAuthHintId = `${idPrefix}-ssh-auth-hint`;
-  const sshPassInput = `${idPrefix}-ssh-pass`;
-  const sshKeyInput = `${idPrefix}-ssh-key`;
-  const sshKeyPassInput = `${idPrefix}-ssh-key-pass`;
 
-  const sshReady =
-    installMode !== "ssh" ||
-    (Boolean(sshUsername.trim()) &&
-      Boolean(sshFingerprint.trim()) &&
-      (sshAuthMethod === "password" ? Boolean(sshPassword) : Boolean(sshPrivateKey.trim())));
+  const sshReady = installMode !== "ssh" || Boolean(selectedRemoteNode?.status === "paired");
+  const effectiveHost =
+    installMode === "ssh" ? (selectedRemoteNode?.ssh_host ?? host).trim() : host.trim();
 
   return (
     <div className="flex flex-col gap-2.5 border-y border-border py-3">
@@ -219,10 +221,7 @@ export function TrainingNodeSetupPanel({
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => {
-            clearEphemeralSshSecrets();
-            setExpanded((prev) => !prev);
-          }}
+          onClick={() => setExpanded((prev) => !prev)}
           className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -295,35 +294,79 @@ export function TrainingNodeSetupPanel({
                         </Button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {trainingSlots.map((slot) => {
-                        const slotState = LIFECYCLE_META[slot.lifecycle_state ?? "registered"];
-                        return (
-                          <span key={slot.slot_id} className="inline-flex items-center gap-1">
-                            <span className="font-mono">{slot.resource_id}</span>
-                            <span>({slotState.label})</span>
+                    <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {trainingSlots.map((slot) => {
+                          const slotState = LIFECYCLE_META[slot.lifecycle_state ?? "registered"];
+                          const slotOnline = isSlotOnline(slot);
+                          const modes = slotOnline ? (slot.execution_modes ?? []) : [];
+                          const discovered = slotOnline
+                            ? (slot.discovered_local_plugins ?? [])
+                            : [];
+                          return (
+                            <span
+                              key={slot.slot_id}
+                              className="inline-flex flex-wrap items-center gap-1"
+                            >
+                              <span className="font-mono text-foreground">{slot.resource_id}</span>
+                              <span>({slotState.label})</span>
+                              {modes.map((mode) => (
+                                <Badge key={mode} variant="outline">
+                                  {formatExecutionModeLabel(mode)}
+                                </Badge>
+                              ))}
+                              {discovered.length > 0 && (
+                                <Badge variant="accent">
+                                  <span className="font-sans tabular-nums">
+                                    已发现 {discovered.length} 个本机包
+                                  </span>
+                                </Badge>
+                              )}
+                            </span>
+                          );
+                        })}
+                        {previewSlot && (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="font-mono">{previewSlot.resource_id}</span>
+                            <span>
+                              ({LIFECYCLE_META[previewSlot.lifecycle_state ?? "registered"].label})
+                            </span>
                           </span>
-                        );
-                      })}
-                      {previewSlot && (
-                        <span className="inline-flex items-center gap-1">
-                          <span className="font-mono">{previewSlot.resource_id}</span>
-                          <span>
-                            ({LIFECYCLE_META[previewSlot.lifecycle_state ?? "registered"].label})
-                          </span>
-                        </span>
-                      )}
+                        )}
+                      </div>
+                      {trainingSlots
+                        .filter(
+                          (slot) =>
+                            isSlotOnline(slot) && (slot.discovered_local_plugins?.length ?? 0) > 0,
+                        )
+                        .map((slot) => (
+                          <div
+                            key={`${slot.slot_id}-discovered`}
+                            className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-2 text-xs text-muted-foreground"
+                          >
+                            <span className="font-mono">{slot.resource_id}:</span>
+                            {(slot.discovered_local_plugins ?? []).map((plugin) => (
+                              <span
+                                key={`${plugin.plugin_id}:${plugin.package_digest}`}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <span className="font-mono text-foreground">
+                                  {plugin.plugin_id}
+                                </span>
+                                {plugin.version && (
+                                  <span className="font-mono">v{plugin.version}</span>
+                                )}
+                                <span className="font-mono">
+                                  {plugin.package_digest.slice(0, 12)}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        ))}
                     </div>
                     {item.last_install_error && (
                       <p className="m-0 text-xs text-status-danger">{item.last_install_error}</p>
                     )}
-                    {item.ssh_target ? (
-                      <TrainingNodeChannel nodeId={item.node_id} />
-                    ) : item.install_mode === "ssh" ? (
-                      <p className="m-0 text-xs text-status-caution">
-                        未登记 SSH 目标，请重新配置此节点后再授权训练数据通道。
-                      </p>
-                    ) : null}
                   </div>
                 );
               })}
@@ -370,7 +413,6 @@ export function TrainingNodeSetupPanel({
                 className="w-full"
                 value={installMode}
                 onValueChange={(next) => {
-                  clearEphemeralSshSecrets();
                   setInstallMode(next === "ssh" || next === "manual" ? next : "local");
                 }}
                 items={[
@@ -399,130 +441,11 @@ export function TrainingNodeSetupPanel({
           </div>
 
           {installMode === "ssh" && (
-            <div className="flex flex-col gap-2.5 border-t border-border/60 pt-2.5">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={sshPortInput} className="text-xs font-medium text-foreground">
-                    SSH 端口
-                  </label>
-                  <Input
-                    id={sshPortInput}
-                    value={sshPort}
-                    onChange={(e) => setSshPort(e.target.value)}
-                    placeholder="22"
-                    className="font-mono"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={sshUserInput} className="text-xs font-medium text-foreground">
-                    SSH 用户名
-                  </label>
-                  <Input
-                    id={sshUserInput}
-                    value={sshUsername}
-                    onChange={(e) => setSshUsername(e.target.value)}
-                    placeholder="ubuntu"
-                    className="font-mono"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={sshAuthSelectId} className="text-xs font-medium text-foreground">
-                    SSH 认证方式
-                  </label>
-                  <Select
-                    id={sshAuthSelectId}
-                    label="SSH 认证方式"
-                    aria-describedby={sshAuthHintId}
-                    className="w-full"
-                    value={sshAuthMethod}
-                    onValueChange={(next) => {
-                      clearEphemeralSshSecrets();
-                      setSshAuthMethod(next === "private_key" ? "private_key" : "password");
-                    }}
-                    items={[
-                      { value: "password", label: "密码" },
-                      { value: "private_key", label: "私钥" },
-                    ]}
-                  />
-                  <p id={sshAuthHintId} className="m-0 text-xs text-muted-foreground">
-                    单次安装限时使用，不写入磁盘或浏览器存储。
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor={sshFpInput} className="text-xs font-medium text-foreground">
-                    目标主机 SSH 指纹
-                  </label>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={probingSsh || !host.trim()}
-                    onClick={() => void handleProbeFingerprint()}
-                  >
-                    {probingSsh && <Spinner className="size-3.5" />}
-                    获取指纹
-                  </Button>
-                </div>
-                <Input
-                  id={sshFpInput}
-                  value={sshFingerprint}
-                  onChange={(e) => setSshFingerprint(e.target.value)}
-                  placeholder="SHA256:..."
-                  className="font-mono"
-                />
-              </div>
-
-              {sshAuthMethod === "password" ? (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={sshPassInput} className="text-xs font-medium text-foreground">
-                    一次性 SSH 密码
-                  </label>
-                  <Input
-                    id={sshPassInput}
-                    type="password"
-                    autoComplete="off"
-                    value={sshPassword}
-                    onChange={(e) => setSshPassword(e.target.value)}
-                  />
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor={sshKeyInput} className="text-xs font-medium text-foreground">
-                      一次性 SSH 私钥
-                    </label>
-                    <Textarea
-                      id={sshKeyInput}
-                      autoComplete="off"
-                      spellCheck={false}
-                      data-agent-secret=""
-                      value={sshPrivateKey}
-                      onChange={(e) => setSshPrivateKey(e.target.value)}
-                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor={sshKeyPassInput}
-                      className="text-xs font-medium text-foreground"
-                    >
-                      私钥口令（选填）
-                    </label>
-                    <Input
-                      id={sshKeyPassInput}
-                      type="password"
-                      autoComplete="off"
-                      value={sshPassphrase}
-                      onChange={(e) => setSshPassphrase(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+            <RemoteNodePairingSection
+              selectedNodeId={selectedRemoteNode?.id ?? null}
+              onSelectNode={handleSelectRemoteNode}
+              disabled={provisioning}
+            />
           )}
 
           <div className="flex flex-wrap items-center gap-2">
@@ -530,7 +453,7 @@ export function TrainingNodeSetupPanel({
               type="button"
               size="xs"
               variant="default"
-              disabled={provisioning || !nodeId.trim() || !host.trim() || !sshReady}
+              disabled={provisioning || !nodeId.trim() || !effectiveHost || !sshReady}
               onClick={() => void handleProvision()}
             >
               {provisioning && <Spinner className="size-3.5" />}

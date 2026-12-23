@@ -81,14 +81,16 @@ def channel_status(
     epoch = channel.get("channel_epoch")
     runner = channel.get("owner_runner_id")
     port = channel.get("remote_bind_port")
+    port_valid = type(port) is int and (
+        1024 <= port <= 65535 or (state == "authorized" and port == 0)
+    )
     if (
         not isinstance(runner, str)
         or not runner.strip()
         or type(epoch) is not int
         or epoch < 1
         or channel.get("remote_bind_host") != "127.0.0.1"
-        or type(port) is not int
-        or not 1024 <= port <= 65535
+        or not port_valid
     ):
         return "disconnected", "受限 SSH 通道缺少有效的 Runner、代次或转发端口。"
     if state == "authorized":
@@ -151,6 +153,7 @@ def apply_forwarder_report(
     consumer_access_host: str | None = None,
     consumer_probe_namespace: str | None = None,
     consumer_probe_detail: str | None = None,
+    remote_bind_port: int | None = None,
 ) -> dict[str, Any] | None:
     """Apply a report to the current lease under the store lock. Only authorization starts a new lease."""
     if (
@@ -167,6 +170,12 @@ def apply_forwarder_report(
     timestamp = now.isoformat()
     current.update(state=state, updated_at=timestamp)
     if state in {"connecting", "connected"}:
+        if (
+            remote_bind_port is not None
+            and type(remote_bind_port) is int
+            and 1024 <= remote_bind_port <= 65535
+        ):
+            current["remote_bind_port"] = remote_bind_port
         current.update(
             forwarder_pid=forwarder_pid,
             last_heartbeat_at=timestamp,

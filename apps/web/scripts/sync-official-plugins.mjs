@@ -25,9 +25,6 @@ const PLUGIN_ICON_MAP = [
   { rel: "inference/sam3", outBase: "sam3" },
   { rel: "trainer/ultralytics", outBase: "trainer-ultralytics" },
   { rel: "trainer/libreyolo", outBase: "trainer-libreyolo" },
-  { rel: "notification-channel/feishu-dm", outBase: "feishu-dm" },
-  { rel: "notification-channel/dingtalk-dm", outBase: "dingtalk-dm" },
-  { rel: "notification-channel/wecom-dm", outBase: "wecom-dm" },
   { rel: "format-adapter/labelme-json", outBase: "labelme-json" },
 ];
 

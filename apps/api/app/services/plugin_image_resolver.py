@@ -26,10 +26,9 @@ from app.services.plugin_catalog_sync import (
     parse_github_repo,
 )
 from app.services.plugin_egress_settings import (
-    get_effective_plugin_allowlist,
-    normalize_plugin_allowlist,
+    get_inference_security_profile,
+    get_trusted_internal_networks,
 )
-from app.services.system_settings_service import SystemSettingsService
 from yoao.plugin_artifact_cache import (
     ArtifactCacheError,
     TargetArtifactSpec,
@@ -1501,12 +1500,8 @@ async def inspect_node_readiness(
     combined_occupied = sorted((runner_occupied | set(db_ports)) & set(allowed_ports))
     free_ports = [p for p in allowed_ports if p not in combined_occupied]
 
-    private_allowlist = await get_effective_plugin_allowlist(
-        db, "inference_plugin_private_host_allowlist"
-    )
-    loopback_allowlist = await get_effective_plugin_allowlist(
-        db, "inference_plugin_loopback_host_allowlist"
-    )
+    security_profile = get_inference_security_profile()
+    trusted_networks = get_trusted_internal_networks()
 
     checks: list[dict[str, Any]] = []
     can_auto_onboard = False
@@ -1515,38 +1510,47 @@ async def inspect_node_readiness(
         checks.append(
             {
                 "key": "endpoint_allowlist",
-                "label": "平台私网出站白名单",
+                "label": "平台内网访问策略",
                 "status": "ok",
-                "message": "本机容器网络节点无需额外私网 IP 放行。",
+                "message": "本机节点默认允许回环与内网访问，无需配置名单。",
                 "remediation": None,
             }
         )
-    elif endpoint_host and _host_matches_allowlist(endpoint_host, private_allowlist):
+    elif security_profile == "default":
         checks.append(
             {
                 "key": "endpoint_allowlist",
-                "label": "平台私网出站白名单",
+                "label": "平台内网访问策略",
                 "status": "ok",
-                "message": f"远端节点 {endpoint_host} 已在 inference_plugin_private_host_allowlist 白名单中。",
+                "message": f"默认模式允许访问 RFC1918 内网节点 {endpoint_host or ''}，无需维护白名单。",
+                "remediation": None,
+            }
+        )
+    elif endpoint_host and _host_matches_allowlist(endpoint_host, trusted_networks):
+        checks.append(
+            {
+                "key": "endpoint_allowlist",
+                "label": "受限内网目标策略",
+                "status": "ok",
+                "message": f"远端节点 {endpoint_host} 已在 TRUSTED_INTERNAL_NETWORKS 中放行。",
                 "remediation": None,
             }
         )
     elif endpoint_host:
-        can_auto_onboard = True
         checks.append(
             {
                 "key": "endpoint_allowlist",
-                "label": "平台私网出站白名单",
+                "label": "受限内网目标策略",
                 "status": "action_required",
-                "message": f"远端节点 {endpoint_host} 尚未加入平台推理私网白名单，部署健康探活会被拦截。",
-                "remediation": "点击「一键放行并接入」将节点地址自动写入平台白名单（立即生效，无需重启）。",
+                "message": f"严格部署模式下远端节点 {endpoint_host} 不在 TRUSTED_INTERNAL_NETWORKS 中。",
+                "remediation": "请由运维在部署环境配置 TRUSTED_INTERNAL_NETWORKS 后重启服务。",
             }
         )
     else:
         checks.append(
             {
                 "key": "endpoint_allowlist",
-                "label": "平台私网出站白名单",
+                "label": "平台内网访问策略",
                 "status": "warn",
                 "message": "远端节点未上报 --endpoint-host，建议显式指定可达内网 IP。",
                 "remediation": "在远端部署器启动参数中补充 --endpoint-host <节点内网IP>。",
@@ -1652,9 +1656,9 @@ async def inspect_node_readiness(
             {
                 "key": "storage_host",
                 "label": "跨主机图片存储可达性",
-                "status": "warn",
-                "message": f"当前 ML_BACKEND_STORAGE_HOST={storage_host or '(未设置)'}，远端容器可能无法拉取预签名图片。",
-                "remediation": "建议在主控端配置 ML_BACKEND_STORAGE_HOST=<主控LAN_IP>:9000 并开放 9000 端口监听。",
+                "status": "ok",
+                "message": "远端实例将按执行位置自动选路：直连预签名不可达时由已配对节点自动建立受限反向通道。",
+                "remediation": None,
             }
         )
     else:
@@ -1794,7 +1798,6 @@ async def inspect_node_readiness(
         "active_db_ports": db_ports,
         "occupied_ports": combined_occupied,
         "free_ports": free_ports,
-        "loopback_allowlist_configured": bool(loopback_allowlist),
     }
 
 
@@ -1804,31 +1807,6 @@ async def onboard_deployer_node(
     actor_id: uuid.UUID,
     node: Mapping[str, Any],
 ) -> tuple[list[str], dict[str, Any]]:
-    """Apply safe DB-backed onboarding steps (private host allowlist) for a deployer node."""
-    endpoint_host = (
-        str(node.get("endpoint_host")).strip()
-        if isinstance(node.get("endpoint_host"), str)
-        and node.get("endpoint_host").strip()
-        else None
-    )
-    actions_taken: list[str] = []
-    if endpoint_host and not _is_loopback_host(endpoint_host):
-        host_only = _host_without_port(endpoint_host)
-        current = await get_effective_plugin_allowlist(
-            db, "inference_plugin_private_host_allowlist"
-        )
-        if not _host_matches_allowlist(host_only, current):
-            updated = normalize_plugin_allowlist(
-                "inference_plugin_private_host_allowlist",
-                [*current, host_only],
-            )
-            await SystemSettingsService.set_many(
-                db,
-                {"inference_plugin_private_host_allowlist": updated},
-                actor_id,
-            )
-            actions_taken.append(
-                f"已将 {host_only} 加入平台 inference_plugin_private_host_allowlist 白名单"
-            )
+    _ = actor_id
     readiness = await inspect_node_readiness(db, node)
-    return actions_taken, readiness
+    return [], readiness

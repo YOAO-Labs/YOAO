@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Mapping
-from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.fernet import Fernet, InvalidToken
+from yoao_inference_contract.master_key import (
+    INFERENCE_KEY_FILE_ENV_VAR,
+    MasterKeyError,
+    read_derived_credential_file,
+)
 
 ENC_V1_PREFIX = "enc:v1:"
 RETIRED_PREFIX = "retired-sha256:"
-KEY_ENV_VAR = "INFERENCE_PLUGIN_ENCRYPTION_KEY"
-KEY_FILE_ENV_VAR = "INFERENCE_PLUGIN_ENCRYPTION_KEY_FILE"
 
 
 class InferencePluginKeyNotConfigured(RuntimeError):
@@ -56,54 +57,28 @@ def plugin_token_sha256(plaintext: str) -> str:
     return hashlib.sha256(validated.encode("ascii")).hexdigest()
 
 
-def _fernet(key: str | bytes | None) -> MultiFernet:
+def _fernet(key: str | bytes | None) -> Fernet:
     if not key:
         raise InferencePluginKeyNotConfigured(
-            f"{KEY_ENV_VAR} is required for inference plugin credentials"
+            "The inference credential key is unavailable"
         )
     try:
-        raw_text = key.decode("ascii") if isinstance(key, bytes) else str(key)
-        parts = [item.strip() for item in raw_text.split(",") if item.strip()]
-        if not parts:
-            raise InferencePluginKeyNotConfigured(f"{KEY_ENV_VAR} is required")
-        return MultiFernet([Fernet(part.encode("ascii")) for part in parts])
-    except InferencePluginKeyNotConfigured:
-        raise
+        if len(key) != 44:
+            raise ValueError("Expected one encoded Fernet key")
+        return Fernet(key)
     except (ValueError, TypeError, UnicodeError) as exc:
-        raise InferencePluginKeyNotConfigured(f"{KEY_ENV_VAR} is invalid") from exc
+        raise InferencePluginKeyNotConfigured(
+            "Derived inference plugin encryption key is invalid"
+        ) from exc
 
 
 def resolve_runtime_inference_plugin_key(
     environ: Mapping[str, str] | None = None,
 ) -> str:
-    source = os.environ if environ is None else environ
-    direct = (source.get(KEY_ENV_VAR) or "").strip()
-    file_path = (source.get(KEY_FILE_ENV_VAR) or "").strip()
-    if direct and file_path:
-        raise InferencePluginKeyNotConfigured(
-            f"Set only one of {KEY_ENV_VAR} and {KEY_FILE_ENV_VAR}"
-        )
-    if direct:
-        return direct
-    if not file_path:
-        return ""
     try:
-        with Path(file_path).open("rb") as stream:
-            raw = stream.read(8193)
-        if len(raw) > 8192:
-            raise InferencePluginKeyNotConfigured(
-                f"{KEY_FILE_ENV_VAR} exceeds maximum size"
-            )
-        resolved = raw.decode("utf-8").strip()
-    except InferencePluginKeyNotConfigured:
-        raise
-    except (OSError, UnicodeError) as exc:
-        raise InferencePluginKeyNotConfigured(
-            f"Cannot read {KEY_FILE_ENV_VAR}"
-        ) from exc
-    if not resolved:
-        raise InferencePluginKeyNotConfigured(f"{KEY_FILE_ENV_VAR} must not be empty")
-    return resolved
+        return read_derived_credential_file(INFERENCE_KEY_FILE_ENV_VAR, environ=environ)
+    except MasterKeyError as exc:
+        raise InferencePluginKeyNotConfigured(str(exc)) from exc
 
 
 def encrypt_plugin_token(plaintext: str, key: str | bytes) -> str:
@@ -115,8 +90,6 @@ def encrypt_plugin_token(plaintext: str, key: str | bytes) -> str:
 def decrypt_plugin_token(
     stored: str | None,
     key: str | bytes | None = None,
-    *,
-    allow_legacy_plaintext: bool = True,
 ) -> str | None:
     if stored is None or stored == "":
         return None
@@ -128,45 +101,30 @@ def decrypt_plugin_token(
         raise InferencePluginCredentialRetiredError(
             "inference plugin auth token has been retired and cannot authorize requests"
         )
-    if is_encrypted_plugin_token(stored):
-        resolved_key = (
-            key if key is not None else resolve_runtime_inference_plugin_key()
-        )
-        cipher_body = stored[len(ENC_V1_PREFIX) :]
-        if not cipher_body:
-            raise InferencePluginCredentialError("inference plugin ciphertext is empty")
-        try:
-            plaintext = (
-                _fernet(resolved_key)
-                .decrypt(cipher_body.encode("ascii"))
-                .decode("ascii")
-            )
-        except InferencePluginKeyNotConfigured:
-            raise
-        except (InvalidToken, UnicodeError, ValueError) as exc:
-            raise InferencePluginCredentialError(
-                "inference plugin auth token could not be decrypted"
-            ) from exc
-        try:
-            return validate_plugin_token_plaintext(plaintext)
-        except ValueError as exc:
-            raise InferencePluginCredentialError(
-                "decrypted inference plugin auth token is malformed"
-            ) from exc
-    if not allow_legacy_plaintext:
+    if not is_encrypted_plugin_token(stored):
         raise InferencePluginCredentialError(
             "plaintext inference plugin auth token is not permitted"
         )
-    return stored
-
-
-def reencrypt_plugin_token(stored: str, key: str | bytes) -> str:
-    plaintext = decrypt_plugin_token(stored, key, allow_legacy_plaintext=True)
-    if not plaintext:
-        raise InferencePluginCredentialError(
-            "cannot re-encrypt empty plugin auth token"
+    resolved_key = key if key is not None else resolve_runtime_inference_plugin_key()
+    cipher_body = stored[len(ENC_V1_PREFIX) :]
+    if not cipher_body:
+        raise InferencePluginCredentialError("inference plugin ciphertext is empty")
+    try:
+        plaintext = (
+            _fernet(resolved_key).decrypt(cipher_body.encode("ascii")).decode("ascii")
         )
-    return encrypt_plugin_token(plaintext, key)
+    except InferencePluginKeyNotConfigured:
+        raise
+    except (InvalidToken, UnicodeError, ValueError) as exc:
+        raise InferencePluginCredentialError(
+            "inference plugin auth token could not be decrypted"
+        ) from exc
+    try:
+        return validate_plugin_token_plaintext(plaintext)
+    except ValueError as exc:
+        raise InferencePluginCredentialError(
+            "decrypted inference plugin auth token is malformed"
+        ) from exc
 
 
 def resolve_endpoint_auth_token(
@@ -177,4 +135,4 @@ def resolve_endpoint_auth_token(
 ) -> str | None:
     if auth_method == "none" or not stored:
         return None
-    return decrypt_plugin_token(stored, key, allow_legacy_plaintext=True)
+    return decrypt_plugin_token(stored, key)

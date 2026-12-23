@@ -605,7 +605,8 @@ def test_lease_bounded_offline_stop_preserves_confirmed_checkpoint_and_reconnect
     token_file.write_text(token + "\n", encoding="utf-8")
     token_file.chmod(0o600)
 
-    plugin_dir = tmp_path / "local_plugin"
+    plugin_root = tmp_path / "plugins"
+    plugin_dir = plugin_root / "local_plugin"
     plugin_dir.mkdir(parents=True)
     entry_script = plugin_dir / "trainer_entry.py"
     spawn_counter_file = tmp_path / "spawn_count.txt"
@@ -635,14 +636,16 @@ def test_lease_bounded_offline_stop_preserves_confirmed_checkpoint_and_reconnect
         "time.sleep(20.0)\n",
         encoding="utf-8",
     )
-    allowlist_path = tmp_path / "local-plugins.json"
-    allowlist_path.write_text(
+    (plugin_dir / "manifest.json").write_text(
         json.dumps(
             {
-                "yoao.trainer.test": {
-                    "package_dir": str(plugin_dir),
-                    "entrypoint": [sys.executable, str(entry_script)],
-                }
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "trainer",
+                "protocol_version": "yoao-trainer/v1",
+                "plugin_id": "yoao.trainer.test",
+                "version": "1.0.0",
+                "display_name": "Test Trainer",
+                "entrypoint": [sys.executable, str(entry_script)],
             }
         ),
         encoding="utf-8",
@@ -654,7 +657,9 @@ def test_lease_bounded_offline_stop_preserves_confirmed_checkpoint_and_reconnect
     monkeypatch.setenv("TRAINING_CPU_SLOT", "0")
     monkeypatch.setenv("TRAINING_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN_FILE", str(token_file))
-    monkeypatch.setenv("TRAINING_LOCAL_PLUGINS_FILE", str(allowlist_path))
+    monkeypatch.setenv("TRAINING_LOCAL_PLUGIN_ROOTS", str(plugin_root))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("YOAO_DATA_DIR", raising=False)
     monkeypatch.setenv(
         "TRAINING_API_URL", "http://127.0.0.1:19600/api/v1/internal/training"
     )
@@ -750,6 +755,7 @@ def test_lease_bounded_offline_stop_preserves_confirmed_checkpoint_and_reconnect
         return httpx.Response(404)
 
     sup = Supervisor(container_runtime=None, role="training")
+    sup.sync_approved_local_plugins(sup.discovered_local_plugins)
     try:
         sup.client.close()
         sup.client = httpx.Client(
@@ -868,7 +874,8 @@ def test_transient_control_outage_within_lease_succeeds_in_one_execution_and_liv
     token_file.write_text(token + "\n", encoding="utf-8")
     token_file.chmod(0o600)
 
-    plugin_dir = tmp_path / "local_plugin_ok"
+    plugin_root = tmp_path / "plugins_ok"
+    plugin_dir = plugin_root / "local_plugin_ok"
     plugin_dir.mkdir(parents=True)
     entry_script = plugin_dir / "trainer_ok.py"
     spawn_counter_file = tmp_path / "spawn_ok_count.txt"
@@ -906,14 +913,16 @@ def test_transient_control_outage_within_lease_succeeds_in_one_execution_and_liv
         "(out / 'result.json').write_text(json.dumps(receipt))\n",
         encoding="utf-8",
     )
-    allowlist_path = tmp_path / "local-plugins-ok.json"
-    allowlist_path.write_text(
+    (plugin_dir / "manifest.json").write_text(
         json.dumps(
             {
-                "yoao.trainer.ok": {
-                    "package_dir": str(plugin_dir),
-                    "entrypoint": [sys.executable, str(entry_script)],
-                }
+                "manifest_schema": "yoao-extension-manifest/v1",
+                "extension_point": "trainer",
+                "protocol_version": "yoao-trainer/v1",
+                "plugin_id": "yoao.trainer.ok",
+                "version": "1.0.0",
+                "display_name": "OK Trainer",
+                "entrypoint": [sys.executable, str(entry_script)],
             }
         ),
         encoding="utf-8",
@@ -925,7 +934,9 @@ def test_transient_control_outage_within_lease_succeeds_in_one_execution_and_liv
     monkeypatch.setenv("TRAINING_CPU_SLOT", "0")
     monkeypatch.setenv("TRAINING_STATE_DIR", str(tmp_path / "state_ok"))
     monkeypatch.setenv("TRAINING_EXECUTOR_TOKEN_FILE", str(token_file))
-    monkeypatch.setenv("TRAINING_LOCAL_PLUGINS_FILE", str(allowlist_path))
+    monkeypatch.setenv("TRAINING_LOCAL_PLUGIN_ROOTS", str(plugin_root))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_ok"))
+    monkeypatch.delenv("YOAO_DATA_DIR", raising=False)
     monkeypatch.setenv(
         "TRAINING_API_URL", "http://127.0.0.1:19601/api/v1/internal/training"
     )
@@ -1019,6 +1030,7 @@ def test_transient_control_outage_within_lease_succeeds_in_one_execution_and_liv
     )
 
     sup = Supervisor(container_runtime=None, role="training")
+    sup.sync_approved_local_plugins(sup.discovered_local_plugins)
     try:
         sup.client.close()
         sup.client = httpx.Client(

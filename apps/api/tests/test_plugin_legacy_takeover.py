@@ -11,6 +11,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import admin_plugin_deployments as deploy_api
+from app.config import settings
+from app.core.master_key import internal_capability_token
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.plugin_deploy_operations import PluginDeployJobStore
 from yoao_inference_contract.plugin import (
@@ -156,6 +158,155 @@ async def _seed_legacy_offline_installation(
     }
 
 
+@pytest.mark.parametrize("remote", [False, True])
+async def test_uninstall_stops_recovery_and_targets_only_the_owner(
+    httpx_client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers,
+    tmp_path: Path,
+    monkeypatch,
+    remote: bool,
+):
+    store = PluginDeployJobStore(tmp_path / "queue")
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(store.directory))
+    monkeypatch.setenv("PLUGIN_DEPLOYER_AUTO_RECOVERY_ENABLED", "true")
+    previous_boot = str(uuid4())
+    seeded = await _seed_legacy_offline_installation(
+        db_session, store, recorded_host_boot_id=previous_boot
+    )
+    inst_id = seeded["inst_id"]
+    path = f"/api/v1/admin/ml-integrations/plugins/installations/{inst_id}"
+    token = internal_capability_token("deployer_runner")
+    unpaired = await httpx_client.post(
+        f"{path}/disable",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"expected_revision": seeded["revision"]},
+    )
+    assert unpaired.status_code == 403
+
+    heartbeat = {
+        "deployment": seeded["deployment"],
+        "node_id": seeded["node_id"],
+        "runner_id": "runner-owner",
+        "available_gpus": [],
+        "host_boot_id": seeded["cur_boot_id"],
+        "allowed_image_hosts": ["ghcr.io"],
+        "docker_network": "yoao-plugins",
+        "allowed_ports": [18250],
+        "owned_installations": [inst_id],
+        "observed_containers": [
+            {
+                "installation_id": inst_id,
+                "container_id": seeded["container_id"],
+                "running": False,
+                "status": "exited",
+                "host_boot_changed": True,
+                "recorded_host_boot_id": previous_boot,
+                "current_host_boot_id": seeded["cur_boot_id"],
+            }
+        ],
+    }
+    store.record_node_heartbeat(
+        {
+            **heartbeat,
+            "deployment": "a-different-node",
+            "node_id": str(uuid4()),
+            "runner_id": "runner-other",
+        }
+    )
+    if remote:
+        from app.services.remote_compute_nodes import (
+            generate_node_ed25519_keypair,
+            upsert_remote_compute_node_row,
+            wrap_node_private_key,
+        )
+
+        remote_id = uuid4()
+        public, private, fingerprint, comment = generate_node_ed25519_keypair(
+            remote_id, 1
+        )
+        host = {"ssh_host": "10.2.3.4", "ssh_port": 22, "ssh_username": "yoao"}
+        await upsert_remote_compute_node_row(
+            db_session,
+            {
+                **host,
+                "id": str(remote_id),
+                "name": "Remote",
+                "host_key_type": "ssh-ed25519",
+                "host_key_fingerprint": fingerprint,
+                "ssh_public_key": public,
+                "ssh_key_fingerprint": fingerprint,
+                "ssh_key_comment": comment,
+                "ssh_private_key_ciphertext": wrap_node_private_key(private),
+                "status": "paired",
+            },
+        )
+        heartbeat["ssh_targets"] = [
+            {
+                **host,
+                "installation_id": inst_id,
+                "remote_node_id": str(remote_id),
+                "expected_host_key_fingerprint": fingerprint,
+                "auth_method": "private_key",
+                "host_port": 18250,
+            }
+        ]
+
+    async def report():
+        response = await httpx_client.post(
+            "/api/v1/admin/plugin-deployments/runners/heartbeat",
+            headers={"Authorization": "Bearer legacy-secret"},
+            json=heartbeat,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["enqueued_recovery_jobs"]
+
+    recovery = await report()
+    if remote:
+        assert recovery == []
+    else:
+        assert len(recovery) == 1
+    removal = await httpx_client.post(f"{path}/remove", headers=auth_headers)
+    assert removal.status_code == 202, removal.text
+    job = removal.json()
+    assert job["status"] == "removing"
+    current = (await httpx_client.get(path, headers=auth_headers)).json()[
+        "installation"
+    ]
+    assert current["status"] == "disabled"
+    assert current["desired_state"] == "stopped"
+    assert current["intent_revision"] == seeded["intent_revision"] + 1
+    if not remote:
+        assert store.read(f"{recovery[0]}.json")["blocker_code"] == "desired_stopped"
+    assert (
+        store.claim_next_job(deployment="a-different-node", runner_id="runner-other")
+        is None
+    )
+    claimed = store.claim_next_job(
+        deployment=seeded["deployment"], runner_id="runner-owner"
+    )
+    assert claimed["id"] == job["deploy_job_id"]
+    assert claimed["payload"]["expected_revision"] == current["revision"]
+    assert (
+        claimed["payload"]["expected_launch_identity"]["container_id"]
+        == seeded["container_id"]
+    )
+    if remote:
+        assert claimed["action"] == "manage_inference_ssh"
+        assert claimed["payload"]["operation"] == "uninstall"
+        assert claimed["payload"]["remote_node_id"] == str(remote_id)
+        assert "ssh_private_key" not in claimed["payload"]
+    else:
+        assert claimed["action"] == "retire_inference_container"
+    store.event(claimed, "retiring", "offline", status="failed", kind="error")
+    result = await httpx_client.get(
+        f"/api/v1/admin/ml-integrations/plugins/remove-jobs/{job['id']}",
+        headers=auth_headers,
+    )
+    assert result.json()["status"] == "failed"
+    assert await report() == []
+
+
 async def test_legacy_takeover_preflight_is_readonly_and_super_admin_only(
     httpx_client: AsyncClient,
     db_session: AsyncSession,
@@ -265,6 +416,23 @@ async def test_legacy_takeover_preflight_is_readonly_and_super_admin_only(
     assert (
         r_forged_quiesce.json()["detail"]["error_code"] == "legacy_takeover_unapproved"
     )
+
+    approved = await httpx_client.post(
+        f"/api/v1/admin/ml-integrations/plugins/installations/{seeded['inst_id']}/quiesce",
+        json={
+            "expected_revision": seeded["revision"],
+            "offline_termination": {
+                "termination_kind": "legacy_host_reboot_takeover",
+                "container_id": seeded["container_id"],
+                "current_host_boot_id": seeded["cur_boot_id"],
+                "takeover_job_id": saved["payload"]["takeover_job_id"],
+            },
+        },
+        headers={"Authorization": f"Bearer {node_token}"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["safe_to_stop"] is True
+    assert approved.json()["termination_kind"] == "legacy_host_reboot_takeover"
 
 
 @pytest.mark.parametrize(

@@ -31,7 +31,6 @@ from app.schemas.trainer_plugin import (
 )
 from app.schemas.training_run import ExecutorClaim
 from app.services.trainer_plugins import (
-    entrypoint_digest,
     validate_registration_payload,
 )
 from app.services.trainer_plugins_data import TrainerPluginsPostgresData
@@ -895,23 +894,35 @@ async def seed_enabled_trainer_plugin(
             capabilities_snapshot=caps,
         )
     )
+    from app.services.trainer_plugins import build_verified_qualification_report
+
     record = await store.register_plugin(payload)
-    report: dict[str, Any] = {
-        "passed": True,
-        "plugin_id": record.plugin_id,
-        "version": record.version,
-        "execution_mode": record.execution_mode,
-        "capabilities_digest": record.capabilities_digest,
-    }
-    if record.execution_mode == "container":
-        report["artifact"] = record.artifact
-    else:
-        report["entrypoint_digest"] = entrypoint_digest(record.entrypoint)
+    report, report_sha = build_verified_qualification_report(
+        record,
+        trial_evidence={
+            "validate_config_ok": True,
+            "real_train_ok": True,
+            "exit_code": 0,
+            "events_count": 3,
+            "events_sha256": "a" * 64,
+            "result_sha256": "b" * 64,
+            "trial_published": False,
+            "weights": [
+                {
+                    "role": "weights",
+                    "path": "weights/best.pt",
+                    "sha256": "c" * 64,
+                    "size_bytes": 128,
+                }
+            ],
+            "loaded_members": ["img_0001", "img_0002"],
+        },
+    )
     record = await store.qualify_plugin(
         {
             "plugin_id": record.plugin_id,
             "expected_revision": record.revision,
-            "qualification_report_sha256": canonical_json_digest(report),
+            "qualification_report_sha256": report_sha,
             "qualification_report": report,
         }
     )

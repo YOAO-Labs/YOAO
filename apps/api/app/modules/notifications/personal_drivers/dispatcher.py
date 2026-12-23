@@ -87,6 +87,7 @@ class PersonalChannelDispatcher:
     ) -> None:
         self._custom_egress_allowlist = tuple(custom_egress_allowlist)
         self._public_base_url = public_base_url
+        self._resolver = resolver
         self._http = PersonalPublicHttpsTransport(
             resolver=resolver,
             transport=transport,
@@ -154,7 +155,8 @@ class PersonalChannelDispatcher:
                 address=address,
                 secrets=secrets,
                 existing_has_secret=False,
-                custom_egress_allowlist=self._custom_egress_allowlist,
+                check_dns=True,
+                resolver=self._resolver,
             )
         except PersonalSecretValidationError as exc:
             return ChannelDeliveryOutcome(

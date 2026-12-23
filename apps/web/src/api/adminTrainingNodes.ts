@@ -1,4 +1,4 @@
-import type { AuthorizeDataChannelIn, DataChannelState } from "./adminInferenceDataChannels";
+import type { DataChannelState } from "./adminInferenceDataChannels";
 import { apiClient } from "./client";
 
 export type TrainingNodeLifecycleState =
@@ -7,6 +7,23 @@ export type TrainingNodeLifecycleState =
   | "online"
   | "claimable"
   | "revoked";
+
+export interface DiscoveredLocalTrainerOut {
+  plugin_id: string;
+  version?: string | null;
+  display_name?: string | null;
+  package_dir: string;
+  package_digest: string;
+  manifest_sha256: string;
+  entrypoint_sha256: string;
+  entrypoint?: string[];
+  entrypoint_file?: string | null;
+  lockfile?: string | null;
+  lockfile_sha256?: string | null;
+  node_id?: string | null;
+  resource_id?: string | null;
+  resource?: Record<string, unknown>;
+}
 
 export interface TrainingNodeSlotOut {
   slot_id: string;
@@ -27,6 +44,8 @@ export interface TrainingNodeSlotOut {
   lifecycle_state?: TrainingNodeLifecycleState;
   active_subject_id?: string | null;
   last_seen_at?: string | null;
+  execution_modes?: string[];
+  discovered_local_plugins?: DiscoveredLocalTrainerOut[];
   revoked: boolean;
   created_at: string;
   installed_at?: string | null;
@@ -37,6 +56,7 @@ export interface TrainingNodeSshTargetOut {
   port: number;
   username: string;
   host_key_fingerprint: string;
+  remote_node_id?: string | null;
 }
 
 export interface TrainingNodeOut {
@@ -56,16 +76,6 @@ export interface TrainingNodeOut {
   slots: TrainingNodeSlotOut[];
 }
 
-export interface TrainingNodeSshAuthIn {
-  port?: number;
-  username: string;
-  expected_host_key_fingerprint: string;
-  auth_method: "password" | "private_key";
-  password?: string | null;
-  private_key?: string | null;
-  passphrase?: string | null;
-}
-
 export interface TrainingNodeProvisionIn {
   node_id: string;
   host: string;
@@ -75,7 +85,7 @@ export interface TrainingNodeProvisionIn {
   cpu_slots?: number;
   state_root?: string;
   re_pair?: boolean;
-  ssh?: TrainingNodeSshAuthIn | null;
+  remote_node_id?: string | null;
 }
 
 export interface TrainingNodeProvisionOut {
@@ -87,13 +97,6 @@ export interface TrainingNodeProvisionOut {
   skipped_existing?: string[];
   manual_setup_command: string;
   contains_lease_signing_key: boolean;
-}
-
-export interface TrainingNodeSshFingerprintProbeOut {
-  host: string;
-  port: number;
-  key_type: string;
-  fingerprint: string;
 }
 
 export interface TrainingDataChannelOut {
@@ -112,8 +115,6 @@ export interface TrainingDataChannelStatusOut {
   channel: TrainingDataChannelOut | null;
 }
 
-export type AuthorizeTrainingDataChannelIn = AuthorizeDataChannelIn & { deployment?: string };
-
 function dataChannelPath(nodeId: string) {
   return `/admin/training/nodes/${encodeURIComponent(nodeId)}/data-channel`;
 }
@@ -122,15 +123,6 @@ export const adminTrainingNodesApi = {
   listNodes: () => apiClient.get<TrainingNodeOut[]>("/admin/training/nodes"),
   getChannel: (nodeId: string, signal?: AbortSignal) =>
     apiClient.silentGet<TrainingDataChannelStatusOut>(dataChannelPath(nodeId), { signal }),
-  authorizeChannel: (nodeId: string, body: AuthorizeTrainingDataChannelIn) =>
-    apiClient.silentPost<TrainingDataChannelOut>(`${dataChannelPath(nodeId)}/authorize`, body),
-  disconnectChannel: (nodeId: string) =>
-    apiClient.silentPost<TrainingDataChannelOut>(`${dataChannelPath(nodeId)}/disconnect`, {}),
-  probeSshFingerprint: (body: { host: string; port?: number }) =>
-    apiClient.silentPost<TrainingNodeSshFingerprintProbeOut>(
-      "/admin/training/nodes/ssh-fingerprint",
-      body,
-    ),
   provisionNode: (body: TrainingNodeProvisionIn) =>
     apiClient.silentPost<TrainingNodeProvisionOut>("/admin/training/nodes/provision", body),
   revokeNode: (nodeId: string, slotId?: string | null) =>

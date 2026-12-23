@@ -1,5 +1,6 @@
 """Exercise frame admission, native manifest replay and worker preparation."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID, uuid4
@@ -31,7 +32,11 @@ async def test_frame_preannotation_freezes_each_videos_step(
     project.data_type = "video"
     project.video_sampling = {"mode": "fps", "target_fps": 5}
     backend, pool = await create_registry_with_pool(
-        db, enabled_pool=True, is_interactive=False
+        db,
+        enabled_pool=True,
+        is_interactive=False,
+        last_checked_at=datetime.now(timezone.utc),
+        health_meta={"capabilities": {}},
     )
     db.add(ProjectMLBackendPool(project_id=project.id, pool_id=pool.id, enabled=True))
     project.ml_backend_pool_id = pool.id

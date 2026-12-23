@@ -1,8 +1,10 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { FormatDescriptor } from "@/api/maskFormats";
+import { useAuthStore } from "@/stores/authStore";
 
 const { exportProject, preflightLidarExport, listFormats, preflightExport } = vi.hoisted(() => ({
   exportProject: vi.fn(),
@@ -46,7 +48,7 @@ function descriptor(
     group_label: opts?.groupLabel ?? null,
     group_description: opts?.groupDescription ?? null,
     source_tier: opts?.sourceTier ?? "official",
-    runtime: opts?.runtime ?? "remote",
+    runtime: opts?.runtime ?? "stdio",
     adapter_version: "1.0.0",
     manifest_version: "1",
     media_types: opts?.mediaTypes ?? ["image"],
@@ -415,7 +417,7 @@ describe("ExportModal descriptor-driven formats", () => {
         group_label: "LabelMe",
         group_description: "LabelMe JSON 格式族",
         source_tier: "official",
-        runtime: "remote",
+        runtime: "stdio",
         adapter_version: "2.0.0",
         manifest_version: "1",
         media_types: ["image"],
@@ -488,5 +490,75 @@ describe("ExportModal descriptor-driven formats", () => {
         formatOptions: { "labelme-json": { include_images: true } },
       }),
     );
+  });
+
+  afterEach(() => {
+    useAuthStore.getState().logout();
+  });
+
+  it("renders role-aware format plugin market links and closes ExportModal before navigating", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u1",
+      name: "Admin",
+      email: "admin@test.local",
+      role: "super_admin",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+
+    function LocationEcho() {
+      const loc = useLocation();
+      return <output data-testid="export-loc">{`${loc.pathname}${loc.search}`}</output>;
+    }
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/projects/p1"]}>
+          <LocationEcho />
+          <ExportModal open onClose={onClose} projectId="p1" projectDataType="image" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const adminLink = await screen.findByRole("link", { name: "接入自定义格式插件" });
+    expect(adminLink).toHaveAttribute("href", "/plugins?cat=format_adapter");
+    await user.click(adminLink);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("export-loc")).toHaveTextContent("/plugins?cat=format_adapter");
+    unmount();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u2",
+      name: "PM",
+      email: "pm@test.local",
+      role: "project_admin",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    const { unmount: unmountPm } = renderModal("image");
+    expect(await screen.findByRole("link", { name: "查看可用格式插件" })).toHaveAttribute(
+      "href",
+      "/plugins?cat=format_adapter",
+    );
+    unmountPm();
+
+    useAuthStore.getState().setAuth("t", {
+      id: "u3",
+      name: "Viewer",
+      email: "viewer@test.local",
+      role: "viewer",
+      group_name: null,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    renderModal("image");
+    await screen.findByRole("checkbox", { name: /COCO/ });
+    expect(screen.queryByRole("link", { name: /格式插件/ })).toBeNull();
   });
 });

@@ -195,7 +195,7 @@ class _ModelExecutionGateway(ModelExecutionPort):
                         if reason is not None:
                             raise RoutingError(
                                 RejectionReason.POOL_UNAVAILABLE,
-                                "Plugin asset selection is not approved or available",
+                                f"No eligible model instance: {reason}",
                             )
                 mode = _router_mode()
                 if self.installation_trial is not None:

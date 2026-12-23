@@ -535,6 +535,7 @@ function ExportForm({
                 formats={visibleFormats}
                 targets={targets}
                 toggleTarget={toggleTarget}
+                onBeforeNavigateToPlugins={onCancel}
               />
             )}
           </div>

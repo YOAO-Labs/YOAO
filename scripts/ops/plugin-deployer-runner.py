@@ -3,7 +3,7 @@
 
 Supports two transports:
 - ``http``: Remote HTTP mode (for any LAN/remote host such as 172.26.1.17). Talks only to the
-  YOAO Platform API using a super_admin API key; requires no shared filesystem and no apps/api import.
+  YOAO Platform API using a deployer capability or a paired node identity.
 - ``local``: Local 0700 file-queue mode on the API host (backward compatible with existing setups).
 """
 
@@ -33,7 +33,11 @@ from urllib.parse import urlparse
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from yoao_runtime_config import bootstrap_runner_imports, bootstrap_runner_runtime
+from yoao_runtime_config import (
+    bootstrap_runner_imports,
+    bootstrap_runner_runtime,
+    deployer_cap_path,
+)
 
 bootstrap_runner_imports(Path(__file__))
 
@@ -758,7 +762,10 @@ class _InstallationControlClient:
         use_env_proxy = not _is_private_or_loopback_host(parsed_netloc)
         return httpx.Client(
             base_url=self.api_url,
-            headers={"Authorization": f"Bearer {self.api_token}"},
+            headers={
+                "Authorization": f"Bearer {self.api_token}",
+                "X-Plugin-Deployer-Token": self.api_token,
+            },
             timeout=self.timeout,
             trust_env=use_env_proxy,
         )
@@ -2256,11 +2263,11 @@ class PluginDeployerRunner:
             self.build_push_registries or self.allowed_image_hosts
         )
 
-    def discover_owned_notification_channels(self) -> dict[str, Path]:
-        owned: dict[str, Path] = {}
+    def reclaim_legacy_notification_containers(self) -> list[dict[str, str]]:
+        reclaimed: list[dict[str, str]] = []
         root = self.state_root / "notification-channels"
         if not root.exists():
-            return owned
+            return reclaimed
         for child in sorted(root.iterdir()):
             try:
                 st = child.lstat()
@@ -2274,13 +2281,28 @@ class PluginDeployerRunner:
                 if stat.S_ISLNK(rst.st_mode) or not stat.S_ISREG(rst.st_mode):
                     continue
                 data = json.loads(receipt_path.read_text(encoding="utf-8"))
-                cid = str(data.get("channel_id") or "").strip()
-                if not cid or data.get("phase") == "retired":
-                    continue
-                owned[f"notification_channel:{cid}"] = child
-            except (OSError, ValueError, TypeError, KeyError):
+            except (OSError, ValueError, TypeError):
                 continue
-        return owned
+            cid = str(data.get("channel_id") or "").strip()
+            container_name = str(data.get("container_name") or "").strip()
+            if not cid or not container_name or data.get("phase") == "retired":
+                continue
+            if data.get("deployment") and data.get("deployment") != self.deployment:
+                continue
+            subprocess.run(
+                ["docker", "--context", "default", "rm", "-f", container_name],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            shutil.rmtree(child / "secrets", ignore_errors=True)
+            data["phase"] = "retired"
+            receipt_path.write_text(
+                json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            reclaimed.append({"channel_id": cid, "container_name": container_name})
+        return reclaimed
 
     def _detect_execution_capabilities(self) -> tuple[bool, bool, list[str]]:
         if self._docker_prober is not None:
@@ -2370,6 +2392,11 @@ class PluginDeployerRunner:
                     else None
                 ),
             }
+            raw_remote_node_id = locator.get("remote_node_id") or data.get(
+                "remote_node_id"
+            )
+            if isinstance(raw_remote_node_id, str) and raw_remote_node_id.strip():
+                entry["remote_node_id"] = raw_remote_node_id.strip()
             for plat_key in ("host_os", "host_arch", "python_version"):
                 raw_val = locator.get(plat_key)
                 if isinstance(raw_val, str) and raw_val.strip():
@@ -2443,16 +2470,21 @@ class PluginDeployerRunner:
         return False
 
     def _observe_owned_containers(
-        self, current_host_boot_id: str | None
+        self, current_host_boot_id: str | None, owned: Mapping[str, Path]
     ) -> list[dict[str, Any]]:
         if self._container_observer is not None:
             return list(self._container_observer())[:64]
-        if self.runtime is None:
+        if not owned:
             return []
+        inspect_container = getattr(self._runtime(), "inspect_container", None)
+        if inspect_container is None:
+            return []
+        from yoao.errors import SDKError
+
         observations: list[dict[str, Any]] = []
-        for inst_id, inst_dir in sorted(self.discover_owned_installations().items())[
-            :64
-        ]:
+        for inst_id, inst_dir in sorted(owned.items()):
+            if len(observations) == 64:
+                break
             receipt_path = inst_dir / "receipt.json"
             if not receipt_path.is_file():
                 continue
@@ -2460,7 +2492,11 @@ class PluginDeployerRunner:
                 receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if not isinstance(receipt, dict):
+            if (
+                not isinstance(receipt, dict)
+                or receipt.get("delivery_mode") == "ssh"
+                or receipt.get("execution_mode") == "uv_venv"
+            ):
                 continue
             launch = receipt.get("launch")
             if not isinstance(launch, dict) or not isinstance(
@@ -2476,9 +2512,9 @@ class PluginDeployerRunner:
                     recorded_boot_str = None
             container_id = launch["container_id"]
             try:
-                info = self.runtime.inspect_container(container_id=container_id)
-            except Exception:
-                info = None
+                info = inspect_container(container_id=container_id)
+            except (SDKError, OSError):
+                continue
             if info is None:
                 observations.append(
                     {
@@ -2535,12 +2571,7 @@ class PluginDeployerRunner:
         return observations
 
     def _heartbeat_payload(self) -> dict[str, Any]:
-        owned = sorted(
-            {
-                *self.discover_owned_installations().keys(),
-                *self.discover_owned_notification_channels().keys(),
-            }
-        )
+        owned = self.discover_owned_installations()
         ssh_targets = self.discover_owned_ssh_targets()
         docker_ok, uv_ok, execution_modes = self._detect_execution_capabilities()
         insecure_registries = (
@@ -2556,7 +2587,7 @@ class PluginDeployerRunner:
         self._refresh_available_gpus()
         host_boot_id = self._current_host_boot_id()
         observed_containers = (
-            self._observe_owned_containers(host_boot_id)
+            self._observe_owned_containers(host_boot_id, owned)
             if (docker_ok or self._container_observer is not None)
             else []
         )
@@ -2580,7 +2611,7 @@ class PluginDeployerRunner:
             "allowed_ports": list(self.allowed_ports),
             "occupied_ports": self._current_occupied_ports(),
             "available_gpus": list(self.available_gpus),
-            "owned_installations": owned,
+            "owned_installations": sorted(owned),
             "ssh_targets": ssh_targets,
             "supports_data_channels": bool(self.api_token),
             "docker_insecure_registries": insecure_registries,
@@ -4649,6 +4680,7 @@ class PluginDeployerRunner:
             prepare_uv_package_weights,
             spawn_uv_plugin_process,
             stop_uv_plugin_process,
+            UvPluginError,
             validate_uv_package_source,
         )
         from yoao.plugin_artifact_cache import (
@@ -4708,7 +4740,7 @@ class PluginDeployerRunner:
                 allowed_roots=effective_roots,
                 target=local_uv_target,
             )
-        except UnsupportedTargetError as exc:
+        except (UnsupportedTargetError, UvPluginError) as exc:
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
         if validated.manifest.resource.device == "cuda" and not (
             gpu_resource_id and physical_gpu_uuid
@@ -4732,11 +4764,6 @@ class PluginDeployerRunner:
                 validated.package_dir,
                 validated.lockfile_path,
                 validated.lockfile_sha256,
-                **(
-                    {"python_preference": sys.executable}
-                    if identity.package_sha256
-                    else {}
-                ),
             )
             reporter.log(
                 f"独立 uv 环境就绪（rebuilt={rebuilt}, lock={validated.lockfile_sha256[:12]}...）",
@@ -5212,11 +5239,6 @@ class PluginDeployerRunner:
             package_dir,
             lockfile_path,
             lockfile_sha256,
-            **(
-                {"python_preference": sys.executable}
-                if receipt.get("package_sha256")
-                else {}
-            ),
         )
         reporter.log(
             f"核验 uv 虚拟环境完成（锁与解释器未变更则跳过重建，rebuilt={rebuilt}, generation={next_generation}）",
@@ -6100,65 +6122,77 @@ class PluginDeployerRunner:
             "lines": sanitized_lines,
         }
 
-    def _consume_ephemeral_ssh_credential(
+    def _fetch_paired_node_credential(
         self,
-        credential_id: str,
-        *,
-        action: str | None = None,
-        installation_id: str | None = None,
-        job_id: str | None = None,
+        job_id: str,
+        remote_node_id: str,
     ) -> dict[str, Any]:
-        if job_id is not None:
-            return self.transport.post_runner_api(
-                f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{uuid.UUID(credential_id)}/consume",
-                {
-                    "deployment": self.deployment,
-                    "action": action,
-                    "job_id": job_id,
-                    "runner_id": self.runner_id,
-                },
-                timeout=15,
+        cleaned_node_id = str(remote_node_id or "").strip()
+        if not cleaned_node_id:
+            raise DeployerRunnerError(
+                "缺少已配对远端节点标识 remote_node_id", rolled_back=True
             )
         if self._ssh_credential_consumer is not None:
             consumed = self._ssh_credential_consumer(
-                credential_id,
+                cleaned_node_id,
+                job_id=job_id,
                 deployment=self.deployment,
-                action=action,
-                installation_id=installation_id,
+                runner_id=self.runner_id,
+                remote_node_id=cleaned_node_id,
             )
             if not isinstance(consumed, Mapping):
                 raise DeployerRunnerError(
-                    "一次性 SSH 凭据响应格式异常", rolled_back=True
+                    "已配对远端节点凭据响应格式异常", rolled_back=True
                 )
             return dict(consumed)
-        if not self.api_token:
-            raise DeployerRunnerError(
-                "未配置平台部署器 API 凭据，无法领取一次性 SSH 认证信息",
-                rolled_back=True,
+        try:
+            data = self.transport.post_runner_api(
+                "/api/v1/admin/plugin-deployments/runners/paired-node-credentials",
+                {
+                    "job_id": job_id,
+                    "deployment": self.deployment,
+                    "runner_id": self.runner_id,
+                    "remote_node_id": cleaned_node_id,
+                },
+                timeout=15,
             )
-        import httpx
+        except DeployerRunnerError as exc:
+            raise DeployerRunnerError(
+                str(exc),
+                rolled_back=True,
+                http_status=exc.http_status,
+                transport_error=exc.transport_error,
+            ) from None
+        if not isinstance(data, Mapping):
+            raise DeployerRunnerError(
+                "已配对远端节点凭据响应格式异常", rolled_back=True
+            )
+        return dict(data)
 
-        url = f"/api/v1/admin/plugin-deployments/runners/ephemeral-credentials/{credential_id}/consume"
-        body: dict[str, Any] = {"deployment": self.deployment}
-        if action:
-            body["action"] = action
-        if installation_id:
-            body["installation_id"] = installation_id
-        with httpx.Client(
-            base_url=self.api_url,
-            headers={"Authorization": f"Bearer {self.api_token}"},
-            timeout=15.0,
-        ) as client:
-            resp = client.post(url, json=body)
-        if resp.status_code != 200:
-            raise DeployerRunnerError(
-                f"一次性 SSH 凭据已失效或不可用（HTTP {resp.status_code}），请重新发起认证",
-                rolled_back=True,
+    def _report_paired_node_fingerprint_mismatch(
+        self,
+        job_id: str,
+        remote_node_id: str,
+        observed_fingerprint: str,
+    ) -> None:
+        cleaned_node_id = str(remote_node_id or "").strip()
+        cleaned_fp = str(observed_fingerprint or "").strip()
+        if not cleaned_node_id or not cleaned_fp:
+            return
+        try:
+            self.transport.post_runner_api(
+                "/api/v1/admin/plugin-deployments/runners/paired-node-fingerprint-mismatch",
+                {
+                    "job_id": job_id,
+                    "deployment": self.deployment,
+                    "runner_id": self.runner_id,
+                    "remote_node_id": cleaned_node_id,
+                    "observed_fingerprint": cleaned_fp,
+                },
+                timeout=10,
             )
-        data = resp.json()
-        if not isinstance(data, dict):
-            raise DeployerRunnerError("一次性 SSH 凭据响应格式异常", rolled_back=True)
-        return data
+        except Exception:
+            pass
 
     def _open_pinned_ssh_client(
         self,
@@ -6168,6 +6202,8 @@ class PluginDeployerRunner:
         username: str,
         expected_fingerprint: str,
         cred: Mapping[str, Any],
+        job_id: str | None = None,
+        remote_node_id: str | None = None,
     ) -> Any:
         import plugin_ssh_deployer
 
@@ -6175,16 +6211,33 @@ class PluginDeployerRunner:
             "password" if cred.get("auth_method") == "password" else "private_key"
         )
         factory = self._ssh_client_factory or plugin_ssh_deployer.connect_pinned_ssh
-        return factory(
-            host=host,
-            port=port,
-            username=username,
-            expected_fingerprint=expected_fingerprint,
-            auth_method=auth_method,
-            password=cred.get("password"),
-            private_key=cred.get("private_key"),
-            passphrase=cred.get("passphrase"),
-        )
+        try:
+            return factory(
+                host=host,
+                port=port,
+                username=username,
+                expected_fingerprint=expected_fingerprint,
+                auth_method=auth_method,
+                password=cred.get("ssh_password") or cred.get("password"),
+                private_key=cred.get("ssh_private_key") or cred.get("private_key"),
+                passphrase=cred.get("ssh_passphrase") or cred.get("passphrase"),
+            )
+        except plugin_ssh_deployer.SshHostKeyMismatchError as exc:
+            effective_node_id = str(
+                remote_node_id or cred.get("remote_node_id") or ""
+            ).strip()
+            observed_fp = getattr(exc, "observed_fingerprint", None)
+            if not observed_fp:
+                matches = re.findall(r"SHA256:[A-Za-z0-9+/]{43}", str(exc))
+                for candidate in reversed(matches):
+                    if candidate != expected_fingerprint:
+                        observed_fp = candidate
+                        break
+            if job_id and effective_node_id and observed_fp:
+                self._report_paired_node_fingerprint_mismatch(
+                    job_id, effective_node_id, str(observed_fp)
+                )
+            raise
 
     def _save_ssh_target_mapping(
         self, installation_id: str, record: Mapping[str, Any]
@@ -6534,14 +6587,7 @@ class PluginDeployerRunner:
             )
 
         payload = job["payload"]
-        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-        ssh_host = str(payload.get("ssh_host") or "").strip()
-        ssh_port = int(payload.get("ssh_port") or 22)
-        ssh_username = str(payload.get("ssh_username") or "").strip()
-        fingerprint = str(payload.get("expected_host_key_fingerprint") or "").strip()
-        auth_method: Literal["password", "private_key"] = (
-            "private_key" if payload.get("auth_method") == "private_key" else "password"
-        )
+        remote_node_id = str(payload.get("remote_node_id") or "").strip()
         runtime_mode: Literal["container", "uv_venv"] = (
             "uv_venv" if payload.get("runtime_mode") == "uv_venv" else "container"
         )
@@ -6562,10 +6608,23 @@ class PluginDeployerRunner:
         registry_host: str | None = None
         reporter.event(
             "validating",
-            f"正在领取一次性 SSH 凭据并核对远端主机 {ssh_host}:{ssh_port} 指纹",
+            f"正在领取已配对远端节点 {remote_node_id or payload.get('ssh_host') or ''} 的 SSH 凭据并核对主机指纹",
         )
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id, action="deploy_inference_ssh"
+        cred = self._fetch_paired_node_credential(str(job["id"]), remote_node_id)
+        ssh_host = str(cred.get("ssh_host") or payload.get("ssh_host") or "").strip()
+        ssh_port = int(cred.get("ssh_port") or payload.get("ssh_port") or 22)
+        ssh_username = str(
+            cred.get("ssh_username") or payload.get("ssh_username") or ""
+        ).strip()
+        fingerprint = str(
+            cred.get("expected_host_key_fingerprint")
+            or payload.get("expected_host_key_fingerprint")
+            or ""
+        ).strip()
+        auth_method: Literal["password", "private_key"] = (
+            "password"
+            if (cred.get("auth_method") or payload.get("auth_method")) == "password"
+            else "private_key"
         )
         try:
             client = self._open_pinned_ssh_client(
@@ -6574,13 +6633,13 @@ class PluginDeployerRunner:
                 username=ssh_username,
                 expected_fingerprint=fingerprint,
                 cred=cred,
+                job_id=str(job["id"]),
+                remote_node_id=remote_node_id,
             )
         except plugin_ssh_deployer.SshDeployError as exc:
-            cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
-        except Exception:
+        finally:
             cred.clear()
-            raise
 
         transfer_strategy: str | None = None
         ssh_bytes_transferred = 0
@@ -6807,6 +6866,7 @@ class PluginDeployerRunner:
             state_dir = _safe_private_dir(self.state_root / prepared_id)
             ssh_target_record = {
                 "installation_id": prepared_id,
+                "remote_node_id": remote_node_id,
                 "ssh_host": ssh_host,
                 "ssh_port": ssh_port,
                 "ssh_username": ssh_username,
@@ -7142,6 +7202,7 @@ class PluginDeployerRunner:
             "control_authority": "ssh_reauth_managed",
             "endpoint_url": endpoint_url,
             "backend_url": endpoint_url,
+            "remote_node_id": remote_node_id,
             "ssh_host": ssh_host,
             "ssh_port": ssh_port,
             "host_port": host_port,
@@ -7181,7 +7242,6 @@ class PluginDeployerRunner:
             )
 
         payload = job["payload"]
-        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
         raw_inst_id = str(payload.get("installation_id") or "").strip()
         try:
             normalized_uuid = str(uuid.UUID(raw_inst_id))
@@ -7191,10 +7251,6 @@ class PluginDeployerRunner:
                 rolled_back=True,
             ) from None
 
-        ssh_host = str(payload.get("ssh_host") or "").strip()
-        ssh_port = int(payload.get("ssh_port") or 22)
-        ssh_username = str(payload.get("ssh_username") or "").strip()
-        fingerprint = str(payload.get("expected_host_key_fingerprint") or "").strip()
         runtime_mode: Literal["container", "uv_venv"] = (
             "uv_venv" if payload.get("runtime_mode") == "uv_venv" else "container"
         )
@@ -7204,7 +7260,6 @@ class PluginDeployerRunner:
             "restart",
             "stop",
             "uninstall",
-            "reauth_preflight",
             "recover",
             "prepare_weights",
         }:
@@ -7253,16 +7308,47 @@ class PluginDeployerRunner:
             if isinstance(receipt.get("ssh_target"), Mapping)
             else {}
         )
+        recorded_node_id = str(ssh_target.get("remote_node_id") or "").strip()
+        payload_node_id = str(payload.get("remote_node_id") or "").strip()
+        if recorded_node_id and payload_node_id and recorded_node_id != payload_node_id:
+            raise DeployerRunnerError(
+                "请求的配对节点与受管实例登记节点不一致，拒绝跨节点操作",
+                rolled_back=True,
+            )
+        remote_node_id = payload_node_id or recorded_node_id
+        ssh_host = str(
+            payload.get("ssh_host") or ssh_target.get("ssh_host") or ""
+        ).strip()
+        ssh_port = int(payload.get("ssh_port") or ssh_target.get("ssh_port") or 22)
+        ssh_username = str(
+            payload.get("ssh_username") or ssh_target.get("ssh_username") or ""
+        ).strip()
+        fingerprint = str(
+            payload.get("expected_host_key_fingerprint")
+            or ssh_target.get("expected_host_key_fingerprint")
+            or ""
+        ).strip()
         if (
             ssh_target.get("ssh_host") != ssh_host
             or ssh_target.get("ssh_port") != ssh_port
-            or ssh_target.get("expected_host_key_fingerprint") != fingerprint
             or ssh_target.get("installation_id") != normalized
+            or (
+                not recorded_node_id
+                and ssh_target.get("expected_host_key_fingerprint") != fingerprint
+            )
         ):
             raise DeployerRunnerError(
                 f"请求 SSH 目标 {ssh_host}:{ssh_port} 与受管实例登记地址不一致，拒绝跨主机越权操作",
                 rolled_back=True,
             )
+        if (
+            recorded_node_id
+            and fingerprint
+            and ssh_target.get("expected_host_key_fingerprint") != fingerprint
+        ):
+            ssh_target["expected_host_key_fingerprint"] = fingerprint
+            receipt["ssh_target"] = ssh_target
+            self._save_receipt(normalized, receipt)
         if receipt.get("execution_mode") and receipt["execution_mode"] != runtime_mode:
             raise DeployerRunnerError(
                 f"请求运行模式 {runtime_mode} 与受管实例模式 {receipt['execution_mode']} 不一致",
@@ -7319,13 +7405,9 @@ class PluginDeployerRunner:
 
         reporter.event(
             "validating",
-            f"正在领取一次性 SSH 凭据并连接 {ssh_host}:{ssh_port} 执行受管动作 {operation_raw}",
+            f"正在领取已配对节点 SSH 凭据并连接 {ssh_host}:{ssh_port} 执行受管动作 {operation_raw}",
         )
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id,
-            action="manage_inference_ssh",
-            installation_id=normalized,
-        )
+        cred = self._fetch_paired_node_credential(str(job["id"]), remote_node_id)
         secret_tokens: list[str] = []
         if isinstance(receipt.get("token"), str) and receipt["token"].strip():
             secret_tokens.append(receipt["token"].strip())
@@ -7341,13 +7423,13 @@ class PluginDeployerRunner:
                 username=ssh_username,
                 expected_fingerprint=fingerprint,
                 cred=cred,
+                job_id=str(job["id"]),
+                remote_node_id=remote_node_id,
             )
         except plugin_ssh_deployer.SshDeployError as exc:
-            cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
-        except Exception:
+        finally:
             cred.clear()
-            raise
 
         recorded_launch = (
             dict(receipt["launch"])
@@ -7542,6 +7624,8 @@ class PluginDeployerRunner:
                 launch_json = rec_proc.model_dump(mode="json")
 
             current = self.api_client.plugins.activate(normalized, act_req)
+            if remote_node_id:
+                ssh_target["remote_node_id"] = remote_node_id
             ssh_target["expected_host_key_fingerprint"] = fingerprint
             ssh_target["last_verified_at"] = _utc_now_iso()
             receipt["phase"] = current.installation.status
@@ -7610,11 +7694,10 @@ class PluginDeployerRunner:
                     raise DeployerRunnerError(
                         "请选择已核验的远程 uv 实例", rolled_back=True
                     )
-                plugin_ssh_deployer.manage_remote_instance(
+                plugin_ssh_deployer.verify_remote_instance_identity(
                     client,
                     installation_id=normalized,
                     runtime_mode=runtime_mode,
-                    operation="reauth_preflight",
                     expected_process=expected_proc,
                 )
                 return {
@@ -7624,16 +7707,6 @@ class PluginDeployerRunner:
                     "operation": operation_raw,
                     "ssh_disconnected": True,
                 }
-            elif operation_raw == "reauth_preflight":
-                res = plugin_ssh_deployer.manage_remote_instance(
-                    client,
-                    installation_id=normalized,
-                    runtime_mode=runtime_mode,
-                    operation="reauth_preflight",
-                    expected_container_id=expected_cid,
-                    expected_image_id=expected_img_id,
-                    expected_process=expected_proc,
-                )
             elif operation_raw in {"stop", "uninstall"}:
                 if current.installation.status == "prepared":
                     if operation_raw != "uninstall":
@@ -7643,11 +7716,10 @@ class PluginDeployerRunner:
                         )
                 else:
                     if current.installation.status == "active":
-                        plugin_ssh_deployer.manage_remote_instance(
+                        plugin_ssh_deployer.verify_remote_instance_identity(
                             client,
                             installation_id=normalized,
                             runtime_mode=runtime_mode,
-                            operation="reauth_preflight",
                             expected_container_id=expected_cid,
                             expected_image_id=expected_img_id,
                             expected_process=expected_proc,
@@ -7681,11 +7753,10 @@ class PluginDeployerRunner:
                 )
             elif operation_raw == "restart":
                 if current.installation.status == "active":
-                    plugin_ssh_deployer.manage_remote_instance(
+                    plugin_ssh_deployer.verify_remote_instance_identity(
                         client,
                         installation_id=normalized,
                         runtime_mode=runtime_mode,
-                        operation="reauth_preflight",
                         expected_container_id=expected_cid,
                         expected_image_id=expected_img_id,
                         expected_process=expected_proc,
@@ -7822,7 +7893,6 @@ class PluginDeployerRunner:
         except Exception as exc:
             if not quiesced and operation_raw in {
                 "logs",
-                "reauth_preflight",
                 "prepare_weights",
                 "stop",
                 "restart",
@@ -7862,17 +7932,6 @@ class PluginDeployerRunner:
                 "ssh_disconnected": True,
             }
 
-        if operation_raw == "reauth_preflight":
-            return {
-                "installation_id": normalized,
-                "ssh_host": ssh_host,
-                "runtime_mode": runtime_mode,
-                "status": current.installation.status,
-                "revision": current.installation.revision,
-                "ssh_disconnected": True,
-                **res,
-            }
-
         if pending_id:
             self.transport.reconcile_job(
                 job_id=pending_id,
@@ -7890,6 +7949,8 @@ class PluginDeployerRunner:
             receipt.pop("pending_launch", None)
 
         if operation_raw == "stop":
+            if remote_node_id:
+                ssh_target["remote_node_id"] = remote_node_id
             ssh_target["expected_host_key_fingerprint"] = fingerprint
             ssh_target["last_verified_at"] = _utc_now_iso()
             receipt["ssh_target"] = ssh_target
@@ -8007,6 +8068,8 @@ class PluginDeployerRunner:
                 rolled_back=False,
             ) from None
 
+        if remote_node_id:
+            ssh_target["remote_node_id"] = remote_node_id
         ssh_target["expected_host_key_fingerprint"] = fingerprint
         ssh_target["last_verified_at"] = _utc_now_iso()
         receipt["ssh_target"] = ssh_target
@@ -8359,393 +8422,6 @@ class PluginDeployerRunner:
             }
         finally:
             shutil.rmtree(work_root, ignore_errors=True)
-
-    def _notification_channel_api_post(
-        self, path: str, body: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        if not self.api_token:
-            raise DeployerRunnerError("部署节点未配置平台 API 凭据，无法登记通知渠道")
-        import httpx
-
-        with httpx.Client(
-            base_url=self.api_url,
-            headers={"Authorization": f"Bearer {self.api_token}"},
-            timeout=20.0,
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
-            resp = client.post(path, json=dict(body))
-        if resp.status_code >= 400:
-            raise DeployerRunnerError(
-                f"平台通知渠道 API {path} 返回 HTTP {resp.status_code}: {resp.text[:300]}"
-            )
-        return resp.json() if resp.content else {}
-
-    def _deploy_notification_channel_container(
-        self, job: dict[str, Any], reporter: _JobProgressReporter
-    ) -> dict[str, Any]:
-        payload = job["payload"]
-        image = str(payload["image"])
-        validate_digest_pinned_image(image, self.allowed_image_hosts)
-        host_port = int(payload["host_port"])
-        if host_port not in set(self.allowed_ports):
-            raise DeployerRunnerError(
-                f"端口 {host_port} 不在部署节点允许范围内", rolled_back=True
-            )
-        rate_limit = int(payload.get("rate_limit_per_minute", 60))
-        source_tier = str(payload.get("source_tier") or "official")
-        config_values = {
-            str(k): str(v)
-            for k, v in (payload.get("config_values") or {}).items()
-            if str(v)
-        }
-        secret_values = {
-            str(k): str(v)
-            for k, v in (payload.get("secret_values") or {}).items()
-            if str(v)
-        }
-
-        reporter.event("pulling", f"正在拉取通知渠道镜像 {image}", kind="info")
-        _stream_command(
-            ["docker", "--context", "default", "pull", image],
-            on_log=lambda s, line: reporter.log(line, stream=s, phase="pulling"),
-            timeout=300,
-            failure_prefix="拉取通知渠道镜像失败",
-        )
-        inspect_raw = subprocess.check_output(
-            ["docker", "--context", "default", "image", "inspect", image],
-            text=True,
-            timeout=30,
-        )
-        inspect_docs = json.loads(inspect_raw)
-        if not isinstance(inspect_docs, list) or not inspect_docs:
-            raise DeployerRunnerError("无法解析通知渠道镜像元数据", rolled_back=True)
-        labels = ((inspect_docs[0].get("Config") or {}).get("Labels")) or {}
-        manifest_raw = None
-        for key in TRAINER_MANIFEST_LABELS:
-            if isinstance(labels.get(key), str) and labels[key].strip():
-                manifest_raw = labels[key].strip()
-                break
-        if not manifest_raw:
-            raise DeployerRunnerError(
-                "通知渠道镜像缺少 io.yoao.plugin.manifest 清单标签", rolled_back=True
-            )
-        manifest = json.loads(manifest_raw)
-        if manifest.get("extension_point") != "notification_channel":
-            raise DeployerRunnerError(
-                "目标镜像的 extension_point 不是 notification_channel", rolled_back=True
-            )
-        ext = manifest.get("extension") or {}
-        channel_id = str(
-            payload.get("channel_id") or ext.get("channel_id") or ""
-        ).strip()
-        if not re.fullmatch(r"^[a-z][a-z0-9_-]{1,31}$", channel_id):
-            raise DeployerRunnerError(
-                f"无效的 channel_id: {channel_id!r}", rolled_back=True
-            )
-        memory_mb = max(
-            64, min(1024, int((manifest.get("resource") or {}).get("memory_mb") or 128))
-        )
-        config_schema = ext.get("config_schema") if isinstance(ext, Mapping) else None
-        file_env_by_env: dict[str, str] = {}
-        if isinstance(config_schema, Mapping):
-            props = config_schema.get("properties")
-            if isinstance(props, Mapping):
-                for prop_def in props.values():
-                    if (
-                        isinstance(prop_def, Mapping)
-                        and prop_def.get("env")
-                        and prop_def.get("file_env")
-                    ):
-                        file_env_by_env[str(prop_def["env"])] = str(
-                            prop_def["file_env"]
-                        )
-
-        container_name = f"yoao-notif-{channel_id}"
-        channel_dir = self.state_root / "notification-channels" / channel_id
-        secrets_dir = channel_dir / "secrets"
-        channel_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(channel_dir, 0o700)
-        if secrets_dir.exists():
-            shutil.rmtree(secrets_dir, ignore_errors=True)
-        secrets_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(secrets_dir, 0o700)
-
-        auth_token = secrets.token_urlsafe(36)
-        container_port = 8090
-
-        def _write_secret_file(filename: str, value: str) -> Path:
-            dest = secrets_dir / filename
-            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
-            try:
-                os.write(fd, value.encode("utf-8"))
-            finally:
-                os.close(fd)
-            return dest
-
-        try:
-            reporter.event(
-                "preparing",
-                f"正在挂载只读密钥并启动通知容器 {container_name}",
-                kind="info",
-            )
-            token_path = _write_secret_file("YOAO_CHANNEL_AUTH_TOKEN", auth_token)
-            cmd = [
-                "docker",
-                "--context",
-                "default",
-                "run",
-                "-d",
-                "--name",
-                container_name,
-                "--restart",
-                "unless-stopped",
-                "--read-only",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
-                "--memory",
-                f"{memory_mb}m",
-                "--user",
-                "1000:1000",
-                "--network",
-                self.docker_network,
-                "-p",
-                f"{host_port}:{container_port}",
-                "-e",
-                "YOAO_CHANNEL_HOST=0.0.0.0",
-                "-e",
-                f"YOAO_CHANNEL_PORT={container_port}",
-                "-v",
-                f"{token_path}:/run/secrets/YOAO_CHANNEL_AUTH_TOKEN:ro",
-                "-e",
-                "YOAO_CHANNEL_AUTH_TOKEN_FILE=/run/secrets/YOAO_CHANNEL_AUTH_TOKEN",
-            ]
-            for env_key, env_val in sorted(config_values.items()):
-                cmd.extend(["-e", f"{env_key}={env_val}"])
-            for sec_key, sec_val in sorted(secret_values.items()):
-                sec_path = _write_secret_file(sec_key, sec_val)
-                mount_target = f"/run/secrets/{sec_key}"
-                file_env_name = file_env_by_env.get(sec_key, f"{sec_key}_FILE")
-                cmd.extend(
-                    [
-                        "-v",
-                        f"{sec_path}:{mount_target}:ro",
-                        "-e",
-                        f"{file_env_name}={mount_target}",
-                    ]
-                )
-            cmd.append(image)
-
-            subprocess.run(
-                ["docker", "--context", "default", "rm", "-f", container_name],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            _stream_command(
-                cmd,
-                on_log=lambda s, line: reporter.log(line, stream=s, phase="preparing"),
-                timeout=60,
-                failure_prefix="启动通知渠道容器失败",
-            )
-
-            reporter.event(
-                "activating",
-                f"等待容器 {container_name} 健康检查通过并登记渠道",
-                kind="info",
-            )
-            import httpx
-
-            health_url = f"http://127.0.0.1:{host_port}/health"
-            deadline = time.monotonic() + 30.0
-            healthy = False
-            while time.monotonic() < deadline:
-                try:
-                    resp = httpx.get(health_url, timeout=2.0, trust_env=False)
-                    if (
-                        resp.status_code == 200
-                        and (resp.json() or {}).get("status") == "ok"
-                    ):
-                        healthy = True
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.5)
-            if not healthy:
-                logs_out = subprocess.run(
-                    [
-                        "docker",
-                        "--context",
-                        "default",
-                        "logs",
-                        "--tail",
-                        "40",
-                        container_name,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-                if logs_out.stdout or logs_out.stderr:
-                    reporter.log(
-                        (logs_out.stdout + "\n" + logs_out.stderr).strip(),
-                        stream="stderr",
-                        phase="activating",
-                    )
-                raise DeployerRunnerError(f"通知容器 {container_name} 健康检查超时")
-
-            endpoint_host = (self.endpoint_host or "").strip()
-            if endpoint_host and endpoint_host not in {"127.0.0.1", "localhost", "::1"}:
-                endpoint_url = f"http://{endpoint_host}:{host_port}"
-            else:
-                endpoint_url = f"http://{container_name}:{container_port}"
-
-            reg_body: dict[str, Any] = {
-                "endpoint_url": endpoint_url,
-                "auth_token": auth_token,
-                "source_tier": source_tier,
-                "mode": "managed",
-                "status": "active",
-                "rate_limit_per_minute": rate_limit,
-                "manifest": manifest,
-            }
-            if payload.get("display_name"):
-                reg_body["display_name"] = str(payload["display_name"]).strip()
-            registered = self._notification_channel_api_post(
-                "/api/v1/admin/notification-channels", reg_body
-            )
-            receipt = {
-                "channel_id": channel_id,
-                "container_name": container_name,
-                "image": image,
-                "host_port": host_port,
-                "endpoint_url": endpoint_url,
-                "memory_mb": memory_mb,
-                "revision": registered.get("revision", 1),
-                "phase": "active",
-                "updated_at": _utc_now_iso(),
-            }
-            (channel_dir / "receipt.json").write_text(
-                json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
-            return {
-                "channel_id": channel_id,
-                "container_name": container_name,
-                "endpoint_url": endpoint_url,
-                "revision": registered.get("revision", 1),
-                "status": registered.get("status", "active"),
-            }
-        except Exception as exc:
-            subprocess.run(
-                ["docker", "--context", "default", "rm", "-f", container_name],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            shutil.rmtree(secrets_dir, ignore_errors=True)
-            if isinstance(exc, DeployerRunnerError):
-                raise DeployerRunnerError(str(exc), rolled_back=True) from None
-            raise DeployerRunnerError(str(exc), rolled_back=True) from None
-
-    def _manage_notification_channel_container(
-        self,
-        job: dict[str, Any],
-        reporter: _JobProgressReporter,
-        *,
-        op: str,
-    ) -> dict[str, Any]:
-        payload = job["payload"]
-        channel_id = str(payload["channel_id"]).strip()
-        expected_revision = int(payload["expected_revision"])
-        channel_dir = self.state_root / "notification-channels" / channel_id
-        receipt_path = channel_dir / "receipt.json"
-        if not receipt_path.is_file():
-            raise DeployerRunnerError(f"未找到通知渠道 {channel_id} 的本地托管收据")
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        container_name = str(
-            receipt.get("container_name") or f"yoao-notif-{channel_id}"
-        )
-
-        if op == "start":
-            reporter.event(
-                "activating", f"正在启动通知容器 {container_name}", kind="info"
-            )
-            _stream_command(
-                ["docker", "--context", "default", "start", container_name],
-                on_log=lambda s, line: reporter.log(line, stream=s, phase="activating"),
-                timeout=30,
-                failure_prefix="启动通知容器失败",
-            )
-            updated = self._notification_channel_api_post(
-                f"/api/v1/admin/notification-channels/{channel_id}/enable",
-                {"expected_revision": expected_revision},
-            )
-            receipt["phase"] = "active"
-            receipt["revision"] = updated.get("revision", expected_revision + 1)
-            receipt_path.write_text(
-                json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
-            return {
-                "channel_id": channel_id,
-                "status": "active",
-                "revision": receipt["revision"],
-            }
-
-        if op == "stop":
-            reporter.event(
-                "stopping", f"正在停止通知容器 {container_name}", kind="info"
-            )
-            updated = self._notification_channel_api_post(
-                f"/api/v1/admin/notification-channels/{channel_id}/disable",
-                {"expected_revision": expected_revision},
-            )
-            _stream_command(
-                ["docker", "--context", "default", "stop", "-t", "10", container_name],
-                on_log=lambda s, line: reporter.log(line, stream=s, phase="stopping"),
-                timeout=30,
-                failure_prefix="停止通知容器失败",
-            )
-            receipt["phase"] = "disabled"
-            receipt["revision"] = updated.get("revision", expected_revision + 1)
-            receipt_path.write_text(
-                json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
-            return {
-                "channel_id": channel_id,
-                "status": "disabled",
-                "revision": receipt["revision"],
-            }
-
-        reporter.event(
-            "retiring", f"正在退役通知容器 {container_name} 并清除只读密钥", kind="info"
-        )
-        updated = self._notification_channel_api_post(
-            f"/api/v1/admin/notification-channels/{channel_id}/retire",
-            {"expected_revision": expected_revision},
-        )
-        subprocess.run(
-            ["docker", "--context", "default", "rm", "-f", container_name],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
-        shutil.rmtree(channel_dir / "secrets", ignore_errors=True)
-        receipt["phase"] = "retired"
-        receipt["revision"] = updated.get("revision", expected_revision + 1)
-        receipt_path.write_text(
-            json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        return {
-            "channel_id": channel_id,
-            "status": "retired",
-            "revision": receipt["revision"],
-        }
 
     def _write_update_job_ledger(
         self, job_id: str, data: Mapping[str, Any]
@@ -9851,6 +9527,7 @@ class PluginDeployerRunner:
             ensure_isolated_venv,
             prepare_uv_package_weights,
             spawn_uv_plugin_process,
+            UvPluginError,
             validate_uv_package_source,
         )
         from yoao.plugin_artifact_cache import (
@@ -9899,7 +9576,7 @@ class PluginDeployerRunner:
                 allowed_roots=effective_roots,
                 target=local_uv_target,
             )
-        except UnsupportedTargetError as exc:
+        except (UnsupportedTargetError, UvPluginError) as exc:
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
         identity.check_manifest(
             validated.manifest,
@@ -10016,11 +9693,6 @@ class PluginDeployerRunner:
                 validated.package_dir,
                 validated.lockfile_path,
                 validated.lockfile_sha256,
-                **(
-                    {"python_preference": sys.executable}
-                    if identity.package_sha256
-                    else {}
-                ),
             )
             cand_uuid = (
                 uuid.UUID(payload["candidate_installation_id"])
@@ -10373,16 +10045,19 @@ class PluginDeployerRunner:
     ) -> dict[str, Any]:
 
         payload = job["payload"]
-        cred_id = str(payload.get("ephemeral_credential_id") or "").strip()
-        if not cred_id:
-            raise DeployerRunnerError(
-                "SSH 远端受管实例更新必须提供一次性重新授权凭据", rolled_back=True
-            )
         ssh_target = (
             dict(old_receipt["ssh_target"])
             if isinstance(old_receipt.get("ssh_target"), Mapping)
             else {}
         )
+        remote_node_id = str(
+            payload.get("remote_node_id") or ssh_target.get("remote_node_id") or ""
+        ).strip()
+        if not remote_node_id:
+            raise DeployerRunnerError(
+                "SSH 远端受管实例更新必须绑定已配对远端节点 remote_node_id",
+                rolled_back=True,
+            )
         ssh_host = str(
             ssh_target.get("ssh_host") or payload.get("ssh_host") or ""
         ).strip()
@@ -10391,15 +10066,15 @@ class PluginDeployerRunner:
             ssh_target.get("ssh_username") or payload.get("ssh_username") or ""
         ).strip()
         fingerprint = str(
-            ssh_target.get("expected_host_key_fingerprint")
-            or payload.get("expected_host_key_fingerprint")
+            payload.get("expected_host_key_fingerprint")
+            or ssh_target.get("expected_host_key_fingerprint")
             or ""
         ).strip()
         auth_method: Literal["password", "private_key"] = (
-            "private_key"
+            "password"
             if (payload.get("auth_method") or ssh_target.get("auth_method"))
-            == "private_key"
-            else "password"
+            == "password"
+            else "private_key"
         )
         if not ssh_host or not ssh_username or not fingerprint:
             raise DeployerRunnerError(
@@ -10461,11 +10136,7 @@ class PluginDeployerRunner:
                 "message": msg,
             }
 
-        cred = self._consume_ephemeral_ssh_credential(
-            cred_id,
-            action="update_inference_plugin",
-            installation_id=normalized,
-        )
+        cred = self._fetch_paired_node_credential(job_id, remote_node_id)
         try:
             client = self._open_pinned_ssh_client(
                 host=ssh_host,
@@ -10473,11 +10144,15 @@ class PluginDeployerRunner:
                 username=ssh_username,
                 expected_fingerprint=fingerprint,
                 cred=cred,
+                job_id=job_id,
+                remote_node_id=remote_node_id,
             )
         except Exception as exc:
-            cred.clear()
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        finally:
+            cred.clear()
 
+        ssh_target["remote_node_id"] = remote_node_id
         try:
             return self._execute_ssh_managed_plugin_update(
                 client=client,
@@ -10503,7 +10178,6 @@ class PluginDeployerRunner:
                 reporter=reporter,
             )
         finally:
-            cred.clear()
             client.close()
 
     def _execute_ssh_managed_plugin_update(
@@ -10604,11 +10278,10 @@ class PluginDeployerRunner:
         transfer_strategy: str | None = None
         ssh_bytes_transferred = 0
         try:
-            plugin_ssh_deployer.manage_remote_instance(
+            plugin_ssh_deployer.verify_remote_instance_identity(
                 client,
                 installation_id=normalized,
                 runtime_mode=runtime_mode,
-                operation="reauth_preflight",
                 expected_container_id=expected_cid,
                 expected_image_id=expected_img_id,
                 expected_process=expected_proc,
@@ -10844,6 +10517,7 @@ class PluginDeployerRunner:
             cand_state_dir = _safe_private_dir(self.state_root / cand_id)
             cand_ssh_target = {
                 "installation_id": cand_id,
+                "remote_node_id": ssh_target.get("remote_node_id"),
                 "ssh_host": ssh_host,
                 "ssh_port": ssh_port,
                 "ssh_username": ssh_username,
@@ -11450,8 +11124,15 @@ class PluginDeployerRunner:
             or receipt.get("registry_id") != payload["registry_id"]
             or receipt.get("execution_mode") != payload["execution_mode"]
             or target.get("installation_id") != installation_id
+            or (
+                target.get("remote_node_id")
+                and payload.get("remote_node_id")
+                and target.get("remote_node_id") != payload.get("remote_node_id")
+            )
             or any(
-                target.get(key) != payload[key]
+                key in payload
+                and payload[key] is not None
+                and target.get(key) != payload[key]
                 for key in (
                     "ssh_host",
                     "ssh_port",
@@ -11467,6 +11148,91 @@ class PluginDeployerRunner:
         if not container_id:
             raise DeployerRunnerError("缺少 SSH 安装收据中的容器启动身份")
         return container_id
+
+    def _probe_inference_return_path(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        import plugin_ssh_deployer
+
+        payload = job["payload"]
+        job_id = str(job["id"])
+        remote_node_id = str(payload.get("remote_node_id") or "").strip()
+        presigned_url = str(
+            payload.get("presigned_url") or payload.get("presigned_probe_url") or ""
+        ).strip()
+        expected_sha256 = str(
+            payload.get("expected_sha256")
+            or payload.get("presigned_probe_sha256")
+            or ""
+        ).strip()
+        runtime_mode = str(
+            payload.get("runtime_mode") or payload.get("execution_mode") or "container"
+        ).strip()
+        container_id = str(payload.get("container_id") or "").strip() or None
+        if (
+            container_id is None
+            and runtime_mode == "container"
+            and payload.get("installation_id")
+        ):
+            _, _, receipt = self._require_owned_state(str(payload["installation_id"]))
+            raw_cid = (receipt.get("launch") or {}).get("container_id")
+            if isinstance(raw_cid, str) and raw_cid.strip():
+                container_id = raw_cid.strip()
+        timeout = float(payload.get("timeout") or 8.0)
+
+        reporter.event(
+            "validating",
+            f"正在从已配对节点 {remote_node_id} 的实际消费命名空间探测预签名对象直连回程",
+        )
+        cred = self._fetch_paired_node_credential(job_id, remote_node_id)
+        ssh_host = str(cred.get("ssh_host") or payload.get("ssh_host") or "").strip()
+        ssh_port = int(cred.get("ssh_port") or payload.get("ssh_port") or 22)
+        ssh_username = str(
+            cred.get("ssh_username") or payload.get("ssh_username") or ""
+        ).strip()
+        fingerprint = str(
+            cred.get("expected_host_key_fingerprint")
+            or payload.get("expected_host_key_fingerprint")
+            or ""
+        ).strip()
+        try:
+            client = self._open_pinned_ssh_client(
+                host=ssh_host,
+                port=ssh_port,
+                username=ssh_username,
+                expected_fingerprint=fingerprint,
+                cred=cred,
+                job_id=job_id,
+                remote_node_id=remote_node_id,
+            )
+        except plugin_ssh_deployer.SshDeployError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        finally:
+            cred.clear()
+
+        try:
+            probe_res = plugin_ssh_deployer.probe_consumer_presigned_url(
+                client,
+                presigned_url=presigned_url,
+                expected_sha256=expected_sha256,
+                runtime_mode=runtime_mode,
+                container_id=container_id,
+                timeout=timeout,
+            )
+        except plugin_ssh_deployer.SshDeployError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        finally:
+            client.close()
+
+        result: dict[str, Any] = {
+            **probe_res,
+            "remote_node_id": remote_node_id,
+            "ssh_disconnected": True,
+        }
+        for opt_key in ("installation_id", "registry_id"):
+            if payload.get(opt_key) is not None:
+                result[opt_key] = payload[opt_key]
+        return result
 
     def _open_data_channel(
         self, job: dict[str, Any], reporter: _JobProgressReporter
@@ -11501,7 +11267,7 @@ class PluginDeployerRunner:
         failure = "SSH 通道授权已过期或目标无效"
         try:
             reporter.event(
-                "preparing", "正在核验 SSH 通道的目标、授权代次和一次性凭据。"
+                "preparing", "正在核验 SSH 通道的目标、授权代次和已配对节点凭据。"
             )
             expires_at = datetime.fromisoformat(payload["expires_at"])
             remaining = min(
@@ -11511,6 +11277,7 @@ class PluginDeployerRunner:
             previous = self._data_channels.get(key)
             if remaining <= 0 or (previous and previous.session.channel_epoch >= epoch):
                 raise DeployerRunnerError(failure)
+            container_id: str | None = None
             if training:
                 slots = payload["training_slots"]
                 slot_ids = [item["slot_id"] for item in slots]
@@ -11531,32 +11298,104 @@ class PluginDeployerRunner:
             else:
                 container_id = self._channel_container_id(payload)
 
-            failure = "无法领取本次通道作业的一次性 SSH 凭据和探测授权"
-            cred = self._consume_ephemeral_ssh_credential(
-                payload["ephemeral_credential_id"], action=action, job_id=job_id
-            )
-            token, digest = cred["probe_token"], cred["probe_sha256"]
-            if (
-                not re.fullmatch(r"probe_[A-Za-z0-9_-]{10,122}", token)
-                or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or cred["auth_method"] not in {"password", "private_key"}
-            ):
+            failure = "无法领取本次通道作业的已配对节点 SSH 凭据"
+            remote_node_id = str(payload.get("remote_node_id") or "").strip()
+            cred = self._fetch_paired_node_credential(job_id, remote_node_id)
+            ssh_host = str(
+                cred.get("ssh_host") or payload.get("ssh_host") or ""
+            ).strip()
+            ssh_port = int(cred.get("ssh_port") or payload.get("ssh_port") or 22)
+            ssh_username = str(
+                cred.get("ssh_username") or payload.get("ssh_username") or ""
+            ).strip()
+            expected_fingerprint = str(
+                cred.get("expected_host_key_fingerprint")
+                or payload.get("expected_host_key_fingerprint")
+                or ""
+            ).strip()
+            token = str(
+                payload.get("probe_token") or cred.get("probe_token") or ""
+            ).strip()
+            digest = str(
+                payload.get("probe_sha256") or cred.get("probe_sha256") or ""
+            ).strip()
+            auth_method = str(cred.get("auth_method") or "private_key")
+            if auth_method not in {"password", "private_key"}:
+                cred.clear()
                 raise DeployerRunnerError(failure)
 
             failure = "SSH 主机指纹核验、认证或受限通道建立失败"
+            try:
+                client = self._open_pinned_ssh_client(
+                    host=ssh_host,
+                    port=ssh_port,
+                    username=ssh_username,
+                    expected_fingerprint=expected_fingerprint,
+                    cred=cred,
+                    job_id=job_id,
+                    remote_node_id=remote_node_id,
+                )
+            finally:
+                cred.clear()
+
+            presigned_probe_url = str(payload.get("presigned_probe_url") or "").strip()
+            presigned_probe_sha256 = str(
+                payload.get("presigned_probe_sha256") or ""
+            ).strip()
+            if not training and presigned_probe_url and presigned_probe_sha256:
+                probe_res = plugin_ssh_deployer.probe_consumer_presigned_url(
+                    client,
+                    presigned_url=presigned_probe_url,
+                    expected_sha256=presigned_probe_sha256,
+                    runtime_mode=str(payload.get("execution_mode") or "container"),
+                    container_id=container_id,
+                )
+                if probe_res.get("ok") is True:
+                    if previous:
+                        previous.session.close(reason="superseded")
+                        previous.monitor.join()
+                        self._data_channels.pop(key)
+                    client.close()
+                    client = None
+                    try:
+                        self.transport.post_runner_api(
+                            _CHANNEL_STATE_PATH,
+                            {
+                                **state,
+                                "state": "disconnected",
+                                "forwarder_pid": None,
+                                "consumer_probe_ok": True,
+                                "consumer_probe_namespace": probe_res["namespace"],
+                                "control_path_verified": False,
+                                "reason": "direct_presigned_verified",
+                            },
+                            timeout=4,
+                        )
+                    except DeployerRunnerError:
+                        pass
+                    return {
+                        **state,
+                        "state": "direct_verified",
+                        "direct_presigned_verified": True,
+                        "tunnel_opened": False,
+                        "consumer_probe_ok": True,
+                        "consumer_probe_namespace": probe_res["namespace"],
+                        "probe_result": probe_res,
+                        "remote_bind_port": None,
+                        "owner_runner_id": self.runner_id,
+                    }
+
+            if not re.fullmatch(
+                r"probe_[A-Za-z0-9_-]{10,122}", token
+            ) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                failure = "无法领取本次通道作业的探测授权"
+                raise DeployerRunnerError(failure)
+
             if previous:
                 previous.session.close(reason="superseded")
                 previous.monitor.join()
                 self._data_channels.pop(key)
-            client = self._open_pinned_ssh_client(
-                host=payload["ssh_host"],
-                port=payload["ssh_port"],
-                username=payload["ssh_username"],
-                expected_fingerprint=payload["expected_host_key_fingerprint"],
-                cred=cred,
-            )
-            del cred
-            port = payload["remote_bind_port"]
+            port = int(payload.get("remote_bind_port", 0))
             session_type = (
                 RestrictedSshTrainingChannelSession
                 if training
@@ -11573,6 +11412,7 @@ class PluginDeployerRunner:
             reporter.event("activating", "正在从实际消费端验证受限 SSH 回程。")
             if training:
                 session.start(api_base_url=self.api_url, slot_purposes=slot_purposes)
+                actual_port = session.bound_port
                 failure = "远端训练槽位到平台的数据回程探测失败"
                 session.probe(token, digest, node=target, slot=slot_ids[0])
                 failure = "远端训练槽位到平台的控制回程探测失败"
@@ -11581,7 +11421,10 @@ class PluginDeployerRunner:
                 )
                 failure = "训练槽位控制通道配置同步失败"
                 plugin_ssh_deployer.sync_remote_training_channel(
-                    client, node_id=target, slot_ids=slot_ids, control_channel_port=port
+                    client,
+                    node_id=target,
+                    slot_ids=slot_ids,
+                    control_channel_port=actual_port,
                 )
             else:
 
@@ -11594,6 +11437,7 @@ class PluginDeployerRunner:
                     )
 
                 session.start(fetch, container_id=container_id)
+                actual_port = session.bound_port
                 failure = "远端推理消费端到平台的授权数据回程探测失败"
                 session.probe(token, digest, container_id=container_id)
 
@@ -11604,6 +11448,7 @@ class PluginDeployerRunner:
                 raise DeployerRunnerError(failure)
             state.update(
                 state="connected",
+                remote_bind_port=actual_port,
                 forwarder_pid=os.getpid(),
                 consumer_probe_ok=True,
                 control_path_verified=training,
@@ -11622,10 +11467,14 @@ class PluginDeployerRunner:
             self._report_disconnected(state, failure)
             raise DeployerRunnerError(failure, rolled_back=True) from None
 
-        result = {**state, "remote_bind_port": port, "owner_runner_id": self.runner_id}
+        result = {
+            **state,
+            "remote_bind_port": actual_port,
+            "owner_runner_id": self.runner_id,
+        }
         if training:
             result["training_api_url"] = (
-                f"http://127.0.0.1:{port}/api/v1/internal/training"
+                f"http://127.0.0.1:{actual_port}/api/v1/internal/training"
             )
         return result
 
@@ -11644,6 +11493,125 @@ class PluginDeployerRunner:
             active.monitor.join()
             self._data_channels.pop(key)
         return {field: target, "channel_epoch": epoch, "closed": closed}
+
+    def _run_format_adapter_stdio(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        payload = job.get("payload") or {}
+        if not self.docker_available:
+            raise DeployerRunnerError(
+                "当前部署节点未启用 Docker，无法隔离运行第三方格式插件。"
+            )
+        artifact_rel = str(payload.get("artifact_path") or "").strip()
+        expected_digest = str(payload.get("artifact_sha256") or "").strip()
+        entrypoint = payload.get("entrypoint")
+        run_dir_rel = str(payload.get("run_dir") or "").strip()
+        if not run_dir_rel or "\\" in run_dir_rel or run_dir_rel.startswith("/"):
+            raise DeployerRunnerError("格式插件作业暂存目录无效。")
+        runs_root = (Path(self.operations_dir) / "format-adapter-runs").resolve()
+        run_posix = PurePosixPath(run_dir_rel)
+        if any(part in {"", ".", ".."} for part in run_posix.parts):
+            raise DeployerRunnerError("格式插件作业暂存目录包含非法路径段。")
+        run_root = (Path(self.operations_dir).resolve() / run_posix).resolve()
+        if runs_root not in run_root.parents or not run_root.is_dir():
+            raise DeployerRunnerError("格式插件作业暂存目录越界或不存在。")
+        input_dir = (run_root / "input").resolve()
+        output_dir = (run_root / "output").resolve()
+        stdin_path = (run_root / "runner_stdin.ndjson").resolve()
+        stdout_path = (run_root / "runner_stdout.ndjson").resolve()
+        if (
+            input_dir.parent != run_root
+            or output_dir.parent != run_root
+            or stdin_path.parent != run_root
+            or stdout_path.parent != run_root
+            or not input_dir.is_dir()
+            or not output_dir.is_dir()
+            or not stdin_path.is_file()
+        ):
+            raise DeployerRunnerError("格式插件作业暂存文件缺失或路径非法。")
+        timeout_seconds = int(payload.get("timeout_seconds") or 120)
+        if not isinstance(entrypoint, list) or not entrypoint:
+            raise DeployerRunnerError("格式插件入口命令无效。")
+        artifacts_root = (
+            Path(os.environ.get("FORMAT_ADAPTER_ARTIFACTS_DIR", "").strip())
+            if os.environ.get("FORMAT_ADAPTER_ARTIFACTS_DIR", "").strip()
+            else Path(self.operations_dir) / "format-adapter-artifacts"
+        ).resolve()
+        package_dir = (artifacts_root / PurePosixPath(artifact_rel)).resolve()
+        if artifacts_root not in package_dir.parents or not package_dir.is_dir():
+            raise DeployerRunnerError("格式插件制品路径非法或不存在。")
+        head = str(entrypoint[0]).lower()
+        runtime_image = (
+            os.environ.get("YOAO_FORMAT_STDIO_NODE_IMAGE", "node:22-alpine")
+            if head.startswith("node")
+            else os.environ.get("YOAO_FORMAT_STDIO_PYTHON_IMAGE", "python:3.12-slim")
+        )
+        container_name = f"yoao-fa-{uuid.uuid4().hex[:12]}"
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            container_name,
+            "--network=none",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges:true",
+            "--pids-limit=64",
+            "--memory=512m",
+            "--cpus=1",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,size=64m",
+            "-v",
+            f"{package_dir}:/plugin:ro",
+            "-v",
+            f"{input_dir}:/work/input:ro",
+            "-v",
+            f"{output_dir}:/work/output:rw",
+            "-w",
+            "/plugin",
+            "-e",
+            "YOAO_FORMAT_PROTOCOL=yoao-format-adapter/stdio-v1",
+            "-e",
+            "YOAO_FORMAT_PACKAGE_DIR=/plugin",
+            "-e",
+            "YOAO_FORMAT_INPUT_DIR=/work/input",
+            "-e",
+            "YOAO_FORMAT_OUTPUT_DIR=/work/output",
+            runtime_image,
+            *[str(arg) for arg in entrypoint],
+        ]
+        reporter.event("preparing", f"启动无网只读格式插件隔离容器 {container_name}。")
+        with stdin_path.open("rb") as fin, stdout_path.open("wb") as fout:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=fin,
+                    stdout=fout,
+                    stderr=subprocess.PIPE,
+                    timeout=timeout_seconds,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                subprocess.run(
+                    ["docker", "rm", "-f", container_name],
+                    capture_output=True,
+                    check=False,
+                )
+                raise DeployerRunnerError(
+                    f"第三方格式插件容器执行超时（>{timeout_seconds}s）。"
+                ) from None
+        if proc.returncode != 0:
+            err_tail = (proc.stderr or b"").decode("utf-8", errors="replace")[:400]
+            raise DeployerRunnerError(
+                f"第三方格式插件容器退出异常（exit={proc.returncode}）：{err_tail}"
+            )
+        return {
+            "container_name": container_name,
+            "artifact_sha256": expected_digest,
+            "exit_code": proc.returncode,
+        }
 
     def run_job(self, job: dict[str, Any]) -> dict[str, Any]:
         reporter = _JobProgressReporter(
@@ -11678,20 +11646,10 @@ class PluginDeployerRunner:
                 result = self._logs_inference_container(job, reporter)
             elif action == "build_plugin_image":
                 result = self._build_plugin_image(job, reporter)
-            elif action == "deploy_notification_channel_container":
-                result = self._deploy_notification_channel_container(job, reporter)
-            elif action == "start_notification_channel_container":
-                result = self._manage_notification_channel_container(
-                    job, reporter, op="start"
-                )
-            elif action == "stop_notification_channel_container":
-                result = self._manage_notification_channel_container(
-                    job, reporter, op="stop"
-                )
-            elif action == "retire_notification_channel_container":
-                result = self._manage_notification_channel_container(
-                    job, reporter, op="retire"
-                )
+            elif action == "run_format_adapter_stdio":
+                result = self._run_format_adapter_stdio(job, reporter)
+            elif action == "probe_inference_return_path":
+                result = self._probe_inference_return_path(job, reporter)
             elif action in _OPEN_CHANNELS:
                 result = self._open_data_channel(job, reporter)
             elif action in _CLOSE_CHANNELS:
@@ -11763,12 +11721,12 @@ class PluginDeployerRunner:
                 "build_plugin_image",
                 "logs_inference_container",
                 "prepare_inference_weights",
+                "probe_inference_return_path",
             } or (
                 action == "manage_inference_ssh"
                 and (
                     job["payload"].get("pending_start_job_id")
-                    or job["payload"].get("operation")
-                    in {"logs", "reauth_preflight", "prepare_weights"}
+                    or job["payload"].get("operation") in {"logs", "prepare_weights"}
                 )
             ):
                 uncertain = False
@@ -11851,8 +11809,8 @@ def _load_json_file(path: str | None) -> Any:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
-def _read_private_token(token_file: str) -> str:
-    target = Path(token_file).absolute()
+def _read_private_token(token_file: Path) -> str:
+    target = token_file.absolute()
     st = target.lstat()
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o077):
         raise PermissionError(
@@ -11862,49 +11820,6 @@ def _read_private_token(token_file: str) -> str:
     if not token:
         raise ValueError("Token file is empty")
     return token
-
-
-def _load_node_credential(path: str | Path) -> dict[str, str]:
-    cred_path = Path(path).expanduser().absolute()
-    st = cred_path.lstat()
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise ValueError(
-            f"Node credential file must be a regular non-symlink file: {cred_path}"
-        )
-    if st.st_uid != os.geteuid() or (st.st_mode & 0o077):
-        raise ValueError(
-            f"Node credential file must have 0600 permissions owned by current user: {cred_path}"
-        )
-    raw = json.loads(cred_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError("Invalid node credential file format")
-    node_id = str(uuid.UUID(str(raw.get("node_id") or "")))
-    deployment = str(raw.get("deployment") or "").strip()
-    token = str(raw.get("token") or "").strip()
-    if not _DEPLOYMENT_RE.fullmatch(deployment) or len(token) < 32:
-        raise ValueError("Node credential file missing valid deployment or token")
-    return {"node_id": node_id, "deployment": deployment, "token": token}
-
-
-def _save_node_credential(
-    path: str | Path, *, node_id: str, deployment: str, token: str
-) -> Path:
-    cred_path = Path(path).expanduser().absolute()
-    _safe_private_dir(cred_path.parent)
-    payload = json.dumps(
-        {
-            "node_id": str(uuid.UUID(str(node_id))),
-            "deployment": deployment.strip(),
-            "token": token.strip(),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    from yoao._plugin_receipt import atomic_write_private
-
-    atomic_write_private(cred_path, payload + "\n", prefix=".node-cred-")
-    os.chmod(cred_path, 0o600)
-    return cred_path
 
 
 def _build_api_client(api_url: str, token: str) -> Any:
@@ -11930,12 +11845,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--token-file",
-        default=os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"),
-        help="0600 file containing scoped plugin deployer token",
+        type=Path,
+        help="0600 file containing scoped derived plugin deployer capability token",
     )
     parser.add_argument(
         "--node-credential-file",
-        default=os.environ.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"),
+        type=Path,
+        default=os.environ.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", "").strip()
+        or None,
         help="0600 JSON file containing persistent per-node identity {node_id, deployment, token}",
     )
     parser.add_argument(
@@ -12046,7 +11963,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
-    from yoao_host import verify_plugin_deployer_preflight
+    from yoao_host import read_paired_deployer_node, verify_plugin_deployer_preflight
+
+    if args.node_credential_file and args.token_file:
+        parser.error("--token-file cannot override a configured node credential")
 
     if args.allowed_build_roots is not None:
         raw_build_roots = args.allowed_build_roots
@@ -12058,25 +11978,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         raw_build_roots = str(default_pkg_dir)
 
+    credential_file = (
+        args.node_credential_file
+        or args.token_file
+        or deployer_cap_path(os.environ, runtime_cfg)
+    )
     preflight_env: dict[str, str] = {
+        "PLUGIN_DEPLOYER_DEPLOYMENT_NAME": args.deployment_name,
         "PLUGIN_DEPLOYER_STATE_ROOT": str(args.state_root),
         "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
         "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
     }
+    if credential_file is not None:
+        credential_file = credential_file.expanduser().absolute()
+        selector = (
+            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"
+            if args.node_credential_file is not None
+            else "YOAO_DEPLOYER_CAP_FILE"
+        )
+        preflight_env[selector] = str(credential_file)
     if raw_build_roots.strip():
         preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
-    if args.node_credential_file:
-        preflight_env["PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"] = str(
-            args.node_credential_file
-        )
-        preflight_env["PLUGIN_DEPLOYER_DEPLOYMENT_NAME"] = args.deployment_name
-    else:
-        if args.token_file:
-            preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE"] = str(args.token_file)
-        if os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip():
-            preflight_env["PLUGIN_DEPLOYER_RUNNER_TOKEN"] = os.environ[
-                "PLUGIN_DEPLOYER_RUNNER_TOKEN"
-            ]
     env_allow_no_docker = os.environ.get(
         "PLUGIN_DEPLOYER_ALLOW_NO_DOCKER", ""
     ).strip().lower() in {"1", "true", "yes"} or (
@@ -12121,33 +12043,35 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     gpu_slots = list(gpu_prober())
 
+    node_id = None
+    if args.node_credential_file is not None:
+        node = read_paired_deployer_node(
+            credential_file, deployment=args.deployment_name
+        )
+        node_id = node.node_id
+        token = node.token
+    else:
+        token = _read_private_token(credential_file)
+
     keyring_path = args.gpu_verify_keyring_file or os.environ.get(
         "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
     )
     if not keyring_path:
-        cred_anchor = args.node_credential_file or args.token_file
-        if cred_anchor:
-            sibling = Path(cred_anchor).parent / "gpu_lifecycle_verify_public_keys.json"
-            if sibling.is_file():
-                keyring_path = str(sibling)
+        for candidate in (
+            credential_file.parent / "gpu_lifecycle_verify_public_keys.json",
+            credential_file.parent.parent.parent
+            / "secrets"
+            / "gpu_lifecycle_verify_public_keys.json",
+            *(
+                (runtime_cfg.secrets_dir / "gpu_lifecycle_verify_public_keys.json",)
+                if runtime_cfg is not None
+                else ()
+            ),
+        ):
+            if candidate.is_file():
+                keyring_path = str(candidate)
+                break
     keyring = _load_json_file(keyring_path) or {}
-    node_id: str | None = None
-    if args.node_credential_file:
-        node_cred = _load_node_credential(args.node_credential_file)
-        if node_cred["deployment"] != args.deployment_name:
-            raise ValueError(
-                f"Node credential deployment ({node_cred['deployment']}) does not match --deployment-name ({args.deployment_name})"
-            )
-        node_id = node_cred["node_id"]
-        token = node_cred["token"]
-    elif args.token_file:
-        token = _read_private_token(args.token_file)
-    else:
-        token = os.environ.get("PLUGIN_DEPLOYER_RUNNER_TOKEN", "").strip()
-        if not token:
-            raise ValueError(
-                "Must configure --node-credential-file, --token-file, PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE, PLUGIN_DEPLOYER_RUNNER_TOKEN_FILE, or PLUGIN_DEPLOYER_RUNNER_TOKEN"
-            )
     client = _build_api_client(args.api_url, token)
 
     use_http = args.transport == "http" or (

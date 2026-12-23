@@ -45,24 +45,45 @@ export function PluginImageBuildModal({
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
   const buildNodes = useMemo(() => nodes.filter((node) => Boolean(node.build_enabled)), [nodes]);
 
-  const [selectedDeployment, setSelectedDeployment] = useState("");
+  const initialDefaultCatalog = (prefill?.catalogId ?? "rapidocr").trim().toLowerCase();
+  const initialDefaultDevice = prefill?.device ?? "cuda";
+  const initialNode =
+    (prefill?.deployment ? nodes.find((n) => n.deployment === prefill.deployment) : null) ??
+    buildNodes.find((n) => n.available) ??
+    buildNodes[0] ??
+    nodes.find((n) => n.available) ??
+    nodes[0] ??
+    null;
+  const initialRegistries = initialNode?.build_push_registries?.length
+    ? initialNode.build_push_registries
+    : (initialNode?.allowed_image_hosts ?? []);
+
+  const [selectedDeployment, setSelectedDeployment] = useState(prefill?.deployment ?? "");
   const [sourceMode, setSourceMode] = useState<"official_catalog" | "local_source" | "git_url">(
-    "official_catalog",
+    prefill?.sourceMode ?? "official_catalog",
   );
-  const [catalogId, setCatalogId] = useState("");
-  const [sourcePath, setSourcePath] = useState("");
-  const [gitUrl, setGitUrl] = useState("");
-  const [gitRef, setGitRef] = useState("");
-  const [subdir, setSubdir] = useState("");
-  const [dockerfile, setDockerfile] = useState("Dockerfile");
-  const [targetRegistry, setTargetRegistry] = useState("");
-  const [imageRepo, setImageRepo] = useState("");
-  const [imageTag, setImageTag] = useState("plugin-cuda-v1");
-  const [device, setDevice] = useState<"cuda" | "cpu">("cuda");
-  const [baseImage, setBaseImage] = useState("");
-  const [push, setPush] = useState(true);
-  const [injectSdk, setInjectSdk] = useState(true);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [catalogId, setCatalogId] = useState(initialDefaultCatalog);
+  const [sourcePath, setSourcePath] = useState(prefill?.sourcePath ?? "");
+  const [gitUrl, setGitUrl] = useState(prefill?.gitUrl ?? "");
+  const [gitRef, setGitRef] = useState(prefill?.gitRef ?? "");
+  const [subdir, setSubdir] = useState(prefill?.subdir ?? "");
+  const [dockerfile, setDockerfile] = useState(prefill?.dockerfile ?? "Dockerfile");
+  const [targetRegistry, setTargetRegistry] = useState(
+    prefill?.targetRegistry ?? initialRegistries[0] ?? "",
+  );
+  const [imageRepo, setImageRepo] = useState(
+    prefill?.imageRepo ?? `aap/${initialDefaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`,
+  );
+  const [imageTag, setImageTag] = useState(
+    prefill?.imageTag ?? `plugin-${initialDefaultDevice}-v1`,
+  );
+  const [device, setDevice] = useState<"cuda" | "cpu">(initialDefaultDevice);
+  const [baseImage, setBaseImage] = useState(prefill?.baseImage ?? "");
+  const [push, setPush] = useState(prefill?.push ?? true);
+  const [injectSdk, setInjectSdk] = useState(prefill?.injectSdk ?? true);
+  const [advancedOpen, setAdvancedOpen] = useState(
+    Boolean(prefill?.subdir || prefill?.baseImage || prefill?.gitRef),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
