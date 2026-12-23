@@ -228,9 +228,10 @@ jobs:
       - name: Start pinned MinIO for RC verification
         run: |
           python3 scripts/ci_minio_image.py prepare "$RUNNER_TEMP/rc-minio"
-          python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/rc-minio"
-          docker load -i "$RUNNER_TEMP/rc-minio/minio.tar"
-          docker compose --project-name "$RC_MINIO_PROJECT" --file .github/e2e-minio.yml up -d --wait
+          image_id=$(python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/rc-minio")
+          docker load --input "$RUNNER_TEMP/rc-minio/image.tar"
+          export YOAO_TEST_MINIO_IMAGE_ID="$image_id"
+          docker compose --project-name "$RC_MINIO_PROJECT" --file .github/e2e-minio.yml up --detach --pull never --wait --wait-timeout 30 minio
       - name: Fresh install inside built API image
         run: |
           mkdir -p "$RUNNER_TEMP/rc-checks"
