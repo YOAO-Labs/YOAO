@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-import uuid
-
-from fastapi import HTTPException
 import pytest
 
-from app.api.v1.files import UploadInitRequest, _infer_file_type, upload_init
+from app.api.v1.files import _infer_file_type
+from tests.factory import create_project
 
 
 @pytest.mark.parametrize(
@@ -29,18 +26,19 @@ def test_infer_file_type_classifies_point_clouds(
 
 
 @pytest.mark.asyncio
-async def test_direct_upload_init_rejects_video():
-    req = UploadInitRequest(
-        project_id=uuid.uuid4(),
-        file_name="clip.mp4",
-        content_type="video/mp4",
+async def test_direct_upload_init_rejects_video(httpx_client, db_session, super_admin):
+    actor, token = super_admin
+    project = await create_project(db_session, owner_id=actor.id)
+    await db_session.flush()
+
+    resp = await httpx_client.post(
+        "/api/v1/files/upload-init",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "project_id": str(project.id),
+            "file_name": "clip.mp4",
+            "content_type": "video/mp4",
+        },
     )
-    with pytest.raises(HTTPException) as exc_info:
-        await upload_init(
-            data=req,
-            request=SimpleNamespace(),
-            db=SimpleNamespace(),
-            current_user=SimpleNamespace(),
-        )
-    assert exc_info.value.status_code == 422
-    assert exc_info.value.detail["code"] == "video_direct_upload_unsupported"
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "video_direct_upload_unsupported"

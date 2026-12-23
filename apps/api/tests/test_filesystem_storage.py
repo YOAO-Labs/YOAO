@@ -3,18 +3,9 @@
 from __future__ import annotations
 
 import pytest
-import yoao_filesystem_read
 
 from app.config import settings
 from app.services import filesystem_storage as fs
-
-
-def test_reexports_shared_exception_and_helpers():
-    assert fs.FilesystemStorageError is yoao_filesystem_read.FilesystemStorageError
-    assert fs.relative_path is yoao_filesystem_read.relative_path
-    assert fs.host_identity is yoao_filesystem_read.host_identity
-    assert fs.file_observation is yoao_filesystem_read.file_observation
-    assert fs.MAX_ENTRIES == yoao_filesystem_read.MAX_ENTRIES
 
 
 def test_root_not_configured_semantics(monkeypatch):

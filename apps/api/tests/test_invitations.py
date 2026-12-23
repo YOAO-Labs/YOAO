@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 from fastapi import HTTPException, Request
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.group import Group
@@ -605,3 +607,36 @@ async def test_rolling_invitation_quota_boundary_is_inclusive_and_actor_scoped(
         {"actor_id": actor.id, "now": now},
     )
     assert reached is (offset_us >= 0)
+
+
+async def test_user_invitations_accept_and_revoke_mutually_exclusive(
+    db_session, super_admin
+):
+    admin, _ = super_admin
+    inv_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    await db_session.execute(
+        text(
+            "INSERT INTO public.user_invitations "
+            "(id, email, role, token, expires_at, invited_by, accepted_at) "
+            "VALUES (:id, :email, 'employee', :tok, :exp, :inv, :now)"
+        ),
+        {
+            "id": inv_id,
+            "email": f"inv-{inv_id.hex[:8]}@test.local",
+            "tok": uuid.uuid4().hex + uuid.uuid4().hex[:16],
+            "exp": now + timedelta(days=3),
+            "inv": admin.id,
+            "now": now,
+        },
+    )
+    await db_session.flush()
+
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "UPDATE public.user_invitations SET revoked_at = :now WHERE id = :id"
+                ),
+                {"id": inv_id, "now": now},
+            )

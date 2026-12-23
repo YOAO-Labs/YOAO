@@ -13,6 +13,7 @@ from PIL import Image
 
 from app.db.models.annotation import Annotation
 from app.db.models.async_job import AsyncJob
+from app.db.models.project import Project
 from app.db.models.training_dataset import TrainingDatasetVersion
 from app.schemas.training_dataset import TrainingDatasetSelection
 from app.services import training_dataset_data
@@ -822,3 +823,35 @@ def test_task_aliases_merge_semantically_and_conflicts_fail():
         TrainingDatasetSelection(task="detect", task_type="segmentation")
     with pytest.raises(ValidationError):
         TrainingDatasetSelection(task="aap")
+
+
+@pytest.mark.asyncio
+async def test_training_freeze_rejects_non_image_projects_explicitly(
+    db_session, super_admin
+):
+    """Per plan pending decision: keep existing image-only training contract and explicitly reject non-image."""
+    from app.services import training_datasets
+
+    actor = super_admin[0]
+    for dtype in ("video", "lidar"):
+        proj = Project(
+            id=uuid.uuid4(),
+            display_id=f"PRJ-{uuid.uuid4().hex[:6]}",
+            name=f"train-{dtype}-{uuid.uuid4().hex[:6]}",
+            type_label=dtype,
+            type_key=dtype,
+            data_type=dtype,
+            scene_mode=False,
+            owner_id=actor.id,
+        )
+        db_session.add(proj)
+        await db_session.flush()
+        with pytest.raises(TrainingDatasetError) as exc:
+            await training_datasets._freeze_selection(
+                db_session,
+                proj,
+                training_datasets.TrainingDatasetSelection(),
+                actor_id=actor.id,
+                authority=None,
+            )
+        assert exc.value.code == "unsupported_project"

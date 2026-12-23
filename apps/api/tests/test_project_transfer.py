@@ -1,26 +1,31 @@
-"""Ownership-transfer endpoint regressions.
-
-The transfer endpoint previously read the project and the target role without
-any lock; it now serializes with platform-role changes through the shared
-account -> project locking order, so a concurrent demotion and ownership
-transfer cannot interleave into an unmanageable owner state (review comment:
-"serialize role demotion with ownership transfer").
-"""
+"""Ownership-transfer endpoint, transaction-phase, and concurrent lock-order regressions."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
-import secrets
+from types import SimpleNamespace
 import uuid
 
+from fastapi import HTTPException
 import httpx
 import pytest
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from yoao_workspace_contract.project_query_contract import ProjectQueryProjectionMissing
 
+from app.application import project_workspace
+from app.application.project_workspace import transfer_project_owner
 from app.core.security import create_access_token
 from app.db.models.project import Project
+from app.db.models.project_member import ProjectMember
+from app.db.models.task import Task
+from app.db.models.task_batch import TaskBatch
+from app.db.models.task_lock import TaskLock
+from app.db.models.user import User
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.user_lifecycle_service import change_platform_role_direct
+from app.services.workspace_project_query import execute_project_query
 from tests.factory import create_project, create_user
 
 pytestmark = pytest.mark.asyncio
@@ -99,55 +104,82 @@ async def test_transfer_requires_active_target(db_session, httpx_client, super_a
     assert response.status_code == 404
 
 
-@pytest.mark.skipif(
-    os.getenv("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1"
-    or os.getenv("AAP_IDENTITY_PLATFORM_ROLE_LIVE_ACCEPTANCE") != "1",
-    reason="requires the owned platform-role Identity verifier",
-)
-async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
-    test_engine, monkeypatch
-):
-    from app.application import project_workspace
-    from app.config import settings
-    from app.modules.identity.platform_role_contract import (
-        PlatformRoleFailure,
-        decode_platform_role_request,
-    )
-    from app.services.identity_gateway import IdentityGateway
-    from app.services.identity_platform_role_commands import (
-        IdentityPlatformRoleCommands,
-    )
-    from tests.identity_role_test_support import (
-        _cleanup_platform_roles,
-        _dsn,
-        _platform_role_request,
-        _role_token,
-        _user_snapshot,
-        _world,
+def _dummy_request(target_id: uuid.UUID) -> SimpleNamespace:
+    return SimpleNamespace(
+        method="PATCH",
+        url=SimpleNamespace(path=f"/api/v1/users/{target_id}/role"),
+        headers={},
+        client=SimpleNamespace(host="127.0.0.1"),
+        state=SimpleNamespace(request_id=str(uuid.uuid4())),
     )
 
-    maker, actor_id = await _world(test_engine)
+
+async def _user_role(maker, user_id: uuid.UUID) -> str:
+    async with maker() as db:
+        return str(
+            await db.scalar(
+                text("SELECT role FROM public.users WHERE id = :id"),
+                {"id": user_id},
+            )
+        )
+
+
+async def _cleanup_transfer_world(
+    maker, *, user_ids: list[uuid.UUID], project_ids: list[uuid.UUID]
+) -> None:
+    async with maker.begin() as db:
+        assert (await db.scalar(text("SELECT current_database()"))).endswith("_test")
+        await db.execute(text("SET LOCAL app.allow_audit_update='true'"))
+        await db.execute(
+            text(
+                "DELETE FROM public.audit_logs WHERE actor_id=ANY(CAST(:users AS uuid[])) "
+                "OR target_id=ANY(CAST(:targets AS text[]))"
+            ),
+            {"users": user_ids, "targets": [str(value) for value in user_ids]},
+        )
+        if project_ids:
+            await db.execute(
+                text(
+                    "DELETE FROM public.workspace_owner_transfer_operation_receipts "
+                    "WHERE project_id=ANY(CAST(:projects AS uuid[]))"
+                ),
+                {"projects": project_ids},
+            )
+            task_ids = select(Task.id).where(Task.project_id.in_(project_ids))
+            await db.execute(
+                delete(TaskLock).where(
+                    TaskLock.user_id.in_(user_ids) | TaskLock.task_id.in_(task_ids)
+                )
+            )
+            await db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
+            await db.execute(
+                delete(TaskBatch).where(TaskBatch.project_id.in_(project_ids))
+            )
+            await db.execute(
+                delete(ProjectMember).where(
+                    ProjectMember.user_id.in_(user_ids)
+                    | ProjectMember.project_id.in_(project_ids)
+                )
+            )
+            await db.execute(delete(Project).where(Project.id.in_(project_ids)))
+        await db.execute(delete(User).where(User.id.in_(user_ids)))
+
+
+async def test_transfer_and_role_demotion_preserve_owner_lock_orders(test_engine):
+    maker = async_sessionmaker(test_engine, expire_on_commit=False)
     suffix = uuid.uuid4().hex
-    user_ids = [actor_id]
-    project_ids = []
-    operation_ids = []
+    user_ids: list[uuid.UUID] = []
+    project_ids: list[uuid.UUID] = []
     transfer_task = None
     project_lock_acquired = asyncio.Event()
     release_project_lock = asyncio.Event()
-    transfer_actor = None
     held_project_id = None
 
-    async def committed_transfer(project_id, new_owner_id):
+    async def committed_transfer(actor: IdentityActorFacts, project_id, new_owner_id):
         async with maker.begin() as db:
             project = await project_workspace.transfer_project_owner(
                 db,
-                actor=IdentityActorFacts(
-                    id=transfer_actor.id,
-                    name=transfer_actor.name,
-                    email=transfer_actor.email,
-                    role=transfer_actor.role,
-                    is_active=transfer_actor.is_active,
-                ),
+                actor=actor,
                 project_id=project_id,
                 new_owner_id=new_owner_id,
             )
@@ -156,9 +188,19 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
                 await asyncio.wait_for(release_project_lock.wait(), timeout=15)
             return project.new_owner_id
 
+    async def demote(actor: IdentityActorFacts, target_id: uuid.UUID) -> dict:
+        async with maker() as db:
+            return await change_platform_role_direct(
+                db,
+                actor=actor,
+                request=_dummy_request(target_id),
+                target_user_id=target_id,
+                requested_role="employee",
+            )
+
     try:
         async with maker.begin() as db:
-            transfer_actor = await create_user(
+            operator = await create_user(
                 db,
                 "super_admin",
                 f"write-fence-transfer-actor-{suffix}@example.test",
@@ -196,7 +238,7 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
             )
             user_ids.extend(
                 [
-                    transfer_actor.id,
+                    operator.id,
                     demotion_first.id,
                     first_receiver.id,
                     transfer_first.id,
@@ -205,87 +247,189 @@ async def test_transfer_and_native_role_demotion_preserve_owner_lock_orders(
             )
             project_ids.extend([demotion_project.id, transfer_project.id])
 
-        secret = secrets.token_urlsafe(32)
-        actor_token = _role_token(actor_id, "super_admin", secret)
-        first_request = _platform_role_request(
-            "change_platform_role",
-            actor_token,
-            demotion_first.id,
-            "employee",
+        actor = IdentityActorFacts(
+            id=operator.id,
+            name=operator.name,
+            email=operator.email,
+            role="super_admin",
+            is_active=True,
         )
-        first_operation = uuid.UUID(first_request["operation_id"])
-        operation_ids.append(first_operation)
-        monkeypatch.setattr(
-            settings,
-            "identity_platform_role_database_url",
-            _dsn("PLATFORM_ROLE", test_engine),
-        )
-        monkeypatch.setattr(settings, "identity_platform_role_database_url_file", "")
-        commands = IdentityPlatformRoleCommands(
-            None,
-            IdentityGateway(
-                signing_secret=secret, auth_database_url=_dsn("AUTH", test_engine)
-            ),
-        )
-        first_request = decode_platform_role_request(first_request)
-        with pytest.raises(PlatformRoleFailure) as blocked:
-            await commands.execute(first_request)
-        assert blocked.value.code == "platform_role_change_blocked"
+
+        with pytest.raises(HTTPException) as blocked:
+            await demote(actor, demotion_first.id)
         assert blocked.value.status_code == 409
-        assert blocked.value.detail == {
-            "reason": "platform_role_change_blocked",
-            "blockers": ["账号仍是项目负责人，请先转移项目后变更平台角色"],
-        }
-        assert (await _user_snapshot(maker, demotion_first.id))[
-            "role"
-        ] == "project_admin"
+        assert blocked.value.detail["reason"] == "platform_role_change_blocked"
+        assert await _user_role(maker, demotion_first.id) == "project_admin"
+
         assert (
-            await committed_transfer(demotion_project.id, first_receiver.id)
+            await committed_transfer(actor, demotion_project.id, first_receiver.id)
             == first_receiver.id
         )
-        demotion = await commands.execute(first_request)
-        assert demotion.ok is True
-        assert demotion.data.user.role == "employee"
-        assert (await _user_snapshot(maker, demotion_first.id))["role"] == "employee"
+        demoted = await demote(actor, demotion_first.id)
+        assert demoted["role"] == "employee"
+        assert await _user_role(maker, demotion_first.id) == "employee"
 
-        second_request = _platform_role_request(
-            "change_platform_role",
-            actor_token,
-            transfer_first.id,
-            "employee",
-        )
-        second_operation = uuid.UUID(second_request["operation_id"])
-        operation_ids.append(second_operation)
         held_project_id = transfer_project.id
         transfer_task = asyncio.create_task(
-            committed_transfer(transfer_project.id, second_receiver.id)
+            committed_transfer(actor, transfer_project.id, second_receiver.id)
         )
         await asyncio.wait_for(project_lock_acquired.wait(), timeout=10)
-        second_request = decode_platform_role_request(second_request)
-        with pytest.raises(PlatformRoleFailure) as busy:
-            await commands.execute(second_request)
-        assert busy.value.code == "project_busy"
+        with pytest.raises(HTTPException) as busy:
+            await demote(actor, transfer_first.id)
         assert busy.value.status_code == 409
-        assert busy.value.detail == {"reason": "project_busy"}
-        assert (await _user_snapshot(maker, transfer_first.id))[
-            "role"
-        ] == "project_admin"
+        assert await _user_role(maker, transfer_first.id) == "project_admin"
+
         release_project_lock.set()
         transferred_owner = await asyncio.wait_for(transfer_task, timeout=20)
         transfer_task = None
         assert transferred_owner == second_receiver.id
-        raced_demotion = await commands.execute(second_request)
-        assert raced_demotion.ok is True
-        assert raced_demotion.data.user.role == "employee"
-        assert (await _user_snapshot(maker, transfer_first.id))["role"] == "employee"
+        raced_demotion = await demote(actor, transfer_first.id)
+        assert raced_demotion["role"] == "employee"
+        assert await _user_role(maker, transfer_first.id) == "employee"
     finally:
         release_project_lock.set()
         if transfer_task is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(transfer_task, timeout=20)
-        await _cleanup_platform_roles(
+        await _cleanup_transfer_world(
             maker,
             user_ids=user_ids,
             project_ids=project_ids,
-            operation_ids=operation_ids,
         )
+
+
+@contextlib.asynccontextmanager
+async def _transfer_phase_world(test_engine):
+    maker = async_sessionmaker(test_engine, expire_on_commit=False)
+    ids: list[uuid.UUID] = []
+    project_id = None
+    try:
+        async with maker.begin() as db:
+            for role in ("super_admin", "project_admin", "project_admin"):
+                user = await create_user(
+                    db, role, f"transfer-query-{uuid.uuid4().hex}@example.test", role
+                )
+                ids.append(user.id)
+            project = await create_project(db, owner_id=ids[1], name="Before commit")
+            project_id = project.id
+        actor = IdentityActorFacts(
+            id=ids[0],
+            name="Accepted actor",
+            email="accepted@example.test",
+            role="super_admin",
+            is_active=True,
+        )
+        yield maker, actor, project_id, ids[1], ids[2]
+    finally:
+        async with maker.begin() as db:
+            if project_id is not None:
+                await db.execute(
+                    text(
+                        "DELETE FROM public.workspace_owner_transfer_operation_receipts "
+                        "WHERE project_id=:id"
+                    ),
+                    {"id": project_id},
+                )
+                await db.execute(delete(Project).where(Project.id == project_id))
+            if ids:
+                await db.execute(delete(User).where(User.id.in_(ids)))
+
+
+async def test_precommit_decode_failure_keeps_caller_transfer_uncommitted(test_engine):
+    async with _transfer_phase_world(test_engine) as (maker, actor, target, old, new):
+        async with maker.begin() as db:
+            await db.execute(
+                text(
+                    "UPDATE public.projects SET due_date=DATE '10000-01-01' WHERE id=:id"
+                ),
+                {"id": target},
+            )
+        async with maker() as caller:
+            with pytest.raises(ValueError, match="10000"):
+                await transfer_project_owner(
+                    caller, actor=actor, project_id=target, new_owner_id=new
+                )
+            assert caller.in_transaction()
+            async with maker() as observer:
+                assert (
+                    await observer.scalar(
+                        text("SELECT owner_id FROM public.projects WHERE id=:id"),
+                        {"id": target},
+                    )
+                    == old
+                )
+            await caller.rollback()
+        async with maker() as observer:
+            assert (
+                await observer.scalar(
+                    text(
+                        "SELECT count(*) FROM public.workspace_owner_transfer_operation_receipts "
+                        "WHERE project_id=:id"
+                    ),
+                    {"id": target},
+                )
+                == 0
+            )
+
+
+@pytest.mark.parametrize("mutation", ["rename", "delete", "temporal_extreme"])
+async def test_accepted_transfer_projection_rereads_after_commit_without_reauthorization(
+    test_engine, mutation
+):
+    async with _transfer_phase_world(test_engine) as (maker, actor, target, _old, new):
+        async with maker() as caller:
+            evidence = await transfer_project_owner(
+                caller, actor=actor, project_id=target, new_owner_id=new
+            )
+            await caller.commit()
+        async with maker.begin() as observer:
+            await observer.execute(
+                text("UPDATE public.users SET role='employee' WHERE id=:id"),
+                {"id": actor.id},
+            )
+            if mutation == "delete":
+                await observer.execute(delete(Project).where(Project.id == target))
+            elif mutation == "temporal_extreme":
+                await observer.execute(
+                    text(
+                        "UPDATE public.projects SET due_date=DATE '10000-01-01' WHERE id=:id"
+                    ),
+                    {"id": target},
+                )
+            else:
+                await observer.execute(
+                    text("UPDATE public.projects SET name='After commit' WHERE id=:id"),
+                    {"id": target},
+                )
+
+        async def projection():
+            async with maker() as caller:
+                return await execute_project_query(
+                    caller,
+                    operation="get_project_projection",
+                    actor=actor,
+                    target_id=target,
+                    projection_evidence=evidence,
+                )
+
+        if mutation == "delete":
+            with pytest.raises(
+                (ProjectQueryProjectionMissing, HTTPException)
+            ) as missing:
+                await projection()
+            if isinstance(missing.value, HTTPException):
+                assert missing.value.status_code == 404
+        elif mutation == "temporal_extreme":
+            with pytest.raises(ValueError, match="10000"):
+                await projection()
+        else:
+            result = await projection()
+            assert result["name"] == "After commit" and result["owner_id"] == new
+            async with maker() as observer:
+                assert (
+                    await observer.scalar(
+                        text("SELECT owner_id FROM public.projects WHERE id=:id"),
+                        {"id": target},
+                    )
+                    == new
+                )

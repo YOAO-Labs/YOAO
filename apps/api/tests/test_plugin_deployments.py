@@ -1,4 +1,4 @@
-"""Tests for Slice 4 controlled plugin container deployment queue, API RBAC, and host runner."""
+"""Tests for controlled plugin container deployment queue, API RBAC, and host runner."""
 
 from __future__ import annotations
 
@@ -1627,7 +1627,7 @@ def _ocr_image_manifest(image: str, device: str) -> dict:
     }
 
 
-def test_p2a_cuda_without_gpu_refused_port_conflict_and_failure_cleanup(
+def test_cuda_without_gpu_refused_port_conflict_and_failure_cleanup(
     tmp_path, monkeypatch
 ):
     import yoao.plugin_deployment as pd
@@ -1790,7 +1790,7 @@ def test_p2a_cuda_without_gpu_refused_port_conflict_and_failure_cleanup(
     assert shared_weights.is_file()
 
 
-def test_p2a_lan_official_auto_approves_assets_and_rejects_tampered_weights(
+def test_lan_official_auto_approves_assets_and_rejects_tampered_weights(
     tmp_path,
 ):
     import hashlib
@@ -1869,7 +1869,7 @@ def test_p2a_lan_official_auto_approves_assets_and_rejects_tampered_weights(
         )
 
 
-def test_p2a_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspection(
+def test_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspection(
     tmp_path, monkeypatch
 ):
     import subprocess
@@ -1950,7 +1950,7 @@ def test_p2a_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspectio
     assert store.status()["requires_inspection"] is True
 
 
-def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
+def test_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
     import yoao._plugin_uv as uv_mod
 
     runner_mod = _load_runner_module()
@@ -2224,7 +2224,7 @@ def test_p2b_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_p2a_submit_job_resolves_tag_to_digest_and_rejects_spoofed_official_tier(
+async def test_submit_job_resolves_tag_to_digest_and_rejects_spoofed_official_tier(
     tmp_path, monkeypatch
 ):
     from fastapi import FastAPI
@@ -2393,7 +2393,7 @@ async def test_p2a_submit_job_resolves_tag_to_digest_and_rejects_spoofed_officia
         assert official_job["payload"]["auto_approve_official_assets"] is True
 
 
-def test_p2a_runner_tag_resolution_post_activation_verification_and_restart_reconcile(
+def test_runner_tag_resolution_post_activation_verification_and_restart_reconcile(
     tmp_path, monkeypatch
 ):
     import yoao.plugin_deployment as pd_mod
@@ -3027,7 +3027,7 @@ def test_runner_recovers_only_confirmed_local_container_restart(
         assert receipt["requires_inspection"]
 
 
-def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_shared_weights(
+def test_local_plugin_deployment_uninstall_order_preserves_inspection_and_shared_weights(
     tmp_path, active_local_container
 ):
     from yoao.errors import SDKError
@@ -3089,7 +3089,7 @@ def test_p2a_local_plugin_deployment_uninstall_order_preserves_inspection_and_sh
 
 
 @pytest.mark.asyncio
-async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled_roots_end_to_end(
+async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roots_end_to_end(
     tmp_path, monkeypatch
 ):
     from fastapi import FastAPI
@@ -3354,7 +3354,7 @@ async def test_p2b_docker_free_runner_http_heartbeat_capabilities_and_controlled
         assert not accepted["auto_approve_official_assets"]
 
 
-def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_preserves_inspection_on_retire(
+def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_preserves_inspection_on_retire(
     tmp_path, monkeypatch
 ):
     import yoao._plugin_uv as uv_mod
@@ -3661,7 +3661,7 @@ def test_p2b_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and
 
 
 @pytest.mark.asyncio
-async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_container_id(
+async def test_postgres_typed_uv_process_identity_and_strict_64_hex_container_id(
     db_session,
     httpx_client,
     super_admin,
@@ -4119,7 +4119,7 @@ async def test_p2b_bo0569_postgres_typed_uv_process_identity_and_strict_64_hex_c
             )
 
 
-def test_r3_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_container_and_pid_reuse(
+def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_container_and_pid_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R3: Stale queued stop/retire jobs from an older session cannot disable or signal a restarted process."""

@@ -791,3 +791,25 @@ async def test_publication_skips_busy_business_locks_without_waiting_for_its_cal
         entry = await record(world)
         assert entry.state == "deleting" and not entry.uncertain_write
     assert await cache.purge(world.factory, entry.id) == "removed"
+
+
+async def test_original_cache_purge_expires_stale_readers_before_counting_and_quarantines_drift(
+    cache_world,
+):
+    world = cache_world
+    assert await fill(world) == "stored"
+    entry = await record(world)
+
+    async with world.factory() as db:
+        db.add(
+            ReadLease(
+                id=uuid.uuid4(),
+                entry_id=entry.id,
+                expires_at=cache.now() - timedelta(minutes=1),
+            )
+        )
+        await db.commit()
+
+    assert await cache.retire(world.factory, entry.id)
+    assert await cache.purge(world.factory, entry.id) == "removed"
+    assert await record(world) is None

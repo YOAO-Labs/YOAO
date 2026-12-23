@@ -167,6 +167,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Workflow naming check
         run: node scripts/checks/check-workflow-names.mjs --strict
+      - name: API test hygiene check
+        run: python3 scripts/checks/check_api_test_hygiene.py
       - name: Prettier format check (docs scope)
         if: needs.plan.outputs.lint-scope == 'docs'
         run: pnpm format:prettier:check
@@ -391,7 +393,7 @@ jobs:
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
             packages+=(ffmpeg)
           fi
-          if [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ]; then
+          if [ ! -x "$pg_bin/psql" ] || [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ]; then
             packages+=(postgresql-client-16)
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
@@ -400,6 +402,7 @@ jobs:
           echo "$pg_bin" >> "$GITHUB_PATH"
           ffmpeg -version
           ffprobe -version
+          "$pg_bin/psql" --version
           "$pg_bin/pg_dump" --version
           "$pg_bin/pg_restore" --version
       - uses: ./.github/actions/setup-backend-test-python

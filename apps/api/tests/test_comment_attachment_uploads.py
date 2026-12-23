@@ -27,7 +27,9 @@ from app.db.models.task import Task
 from app.services import comment_attachment_authority as authority
 from app.services import comment_attachment_storage as storage
 from app.services import comment_attachment_uploads as uploads, storage_access
-from tests.test_comment_polish import _seed_project_with_annotation
+from tests.test_annotation_comment_validation_and_access import (
+    _seed_project_with_annotation,
+)
 
 
 def bearer(token):

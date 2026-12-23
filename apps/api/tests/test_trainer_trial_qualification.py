@@ -955,7 +955,7 @@ async def test_pg_inplace_retry_candidate_upgrade_preservation_and_executor_tria
 
 
 @pytest.mark.asyncio
-async def test_r10_local_process_trial_requires_discovered_plugin_on_online_executor() -> (
+async def test_local_process_trial_requires_discovered_plugin_on_online_executor() -> (
     None
 ):
     from types import SimpleNamespace

@@ -11,7 +11,12 @@ import pytest
 from app.db.models.async_job import AsyncJob
 from app.db.models.training_preview import TrainingPreview, TrainingPreviewResourceLease
 from app.db.models.training_run import TrainingResourceLease
-from app.schemas.training_preview import PreviewClaim, PreviewFinish, PreviewUploads
+from app.schemas.training_preview import (
+    PreviewClaim,
+    PreviewFinish,
+    PreviewRecovery,
+    PreviewUploads,
+)
 from app.schemas.training_run import ExecutorFence
 from app.services import training_artifacts
 from app.services import training_previews as service
@@ -1145,3 +1150,112 @@ async def test_slow_expired_storage_cleanup_does_not_block_active_cpu_heartbeat(
                     )
                 )
             await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_training_preview_persists_lost_forbids_lost_to_cancelling_and_supports_recover_and_force_release(
+    db_session, super_admin, httpx_client, training_config, preview_objects
+):
+    _project, _dataset, path, headers, body = await preview(
+        db_session, httpx_client, super_admin, create=False
+    )
+    executor_headers = {"x-training-executor-token": PREVIEW_TOKEN}
+    claim = claim_body()
+
+    created = await httpx_client.post(path, headers=headers, json=body)
+    assert created.status_code == 202, created.text
+    preview_id = uuid.UUID(created.json()["id"])
+    claimed = await httpx_client.post(
+        "/api/v1/internal/training/previews/claim",
+        headers=executor_headers,
+        json=claim.model_dump(mode="json"),
+    )
+    assert claimed.status_code == 200 and claimed.json()["assignment"] is not None
+    assignment = claimed.json()["assignment"]
+
+    row = await db_session.get(TrainingPreview, preview_id)
+    row.heartbeat_at = service.now() - timedelta(minutes=5)
+    await db_session.flush()
+
+    resp = await httpx_client.get(f"{path}/{preview_id}", headers=headers)
+    assert resp.status_code == 200 and resp.json()["status"] == "lost"
+    await db_session.refresh(row)
+    assert row.status == "lost"
+
+    cancel_resp = await httpx_client.post(
+        f"{path}/{preview_id}/cancel", headers=headers
+    )
+    assert cancel_resp.status_code == 200
+    await db_session.refresh(row)
+    assert row.status == "lost"
+
+    recovery_boot = uuid.uuid4()
+    recover_payload = PreviewRecovery(
+        **fence(claim, assignment),
+        recovery_boot_id=recovery_boot,
+        exclusive_resource_confirmed=True,
+        process_exited=True,
+        status="failed",
+        error_message="executor rebooted after lost preview",
+    ).model_dump(mode="json")
+    rec_resp = await httpx_client.post(
+        f"/api/v1/internal/training/previews/{preview_id}/recover",
+        headers=executor_headers,
+        json=recover_payload,
+    )
+    assert rec_resp.status_code == 200, rec_resp.text
+    assert rec_resp.json()["recovered"] is True
+    await db_session.refresh(row)
+    assert row.status == "cancelled"
+    assert row.completed_at is not None
+
+    lease = await db_session.get(TrainingPreviewResourceLease, service.resource_id())
+    assert lease.preview_id is None
+    epoch_before = lease.fence_epoch
+
+    body2 = {**body, "request_id": str(uuid.uuid4())}
+    created2 = await httpx_client.post(path, headers=headers, json=body2)
+    assert created2.status_code == 202, created2.text
+    preview2_id = uuid.UUID(created2.json()["id"])
+    claim2 = claim_body()
+    claimed2 = await httpx_client.post(
+        "/api/v1/internal/training/previews/claim",
+        headers=executor_headers,
+        json=claim2.model_dump(mode="json"),
+    )
+    assert claimed2.status_code == 200 and claimed2.json()["assignment"] is not None
+    await db_session.refresh(lease)
+    assert lease.preview_id == preview2_id
+    assert lease.fence_epoch == epoch_before + 1
+
+    stale = await httpx_client.post(
+        "/api/v1/admin/training/preview-leases/force-release",
+        headers=headers,
+        json={
+            "resource_id": service.resource_id(),
+            "expected_preview_id": str(preview2_id),
+            "expected_fence_epoch": lease.fence_epoch - 1,
+            "reason": "stale epoch check",
+        },
+    )
+    assert stale.status_code == 409
+
+    forced = await httpx_client.post(
+        "/api/v1/admin/training/preview-leases/force-release",
+        headers=headers,
+        json={
+            "resource_id": service.resource_id(),
+            "expected_preview_id": str(preview2_id),
+            "expected_fence_epoch": lease.fence_epoch,
+            "reason": "operator cleared wedged CPU slot",
+        },
+    )
+    assert forced.status_code == 200, forced.text
+    data = forced.json()
+    assert data["released_preview_id"] == str(preview2_id)
+    assert data["fence_epoch"] == epoch_before + 2
+    await db_session.refresh(lease)
+    assert lease.preview_id is None
+    row2 = await db_session.get(TrainingPreview, preview2_id)
+    assert row2.status == "failed"
+    assert row2.completed_at is not None

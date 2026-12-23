@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.security import create_access_token
 from app.db.models.project_member import ProjectMember
@@ -314,3 +315,65 @@ async def test_reviewer_and_owner_roles_use_separate_receivers(
     assert committed.status_code == 200, committed.text
     await db_session.refresh(project)
     assert project.owner_id == owner_receiver.id
+
+
+async def test_users_account_status_sync_and_cross_column_checks(db_session):
+    uid = uuid.uuid4()
+    user = User(
+        id=uid,
+        email=f"ism3-{uid.hex[:8]}@test.local",
+        name="ISM3 User",
+        password_hash="x" * 60,
+        role="employee",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    await db_session.refresh(user)
+    assert user.account_status == "active"
+
+    user.deactivation_scheduled_at = datetime.now(timezone.utc) + timedelta(days=7)
+    await db_session.flush()
+    await db_session.refresh(user)
+    assert user.account_status == "pending_deactivation"
+
+    user.is_active = False
+    user.disabled_kind = "suspended"
+    user.deactivation_scheduled_at = None
+    await db_session.flush()
+    await db_session.refresh(user)
+    assert user.account_status == "suspended"
+
+    user.disabled_kind = "deleted"
+    await db_session.flush()
+    await db_session.refresh(user)
+    assert user.account_status == "deleted"
+
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "UPDATE public.users SET account_status = 'active' WHERE id = :id"
+                ),
+                {"id": uid},
+            )
+
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "UPDATE public.users "
+                    "SET is_active = true, disabled_kind = 'suspended' WHERE id = :id"
+                ),
+                {"id": uid},
+            )
+
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "UPDATE public.users "
+                    "SET deactivation_scheduled_at = now() WHERE id = :id"
+                ),
+                {"id": uid},
+            )

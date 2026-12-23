@@ -209,6 +209,10 @@ def apply_migrations(test_db_url: str):
     目标库身份已由 _resolve_test_db_url / _validate_test_db_target 守卫校验；
     下面打印库名仅作人工核对，不构成安全边界。
     """
+    _upgrade_database(test_db_url)
+
+
+def _upgrade_database(test_db_url: str) -> None:
     from alembic.config import Config
     from alembic import command
     from sqlalchemy.engine import make_url
@@ -218,7 +222,23 @@ def apply_migrations(test_db_url: str):
     alembic_cfg = Config("alembic.ini")
     alembic_cfg.set_main_option("sqlalchemy.url", test_db_url)
     command.upgrade(alembic_cfg, "head")
-    yield
+
+
+@pytest.fixture(scope="session")
+def grant_database_url():
+    from tests.grant_script import disposable_grant_database
+
+    with disposable_grant_database() as url:
+        yield url
+
+
+@pytest.fixture
+async def grant_engine(grant_database_url):
+    engine = create_async_engine(grant_database_url, hide_parameters=True)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -419,20 +439,6 @@ def app_module():
     from app.main import app
 
     return app
-
-
-@pytest.fixture(scope="session")
-def native_signer(tmp_path_factory):
-    """The real Source Native signer for independent-process Native proofs."""
-    if os.environ.get("AAP_MODULE_DATA_ROLE_ACCEPTANCE") != "1":
-        pytest.skip("requires the disposable module-data verifier resources")
-    from tests.native_signer_support import start_native_signer
-
-    signer = start_native_signer(tmp_path_factory.mktemp("native-signer"))
-    try:
-        yield signer
-    finally:
-        signer.close()
 
 
 class _MediaJobDispatcherStub:

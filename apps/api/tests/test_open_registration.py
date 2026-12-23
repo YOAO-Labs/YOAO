@@ -5,8 +5,9 @@ import pytest
 from sqlalchemy import delete, text
 
 from app.config import settings
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, hash_password
 from app.db.models.system_setting import SystemSetting
+from app.db.models.user import User
 from tests.identity_recovery_helpers import (
     credential_mail_capture as credential_mail_capture,
 )
@@ -161,3 +162,41 @@ async def test_registration_requires_delivered_verification_link_before_login(
     )
     assert updated.status_code == 200
     assert decode_access_token(updated.json()["access_token"])["role"] == "viewer"
+
+
+async def test_existing_unverified_account_login_respects_verification_toggle(
+    httpx_client, db_session, monkeypatch
+):
+    email = "unverified-existing@example.test"
+    password = "UnverifiedLogin42"
+    user = User(
+        email=email,
+        name="Unverified Existing",
+        password_hash=hash_password(password),
+        role="employee",
+        is_active=True,
+        email_verified_at=None,
+        last_login_at=None,
+    )
+    db_session.add(user)
+    await db_session.flush()
+
+    monkeypatch.setattr(settings, "require_email_verification", True)
+    blocked = await httpx_client.post(
+        f"{_AUTH}/login", json={"email": email, "password": password}
+    )
+    assert blocked.status_code == 400
+    assert blocked.json()["detail"]["code"] == "email_not_verified"
+    await db_session.refresh(user)
+    assert user.last_login_at is None
+
+    monkeypatch.setattr(settings, "require_email_verification", False)
+    allowed = await httpx_client.post(
+        f"{_AUTH}/login", json={"email": email, "password": password}
+    )
+    assert allowed.status_code == 200, allowed.text
+    token = allowed.json()["access_token"]
+    assert decode_access_token(token)["sub"] == str(user.id)
+    await db_session.refresh(user)
+    assert user.last_login_at is not None
+    assert user.email_verified_at is None

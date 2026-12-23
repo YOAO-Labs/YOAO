@@ -115,8 +115,7 @@
         "apps/api/app/workers/media.py",
         "apps/web/src/pages/Workbench/stage/Video*.tsx",
         "apps/web/src/pages/Workbench/stage/video*.ts",
-        "apps/web/src/pages/Workbench/stage/useVideo*.ts",
-        "apps/api/tests/test_video_workbench.py"
+        "apps/web/src/pages/Workbench/stage/useVideo*.ts"
       ],
       "recommendDocs": [
         "YOAO-Labs/YOAO-Docs:dev/concepts/video-annotation-workbench.md",
@@ -279,23 +278,6 @@
         "YOAO-Labs/YOAO-Docs:dev/reference/ml-backend-protocol.md",
         "YOAO-Labs/YOAO-Docs:api/guides/ml-backend.md",
         "YOAO-Labs/YOAO-Docs:ops/runbooks/ml-backend-down.md",
-        "docs/adr/"
-      ]
-    },
-    {
-      "id": "service-domain-architecture",
-      "name": "Service domain packages, dependency direction, and compatibility facades",
-      "codeMatchers": [
-        "apps/api/tests/test_compat_facades.py",
-        "apps/api/tests/test_domain_package_architecture.py"
-      ],
-      "recommendDocs": [
-        "YOAO-Labs/YOAO-Docs:dev/concepts/backend-layers.md",
-        "YOAO-Labs/YOAO-Docs:dev/concepts/overview.md"
-      ],
-      "acceptDocs": [
-        "YOAO-Labs/YOAO-Docs:dev/concepts/backend-layers.md",
-        "YOAO-Labs/YOAO-Docs:dev/concepts/overview.md",
         "docs/adr/"
       ]
     },
