@@ -368,18 +368,48 @@ def verify_http_smoke(
     checked_assets: list[str] = []
 
     health_url = urljoin(api_url.rstrip("/") + "/", "health")
+    health_status = 0
+    health: Any = None
     try:
         with urlopen(Request(health_url, method="GET"), timeout=15) as resp:
+            health_status = resp.status
             health = json.loads(resp.read().decode("utf-8"))
-            observed_version = str(health.get("version", ""))
-            if resp.status != 200:
-                problems.append(f"/health returned HTTP {resp.status}")
-            elif expected_version and observed_version != expected_version:
+    except HTTPError as exc:
+        health_status = exc.code
+        if exc.code == 503:
+            try:
+                health = json.loads(exc.read().decode("utf-8"))
+            except Exception as parse_exc:
                 problems.append(
-                    f"/health version={observed_version!r} != expected {expected_version!r}"
+                    f"/health returned HTTP 503 with non-JSON body: {parse_exc}"
                 )
+        else:
+            problems.append(f"/health returned HTTP {exc.code}")
     except Exception as exc:
         problems.append(f"/health check failed: {exc}")
+
+    if isinstance(health, dict):
+        observed_version = str(health.get("version", ""))
+        if expected_version and observed_version != expected_version:
+            problems.append(
+                f"/health version={observed_version!r} != expected {expected_version!r}"
+            )
+        if health_status == 503:
+            checks = health.get("checks")
+            if not isinstance(checks, dict):
+                problems.append("/health returned HTTP 503 without checks payload")
+            else:
+                unhealthy_core = [
+                    name
+                    for name in ("db", "redis", "minio")
+                    if (checks.get(name) or {}).get("status") != "ok"
+                ]
+                if unhealthy_core:
+                    problems.append(
+                        f"/health returned HTTP 503 with unhealthy core checks: {unhealthy_core}"
+                    )
+        elif health_status != 200:
+            problems.append(f"/health returned HTTP {health_status}")
 
     protected_url = urljoin(api_url.rstrip("/") + "/", "api/v1/projects")
     try:

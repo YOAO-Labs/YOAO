@@ -299,3 +299,64 @@ def test_http_smoke_against_live_mock_api_and_web():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_http_smoke_accepts_degraded_celery_503_but_rejects_unhealthy_core():
+    health_payload = {
+        "status": "degraded",
+        "version": "0.26.2",
+        "checks": {
+            "db": {"status": "ok"},
+            "redis": {"status": "ok"},
+            "minio": {"status": "ok"},
+            "celery": {"status": "error"},
+        },
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            if self.path == "/health":
+                body = json.dumps(health_payload).encode("utf-8")
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/api/v1/projects":
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path == "/":
+                body = b"<html><body>ok</body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        ok = verify.verify_http_smoke(
+            api_url=base, web_url=base, expected_version="0.26.2"
+        )
+        assert ok["status"] == "passed", ok
+
+        health_payload["checks"]["db"] = {"status": "error"}
+        bad = verify.verify_http_smoke(
+            api_url=base, web_url=base, expected_version="0.26.2"
+        )
+        assert bad["status"] == "failed"
+        assert any("unhealthy core checks" in p for p in bad["details"]["problems"])
+    finally:
+        server.shutdown()
+        server.server_close()
