@@ -11,6 +11,12 @@
 - 图片工作台按 `U` 时，在当前可见范围内由服务端按预测置信度跨页选题，不再只查已加载的任务。
 - 支持浏览器直传超过 5 GB 的视频和点云。覆盖分片初始化、上传、完成、中止、断点续传、内容校验、判重和失败清理。
 
+### 发布与制品分发
+
+- **`YOAO-Plugins` `publish-uv` 扩面**：在已覆盖 `rapidocr` 与 `yolo` 的基础上，将剩余推理插件（`libreyolo`、`onnxtools`、`grounded-sam2`、`sam3`）、训练器插件（`ultralytics`、`libreyolo`）与格式适配器（`labelme-json`）纳入统一的自动化打包与 `catalog-index.json` 更新流程。
+- **`YOAO` 主仓发版脚本与自动 Release**：新增 `scripts/ops/prepare-release.py <version>` 一次性同步版本号（`CHANGELOG.md`、`config.py`、`pyproject.toml`、`package.json`、`uv.lock`、`openapi.snapshot.json` 与 Python SDK 操作目录）；正式 `v*.*.*` 标签推送时自动校验 `release-verify.yml` 回执并创建附带 `openapi.snapshot.json` 与验收回执的 GitHub Release。
+- **公共包索引按需接入**：待需要面向外部开发者开放公共安装源时，通过 OIDC Trusted Publishing 将 `yoao-sdk`、`yoao-plugin-sdk` 发布至 PyPI、`@yoao/plugin-sdk` 发布至 npm。
+
 ## 待验收
 
 ### CI 与发布
