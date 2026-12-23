@@ -6,8 +6,6 @@ database. These tests perform no provider I/O and start no services.
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-import importlib.util
-from pathlib import Path
 import uuid
 
 import pytest
@@ -535,26 +533,3 @@ async def test_metadata_lineage_uuid_is_evidence_not_a_business_lifetime_fk(db_s
     await db_session.execute(delete(Output).where(Output.id == identifier))
     await db_session.refresh(frame)
     assert frame.metadata_output_id == identifier
-
-
-@pytest.mark.parametrize("settled", [False, True])
-async def test_downgrade_refuses_saved_responsibility_before_ddl(
-    db_session, monkeypatch, settled
-):
-    row = await _new(db_session)
-    if settled:
-        await _settled(db_session, row)
-    path = (
-        Path(__file__).parents[1] / "alembic/versions/0233_video_derivative_outputs.py"
-    )
-    spec = importlib.util.spec_from_file_location("video_derivative_migration", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    def refused(connection):
-        with monkeypatch.context() as patch:
-            patch.setattr(module.op, "get_bind", lambda: connection)
-            with pytest.raises(RuntimeError, match="Cannot discard saved video"):
-                module.downgrade()
-
-    await (await db_session.connection()).run_sync(refused)

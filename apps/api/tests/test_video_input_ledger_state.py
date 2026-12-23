@@ -7,26 +7,13 @@ import pytest
 from sqlalchemy import text
 
 ROOT = Path(__file__).resolve().parents[3]
-SQL = ROOT / "apps/api/alembic/sql"
 VECTOR = ROOT / "apps/media/tests/fixtures/video-input-manifest-vector.json"
 pytestmark = pytest.mark.asyncio
-
-
-async def _installed(db):
-    if await db.scalar(
-        text("SELECT pg_catalog.to_regclass('public.asset_accepted_video_inputs')")
-    ):
-        return
-    for name in ("0225_video_inputs_state.sql", "0225_video_inputs_control.sql"):
-        for statement in (SQL / name).read_text().split("-- aap-statement-break"):
-            if statement.strip():
-                await db.execute(text(statement.strip().replace(":", r"\:")))
 
 
 async def test_video_state_compiles_and_native_capture_hash_matches_python_and_node(
     db_session,
 ):
-    await _installed(db_session)
     vector = json.loads(VECTOR.read_text())
     scope = vector["scope"]
     digest = await db_session.scalar(
@@ -61,7 +48,6 @@ async def test_video_state_compiles_and_native_capture_hash_matches_python_and_n
 async def test_native_video_shapes_reject_malformed_source_sampling_and_blob(
     db_session,
 ):
-    await _installed(db_session)
     plan = json.loads(VECTOR.read_text())["members"][0]["input"]["plan"]
     assert await db_session.scalar(
         text(

@@ -9,6 +9,7 @@ repos:
         args: ["--unsafe"]
       - id: check-added-large-files
         args: ["--maxkb=2048"]
+        exclude: ^apps/api/alembic/versions/0001_baseline\.py$
       - id: check-merge-conflict
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

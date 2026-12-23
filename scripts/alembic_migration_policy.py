@@ -1,9 +1,4 @@
-"""Report the complete linear forward-upgrade path, failing closed on ambiguity.
-
-Beta migration qualification executes real upgrades only. Irreversible markers
-and historical downgrade implementations do not determine whether an upgrade
-chain is supported; database downgrade qualification is deferred to stable.
-"""
+"""Report the complete linear forward-upgrade path, failing closed on ambiguity."""
 
 from __future__ import annotations
 
@@ -100,9 +95,7 @@ def load_revisions(config: Config) -> tuple[dict[str, Revision], str]:
 
 def build_config() -> Config:
     script_dir = Path(__file__).resolve().parent.parent / "apps" / "api"
-    config = Config(str(script_dir / "alembic.ini"))
-    config.set_main_option("script_location", str(script_dir / "alembic"))
-    return config
+    return Config(str(script_dir / "alembic.ini"))
 
 
 def main(argv: list[str] | None = None) -> int:

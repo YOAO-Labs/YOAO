@@ -27,7 +27,6 @@ from validate_migrations import (  # noqa: E402
     create_action,
     derived_database,
     drop_action,
-    assert_forward_conversion,
     phase_forward,
     resolve_anchor,
     RunState,
@@ -207,116 +206,26 @@ class DatabaseOwnershipActionTests(unittest.TestCase):
         )
 
 
-class ForwardConversionTests(unittest.IsolatedAsyncioTestCase):
-    async def check_conversion(
-        self,
-        *,
-        roles=("employee", "employee"),
-        inactive=False,
-        memberships=0,
-        member_role="annotator",
-        pending=None,
-        populated=None,
-        accepted=None,
-        default="'employee'",
-    ):
-        with (
-            patch(
-                "validate_migrations.fetch_scalar",
-                new_callable=AsyncMock,
-                side_effect=[*roles, inactive, memberships, member_role],
-            ),
-            patch(
-                "validate_migrations.fetch_all",
-                new_callable=AsyncMock,
-                side_effect=[
-                    [pending or {"role": "employee", "project_role": "annotator"}],
-                    [populated or {"role": "employee", "project_role": "annotator"}],
-                    [accepted or {"role": "annotator", "project_role": None}],
-                ],
-            ),
-            patch(
-                "validate_migrations.column_default",
-                new_callable=AsyncMock,
-                return_value=default,
-            ),
-        ):
-            await assert_forward_conversion(
-                None,
-                "owned_test",
-                dict.fromkeys(
-                    ("anno", "rev", "member", "pending", "populated", "accepted")
-                ),
-            )
-
-    async def test_converted_accounts_preserve_membership_and_invitation_history(self):
-        await self.check_conversion()
-
-    async def test_lost_roles_activation_or_membership_semantics_are_rejected(self):
-        for change in (
-            {"roles": ("annotator", "employee")},
-            {"roles": ("employee", "reviewer")},
-            {"inactive": True},
-            {"memberships": 1},
-            {"member_role": "reviewer"},
-            {"default": "'annotator'"},
-        ):
-            with self.subTest(change=change), self.assertRaises(ValidationError):
-                await self.check_conversion(**change)
-
-    async def test_lost_or_rewritten_invitation_facts_are_rejected(self):
-        for change in (
-            {"pending": {"role": "annotator", "project_role": None}},
-            {"populated": {"role": "employee", "project_role": "reviewer"}},
-            {"accepted": {"role": "employee", "project_role": None}},
-            {"accepted": {"role": "annotator", "project_role": "annotator"}},
-        ):
-            with self.subTest(change=change), self.assertRaises(ValidationError):
-                await self.check_conversion(**change)
-
-
 class ForwardPhaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_incomplete_upgrades_cannot_publish_a_completed_phase(self):
-        policy = classify_chain(
-            {
-                "bo0458": rev("bo0458", "0174"),
-                "0174": rev("0174", "0173"),
-                "0173": rev("0173", None),
-            },
-            "bo0458",
-        )
         anchor = resolve_anchor(
             {
                 "MIGRATION_DATABASE_URL": AnchorGuardTests.base,
                 "AAP_MIGRATION_VALIDATION_OWNER": "ci:forward-test",
             }
         )
-        for revisions in (
-            [["0172"]],
-            [["0173"], ["0173"]],
-            [["0173"], ["0174"], ["bo0457"]],
-        ):
+        active = classify_chain(
+            {"initial": rev("initial", None), "next": rev("next", "initial")}, "next"
+        )
+        for revisions in ([[]], [["initial"], ["initial"]]):
             state = RunState()
             with (
                 self.subTest(revisions=revisions),
-                patch("validate_migrations.graph_policy", return_value=policy),
+                patch("validate_migrations.graph_policy", return_value=active),
                 patch(
                     "validate_migrations.create_owned_database", new_callable=AsyncMock
                 ),
-                patch(
-                    "validate_migrations.assert_sentinel_columns",
-                    new_callable=AsyncMock,
-                ),
-                patch(
-                    "validate_migrations.column_default",
-                    new_callable=AsyncMock,
-                    return_value="'annotator'",
-                ),
-                patch("validate_migrations.seed_legacy_rows", new_callable=AsyncMock),
-                patch(
-                    "validate_migrations.assert_forward_conversion",
-                    new_callable=AsyncMock,
-                ),
+                patch("validate_migrations.installation_facts", new_callable=AsyncMock),
                 patch(
                     "validate_migrations.current_revision",
                     new_callable=AsyncMock,

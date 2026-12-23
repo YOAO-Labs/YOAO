@@ -69,7 +69,6 @@ apps/api/app/services/project_workspace.py
 apps/api/app/services/project_write_guard.py
 apps/api/app/services/workspace_project_query.py
 apps/api/app/services/workspace_project_query_data.py
-apps/api/alembic/versions/0174_project_role_conversion.py
 apps/api/tests/factory.py
 apps/workspace/src/aap_workspace/project_queries.py
 apps/workspace/src/aap_workspace/project_query_contract.py

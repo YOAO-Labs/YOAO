@@ -40,7 +40,7 @@
 
 ### Changed
 
-- 插件市场、格式导入、通知、训练与远端节点共用一次前向迁移（`bo0573` → `bo0574`）。升级前备份数据库，暂停旧任务；迁移后同步刷新角色授权、API、Worker 和部署进程。旧格式 HTTP 接入与凭据不会保留。
+- 数据库迁移合并为单个 [`0001` 基线](./DEV.md#数据库迁移基线)，包含插件市场、格式导入、通知、训练和远端节点的初始化。旧开发库不支持原地升级，即使版本号同为 `0001` 也须先备份，再使用独立空库安装。不要用 `stamp` 跳过建库。
 - 远端计算节点一次配对、按执行位置自动选路与随机端口受限反向通道（同步更新 Python SDK 与 `YOAO-Docs`）：
   - 新增 `yoao_inference_topology_v1.remote_compute_nodes` 及 `/api/v1/admin/remote-nodes/*` 一次配对体系：首次添加或显式重新配对时核对并固定主机指纹，为目标节点生成专属受限 Ed25519 密钥对（远端 `~/.ssh/authorized_keys` 限定 `restrict,port-forwarding,permitlisten="127.0.0.1:*"`），私钥由平台经 `HKDF-SHA256`（`node_ssh_key_wrap`）加密保管并纳入主根密钥守卫（`has_encrypted_remote_node_keys()`）。
   - 远端推理部署、启停/日志/权重/卸载、上游升级与训练节点安装统一复用已配对 `remote_node_id`，彻底删除 180 秒临时 SSH 凭据库（`ssh_ephemeral_credentials.py`）、`ssh_reauth` / `reauth_preflight`、`POST /runners/ephemeral-credentials/{id}/consume` 及常规操作中的密码/私钥重填表单；主机指纹变化时立即置为 `fingerprint_mismatch` 并中止操作，直至管理员重新确认指纹。

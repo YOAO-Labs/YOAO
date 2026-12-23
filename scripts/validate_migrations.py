@@ -1,23 +1,8 @@
-"""Qualify Beta migrations with real disposable-database forward upgrades.
+"""Verify fresh installs and forward upgrades on owned disposable databases.
 
-Each phase uses a newly created, ownership-tagged database:
-
-1. ``fresh`` - execute the complete base-to-head upgrade and inspect its schema.
-2. ``forward`` - seed authentic pre-0174 rows, check their role conversion, then
-   upgrade to head and verify that historical facts and access semantics survive.
-3. ``snapshot_repair`` - repair missing installation state at bo0540 and
-   verify that existing key material and named grants survive.
-
-Schema downgrades are not a Beta acceptance requirement; revisit downgrade
-qualification for stable release. Current-head dump/restore, quarantine and
-consumer restore suites remain required separately: this forward-migration
-runner does not execute or qualify them. It never stamps revisions, downgrades
-a database, or reports an omitted check as passed. Forward refusal guards and
-transactional failure atomicity remain mandatory in migration-specific live tests.
-
-Safety: the base database's schema is never modified. Only ownership-tagged
-``<base>__mv_{fresh,forward,repair}`` databases are created and removed, including on
-failure. Non-local, shared, unowned and production targets are refused.
+The forward check starts at the installation baseline, preserves persisted
+identities through upgrades and reopens the database at head. It does not
+qualify backup restoration or downgrades. The anchor database is never migrated.
 
 Run through the owned-worktree launcher from apps/api::
 
@@ -38,9 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
-import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import text
@@ -70,9 +53,6 @@ SENTINEL_TABLE_COLUMNS = {
         "review_submitter_id",
     },
 }
-LEGACY_REVISION = "0173"
-CONVERSION_REVISION = "0174"
-LEGACY_DEFAULT = "annotator"
 HEAD_DEFAULT = "employee"
 
 _INJECT_CREATE_FAILURE = False
@@ -357,20 +337,6 @@ async def fetch_all(
         await engine.dispose()
 
 
-async def execute_statements(
-    anchor: Anchor, database: str, statements: list[tuple[str, dict]]
-) -> None:
-    engine = create_async_engine(
-        anchor.url.set(database=database), poolclass=NullPool, hide_parameters=True
-    )
-    try:
-        async with engine.begin() as connection:
-            for sql, params in statements:
-                await connection.execute(text(sql), params)
-    finally:
-        await engine.dispose()
-
-
 def run_alembic(anchor: Anchor, database: str, *arguments: str) -> str:
     target = anchor.url.set(database=database).render_as_string(hide_password=False)
     environment = dict(os.environ)
@@ -596,6 +562,50 @@ async def assert_installation_state(anchor: Anchor, database: str) -> None:
         raise ValidationError(f"installation checks failed: {', '.join(failed)}")
 
 
+async def installation_facts(anchor: Anchor, database: str) -> dict:
+    rows = await fetch_all(
+        anchor,
+        database,
+        """
+        SELECT
+            (SELECT jsonb_object_agg(channel_id, id)
+             FROM yoao_notifications_v1.notification_channels
+             WHERE mode IN ('builtin_org', 'builtin_personal')) AS channels,
+            (SELECT jsonb_object_agg(signature, md5(function_definition))
+             FROM yoao_inference_routing_v1.video_restore_function_restore) AS routing,
+            (SELECT jsonb_object_agg(signature, md5(function_definition))
+             FROM yoao_jobs_v1.video_execution_checkpoint_restore) AS checkpoints,
+            (SELECT bool_and(to_regclass(format('public.predictions_y%s',
+                to_char(date_trunc('month', now() AT TIME ZONE 'UTC') + n * interval '1 month',
+                        'YYYY"m"MM'))) IS NOT NULL)
+             FROM generate_series(0, 2) n) AS prediction_partitions,
+            (SELECT CASE WHEN count(DISTINCT secret) = 8
+                         THEN md5(string_agg(md5(secret), ',' ORDER BY source)) END FROM (
+                SELECT 'mask' AS source, secret FROM public.mask_gc_write_permit_secrets
+                UNION ALL SELECT 'media', secret FROM yoao_assets_v1.embedded_media_claim_key
+                UNION ALL SELECT 'storage', secret FROM yoao_assets_v1.storage_fault_observation_key
+                UNION ALL SELECT 'endpoint', secret FROM yoao_inference_backend_endpoint_v1.endpoint_secret
+                UNION ALL SELECT 'probe', secret FROM yoao_inference_backend_probe_v1.probe_secret
+                UNION ALL SELECT 'health', secret FROM yoao_inference_health_observation_v1.observation_secret
+                UNION ALL SELECT 'routing', secret FROM yoao_inference_routing_v1.authority_secret
+                    WHERE realm_database_name = current_database()
+                      AND realm_database_oid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                UNION ALL SELECT 'video', secret FROM yoao_jobs_v1.video_execution_authority
+                    WHERE database_name = current_database()
+                      AND database_oid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                      AND cluster_identifier = (SELECT system_identifier FROM pg_control_system())
+            ) AS keys) AS local_keys
+        """,
+    )
+    facts = dict(rows[0])
+    missing = [name for name, value in facts.items() if not value]
+    if missing:
+        raise ValidationError(f"missing installation facts: {', '.join(missing)}")
+    if len(facts["channels"]) < 11:
+        raise ValidationError("missing built-in notification channels")
+    return facts
+
+
 async def phase_fresh(anchor: Anchor, state: RunState) -> None:
     database = derived_database(anchor, "fresh")
     policy = graph_policy()
@@ -611,257 +621,34 @@ async def phase_fresh(anchor: Anchor, state: RunState) -> None:
         raise ValidationError(
             f"users.role default is not {HEAD_DEFAULT!r}: {default!r}"
         )
+    await installation_facts(anchor, database)
     state.phases.append(f"fresh:{database}@base->{policy.head}")
-
-
-async def phase_snapshot_repair(anchor: Anchor, state: RunState) -> None:
-    database = derived_database(anchor, "repair")
-    await create_owned_database(anchor, state, database)
-    run_alembic(anchor, database, "upgrade", "bo0540")
-    original_key = "SELECT md5(secret) FROM yoao_assets_v1.embedded_media_claim_key"
-    previous_key = await fetch_scalar(anchor, database, original_key)
-    signature = "public.image_export_scope_matches(uuid,uuid)"
-    await execute_statements(
-        anchor,
-        database,
-        [
-            ("DELETE FROM public.mask_gc_write_permit_secrets", {}),
-            ("DELETE FROM yoao_jobs_v1.video_execution_checkpoint_restore", {}),
-            ("REFRESH MATERIALIZED VIEW public.mv_audit_bi_daily WITH NO DATA", {}),
-            ("REFRESH MATERIALIZED VIEW public.mv_user_perf_daily WITH NO DATA", {}),
-            (f"GRANT EXECUTE ON FUNCTION {signature} TO PUBLIC, pg_read_all_stats", {}),
-        ],
-    )
-    run_alembic(anchor, database, "upgrade", "bo0541")
-    await assert_installation_state(anchor, database)
-    retained_grant = await fetch_scalar(
-        anchor,
-        database,
-        "SELECT has_function_privilege('pg_read_all_stats', :signature, 'EXECUTE')",
-        {"signature": signature},
-    )
-    if (
-        not retained_grant
-        or not previous_key
-        or previous_key != await fetch_scalar(anchor, database, original_key)
-    ):
-        raise ValidationError(
-            "baseline repair changed an existing grant or signing key"
-        )
-    state.phases.append(f"snapshot_repair:{database}@bo0540->bo0541")
-
-
-async def seed_legacy_rows(anchor: Anchor, database: str) -> dict:
-    now = datetime.now(timezone.utc)
-    ids = {
-        "owner": uuid.uuid4(),
-        "anno": uuid.uuid4(),
-        "rev": uuid.uuid4(),
-        "project": uuid.uuid4(),
-        "member": uuid.uuid4(),
-        "pending": uuid.uuid4(),
-        "populated": uuid.uuid4(),
-        "accepted": uuid.uuid4(),
-    }
-    statements: list[tuple[str, dict]] = [
-        (
-            "INSERT INTO users (id, email, name, password_hash, role, is_active) "
-            "VALUES (:id, :email, :name, 'x', :role, :active)",
-            {
-                "id": ids["owner"],
-                "email": "mv-owner@test.local",
-                "name": "owner",
-                "role": "project_admin",
-                "active": True,
-            },
-        ),
-        (
-            "INSERT INTO users (id, email, name, password_hash, role, is_active) "
-            "VALUES (:id, :email, :name, 'x', :role, :active)",
-            {
-                "id": ids["anno"],
-                "email": "mv-anno@test.local",
-                "name": "anno",
-                "role": "annotator",
-                "active": True,
-            },
-        ),
-        (
-            "INSERT INTO users (id, email, name, password_hash, role, is_active) "
-            "VALUES (:id, :email, :name, 'x', :role, :active)",
-            {
-                "id": ids["rev"],
-                "email": "mv-reviewer@test.local",
-                "name": "reviewer",
-                "role": "reviewer",
-                "active": False,
-            },
-        ),
-        (
-            "INSERT INTO projects (id, display_id, name, type_label, type_key, owner_id) "
-            "VALUES (:id, :display_id, :name, 'detection', 'image-det', :owner)",
-            {
-                "id": ids["project"],
-                "display_id": f"MV-{ids['project'].hex[:8]}",
-                "name": "mv project",
-                "owner": ids["owner"],
-            },
-        ),
-        (
-            "INSERT INTO project_members (id, project_id, user_id, role) "
-            "VALUES (:id, :project, :user, 'annotator')",
-            {"id": ids["member"], "project": ids["project"], "user": ids["anno"]},
-        ),
-        (
-            "INSERT INTO user_invitations (id, email, role, token, expires_at, invited_by, project_id) "
-            "VALUES (:id, :email, :role, :token, :expires, :invited_by, :project)",
-            {
-                "id": ids["pending"],
-                "email": "mv-pending@test.local",
-                "role": "annotator",
-                "token": uuid.uuid4().hex,
-                "expires": now + timedelta(days=3),
-                "invited_by": ids["owner"],
-                "project": ids["project"],
-            },
-        ),
-        (
-            "INSERT INTO user_invitations (id, email, role, token, expires_at, invited_by, project_id, project_role) "
-            "VALUES (:id, :email, :role, :token, :expires, :invited_by, :project, 'annotator')",
-            {
-                "id": ids["populated"],
-                "email": "mv-populated@test.local",
-                "role": "reviewer",
-                "token": uuid.uuid4().hex,
-                "expires": now + timedelta(days=3),
-                "invited_by": ids["owner"],
-                "project": ids["project"],
-            },
-        ),
-        (
-            "INSERT INTO user_invitations (id, email, role, token, expires_at, invited_by, project_id, accepted_at) "
-            "VALUES (:id, :email, :role, :token, :expires, :invited_by, :project, :accepted)",
-            {
-                "id": ids["accepted"],
-                "email": "mv-accepted@test.local",
-                "role": "annotator",
-                "token": uuid.uuid4().hex,
-                "expires": now + timedelta(days=3),
-                "invited_by": ids["owner"],
-                "project": ids["project"],
-                "accepted": now,
-            },
-        ),
-    ]
-    await execute_statements(anchor, database, statements)
-    return ids
-
-
-async def assert_forward_conversion(anchor: Anchor, database: str, ids: dict) -> None:
-    for key in ("anno", "rev"):
-        role = await fetch_scalar(
-            anchor, database, "SELECT role FROM users WHERE id = :id", {"id": ids[key]}
-        )
-        if role != HEAD_DEFAULT:
-            raise ValidationError(
-                f"user {key} was not converted to {HEAD_DEFAULT}: {role!r}"
-            )
-    active = await fetch_scalar(
-        anchor,
-        database,
-        "SELECT is_active FROM users WHERE id = :id",
-        {"id": ids["rev"]},
-    )
-    if active is not False:
-        raise ValidationError("inactive account was reactivated")
-    memberships = await fetch_scalar(
-        anchor,
-        database,
-        "SELECT count(*) FROM project_members WHERE user_id = :id",
-        {"id": ids["rev"]},
-    )
-    if memberships:
-        raise ValidationError("conversion invented a project membership")
-    preserved = await fetch_scalar(
-        anchor,
-        database,
-        "SELECT role FROM project_members WHERE id = :id",
-        {"id": ids["member"]},
-    )
-    if preserved != "annotator":
-        raise ValidationError("existing membership role was rewritten")
-
-    pending = (
-        await fetch_all(
-            anchor,
-            database,
-            "SELECT role, project_role FROM user_invitations WHERE id = :id",
-            {"id": ids["pending"]},
-        )
-    )[0]
-    if pending["project_role"] != "annotator" or pending["role"] != HEAD_DEFAULT:
-        raise ValidationError(f"pending invitation not normalised: {dict(pending)}")
-    populated = (
-        await fetch_all(
-            anchor,
-            database,
-            "SELECT role, project_role FROM user_invitations WHERE id = :id",
-            {"id": ids["populated"]},
-        )
-    )[0]
-    if populated["project_role"] != "annotator" or populated["role"] != HEAD_DEFAULT:
-        raise ValidationError(
-            f"populated project_role not preserved: {dict(populated)}"
-        )
-    accepted = (
-        await fetch_all(
-            anchor,
-            database,
-            "SELECT role, project_role FROM user_invitations WHERE id = :id",
-            {"id": ids["accepted"]},
-        )
-    )[0]
-    if accepted["role"] != "annotator" or accepted["project_role"] is not None:
-        raise ValidationError(f"historical invitation was rewritten: {dict(accepted)}")
-
-    default = await column_default(anchor, database, "users", "role")
-    if default is None or HEAD_DEFAULT not in default:
-        raise ValidationError(f"head users.role default is not {HEAD_DEFAULT!r}")
 
 
 async def phase_forward(anchor: Anchor, state: RunState) -> None:
     database = derived_database(anchor, "forward")
     policy = graph_policy()
-    if (
-        LEGACY_REVISION not in policy.upgrade_path
-        or CONVERSION_REVISION not in policy.upgrade_path
-        or policy.upgrade_path.index(CONVERSION_REVISION)
-        != policy.upgrade_path.index(LEGACY_REVISION) + 1
-    ):
-        raise ValidationError(
-            "role-conversion qualification revisions are not adjacent"
-        )
+    baseline = policy.upgrade_path[0]
     await create_owned_database(anchor, state, database)
-    run_alembic(anchor, database, "upgrade", LEGACY_REVISION)
-    if await current_revision(anchor, database) != [LEGACY_REVISION]:
-        raise ValidationError("forward start is not at the authentic legacy revision")
-    await assert_sentinel_columns(anchor, database)
-    default = await column_default(anchor, database, "users", "role")
-    if default is None or LEGACY_DEFAULT not in default:
-        raise ValidationError(f"legacy users.role default changed: {default!r}")
-    ids = await seed_legacy_rows(anchor, database)
-    run_alembic(anchor, database, "upgrade", CONVERSION_REVISION)
-    if await current_revision(anchor, database) != [CONVERSION_REVISION]:
-        raise ValidationError("forward conversion did not reach its target revision")
-    await assert_forward_conversion(anchor, database, ids)
+    run_alembic(anchor, database, "upgrade", baseline)
+    if await current_revision(anchor, database) != [baseline]:
+        raise ValidationError("forward database not at the installation baseline")
+    initial = await installation_facts(anchor, database)
     run_alembic(anchor, database, "upgrade", "head")
     if await current_revision(anchor, database) != [policy.head]:
-        raise ValidationError("forward conversion did not reach head")
-    await assert_sentinel_columns(anchor, database)
-    await assert_forward_conversion(anchor, database, ids)
-    state.phases.append(
-        f"forward:{database}@base->{LEGACY_REVISION}->{CONVERSION_REVISION}->{policy.head}"
-    )
+        raise ValidationError("forward database not at head")
+    await assert_installation_state(anchor, database)
+    installed = await installation_facts(anchor, database)
+    if installed["local_keys"] != initial["local_keys"]:
+        raise ValidationError("upgrade replaced installation keys")
+    if not initial["channels"].items() <= installed["channels"].items():
+        raise ValidationError("upgrade replaced built-in channel identities")
+    if baseline != policy.head:
+        run_alembic(anchor, database, "upgrade", "head")
+        initial, installed = installed, await installation_facts(anchor, database)
+    if installed != initial:
+        raise ValidationError("reopening the database changed installation state")
+    state.phases.append(f"forward:{database}@{baseline}->{policy.head}")
 
 
 def cleanup(anchor: Anchor, state: RunState) -> list[str]:
@@ -914,11 +701,10 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(phase_forward(anchor, state))
         if arguments.fail_after == "forward":
             raise ValidationError("injected failure after forward")
-        asyncio.run(phase_snapshot_repair(anchor, state))
         summary.update(
             {
                 "head": policy.head,
-                "qualification": "beta-forward-only",
+                "qualification": "forward-only",
                 "upgrade_path": list(policy.upgrade_path),
                 "phases": state.phases,
                 "result": "passed",

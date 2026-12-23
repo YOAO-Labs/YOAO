@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/YOAO-Labs/YOAO/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/YOAO-Labs/YOAO/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
-  <a href="https://github.com/YOAO-Labs/YOAO/actions/workflows/docs-deploy.yml"><img alt="Docs" src="https://github.com/YOAO-Labs/YOAO/actions/workflows/docs-deploy.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/YOAO-Labs/YOAO-Docs/actions/workflows/docs-deploy.yml"><img alt="Docs" src="https://github.com/YOAO-Labs/YOAO-Docs/actions/workflows/docs-deploy.yml/badge.svg?branch=main"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue"></a>
 </p>
 
@@ -71,8 +71,17 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 | AI 与训练  | Grounded-SAM-2 · SAM 3 · Ultralytics YOLO · LibreYOLO · ONNX Runtime · RapidOCR |
 | 文档与集成 | VitePress · OpenAPI · `yoao-sdk`（Python SDK / CLI / TUI）                      |
 
-- **[YOAO-Plugins](https://github.com/YOAO-Labs/YOAO-Plugins)** — 官方推理插件仓库（Grounded-SAM-2、SAM 3、YOLO、ONNXTools、RapidOCR 等）。
-- **[Plugin-SDK](https://github.com/YOAO-Labs/Plugin-SDK)** — 自定义推理插件的开发工具与运行时契约。
+## 发布产物在哪里
+
+| 找什么               | 官方入口                                                                                                                                                     | 如何选择                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| 平台源码、发布说明   | [YOAO 标签](https://github.com/YOAO-Labs/YOAO/tags) · [Releases](https://github.com/YOAO-Labs/YOAO/releases)                                                 | 按正式标签检出源码并初始化子模块，生产 Compose 从源码构建 API 和 Web。源码归档不是桌面安装包。     |
+| Python SDK、CLI、TUI | [YOAO/packages/python-sdk](./packages/python-sdk/) · [配套 wheel](https://github.com/YOAO-Labs/Plugin-SDK/releases)                                          | `yoao-sdk` 单独版本化。选用部署指定的 `manifest.json`，核对包名和摘要，不按平台版本猜包名。        |
+| 插件开发 SDK         | [Plugin-SDK](https://github.com/YOAO-Labs/Plugin-SDK) · [Releases](https://github.com/YOAO-Labs/Plugin-SDK/releases)                                         | Python 包为 `yoao-plugin-sdk`，JavaScript 包源码在 `packages/js`。候选附件不代表已上架公共包索引。 |
+| 官方插件、模型权重   | [YOAO-Plugins 目录](https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/catalog-index.json) · [Releases](https://github.com/YOAO-Labs/YOAO-Plugins/releases) | 按目录中目标系统、架构和设备选择包或镜像。权重另按清单、摘要和许可获取。                           |
+| 文档与 OpenAPI       | [YOAO-Docs](https://yoao-labs.github.io/YOAO-Docs/) · [在线 OpenAPI](https://yoao-labs.github.io/YOAO-Docs/openapi.json)                                     | 在线文档随源仓更新。对账某次发布时取该标签的 `apps/api/openapi.snapshot.json`。                    |
+
+[候选验证](https://github.com/YOAO-Labs/YOAO/actions/workflows/release-verify.yml)中的镜像归档、构建报告与验收回执只供 CI 验证。正式交付以对应仓库实际发布的附件和清单为准。安装后查找文件见[宿主机与 SSH 端点](./DEV.md#宿主机与-ssh-端点)。
 
 ## 快速开始
 
@@ -82,11 +91,11 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 
 - **本地开发环境**：[首次搭建](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev) · [开发命令速查](./DEV.md)
 - **私有化与局域网部署**：[部署与运维文档](https://yoao-labs.github.io/YOAO-Docs/ops/)（默认进程与可选核心模块见[核心模块边界与按需部署](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment)）
-- **本地预览文档站**：
+- **本地预览文档站**：在独立的 [YOAO-Docs](https://github.com/YOAO-Labs/YOAO-Docs) 仓库根目录执行：
 
 ```bash
 pnpm install
-pnpm docs:dev
+pnpm dev
 ```
 
 进入管理界面后，在左侧「工作区」选择项目：负责人和超级管理员进入项目设置，其他成员进入数据管理。全局搜索在顶栏；左侧一级栏底部可查看后台任务、AI 预标进度和通知。点击头像打开当前角色可用的管理入口和「设置」。个人资料、标注偏好和通知偏好在「设置」中，退出登录在「个人资料 → 登录会话」。窄屏从顶栏菜单进入，点「返回导航」可切换到其他入口。

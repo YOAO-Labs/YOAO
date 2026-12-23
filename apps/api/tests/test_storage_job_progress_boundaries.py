@@ -2,16 +2,11 @@
 
 import asyncio
 import copy
-import importlib.util
-import json
 import os
-from pathlib import Path
 import uuid
 
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.models.async_job import AsyncJob
@@ -77,47 +72,6 @@ def test_other_job_cannot_reuse_even_same_task_observation():
     assert not progress.valid(
         job.progress_observation, uuid.uuid4(), job.kind, job.celery_task_id
     )
-
-
-@pytest.mark.parametrize("field", ["last_progress_at", "progress_observation"])
-async def test_downgrade_preserves_any_new_observation_fact(db_session, field):
-    from datetime import datetime, timezone
-
-    job = await running(db_session)
-    if field == "last_progress_at":
-        await db_session.execute(
-            text(
-                "UPDATE public.async_jobs SET last_progress_at = :value "
-                "WHERE id = :job_id"
-            ),
-            {"value": datetime.now(timezone.utc), "job_id": job.id},
-        )
-    else:
-        await db_session.execute(
-            text(
-                "UPDATE public.async_jobs SET progress_observation = "
-                "CAST(:value AS pg_catalog.jsonb) WHERE id = :job_id"
-            ),
-            {"value": json.dumps({"retained": True}), "job_id": job.id},
-        )
-    path = Path("alembic/versions/0259_storage_job_progress.py")
-    spec = importlib.util.spec_from_file_location("progress_migration", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    def downgrade(session):
-        with Operations.context(MigrationContext.configure(session.connection())):
-            module.downgrade()
-
-    with pytest.raises(RuntimeError, match="keep schema"):
-        await db_session.run_sync(downgrade)
-    assert (
-        await db_session.execute(
-            select(AsyncJob.last_progress_at, AsyncJob.progress_observation).where(
-                AsyncJob.id == job.id
-            )
-        )
-    ).one()
 
 
 @pytest.mark.skipif(

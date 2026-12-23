@@ -71,9 +71,6 @@ apps/api/app/services/identity_session_data.py
 apps/identity/src/aap_identity/briefs_contract.py
 apps/identity/src/aap_identity/briefs_manager.py
 apps/identity/src/aap_identity/briefs_postgres.py
-apps/api/alembic/sql/0249_identity_briefs.sql
-apps/api/alembic/sql/0249_identity_briefs_support.sql
-apps/api/alembic/sql/0253_workspace_membership_support.sql
 apps/web/src/api/projects.ts
 apps/web/src/hooks/useProjects.ts
 apps/web/src/pages/Workbench/shell/CommentsPanel.tsx

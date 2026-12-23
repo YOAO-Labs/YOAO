@@ -1,21 +1,13 @@
-"""Real DB metadata and lossless migration for multi-target export artifacts."""
+"""Database round trip for multi-target export metadata."""
 
-import importlib.util
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import uuid
-
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-import pytest
 
 from app.db.models.export_artifact import ExportArtifact
 from tests.factory import create_project
 
 
-async def test_multi_target_metadata_blocks_destructive_format_downgrade(
-    db_session, super_admin
-):
+async def test_multi_target_metadata_round_trips(db_session, super_admin):
     project = await create_project(db_session, owner_id=super_admin[0].id)
     targets = "aap_json,binary-png,coco,indexed-png,label-studio-brush,yolo-det,yolo-obb,yolo-seg"
     artifact = ExportArtifact(
@@ -32,19 +24,3 @@ async def test_multi_target_metadata_blocks_destructive_format_downgrade(
     await db_session.flush()
     await db_session.refresh(artifact)
     assert artifact.format == targets
-    migration_path = (
-        Path(__file__).parents[1] / "alembic/versions/0211_export_artifact_formats.py"
-    )
-    spec = importlib.util.spec_from_file_location(
-        "export_formats_migration", migration_path
-    )
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    connection = await db_session.connection()
-
-    def migrate(sync_connection, action):
-        with Operations.context(MigrationContext.configure(sync_connection)):
-            action()
-
-    with pytest.raises(RuntimeError, match="multi-target artifacts"):
-        await connection.run_sync(lambda conn: migrate(conn, migration.downgrade))

@@ -2,14 +2,10 @@
 
 import asyncio
 from copy import deepcopy
-import importlib.util
 import io
-from pathlib import Path
 import threading
 import uuid
 
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 import pytest
 from sqlalchemy import delete, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -27,17 +23,6 @@ from app.services import managed_original_creation as service
 from app.services.content_snapshot import ContentError
 from app.services.dataset_assets import LEGACY_LOCATION_ID, ensure_legacy_bindings
 from tests.managed_original_client_support import Client, stage_client
-
-
-def migration(connection, filename="0219_managed_original_creations.py"):
-    path = Path(__file__).parents[1] / "alembic/versions" / filename
-    spec = importlib.util.spec_from_file_location(
-        "creation_migration_" + uuid.uuid4().hex, path
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.op = Operations(MigrationContext.configure(connection))
-    return module
 
 
 _CREATION_TABLES = (

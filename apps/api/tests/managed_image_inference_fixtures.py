@@ -143,37 +143,6 @@ async def _owned_database(
             ) from None
 
 
-@asynccontextmanager
-async def _migrated_database(test_db_url, revision, *, template=None, before_drop=None):
-    admin = create_async_engine(test_db_url, poolclass=NullPool)
-    try:
-        async with _owned_database(
-            admin, template=template, before_drop=before_drop
-        ) as (engine, identity):
-            environment = os.environ.copy()
-            environment["AAP_MANAGED_DATABASE_URL"] = engine.url.render_as_string(
-                hide_password=False
-            )
-            code = (
-                "from alembic import command; from alembic.config import Config; "
-                "import os, sys; c=Config('alembic.ini'); "
-                "c.set_main_option('sqlalchemy.url',os.environ['AAP_MANAGED_DATABASE_URL']); "
-                "command.upgrade(c,sys.argv[1])"
-            )
-            result = await asyncio.to_thread(
-                subprocess.run,
-                [sys.executable, "-c", code, revision],
-                env=environment,
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
-            assert result.returncode == 0, result.stdout + result.stderr
-            yield admin, engine, identity
-    finally:
-        await admin.dispose()
-
-
 DATABASE_BOUND_SECRET_TABLES: tuple[str, ...] = (
     "public.mask_gc_write_permit_secrets",
     "yoao_assets_v1.embedded_media_claim_key",
@@ -269,17 +238,33 @@ async def migrated_case_database(
 
 @asynccontextmanager
 async def managed_schema_prefix(test_db_url):
-    async with _migrated_database(test_db_url, "head", template="template0") as (
-        admin,
-        engine,
-        identity,
-    ):
-        name = engine.url.database
-        async with admin.begin() as db:
-            await db.exec_driver_sql(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS false')
-            observed = await _database_identity(db, name)
-            assert observed == identity, observed
-        yield identity
+    admin = create_async_engine(test_db_url, poolclass=NullPool)
+    try:
+        async with _owned_database(admin, template="template0") as (engine, identity):
+            result = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                env={
+                    **os.environ,
+                    "MIGRATION_DATABASE_URL": engine.url.render_as_string(
+                        hide_password=False
+                    ),
+                },
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            name = engine.url.database
+            async with admin.begin() as db:
+                await db.exec_driver_sql(
+                    f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS false'
+                )
+                observed = await _database_identity(db, name)
+                assert observed == identity, observed
+            yield identity
+    finally:
+        await admin.dispose()
 
 
 @pytest.fixture

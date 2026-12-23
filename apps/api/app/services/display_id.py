@@ -1,9 +1,6 @@
 """统一 display_id 生成器：Postgres SEQUENCE 驱动的「字母前缀 + 顺序号」。
 
 BUG 反馈的 `B-N` 由 Diagnostics owner 分配；批次以 `BT-` 区分。
-
-迁移见 `alembic/versions/0021_unify_display_id.py`：建 5 个序列、回填存量、
-unique 约束、setval 同步。
 """
 
 from __future__ import annotations

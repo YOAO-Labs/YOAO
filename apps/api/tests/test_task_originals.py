@@ -1,4 +1,4 @@
-"""Real independent publication transactions and historical migration fixtures."""
+"""Independent publication transactions on the installed schema."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -6,16 +6,12 @@ from copy import deepcopy
 from dataclasses import FrozenInstanceError, dataclass, replace
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 import uuid
 
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 import pytest
 from sqlalchemy import select, text, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import settings
 from app.db.models.managed_original_creation import ManagedOriginalCreation
@@ -89,88 +85,6 @@ async def current_original_db(managed_database):
     """Use public Native owners in a freshly migrated, fixture-owned database."""
     async with managed_database() as engine, current_original_session(engine) as db:
         yield db
-
-
-def migration(connection, number):
-    filename = {
-        "0219": "0219_managed_original_creations.py",
-        "0230": "0230_managed_original_task_scope.py",
-        "0231": "0231_task_originals.py",
-        "0253": "0253_annotations_storage_targets.py",
-    }[number]
-    path = Path(__file__).parents[1] / "alembic/versions" / filename
-    spec = importlib.util.spec_from_file_location(
-        "original_migration_" + uuid.uuid4().hex, path
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.op = Operations(MigrationContext.configure(connection))
-    return module
-
-
-@pytest.fixture
-async def original_db(test_engine):
-    schema = "task_original_test_" + uuid.uuid4().hex
-    tables = (
-        "storage_connections",
-        "storage_locations",
-        "storage_bindings",
-        "storage_maintenance_gates",
-        "storage_operations",
-        "storage_migration_read_publications",
-        "storage_migration_read_routes",
-        "dataset_items",
-        "dataset_assets",
-        "dataset_asset_locations",
-        "managed_original_retirements",
-        "tasks",
-        "task_dataset_item_links",
-        "comment_attachment_uploads",
-        "guide_asset_uploads",
-        "raster_mask_objects",
-    )
-    async with test_engine.begin() as connection:
-        await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        source = await connection.scalar(text("SELECT current_schema()"))
-        for table in tables:
-            await connection.execute(
-                text(
-                    f'CREATE TABLE "{schema}"."{table}" (LIKE "{source}"."{table}" INCLUDING ALL)'
-                )
-            )
-        for table in ("dataset_asset_locations", "managed_original_retirements"):
-            await connection.execute(
-                text(
-                    f'ALTER TABLE "{schema}"."{table}" DROP COLUMN IF EXISTS creation_id'
-                )
-            )
-        await connection.execute(
-            text(f'ALTER TABLE "{schema}".tasks DROP COLUMN IF EXISTS original_id')
-        )
-    engine = create_async_engine(
-        test_engine.url,
-        connect_args={"server_settings": {"search_path": schema + ",public"}},
-    )
-    try:
-        async with engine.begin() as connection:
-            for number in ("0219", "0230", "0231"):
-                await connection.run_sync(
-                    lambda sync, number=number: migration(sync, number).upgrade()
-                )
-            await connection.execute(
-                text(
-                    "ALTER TABLE managed_original_creations ADD COLUMN staging_ref jsonb"
-                )
-            )
-            await connection.run_sync(lambda sync: migration(sync, "0253").upgrade())
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            await ensure_legacy_bindings(db)
-            await db.commit()
-            yield db
-    finally:
-        await engine.dispose()
-        async with test_engine.begin() as connection:
-            await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
 
 
 @pytest.fixture

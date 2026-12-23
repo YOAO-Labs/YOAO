@@ -50,7 +50,6 @@ from tests.test_managed_original_reader import Provider
 from tests.test_original_sources import add_link
 from tests.test_task_originals import (
     original_client as original_client,
-    original_db as original_db,
 )
 
 RAW = b"opaque original\x00\xff"

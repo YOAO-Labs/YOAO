@@ -9,7 +9,7 @@
 - **独立工作树**：完成 setup 后，在工作树根目录运行 `pnpm dev:worktree`。需要后台任务时运行 `pnpm dev:worktree -- up --with-worker`。诊断使用 `pnpm dev:worktree -- doctor`，端口以启动器实际输出为准。见[工作树隔离与清理](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/worktree-environments)。
 - **演示数据**：按[演示数据与训练夹具](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev)准备。先核对数据库和对象存储，自动化测试使用独立测试库。
 
-后端包或锁文件变更后，在 `apps/api` 执行 `uv sync --locked --extra test` 并重启宿主 API。用原 Compose 项目和环境文件重建受影响的 Celery 镜像并重新创建容器。`celery-worker-jobs-recovery` 从镜像加载源码。数据库升级使用迁移账号执行 `alembic upgrade head`。迁移新增函数时，按部署使用的授权清单给运行账号授予执行权限，再核验普通账号权限。详见[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)。
+后端包或锁文件变更后，在 `apps/api` 执行 `uv sync --locked --extra test` 并重启宿主 API。用原 Compose 项目和环境文件重建受影响的 Celery 镜像并重新创建容器。`celery-worker-jobs-recovery` 从镜像加载源码。数据库升级先按[迁移基线](#数据库迁移基线)选择路径。迁移新增函数时，按部署使用的授权清单给运行账号授予执行权限，再核验普通账号权限。详见[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)。
 
 开发环境用 `infra/compose/docker-compose.identity.yml` 运行凭据邮件进程，用 `infra/compose/docker-compose.assets-cleanup.yml` 运行派生对象清理。邮件进程使用 `IDENTITY_MAIL_NETWORK` 选择网络，清理进程使用 `ASSETS_SOURCE_NETWORK` 连接 Source 服务。需要隔离通知发布权限时，使用 `infra/compose/docker-compose.notifications-publisher.yml` 启用 `notifications-publisher`。手动审计维护和历史 Mask 回收分别使用 `infra/compose/docker-compose.audit.yml` 的 `maintenance` profile 和 `infra/compose/docker-compose.labeling-mask-gc.yml` 的 `mask-gc` profile（根目录仅保留 `docker-compose.yml`、`docker-compose.prod.yml` 与 `docker-compose.lan-prod.yml`，单独使用叠加文件时需加 `--project-directory .`，详见 [infra/compose/README.md](infra/compose/README.md)）。
 
@@ -24,6 +24,33 @@
 升级前先停止旧 Beat 和 Worker，保留原 `plugin_control_state` 卷或 API 私有目录。先启动新 API，确认待处理作业、策略和通道代次未变，再启动新 Worker 和 Beat。不要另建一份可写队列。详见[插件部署与升级](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#plugin-queue)。
 
 **受限 SSH 数据通道**：更新部署器时同步安装 `scripts/ops/` 中的 SSH 和通道辅助脚本及 Paramiko。用常驻 Runner，不要用 `--once`。即使使用本地队列，也要提供 API 地址和部署器令牌，供 Runner 领取一次性凭据、转发获准请求和报告通道状态。目标机须能运行 `python3`；桥接容器中也须能运行 `python3`。训练节点升级后重新配置槽位，以便监督器读取当前控制端口。见[远端通道部署要求](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#restricted-channel)。
+
+## 数据库迁移基线
+
+`apps/api/alembic/versions/0001_baseline.py` 是新迁移链的起点。文件名和 `revision` 都从 `0001` 开始，后续迁移按 `0002`、`0003` 递增，`down_revision` 指向上一条迁移。
+
+- 空库：在 `apps/api` 用迁移账号运行 `uv run alembic upgrade head`。
+- 当前链上的库：先停写、排空任务，备份数据库、对象版本和密钥。运行 `uv run alembic current` 核对版本，再按[升级指南](https://yoao-labs.github.io/YOAO-Docs/ops/upgrade-guide#baseline)升级。
+- 合并前的开发库：旧链也用过 `0001`，不能凭数字判断兼容性。旧库不支持原地升级；保留备份，改用独立空库。不要 `stamp` 或手改版本表。
+
+基线不支持降级，回退须恢复匹配的备份。隔离验收在 `apps/api` 运行 `uv run python ../../scripts/validate_migrations.py --json`，仅限[专用测试环境](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/add-migration)。
+
+## 宿主机与 SSH 端点
+
+[发布渠道](./README.md#发布产物在哪里)只说明从哪里取包。定位已安装实例时，先确认 API、部署器和插件进程分别在哪台机器、以哪个账号运行。下表的 `~` 属于该行的运行账号。
+
+| 位置               | 文件或卷                                                                                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 生产及 LAN Compose | 宿主 `${YOAO_DATA_DIR:-./data}/plugin-keys/master.key` 对应 API `/var/lib/yoao/master.key`，外管密钥除外。API 队列用 `plugin_control_state` 卷，挂载到 `/var/lib/yoao-plugin-control`。                           |
+| 基础 Compose       | PostgreSQL 用 `pgdata` 卷，MinIO 用 `miniodata` 卷或 `MINIO_DATA_DIR` 指定的路径，DuckDB 用 `./data/duckdb`。接入外部服务时看实际服务端与对象存储绑定。                                                           |
+| 裸机 Host          | `YOAO_RUNTIME_CONFIG` 分开指定 `program_dir`、`data_dir`、`cache_dir` 和 `tmp_dir`。`data_dir` 下有 `master.key`、`host/logs/`、`plugin-deploy-operations/`、`plugin-packages/` 和 `plugin-deployer/state/`。     |
+| 部署器主机         | 状态根以 `--state-root` / `PLUGIN_DEPLOYER_STATE_ROOT` 为准。裸机 Host 见上一行；不带运行配置的初始化器用 `<YOAO_DATA_DIR>/plugin-deployer-state`，直接启动脚本默认 `~/.local/state/yoao-plugin-deployer/state`。 |
+| 本机受管插件       | 状态根下 `inst-<随机串>/` 为容器实例，`uv-<随机串>/` 为独立 Python 实例。各自保留 `receipt.json`、`data/`；共享包和权重在 `artifact-cache/`。                                                                     |
+| SSH 安装的控制端   | 部署器状态根下 `<安装 ID>/receipt.json` 和 `ssh-targets/<安装 ID>.json` 记录安装和目标映射。                                                                                                                      |
+| SSH 目标机         | 登录账号的 `~/.local/state/yoao-remote-plugins/` 下，`<安装 ID>/` 存实例和 `data/`，`packages/` 存包，`.weight-cache/` 存共享权重。容器镜像由目标机 Docker 管理。                                                 |
+| SSH 训练节点       | `~/.config/yoao-training-slots/<节点>/` 保存槽位配置和凭据。运行状态看 `TRAINING_STATE_DIR`，默认根为 `/var/lib/yoao-training-executor`。正式训练产物在 `training` 用途绑定的对象存储。                           |
+
+卷名不是宿主机路径。用 `docker inspect --format '{{json .Mounts}}' <容器名>` 核对实际挂载，不要输出容器完整环境。升级保留队列、收据、配对信息和在用包目录。通过卸载流程释放共享权重，不能按目录名批量删除。详见[安装目录与备份边界](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#artifact-paths)。
 
 ## 大点云按需加载
 

@@ -5,13 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import text
-
-ROOT = Path(__file__).resolve().parents[3]
-ROOTS_SQL = ROOT / "apps/api/alembic/sql/0231_preannotation_result_mask_roots.sql"
 
 
 async def _native_call(db, operation: str, payload: dict):
@@ -274,22 +270,3 @@ async def test_terminal_bundle_states_release_payload_roots(db_session):
         staged = await _stage_old_key(db_session, key)
         assert staged["ok"] is True, staged
         assert staged["data"]["staged"] == 1
-
-
-def test_liveness_extension_preserves_existing_root_kinds_and_lock_order():
-    source = ROOTS_SQL.read_text(encoding="utf-8")
-    helper = source.split(
-        "CREATE OR REPLACE FUNCTION aap_labeling_v1._mask_gc_root_entry_live(", 1
-    )[1].split("$function$;", 1)[0]
-    assert "p_root_kind = 'batch_result_payloads'" in helper
-    assert "public.batch_result_payloads" in helper
-    assert "public.batch_result_bundles" in helper
-    assert "bundle.state IN ('capturing', 'captured', 'ready')" in helper
-    assert "payload.complete" in helper
-    assert "payload.roots_active" in helper
-    assert "payload.body IS NOT NULL" in helper
-    assert "p_root_kind = 'video_tracker_input_scopes'" in helper
-    assert "RETURN p_valid_until IS NULL OR p_valid_until >" in helper
-    assert "EXCEPTION WHEN OTHERS THEN\n            RETURN p_fail_closed;" in helper
-    assert "FOR UPDATE" not in helper
-    assert "NOWAIT" not in helper

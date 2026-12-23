@@ -213,8 +213,10 @@ def migration_graph(code_root: Path) -> tuple[list[str], list[str]]:
     from alembic.script import ScriptDirectory
 
     api = code_root / "apps/api"
+    config = Config(str(api / "alembic.ini"))
+    scripts = ScriptDirectory.from_config(config)
     revisions = []
-    for path in sorted((api / "alembic/versions").glob("*.py")):
+    for path in sorted(Path(scripts.versions).glob("*.py")):
         if path.name == "__init__.py":
             continue
         for node in ast.parse(path.read_text(), filename=str(path)).body:
@@ -230,11 +232,8 @@ def migration_graph(code_root: Path) -> tuple[list[str], list[str]]:
                 revisions.append(ast.literal_eval(node.value))
     if not revisions or len(revisions) != len(set(revisions)):
         raise WorktreeError("迁移 revision 缺失或重复；请先整合迁移历史")
-    config = Config(str(api / "alembic.ini"))
-    config.set_main_option("script_location", str(api / "alembic"))
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
-        scripts = ScriptDirectory.from_config(config)
         list(scripts.walk_revisions())
         heads = list(scripts.get_heads())
     validate_revisions(revisions, heads, [], skip=False)
@@ -1227,18 +1226,26 @@ class LocalResources:
         try:
             async with engine.connect() as connection:
                 await connection.execute(text("SET TRANSACTION READ ONLY"))
-                exists = await connection.scalar(
-                    text("SELECT to_regclass('public.alembic_version')")
-                )
-                if not exists:
-                    return []
-                return list(
-                    (
-                        await connection.execute(
-                            text("SELECT version_num FROM alembic_version")
+                version_table, baseline_schema = (
+                    await connection.execute(
+                        text(
+                            "SELECT to_regclass('public.alembic_version'), "
+                            "to_regnamespace('yoao_notifications_v1')"
                         )
-                    ).scalars()
+                    )
+                ).one()
+                if not version_table:
+                    return []
+                revisions = await connection.scalars(
+                    text("SELECT version_num FROM public.alembic_version")
                 )
+                current = list(revisions)
+                if current and not baseline_schema:
+                    raise WorktreeError(
+                        "数据库缺少当前基线的通知 schema，不能仅凭版本号复用旧开发库。"
+                        "请先备份，改用独立空库。"
+                    )
+                return current
         finally:
             await engine.dispose()
 

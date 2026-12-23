@@ -46,19 +46,30 @@ def do_run_migrations(connection: Connection) -> None:
         text("SELECT pg_advisory_lock(:k)").bindparams(k=_ALEMBIC_LOCK_ID)
     )
     try:
-        if connection.scalar(text("SELECT to_regclass('public.alembic_version')")):
+        version_table, baseline_schema = connection.execute(
+            text(
+                "SELECT to_regclass('public.alembic_version'), "
+                "to_regnamespace('yoao_notifications_v1')"
+            )
+        ).one()
+        if version_table:
             revisions = connection.scalars(
                 text("SELECT version_num FROM public.alembic_version")
             ).all()
-            if any(
-                "0190" <= revision <= "0370" for revision in revisions
-            ) and connection.scalar(text("SELECT to_regnamespace('aap_workspace_v1')")):
+            if len(revisions) > 1:
+                raise RuntimeError(f"Multiple database revisions: {revisions!r}")
+            if revisions and (
+                not baseline_schema
+                or not any(
+                    item.revision == revisions[0]
+                    for item in context.script.walk_revisions()
+                )
+            ):
                 raise RuntimeError(
-                    "This database uses the pre-merge backend-opt revision lineage. "
-                    "Numeric 0190-0267 now retain the published main history; "
-                    "owner migrations use bo0190-bo0370. Refusing an ambiguous "
-                    "upgrade: restore and reconcile a verified backup before "
-                    "adopting the merged lineage; do not stamp the database."
+                    f"Database revision {revisions[0]!r} does not match the current "
+                    "baseline. The old development chain also used 0001. "
+                    "Back up the existing database and initialize an empty database. "
+                    "Do not stamp."
                 )
         context.configure(
             connection=connection,

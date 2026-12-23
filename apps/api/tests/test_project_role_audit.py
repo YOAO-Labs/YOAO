@@ -4,9 +4,6 @@ These tests run against a real disposable PostgreSQL schema.  Seeded rows are
 committed so the audit can run in the PostgreSQL-enforced ``REPEATABLE READ,
 READ ONLY`` transaction used by the CLI; every test cleans up in ``finally``.
 Assertions are ID-scoped so pre-existing committed rows do not matter.
-
-Historical compatibility uses a fresh database migrated to 0171, without later
-Identity objects. Alembic executes in a separate process for that owned target.
 """
 
 from __future__ import annotations
@@ -19,7 +16,7 @@ import uuid
 
 import pytest
 
-from tests.identity_role_audit_helpers import audit_reader, historical_audit_database
+from tests.identity_role_audit_helpers import audit_reader
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -817,38 +814,6 @@ async def test_active_manager_predicate_fails_closed(test_engine) -> None:
     assert len(rows) == 9
     for row in rows:
         assert bool(row["is_gap"]) is bool(row["expected"]), row["name"]
-
-
-async def test_audit_runs_before_0173_migration(test_engine) -> None:
-    """Exercise actual 0171, with no later Identity schema or avatar column."""
-    async with historical_audit_database(test_engine) as (historical, _evidence):
-        async with audit_reader(historical):
-            report = await _readonly_report(historical, run_id="pre-0173")
-    assert report["baseline"]["database_revisions"] == ["0171"]
-    assert report["baseline"]["schema_in_sync"] is False
-    assert not any(report["baseline"]["schema_capabilities"].values())
-    assert report["findings"]["review_evidence"]["complete"]["total"] == 0
-    assert report["findings"]["review_evidence"]["incomplete"]["total"] == 1
-    assert (
-        report["findings"]["invitations"]["pending_project_role_to_backfill"]["total"]
-        == 1
-    )
-    assert (
-        report["findings"]["invitations"]["account_invitation_with_project_role"][
-            "total"
-        ]
-        == 0
-    )
-    gaps = report["findings"]["assignment_membership_gaps"]
-    manager_task = "40000000-0000-0000-0000-000000000001"
-    assert manager_task not in _item_ids(gaps["annotator_missing_membership"])
-    assert manager_task not in _item_ids(gaps["annotator_wrong_membership_role"])
-    pending = report["findings"]["invitations"]["pending"]["items"]
-    assert len(pending) == 1 and pending[0]["project_role"] is None
-    rendered = json.dumps(report, default=_json_default)
-    assert "private-hash-sentinel" not in rendered
-    assert "private-token-sentinel" not in rendered
-    _assert_no_sensitive_keys(report)
 
 
 def test_cli_smoke_against_isolated_database(test_db_url, apply_migrations) -> None:

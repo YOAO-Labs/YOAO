@@ -3,41 +3,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import uuid
 
 import pytest
 from sqlalchemy import text
 
-ROOT = Path(__file__).resolve().parents[3]
-SQL = ROOT / "apps/api/alembic/sql"
 pytestmark = pytest.mark.asyncio
-
-
-async def _run_file(db, name: str) -> None:
-    for statement in (SQL / name).read_text().split("-- aap-statement-break"):
-        if statement.strip():
-            await db.execute(text(statement.strip().replace(":", r"\:")))
-
-
-async def _installed(db) -> None:
-    if not await db.scalar(
-        text("SELECT pg_catalog.to_regclass('public.asset_accepted_video_inputs')")
-    ):
-        await _run_file(db, "0225_video_inputs_state.sql")
-        await _run_file(db, "0225_video_inputs_control.sql")
-    if not await db.scalar(
-        text(
-            "SELECT pg_catalog.to_regprocedure('yoao_assets_v1.sweep_accepted_video_inputs(integer)')"
-        )
-    ):
-        await _run_file(db, "0225_video_inputs_retention.sql")
-    if not await db.scalar(
-        text(
-            "SELECT pg_catalog.to_regprocedure('yoao_assets_v1.claim_accepted_video_input_garbage(uuid,integer,integer)')"
-        )
-    ):
-        await _run_file(db, "0225_video_inputs_garbage.sql")
 
 
 def _reply(value):
@@ -47,7 +18,6 @@ def _reply(value):
 async def test_native_evidence_validator_is_typed_strict_and_has_only_annotation_fk(
     db_session,
 ):
-    await _installed(db_session)
     ready = {
         "schema": "aap-assets-video-input-evidence/v1",
         "input_id": "00000000-0000-4000-8000-000000000010",
@@ -117,7 +87,6 @@ async def test_native_evidence_validator_is_typed_strict_and_has_only_annotation
 async def test_image_and_video_garbage_clients_claim_only_their_prefix_partition(
     db_session,
 ):
-    await _installed(db_session)
     from tests.video_input_fixtures import _seed_prepared_video_input
 
     image_id, video_id = uuid.uuid4(), uuid.uuid4()
@@ -228,7 +197,6 @@ async def test_image_and_video_garbage_clients_claim_only_their_prefix_partition
 async def test_video_garbage_queue_will_not_start_cleanup_before_late_put_grace(
     db_session,
 ):
-    await _installed(db_session)
     prefix = f"accepted-video-inputs/{uuid.uuid4()}/g3/a{uuid.uuid4()}/"
     await db_session.execute(
         text(
