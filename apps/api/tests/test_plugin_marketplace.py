@@ -1312,18 +1312,16 @@ def test_plugin_catalog_cache_dir_defaults_to_xdg_cache_and_honors_override(
 
     xdg_root = tmp_path / "xdg-cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_root))
+    monkeypatch.delenv("YOAO_CACHE_DIR", raising=False)
     monkeypatch.delenv("PLUGIN_CATALOG_CACHE_DIR", raising=False)
 
     default_settings = Settings(_env_file=None)
-    assert default_settings.plugin_catalog_cache_dir == str(
-        xdg_root / "ai-annotation-platform" / "plugin-catalog"
-    )
+    expected = str(xdg_root / "yoao" / "plugin-catalog")
+    assert default_settings.plugin_catalog_cache_dir == expected
 
     monkeypatch.setenv("PLUGIN_CATALOG_CACHE_DIR", "   ")
     blank_settings = Settings(_env_file=None)
-    assert blank_settings.plugin_catalog_cache_dir == str(
-        xdg_root / "ai-annotation-platform" / "plugin-catalog"
-    )
+    assert blank_settings.plugin_catalog_cache_dir == expected
 
     explicit_dir = tmp_path / "custom-catalog-cache"
     monkeypatch.setenv("PLUGIN_CATALOG_CACHE_DIR", str(explicit_dir))

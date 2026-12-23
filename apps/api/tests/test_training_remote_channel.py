@@ -1077,9 +1077,9 @@ def test_h3_control_channel_api_url_ttl_caps_and_data_only_rejection(
             "purpose": "training",
             "device_kind": "gpu",
             "physical_gpu_uuid": REMOTE_GPU,
-            "state_dir": "/var/lib/yoao-training-executor/gpu-0",
+            "state_dir": "/var/lib/yoao/training/state/gpu-0",
         },
-        token_file_path="/etc/yoao/training-slots/gpu-0.token",
+        token_file_path="/var/lib/yoao/training/slots/gpu-0.token",
         control_channel_port=19444,
     )
     assert (

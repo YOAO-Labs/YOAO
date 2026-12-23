@@ -3,39 +3,19 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_ROOT}/pgdata
+      device: ${DATA_ROOT}/infra/postgres
   miniodata:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_ROOT}/minio
-  gsam2_checkpoints:
-    driver_opts:
-      type: none
-      o: bind
-      device: ${DATA_ROOT}/gsam2-checkpoints
-  gsam2_hf_cache:
-    driver_opts:
-      type: none
-      o: bind
-      device: ${DATA_ROOT}/gsam2-hf-cache
-  sam3_checkpoints:
-    driver_opts:
-      type: none
-      o: bind
-      device: ${DATA_ROOT}/sam3-checkpoints
-  sam3_hf_cache:
-    driver_opts:
-      type: none
-      o: bind
-      device: ${DATA_ROOT}/sam3-hf-cache
+      device: ${DATA_ROOT}/infra/minio
   prometheus_data:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_ROOT}/prometheus
+      device: ${DATA_ROOT}/infra/prometheus
   grafana_data:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_ROOT}/grafana
+      device: ${DATA_ROOT}/infra/grafana

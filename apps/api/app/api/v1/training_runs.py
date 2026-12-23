@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.paths import DEFAULT_TRAINING_STATE_ROOT
 
 from app.api.v1 import data_channel_jobs as channels
 from app.config import settings
@@ -962,7 +963,7 @@ class TrainingNodeProvisionIn(BaseModel):
     gpus: list[TrainingNodeGpuIn] = Field(default_factory=list, max_length=64)
     cpu_slots: StrictInt = Field(default=1, ge=1, le=32)
     state_root: StrictStr = Field(
-        default="/var/lib/yoao-training-executor", min_length=1, max_length=255
+        default=DEFAULT_TRAINING_STATE_ROOT, min_length=1, max_length=255
     )
     re_pair: StrictBool = False
     remote_node_id: uuid.UUID | None = None

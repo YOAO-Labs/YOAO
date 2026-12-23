@@ -20,7 +20,13 @@ from typing import Any
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.paths import (
+    DEFAULT_TRAINING_STATE_ROOT,
+    REMOTE_DATA_REL,
+    YoaoPaths,
+)
 
+from app.config import settings
 from app.services.remote_compute_nodes import (
     RemoteNodeError,
     mark_remote_compute_node_fingerprint_mismatch,
@@ -178,25 +184,6 @@ def _resolve_local_executor_python() -> tuple[str, str]:
     return sys.executable, pythonpath
 
 
-def _resolve_local_state_root(requested_state_root: str, ops_root: Path) -> str:
-    cleaned = (
-        requested_state_root.strip().rstrip("/") or "/var/lib/yoao-training-executor"
-    )
-    candidate = Path(cleaned)
-    try:
-        candidate.mkdir(parents=True, mode=0o700, exist_ok=True)
-        if os.access(candidate, os.W_OK | os.X_OK):
-            return cleaned
-    except OSError:
-        if cleaned != "/var/lib/yoao-training-executor":
-            raise TrainingNodeError(
-                f"无法创建或写入本机状态根目录：{cleaned}"
-            ) from None
-    fallback = (ops_root / "state").resolve()
-    fallback.mkdir(parents=True, mode=0o700, exist_ok=True)
-    return str(fallback)
-
-
 def probe_local_training_gpus() -> list[dict[str, Any]]:
     try:
         raw = subprocess.check_output(
@@ -340,6 +327,7 @@ def provision_local_training_node(
     all_active_slots: Sequence[Mapping[str, Any]],
     state_root: str,
     ops_root: Path,
+    slots_dir: Path,
     on_slot_installed: Callable[[str, str], None] | None = None,
     launcher: Callable[..., tuple[int, int, str]] | None = None,
 ) -> dict[str, Any]:
@@ -347,7 +335,7 @@ def provision_local_training_node(
     if len(preview_slots) > 1:
         raise TrainingNodeError("单个训练节点最多只能启动一个 CPU 预览监督器")
 
-    slot_env_dir = (ops_root / "slots" / node_id).resolve()
+    slot_env_dir = slots_dir / node_id
     systemd_dir = (ops_root / "systemd").resolve()
     proc_dir = (ops_root / "processes").resolve()
     for d in (slot_env_dir, systemd_dir, proc_dir):
@@ -583,7 +571,7 @@ async def provision_and_start_training_node(
     api_base_url: str,
     gpus: Sequence[Mapping[str, Any]] = (),
     cpu_slots: int = 1,
-    state_root: str = "/var/lib/yoao-training-executor",
+    state_root: str = DEFAULT_TRAINING_STATE_ROOT,
     re_pair: bool = False,
     remote_node_id: uuid.UUID | None = None,
     base_dir: Path | None = None,
@@ -628,7 +616,10 @@ async def provision_and_start_training_node(
         resolved_gpus = (
             list(gpus) if gpus else await asyncio.to_thread(probe_local_training_gpus)
         )
-        effective_state_root = _resolve_local_state_root(state_root, ops_root)
+        paths = YoaoPaths.from_root(settings.yoao_data_dir)
+        effective_state_root = state_root.strip().rstrip("/")
+        if effective_state_root in ("", DEFAULT_TRAINING_STATE_ROOT):
+            effective_state_root = str(paths.training_state_dir)
         res = reg.provision_node(
             node_id=cleaned_node_id,
             host=host,
@@ -659,6 +650,7 @@ async def provision_and_start_training_node(
                 all_active_slots=all_active_slots,
                 state_root=effective_state_root,
                 ops_root=ops_root,
+                slots_dir=paths.training_slots_dir,
                 on_slot_installed=_record_slot,
                 launcher=local_launcher,
             )
@@ -740,18 +732,19 @@ async def provision_and_start_training_node(
                     else ssh_deployer.probe_remote_training_gpus(client)
                 )
                 effective_remote_state_root = (
-                    state_root.strip().rstrip("/") or "/var/lib/yoao-training-executor"
+                    state_root.strip().rstrip("/") or DEFAULT_TRAINING_STATE_ROOT
                 )
-                if effective_remote_state_root == "/var/lib/yoao-training-executor":
+                if effective_remote_state_root == DEFAULT_TRAINING_STATE_ROOT:
                     rc, _, _ = ssh_deployer._exec_fixed(
                         client,
-                        "mkdir -p -m 0700 /var/lib/yoao-training-executor 2>/dev/null",
+                        f"mkdir -p -m 0700 {DEFAULT_TRAINING_STATE_ROOT} 2>/dev/null",
                         timeout=10,
                     )
                     if rc != 0:
+                        remote_fallback = f"$HOME/{REMOTE_DATA_REL}/training/state"
                         fb_rc, fb_out, _ = ssh_deployer._exec_fixed(
                             client,
-                            "mkdir -p -m 0700 $HOME/.local/state/yoao-training-executor && realpath $HOME/.local/state/yoao-training-executor",
+                            f"mkdir -p -m 0700 {remote_fallback} && realpath {remote_fallback}",
                             timeout=10,
                         )
                         if fb_rc == 0 and fb_out.strip():

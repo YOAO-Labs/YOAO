@@ -30,7 +30,7 @@ GPU_KEYRING_FILE=""
 RUNNER_SCRIPT=""
 SDK_SPEC=""
 INSTALL_DIR="${HOME}/.local/share/yoao-deployer"
-STATE_ROOT="${HOME}/.local/state/yoao-plugin-deployer/state"
+STATE_ROOT="${YOAO_DATA_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/yoao}/plugins/state"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -76,6 +76,7 @@ fi
 
 mkdir -p "${INSTALL_DIR}" "${STATE_ROOT}" "${HOME}/.config/systemd/user"
 chmod 0700 "${STATE_ROOT}"
+STATE_ROOT="$(realpath "${STATE_ROOT}")"
 if [[ "$(realpath "${RUNNER_SCRIPT}")" != "$(realpath "${INSTALL_DIR}/plugin-deployer-runner.py" 2>/dev/null || true)" ]]; then
   cp "${RUNNER_SCRIPT}" "${INSTALL_DIR}/plugin-deployer-runner.py"
 fi
@@ -183,7 +184,7 @@ PYEOF
 
 EXTRA_ARGS=""
 if [[ -n "${GPU_KEYRING_FILE}" && -f "${GPU_KEYRING_FILE}" ]]; then
-  EXTRA_ARGS="  --gpu-verify-keyring-file ${GPU_KEYRING_FILE} \\"
+  EXTRA_ARGS=" --gpu-verify-keyring-file ${GPU_KEYRING_FILE}"
 fi
 
 SERVICE_FILE="${HOME}/.config/systemd/user/yoao-plugin-deployer.service"
@@ -204,9 +205,8 @@ ExecStart=${VENV_DIR}/bin/python ${INSTALL_DIR}/plugin-deployer-runner.py \\
   --allowed-image-hosts ${ALLOWED_IMAGE_HOSTS} \\
   --docker-network ${DOCKER_NETWORK} \\
   --allowed-ports ${ALLOWED_PORTS} \\
-  --gpu-slots-file ${GPU_SLOTS_FILE} \\
-${EXTRA_ARGS}
-  --state-root ${STATE_ROOT}
+  --state-root "${STATE_ROOT//%/%%}" \\
+  --gpu-slots-file ${GPU_SLOTS_FILE}${EXTRA_ARGS}
 Restart=always
 RestartSec=3
 

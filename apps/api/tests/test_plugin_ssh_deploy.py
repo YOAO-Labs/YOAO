@@ -745,7 +745,7 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
                 )
             return 0, f"{active_cid}|{img_id}|true|{inst_lbl}\n", ""
         if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
-            return 0, "/home/ubuntu/.local/state/yoao-remote-plugins/inst\n", ""
+            return 0, "/home/ubuntu/.local/share/yoao/plugins/instances/inst\n", ""
         if "docker run -d" in cmd:
             assert "YOAO_PLUGIN_AUTH_TOKEN=" not in cmd
             cids = list(remote_state["next_cids"])  # type: ignore[arg-type]
@@ -1076,7 +1076,7 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
                 "",
             )
         if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
-            return 0, "/home/ubuntu/.local/state/yoao-remote-plugins/uv-inst\n", ""
+            return 0, "/home/ubuntu/.local/share/yoao/plugins/instances/uv-inst\n", ""
         if ".yoao-lock-sha256" in cmd and "cat " in cmd:
             cur = uv_remote["recorded_lock_sha"]
             return (0, f"{cur}\n", "") if cur else (0, "\n", "")
@@ -1272,7 +1272,7 @@ def uv_ssh(tmp_path: Path):
     from subprocess import PIPE, Popen
 
     home = tmp_path / "ssh home"
-    root = home / ".local/state/yoao-remote-plugins"
+    root = home / ".local/share/yoao/plugins/instances"
     root.mkdir(parents=True)
     commands = []
     with ExitStack() as stack:
@@ -1469,7 +1469,7 @@ def test_remote_uv_weights_enforce_consent_on_hits_and_release_only_removed_owne
         for command in uv_ssh.commands
         for text in ("token=private", "test-terms", "detector:read")
     )
-    cache = PluginArtifactCache(uv_ssh.root / ".weight-cache")
+    cache = PluginArtifactCache(uv_ssh.root.parent / "weights")
     assert cache.ref_count(weight.sha256) == 2
     for owner in ("one", "two"):
         ssh.manage_remote_instance(
@@ -1501,7 +1501,7 @@ def test_remote_uv_weights_reject_unsafe_installation_paths(uv_ssh) -> None:
     (uv_ssh.root / "alias").symlink_to(state)
     with pytest.raises(ssh.SshDeployError):
         ssh.prepare_remote_uv_weights(uv_ssh, installation_id="alias", **args)
-    assert not (uv_ssh.root / ".weight-cache").exists()
+    assert not (uv_ssh.root.parent / "weights").exists()
 
 
 def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
@@ -1616,6 +1616,9 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
         status="interrupted",
         uncertain=True,
     )
+
+    runner.recover()
+    assert store.read(f"{orig_job['id']}.json")["requires_inspection"] is True
 
     state_dir = runner.state_root / inst_id
     state_dir.mkdir(mode=0o700, parents=True)
@@ -2068,7 +2071,7 @@ def test_mid_launch_ssh_drop_preserves_requires_inspection_blocks_duplicate_retr
                 return 0, str(remote_box["container_id"]) + "\n", ""
             return 1, "", "No such container"
         if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
-            return 0, "/home/ubuntu/.local/state/yoao-remote-plugins/drop-inst\n", ""
+            return 0, "/home/ubuntu/.local/share/yoao/plugins/instances/drop-inst\n", ""
         if cmd.startswith("docker run -d "):
             remote_box["containers_started"] = int(remote_box["containers_started"]) + 1  # type: ignore[arg-type]
             remote_box["container_id"] = orphan_cid
@@ -2240,7 +2243,7 @@ def test_ssh_preflight_uv_path_and_nonroot_container_user(
         if "docker inspect --format '{{.Id}}'" in cmd:
             return 1, "", "No such container"
         if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
-            return 0, "/home/ubuntu/.local/state/yoao-remote-plugins/inst-1\n", ""
+            return 0, "/home/ubuntu/.local/share/yoao/plugins/instances/inst-1\n", ""
         if cmd == "id -u && id -g":
             return 0, "1000\n1000\n", ""
         if "docker run -d" in cmd:
@@ -3039,7 +3042,11 @@ def test_remote_cuda_qualification_protocol_and_real_platform_activation_verific
     def fake_exec(client, cmd: str, *, timeout: float = 30.0):
         seen_cmds.append(cmd)
         if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
-            return 0, f"/home/yoao/.local/state/yoao-remote-plugins/{inst_uuid}\n", ""
+            return (
+                0,
+                f"/home/yoao/.local/share/yoao/plugins/instances/{inst_uuid}\n",
+                "",
+            )
         if cmd == "id -u && id -g":
             return 0, "1000\n1000\n", ""
         if "docker run --rm --network none" in cmd:
@@ -3332,7 +3339,7 @@ def test_runner_ssh_cuda_install_restart_reuse_and_reconcile_pass_qualification(
             "gpu_uuid": gpu_uuid,
             "registry_id": registry_id,
             "artifact": image_ref,
-            "remote_qualification_path": f"/home/yoao/.local/state/yoao-remote-plugins/{installation_id}/qualification.json",
+            "remote_qualification_path": f"/home/yoao/.local/share/yoao/plugins/instances/{installation_id}/qualification.json",
         }
 
     def _fake_deploy_remote(*a, **kw):
@@ -3676,7 +3683,7 @@ def test_remote_gpu_qualification_overrides_container_entrypoint_with_command_he
     def _handler(cmd: str, _client: _FakeSshClient) -> tuple[int, str, str]:
         captured_cmds.append(cmd)
         if "realpath" in cmd:
-            return 0, "/home/tyjt/.local/state/yoao-remote-plugins/inst-r4\n", ""
+            return 0, "/home/tyjt/.local/share/yoao/plugins/instances/inst-r4\n", ""
         if "id -u" in cmd:
             return 0, "1000\n1000\n", ""
         if "docker run" in cmd:
@@ -3835,7 +3842,7 @@ def test_runner_channel_jobs_verify_remote_bytes_and_bound_their_lifetime(
     ssh = _LoopbackChannelSsh(tmp_path, container_id)
     seen = []
     if training:
-        token_dir = tmp_path / ".config/yoao-training-slots/node-17"
+        token_dir = tmp_path / ".local/share/yoao/training/slots/node-17"
         token_dir.mkdir(parents=True)
         payload["training_slots"] = []
         for slot, purpose, secret in (

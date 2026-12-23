@@ -12,9 +12,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
+from yoao_inference_contract.paths import (
+    YoaoPaths,
+    default_data_dir,
+)
+
 MASTER_KEY_ENV_VAR = "YOAO_MASTER_KEY"
 MASTER_KEY_FILE_ENV_VAR = "YOAO_MASTER_KEY_FILE"
-DATA_DIR_ENV_VAR = "YOAO_DATA_DIR"
 DEFAULT_MASTER_KEY_FILENAME = "master.key"
 INFERENCE_KEY_FILE_ENV_VAR = "YOAO_INFERENCE_KEY_FILE"
 NOTIFICATION_KEY_FILE_ENV_VAR = "YOAO_NOTIFICATION_KEY_FILE"
@@ -168,13 +172,8 @@ def default_master_key_path(
     data_dir: str | Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> Path:
-    if data_dir is not None:
-        return Path(data_dir) / DEFAULT_MASTER_KEY_FILENAME
-    source = os.environ if environ is None else environ
-    env_dir = (source.get(DATA_DIR_ENV_VAR) or "").strip()
-    if env_dir:
-        return Path(env_dir) / DEFAULT_MASTER_KEY_FILENAME
-    return Path.home() / ".local" / "share" / "yoao" / DEFAULT_MASTER_KEY_FILENAME
+    root = Path(data_dir) if data_dir is not None else default_data_dir(environ)
+    return YoaoPaths(root).master_key_file
 
 
 def resolve_master_key_bytes(
@@ -285,7 +284,7 @@ def derive_capability_token(master_key: bytes, scope: CapabilityScope) -> str:
 def materialize_role_credentials(
     master_key: bytes, data_dir: Path, *, inference_uid: int | None = None
 ) -> None:
-    directory = data_dir / "derived-capabilities"
+    directory = YoaoPaths(data_dir).capabilities_dir
     for scope, filename in CAPABILITY_FILES.items():
         target = directory / filename
         owner = None

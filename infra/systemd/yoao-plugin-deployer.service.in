@@ -13,10 +13,10 @@ EnvironmentFile=@ENV_FILE@
 Environment=YOAO_DISABLE_DOTENV=1
 Environment=YOAO_RUNTIME_CONFIG=@RUNTIME_CONFIG@
 Environment=YOAO_SUPERVISOR_SERVICE=plugin-deployer
-Environment=YOAO_DEPLOYER_CAP_FILE=@DATA_DIR@/derived-capabilities/deployer/deployer-runner.cap
+Environment=YOAO_DEPLOYER_CAP_FILE=@DATA_DIR@/capabilities/deployer/deployer-runner.cap
 UnsetEnvironment=@UNSET_ENV@
-InaccessiblePaths=-@ENV_FILE@ -@DATA_DIR@/master.key -@DATA_DIR@/plugin-keys
-InaccessiblePaths=-@DATA_DIR@/derived-capabilities/schedule -@DATA_DIR@/derived-capabilities/channel -@DATA_DIR@/derived-capabilities/notification -@DATA_DIR@/derived-capabilities/inference
+InaccessiblePaths=-@ENV_FILE@ -@DATA_DIR@/keys
+InaccessiblePaths=-@DATA_DIR@/capabilities/schedule -@DATA_DIR@/capabilities/channel -@DATA_DIR@/capabilities/notification -@DATA_DIR@/capabilities/inference
 @MASTER_KEY_MASK@
 ExecStartPre=@PYTHON_BIN@ @OPS_DIR@/plugin-deployer-runner.py --transport http --preflight-only
 ExecStart=@PYTHON_BIN@ @OPS_DIR@/plugin-deployer-runner.py --transport http

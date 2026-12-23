@@ -346,7 +346,8 @@ services:
       PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
       TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
       PLUGIN_CATALOG_GITHUB_TOKEN: ${PLUGIN_CATALOG_GITHUB_TOKEN:-}
-      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
+      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao/control/plugin-deployer
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -384,14 +385,15 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - duckdb:/var/lib/duckdb:ro
-      - plugin_control_state:/var/lib/yoao-plugin-control
-      - ${YOAO_DATA_DIR:-./data}/plugin-keys:/var/lib/yoao
-      - ${YOAO_DATA_DIR:-./data}/derived-capabilities/deployer:/var/lib/yoao/derived-capabilities/deployer
-      - plugin_schedule:/var/lib/yoao/derived-capabilities/schedule
-      - plugin_channel:/var/lib/yoao/derived-capabilities/channel
-      - plugin_notification:/var/lib/yoao/derived-capabilities/notification
-      - plugin_inference:/var/lib/yoao/derived-capabilities/inference
+      - duckdb:/var/lib/yoao/analytics:ro
+      - ${YOAO_DATA_DIR:-./data}/training:/var/lib/yoao/training
+      - plugin_control_state:/var/lib/yoao/control/plugin-deployer
+      - ${YOAO_DATA_DIR:-./data}/keys:/var/lib/yoao/keys
+      - ${YOAO_DATA_DIR:-./data}/capabilities/deployer:/var/lib/yoao/capabilities/deployer
+      - plugin_schedule:/var/lib/yoao/capabilities/schedule
+      - plugin_channel:/var/lib/yoao/capabilities/channel
+      - plugin_notification:/var/lib/yoao/capabilities/notification
+      - plugin_inference:/var/lib/yoao/capabilities/inference
       - type: bind
         source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
@@ -494,6 +496,7 @@ services:
       PLUGIN_CONTROL_API_URL: http://api:8000
       YOAO_SCHEDULE_CAP_FILE: /run/yoao/schedule/schedule.cap
       YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -515,7 +518,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - duckdb:/var/lib/duckdb
+      - duckdb:/var/lib/yoao/analytics
       - plugin_schedule:/run/yoao/schedule:ro
       - plugin_notification:/run/yoao/notification:ro
       - type: bind

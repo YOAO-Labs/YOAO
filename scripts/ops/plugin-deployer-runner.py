@@ -3169,15 +3169,10 @@ class PluginDeployerRunner:
                 (self.state_root / "ssh-targets" / f"{inst_id}.json").unlink(
                     missing_ok=True
                 )
-            if action == "deploy_inference_ssh" and not matched_ssh:
-                return (
-                    True,
-                    "Runner 重启对账：SSH 部署在平台预留前已中断，确认无远端受管收据，自动解除核查锁。",
-                )
             if not matched_ssh:
                 return (
                     False,
-                    f"Runner 重启对账：SSH 管理动作中断于 {phase} 阶段，保留 requires_inspection 等待重新授权核实。",
+                    f"Runner 重启对账：SSH 操作中断于 {phase} 阶段，缺少匹配的收据，保留 requires_inspection 等待核实。",
                 )
             return (
                 True,
@@ -11868,10 +11863,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--state-root",
-        default=os.environ.get(
-            "PLUGIN_DEPLOYER_STATE_ROOT",
-            str(Path.home() / ".local/state/yoao-plugin-deployer/state"),
-        ),
+        default=None,
         help="0700 private host directory storing owned plugin receipts",
     )
     parser.add_argument(
@@ -11964,6 +11956,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     from yoao_host import read_paired_deployer_node, verify_plugin_deployer_preflight
+    from yoao_inference_contract.paths import YoaoPaths
+
+    paths = YoaoPaths.default()
+    args.state_root = Path(
+        args.state_root
+        or os.environ.get("PLUGIN_DEPLOYER_STATE_ROOT", "").strip()
+        or paths.plugins_state_dir
+    ).expanduser()
 
     if args.node_credential_file and args.token_file:
         parser.error("--token-file cannot override a configured node credential")
@@ -11974,7 +11974,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw_build_roots = os.environ["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"]
     else:
         default_pkg_dir = _safe_private_dir(
-            Path(args.state_root).expanduser().absolute().parent / "packages"
+            args.state_root.absolute().parent / "packages"
         )
         raw_build_roots = str(default_pkg_dir)
 
@@ -11989,14 +11989,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "PLUGIN_DEPLOYER_DOCKER_NETWORK": str(args.docker_network),
         "PLUGIN_DEPLOYER_ALLOWED_PORTS": str(args.allowed_ports),
     }
-    if credential_file is not None:
-        credential_file = credential_file.expanduser().absolute()
-        selector = (
-            "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"
-            if args.node_credential_file is not None
-            else "YOAO_DEPLOYER_CAP_FILE"
-        )
-        preflight_env[selector] = str(credential_file)
+    credential_file = credential_file.expanduser().absolute()
+    selector = (
+        "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"
+        if args.node_credential_file is not None
+        else "YOAO_DEPLOYER_CAP_FILE"
+    )
+    preflight_env[selector] = str(credential_file)
     if raw_build_roots.strip():
         preflight_env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = raw_build_roots.strip()
     env_allow_no_docker = os.environ.get(
@@ -12082,14 +12081,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if use_http:
         transport = HttpApiJobTransport(args.api_url, token)
     else:
-        from app.services.plugin_deploy_operations import PluginDeployJobStore
-
-        ops_dir = (
-            args.operations_dir
-            or os.environ.get("PLUGIN_DEPLOY_OPERATIONS_DIR")
-            or str(Path(args.state_root).expanduser().resolve().parent / "operations")
+        from app.services.plugin_deploy_operations import (
+            PluginDeployJobStore,
+            plugin_deploy_operations_directory,
         )
-        store = PluginDeployJobStore(ops_dir)
+
+        store = PluginDeployJobStore(
+            args.operations_dir or plugin_deploy_operations_directory()
+        )
         transport = LocalFileJobTransport(store, api_url=args.api_url, api_token=token)
 
     allowed_build_roots = [p.strip() for p in raw_build_roots.split(",") if p.strip()]
@@ -12105,7 +12104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         api_url=args.api_url,
         store=store,
         transport=transport,
-        state_root=Path(args.state_root),
+        state_root=args.state_root,
         allowed_image_hosts=allowed_hosts,
         docker_network=args.docker_network,
         allowed_ports=allowed_ports,

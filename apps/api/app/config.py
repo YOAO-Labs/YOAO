@@ -12,6 +12,11 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import make_url
+from yoao_inference_contract.paths import (
+    CONTAINER_DATA_DIR,
+    YoaoPaths,
+    default_cache_dir,
+)
 from yoao_storage_gateway.reference_protocol import (
     SftpReferenceRoot,
     validate_sftp_roots,
@@ -31,17 +36,9 @@ _REPO_ROOT_ENV = (
 _REPO_ROOT_ENV_LOCAL = (
     _PARENTS[3] / ".env.local" if len(_PARENTS) > 3 else Path("/nonexistent/.env.local")
 )
-_REPO_ROOT_DUCKDB = (
-    str(_PARENTS[3] / "data" / "duckdb" / "analytics.duckdb")
-    if len(_PARENTS) > 3
-    else "./data/duckdb/analytics.duckdb"
+_DEFAULT_DATA_PATHS = YoaoPaths(
+    _PARENTS[3] / "data" if len(_PARENTS) > 3 else CONTAINER_DATA_DIR
 )
-
-
-def _default_plugin_catalog_cache_dir() -> str:
-    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
-    base = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
-    return str(base / "ai-annotation-platform" / "plugin-catalog")
 
 
 _ASSETS_SOURCE_TOKEN_ATTRIBUTES = {
@@ -111,7 +108,7 @@ def _default_duckdb_path(data: dict) -> str:
         store_id = hashlib.sha256(identity.encode()).hexdigest()[:20]
         root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
         return str(root / ".artifacts" / "analytics" / f"{store_id}.duckdb")
-    return _REPO_ROOT_DUCKDB
+    return str(YoaoPaths.from_root(data["yoao_data_dir"]).duckdb_file)
 
 
 _GPU_ARBITER_MODE_ORDER = {
@@ -328,9 +325,8 @@ class Settings(BaseSettings):
     yoao_master_key: str = Field(default="", repr=False)
     yoao_master_key_file: str = ""
     yoao_inference_key_uid: int | None = Field(default=None, gt=0)
-    yoao_data_dir: str = str(
-        _PARENTS[3] / "data" if len(_PARENTS) > 3 else Path("/var/lib/yoao")
-    )
+    yoao_data_dir: str = str(_DEFAULT_DATA_PATHS.data_dir)
+    yoao_cache_dir: str = ""
     yoao_edition: Literal["team", "personal"] = "team"
     plugin_security_profile: Literal["default", "strict"] = "default"
     trusted_internal_networks: Annotated[list[str], NoDecode] = []
@@ -547,43 +543,35 @@ class Settings(BaseSettings):
 
     ml_backend_storage_host: str = ""
 
-    ml_backend_operations_dir: str = str(
-        _PARENTS[3] / "data" / "backend-manager"
-        if len(_PARENTS) > 3
-        else Path("/run/aap-backend-manager")
-    )
-    plugin_deploy_operations_dir: str = str(
-        _PARENTS[3] / "data" / "plugin-deployer"
-        if len(_PARENTS) > 3
-        else Path("/run/aap-plugin-deployer")
-    )
+    ml_backend_operations_dir: str = ""
+    plugin_deploy_operations_dir: str = ""
     plugin_official_catalog_repo: str = "YOAO-Labs/YOAO-Plugins"
     plugin_official_catalog_ref: str = "main"
     plugin_catalog_github_token: str | None = Field(default=None, repr=False)
-    plugin_catalog_cache_dir: str = Field(
-        default_factory=_default_plugin_catalog_cache_dir
-    )
+    plugin_catalog_cache_dir: str = ""
 
     @field_validator(
         "yoao_data_dir",
+        "yoao_cache_dir",
         "ml_backend_operations_dir",
         "plugin_deploy_operations_dir",
+        "plugin_catalog_cache_dir",
     )
     @classmethod
     def _deployment_local_directory(cls, value: str, info: ValidationInfo) -> str:
-        if info.field_name == "plugin_deploy_operations_dir" and not value.strip():
-            return cls.model_fields[info.field_name].default
-        path = Path(value)
-        root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
-        return str(path if path.is_absolute() else root / path)
-
-    @field_validator("plugin_catalog_cache_dir")
-    @classmethod
-    def _plugin_catalog_cache_directory(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            return _default_plugin_catalog_cache_dir()
-        path = Path(cleaned).expanduser()
+        if cleaned := value.strip():
+            path = Path(cleaned).expanduser()
+        elif info.field_name == "yoao_data_dir":
+            return str(_DEFAULT_DATA_PATHS.data_dir)
+        elif info.field_name == "yoao_cache_dir":
+            path = default_cache_dir()
+        elif info.field_name == "plugin_catalog_cache_dir":
+            return str(Path(info.data["yoao_cache_dir"]) / "plugin-catalog")
+        else:
+            paths = YoaoPaths.from_root(info.data["yoao_data_dir"])
+            if info.field_name == "ml_backend_operations_dir":
+                return str(paths.backend_manager_ops_dir)
+            return str(paths.plugin_deployer_ops_dir)
         root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
         return str(path if path.is_absolute() else root / path)
 

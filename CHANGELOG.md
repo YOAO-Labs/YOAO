@@ -40,6 +40,7 @@
 
 ### Changed
 
+- 统一全平台运行数据与缓存存放路径：无论容器部署、裸机 Host 还是 SSH 远端计算节点，均收敛到单一数据根 `YOAO_DATA_DIR`（源码开发默认 `./data`，容器内固定 `/var/lib/yoao`，直连宿主/SSH 节点默认 `$XDG_DATA_HOME/yoao` 即 `~/.local/share/yoao`）下的固定子目录（`keys/`、`capabilities/`、`control/{plugin-deployer,backend-manager}/`、`plugins/{state,instances,packages,weights}/`、`training/{slots,state}/`、`analytics/`、`host/`）与可丢弃缓存根 `YOAO_CACHE_DIR`（默认 `$XDG_CACHE_HOME/yoao` 即 `~/.cache/yoao`），取代原先分散的 `plugin-keys/`、`derived-capabilities/`、`/var/lib/yoao-plugin-control`、`/run/aap-*`、`~/.local/state/yoao-plugin-deployer`、`~/.local/state/yoao-remote-plugins`、`~/.config/yoao-training-slots`、`/var/lib/yoao-training-executor` 与 `~/.cache/ai-annotation-platform`。
 - 数据库迁移合并为单个 [`0001` 基线](./DEV.md#数据库迁移基线)，包含插件市场、格式导入、通知、训练和远端节点的初始化。旧开发库不支持原地升级，即使版本号同为 `0001` 也须先备份，再使用独立空库安装。不要用 `stamp` 跳过建库。
 - 远端计算节点一次配对、按执行位置自动选路与随机端口受限反向通道（同步更新 Python SDK 与 `YOAO-Docs`）：
   - 新增 `yoao_inference_topology_v1.remote_compute_nodes` 及 `/api/v1/admin/remote-nodes/*` 一次配对体系：首次添加或显式重新配对时核对并固定主机指纹，为目标节点生成专属受限 Ed25519 密钥对（远端 `~/.ssh/authorized_keys` 限定 `restrict,port-forwarding,permitlisten="127.0.0.1:*"`），私钥由平台经 `HKDF-SHA256`（`node_ssh_key_wrap`）加密保管并纳入主根密钥守卫（`has_encrypted_remote_node_keys()`）。

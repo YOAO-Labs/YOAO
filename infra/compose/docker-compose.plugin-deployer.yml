@@ -12,8 +12,8 @@ x-yoao-host-plugin-deployer:
   docker_network: ${PLUGIN_DEPLOYER_DOCKER_NETWORK:-yoao-plugins}
   allowed_image_hosts: ${PLUGIN_DEPLOYER_ALLOWED_IMAGE_HOSTS:-ghcr.io,docker.io}
   allowed_ports: ${PLUGIN_DEPLOYER_ALLOWED_PORTS:-18100-18120}
-  deployer_cap_file: ${YOAO_DATA_DIR:-./data}/derived-capabilities/deployer/deployer-runner.cap
-  state_root: ${PLUGIN_DEPLOYER_STATE_ROOT:-./data/plugin-deployer-state}
+  deployer_cap_file: ${YOAO_DATA_DIR:-./data}/capabilities/deployer/deployer-runner.cap
+  state_root: ${PLUGIN_DEPLOYER_STATE_ROOT:-${YOAO_DATA_DIR:-./data}/plugins/state}
 
 services:
   api:

@@ -15,6 +15,11 @@ import shlex
 import tempfile
 from typing import Any, Literal
 
+from yoao_inference_contract.paths import (
+    CONTAINER_DATA_DIR,
+    DEFAULT_TRAINING_STATE_ROOT,
+)
+
 TrainingNodePurpose = Literal["training", "preview"]
 TrainingNodeInstallMode = Literal["local", "ssh", "manual"]
 TrainingNodeLifecycleState = Literal[
@@ -31,6 +36,7 @@ _GPU_UUID_RE = re.compile(
 _CONTROL_CHAR_RE = re.compile(r"[\r\n\x00]")
 _SCOPED_TOKEN_PREFIX = "yoao_tn_"
 _PARENTS = Path(__file__).resolve().parents
+
 TRAINING_PROGRAM_ROOT = _PARENTS[4] if len(_PARENTS) > 4 else Path("/opt/yoao")
 _SYSTEMD_TEMPLATE_PATH = (
     TRAINING_PROGRAM_ROOT / "infra" / "systemd" / "yoao-training-executor@.service.in"
@@ -291,8 +297,8 @@ def resolve_training_systemd_template() -> Path:
 def render_training_executor_systemd_unit(
     *,
     repo_root: str = "/opt/yoao",
-    state_root: str = "/var/lib/yoao-training-executor",
-    slot_env_dir: str = "/etc/yoao/training-slots",
+    state_root: str = DEFAULT_TRAINING_STATE_ROOT,
+    slot_env_dir: str = str(CONTAINER_DATA_DIR / "training" / "slots"),
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
 ) -> str:
     template = resolve_training_systemd_template().read_text(encoding="utf-8")
@@ -309,12 +315,14 @@ def render_manual_node_setup_command(
     node_id: str,
     api_base_url: str,
     issued_slots: Sequence[Mapping[str, Any]],
-    state_root: str = "/var/lib/yoao-training-executor",
-    slot_env_dir: str = "/etc/yoao/training-slots",
+    state_root: str = DEFAULT_TRAINING_STATE_ROOT,
+    slot_env_dir: str = str(CONTAINER_DATA_DIR / "training" / "slots"),
     repo_root: str = "/opt/yoao",
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
 ) -> str:
-    cleaned_slot_env_dir = slot_env_dir.rstrip("/") or "/etc/yoao/training-slots"
+    cleaned_slot_env_dir = slot_env_dir.rstrip("/") or str(
+        CONTAINER_DATA_DIR / "training" / "slots"
+    )
     if not issued_slots:
         return (
             f"# 训练节点 {node_id} 已配置，复用现有槽位监督器与唯一 CPU 预览服务。\n"
@@ -817,7 +825,7 @@ class TrainingNodeRegistry:
         api_base_url: str,
         gpus: Sequence[Mapping[str, Any]] = (),
         cpu_slots: int = 1,
-        state_root: str = "/var/lib/yoao-training-executor",
+        state_root: str = DEFAULT_TRAINING_STATE_ROOT,
         re_pair: bool = False,
         inflight_by_resource: Mapping[str, Sequence[str]] | None = None,
         ssh_target: Mapping[str, Any] | None = None,
@@ -836,7 +844,7 @@ class TrainingNodeRegistry:
             raise TrainingNodeError(f"不支持的节点安装方式：{install_mode!r}")
 
         cleaned_state_root = (
-            state_root.strip().rstrip("/") or "/var/lib/yoao-training-executor"
+            state_root.strip().rstrip("/") or DEFAULT_TRAINING_STATE_ROOT
         )
         if (
             not cleaned_state_root.startswith("/")

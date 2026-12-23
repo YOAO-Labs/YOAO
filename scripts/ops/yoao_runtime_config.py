@@ -189,7 +189,7 @@ class RuntimeConfig:
 
     @property
     def derived_capabilities_dir(self) -> Path:
-        return self.data_dir / "derived-capabilities"
+        return self.data_dir / "capabilities"
 
     @property
     def deployer_cap_file(self) -> Path:
@@ -197,15 +197,15 @@ class RuntimeConfig:
 
     @property
     def runner_state_root(self) -> Path:
-        return self.data_dir / "plugin-deployer" / "state"
+        return self.data_dir / "plugins" / "state"
 
     @property
     def runner_package_root(self) -> Path:
-        return self.data_dir / "plugin-packages"
+        return self.data_dir / "plugins" / "packages"
 
     @property
     def beat_schedule(self) -> Path:
-        return self.data_dir / "celery" / "beat-schedule"
+        return self.state_dir / "celery" / "beat-schedule"
 
     @property
     def connect_host(self) -> str:
@@ -551,20 +551,15 @@ def ensure_runtime_dirs(config: RuntimeConfig) -> None:
     materialize_tool_shims(config)
 
 
-def deployer_cap_path(
-    env: Mapping[str, str], config: RuntimeConfig | None
-) -> Path | None:
+def deployer_cap_path(env: Mapping[str, str], config: RuntimeConfig | None) -> Path:
+    from yoao_inference_contract.paths import YoaoPaths
+
     selected = env.get("YOAO_DEPLOYER_CAP_FILE", "").strip()
     if selected:
-        return Path(selected)
+        return Path(selected).expanduser()
     if config is not None:
         return config.deployer_cap_file
-    data_dir = env.get("YOAO_DATA_DIR", "").strip()
-    if data_dir:
-        return (
-            Path(data_dir) / "derived-capabilities" / "deployer" / "deployer-runner.cap"
-        )
-    return None
+    return YoaoPaths.default(env).deployer_cap_file
 
 
 def bootstrap_runner_imports(script_file: Path) -> None:

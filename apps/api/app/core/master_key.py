@@ -24,22 +24,27 @@ from yoao_inference_contract.master_key import (
     resolve_master_key_bytes,
 )
 
+from yoao_inference_contract.paths import YoaoPaths
+
 from app.config import settings
 
 
 def _empty_key_directory(directory: Path) -> bool:
     if not directory.exists():
         return True
+    paths = YoaoPaths(directory)
     for entry in directory.iterdir():
-        if entry.name == "derived-capabilities" and not entry.is_symlink():
-            if entry.is_dir() and all(
-                not child.is_symlink() and child.is_dir() and not any(child.iterdir())
-                for child in entry.iterdir()
-            ):
-                continue
-        if entry.match(".master.key.*.tmp") and entry.is_file():
+        if paths.is_empty_mount(entry):
             continue
-        return False
+        if entry != paths.keys_dir or entry.is_symlink() or not entry.is_dir():
+            return False
+        if not all(
+            child.match(".master.key.*.tmp")
+            and not child.is_symlink()
+            and child.is_file()
+            for child in entry.iterdir()
+        ):
+            return False
     return True
 
 

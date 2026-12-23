@@ -186,7 +186,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     self.assertEqual(
                         {k: env[k] for k in files.keys() & env.keys()},
                         {
-                            k: str(cfg.data_dir / "derived-capabilities" / files[k])
+                            k: str(cfg.data_dir / "capabilities" / files[k])
                             for k in expected.get(name, ())
                         },
                     )
@@ -220,12 +220,14 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     name: cfg.derived_capabilities_dir / path
                     for name, path in roles.items()
                 },
-                "root": data / "master.key",
+                "root": data / "keys/master.key",
                 "external": root / "etc/external.key",
                 "environment": cfg.env_file,
                 "ssh": home / ".ssh/id_test",
                 "runner": cfg.runner_state_root / "private",
-                "queue": data / "plugin-deploy-operations/job",
+                "queue": data / "control/plugin-deployer/job",
+                "training": data / "training/slots/node/private.token",
+                "infra": data / "infra/postgres/private",
             }
             for path in protected.values():
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -254,6 +256,10 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 "    try: Path(files['queue']).write_text('modified')\n"
                 "    except OSError: pass\n"
                 "    else: raise SystemExit('queue writable')\n"
+                "if role == 'celery-beat':\n"
+                "    Path(sys.argv[sys.argv.index('--schedule') + 1]).write_text('beat')\n"
+                f"elif Path({str(cfg.beat_schedule)!r}).exists():\n"
+                "    raise SystemExit('Beat schedule exposed')\n"
                 "report = json.dumps([role, sorted(readable)])\n"
                 "if '--hold' in sys.argv:\n"
                 "    Path('media/report').write_text(report)\n"
@@ -300,6 +306,8 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(json.loads(result.stdout), [role, expected])
+                    if role == "celery-beat":
+                        self.assertEqual(cfg.beat_schedule.read_text(), "beat")
 
             sup = HostSupervisor.from_runtime_config(cfg)
             try:
@@ -741,7 +749,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 )
 
         with _tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             tok_file = root / "deployer-runner.cap"
             tok_file.write_text(
                 "yoao_cap_deployer_runner_0123456789abcdef\n", encoding="utf-8"
@@ -932,7 +940,9 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             )
             self.assertTrue(init_res["ok"], init_res)
             env_map = parse_env_file(env_file)
-            expected_pkg_root = str((secrets_dir.parent / "plugin-packages").resolve())
+            expected_pkg_root = str(
+                (secrets_dir.parent / "plugins" / "packages").resolve()
+            )
             self.assertEqual(
                 env_map.get("PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"), expected_pkg_root
             )

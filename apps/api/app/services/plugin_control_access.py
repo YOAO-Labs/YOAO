@@ -17,6 +17,8 @@ from yoao_inference_contract.master_key import (
     read_derived_credential_file,
 )
 
+from yoao_inference_contract.paths import YoaoPaths
+
 from app.config import settings
 from app.core.master_key import internal_capability_token, resolve_app_master_key
 
@@ -28,7 +30,8 @@ _CALLER_FILES = {
 
 def derived_capability_file(scope: CapabilityScope) -> Path:
     return (
-        Path(settings.yoao_data_dir) / "derived-capabilities" / CAPABILITY_FILES[scope]
+        YoaoPaths(Path(settings.yoao_data_dir)).capabilities_dir
+        / CAPABILITY_FILES[scope]
     )
 
 

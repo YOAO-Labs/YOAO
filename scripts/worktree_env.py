@@ -243,6 +243,8 @@ def isolated_module_environment() -> dict[str, str]:
         "YOAO_NOTIFICATION_KEY_FILE",
         "PLUGIN_CONTROL_API_URL",
         "PLUGIN_DEPLOY_OPERATIONS_DIR",
+        "ML_BACKEND_OPERATIONS_DIR",
+        "PLUGIN_CATALOG_CACHE_DIR",
         "ASSETS_MEDIA_URL",
         "ASSETS_MEDIA_TOKEN",
         "ASSETS_CATALOG_URL",
@@ -462,6 +464,7 @@ def isolated_environment(
     runtime = runtime.set(database=resources["database"])
     migration = migration.set(database=resources["database"])
     directory = Path(resources["directory"])
+    data_dir = directory / "data" / "yoao"
     redis_url = f"redis://127.0.0.1:{redis_port}/0"
     test_url = (
         migration.render_as_string(hide_password=False)
@@ -474,7 +477,8 @@ def isolated_environment(
         "TEST_DATABASE_URL": test_url,
         "PLAYWRIGHT_E2E_DATABASE_URL": test_url,
         "YOAO_WORKTREE_RESOURCE_ROOT": resources["root"],
-        "YOAO_DATA_DIR": str(directory / "data" / "plugin-keys"),
+        "YOAO_DATA_DIR": str(data_dir),
+        "YOAO_CACHE_DIR": str(directory / "cache" / "yoao"),
         "YOAO_SUPERVISOR_SERVICE": "api",
         "AAP_FIXTURE_TOOLS_ROOT": str(code_root / "scripts"),
         "YOAO_WORKTREE_MODE": resources["mode"],
@@ -494,7 +498,7 @@ def isolated_environment(
         "MINIO_PUBLIC_URL": "/minio",
         "MINIO_PROXY_TARGET": f"{'https' if minio_use_ssl else 'http'}://{minio_endpoint}",
         "VITE_WS_HOST": "",
-        "DUCKDB_PATH": str(directory / "data" / "analytics.duckdb"),
+        "DUCKDB_PATH": str(data_dir / "analytics" / "analytics.duckdb"),
         "TMPDIR": str(directory / "tmp"),
         "TMP": str(directory / "tmp"),
         "TEMP": str(directory / "tmp"),

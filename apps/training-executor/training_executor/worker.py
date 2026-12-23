@@ -539,9 +539,9 @@ class Supervisor:
         self.executor_id = identity_payload["id"]
         self.redaction_secrets = (token,)
         self._slot_env_file: Path | None = None
-        if (
-            "TRAINING_DIRECT_API_URL" in os.environ
-            or token_file.parent.parent.name == "yoao-training-slots"
+        if "TRAINING_DIRECT_API_URL" in os.environ or (
+            token_file.parent.parent.name == "slots"
+            and token_file.parent.parent.parent.name == "training"
         ):
             self._slot_env_file = token_file.with_suffix(".env")
         self._direct_api_url = os.environ.get(

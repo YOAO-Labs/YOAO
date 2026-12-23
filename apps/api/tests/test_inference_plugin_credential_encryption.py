@@ -73,14 +73,14 @@ def test_standalone_inference_only_uses_its_issued_key(tmp_path) -> None:
     materialize_role_credentials(master, tmp_path)
     for env in (
         {"YOAO_MASTER_KEY": generate_master_key()},
-        {"YOAO_MASTER_KEY_FILE": str(tmp_path / "master.key")},
+        {"YOAO_MASTER_KEY_FILE": str(tmp_path / "keys" / "master.key")},
         {"YOAO_DATA_DIR": str(tmp_path)},
         {"YOAO_SCHEDULE_CAP_FILE": str(tmp_path / "schedule.cap")},
         {INFERENCE_KEY_FILE_ENV_VAR: str(tmp_path / "missing.key")},
     ):
         with pytest.raises(InferencePluginKeyNotConfigured):
             resolve_runtime_inference_plugin_key(env)
-    key_file = tmp_path / "derived-capabilities/inference/inference.key"
+    key_file = tmp_path / "capabilities/inference/inference.key"
     key = resolve_runtime_inference_plugin_key(
         {INFERENCE_KEY_FILE_ENV_VAR: str(key_file)}
     )
@@ -170,7 +170,7 @@ def test_transport_and_control_consumers_decrypt_ciphertext_and_never_send_raw_e
     materialize_role_credentials(master_key_bytes, tmp_path)
     monkeypatch.setenv(
         INFERENCE_KEY_FILE_ENV_VAR,
-        str(tmp_path / "derived-capabilities/inference/inference.key"),
+        str(tmp_path / "capabilities/inference/inference.key"),
     )
     plaintext = "plugin-live-bearer-token-0123456789abcdef"
     ct = encrypt_plugin_token(plaintext, derived_key)
