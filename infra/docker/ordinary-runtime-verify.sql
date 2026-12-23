@@ -55,7 +55,6 @@ DECLARE
         'public.ml_backend_service_pools'::pg_catalog.regclass,
         'public.project_ml_backend_pool'::pg_catalog.regclass,
         'public.project_pipelines'::pg_catalog.regclass,
-        'public.project_task_views'::pg_catalog.regclass,
         'public.project_task_datasets'::pg_catalog.regclass,
         'public.project_guide_assets'::pg_catalog.regclass,
         'public.guide_asset_uploads'::pg_catalog.regclass,

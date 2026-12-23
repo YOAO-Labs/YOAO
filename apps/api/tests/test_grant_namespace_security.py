@@ -22,7 +22,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config import settings
 from tests.grant_script import read_psql_grant_script
@@ -240,6 +240,7 @@ async def test_insights_lan_replay_removes_direct_access_without_owner_transfer(
             for sql in (
                 "SELECT day FROM public.mv_user_perf_daily",
                 "SELECT name FROM public.project_task_views",
+                "DELETE FROM public.project_task_views WHERE false",
                 "UPDATE public.dataset_saved_views SET name=name WHERE false",
                 "CREATE TABLE yoao_insights_v1.denied(id integer)",
                 "SET ROLE insights_code",
@@ -266,6 +267,45 @@ async def test_insights_lan_replay_removes_direct_access_without_owner_transfer(
             )
             assert arguments.returncode != 0
             assert "42883" in arguments.stderr
+
+
+async def test_project_deletion_cascades_only_its_saved_views(
+    owner_engine, migration_url
+):
+    from app.application.project_deletion import delete_project
+    from app.db.models.project_task_view import ProjectTaskView
+    from tests.factory import create_project, create_user
+
+    async with (
+        _login(owner_engine, "project_app") as (role, _),
+        _login(owner_engine, "cleanup") as (cleanup, _),
+        AsyncSession(owner_engine) as db,
+    ):
+        profile = await _apply(
+            migration_url,
+            "lan-production-grants.sql",
+            {"application_role": role, "asset_cleanup_role": cleanup},
+        )
+        assert profile.returncode == 0, profile.stderr
+        owner = await create_user(db, "project_admin", f"{role}@test.local", "Owner")
+        project = await create_project(db, owner_id=owner.id)
+        other = await create_project(db, owner_id=owner.id)
+        for project_id in (project.id, other.id):
+            db.add(
+                ProjectTaskView(project_id=project_id, owner_id=owner.id, name="Mine")
+            )
+        await db.flush()
+
+        await db.execute(text(f"SET LOCAL ROLE {role}"))
+        await delete_project(db, project.id, actor_id=owner.id)
+        await db.execute(text("RESET ROLE"))
+        remaining = await db.scalars(
+            text(
+                "SELECT project_id FROM public.project_task_views WHERE owner_id=:owner"
+            ),
+            {"owner": owner.id},
+        )
+        assert remaining.all() == [other.id]
 
 
 async def test_insights_refresh_login_is_scoped_and_replays(

@@ -49,7 +49,6 @@ from app.db.models.project_guide_asset import ProjectGuideAsset
 from app.db.models.project_member import ProjectMember
 from app.db.models.project_pipeline import ProjectPipeline
 from app.db.models.project_task_dataset import ProjectTaskDataset
-from app.db.models.project_task_view import ProjectTaskView
 from app.db.models.project_template import ProjectTemplate
 from app.db.models.sample_evaluation import SampleEvaluationRun
 from app.db.models.scene_track import SceneTrack
@@ -593,9 +592,6 @@ async def delete_project(
         )
         await db.execute(
             delete(ProjectPipeline).where(ProjectPipeline.project_id == project_id)
-        )
-        await db.execute(
-            delete(ProjectTaskView).where(ProjectTaskView.project_id == project_id)
         )
         await db.execute(
             delete(ExportArtifact).where(ExportArtifact.project_id == project_id)
