@@ -1022,7 +1022,7 @@ class ComposeMailTests(unittest.TestCase):
             [
                 v["source"]
                 for v in deployer_services["api"]["volumes"]
-                if v["target"] == "/var/lib/yoao/derived-capabilities/inference"
+                if v["target"] == "/var/lib/yoao/capabilities/inference"
             ],
         )
         for name, svc in deployer_services.items():

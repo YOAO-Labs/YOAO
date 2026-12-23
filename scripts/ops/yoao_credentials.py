@@ -32,6 +32,7 @@ from yoao_inference_contract.master_key import (  # noqa: E402
     materialize_role_credentials,
     resolve_master_key_bytes,
 )
+from yoao_inference_contract.paths import YoaoPaths  # noqa: E402
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
     _find_in_tree,
@@ -1042,18 +1043,15 @@ class _MasterRoot:
     def path(self) -> Path:
         if "YOAO_MASTER_KEY_FILE" in self.external:
             return Path(self.external["YOAO_MASTER_KEY_FILE"])
-        parent = (
-            self.data_dir / "plugin-keys" if self.mode == "compose" else self.data_dir
-        )
-        return parent / "master.key"
+        return YoaoPaths(self.data_dir).master_key_file
 
     @property
     def fingerprint_file(self) -> Path:
-        return self.data_dir / "master.key.fingerprint"
+        return YoaoPaths(self.data_dir).master_key_fingerprint_file
 
     @property
     def deployer_cap_file(self) -> Path:
-        return self.data_dir / "derived-capabilities/deployer/deployer-runner.cap"
+        return YoaoPaths(self.data_dir).deployer_cap_file
 
     def verify(self, master: bytes) -> str:
         fingerprint = compute_master_key_fingerprint(master)
@@ -1079,7 +1077,7 @@ class _MasterRoot:
                 raise CredentialInitError(f"{issue}. Restore the original master key.")
         try:
             master = resolve_master_key_bytes(
-                environ=self.external, data_dir=self.path.parent, auto_create=create
+                environ=self.external, data_dir=self.data_dir, auto_create=create
             )
         except MasterKeyError as exc:
             raise CredentialInitError(
@@ -1122,7 +1120,7 @@ def _master_root(
     *,
     overrides: Mapping[str, str] | None = None,
 ) -> _MasterRoot:
-    data_dirs = {cfg.data_dir.resolve()} if cfg else set()
+    data_dirs: list[Path] = [Path(os.path.abspath(cfg.data_dir))] if cfg else []
     external: dict[str, str] = {}
     for values, base in (
         (env_map, env_file.absolute().parent),
@@ -1131,7 +1129,7 @@ def _master_root(
     ):
         raw_dir = values.get("YOAO_DATA_DIR", "").strip()
         if raw_dir:
-            data_dirs.add((base / Path(raw_dir).expanduser()).resolve())
+            data_dirs.append(Path(os.path.abspath(base / Path(raw_dir).expanduser())))
         for name in _MASTER_VARS:
             value = values.get(name, "").strip()
             if not value:
@@ -1143,38 +1141,43 @@ def _master_root(
                     f"Conflicting {name} sources. Restore the original configuration."
                 )
             external[name] = value
-    if len(data_dirs) > 1:
+    if len({item.resolve() for item in data_dirs}) > 1:
         raise CredentialInitError("Conflicting YOAO_DATA_DIR and runtime configuration")
     if len(external) > 1:
         raise CredentialInitError(
             "Mutual exclusion violation: set only one of YOAO_MASTER_KEY and YOAO_MASTER_KEY_FILE"
         )
-    data_dir = next(iter(data_dirs), secrets_dir.parent)
-    if data_dir == Path("/"):
+    data_dir = data_dirs[0] if data_dirs else secrets_dir.parent
+    if data_dir.resolve() == Path("/"):
         raise CredentialInitError("YOAO_DATA_DIR cannot be the filesystem root")
-    host = data_dir / "master.key"
-    compose = data_dir / "plugin-keys/master.key"
+    paths = YoaoPaths(data_dir)
+    canonical_key = paths.master_key_file
     if mode is None:
-        mode = "bare-metal" if cfg or host.exists() else "compose"
+        mode = "bare-metal" if cfg else "compose"
     root = _MasterRoot(mode, data_dir, external)
+    resolved_root_path = root.path.resolve()
     candidates = {
-        host,
-        compose,
+        canonical_key,
+        data_dir / "master.key",
+        data_dir / "plugin-keys" / "master.key",
         secrets_dir / "master.key",
         secrets_dir.parent / "master.key",
-        secrets_dir.parent / "plugin-keys/master.key",
+        secrets_dir.parent / "keys" / "master.key",
     }
     for candidate in candidates:
         if candidate.is_symlink() or (
             candidate.exists()
-            and (root.source == "YOAO_MASTER_KEY" or candidate != root.path)
+            and (
+                root.source == "YOAO_MASTER_KEY"
+                or candidate.resolve() != resolved_root_path
+            )
         ):
             raise CredentialInitError(
                 f"Conflicting master key at {candidate}. Restore the original key and configuration."
             )
-    derived = data_dir / "derived-capabilities"
+    derived = paths.capabilities_dir
     for directory in (
-        compose.parent,
+        canonical_key.parent,
         derived,
         derived / "deployer",
         derived / "schedule",
@@ -1250,19 +1253,20 @@ def _has_existing_data(
         return True
     if not root.data_dir.exists():
         return False
-    allowed = {env_file.absolute(), secrets_dir, root.data_dir / "plugin-keys"}
+    paths = YoaoPaths(root.data_dir)
+    allowed = {env_file.absolute(), secrets_dir, paths.keys_dir}
     if cfg:
         allowed.update(
             (
                 cfg.path,
                 cfg.state_dir,
-                cfg.beat_schedule.parent,
                 cfg.runner_state_root.parent,
                 cfg.runner_package_root,
             )
         )
         if cfg.state_dir.exists() and any(
-            child != cfg.tool_shim_dir for child in cfg.state_dir.iterdir()
+            child not in {cfg.tool_shim_dir, cfg.beat_schedule.parent}
+            for child in cfg.state_dir.iterdir()
         ):
             return True
         for path in (
@@ -1272,10 +1276,10 @@ def _has_existing_data(
         ):
             if path.exists() and any(path.iterdir()):
                 return True
-    compose_keys = root.data_dir / "plugin-keys"
-    return any(child not in allowed for child in root.data_dir.iterdir()) or (
-        compose_keys.exists() and any(compose_keys.iterdir())
-    )
+    return any(
+        child not in allowed and not paths.is_empty_mount(child)
+        for child in root.data_dir.iterdir()
+    ) or (paths.keys_dir.exists() and any(paths.keys_dir.iterdir()))
 
 
 def _runner_owner(runner_user: str | None) -> pwd.struct_passwd | None:
@@ -1524,7 +1528,7 @@ def check_credentials(
     default_state_root = (
         cfg.runner_state_root
         if cfg is not None
-        else root.data_dir / "plugin-deployer-state"
+        else YoaoPaths(root.data_dir).plugins_state_dir
     )
     derived_deployer_path = root.deployer_cap_file
     deployer_cap_ok = False
@@ -1783,7 +1787,7 @@ def _initialize(
             else (
                 cfg.runner_state_root
                 if cfg is not None
-                else root.data_dir / "plugin-deployer-state"
+                else YoaoPaths(root.data_dir).plugins_state_dir
             )
         )
         state_issues = ensure_private_dir(state_root_path, create=not dry_run)
@@ -1800,7 +1804,7 @@ def _initialize(
             default_package_root = (
                 cfg.runner_package_root
                 if cfg is not None
-                else root.data_dir / "plugin-packages"
+                else YoaoPaths(root.data_dir).plugins_packages_dir
             )
             normalized_roots, build_root_issues = validate_allowed_build_roots_config(
                 str(default_package_root), create_missing=not dry_run

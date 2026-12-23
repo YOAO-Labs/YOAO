@@ -277,10 +277,14 @@ async def seed_nuscenes_scene(
     调用方负责最终 commit(import_nuscenes 的 task-creation workflow 不会 commit)。
     返回 (import_nuscenes 报告 + batches, 提交后可删的旧对象 key)。
     """
+    from app.config import settings
     from app.schemas.batch import BatchSplitRequest
     from app.services.batch import BatchService, NoUnassignedTasksToSplit
 
-    nuscenes_root = ensure_nuscenes_mini(cache_dir=cache_dir, offline=offline)
+    nuscenes_root = ensure_nuscenes_mini(
+        cache_dir=cache_dir or Path(settings.yoao_cache_dir) / "nuscenes-mini",
+        offline=offline,
+    )
     stale_storage_keys = await _remove_legacy_dev_seed(db, owner_id=owner_id)
 
     info = await import_nuscenes(

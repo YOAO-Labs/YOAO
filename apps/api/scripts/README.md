@@ -105,7 +105,7 @@ scene service 创建 scene 并分配 frame_index，不依赖目录启发式推�
 不引入 nuscenes-devkit,只用 numpy + Pillow 自读 JSON。
 
 `seed.py` 会从 nuScenes 官方地址下载 Mini split 到
-`$XDG_CACHE_HOME/ai-annotation-platform/nuscenes-mini`（未设置时使用 `~/.cache`），
+`$YOAO_CACHE_DIR/nuscenes-mini`（未设置缓存根时使用 `$XDG_CACHE_HOME/yoao` 或 `~/.cache/yoao`），
 校验固定大小与 SHA-256 后只解压导入所需的 key-frame samples；下载支持分段续传。
 也可单独执行 `uv run python scripts/nuscenes_fixture.py` 预热缓存。
 
@@ -144,8 +144,8 @@ dataset 按 DS-NU-<name> 复用;同名 scene 已存在则跳过。详见脚本�
 ## 示例素材与测试夹具
 
 `seed_assets.py` 可为 `demo`、`online-training` 或 `legacy` 准备固定版本素材；用 `--offline`
-检查现有缓存。默认缓存位于 `$XDG_CACHE_HOME/ai-annotation-platform/seed-assets`
-（未设置时使用 `~/.cache`），可用 `--cache-dir` 指定。`--asset-dir` 可选用
+检查现有缓存。默认缓存位于 `$YOAO_CACHE_DIR/seed-assets`，未设置缓存根时使用
+`$XDG_CACHE_HOME/yoao` 或 `~/.cache/yoao`。用 `--cache-dir` 可直接指定素材缓存目录。`--asset-dir` 可选用
 `<path>/<asset-id>/` 下已解压的本地目录。缓存可用不代表允许公开分发，拟公开的素材仍须核验许可。
 
 E2E 测试继续由私有 owner 通道准备和清理夹具，普通 API 和浏览器不接收 owner 凭据。

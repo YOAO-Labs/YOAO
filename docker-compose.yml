@@ -252,7 +252,6 @@ services:
       TRAINING_ENABLED: ${TRAINING_ENABLED:-false}
       TRAINING_NODE_ID: ${TRAINING_NODE_ID:-local}
       TRAINING_GPU_UUID: ${TRAINING_GPU_UUID:-}
-      TRAINING_CATALOG_JSON: ${TRAINING_CATALOG_JSON:-{}}
       CONNECTOR_HOST_ALLOWLIST: ${CONNECTOR_HOST_ALLOWLIST:-}
       STORAGE_FILESYSTEM_ROOTS: "${STORAGE_FILESYSTEM_ROOTS:-{}}"
       STORAGE_SFTP_ROOTS: "${STORAGE_SFTP_ROOTS:-{}}"
@@ -268,7 +267,7 @@ services:
       GPU_LIFECYCLE_SIGNING_KEYS_FILE: /run/secrets/gpu_lifecycle_signing_keys
       GPU_LIFECYCLE_ACTIVE_SIGNING_KID: ${GPU_LIFECYCLE_ACTIVE_SIGNING_KID:-}
       YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -290,8 +289,8 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - ./data/duckdb:/var/lib/duckdb
-      - ${YOAO_DATA_DIR:-./data}/derived-capabilities/notification:/run/yoao/notification:ro
+      - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
+      - ${YOAO_DATA_DIR:-./data}/capabilities/notification:/run/yoao/notification:ro
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
       - /app/.venv
@@ -437,7 +436,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
       GPU_ARBITER_MODE: ${GPU_ARBITER_MODE:-off}
       GPU_ARBITER_ROLLOUT_ENABLED: ${GPU_ARBITER_ROLLOUT_ENABLED:-false}
       GPU_ARBITER_RESOURCES_JSON: ${GPU_ARBITER_RESOURCES_JSON:-{}}
@@ -453,7 +452,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
-      - ./data/duckdb:/var/lib/duckdb
+      - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
       - /app/.venv
@@ -500,7 +499,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       MINIO_TRAINING_BUCKET: ${MINIO_TRAINING_BUCKET:-training}
       MINIO_INPUTS_BUCKET: ${MINIO_INPUTS_BUCKET:-accepted-inputs}
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
       GPU_ARBITER_MODE: ${GPU_ARBITER_MODE:-off}
       GPU_ARBITER_ROLLOUT_ENABLED: ${GPU_ARBITER_ROLLOUT_ENABLED:-false}
       GPU_ARBITER_RESOURCES_JSON: ${GPU_ARBITER_RESOURCES_JSON:-{}}
@@ -513,7 +512,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
-      - ./data/duckdb:/var/lib/duckdb
+      - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - ./apps/api:/app
       - /app/.venv
@@ -558,7 +557,7 @@ services:
       GPU_ARBITER_ROLLOUT_ENABLED: ${GPU_ARBITER_ROLLOUT_ENABLED:-false}
       GPU_ARBITER_RESOURCES_JSON: ${GPU_ARBITER_RESOURCES_JSON:-{}}
       GPU_ARBITER_RESIDENCY_COOLDOWN_SECONDS: ${GPU_ARBITER_RESIDENCY_COOLDOWN_SECONDS:-30}
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -566,7 +565,7 @@ services:
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
       - *export-execution-secret
-      - ./data/duckdb:/var/lib/duckdb
+      - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
       - ./apps/api:/app
       - /app/.venv
     healthcheck:

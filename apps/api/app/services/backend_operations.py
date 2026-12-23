@@ -30,17 +30,7 @@ def now():
 def operations_directory():
     from app.config import settings
 
-    parents = Path(__file__).resolve().parents
-    default = (
-        parents[4] / "data/backend-manager"
-        if len(parents) > 4
-        else Path("/run/aap-backend-manager")
-    )
-    return Path(
-        getattr(settings, "ml_backend_operations_dir", None)
-        or os.environ.get("ML_BACKEND_OPERATIONS_DIR")
-        or default
-    )
+    return Path(settings.ml_backend_operations_dir)
 
 
 class OperationConflict(Exception):

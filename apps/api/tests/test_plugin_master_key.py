@@ -46,7 +46,7 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
 
     first = results[0]
     assert all(item == first for item in results)
-    key_file = data_dir / "master.key"
+    key_file = data_dir / "keys" / "master.key"
     assert key_file.is_file()
     assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
     assert verify_key_file_permissions(key_file)
@@ -71,7 +71,7 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
             auto_create=True,
             existing_fingerprint=fp,
         )
-    assert not (tmp_path / "empty-dir" / "master.key").exists()
+    assert not (tmp_path / "empty-dir" / "keys" / "master.key").exists()
 
     wrong_key = generate_master_key()
     with pytest.raises(MasterKeyMismatchError):
@@ -121,8 +121,12 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
 @pytest.mark.parametrize(
     "existing",
     [
-        "master.key.fingerprint",
-        "derived-capabilities/schedule/schedule.cap",
+        "keys/master.key.fingerprint",
+        "capabilities/schedule/schedule.cap",
+        "keys/extra-file",
+        "control/plugin-deployer/job.json",
+        "analytics/analytics.duckdb",
+        "training/slots/node/token",
         "artifacts/model",
     ],
 )
@@ -138,7 +142,7 @@ def test_api_cannot_rekey_existing_files_without_a_database_fingerprint(
     original.write_bytes(b"existing")
     with pytest.raises(MasterKeyMismatchError, match="Restore"):
         resolve_app_master_key(auto_create=True)
-    assert not (tmp_path / "master.key").exists()
+    assert not (tmp_path / "keys" / "master.key").exists()
     assert original.read_bytes() == b"existing"
 
 
@@ -148,13 +152,21 @@ def test_concurrent_api_startup_with_empty_compose_mounts(tmp_path, monkeypatch)
 
     monkeypatch.setattr(settings, "yoao_data_dir", str(tmp_path))
     for role in ("schedule", "channel", "deployer", "notification", "inference"):
-        (tmp_path / "derived-capabilities" / role).mkdir(parents=True)
+        (tmp_path / "capabilities" / role).mkdir(parents=True)
+    for mount in (
+        "keys",
+        "analytics",
+        "training",
+        "control/plugin-deployer",
+        "control/backend-manager",
+    ):
+        (tmp_path / mount).mkdir(parents=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         keys = list(
             pool.map(lambda _: resolve_app_master_key(auto_create=True), range(16))
         )
     assert set(keys) == {resolve_app_master_key()}
-    assert stat.S_IMODE((tmp_path / "master.key").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "keys" / "master.key").stat().st_mode) == 0o600
 
 
 def test_cross_role_capabilities_cannot_impersonate(monkeypatch):

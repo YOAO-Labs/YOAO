@@ -65,7 +65,7 @@ def test_live_slot_switches_authenticated_claims_and_lease_renewals_to_new_chann
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, role: str
 ) -> None:
     slot_id = "preview-cpu" if role == "preview" else "cpu-0"
-    slot_dir = tmp_path / ".config/yoao-training-slots/node"
+    slot_dir = tmp_path / ".local/share/yoao/training/slots/node"
     slot_dir.mkdir(parents=True)
     token = "yoao_tn_" + "x" * 40
     token_file = _write_token_file(slot_dir, f"node-{slot_id}", token)

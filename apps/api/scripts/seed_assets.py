@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import stat
 import tarfile
@@ -17,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable
 
 import httpx
+from yoao_inference_contract.paths import default_cache_dir as platform_cache_dir
 
 
 MANIFEST_PATH = Path(__file__).with_name("seed-assets.toml")
@@ -66,9 +66,7 @@ class ResolvedSeedAsset:
 
 
 def default_cache_dir() -> Path:
-    xdg_cache = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
-    return base / "ai-annotation-platform" / "seed-assets"
+    return platform_cache_dir() / "seed-assets"
 
 
 def _relative_path(value: object, *, field: str) -> PurePosixPath:

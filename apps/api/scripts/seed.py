@@ -268,7 +268,9 @@ async def seed(
         return
     if profile == "online-training":
         await _seed_online_training_profile(
-            cache_dir=cache_dir, asset_dir=asset_dir, offline=offline
+            cache_dir=cache_dir or Path(settings.yoao_cache_dir) / "seed-assets",
+            asset_dir=asset_dir,
+            offline=offline,
         )
         return
     if profile != "demo":

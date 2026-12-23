@@ -1055,7 +1055,7 @@ def run_remote_qualification(
             "远端 CUDA 镜像未声明 io.yoao.plugin.qualification-command，禁止跳过资格测试或降级为 CPU"
         )
 
-    state_rel = f"$HOME/.local/state/yoao-remote-plugins/{installation_id}"
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
     rc, dir_out, err = _exec_fixed(
         client,
         f"mkdir -p -m 0700 {state_rel}/data && realpath {state_rel}",
@@ -1326,7 +1326,7 @@ def deploy_remote_container(
             f"远端已存在同名容器 {cname}（{exists_out.strip()[:12]}），拒绝在未经对账情况下接管"
         )
 
-    state_rel = f"$HOME/.local/state/yoao-remote-plugins/{installation_id}"
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
     rc, dir_out, err = _exec_fixed(
         client,
         f"mkdir -p -m 0700 {state_rel}/data && realpath {state_rel}",
@@ -1579,8 +1579,8 @@ def stage_remote_uv_package_archive(
 
     rc_root, out_root, err_root = _exec_fixed(
         client,
-        'mkdir -p -m 0700 "$HOME/.local/state/yoao-remote-plugins/packages" && '
-        'realpath "$HOME/.local/state/yoao-remote-plugins/packages"',
+        'mkdir -p -m 0700 "$HOME/.local/share/yoao/plugins/packages" && '
+        'realpath "$HOME/.local/share/yoao/plugins/packages"',
         timeout=15,
     )
     if rc_root != 0 or not out_root.strip():
@@ -1823,9 +1823,9 @@ from pathlib import Path
 
 request = sys.stdin.buffer.readline()
 program = sys.stdin.buffer.read()
-root = Path.home().resolve() / '.local/state/yoao-remote-plugins'
-state = root / sys.argv[1]
-cache = root / '.weight-cache'
+root = Path.home().resolve() / '.local/share/yoao/plugins'
+state = root / 'instances' / sys.argv[1]
+cache = root / 'weights'
 venv = state / 'venv'
 data = state / 'data'
 if any(path.resolve() != path for path in (state, venv / 'bin', data, cache)):
@@ -1847,7 +1847,7 @@ sys.exit(result.returncode)
 _REMOTE_UV_CACHE_ACTION = b"""
 state = Path(sys.argv[1])
 owner = 'installation:' + state.name
-cache = PluginArtifactCache(state.parent / '.weight-cache')
+cache = PluginArtifactCache(state.parent.parent / 'weights')
 request = json.load(sys.stdin)
 if request is None:
     cache.release_owner_refs(owner)
@@ -1988,7 +1988,7 @@ def deploy_remote_uv(
     if current_check != pkg_facts:
         raise SshDeployError("远端 uv 插件清单或目标约束已变更，拒绝启动")
 
-    state_rel = f'"$HOME/.local/state/yoao-remote-plugins/{installation_id}"'
+    state_rel = f'"$HOME/.local/share/yoao/plugins/instances/{installation_id}"'
     rc, state_out, err = _exec_fixed(
         client,
         f"mkdir -p -m 0700 {state_rel}/logs {state_rel}/data && realpath {state_rel}",
@@ -2422,7 +2422,7 @@ def reconcile_remote_launch(
     if not _SAFE_ID_RE.fullmatch(installation_id) or not job_id.strip():
         raise SshDeployError("对账必须提供有效的 job_id 与 installation_id")
 
-    state_rel = f"$HOME/.local/state/yoao-remote-plugins/{installation_id}"
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
     meta_rc, meta_out, _ = _exec_fixed(
         client, f"cat {state_rel}/launch-meta.json 2>/dev/null", timeout=10
     )
@@ -3047,7 +3047,7 @@ def verify_remote_instance_identity(
             "verified_container_id": actual_cid,
             "verified_image_id": actual_img,
         }
-    state_rel = f'"$HOME/.local/state/yoao-remote-plugins/{installation_id}"'
+    state_rel = f'"$HOME/.local/share/yoao/plugins/instances/{installation_id}"'
     proc_meta = _resolve_remote_uv_proc_meta(
         client, state_rel=state_rel, expected_process=expected_process
     )
@@ -3111,7 +3111,7 @@ def manage_remote_instance(
     if operation not in _ALLOWED_REMOTE_OPERATIONS:
         raise SshDeployError(f"禁止未授权的远端管理动作：{operation!r}")
 
-    state_rel = f"$HOME/.local/state/yoao-remote-plugins/{installation_id}"
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
     cname = f"yoao-plugin-{installation_id}"
 
     if runtime_mode == "container":
@@ -3406,7 +3406,7 @@ import os, stat, sys, tempfile
 from pathlib import Path
 
 node, url, *slots = sys.argv[1:]
-root = Path.home() / ".config" / "yoao-training-slots" / node
+root = Path.home() / ".local" / "share" / "yoao" / "training" / "slots" / node
 updates = []
 for slot in slots:
     path = root / (node + "-" + slot + ".env")
@@ -3492,7 +3492,7 @@ def provision_remote_training_node(
     installed_slot_ids: Sequence[str] = (),
     control_channel_port: int | None = None,
     unit_template_text: str | None = None,
-    state_root: str = "/var/lib/yoao-training-executor",
+    state_root: str = "/var/lib/yoao/training/state",
     repo_root: str = "/opt/yoao",
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
     on_slot_installed: Callable[[str, str], None] | None = None,
@@ -3535,21 +3535,23 @@ def provision_remote_training_node(
     if not issued_slots:
         return report
 
-    env_dir_rel = f"$HOME/.config/yoao-training-slots/{node_id}"
+    env_dir_rel = f"$HOME/.local/share/yoao/training/slots/{node_id}"
     rc, env_out, err = _exec_fixed(
         client,
-        f"mkdir -p -m 0700 {env_dir_rel} $HOME/.config/systemd/user && realpath {env_dir_rel}",
+        f"mkdir -p -m 0700 {env_dir_rel} $HOME/.config/systemd/user && realpath {env_dir_rel} $HOME/.config/systemd/user",
         timeout=15,
     )
     if rc != 0 or not env_out.strip():
         raise SshDeployError(f"创建远端训练节点配置目录失败：{err.strip() or rc}")
     import os
-    import posixpath
 
-    abs_env_dir = env_out.strip().splitlines()[-1]
-    abs_user_systemd_dir = posixpath.join(
-        posixpath.dirname(posixpath.dirname(abs_env_dir)), "systemd", "user"
-    )
+    resolved_lines = [
+        line.strip() for line in env_out.strip().splitlines() if line.strip()
+    ]
+    if len(resolved_lines) < 2:
+        raise SshDeployError("无法解析远端训练节点目录与 systemd 用户目录")
+    abs_env_dir = resolved_lines[-2]
+    abs_user_systemd_dir = resolved_lines[-1]
 
     effective_repo_root = repo_root
     effective_executor_python = executor_python

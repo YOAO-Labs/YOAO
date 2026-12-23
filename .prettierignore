@@ -34,7 +34,8 @@ skills-lock.json
 docs/benchmarks/
 docs/research/data/
 infra/grafana/dashboards/
-data/backend-manager/
+/data/
+/apps/api/data/
 
 apps/api/alembic/sql/*.contracts.json
 packages/python-sdk/src/yoao_inference_contract/backend_probe.schema.json

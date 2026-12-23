@@ -39,10 +39,10 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self._tmp.name).resolve()
         self.env_file = self.root / ".env"
         self.secrets_dir = self.root / "secrets"
-        self.master = self.root / "plugin-keys" / "master.key"
+        self.master = self.root / "keys" / "master.key"
         env = patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -57,6 +57,15 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_fresh_init_idempotent_zero_manual_keys_and_strict_permissions(
         self,
     ) -> None:
+        for mount in (
+            "keys",
+            "control/backend-manager",
+            "control/plugin-deployer",
+            "capabilities/deployer",
+            "analytics",
+            "training",
+        ):
+            (self.root / mount).mkdir(parents=True)
         first = initialize_credentials(
             env_file=self.env_file,
             secrets_dir=self.secrets_dir,
@@ -116,9 +125,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertNotEqual(content, env_map["SECRET_KEY"])
             secret_values[var] = content
 
-        deployer_cap = (
-            self.root / "derived-capabilities" / "deployer" / "deployer-runner.cap"
-        )
+        deployer_cap = self.root / "capabilities" / "deployer" / "deployer-runner.cap"
         self.assertTrue(deployer_cap.is_file())
         self.assertEqual(stat.S_IMODE(deployer_cap.stat().st_mode), 0o600)
 
@@ -272,8 +279,9 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertIn("yoao_master_key", report["preserved"])
         self.assertFalse((self.secrets_dir / "master.key").exists())
         self.assertEqual(self.master.read_text().strip(), original)
-        with self.assertRaises(CredentialInitError):
-            initialize_credentials(**options, mode="bare-metal")
+        bare_report = initialize_credentials(**options, mode="bare-metal")
+        self.assertIn("yoao_master_key", bare_report["preserved"])
+        self.assertEqual(self.master.read_text().strip(), original)
         self.assertFalse((self.root / "master.key").exists())
         with patch.dict(os.environ, YOAO_MASTER_KEY=generate_master_key()):
             with self.assertRaises(CredentialInitError):
@@ -293,8 +301,8 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertFalse(self.env_file.exists())
         self.env_file.write_text(f"YOAO_DATA_DIR={self.root / 'new'}\n")
         initialize_credentials(**options)
-        key = self.root / "new/plugin-keys/master.key"
-        deployer = self.root / "new/derived-capabilities/deployer/deployer-runner.cap"
+        key = self.root / "new/keys/master.key"
+        deployer = self.root / "new/capabilities/deployer/deployer-runner.cap"
         before = deployer.read_bytes()
         key.write_text(generate_master_key())
         wrong = key.read_bytes()
@@ -319,19 +327,17 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 env_file=self.env_file, secrets_dir=self.secrets_dir, mode="bare-metal"
             )
             self.assertTrue(result["ok"], result["errors"])
-            return (self.root / "master.key").read_bytes()
+            return (self.root / "keys" / "master.key").read_bytes()
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             versions = list(pool.map(start, range(4)))
         self.assertEqual(len(set(versions)), 1)
         master = resolve_master_key_bytes(data_dir=self.root, environ={})
         self.assertEqual(
-            (self.root / "derived-capabilities/schedule/schedule.cap")
-            .read_text()
-            .strip(),
+            (self.root / "capabilities/schedule/schedule.cap").read_text().strip(),
             derive_capability_token(master, "schedule"),
         )
-        self.assertFalse(self.master.exists())
+        self.assertTrue(self.master.is_file())
 
     def test_external_roots_require_separate_recovery_and_are_not_archived(
         self,
@@ -378,14 +384,12 @@ class YoaoCredentialsInitTests(unittest.TestCase):
                 restored_env.write_text(f"{source}={setting}\n")
                 restore_credentials(**options)
                 self.assertEqual(parse_env_file(restored_env)[source], setting)
-                self.assertFalse((target / "plugin-keys/master.key").exists())
+                self.assertFalse((target / "keys/master.key").exists())
                 self.assertEqual(
                     (
-                        target / "derived-capabilities/notification/notification.key"
+                        target / "capabilities/notification/notification.key"
                     ).read_bytes(),
-                    (
-                        data / "derived-capabilities/notification/notification.key"
-                    ).read_bytes(),
+                    (data / "capabilities/notification/notification.key").read_bytes(),
                 )
 
     def test_cutover_uses_the_configured_compose_root_without_creating_one(
@@ -407,12 +411,12 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         with self.assertRaises(CredentialInitError):
             resolve_offline_master_key(**options, master_key=None)
         self.assertFalse((self.root / "state").exists())
-        keys = self.root / "state/plugin-keys"
+        keys = self.root / "state/keys"
         keys.mkdir(parents=True)
         path = keys / "master.key"
         path.write_text(generate_master_key())
         path.chmod(0o600)
-        expected = resolve_master_key_bytes(data_dir=keys, environ={})
+        expected = resolve_master_key_bytes(data_dir=self.root / "state", environ={})
         self.assertEqual(
             resolve_offline_master_key(**options, master_key=None), expected
         )
@@ -471,11 +475,13 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         second = runtime("second")
         report = cli("init", first)
         self.assertEqual(report["mode"], "bare-metal")
-        source = first.data_dir / "master.key"
+        source = first.data_dir / "keys" / "master.key"
         cap = Path(report["host_runner"]["deployer_cap_file"])
         dump = self.root / "database.sql"
         archive = self.root / "artifacts.tar"
-        fingerprint = (first.data_dir / "master.key.fingerprint").read_text().strip()
+        fingerprint = (
+            (first.data_dir / "keys" / "master.key.fingerprint").read_text().strip()
+        )
         dump.write_text(
             "COPY public.system_settings (key, value_json) FROM stdin;\n"
             f'master_key_fingerprint\t"{fingerprint}"\n'
@@ -495,7 +501,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         checked = cli("check", second, "--existing-data")
         self.assertTrue(checked["ok"])
         self.assertEqual(
-            (second.data_dir / "master.key").read_bytes(), source.read_bytes()
+            (second.data_dir / "keys" / "master.key").read_bytes(), source.read_bytes()
         )
         restored_cap = Path(checked["host_runner"]["deployer_cap_file"])
         self.assertTrue(restored_cap.is_relative_to(second.data_dir))
@@ -546,8 +552,10 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertFalse(target.exists())
         archive.write_bytes(b"plugin-artifacts")
         restore_credentials(**dest, **bundle)
-        root = target / "master.key"
-        self.assertEqual(root.read_bytes(), (source / "master.key").read_bytes())
+        root = target / "keys" / "master.key"
+        self.assertEqual(
+            root.read_bytes(), (source / "keys" / "master.key").read_bytes()
+        )
         self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o600)
         env = parse_env_file(dest["env_file"])
         self.assertEqual(Path(env["YOAO_DATA_DIR"]), target)
@@ -556,9 +564,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertEqual(
             connector.read_bytes(), (source / "secrets" / connector.name).read_bytes()
         )
-        self.assertTrue(
-            (target / "derived-capabilities/inference/inference.key").exists()
-        )
+        self.assertTrue((target / "capabilities/inference/inference.key").exists())
         before = root.stat().st_ino
         restore_credentials(**dest, **bundle)
         self.assertEqual(root.stat().st_ino, before)
@@ -1239,7 +1245,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(res["ok"], res["errors"])
         self.assertIn("yoao_master_key", res["created"])
         env_map = parse_env_file(self.env_file)
-        master_file = self.root / "master.key"
+        master_file = self.root / "keys" / "master.key"
         self.assertTrue(master_file.is_file())
         self.assertEqual(stat.S_IMODE(master_file.stat().st_mode), 0o600)
 
@@ -1502,7 +1508,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             Path(env_before["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"]),
             cfg.runner_package_root,
         )
-        master_before = (cfg.data_dir / "master.key").read_bytes()
+        master_before = (cfg.data_dir / "keys" / "master.key").read_bytes()
         cap_before = cfg.deployer_cap_file.read_text(encoding="utf-8").strip()
         unit_text = Path(init_doc["host_runner"]["user_unit_path"]).read_text(
             encoding="utf-8"
@@ -1524,7 +1530,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertEqual(env_after["PLUGIN_SECURITY_PROFILE"], "strict")
         self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", env_after)
         self.assertEqual(env_after["PLUGIN_DEPLOYER_API_URL"], "http://127.0.0.1:18322")
-        master_after = (updated_cfg.data_dir / "master.key").read_bytes()
+        master_after = (updated_cfg.data_dir / "keys" / "master.key").read_bytes()
         cap_after = updated_cfg.deployer_cap_file.read_text(encoding="utf-8").strip()
         self.assertEqual(master_before, master_after)
         self.assertEqual(cap_before, cap_after)
@@ -1662,7 +1668,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertIn("plugin_control_state", compose_doc.get("volumes") or {})
             services = compose_doc["services"]
             self.assertIn(
-                "plugin_control_state:/var/lib/yoao-plugin-control",
+                "plugin_control_state:/var/lib/yoao/control/plugin-deployer",
                 services["api"]["volumes"],
             )
             for svc_name, svc in services.items():

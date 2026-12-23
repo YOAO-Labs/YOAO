@@ -18,7 +18,6 @@ import asyncio
 import builtins
 import hashlib
 import logging
-import os
 import re
 import secrets
 import struct
@@ -4299,14 +4298,10 @@ def _make_test_pcd_frames() -> tuple[
     list[bytes], Literal["nuscenes_mini", "nuscenes_profile"], int
 ]:
     """优先取 seed 脚本下载的两个真实 nuScenes mini 帧，CI 无数据时兜底。"""
-    xdg_cache = os.environ.get("XDG_CACHE_HOME")
-    cache_base = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
-    lidar_frames = sorted(
-        (
-            cache_base
-            / "ai-annotation-platform/nuscenes-mini/content/samples/LIDAR_TOP"
-        ).glob("*.pcd.bin")
+    lidar_dir = (
+        Path(settings.yoao_cache_dir) / "nuscenes-mini/content/samples/LIDAR_TOP"
     )
+    lidar_frames = sorted(lidar_dir.glob("*.pcd.bin"))
     if lidar_frames:
         converted = [_nuscenes_lidar_to_pcd(path) for path in lidar_frames[:2]]
         if len(converted) == 1:

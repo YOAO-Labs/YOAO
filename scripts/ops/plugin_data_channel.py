@@ -213,7 +213,7 @@ import http.client, json, pathlib, sys
 port, token, node, slot, control = json.loads(sys.stdin.readline())
 headers = {}
 if node:
-    path = pathlib.Path.home() / '.config' / 'yoao-training-slots' / node / (node + '-' + slot + '.token')
+    path = pathlib.Path.home() / '.local' / 'share' / 'yoao' / 'training' / 'slots' / node / (node + '-' + slot + '.token')
     headers['X-Training-Executor-Token'] = path.read_text().strip()
 conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
 if control:

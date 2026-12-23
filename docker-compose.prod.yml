@@ -255,18 +255,21 @@ services:
       YOAO_DATA_DIR: /var/lib/yoao
       YOAO_SUPERVISOR_SERVICE: api
       YOAO_INFERENCE_KEY_UID: "10008"
-      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao-plugin-control
+      PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao/control/plugin-deployer
       PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
       TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
-      ML_BACKEND_OPERATIONS_DIR: /run/aap-backend-manager
+      ML_BACKEND_OPERATIONS_DIR: /var/lib/yoao/control/backend-manager
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
-      - ${YOAO_DATA_DIR:-./data}/plugin-keys:/var/lib/yoao
-      - ${YOAO_DATA_DIR:-./data}/derived-capabilities/deployer:/var/lib/yoao/derived-capabilities/deployer
-      - plugin_control_state:/var/lib/yoao-plugin-control
-      - plugin_schedule:/var/lib/yoao/derived-capabilities/schedule
-      - plugin_channel:/var/lib/yoao/derived-capabilities/channel
-      - plugin_notification:/var/lib/yoao/derived-capabilities/notification
-      - plugin_inference:/var/lib/yoao/derived-capabilities/inference
+      - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics:ro
+      - ${YOAO_DATA_DIR:-./data}/training:/var/lib/yoao/training
+      - ${YOAO_DATA_DIR:-./data}/keys:/var/lib/yoao/keys
+      - ${YOAO_DATA_DIR:-./data}/capabilities/deployer:/var/lib/yoao/capabilities/deployer
+      - plugin_control_state:/var/lib/yoao/control/plugin-deployer
+      - plugin_schedule:/var/lib/yoao/capabilities/schedule
+      - plugin_channel:/var/lib/yoao/capabilities/channel
+      - plugin_notification:/var/lib/yoao/capabilities/notification
+      - plugin_inference:/var/lib/yoao/capabilities/inference
       - *notification-publication-secret
       - type: bind
         source: ${ASSETS_SOURCE_CLIENT_READ_TOKEN_FILE:-/dev/null}
@@ -330,10 +333,10 @@ services:
           create_host_path: false
       - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
       - type: bind
-        source: ${ML_BACKEND_OPERATIONS_DIR:-./data/backend-manager}
-        target: /run/aap-backend-manager
+        source: ${ML_BACKEND_OPERATIONS_DIR:-${YOAO_DATA_DIR:-./data}/control/backend-manager}
+        target: /var/lib/yoao/control/backend-manager
         bind:
-          create_host_path: false
+          create_host_path: true
       - type: bind
         source: ${GPU_LIFECYCLE_SIGNING_KEYS_FILE:-/dev/null}
         target: /run/secrets/gpu_lifecycle_signing_keys
@@ -408,7 +411,7 @@ services:
       NOTIFICATION_PUBLISH_DATABASE_URL_FILE: ${NOTIFICATION_PUBLISH_DATABASE_URL_FILE:+/run/secrets/notification_publish_database_url}
       NOTIFICATION_PUBLISH_REDIS_URL: ${NOTIFICATION_PUBLISH_REDIS_URL:-}
       NOTIFICATION_PUBLISH_REDIS_URL_FILE: ${NOTIFICATION_PUBLISH_REDIS_URL_FILE:+/run/secrets/notification_publish_redis_url}
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
       PLUGIN_CONTROL_API_URL: http://api:8000
       YOAO_SCHEDULE_CAP_FILE: /run/yoao/schedule/schedule.cap
       YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
@@ -457,7 +460,7 @@ services:
       ASSETS_MASK_CLEANUP_URL: ""
       ASSETS_MASK_CLEANUP_TOKEN: ""
       ASSETS_MASK_CLEANUP_TOKEN_FILE: ""
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
       PLUGIN_CONTROL_API_URL: http://api:8000
       YOAO_CHANNEL_CAP_FILE: /run/yoao/channel/channel.cap
     volumes:
@@ -479,7 +482,7 @@ services:
           *assets-source-cleanup-env,
           *prod-infra-env,
         ]
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
       PLUGIN_CONTROL_API_URL: http://api:8000
       YOAO_CHANNEL_CAP_FILE: /run/yoao/channel/channel.cap
     volumes:
@@ -502,7 +505,7 @@ services:
           *prod-infra-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
-      DUCKDB_PATH: /var/lib/duckdb/analytics.duckdb
+      DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *worker-source
 

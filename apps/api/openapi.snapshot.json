@@ -79320,7 +79320,7 @@
             "title": "Remote Node Id"
           },
           "state_root": {
-            "default": "/var/lib/yoao-training-executor",
+            "default": "/var/lib/yoao/training/state",
             "maxLength": 255,
             "minLength": 1,
             "title": "State Root",

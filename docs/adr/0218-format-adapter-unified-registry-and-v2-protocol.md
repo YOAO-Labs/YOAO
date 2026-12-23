@@ -65,4 +65,4 @@
 - 实现代码：`apps/api/app/modules/labeling/format_adapter_contract.py`、`format_adapter_security.py`、`apps/api/app/services/mask_formats/`、`apps/api/app/services/exporting/export_host.py`、`image_delivery.py`、`apps/api/app/api/v1/format_adapter_plugins.py`、`apps/web/src/pages/PluginMarket/`、`apps/web/src/pages/Dashboard/ExportModal.tsx`、`apps/web/src/components/mask-formats/MaskFormatImportWizard.tsx`
 - 数据库迁移：`0559_builtin_format_states.py`（`bo0559`）、`0560_format_adapter_v2_descriptor.py`（`bo0560`）
 - 配套仓库：`Plugin-SDK`（Python/JS `yoao-format-adapter/v2` 模型与清单校验）、`YOAO-Plugins`（`plugins/format-adapter/labelme-json` 升级至 `2.0.0` / `yoao-format-adapter/v2`）、`YOAO-Docs`
-- 计划文档：[1797343660_format-adapter-unified-registry.md](../plans/1797343660_format-adapter-unified-registry.md)
+- 计划文档：[1797343660_format-adapter-unified-registry.md](../plans/archive/1797343660_format-adapter-unified-registry.md)

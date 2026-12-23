@@ -579,10 +579,7 @@ class FixtureInferenceServices:
         yoao_data_dir = backend_env.get("YOAO_DATA_DIR", "").strip()
         if yoao_data_dir:
             environment["YOAO_INFERENCE_KEY_FILE"] = str(
-                Path(yoao_data_dir)
-                / "derived-capabilities"
-                / "inference"
-                / "inference.key"
+                Path(yoao_data_dir) / "capabilities" / "inference" / "inference.key"
             )
         script = self.code_root / "scripts/fixture_inference_services.py"
         self.process = subprocess.Popen(

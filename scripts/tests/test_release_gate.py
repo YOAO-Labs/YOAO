@@ -5,7 +5,9 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
 
@@ -99,6 +101,62 @@ def test_rc_verdict_approves_complete_verified_candidate_and_validates_receipt(
     receipt_file = tmp_path / "rc-verification-receipt.json"
     receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
     assert gate.main(["validate-receipt", str(receipt_file)]) == 0
+
+
+@pytest.mark.parametrize(
+    ("artifacts", "accepted"),
+    [
+        ({"1": {"run_attempt": "1", "conclusion": "blocked"}, "0.26.2-rc.1": {}}, True),
+        ({"1": {"run_attempt": "1"}, "2": {}}, True),
+        ({"1": {"run_attempt": "1"}, "2": {"conclusion": "blocked"}}, False),
+        ({"2": {"run_id": "5000"}}, False),
+        ({"1": {"run_attempt": "1"}}, False),
+        ({"0.26.2-rc.1": {}, "2": {}}, False),
+    ],
+    ids=["tag-rerun", "rerun", "blocked", "wrong-run", "stale", "ambiguous"],
+)
+def test_publish_selects_verified_attempt(tmp_path: Path, artifacts, accepted):
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/release-publish.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["publish"]["steps"]
+    validate = next(step["run"] for step in steps if step.get("id") == "receipt")
+    receipt = gate.evaluate_rc_verdict(
+        rc_version="0.26.2-rc.1",
+        git_sha="a" * 40,
+        run_id="5001",
+        run_attempt="2",
+        artifacts=_valid_artifacts(),
+        weekly_gate=gate.evaluate_weekly_gate([], []),
+        checks=_all_checks_passed(),
+    )
+    filename = "rc-verification-receipt.json"
+    output = tmp_path / filename
+
+    for suffix, changes in artifacts.items():
+        directory = tmp_path / "rc-receipt" / f"rc-verification-receipt-{suffix}"
+        directory.mkdir(parents=True)
+        (directory / filename).write_text(json.dumps(receipt | changes))
+
+    result = subprocess.run(
+        ["bash", "-e", "-c", validate],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "RUN_ID": "5001",
+            "RUN_ATTEMPT": "2",
+            "TAG_SHA": "a" * 40,
+            "RELEASE_VERSION": "0.26.2",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == (0 if accepted else 1), result.stdout + result.stderr
+    if accepted:
+        assert json.loads(output.read_text()) == receipt
+    else:
+        assert not output.exists()
 
 
 def test_open_weekly_nightly_issue_blocks_release_only():

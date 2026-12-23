@@ -1,7 +1,7 @@
 """PostgreSQL → DuckDB 增量同步（ROADMAP §1.6）。
 
 设计：
-- DuckDB 文件路径来自 settings.duckdb_path（默认 ./data/duckdb/analytics.duckdb）。
+- DuckDB 文件路径来自 settings.duckdb_path（默认 ./data/analytics/analytics.duckdb）。
 - 每日同步两类源表：
   - task_events: 增量按 created_at > last_synced_at 拉取；
   - audit_logs: 仅拉当月分区（量大且分析口径只看最近期）。

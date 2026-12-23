@@ -34,6 +34,45 @@ def test_stripped_queue_path_uses_private_default_not_worker_source(monkeypatch)
     assert Settings(_env_file=None).plugin_deploy_operations_dir == default
 
 
+def test_platform_directories_follow_dotenv_roots_and_explicit_overrides(
+    tmp_path, monkeypatch
+):
+    for name in (
+        "YOAO_DISABLE_DOTENV",
+        "YOAO_DATA_DIR",
+        "YOAO_CACHE_DIR",
+        "ML_BACKEND_OPERATIONS_DIR",
+        "PLUGIN_DEPLOY_OPERATIONS_DIR",
+        "PLUGIN_CATALOG_CACHE_DIR",
+        "DUCKDB_PATH",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    env_file = tmp_path / ".env"
+    data = tmp_path / "data"
+    cache = tmp_path / "cache"
+    env_file.write_text(
+        f"YOAO_DATA_DIR={data}\nYOAO_CACHE_DIR={cache}\n"
+        "ML_BACKEND_OPERATIONS_DIR=\nPLUGIN_DEPLOY_OPERATIONS_DIR=\n"
+    )
+    database = "postgresql+asyncpg://localhost/annotation"
+    cfg = Settings(_env_file=env_file, database_url=database)
+    assert Path(cfg.ml_backend_operations_dir) == data / "control/backend-manager"
+    assert Path(cfg.plugin_deploy_operations_dir) == data / "control/plugin-deployer"
+    assert Path(cfg.duckdb_path) == data / "analytics/analytics.duckdb"
+    assert Path(cfg.plugin_catalog_cache_dir) == cache / "plugin-catalog"
+    for suffix in ("_test", "_e2e"):
+        isolated = Settings(_env_file=env_file, database_url=database + suffix)
+        assert not Path(isolated.duckdb_path).is_relative_to(data)
+
+    monkeypatch.setenv("ML_BACKEND_OPERATIONS_DIR", str(tmp_path / "backend"))
+    monkeypatch.setenv("PLUGIN_DEPLOY_OPERATIONS_DIR", str(tmp_path / "deploy"))
+    monkeypatch.setenv("DUCKDB_PATH", str(tmp_path / "custom.duckdb"))
+    override = Settings(_env_file=env_file, database_url=database)
+    assert Path(override.ml_backend_operations_dir) == tmp_path / "backend"
+    assert Path(override.plugin_deploy_operations_dir) == tmp_path / "deploy"
+    assert Path(override.duckdb_path) == tmp_path / "custom.duckdb"
+
+
 @pytest.fixture
 def grants(tmp_path, monkeypatch) -> dict[str, Path]:
     master_key = generate_master_key()
@@ -129,8 +168,7 @@ def test_worker_cannot_derive_or_discover_unassigned_credentials(grants, monkeyp
     with pytest.raises(MasterKeyConfigError):
         channel_encryption_key()
     notification_file = (
-        Path(settings.yoao_data_dir)
-        / "derived-capabilities/notification/notification.key"
+        Path(settings.yoao_data_dir) / "capabilities/notification/notification.key"
     )
     monkeypatch.setenv(NOTIFICATION_KEY_FILE_ENV_VAR, str(notification_file))
     assert Fernet(channel_encryption_key()).decrypt(ciphertext) == b"vendor-auth"

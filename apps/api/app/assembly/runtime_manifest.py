@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from yoao_inference_contract.paths import YoaoPaths
+
 _APP_SERVICES: tuple[str, ...] = (
     "api",
     "celery-beat",
@@ -321,22 +323,20 @@ def build_manifest_service_env(
                     py_parts.append(item)
             env["PYTHONPATH"] = os.pathsep.join(py_parts)
 
-        env.setdefault(
-            "DUCKDB_PATH", str(runtime_config.data_dir / "duckdb" / "analytics.duckdb")
-        )
+        paths = YoaoPaths(runtime_config.data_dir)
+        env.setdefault("DUCKDB_PATH", str(paths.duckdb_file))
         env.setdefault(
             "ML_BACKEND_OPERATIONS_DIR",
-            str(runtime_config.data_dir / "ml-backend-operations"),
+            str(paths.backend_manager_ops_dir),
         )
-        env["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(
-            runtime_config.data_dir / "plugin-deploy-operations"
-        )
+        env["PLUGIN_DEPLOY_OPERATIONS_DIR"] = str(paths.plugin_deployer_ops_dir)
         env["PLUGIN_CONTROL_API_URL"] = runtime_config.api_url
         env["PLUGIN_DEPLOYER_STATE_ROOT"] = str(runtime_config.runner_state_root)
         env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = str(
             runtime_config.runner_package_root
         )
         env["XDG_CACHE_HOME"] = str(runtime_config.cache_dir)
+        env["YOAO_CACHE_DIR"] = str(runtime_config.cache_dir)
         env.setdefault("PYTHONPYCACHEPREFIX", str(runtime_config.cache_dir / "pycache"))
         env.setdefault(
             "PLUGIN_CATALOG_CACHE_DIR",

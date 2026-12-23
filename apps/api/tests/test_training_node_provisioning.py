@@ -49,6 +49,7 @@ from app.services.training_node_registry import (
     gpu_slot_id,
 )
 from tests.test_training_runs import training_config  # noqa: F401
+from yoao_inference_contract.paths import DEFAULT_TRAINING_STATE_ROOT
 
 OPS_DIR = Path(__file__).resolve().parents[3] / "scripts/ops"
 _SPEC = importlib.util.spec_from_file_location(
@@ -168,10 +169,14 @@ def test_manual_node_provisioning_canonical_resources_private_0600_delivery_and_
     assert reg.verify_scoped_token(preview_tok, expected_purpose="preview") is None
 
 
+@pytest.mark.parametrize("custom_state", [False, True])
 @pytest.mark.asyncio
 async def test_local_provisioning_installs_supervisors_resumes_partial_failure_and_strips_signing_keys(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, custom_state: bool
 ) -> None:
+    data = tmp_path / "platform"
+    slots = data / "training/slots/local"
+    monkeypatch.setattr("app.config.settings.yoao_data_dir", str(data))
     monkeypatch.setenv("SECRET_KEY", "super-secret-platform-key")
     monkeypatch.setenv("TRAINING_LEASE_SIGNING_KEY", "v1:platform-only-lease-key")
     monkeypatch.setenv("DATABASE_URL", "postgresql://secret:pass@127.0.0.1/db")
@@ -191,6 +196,7 @@ async def test_local_provisioning_installs_supervisors_resumes_partial_failure_a
         assert "DATABASE_URL" not in env
         assert "TRAINING_EXECUTOR_TOKEN" not in env
         token_path = Path(env["TRAINING_EXECUTOR_TOKEN_FILE"])
+        assert token_path.parent == slots
         assert token_path.is_file()
         assert stat.S_IMODE(token_path.stat().st_mode) == 0o600
         launched.append(dict(env))
@@ -211,7 +217,10 @@ async def test_local_provisioning_installs_supervisors_resumes_partial_failure_a
         lambda: [],
     )
 
-    state_root = str(tmp_path / "executor-state")
+    expected_state = (
+        tmp_path / "executor-state" if custom_state else data / "training/state"
+    )
+    state_root = str(expected_state) if custom_state else DEFAULT_TRAINING_STATE_ROOT
     with pytest.raises(Exception, match="simulated transient preview"):
         await provision_and_start_training_node(
             None,
@@ -231,6 +240,7 @@ async def test_local_provisioning_installs_supervisors_resumes_partial_failure_a
     assert partial_node["last_install_error"] is not None
     by_slot = {s["slot_id"]: s for s in partial_node["slots"]}
     assert by_slot["cpu-0"]["installed"] is True
+    assert Path(by_slot["cpu-0"]["state_dir"]).is_relative_to(expected_state)
     assert by_slot["cpu-0"]["lifecycle_state"] == "installed"
     assert by_slot["preview-cpu"]["installed"] is False
     assert by_slot["preview-cpu"]["lifecycle_state"] == "registered"
@@ -281,7 +291,7 @@ async def test_local_provisioning_installs_supervisors_resumes_partial_failure_a
     )
     assert revoked_out["lifecycle_state"] == "revoked"
     assert alive_pids == set()
-    assert list((tmp_path / "training-nodes" / "slots" / "local").glob("*.token")) == []
+    assert not any(slots.glob("*.token"))
 
 
 @pytest.mark.asyncio
@@ -370,10 +380,14 @@ async def test_ssh_training_node_provision_uses_paired_node_auto_probes_gpu_and_
                     _FakeOut(f"{gpu_uuid}, NVIDIA A100\n", 0),
                     _FakeOut("", 0),
                 )
-            if "realpath $HOME/.config/yoao-training-slots/n1" in cmd:
+            if "realpath $HOME/.local/share/yoao/training/slots/n1" in cmd:
                 return (
                     _FakeOut("", 0),
-                    _FakeOut("/home/u/.config/yoao-training-slots/n1\n", 0),
+                    _FakeOut(
+                        "/home/u/.local/share/yoao/training/slots/n1\n"
+                        "/home/u/.config/systemd/user\n",
+                        0,
+                    ),
                     _FakeOut("", 0),
                 )
             if "is-active" in cmd:
@@ -426,10 +440,10 @@ async def test_ssh_training_node_provision_uses_paired_node_auto_probes_gpu_and_
     ]
 
     gpu_sid = gpu_slot_id(gpu_uuid)
-    gpu_env_path = f"/home/u/.config/yoao-training-slots/n1/n1-{gpu_sid}.env"
-    gpu_tok_path = f"/home/u/.config/yoao-training-slots/n1/n1-{gpu_sid}.token"
-    prev_env_path = "/home/u/.config/yoao-training-slots/n1/n1-preview-cpu.env"
-    prev_tok_path = "/home/u/.config/yoao-training-slots/n1/n1-preview-cpu.token"
+    gpu_env_path = f"/home/u/.local/share/yoao/training/slots/n1/n1-{gpu_sid}.env"
+    gpu_tok_path = f"/home/u/.local/share/yoao/training/slots/n1/n1-{gpu_sid}.token"
+    prev_env_path = "/home/u/.local/share/yoao/training/slots/n1/n1-preview-cpu.env"
+    prev_tok_path = "/home/u/.local/share/yoao/training/slots/n1/n1-preview-cpu.token"
 
     for p in (gpu_env_path, gpu_tok_path, prev_env_path, prev_tok_path):
         assert p in written_files
@@ -455,7 +469,7 @@ async def test_ssh_training_node_provision_uses_paired_node_auto_probes_gpu_and_
     for sid in (gpu_sid, "preview-cpu"):
         unit = f"/home/u/.config/systemd/user/yoao-training-executor@n1-{sid}.service"
         assert (
-            b"EnvironmentFile=/home/u/.config/yoao-training-slots/n1/%i.env"
+            b"EnvironmentFile=/home/u/.local/share/yoao/training/slots/n1/%i.env"
             in written_files[unit]
         )
 
@@ -487,7 +501,7 @@ async def test_ssh_reprovision_syncs_verified_control_address_without_restarting
     db_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
-    slot_dir = home / ".config/yoao-training-slots/node"
+    slot_dir = home / ".local/share/yoao/training/slots/node"
     slot_dir.mkdir(parents=True)
     (home / ".config/systemd/user").mkdir(parents=True)
     service_actions = []
@@ -507,7 +521,7 @@ async def test_ssh_reprovision_syncs_verified_control_address_without_restarting
 
     def remote_command(client, cmd, *, timeout=60):
         if "mkdir" in cmd and "systemd/user" in cmd:
-            return 0, str(slot_dir), ""
+            return 0, f"{slot_dir}\n{home / '.config/systemd/user'}\n", ""
         if cmd.startswith("systemctl --user is-active"):
             return 3, "", ""
         if cmd.startswith("systemctl"):
@@ -1145,11 +1159,20 @@ def test_ssh_training_node_provision_auto_probes_repo_and_user_systemd_target(
     def fake_exec(client, cmd: str, *, timeout: float = 30.0):
         seen_cmds.append(cmd)
         if "mkdir -p -m 0700" in cmd and "systemd/user" in cmd:
-            return 0, "/home/tyjt/.config/yoao-training-slots/remote-17\n", ""
+            return (
+                0,
+                "/home/tyjt/.local/share/yoao/training/slots/remote-17\n"
+                "/home/tyjt/.config/systemd/user\n",
+                "",
+            )
         if "training-executor/.venv/bin/python" in cmd and "for cand in" in cmd:
             return 0, "/home/tyjt/.local/share/yoao\n", ""
         if "local-plugins.json" in cmd:
-            return 0, "/home/tyjt/.config/yoao-training-slots/local-plugins.json\n", ""
+            return (
+                0,
+                "/home/tyjt/.local/share/yoao/training/slots/local-plugins.json\n",
+                "",
+            )
         if "mkdir -p -m 0700" in cmd:
             return 0, "/tmp/train-state/remote-17-gpu-0\n", ""
         if "systemctl --user is-active --quiet" in cmd:

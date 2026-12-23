@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import stat
 import tarfile
@@ -13,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
 import httpx
+from yoao_inference_contract.paths import default_cache_dir
 
 
 NUSCENES_MINI_URL = "https://www.nuscenes.org/data/v1.0-mini.tgz"
@@ -35,9 +35,7 @@ class NuScenesFixtureError(RuntimeError):
 
 
 def default_nuscenes_cache_dir() -> Path:
-    xdg_cache = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
-    return base / "ai-annotation-platform" / "nuscenes-mini"
+    return default_cache_dir() / "nuscenes-mini"
 
 
 def _load_table(root: Path, name: str) -> list[dict]:

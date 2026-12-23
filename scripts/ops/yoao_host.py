@@ -268,9 +268,8 @@ def _needs_private_mounts(cfg: RuntimeConfig, env: Mapping[str, str]) -> bool:
         os.access(path, os.R_OK)
         for path in (
             cfg.env_file,
-            cfg.data_dir / "master.key",
-            cfg.data_dir / "plugin-keys",
-            cfg.data_dir / "plugin-deploy-operations",
+            cfg.data_dir / "keys",
+            cfg.data_dir / "control" / "plugin-deployer",
             cfg.derived_capabilities_dir,
             cfg.secrets_dir,
             *_private_home_dirs(env),
@@ -310,24 +309,19 @@ def _worker_mounts(
     data_dir = cfg.data_dir
     args.extend(("--tmpfs", str(data_dir)))
     args.extend(("--ro-bind", str(cfg.tool_shim_dir), str(cfg.tool_shim_dir)))
-    for name in ("duckdb", "ml-backend-operations"):
-        (data_dir / name).mkdir(mode=0o700, exist_ok=True)
-    for child in data_dir.iterdir():
-        if child.name in {
-            "host",
-            "secrets",
-            "derived-capabilities",
-            "plugin-keys",
-            "plugin-deploy-operations",
-            "plugin-deployer",
-            "plugin-deployer-state",
-            "plugin-packages",
-            "systemd",
-            "backups",
-        }:
+    if command.name == "celery-beat":
+        schedule_dir = cfg.beat_schedule.parent
+        if schedule_dir.is_symlink() or cfg.state_dir.is_symlink():
+            raise HostSupervisorError(command.name, "Invalid Beat schedule directory")
+        args.extend(("--bind", str(schedule_dir), str(schedule_dir)))
+    for name in ("analytics", "control/backend-manager", "media"):
+        path = data_dir / name
+        if path.parent.is_symlink() or path.is_symlink():
+            raise HostSupervisorError(command.name, f"Invalid worker directory: {path}")
+        if name == "media" and not path.is_dir():
             continue
-        if child.is_dir() and not child.is_symlink():
-            args.extend(("--bind", str(child), str(child)))
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        args.extend(("--bind", str(path), str(path)))
 
     for key, value in env.items():
         if not key.endswith("_FILE") or not value:
@@ -353,14 +347,16 @@ def service_argv(
         args.append("--die-with-parent")
     hidden = {
         cfg.env_file,
-        cfg.data_dir / "master.key",
+        cfg.data_dir / "keys" / "master.key",
         cfg.program_dir / ".env",
         cfg.program_dir / ".env.local",
     }
     if command.name == "plugin-deployer":
         args.extend(("--bind", "/", "/", "--tmpfs", str(cfg.derived_capabilities_dir)))
-        if (cfg.data_dir / "plugin-keys").is_dir():
-            args.extend(("--tmpfs", str(cfg.data_dir / "plugin-keys")))
+        for private in ("keys", "training", "infra", "host/celery"):
+            path = cfg.data_dir / private
+            if path.is_dir():
+                args.extend(("--tmpfs", str(path)))
         protected_dir = cfg.derived_capabilities_dir
     else:
         _worker_mounts(args, cfg, command, scoped_env)
@@ -513,8 +509,6 @@ def verify_plugin_deployer_preflight(
             record("deployer_token", True, f"node_credential={node_file}")
         else:
             cap_file = deployer_cap_path(env_map, runtime_config)
-            if cap_file is None:
-                raise ValueError("No deployer capability configured")
             if perm_err := check_secret_file_permissions(cap_file):
                 raise ValueError(perm_err)
             if len(cap_file.read_text(encoding="utf-8").strip()) < 16:
@@ -1099,7 +1093,7 @@ def check_host_environment(
         verify_docker
         or deployer_enabled
         or preflight_env.get("PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE", "").strip()
-        or (cap_file is not None and cap_file.is_file())
+        or cap_file.is_file()
     ):
         deployer_preflight = verify_plugin_deployer_preflight(
             env_map=preflight_env,

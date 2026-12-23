@@ -14,7 +14,6 @@
 ### 发布与制品分发
 
 - **`YOAO-Plugins` `publish-uv` 后续扩面**：已覆盖 `rapidocr`、`yolo` 与 `libreyolo`（MIT，4 档 YOLOv9 权重按需校验拉取）。`onnxtools` 待权重上游托管地址与许可证核验（当前 `source_url: null`、`license: unverified`）后可纳入 `publish-uv`；`grounded-sam2`（需编译 C++/CUDA 扩展 `sam2._C` / `groundingdino._C`）与 `sam3`（需 `vendor/sam3` 源码补丁、`fairscale` 编译与 Meta 门控权重）保持 Compose / Dockerfile 本地源码构建。
-- **`YOAO` 主仓发版脚本与自动 Release**：新增 `scripts/ops/prepare-release.py <version>` 一次性同步版本号（`CHANGELOG.md`、`config.py`、`pyproject.toml`、`package.json`、`uv.lock`、`openapi.snapshot.json` 与 Python SDK 操作目录）；正式 `v*.*.*` 标签推送时自动校验 `release-verify.yml` 回执并创建附带 `openapi.snapshot.json` 与验收回执的 GitHub Release。
 - **公共包索引按需接入**：待需要面向外部开发者开放公共安装源时，通过 OIDC Trusted Publishing 将 `yoao-sdk`、`yoao-plugin-sdk` 发布至 PyPI、`@yoao/plugin-sdk` 发布至 npm。
 
 ## 待验收
@@ -25,13 +24,13 @@
 
 - [PR 与 `dev` 分层选测](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#1-补齐-dev-手动全量通过记录并按实测重排分片)：远端恢复后先在 `dev` 补齐一次手动 `tier=full` 全量通过记录并用 4 片 JUnit 刷新 `apps/api/tests/ci-shard-plan.json`；再对纯文档、仅 Web、仅 API、CI 规则 PR 及 `dev` 推送（按变更选测，不跑全量）做线上验证并演练注入回归。
 - [周度夜间全量、自动告警与两周观测](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#3-远端周度告警失败与恢复演练)：定时全量已调整为每周一次夜间执行（周日 UTC 20:17，保留手动 `tier=full`）；在 `ci/**` 分支完成一次远端失败建单、更新与恢复自动关闭演练，并用 `scripts/ci/ci-metrics.py` 连续两周统计首次运行耗时（含排队）、资源消耗与周度全量漏检。目标为非文档 PR p50 ≤ 12 分钟、p95 ≤ 20 分钟，纯文档 PR p95 ≤ 4 分钟；[十分钟硬门槛与合并队列](docs/plans/archive/1795575143_ten-minute-pr-ci.md#outcome)已取消。
-- [发布候选制品验证](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#5-远端发布候选制品验证与门禁隔离验收)：在远端 runner 对实际构建的 API/Web 镜像、前端产物和 Python SDK 安装包跑通 `.github/workflows/release-verify.yml`（全新安装、升级迁移、受限权限与恢复抽查、容器业务冒烟）并归档机器可读回执 `rc-verification-receipt.json`；验证存在未关闭 `ci-nightly` 阻断回归时仅阻止发布，绝不阻塞日常 PR 或 `dev` 合并。
+- [发布候选制品验证与正式发布](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#5-远端发布候选制品验证与门禁隔离验收)：在远端 runner 对实际构建的 API/Web 镜像、前端产物和 Python SDK 安装包跑通 `.github/workflows/release-verify.yml`（全新安装、升级迁移、受限权限与恢复抽查、容器业务冒烟）并归档机器可读回执 `rc-verification-receipt.json`；验证存在未关闭 `ci-nightly` 阻断回归时仅阻止发布，绝不阻塞日常 PR 或 `dev` 合并；以及正式标签触发 `.github/workflows/release-publish.yml` 自动校验回执并创建 GitHub Release。
 
 ### 播放、轨迹与相机标注
 
 - [统一播放栏](docs/plans/archive/1796821449_unified-playback-dock.md#outcome)与[场景轨迹工作台](docs/plans/archive/1797097174_unified-scene-track-and-workbench.md#outcome)：用真实视频、图片序列和点云序列回归播放、暂停、跳帧和结束。播放时禁止写入，停稳后编辑目标须与显示帧一致。用键盘遍历虚拟列表并核对画布选中对象。
 - 对比视频帧呈现基线。图片序列预热后以 4 fps 回放，帧间隔中位数目标为 250 ± 10 ms。播放 200 条轨迹的视频时，主线程单次任务不超过 50 ms。
-- [多模态相机标注](docs/plans/archive/1797143024_multimodal-2d-camera-annotation.md#outcome)：将点云种框用例从旧弹窗改为画布内相机页签，在隔离环境运行 `workbench-pointcloud-edit.spec.ts` 和 `workbench-multimodal-camera-2d.spec.ts`。请实际操作者确认分屏、合并、独立轨迹、跨帧传播和导出流程。
+- [多模态相机标注](docs/plans/archive/1797143024_multimodal-2d-camera-annotation.md#outcome)：在隔离环境实跑已切至画布内相机页签的 `workbench-pointcloud-edit.spec.ts` 和 `workbench-multimodal-camera-2d.spec.ts`，并请实际操作者确认分屏、合并、独立轨迹、跨帧传播和导出流程。
 
 ### 浏览器与硬件
 

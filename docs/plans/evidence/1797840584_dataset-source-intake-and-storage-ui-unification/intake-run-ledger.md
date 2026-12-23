@@ -1,6 +1,6 @@
 # Intake Run Ledger — 全模态数据源接入统一与存储管理界面减负
 
-- Plan: [1797840584_dataset-source-intake-and-storage-ui-unification.md](../../1797840584_dataset-source-intake-and-storage-ui-unification.md)
+- Plan: [1797840584_dataset-source-intake-and-storage-ui-unification.md](../../archive/1797840584_dataset-source-intake-and-storage-ui-unification.md)
 - Base commit: `b07fd827c` (`UI/storage`)
 
 ## Entries

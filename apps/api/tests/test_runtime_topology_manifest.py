@@ -89,7 +89,8 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert api_env["MEDIA_PROBE_URL"] == "http://127.0.0.1:18402"
     assert api_env["XDG_CACHE_HOME"] == str(cache)
     assert api_env["TMPDIR"] == str(tmp)
-    assert api_env["DUCKDB_PATH"] == str(data / "duckdb" / "analytics.duckdb")
+    assert api_env["DUCKDB_PATH"] == str(data / "analytics" / "analytics.duckdb")
+    assert api_env["YOAO_CACHE_DIR"] == str(cfg.cache_dir)
     assert api_env["PLUGIN_SECURITY_PROFILE"] == "strict"
     assert api_env["TRUSTED_INTERNAL_NETWORKS"] == "10.0.0.0/8"
     assert api_env["YOAO_MASTER_KEY"] == "val-YOAO_MASTER_KEY"
@@ -97,7 +98,7 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert "MIGRATION_DATABASE_URL" not in api_env
     assert "JOBS_DISPATCH_DATABASE_URL" not in api_env
     assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == str(
-        data / "plugin-deploy-operations"
+        data / "control" / "plugin-deployer"
     )
     assert "PLUGIN_CONTROL_API_URL" not in api_env
     assert "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE" not in api_env
@@ -139,7 +140,10 @@ def _assert_control_isolation(services: dict) -> None:
     assert not api_env.get("PLUGIN_CONTROL_API_URL")
     assert api_env["YOAO_SUPERVISOR_SERVICE"] == "api"
     assert api_env["YOAO_DATA_DIR"] == "/var/lib/yoao"
-    assert api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"] == "/var/lib/yoao-plugin-control"
+    assert (
+        api_env["PLUGIN_DEPLOY_OPERATIONS_DIR"]
+        == "/var/lib/yoao/control/plugin-deployer"
+    )
     master_key_mount = next(
         v for v in api["volumes"] if v["target"] == "/run/secrets/yoao_master_key"
     )
@@ -158,18 +162,26 @@ def _assert_control_isolation(services: dict) -> None:
         "celery-worker-cpu": {"channel"},
     }
     api_mounts = {v["target"]: v for v in api["volumes"]}
-    root = api_mounts["/var/lib/yoao"]
+    analytics = api_mounts["/var/lib/yoao/analytics"]
+    worker = services["celery-worker"]
+    writer = next(v for v in worker["volumes"] if v["target"] == analytics["target"])
+    assert analytics["read_only"] and not writer.get("read_only")
+    assert analytics["source"] == writer["source"]
+    assert api_env["DUCKDB_PATH"] == worker["environment"]["DUCKDB_PATH"]
+    assert Path(api_env["DUCKDB_PATH"]).parent == Path(analytics["target"])
+    training = api_mounts["/var/lib/yoao/training"]
+    assert Path(training["source"]) == project_dir / "data/training"
+    assert not training.get("read_only")
+    root = api_mounts["/var/lib/yoao/keys"]
     assert root["type"] == "bind" and not root.get("read_only")
-    assert Path(root["source"]) == project_dir / "data/plugin-keys"
-    queue = api_mounts["/var/lib/yoao-plugin-control"]
+    assert Path(root["source"]) == project_dir / "data/keys"
+    queue = api_mounts["/var/lib/yoao/control/plugin-deployer"]
     issued = {
-        role: api_mounts[f"/var/lib/yoao/derived-capabilities/{role}"]["source"]
+        role: api_mounts[f"/var/lib/yoao/capabilities/{role}"]["source"]
         for role in role_files
     }
     assert len(set(issued.values())) == len(issued)
-    assert (
-        Path(issued["deployer"]) == project_dir / "data/derived-capabilities/deployer"
-    )
+    assert Path(issued["deployer"]) == project_dir / "data/capabilities/deployer"
     for name, service in services.items():
         if name == "api":
             continue
@@ -178,6 +190,7 @@ def _assert_control_isolation(services: dict) -> None:
         expected = worker_roles.get(name, set())
         sources = {v.get("source"): v for v in volumes}
         assert queue["source"] not in sources and root["source"] not in sources
+        assert training["source"] not in sources
         for role, (key, filename) in role_files.items():
             if role in expected:
                 mount = sources[issued[role]]
@@ -203,7 +216,8 @@ def _assert_control_isolation(services: dict) -> None:
                 if source.is_relative_to(project_dir / "apps/api"):
                     assert volume["read_only"], name
             assert volume["target"] not in {
-                "/var/lib/yoao-plugin-control",
+                "/var/lib/yoao/keys",
+                "/var/lib/yoao/control/plugin-deployer",
                 "/run/secrets/yoao_master_key",
             }, name
             assert "docker.sock" not in str(volume), name
@@ -323,6 +337,13 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
     assert len(dev_default) == 13
 
     prod_services = render(["docker-compose.yml", "docker-compose.prod.yml"])
+    backend = next(
+        v
+        for v in prod_services["api"]["volumes"]
+        if v["target"] == "/var/lib/yoao/control/backend-manager"
+    )
+    assert Path(backend["source"]) == tmp_path / "data/control/backend-manager"
+    assert backend["bind"].get("create_host_path", True)
     prod_default = {
         name for name, cfg in prod_services.items() if not cfg.get("profiles")
     }

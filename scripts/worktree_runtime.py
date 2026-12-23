@@ -1245,10 +1245,7 @@ def run_processes(
                             worker_environment.update(
                                 backend.assets_worker_environment()
                             )
-                            roles = (
-                                Path(environment["YOAO_DATA_DIR"])
-                                / "derived-capabilities"
-                            )
+                            roles = Path(environment["YOAO_DATA_DIR"]) / "capabilities"
                             worker_environment.update(
                                 YOAO_SCHEDULE_CAP_FILE=str(
                                     roles / "schedule/schedule.cap"

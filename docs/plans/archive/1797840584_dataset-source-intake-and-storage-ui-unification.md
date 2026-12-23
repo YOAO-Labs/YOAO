@@ -2,7 +2,7 @@
 
 > Status: 全部切片（1–7）、评审 P1/P2 修复及独立运行态端到端验收（真实浏览器向导/工作台、分权数据库、实时 Celery/FFmpeg Worker、在线 HTTPS Site Agent）均已通过。
 > Release milestone: Not yet determined
-> Run ledger: [intake-run-ledger.md](evidence/1797840584_dataset-source-intake-and-storage-ui-unification/intake-run-ledger.md)。每轮证据追加到台账，进度只在本节更新。
+> Run ledger: [intake-run-ledger.md](../evidence/1797840584_dataset-source-intake-and-storage-ui-unification/intake-run-ledger.md)。每轮证据追加到台账，进度只在本节更新。
 
 ## 目标与待决事项
 
@@ -50,15 +50,15 @@ flowchart TD
 
 `GET /api/v1/storage-locations/{location_id}/scan-nodes` 要求 `super_admin` 或 `project_admin`、`datasets:read` 和当前位置可见。先检查权限再查询节点，只返回符合该位置执行策略的候选，不泄露其他站点、挂载路径、连接配置或凭据。
 
-- `node_id` 始终是能接收 `worker_direct` 任务的真实 Celery hostname，不带 `worker:`。扫描、预检、登记及周期唤醒绑定同一执行节点。站点 Agent 是访问端，`agent:<id>` 仅作探针标识，不能填入 `DatasetSourceCreate.node_id`。见 [扫描派发](../../apps/api/app/workers/dataset_scan.py#L50)、[执行节点校验](../../apps/api/app/services/dataset_scans.py#L411) 和 [Agent 探针映射](../../apps/api/app/services/storage_location.py#L293)。
-- 复用 [Worker 心跳](../../apps/api/app/workers/heartbeat.py) 和现有节点探测。心跳仅证明存活，不能把所有响应 `ping` 的维护、GPU、导出节点当作扫描候选。结合任务注册、直达队列、位置访问能力及部署约束筛选。发现调用须有时限，不在异步请求中阻塞事件循环，也不因列表 GET 触发物理探测或写入。
+- `node_id` 始终是能接收 `worker_direct` 任务的真实 Celery hostname，不带 `worker:`。扫描、预检、登记及周期唤醒绑定同一执行节点。站点 Agent 是访问端，`agent:<id>` 仅作探针标识，不能填入 `DatasetSourceCreate.node_id`。见 [扫描派发](../../../apps/api/app/workers/dataset_scan.py#L50)、[执行节点校验](../../../apps/api/app/services/dataset_scans.py#L411) 和 [Agent 探针映射](../../../apps/api/app/services/storage_location.py#L293)。
+- 复用 [Worker 心跳](../../../apps/api/app/workers/heartbeat.py) 和现有节点探测。心跳仅证明存活，不能把所有响应 `ping` 的维护、GPU、导出节点当作扫描候选。结合任务注册、直达队列、位置访问能力及部署约束筛选。发现调用须有时限，不在异步请求中阻塞事件循环，也不因列表 GET 触发物理探测或写入。
 - 分别返回执行节点 `online`、探针结果、观测时间、过期原因、可用性和 `default_node_id`；Agent 另返回访问端在线与根资格状态。探针必须匹配位置配置、维护修订、有效期和 `list` 能力。优先选择已验证节点；仅有一个待验证候选时可预选，提交时仍须实际探活。没有合格候选时不按字母顺序猜测。区分发现服务不可用、无在线节点和访问端离线。
 - 创建前调用显式 `POST .../probe`。手动指定节点也必须经过同一验证。API 浏览、首次核验和实际 Worker 访问分别核验自己的锚点，不能借用其他主机的成功结果。节点失效后不静默改写已有来源、运行快照或根身份。
 
 ### 连接回填与 SFTP 资格
 
-- `POST /api/v1/storage-connections` 成功后，在创建回执中返回已注册且当前用户可见的 `location_id`。由服务端解析连接与位置关系，复用请求幂等键。Web 按 ID 读取位置并核对 `connection_id`，再刷新列表；不假设新位置位于[按名称排序的第一页](../../apps/api/app/api/v1/storage_locations.py#L667)，不在浏览器推导位置 UUID。回填失败只重试定位，不重复创建连接。
-- SFTP 连接测试成功不代表可持续接入。遵循 [ADR-0198](../adr/0198-qualified-sftp-references.md) 和 [Gateway 资格检查](../../apps/storage-gateway/src/yoao_storage_gateway/reference_protocol.py#L59)：部署已核验只读 jail，`base_path=/`，主机、端口、用户名和固定主机公钥符合 `STORAGE_SFTP_ROOTS`。对 `DatasetSource` 的两种所有权均适用。无资格时解释 `sftp_root_not_qualified`，保留连接，不自动选中、浏览或创建来源。不能由表单自报资格。
+- `POST /api/v1/storage-connections` 成功后，在创建回执中返回已注册且当前用户可见的 `location_id`。由服务端解析连接与位置关系，复用请求幂等键。Web 按 ID 读取位置并核对 `connection_id`，再刷新列表；不假设新位置位于[按名称排序的第一页](../../../apps/api/app/api/v1/storage_locations.py#L667)，不在浏览器推导位置 UUID。回填失败只重试定位，不重复创建连接。
+- SFTP 连接测试成功不代表可持续接入。遵循 [ADR-0198](../../adr/0198-qualified-sftp-references.md) 和 [Gateway 资格检查](../../../apps/storage-gateway/src/yoao_storage_gateway/reference_protocol.py#L59)：部署已核验只读 jail，`base_path=/`，主机、端口、用户名和固定主机公钥符合 `STORAGE_SFTP_ROOTS`。对 `DatasetSource` 的两种所有权均适用。无资格时解释 `sftp_root_not_qualified`，保留连接，不自动选中、浏览或创建来源。不能由表单自报资格。
 
 **验收**
 
@@ -85,7 +85,7 @@ flowchart TD
 
 ### 读取与资源约束
 
-- [API 快照](../../apps/api/app/services/content_snapshot.py#L20)、[S3/SFTP Gateway](../../apps/storage-gateway/src/yoao_storage_gateway_runtime/saved_io_reference.py#L19)、[Agent 指令和观测](../../packages/site-agent-contract/src/yoao_site_agent_contract/messages.py#L14)、[Agent 暂存](../../packages/filesystem-read/src/yoao_filesystem_read/stage.py#L16) 各自有限制。按可信模态及操作下发有界预算，覆盖扫描观测、命令、实际传输、响应、临时磁盘、并发槽和缓存租约。保留图片默认限制。Agent 新旧协议协商能力，旧端不能满足时在传输前明确拒绝，不截断、不扩大旧协议授权。
+- [API 快照](../../../apps/api/app/services/content_snapshot.py#L20)、[S3/SFTP Gateway](../../../apps/storage-gateway/src/yoao_storage_gateway_runtime/saved_io_reference.py#L19)、[Agent 指令和观测](../../../packages/site-agent-contract/src/yoao_site_agent_contract/messages.py#L14)、[Agent 暂存](../../../packages/filesystem-read/src/yoao_filesystem_read/stage.py#L16) 各自有限制。按可信模态及操作下发有界预算，覆盖扫描观测、命令、实际传输、响应、临时磁盘、并发槽和缓存租约。保留图片默认限制。Agent 新旧协议协商能力，旧端不能满足时在传输前明确拒绝，不截断、不扩大旧协议授权。
 - 在 2A 评审中固定各阶段超时、进程总暂存额度、续租周期和清理责任。现有登记租约 60 秒、单片 25 项或 90 秒、Worker 软硬超时 150/180 秒，不能覆盖所有大文件。单文件读取期间按任务 ID、代次、令牌续租，独立处理长任务时限和确认阶段的复读预算；失租立即禁止发布。取消后先等待物理读取和子进程停止，再释放暂存与许可；无法证明关闭时保留未收尾状态。
 - 使用私有只读暂存，完整核验实际长度、EOF、SHA-256 和读取前后观测。`stat`、ETag 或一次预检不能替代原件验证。S3 保留原始键及版本，禁止为分组而改写定位键。外部文件的只读描述符不能阻止其他进程原地改写，不以零拷贝承诺替代快照。
 
@@ -98,9 +98,9 @@ flowchart TD
 
 **前置：** 2A。**范围：** `application/dataset_reference_registration.py`、`services/dataset_registration.py`、`services/dataset_registration_data.py`、`services/dataset_scans.py`、`services/directory_previews.py`、`services/dataset_content.py`、`services/dataset_references.py`、`services/original_sources.py`、`services/original_binary.py`、`api/v1/dataset_sources.py`、`api/v1/originals.py`、`workers/dataset_registration.py` 和 Assets SQL 能力。
 
-- 保留 [ADR-0194](../adr/0194-immutable-directory-reference-tasks.md) 至 [ADR-0196](../adr/0196-directory-ownership-previews-and-lifecycle.md) 的不可变身份、两阶段账本和来源生命周期。扫描只记录观测，预检只写核验回执。正式登记重新核验并在提交前检查用户、原凭据、来源与位置修订、维护状态、数据集生命周期及当前执行权。
-- 扩展 `Snapshot.public()`、`VerifiedScanContent` 和 `DatasetScanEntryOut.verified_content`。区分 `file_type` 业务类型和 `media_type` 传输 MIME；按模态返回适用的尺寸、时长、帧率、编码和容器。更新[扫描分页 SQL 投影](../../apps/api/alembic/sql/0538_datasets_sources_replicas_quality_cursor_pagination.sql#L543)、单项 verify、列表及内容响应的 OpenAPI，不能泄露内部定位或授权字段。仅已确认的历史图片回执允许缺少 `file_type`；新回执或非图片不得默认成图片。
-- 新迁移更新 [publish_directory_reference](../../apps/api/alembic/sql/0496_dataset_references.sql#L1) 及相关登记能力。保留六参数签名、权限、行锁和 SHA/大小约束，按数据集类型、回执和实际项目关系检查兼容性。`dataset_assets.media_type` 必须等于 `dataset_items.file_type`，如 `point_cloud`；`application/octet-stream` 只作 MIME。引用路径继续为不透明标识，逻辑路径另存。项目关联和增量任务规则由 2D 统一。
+- 保留 [ADR-0194](../../adr/0194-immutable-directory-reference-tasks.md) 至 [ADR-0196](../../adr/0196-directory-ownership-previews-and-lifecycle.md) 的不可变身份、两阶段账本和来源生命周期。扫描只记录观测，预检只写核验回执。正式登记重新核验并在提交前检查用户、原凭据、来源与位置修订、维护状态、数据集生命周期及当前执行权。
+- 扩展 `Snapshot.public()`、`VerifiedScanContent` 和 `DatasetScanEntryOut.verified_content`。区分 `file_type` 业务类型和 `media_type` 传输 MIME；按模态返回适用的尺寸、时长、帧率、编码和容器。更新[扫描分页 SQL 投影](../../../apps/api/alembic/sql/0538_datasets_sources_replicas_quality_cursor_pagination.sql#L543)、单项 verify、列表及内容响应的 OpenAPI，不能泄露内部定位或授权字段。仅已确认的历史图片回执允许缺少 `file_type`；新回执或非图片不得默认成图片。
+- 新迁移更新 [publish_directory_reference](../../../apps/api/alembic/sql/0496_dataset_references.sql#L1) 及相关登记能力。保留六参数签名、权限、行锁和 SHA/大小约束，按数据集类型、回执和实际项目关系检查兼容性。`dataset_assets.media_type` 必须等于 `dataset_items.file_type`，如 `point_cloud`；`application/octet-stream` 只作 MIME。引用路径继续为不透明标识，逻辑路径另存。项目关联和增量任务规则由 2D 统一。
 - `managed_copy` 复用 `managed_original_creation` 的条件创建、精确回执、保存位置及未知结果处理。内容去重不合并不同路径的帧、传感器或业务关系。两种模式均保留原始逻辑层级；不从托管对象键、引用标识或 S3 摘要文件名推断场景。
 - 在预检估算及正式登记 `previews.prepare`、`previews.generate`、重试和修订接纳中共用预览资格。只有符合缓存策略的图片进入 WebP 编码；点云、视频、标定显示不适用，不记预览失败。海报和点云派生分别由 2C、2D 管理。
 - 每项发布与修订头、登记进度、该项所需的持久投递或待分组记录同事务提交。区分单文件与按帧建任务，不对场景成员直接调用通用 `append_items`。已提交项在重试后返回原身份，不重复创建任务或派生。
@@ -114,10 +114,10 @@ flowchart TD
 
 **前置：** 2B。**范围：** `workers/dataset_import_delivery.py`、`services/assets_media.py`、`services/video_derivative_originals.py`、`services/video_derivatives.py`、`services/video_frame_service.py`、`services/original_playback.py`、`services/original_playback_response.py`、`workers/media_chunks.py`、`api/v1/tasks/video.py`、媒体投递和原件许可 SQL、`apps/media/src/yoao_media_runtime/`、对应媒体合同及 Web 视频工作台。
 
-1. [既有投递资格](../../apps/api/alembic/sql/0215_dataset_source_ingest_delivery.sql#L74) 只认已完成的 `dataset_source_ingest_operations`。复用投递器，不伪造 ZIP 导入操作。让目录投递以已提交来源修订、Item、Asset 和派生种类作为幂等依据，覆盖领取、过期、完成和重试检查。重复消息不能覆盖更新的派生代次。
-2. [实际媒体执行器](../../apps/media/src/yoao_media_runtime/worker.py#L425) 按已授权输入类型读取。托管原件使用已保存的目标，引用使用固定修订和核验暂存，不能向对象存储发送 `__aap_reference__/...`。本地及远端均在解码前取得不可变字节。缓存仅在两端策略和额度允许时使用；缓存命中不证明源未变化。要求复核外部源的派生、冻结和写入必须检查当前源，不得使用旧缓存掩盖篡改或删除。
-3. 明确目录拥有项的[派生授权与输入回执](../../apps/api/app/services/video_derivative_originals.py#L104)，同时覆盖新建的托管复制和引用，不能直接删掉 `owns_media` 检查。登记后生成元信息、海报和帧时间表，发布工作台实际读取的 `video_output_id`。`MetadataSpec` 不产生 [ChunkSpec](../../apps/media/src/yoao_media_runtime/processing.py#L503)；首个播放分块独立预热，其余随定位按需生成。失败可定位、可重试。
-4. 核对 Manifest、海报、精确帧、分块和原生播放 prepare/seek。按 [ADR-0206](../adr/0206-scoped-native-video-stages.md) 扩展引用视频资格，不把通用原件下载改成无约束的 Range 服务。对会话、任务关系、内容、维护修订、租约到期及撤权逐次复核。派生不得替代原件身份。
+1. [既有投递资格](../../../apps/api/alembic/sql/0215_dataset_source_ingest_delivery.sql#L74) 只认已完成的 `dataset_source_ingest_operations`。复用投递器，不伪造 ZIP 导入操作。让目录投递以已提交来源修订、Item、Asset 和派生种类作为幂等依据，覆盖领取、过期、完成和重试检查。重复消息不能覆盖更新的派生代次。
+2. [实际媒体执行器](../../../apps/media/src/yoao_media_runtime/worker.py#L425) 按已授权输入类型读取。托管原件使用已保存的目标，引用使用固定修订和核验暂存，不能向对象存储发送 `__aap_reference__/...`。本地及远端均在解码前取得不可变字节。缓存仅在两端策略和额度允许时使用；缓存命中不证明源未变化。要求复核外部源的派生、冻结和写入必须检查当前源，不得使用旧缓存掩盖篡改或删除。
+3. 明确目录拥有项的[派生授权与输入回执](../../../apps/api/app/services/video_derivative_originals.py#L104)，同时覆盖新建的托管复制和引用，不能直接删掉 `owns_media` 检查。登记后生成元信息、海报和帧时间表，发布工作台实际读取的 `video_output_id`。`MetadataSpec` 不产生 [ChunkSpec](../../../apps/media/src/yoao_media_runtime/processing.py#L503)；首个播放分块独立预热，其余随定位按需生成。失败可定位、可重试。
+4. 核对 Manifest、海报、精确帧、分块和原生播放 prepare/seek。按 [ADR-0206](../../adr/0206-scoped-native-video-stages.md) 扩展引用视频资格，不把通用原件下载改成无约束的 Range 服务。对会话、任务关系、内容、维护修订、租约到期及撤权逐次复核。派生不得替代原件身份。
 
 **验收**
 
@@ -130,17 +130,17 @@ flowchart TD
 
 ### 兼容规则和帧身份
 
-- 同步更新[实际关联过程](../../apps/api/alembic/sql/0192_creation_authority.sql#L263)、[工作区规则](../../apps/api/app/modules/workspace/configuration_policy.py#L207)、发布过程、项目设置、前端选择和[任务模式](../../apps/api/app/application/dataset_task_creation.py#L82)。共享一份可执行兼容用例，不能只改 `dataset.py` 的图像守卫。
+- 同步更新[实际关联过程](../../../apps/api/alembic/sql/0192_creation_authority.sql#L263)、[工作区规则](../../../apps/api/app/modules/workspace/configuration_policy.py#L207)、发布过程、项目设置、前端选择和[任务模式](../../../apps/api/app/application/dataset_task_creation.py#L82)。共享一份可执行兼容用例，不能只改 `dataset.py` 的图像守卫。
 - 图像对应 `image`，视频对应 `video`，点云别名归一为 `lidar`。多模态只有在形成合法 LiDAR 主帧、相机关系和所需标定时才可关联 `lidar` 项目，不把所有 `multimodal` 一律当作点云。没有主帧或含无法分配的独立视频时，保留样本并明确提示不兼容的项目和文件，不能转入通用建任务。不能假定存在独立的 `multimodal` 项目类型。
 - `is_temporal` 是用户声明，不等于 `has_scenes`。按实际 Scene 与项目 `scene_mode` 匹配；现有 scene 项目限图像和 LiDAR。视频播放时间轴不等于 scene 项目，不新增视频 scene 项目类型。保留既有本地时序导入合同；挂载向导仅提供存在可用项目路径的时序选项。已声明时序却没有有效场景时明确失败，不创建错误任务或启动自动同步。
-- 通过 [Assets 空间准备](../../apps/api/app/modules/assets_catalog/spatial_workflow.py#L745) 捕获布局、核验标定字节并复核后提交。扩展[逻辑路径解析](../../apps/storage-gateway/src/yoao_storage_gateway/frame_layout.py#L114)，识别可信目录来源路径，兼容旧 `source_ingest.relpath`。解析 `lidar/`、`camera/<sensor>/`、`calib/` 与多场景子目录，明确 JSON、TXT、YAML 的格式、坐标系和单位。不得调用已不存在的 `pointcloud_import.attach_calibration`。
-- 按来源、场景、帧和传感器稳定标识分组，再发布一帧一个 Task、一个主点云和对应相机 TaskLink。标定只作关联输入。普通单文件仍可逐项追加。不能先按[通用逐项追加](../../apps/api/alembic/sql/0195_task_append_timestamp.sql#L138)建任务再修补，也不能依赖[已有 Scene 即跳过的推断器](../../apps/storage-gateway/src/yoao_storage_gateway/scene_layout.py#L181)。
+- 通过 [Assets 空间准备](../../../apps/api/app/modules/assets_catalog/spatial_workflow.py#L745) 捕获布局、核验标定字节并复核后提交。扩展[逻辑路径解析](../../../apps/storage-gateway/src/yoao_storage_gateway/frame_layout.py#L114)，识别可信目录来源路径，兼容旧 `source_ingest.relpath`。解析 `lidar/`、`camera/<sensor>/`、`calib/` 与多场景子目录，明确 JSON、TXT、YAML 的格式、坐标系和单位。不得调用已不存在的 `pointcloud_import.attach_calibration`。
+- 按来源、场景、帧和传感器稳定标识分组，再发布一帧一个 Task、一个主点云和对应相机 TaskLink。标定只作关联输入。普通单文件仍可逐项追加。不能先按[通用逐项追加](../../../apps/api/alembic/sql/0195_task_append_timestamp.sql#L138)建任务再修补，也不能依赖[已有 Scene 即跳过的推断器](../../../apps/storage-gateway/src/yoao_storage_gateway/scene_layout.py#L181)。
 - 第二轮扫描可追加新帧，已有帧索引和任务 ID 不变。缺主件、同一传感器冲突、迟到相机、标定变更或会改变既有任务关系的新增文件进入人工复核，不属于可自动接纳的纯新增。中断或撤权不发布半帧，重试只完成缺失工作。新建后关联与已关联后追加必须得到相同的帧关系。
 
 ### 消费与鉴权
 
-- 覆盖数据集 Item、Task 主件和 `links/{link_id}` 的 `/original-identity`、批量身份及 `/original`。主件沿直接 Item 或 `primary_lidar` 解析。相机须核对当前 Task、准确的 link ID、角色及目标 Item，不能套用[仅限主件的关系检查](../../apps/api/app/services/dataset_reference_binding.py#L38)，也不能绕开任务可见性改用管理员读取。读取前后复核精确关系、内容及权限。
-- [工作台原件解码](../../apps/web/src/pages/Workbench/stages/three-d/geometry/pointcloudFrame.ts#L351) 与[现有 LOD](../../apps/api/app/api/v1/tasks/video.py#L380) 仅覆盖 PCD。为 PLY、BIN、LAS、LAZ 提供经过验证的解码或受控派生路径，派生绑定原件 SHA、格式、布局与坐标约定，保留原件。仅可下载不能算格式支持。
+- 覆盖数据集 Item、Task 主件和 `links/{link_id}` 的 `/original-identity`、批量身份及 `/original`。主件沿直接 Item 或 `primary_lidar` 解析。相机须核对当前 Task、准确的 link ID、角色及目标 Item，不能套用[仅限主件的关系检查](../../../apps/api/app/services/dataset_reference_binding.py#L38)，也不能绕开任务可见性改用管理员读取。读取前后复核精确关系、内容及权限。
+- [工作台原件解码](../../../apps/web/src/pages/Workbench/stages/three-d/geometry/pointcloudFrame.ts#L351) 与[现有 LOD](../../../apps/api/app/api/v1/tasks/video.py#L380) 仅覆盖 PCD。为 PLY、BIN、LAS、LAZ 提供经过验证的解码或受控派生路径，派生绑定原件 SHA、格式、布局与坐标约定，保留原件。仅可下载不能算格式支持。
 
 **验收**
 
@@ -161,8 +161,8 @@ flowchart TD
 | 训练冻结 | 保留既有训练样本条件和摘要核验 | 建议保留 `unsupported_project`，待决               | 同视频，不把相机图片自动转换成独立训练样本                   |
 | 质检     | 回归现有图像质检               | 不冒用图像质检                                     | 按当前点云质检格式及预算验收；其他格式明确不支持             |
 
-- 导出在入队前的 [video_inputs](../../apps/api/app/services/exporting/video_inputs.py#L623) 和 [lidar_inputs](../../apps/api/app/services/exporting/lidar_inputs.py#L729) 就会拒绝引用。扩展冻结契约、授权、交付和发布复核，不能只改 Worker。预标注同时检查[视频专用受理](../../apps/api/app/services/video_prediction_references.py#L396)、模型输入和最终写回，不能只放开图片守卫。
-- [训练选择](../../apps/api/app/services/training_datasets.py#L302) 在读取前已限定图像。维护者若批准非图像冻结，须先补充采样单位、标注与标定合同、场景分组防泄漏、训练桥接、物化和回读验证，再把矩阵改成对应成功用例。未批准前不得通过删除类型守卫声称支持。
+- 导出在入队前的 [video_inputs](../../../apps/api/app/services/exporting/video_inputs.py#L623) 和 [lidar_inputs](../../../apps/api/app/services/exporting/lidar_inputs.py#L729) 就会拒绝引用。扩展冻结契约、授权、交付和发布复核，不能只改 Worker。预标注同时检查[视频专用受理](../../../apps/api/app/services/video_prediction_references.py#L396)、模型输入和最终写回，不能只放开图片守卫。
+- [训练选择](../../../apps/api/app/services/training_datasets.py#L302) 在读取前已限定图像。维护者若批准非图像冻结，须先补充采样单位、标注与标定合同、场景分组防泄漏、训练桥接、物化和回读验证，再把矩阵改成对应成功用例。未批准前不得通过删除类型守卫声称支持。
 
 **验收**
 
@@ -190,10 +190,10 @@ flowchart TD
     I --> K[到期后由后端独占发起扫描和预检]
 ```
 
-- 首次始终人工确认。「保存并扫描」使用用户发起的扫描；页面只可为自己发起的轮次请求预检。开启快捷选项只记录用户意图，**不在首次扫描前写入启用的 `sync-schedule`**。[现有新计划立即到期](../../apps/api/alembic/sql/0496_source_registration.sql#L1052)，且[协调器不会接管人工预检](../../apps/api/app/services/dataset_source_sync.py#L216)。
+- 首次始终人工确认。「保存并扫描」使用用户发起的扫描；页面只可为自己发起的轮次请求预检。开启快捷选项只记录用户意图，**不在首次扫描前写入启用的 `sync-schedule`**。[现有新计划立即到期](../../../apps/api/alembic/sql/0496_source_registration.sql#L1052)，且[协调器不会接管人工预检](../../../apps/api/app/services/dataset_source_sync.py#L216)。
 - 在确认请求中明确携带后续同步选择和预期计划修订。服务端将意图绑定登记轮次、来源修订、用户及原凭据；登记全部成功且无未处理差异后，由持久账本完成一次交接。用户关页不影响交接。失败、取消、零新增、部分成功、权限变化或计划已被他人修改时不擅自启用或覆盖，显示原因；用户可在设置中单独启用。已完成的登记不因计划配置失败而重做。
 - 为首次交接增加明确的延迟生效语义：`interval_minutes=1440`，`new_file_policy=pure_additions`，首次到期从登记完成时间起计算。保留普通手工启用现有计划的立即到期语义。后端在同一事务内校验交接身份、预期修订和已交接状态，重复完成通知不重复创建或顺延计划。IANA 时区仅影响显示。
-- 周期任务遵循 [ADR-0200](../adr/0200-periodic-source-coordination.md) 和 [ADR-0204](../adr/0204-opt-in-pure-addition-sync.md)。协调器持有轮次指针与派发令牌，按 Location、Source、Schedule 顺序加锁。只有实时策略和扫描快照均为 `pure_additions`，比较完整、无错误、有新增、其余全为未变且没有帧关系冲突时，才可自动确认 `additions_only`。发布前复核执行身份和策略。其他差异保留整轮人工决定权，不自动改写、移动或删除。
+- 周期任务遵循 [ADR-0200](../../adr/0200-periodic-source-coordination.md) 和 [ADR-0204](../../adr/0204-opt-in-pure-addition-sync.md)。协调器持有轮次指针与派发令牌，按 Location、Source、Schedule 顺序加锁。只有实时策略和扫描快照均为 `pure_additions`，比较完整、无错误、有新增、其余全为未变且没有帧关系冲突时，才可自动确认 `additions_only`。发布前复核执行身份和策略。其他差异保留整轮人工决定权，不自动改写、移动或删除。
 - 单次点击、关页重开、重复消息和网络响应丢失均须能从已创建的 Dataset、Source、Scan、Registration 继续。创建及启动请求持有可重放的操作身份；不因返回不明重新创建来源。明确返回扫描的发起类型、是否新建及轮次 ID，不能把 `start` 返回的已有活动轮次认作本次新建。手工与周期请求相遇时返回现有进度或明确忙碌状态。
 
 **验收**
@@ -218,7 +218,7 @@ flowchart TD
 
 **前置：** 2F、3。**范围：** Web `pages/Datasets/DatasetDetailPage.tsx`、`components/datasets/DirectoryReferencePanel.tsx`、`DirectoryRegistrationProgress.tsx`、`DirectorySyncSchedule.tsx`、共用接入流程及 `api/datasetSources.ts`。
 
-- 将[详情页仅非时序图像的条件](../../apps/web/src/pages/Datasets/DatasetDetailPage.tsx#L331)替换为已通过验收的来源能力。传递 `dataType`、`isTemporal` 及必要的坐标约定。保留 `canManageLifecycle`、位置可见性、归档只读和服务端授权；区分无权限、只读与未支持的模态。
+- 将[详情页仅非时序图像的条件](../../../apps/web/src/pages/Datasets/DatasetDetailPage.tsx#L331)替换为已通过验收的来源能力。传递 `dataType`、`isTemporal` 及必要的坐标约定。保留 `canManageLifecycle`、位置可见性、归档只读和服务端授权；区分无权限、只读与未支持的模态。
 - 空态和「新增来源」使用 Slice 3 表单。「保存并扫描」依次探活、创建来源、启动首次扫描，显示可恢复的阶段和错误。来源已创建但启动失败时只重试启动。向导和详情页复用同一套查询、轮次归属与确认逻辑。
 - 自动预检仅限本次操作新建的手动 `scanId`。确认当前账号、来源和修订未变，扫描状态为 `completed` 且 `complete`，仍是最新轮次，没有其他活动操作，按扫描查询的 `registration` **成功返回 `null`** 才触发。按账号、来源、轮次去重，后端沿用每轮唯一登记账本。加载中、查询失败、恢复页面、历史深链、其他标签页及周期扫描均不能自动发起写请求。关页后允许明确点「继续预检」。
 - 纯新增判定以服务端整轮比较结果、各类总数、未接纳新增数和帧冲突为准，不看当前页、筛选子集或 `ready_count`。仅当完整、无异常、无其他变化且 `N > 0` 时显示「确认入库（N 项）」，显式调用 `confirmRegistration(id, "additions_only")`，服务端再次校验。区分文件数与任务帧数。无新增显示结果；其他情况保留差异列表、移动配对、修订接纳、显式确认与重试。
@@ -249,7 +249,7 @@ flowchart TD
 - 日常「存储位置」向两类管理员开放。`super_admin` 另见「站点与 Agent」以及系统运维的「用途映射」「迁移准备」「平台对象占用」。按实际 API 权限确定「视频资产失败」归属。导航、页面和请求同时遵守角色限制，保留 `locations`、`agents`、`bindings`、`migration`、`usage`、`video-failures` 深链。无权直访给明确提示，不发无权查询。
 - 管理列表用满可用宽度，详情和创建使用居中弹窗。移除 `StorageLocationsConsole`、目录面板、连接表单和视频失败面板的多余 `Card`、嵌套边框和阴影。向导及连接面板 CSS 迁回语义 Tailwind、`--sc-ctrl-*`、`--sc-pad-*`，使用 `NativeSelect`、`Badge`、语义状态色和统一控件高度。
 - `/datasets?location_id=<id>` 使用当前账号缓存或 `datasetSourcesApi.location(id)` 显示真实名称。加载中或无权查看时回退「指定位置」，切换账号不复用旧名称。
-- 为 [YOAO-P 桌面计划](1797590641_yoao-personal-desktop.md) 保留导航显示策略和目录选择接口边界。团队版默认显示 `/storage`。不实现 Electron 桥接、原生对话框或 RTSP 采集，不展示不可用的占位选项。
+- 为 [YOAO-P 桌面计划](../1797590641_yoao-personal-desktop.md) 保留导航显示策略和目录选择接口边界。团队版默认显示 `/storage`。不实现 Electron 桥接、原生对话框或 RTSP 采集，不展示不可用的占位选项。
 
 **验收**
 
@@ -270,7 +270,7 @@ flowchart TD
 
 - [ ] 收敛顶栏、空态和仪表盘入口到「新建数据集」。删除 `CreateReferenceDatasetModal`、旧 `connection` 手填 Tab、`manageStorage()` 跳转、跨页 `sessionStorage` 草稿及损坏恢复 UI。删除 `ImportTextDraft`、`StoredImportTextDraft` 和相关读写、升级、冲突处理与失效测试。保留 `safeDatasetReturn`、`storageLocationLink`、来源深链和文件断点续传。不得清空无关会话数据。
 - [ ] 保留后端 `POST /api/v1/datasets/{dataset_id}/import-from-connection`、现有 SDK 和外部调用契约。检查已删符号的代码和文档引用，更新 `storageNavigation.test.ts`；在切换后的实际页面重复验证受影响入口、失败恢复及权限边界。若回退，停止新写入和自动接纳，保留已有样本、修订、任务、标注及可读历史，不用旧对象路径解析新引用。
-- [ ] 将能力矩阵、不可变原件与执行所有权决策写入正式 ADR；更新 `YOAO-Labs/YOAO-Docs` 的 `user-guide/`、`api/`、`dev/concepts/` 及受影响运维说明，同步 `README.md` 和 `CHANGELOG.md` 的 Unreleased。按[计划约定](README.md)在实施完成后填写 `## Outcome`，不得把计划或测试目标当作交付记录。
+- [ ] 将能力矩阵、不可变原件与执行所有权决策写入正式 ADR；更新 `YOAO-Labs/YOAO-Docs` 的 `user-guide/`、`api/`、`dev/concepts/` 及受影响运维说明，同步 `README.md` 和 `CHANGELOG.md` 的 Unreleased。按[计划约定](../README.md)在实施完成后填写 `## Outcome`，不得把计划或测试目标当作交付记录。
 
 ## 通用验证与交付要求
 
@@ -286,6 +286,6 @@ flowchart TD
   - 后端合并为单一可回滚 Alembic 迁移（`bo0572`：`0572_multimodal_dataset_source_intake.py` + `0572_multimodal_dataset_source_intake.sql`）及对应 PostgreSQL 运行时授权，完成扫描节点发现（`GET /api/v1/storage-locations/{id}/scan-nodes`）、连接器回填 `location_id`、权威能力表（`GET /api/v1/dataset-sources/capabilities`）、全模态端到端读取预算与租约续期、视频派生事务出箱与验证播放、多模态 `lidar/camera/calib` 增量 Scene 与 3D 工作台 PLY/BIN/LAS 原生解码器（LAZ 在未集成解压库前显式标为不支持），以及首次人工确认后延迟 24 小时 `pure_additions` 定时同步交接。
   - 前端完成共享 `DatasetSourceConfigForm`、`ScanNodeSelector`、`StorageLocationDirectoryBrowser`、`InlineCreateStorageLocationModal`、来源页自动预检/纯新增直通确认、统一三步新建与追加向导，以及 `/storage` 双角色分层、无嵌套卡片扁平化与 `/datasets?location_id=` 真实名称解析。
   - **Slice 7 旧入口单次切换已完成**：收敛顶栏、空态与仪表盘入口至单一「新建数据集」，删除 `CreateReferenceDatasetModal.tsx`、向导内旧 `connection` 手填 Tab、`manageStorage()` 跨页跳转及 `ImportTextDraft` / `StoredImportTextDraft` 草稿读写与损坏恢复 UI；保留 `safeDatasetReturn`、`storageLocationLink`、来源深链、文件断点续传，以及后端 `POST /api/v1/datasets/{dataset_id}/import-from-connection` 与非图像训练冻结 `unsupported_project` 契约。
-  - 已落正式架构决策 [ADR-0220](../adr/0220-multimodal-dataset-source-intake-and-execution-ownership.md)（Accepted），同步更新 `CHANGELOG.md`（Unreleased）、`OpenAPI` / `Web types` / `Python SDK` 离线目录。
+  - 已落正式架构决策 [ADR-0220](../../adr/0220-multimodal-dataset-source-intake-and-execution-ownership.md)（Accepted），同步更新 `CHANGELOG.md`（Unreleased）、`OpenAPI` / `Web types` / `Python SDK` 离线目录。
 - **剩余边界说明**：
   - 本地开发环境中真实大体积 4K 视频（431.3 MiB / 89.8 MiB）与真实 NuScenes 多模态（PCD/JPG/JSON 标定与 `xyzir_f32` BIN）已完成跨 Filesystem / 真实 MinIO S3 / 真实 Paramiko SFTP / Site Agent BIGINT 分片与单文件 `bo0572` 数据库联调（详见运行台账）；独立文档仓 `YOAO-Labs/YOAO-Docs` 对应页面的同步发布与跨网络生产环境验证留待独立发布流程补充。

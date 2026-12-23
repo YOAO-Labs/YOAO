@@ -17,10 +17,10 @@
      - 格式适配器 / 通知渠道：仅允许 `prepared` / `disabled` -> `active`。
    - 停用与退役继续由 `super_admin` 独占，避免 `project_admin` 误停其他项目共享的推理或训练实例。
 2. **训练器架构保持不变**
-   - 维持 [ADR-0189](archive/0189-trainer-extension-point.md) 确立的 `training-executor` 一次性隔离作业模式（`container` + `local_process`），不新增 HTTP 直连训练器协议。
+   - 维持 [ADR-0189](../../adr/archive/0189-trainer-extension-point.md) 确立的 `training-executor` 一次性隔离作业模式（`container` + `local_process`），不新增 HTTP 直连训练器协议。
    - 重点修复 Web 端训练器登记载荷错位、资格核验硬编码空报告必报 422、详情页 CLI 命令缺必填参数等现有断点，并在受控宿主机 Runner 中为超管提供自动 `pull -> describe -> register -> smoke-qualify` 流水线。
 3. **API 永不挂载 Docker Socket**
-   - 沿用 [ADR-0180](../adr/0180-installable-inference-plugins.md)、[ADR-0189](archive/0189-trainer-extension-point.md) 与 [scripts/ops/ml-backend-runner.py](../../scripts/ops/ml-backend-runner.py) 已验证的隔离模式：`apps/api` 只负责鉴权、参数校验、写私有任务队列与审计日志，绝不直接调用 Docker socket 或传递任意 shell 文本；宿主机容器拉取、资格测试与启停由独立部署的受控 `plugin-deployer` Runner 执行。
+   - 沿用 [ADR-0180](../../adr/0180-installable-inference-plugins.md)、[ADR-0189](../../adr/archive/0189-trainer-extension-point.md) 与 [scripts/ops/ml-backend-runner.py](../../../scripts/ops/ml-backend-runner.py) 已验证的隔离模式：`apps/api` 只负责鉴权、参数校验、写私有任务队列与审计日志，绝不直接调用 Docker socket 或传递任意 shell 文本；宿主机容器拉取、资格测试与启停由独立部署的受控 `plugin-deployer` Runner 执行。
 4. **单一写入 Owner 与数据脱敏不变量**
    - 不新建第二套插件注册表，全部状态变更继续走各领域既有 owner（`InferenceTopologyData`、`TrainerPluginsPostgresData`、`FormatAdapterStorePostgresData`、`NotificationChannelStorePostgresData`）。
    - 向 `project_admin` 返回的插件可启动实例视图物理剥离 `endpoint_url`、`auth_token_*`、`container_id`、`boot_id` 与宿主机路径。
@@ -31,14 +31,14 @@
 
 | 编号 | 位置                                                                                                           | 现状缺陷                                                                                                                                                                                                                                                                           | 归属切片 |
 | ---- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| B1   | [PluginMarketPage.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx#L1548-L1560)                 | 直连推理注册默认开「立即启用」时连调 `registerDirect` + `activateDirect`，触发后端 409 冲突（[admin_plugin_installations.py](../../apps/api/app/api/v1/admin_plugin_installations.py#L468-L472)）                                                                                  | Slice 1  |
-| B2   | [PluginMarketModals.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx#L617-L643)               | 训练器 Web 登记只有一个 JSON 文本框，placeholder 引导贴裸 `manifest.json`，而后端要求 `RegisterTrainerPluginRequest` 外层结构且 `extra="forbid"`；表单 `displayName` / `sourceTier` 被丢弃                                                                                         | Slice 1  |
-| B3   | [PluginMarketPage.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx#L1611-L1615)                 | 训练器 Web 资格核验预填硬编码假 SHA-256 且写死 `qualification_report: {}`，后端 `validate_qualification_report` 必然返回 422                                                                                                                                                       | Slice 1  |
-| B4   | [officialPluginCatalog.ts](../../apps/web/src/pages/PluginMarket/officialPluginCatalog.ts#L381)                | 官方训练器卡片未部署时无操作按钮；详情页 CLI 命令漏掉 `--capabilities` / `--artifact`，推理容器命令漏掉 `prepare` / `--state-dir`                                                                                                                                                  | Slice 1  |
-| B5   | [UrlPluginInstallModal.tsx](../../apps/web/src/pages/PluginMarket/UrlPluginInstallModal.tsx#L190-L195)         | URL 预检点「前往平台实例注册」丢弃已拉取的 `manifest`、`display_name`、`description`、`homepage`、`artifact`                                                                                                                                                                       | Slice 1  |
-| B6   | [DirectInferencePluginModal.tsx](../../apps/web/src/pages/ModelMarket/registry/DirectInferencePluginModal.tsx) | 旧直连推理弹窗已孤立，新版 `RegisterPlatformPluginModal` 丢失 `approved_managed_model_compatibility`、`approved_managed_evaluation`、`asset_manifest_sha256` 与元数据覆写                                                                                                          | Slice 1  |
-| B7   | [PluginMarketModals.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx#L930-L1011)              | 通知渠道详情缺密钥轮换与端点编辑（后端 `PATCH` 已支持）；推理容器资产审批盲批全量 `selections`，无清单明细预览与按项勾选                                                                                                                                                           | Slice 1  |
-| B8   | [SettingsPage.tsx](../../apps/web/src/pages/Settings/SettingsPage.tsx#L82-L88)                                 | 注册弹窗链接到 `/settings?section=system`「高级设置出网白名单」，但该页只有 `CONNECTOR_HOST_ALLOWLIST`（仅管 S3/OSS/SFTP），四类插件白名单、密钥就绪态均缺失；[api/v1/plugins.py](../../apps/api/app/api/v1/plugins.py#L181) 未定义也未透传 `PLUGIN_CATALOG_SOURCE_HOST_ALLOWLIST` | Slice 2  |
+| B1   | [PluginMarketPage.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx#L1548-L1560)                 | 直连推理注册默认开「立即启用」时连调 `registerDirect` + `activateDirect`，触发后端 409 冲突（[admin_plugin_installations.py](../../../apps/api/app/api/v1/admin_plugin_installations.py#L468-L472)）                                                                                  | Slice 1  |
+| B2   | [PluginMarketModals.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx#L617-L643)               | 训练器 Web 登记只有一个 JSON 文本框，placeholder 引导贴裸 `manifest.json`，而后端要求 `RegisterTrainerPluginRequest` 外层结构且 `extra="forbid"`；表单 `displayName` / `sourceTier` 被丢弃                                                                                         | Slice 1  |
+| B3   | [PluginMarketPage.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx#L1611-L1615)                 | 训练器 Web 资格核验预填硬编码假 SHA-256 且写死 `qualification_report: {}`，后端 `validate_qualification_report` 必然返回 422                                                                                                                                                       | Slice 1  |
+| B4   | [officialPluginCatalog.ts](../../../apps/web/src/pages/PluginMarket/officialPluginCatalog.ts#L381)                | 官方训练器卡片未部署时无操作按钮；详情页 CLI 命令漏掉 `--capabilities` / `--artifact`，推理容器命令漏掉 `prepare` / `--state-dir`                                                                                                                                                  | Slice 1  |
+| B5   | [UrlPluginInstallModal.tsx](../../../apps/web/src/pages/PluginMarket/UrlPluginInstallModal.tsx#L190-L195)         | URL 预检点「前往平台实例注册」丢弃已拉取的 `manifest`、`display_name`、`description`、`homepage`、`artifact`                                                                                                                                                                       | Slice 1  |
+| B6   | [DirectInferencePluginModal.tsx](../../../apps/web/src/pages/ModelMarket/registry/DirectInferencePluginModal.tsx) | 旧直连推理弹窗已孤立，新版 `RegisterPlatformPluginModal` 丢失 `approved_managed_model_compatibility`、`approved_managed_evaluation`、`asset_manifest_sha256` 与元数据覆写                                                                                                          | Slice 1  |
+| B7   | [PluginMarketModals.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx#L930-L1011)              | 通知渠道详情缺密钥轮换与端点编辑（后端 `PATCH` 已支持）；推理容器资产审批盲批全量 `selections`，无清单明细预览与按项勾选                                                                                                                                                           | Slice 1  |
+| B8   | [SettingsPage.tsx](../../../apps/web/src/pages/Settings/SettingsPage.tsx#L82-L88)                                 | 注册弹窗链接到 `/settings?section=system`「高级设置出网白名单」，但该页只有 `CONNECTOR_HOST_ALLOWLIST`（仅管 S3/OSS/SFTP），四类插件白名单、密钥就绪态均缺失；[api/v1/plugins.py](../../../apps/api/app/api/v1/plugins.py#L181) 未定义也未透传 `PLUGIN_CATALOG_SOURCE_HOST_ALLOWLIST` | Slice 2  |
 | B9   | `admin_*` 插件 API                                                                                             | 四类后端插件全部锁死 `super_admin`，`project_admin` 无法在前端启动已核验停用的插件实例                                                                                                                                                                                             | Slice 3  |
 | B10  | 宿主机容器部署                                                                                                 | 推理容器和训练器容器只能走人工 CLI，缺少安全的前端可视化部署、日志追踪与自动冒烟核验链路                                                                                                                                                                                           | Slice 4  |
 
@@ -64,13 +64,13 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
 ### 变更范围
 
 1. **修复直连推理注册与恢复高级授权（并删除孤立旧弹窗）**
-   - 在 [PluginMarketPage.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx#L1547-L1563) 移除 `registerDirect` 后的重复 `activateDirect` 调用；直连推理注册表单明确说明「探活校验通过后直接激活」（不再显示无效的「立即启用」开关），避免 409 冲突。
-   - 在 [PluginMarketModals.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx) 的 `RegisterPlatformPluginModal`（当 `ext === "inference"`）补回「更多元数据与高级授权」折叠区：
+   - 在 [PluginMarketPage.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx#L1547-L1563) 移除 `registerDirect` 后的重复 `activateDirect` 调用；直连推理注册表单明确说明「探活校验通过后直接激活」（不再显示无效的「立即启用」开关），避免 409 冲突。
+   - 在 [PluginMarketModals.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx) 的 `RegisterPlatformPluginModal`（当 `ext === "inference"`）补回「更多元数据与高级授权」折叠区：
      - 区分注册名 `name` 与可选 `display_name`、`description`、`homepage`、`publisher`、`license`；
      - `asset_manifest_sha256`（可选 64 位小写 hex）；
      - `approved_managed_model_compatibility` 动态行（`framework`、`format`、`runtime_device: cpu | cuda`）与 `approved_managed_evaluation` 复选框（至少一条兼容项才可勾选）；
      - 同步复用 `formatInferencePluginError` 与提交失败时脱敏回显保护。
-   - 删除已无引用的旧文件 [DirectInferencePluginModal.tsx](../../apps/web/src/pages/ModelMarket/registry/DirectInferencePluginModal.tsx)，避免双实现漂移。
+   - 删除已无引用的旧文件 [DirectInferencePluginModal.tsx](../../../apps/web/src/pages/ModelMarket/registry/DirectInferencePluginModal.tsx)，避免双实现漂移。
 2. **修通训练器 Web 登记与资格核验**
    - 在 `RegisterPlatformPluginModal`（当 `ext === "trainer"`）改为结构化表单：
      - `execution_mode`（`container` | `local_process`）；
@@ -89,9 +89,9 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
    - 格式适配器注册弹窗：补齐可选 `description` / `homepage` 及「受管模式（`managed`）附带 `manifest.json`」折叠项。
    - 推理容器资产审批：在 `GovernanceInstanceDetailModal` 打开时按需拉取 `GET /admin/ml-integrations/plugins/installations/{id}/assets`，展示 `decision.descriptor.selections` 的 `model_id`、变体与体积摘要，支持勾选子集后再提交 `PUT .../assets`（不再盲批全量）。
 4. **优化安装与启用流转体验**
-   - URL 预检预填：[UrlPluginInstallModal.tsx](../../apps/web/src/pages/PluginMarket/UrlPluginInstallModal.tsx) 点击「前往平台实例注册」时，将预检返回的 `manifest`、`raw_manifest_json`、`source_url` 暂存并自动预填到 `RegisterPlatformPluginModal`（显示名、简介、主页、训练器 `manifest.json`、`artifact` 等）。
+   - URL 预检预填：[UrlPluginInstallModal.tsx](../../../apps/web/src/pages/PluginMarket/UrlPluginInstallModal.tsx) 点击「前往平台实例注册」时，将预检返回的 `manifest`、`raw_manifest_json`、`source_url` 暂存并自动预填到 `RegisterPlatformPluginModal`（显示名、简介、主页、训练器 `manifest.json`、`artifact` 等）。
    - 详情弹窗内闭环：在 `GovernanceInstanceDetailModal` 底部增加上下文主操作（例如训练器 `qualify` 成功后直接出现「立即启用」按钮；直连插件禁用态可直接点「启用」；通知渠道注册成功后提示快捷「绑定本人接收账号」），无需关窗再回表格找行。
-   - 修正 [officialPluginCatalog.ts](../../apps/web/src/pages/PluginMarket/officialPluginCatalog.ts)：
+   - 修正 [officialPluginCatalog.ts](../../../apps/web/src/pages/PluginMarket/officialPluginCatalog.ts)：
      - 官方训练器卡片在超管视角未部署时提供「登记训练器」按钮；
      - 修正训练器 CLI 示例为完整的 `register (--manifest --capabilities --artifact)` / `qualify` / `enable` 三步命令；
      - 修正推理容器 CLI 示例为 `prepare --image <@sha256> ... --state-dir ...` 与 `install --state-dir ... --qualify`。
@@ -109,7 +109,7 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
 ### 变更范围
 
 1. **配置与数据库覆盖层（前向 Alembic 迁移）**
-   - 在 [apps/api/app/config.py](../../apps/api/app/config.py) 与 [.env.example](../../.env.example) 新增 `plugin_catalog_source_host_allowlist: list[str] = []`（支持 JSON 数组或逗号分隔），并在 [apps/api/app/api/v1/plugins.py](../../apps/api/app/api/v1/plugins.py#L174-L181) 读取有效白名单后透传给 `inspect_plugin_url(..., allowlisted_hosts=...)`，打通内网 GitLab/Gitea 仓库 URL 预检。
+   - 在 [apps/api/app/config.py](../../../apps/api/app/config.py) 与 [.env.example](../../../.env.example) 新增 `plugin_catalog_source_host_allowlist: list[str] = []`（支持 JSON 数组或逗号分隔），并在 [apps/api/app/api/v1/plugins.py](../../../apps/api/app/api/v1/plugins.py#L174-L181) 读取有效白名单后透传给 `inspect_plugin_url(..., allowlisted_hosts=...)`，打通内网 GitLab/Gitea 仓库 URL 预检。
    - 新增前向 Alembic SQL 迁移扩展 `yoao_settings_v1`（按既有 `connector_host_allowlist` 范式，严禁改写历史冻结 SQL），纳管 7 项插件出网白名单键：
      - `inference_plugin_private_host_allowlist`
      - `inference_plugin_loopback_host_allowlist`
@@ -132,9 +132,9 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
      - `DELETE /api/v1/settings/plugins/allowlists/{key}`（恢复对应部署环境变量默认）。
    - 同步 `pnpm openapi:export`、`packages/python-sdk/api-coverage.toml` 与 `pnpm codegen`。
 3. **前端 `/settings?section=system` 补齐「插件出网与安全设置」区块**
-   - 在 [SettingsPage.tsx](../../apps/web/src/pages/Settings/SettingsPage.tsx#L82-L88) 新增 `PluginSecuritySettingsSection`（复用 `ConnectorAllowlistSettings` 的条目校验、来源徽章、空名单风险提示与恢复默认确认弹窗模式，按四类扩展点分组折叠呈现，避免页面过长）。
+   - 在 [SettingsPage.tsx](../../../apps/web/src/pages/Settings/SettingsPage.tsx#L82-L88) 新增 `PluginSecuritySettingsSection`（复用 `ConnectorAllowlistSettings` 的条目校验、来源徽章、空名单风险提示与恢复默认确认弹窗模式，按四类扩展点分组折叠呈现，避免页面过长）。
    - 顶部展示密钥与训练开关只读就绪条（缺 `FORMAT_ADAPTER_ENCRYPTION_KEY` 或 `NOTIFICATION_CHANNEL_ENCRYPTION_KEY` 时明确提示部署环境变量名，避免等到注册报 503 才定位）。
-   - 修正 [PluginMarketModals.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx#L574) 的跳转链接为 `/settings?section=system#plugin-egress-allowlists`，精准定位到插件出网白名单区块，并在区块顶部提供返回 `/plugins?tab=governance` 的链接。
+   - 修正 [PluginMarketModals.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx#L574) 的跳转链接为 `/settings?section=system#plugin-egress-allowlists`，精准定位到插件出网白名单区块，并在区块顶部提供返回 `/plugins?tab=governance` 的链接。
 
 ### 独立验收标准
 
@@ -149,7 +149,7 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
 ### 变更范围
 
 1. **后端角色边界与脱敏状态接口**
-   - 扩展 [apps/api/app/api/v1/plugins.py](../../apps/api/app/api/v1/plugins.py)：
+   - 扩展 [apps/api/app/api/v1/plugins.py](../../../apps/api/app/api/v1/plugins.py)：
      - 新增 `GET /api/v1/plugins/instances`（权限：`require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)`）：
        - 聚合四类非退役插件实例的**脱敏运行态投影**：
          ```python
@@ -174,7 +174,7 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
      - 新增统一启动接口 `POST /api/v1/plugins/instances/{extension_point}/{instance_id}/start`（权限：`require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)`，请求体 `{ expected_revision: int }`）：
        - 按扩展点走对应领域 owner 的受控启动分支并强制前置门禁：
          - `trainer`：仅允许 `status in ("qualified", "disabled")` -> 调用 `TrainerPluginsPostgresData.transition_plugin(..., "enabled")`；`registered` 状态明确返回 `422 trainer_plugin_not_qualified`；
-         - `inference` (`direct`)：仅允许 `status == "disabled"` -> 复用 [admin_plugin_installations.py](../../apps/api/app/api/v1/admin_plugin_installations.py#L462-L520) 的实时探活、本机 GPU 碰撞守卫、路由对账与激活逻辑；
+         - `inference` (`direct`)：仅允许 `status == "disabled"` -> 复用 [admin_plugin_installations.py](../../../apps/api/app/api/v1/admin_plugin_installations.py#L462-L520) 的实时探活、本机 GPU 碰撞守卫、路由对账与激活逻辑；
          - `inference` (`container`)：仅允许 `status == "disabled"` 且已通过资产审批的既有安装 -> 在 Slice 4 接入宿主机 Runner 启动任务（Slice 3 落地时先返回结构化 `503 host_runner_unavailable` 并提示联系超管或接入宿主机部署器）；
          - `format_adapter`：仅允许 `status in ("prepared", "disabled")` -> 调用 `FormatAdapterStorePostgresData.transition_plugin(..., "active")`；
          - `notification_channel`：仅允许 `status in ("prepared", "disabled")` -> 调用 `NotificationChannelStorePostgresData.transition_channel(..., "enable")`。
@@ -205,7 +205,7 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
 ### 变更范围
 
 1. **架构设计：私有任务队列 + 宿主机受控 Deployer Runner**
-   - 参考并复用 [backend_operations.py](../../apps/api/app/services/backend_operations.py) 的安全队列模型（`0700` 无符号链接私有目录 + `flock` 互斥锁 + `heartbeat.json` 心跳 + `expected_deployment` / `expected_runner_id` CAS + 审计提交后再 `publish`），新建独立的插件部署通道，避免污染内置 Compose 维护队列：
+   - 参考并复用 [backend_operations.py](../../../apps/api/app/services/backend_operations.py) 的安全队列模型（`0700` 无符号链接私有目录 + `flock` 互斥锁 + `heartbeat.json` 心跳 + `expected_deployment` / `expected_runner_id` CAS + 审计提交后再 `publish`），新建独立的插件部署通道，避免污染内置 Compose 维护队列：
      - 队列存储与验证模块：`apps/api/app/services/plugin_deploy_operations.py`（目录由 `PLUGIN_DEPLOY_OPERATIONS_DIR` 配置，默认 `./data/plugin-deployer`）。
      - 宿主机执行器：`scripts/ops/plugin-deployer-runner.py`（独立运行在目标宿主机，通过显式 CLI 参数绑定 `--api-url`、`--token-file`、`--state-root`、`--allowed-image-hosts`、`--docker-network`、`--allowed-ports`、`--gpu-verify-keyring`、`--models-dir`、`--plugins-root`）。
    - **数据结构与操作白名单**（严格 `extra="forbid"`，绝不接收任意 shell 命令、任意宿主机挂载或 `--network=host`）：
@@ -269,7 +269,7 @@ Slice 4 (受控宿主机 plugin-deployer Runner + 前端可视化部署推理容
   - `user-guide/`：更新超管插件部署/治理指南、项目管理员插件启动指南与系统高级设置出网白名单指南；
   - `api/`：同步新增 `/api/v1/settings/plugins`、`/api/v1/plugins/instances` 及 `/api/v1/admin/plugin-deployments` 契约说明；
   - `ops/`：补充宿主机 `plugin-deployer-runner.py` 部署与故障恢复手册。
-- 全部切片完成后在本文件末尾补齐 `## Outcome` 并按 [plan conventions](README.md) 归档。
+- 全部切片完成后在本文件末尾补齐 `## Outcome` 并按 [plan conventions](../README.md) 归档。
 
 ## Outcome
 

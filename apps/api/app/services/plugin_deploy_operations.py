@@ -139,17 +139,7 @@ def utc_now_iso() -> str:
 def plugin_deploy_operations_directory() -> Path:
     from app.config import settings
 
-    parents = Path(__file__).resolve().parents
-    default = (
-        parents[4] / "data/plugin-deployer"
-        if len(parents) > 4
-        else Path("/run/aap-plugin-deployer")
-    )
-    return Path(
-        getattr(settings, "plugin_deploy_operations_dir", None)
-        or os.environ.get("PLUGIN_DEPLOY_OPERATIONS_DIR")
-        or default
-    )
+    return Path(settings.plugin_deploy_operations_dir)
 
 
 def extract_oci_registry_host(image_ref: str) -> str:
