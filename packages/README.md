@@ -23,5 +23,4 @@
 ## 3. 跨仓插件锁文件与共享配置
 
 - `packages/requirements-plugin-runtime.txt`：锁定独立仓库 `YOAO-Labs/Plugin-SDK` 发布的 `yoao-plugin-sdk[inference-runtime]` 版本与 SHA-256 哈希。
-- `packages/requirements-plugin-mask.txt`：锁定独立仓库 `YOAO-Labs/Plugin-SDK` 发布的 `yoao-mask-utils` 版本与 SHA-256 哈希。
 - `packages/ruff.toml`：共享内部包使用的 Ruff 配置入口（继承仓库根配置）。

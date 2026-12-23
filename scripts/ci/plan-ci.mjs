@@ -347,8 +347,7 @@ export function planCi({
 
     if (
       path.startsWith("packages/python-sdk/") ||
-      path === "packages/requirements-plugin-runtime.txt" ||
-      path === "packages/requirements-plugin-mask.txt"
+      path === "packages/requirements-plugin-runtime.txt"
     ) {
       domains.add("sdk");
       needsLint = true;
