@@ -152,6 +152,7 @@ jobs:
       - name: Verify Python SDK sdist and wheel outside checkout
         env:
           GH_TOKEN: ${{ github.token }}
+          YOAO_INFERENCE_MANIFEST: ${{ vars.YOAO_INFERENCE_MANIFEST }}
         run: |
           python3 scripts/ci/verify-release-artifacts.py sdk \
             --reports-dir "$RUNNER_TEMP/sdk-reports" \
@@ -346,6 +347,7 @@ jobs:
         env:
           RC_VERSION: ${{ needs.candidate-artifacts.outputs.rc-version || inputs.rc_version || github.ref_name }}
         run: |
+          set -o pipefail
           mkdir -p rc-evidence/all-checks rc-evidence/out
           cp rc-evidence/images/rc-checks/web_artifact_check.json rc-evidence/all-checks/ 2>/dev/null || true
           cp rc-evidence/sdk/sdk_distribution.json rc-evidence/all-checks/ 2>/dev/null || true
