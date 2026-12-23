@@ -310,8 +310,6 @@ class Settings(BaseSettings):
     identity_account_database_url: str = Field(default="", repr=False)
     identity_account_database_url_file: str = ""
     identity_invitation_mail_timeout_seconds: float = Field(default=60, gt=0, le=120)
-    identity_deactivation_operator_database_url: str = Field(default="", repr=False)
-    identity_deactivation_operator_database_url_file: str = ""
     notification_publication_url: str = ""
     notification_publication_token: str = Field(default="", repr=False)
     notification_publication_token_file: str = ""
@@ -338,8 +336,6 @@ class Settings(BaseSettings):
     trusted_internal_networks: Annotated[list[str], NoDecode] = []
     identity_presence_database_url: str = Field(default="", repr=False)
     identity_presence_database_url_file: str = ""
-    identity_recovery_database_url: str = Field(default="", repr=False)
-    identity_recovery_database_url_file: str = ""
     identity_recovery_mail_key_file: str = Field(default="", repr=False, exclude=True)
     identity_recovery_mail_key: str = Field(default="", repr=False, exclude=True)
 
@@ -664,7 +660,6 @@ class Settings(BaseSettings):
     video_chunk_warmup_lookahead: int = 1
     video_frame_cache_ttl_days: int = 14
     video_chunk_cache_ttl_days: int = 30
-    video_frame_memory_cache_items: int = 64
     video_segment_size_frames: int = 18000
     video_segment_lock_ttl_seconds: int = 300
     video_tracker_window_size_frames: int = 300
