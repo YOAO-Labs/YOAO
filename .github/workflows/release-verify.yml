@@ -177,7 +177,7 @@ jobs:
         env:
           POSTGRES_USER: user
           POSTGRES_PASSWORD: pass
-          POSTGRES_DB: yoao_rc_verify
+          POSTGRES_DB: yoao_rc_test
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -195,8 +195,8 @@ jobs:
         ports:
           - 6379:6379
     env:
-      DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/yoao_rc_verify
-      MIGRATION_DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/yoao_rc_verify
+      DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/yoao_rc_test
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/yoao_rc_test
       SECRET_KEY: rc-verify-ephemeral-secret
       MINIO_ENDPOINT: 127.0.0.1:9000
       MINIO_ACCESS_KEY: minioadmin
