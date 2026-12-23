@@ -13,7 +13,7 @@
 
 ### 发布与制品分发
 
-- **`YOAO-Plugins` `publish-uv` 扩面**：在已覆盖 `rapidocr` 与 `yolo` 的基础上，将剩余推理插件（`libreyolo`、`onnxtools`、`grounded-sam2`、`sam3`）、训练器插件（`ultralytics`、`libreyolo`）与格式适配器（`labelme-json`）纳入统一的自动化打包与 `catalog-index.json` 更新流程。
+- **`YOAO-Plugins` `publish-uv` 后续扩面**：已覆盖 `rapidocr`、`yolo` 与 `libreyolo`（MIT，4 档 YOLOv9 权重按需校验拉取）。`onnxtools` 待权重上游托管地址与许可证核验（当前 `source_url: null`、`license: unverified`）后可纳入 `publish-uv`；`grounded-sam2`（需编译 C++/CUDA 扩展 `sam2._C` / `groundingdino._C`）与 `sam3`（需 `vendor/sam3` 源码补丁、`fairscale` 编译与 Meta 门控权重）保持 Compose / Dockerfile 本地源码构建。
 - **`YOAO` 主仓发版脚本与自动 Release**：新增 `scripts/ops/prepare-release.py <version>` 一次性同步版本号（`CHANGELOG.md`、`config.py`、`pyproject.toml`、`package.json`、`uv.lock`、`openapi.snapshot.json` 与 Python SDK 操作目录）；正式 `v*.*.*` 标签推送时自动校验 `release-verify.yml` 回执并创建附带 `openapi.snapshot.json` 与验收回执的 GitHub Release。
 - **公共包索引按需接入**：待需要面向外部开发者开放公共安装源时，通过 OIDC Trusted Publishing 将 `yoao-sdk`、`yoao-plugin-sdk` 发布至 PyPI、`@yoao/plugin-sdk` 发布至 npm。
 
