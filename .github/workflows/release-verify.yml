@@ -384,6 +384,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rc-verification-receipt-${{ needs.candidate-artifacts.outputs.rc-version || inputs.rc_version || github.run_attempt }}
+          name: rc-verification-receipt-${{ github.run_attempt }}
           path: rc-evidence/out/
           retention-days: 90

@@ -62,52 +62,62 @@ jobs:
           echo "sha=$tag_sha" >> "$GITHUB_OUTPUT"
           python3 scripts/ops/prepare-release.py "$RELEASE_VERSION" --check
           python3 scripts/ops/prepare-release.py "$RELEASE_VERSION" --print-notes > "$RUNNER_TEMP/release-notes.md"
-      - name: Download and validate RC verification receipt
-        id: receipt
+      - name: Download RC verification receipts
+        id: verification
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_RC_RUN_ID: ${{ inputs.rc_run_id }}
           TAG_SHA: ${{ steps.sync.outputs.sha }}
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          run_id="$INPUT_RC_RUN_ID"
-          if [[ -n "$run_id" ]]; then
-            if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
-              echo "::error::rc_run_id must be numeric, got '$run_id'"
+          if [[ -n "$INPUT_RC_RUN_ID" ]]; then
+            if [[ ! "$INPUT_RC_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::rc_run_id must be numeric"
               exit 1
             fi
-            run_meta=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}")
-            conclusion=$(echo "$run_meta" | jq -r '.conclusion // ""')
-            wf_path=$(echo "$run_meta" | jq -r '.path // ""')
-            if [[ "$wf_path" != ".github/workflows/release-verify.yml" || "$conclusion" != "success" ]]; then
-              echo "::error::Run ${run_id} is not a successful release-verify.yml run (path=${wf_path}, conclusion=${conclusion})"
-              exit 1
-            fi
+            run_meta=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${INPUT_RC_RUN_ID}")
           else
-            run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release-verify.yml/runs?head_sha=${TAG_SHA}&status=completed&per_page=20" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success")][0].id // ""')
-            if [[ -z "$run_id" ]]; then
-              echo "::error::No successful release-verify.yml run found for commit ${TAG_SHA}"
-              exit 1
-            fi
+            run_meta=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release-verify.yml/runs?head_sha=${TAG_SHA}&status=success&per_page=1" \
+              --jq '.workflow_runs[0]')
           fi
-
-          mkdir -p "$RUNNER_TEMP/rc-receipt"
+          if ! jq -e --arg sha "$TAG_SHA" '
+            .path == ".github/workflows/release-verify.yml" and .conclusion == "success" and .head_sha == $sha
+          ' <<< "$run_meta" >/dev/null; then
+            echo "::error::Expected a successful release-verify.yml run for commit ${TAG_SHA}"
+            exit 1
+          fi
+          run_id=$(jq -er '.id' <<< "$run_meta")
+          run_attempt=$(jq -er '.run_attempt' <<< "$run_meta")
           gh run download "$run_id" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "rc-verification-receipt-*" \
             --dir "$RUNNER_TEMP/rc-receipt"
-          receipt_file=$(find "$RUNNER_TEMP/rc-receipt" -name "rc-verification-receipt.json" -type f | head -n 1)
-          if [[ -z "$receipt_file" || ! -f "$receipt_file" ]]; then
-            echo "::error::rc-verification-receipt.json not found in run ${run_id} artifacts"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=$run_attempt" >> "$GITHUB_OUTPUT"
+      - name: Validate the successful RC attempt
+        id: receipt
+        env:
+          RUN_ID: ${{ steps.verification.outputs.run_id }}
+          RUN_ATTEMPT: ${{ steps.verification.outputs.run_attempt }}
+          TAG_SHA: ${{ steps.sync.outputs.sha }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          matches=()
+          for file in "$RUNNER_TEMP"/rc-receipt/{,*/}rc-verification-receipt.json; do
+            [[ -f "$file" ]] || continue
+            if jq -e --arg id "$RUN_ID" --arg attempt "$RUN_ATTEMPT" \
+              '.run_id == $id and .run_attempt == $attempt' "$file" >/dev/null; then
+              matches+=("$file")
+            fi
+          done
+          if [[ ${#matches[@]} != 1 ]]; then
+            echo "::error::Expected one receipt for run $RUN_ID attempt $RUN_ATTEMPT, found ${#matches[@]}"
             exit 1
           fi
-          cp "$receipt_file" "$RUNNER_TEMP/rc-verification-receipt.json"
           python3 scripts/ci/release-gate.py validate-receipt \
-            "$RUNNER_TEMP/rc-verification-receipt.json" \
+            "${matches[0]}" \
             --expected-sha "$TAG_SHA" \
             --expected-version "$RELEASE_VERSION"
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          cp "${matches[0]}" "$RUNNER_TEMP/rc-verification-receipt.json"
       - name: Create GitHub Release with OpenAPI snapshot and RC receipt
         env:
           GH_TOKEN: ${{ github.token }}
