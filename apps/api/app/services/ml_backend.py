@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import uuid
 
 from yoao_inference_contract.plugin import has_reserved_plugin_metadata
@@ -70,6 +71,25 @@ _REGISTRY_MUTABLE_FIELDS = {
     "vram_budget_mb",
     "eviction_priority",
 }
+
+
+def _encrypt_auth_token_for_storage(raw_token: Any) -> Any:
+    if not isinstance(raw_token, str):
+        return raw_token
+    stripped = raw_token.strip()
+    if not stripped:
+        return None
+    from yoao_inference.plugin_credential_crypto import (
+        encrypt_plugin_token,
+        is_encrypted_plugin_token,
+        is_retired_plugin_token,
+    )
+
+    if is_encrypted_plugin_token(stripped) or is_retired_plugin_token(stripped):
+        return stripped
+    from app.core.master_key import inference_credential_fernet_key
+
+    return encrypt_plugin_token(stripped, inference_credential_fernet_key())
 
 
 class MLBackendService:
@@ -154,6 +174,8 @@ class MLBackendService:
             extra_params=kwargs.get("extra_params"),
             config=settings,
         )
+        if "auth_token" in kwargs:
+            kwargs["auth_token"] = _encrypt_auth_token_for_storage(kwargs["auth_token"])
         return await self._topology_call(
             self._topology().create_registry(name, url, source=source, **kwargs)
         )
@@ -306,6 +328,8 @@ class MLBackendService:
         )
         if "eviction_priority" in kwargs and kwargs["eviction_priority"] is None:
             raise ValueError("eviction_priority must not be null")
+        if "auth_token" in kwargs:
+            kwargs["auth_token"] = _encrypt_auth_token_for_storage(kwargs["auth_token"])
         return await self._topology_call(
             coordinator.update_registry(registry_id, expected_auth=snapshot, **kwargs)
         )

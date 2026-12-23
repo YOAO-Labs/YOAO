@@ -922,6 +922,7 @@ def _matches_pending_start(
                 "remote_node_id",
                 "ssh_host",
                 "ssh_port",
+                "expected_host_key_fingerprint",
                 "runtime_mode",
             )
             if key != "remote_node_id" or original.get(key)
@@ -2203,6 +2204,10 @@ class PluginDeployJobStore:
                     ):
                         raise DeployerValidationError(
                             "恢复必须指定该实例当前待核查的启动作业"
+                        )
+                    if target["expected_host_key_fingerprint"] != fingerprint:
+                        raise DeployerValidationError(
+                            "恢复待核查启动作业时 SSH 主机密钥指纹必须与登记实例一致"
                         )
                 elif payload.get("reconcile_job_id") is not None:
                     raise DeployerValidationError("仅恢复操作可以指定待核查作业")

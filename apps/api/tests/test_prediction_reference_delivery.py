@@ -68,7 +68,7 @@ async def backend_for(db, project):
     backend, pool = await create_registry_with_pool(
         db,
         name="reference-predict",
-        url="http://owned.invalid",
+        url="http://127.0.0.1:18999",
         state="connected",
         enabled_pool=True,
         is_interactive=False,

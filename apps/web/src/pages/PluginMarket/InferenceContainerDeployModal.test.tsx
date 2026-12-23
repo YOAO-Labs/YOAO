@@ -228,9 +228,11 @@ describe("InferenceContainerDeployModal", () => {
         }),
       );
     });
-    expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBe(
-      fakeJob.id,
-    );
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr") || "null",
+      ),
+    ).toEqual({ jobId: fakeJob.id, projectIds: [] });
   });
 
   it("refuses CUDA image on a node without GPUs instead of falling back to CPU", () => {
