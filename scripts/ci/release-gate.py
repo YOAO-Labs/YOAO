@@ -281,7 +281,12 @@ def evaluate_rc_verdict(
     }
 
 
-def validate_receipt(receipt: dict[str, Any]) -> list[str]:
+def validate_receipt(
+    receipt: dict[str, Any],
+    *,
+    expected_sha: str | None = None,
+    expected_version: str | None = None,
+) -> list[str]:
     if not isinstance(receipt, dict):
         return ["receipt must be a JSON object"]
     recomputed = evaluate_rc_verdict(
@@ -311,6 +316,33 @@ def validate_receipt(receipt: dict[str, Any]) -> list[str]:
         problems.append(
             "receipt gate_isolation must bind blocks_release=true and blocks_pr_or_dev_merge=false"
         )
+    if expected_sha:
+        want_sha = expected_sha.strip().lower()
+        got_sha = str(receipt.get("git_sha", "")).strip().lower()
+        if got_sha != want_sha:
+            problems.append(
+                f"receipt git_sha={got_sha!r} does not match expected SHA {want_sha!r}"
+            )
+    if expected_version:
+        want_ver = expected_version.strip().removeprefix("v")
+        rc_ver = str(receipt.get("rc_version", "")).strip().removeprefix("v")
+        if rc_ver != want_ver and not rc_ver.startswith(f"{want_ver}-"):
+            problems.append(
+                f"receipt rc_version={rc_ver!r} does not correspond to release {want_ver!r}"
+            )
+        artifacts = receipt.get("artifacts") or {}
+        api_ver = str((artifacts.get("api_image") or {}).get("app_version", "")).strip()
+        web_ver = str(
+            (artifacts.get("web_artifact") or {}).get("web_version", "")
+        ).strip()
+        if api_ver != want_ver:
+            problems.append(
+                f"receipt api_image.app_version={api_ver!r} != expected {want_ver!r}"
+            )
+        if web_ver != want_ver:
+            problems.append(
+                f"receipt web_artifact.web_version={web_ver!r} != expected {want_ver!r}"
+            )
     return problems
 
 
@@ -431,7 +463,11 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
 
 def _cmd_validate_receipt(args: argparse.Namespace) -> int:
     receipt = json.loads(args.receipt.read_text(encoding="utf-8"))
-    problems = validate_receipt(receipt)
+    problems = validate_receipt(
+        receipt,
+        expected_sha=args.expected_sha,
+        expected_version=args.expected_version,
+    )
     if problems:
         for problem in problems:
             print(f"INVALID: {problem}", file=sys.stderr)
@@ -470,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_val = sub.add_parser("validate-receipt")
     p_val.add_argument("receipt", type=Path)
+    p_val.add_argument("--expected-sha", default=None)
+    p_val.add_argument("--expected-version", default=None)
 
     args = parser.parse_args(argv)
     if args.command == "check-weekly":

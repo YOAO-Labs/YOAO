@@ -1,8 +1,8 @@
 # 格式适配器统一注册表：COCO / YOLO 等内置格式插件化
 
-- **状态：** 全部切片 0–6 已完成并验收通过；决策 A/B/C 已落地并沉淀至 [ADR-0218](../adr/0218-format-adapter-unified-registry-and-v2-protocol.md)
+- **状态：** 全部切片 0–6 已完成并验收通过；决策 A/B/C 已落地并沉淀至 [ADR-0218](../../adr/0218-format-adapter-unified-registry-and-v2-protocol.md)
 - **范围：** 标注导入、预测导入、项目 / 批次 / 数据管理器导出的格式选择与执行路径；不含训练数据集冻结的格式协商
-- **依据：** [ADR-0188](../adr/archive/0188-format-adapter-extension-point.md)、外部仓库 `YOAO-Plugins/plugins/format-adapter/labelme-json`、`Plugin-SDK/packages/python/src/yoao_plugin_sdk/format_adapter`
+- **依据：** [ADR-0188](../../adr/archive/0188-format-adapter-extension-point.md)、外部仓库 `YOAO-Plugins/plugins/format-adapter/labelme-json`、`Plugin-SDK/packages/python/src/yoao_plugin_sdk/format_adapter`
 
 ## 1. 目标
 
@@ -14,18 +14,18 @@ COCO、YOLO 与第三方格式走同一条路径：同一份描述符、同一�
 
 | 路径                                                                                                                           | 格式来源                                                                                                                                                    | 插件格式是否可用                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 标注导入向导 [MaskFormatImportWizard.tsx](../../apps/web/src/components/mask-formats/MaskFormatImportWizard.tsx)               | 动态，`GET /projects/{id}/mask-formats`，合并内置与活跃插件（[dynamic_registry.py](../../apps/api/app/services/mask_formats/dynamic_registry.py#L85-L104)） | 能出现在列表中并完成导入；`option_schema` 不渲染，插件选项无法填写 |
-| 项目导出 [ExportModal.tsx](../../apps/web/src/pages/Dashboard/ExportModal.tsx#L44-L158)                                        | 前端硬编码 `IMAGE/VIDEO/LIDAR_OPTIONS`，`ExportTarget` 为封闭联合类型（[projects.ts](../../apps/web/src/api/projects.ts#L108-L129)）                        | 不可用                                                             |
-| 数据管理器导出 [DataManagerTaskActions.tsx](../../apps/web/src/pages/Projects/data-manager/DataManagerTaskActions.tsx#L32-L60) | 另一份硬编码子集                                                                                                                                            | 不可用                                                             |
-| 预测导入 [PredictionImportWizard.tsx](../../apps/web/src/components/predictions/PredictionImportWizard.tsx#L280-L341)          | 硬编码 native_json / coco / yolo，后端独立解析器 [predictions_import.py](../../apps/api/app/services/predictions_import.py#L726-L1111)                      | 不可用                                                             |
+| 标注导入向导 [MaskFormatImportWizard.tsx](../../../apps/web/src/components/mask-formats/MaskFormatImportWizard.tsx)               | 动态，`GET /projects/{id}/mask-formats`，合并内置与活跃插件（[dynamic_registry.py](../../../apps/api/app/services/mask_formats/dynamic_registry.py#L85-L104)） | 能出现在列表中并完成导入；`option_schema` 不渲染，插件选项无法填写 |
+| 项目导出 [ExportModal.tsx](../../../apps/web/src/pages/Dashboard/ExportModal.tsx#L44-L158)                                        | 前端硬编码 `IMAGE/VIDEO/LIDAR_OPTIONS`，`ExportTarget` 为封闭联合类型（[projects.ts](../../../apps/web/src/api/projects.ts#L108-L129)）                        | 不可用                                                             |
+| 数据管理器导出 [DataManagerTaskActions.tsx](../../../apps/web/src/pages/Projects/data-manager/DataManagerTaskActions.tsx#L32-L60) | 另一份硬编码子集                                                                                                                                            | 不可用                                                             |
+| 预测导入 [PredictionImportWizard.tsx](../../../apps/web/src/components/predictions/PredictionImportWizard.tsx#L280-L341)          | 硬编码 native_json / coco / yolo，后端独立解析器 [predictions_import.py](../../../apps/api/app/services/predictions_import.py#L726-L1111)                      | 不可用                                                             |
 
-后端导出同样是硬编码分支：[packaging.py](../../apps/api/app/services/exporting/packaging.py#L160-L208) 的 `IMAGE_EXPORT_TARGETS` 等集合，以及 `if target == "coco"` / `"yolo-seg"` 分支。
+后端导出同样是硬编码分支：[packaging.py](../../../apps/api/app/services/exporting/packaging.py#L160-L208) 的 `IMAGE_EXPORT_TARGETS` 等集合，以及 `if target == "coco"` / `"yolo-seg"` 分支。
 
 ### 2.1 已确认的缺陷
 
-1. **插件导出未接通。** `FormatAdapterHttpClient.render_export`（[format_adapter_security.py](../../apps/api/app/modules/labeling/format_adapter_security.py#L516)）没有任何调用方。`RemoteFormatAdapter.preflight_export` 委托给 `LegacyPackagingAdapter`（[remote_adapter.py](../../apps/api/app/services/mask_formats/remote_adapter.py#L319-L332)），而 `clean_export_targets` 拒绝插件 `format_id`。labelme-json 声明了 `export` 能力，实际无法导出。
-2. **治理弹窗文案不实。** [PluginGovernanceDetailModal.tsx](../../apps/web/src/pages/PluginMarket/PluginGovernanceDetailModal.tsx#L826-L828) 写明“启用后自动注入项目导入向导与导出弹窗”，导出一半不成立。
-3. **`option_schema` 有两种形状。** 内置描述符用扁平字典（`{"overlap_policy": {...}}`，[catalog.py](../../apps/api/app/services/mask_formats/catalog.py#L59-L96)），插件用 `{"type": "object", "properties": ...}`（[format_adapter_contract.py](../../apps/api/app/modules/labeling/format_adapter_contract.py#L250-L261)）。前端无法用一个渲染器同时处理两者。
+1. **插件导出未接通。** `FormatAdapterHttpClient.render_export`（[format_adapter_security.py](../../../apps/api/app/modules/labeling/format_adapter_security.py#L516)）没有任何调用方。`RemoteFormatAdapter.preflight_export` 委托给 `LegacyPackagingAdapter`（[remote_adapter.py](../../../apps/api/app/services/mask_formats/remote_adapter.py#L319-L332)），而 `clean_export_targets` 拒绝插件 `format_id`。labelme-json 声明了 `export` 能力，实际无法导出。
+2. **治理弹窗文案不实。** [PluginGovernanceDetailModal.tsx](../../../apps/web/src/pages/PluginMarket/PluginGovernanceDetailModal.tsx#L826-L828) 写明“启用后自动注入项目导入向导与导出弹窗”，导出一半不成立。
+3. **`option_schema` 有两种形状。** 内置描述符用扁平字典（`{"overlap_policy": {...}}`，[catalog.py](../../../apps/api/app/services/mask_formats/catalog.py#L59-L96)），插件用 `{"type": "object", "properties": ...}`（[format_adapter_contract.py](../../../apps/api/app/modules/labeling/format_adapter_contract.py#L250-L261)）。前端无法用一个渲染器同时处理两者。
 4. **COCO / YOLO 解析各实现两次。** `image_adapters._parse_coco` / `_parse_yolo` 与 `predictions_import.import_coco` / `import_yolo` 互不复用。
 
 ### 2.2 前端插件能力边界
@@ -85,7 +85,7 @@ ExportEntry = ExportFile(path, bytes) | MediaRef(path, task_id)   # MediaRef 由
 ### 3.3 前端：一次改造，之后不再按格式改
 
 - 四处格式选择全部读 `GET /projects/{id}/formats?direction=import|export&target=...`，删除前端硬编码清单与 `ExportTarget` 联合类型（改为 `FormatId` 字符串）。
-- 选项统一用现有 [SchemaForm](../../apps/web/src/pages/Workbench/components/SchemaForm/index.tsx) 渲染 `options`，删除 `formatId === "indexed-png"` 一类分支。
+- 选项统一用现有 [SchemaForm](../../../apps/web/src/pages/Workbench/components/SchemaForm/index.tsx) 渲染 `options`，删除 `formatId === "indexed-png"` 一类分支。
 - 宿主面板（激光雷达相机角色、激光雷达预检）按 `host_panels` 声明挂载，不按 `format_id` 判断。
 - 按 `group` 分组展示，`description` 作为选项下方提示，`accept` 驱动文件选择框。
 
@@ -103,15 +103,15 @@ ExportEntry = ExportFile(path, bytes) | MediaRef(path, task_id)   # MediaRef 由
 
 ### 决策 B：插件是否可以注入前端代码
 
-**已定：格式插件不允许注入前端代码。** 插件 JS 与平台同源运行，可读取 `localStorage` 中的用户令牌（[useVerifiedImage.ts](../../apps/web/src/hooks/useVerifiedImage.ts#L219)），且需要放宽 `script-src`（[nginx.conf](../../infra/docker/nginx.conf#L33)）；ADR-0188 明确插件不得获得用户凭据。第 3.1 节的声明式字段（`group`、`description`、`accept`、`options`、`host_panels`）足以覆盖现有全部格式的 UI。
+**已定：格式插件不允许注入前端代码。** 插件 JS 与平台同源运行，可读取 `localStorage` 中的用户令牌（[useVerifiedImage.ts](../../../apps/web/src/hooks/useVerifiedImage.ts#L219)），且需要放宽 `script-src`（[nginx.conf](../../../infra/docker/nginx.conf#L33)）；ADR-0188 明确插件不得获得用户凭据。第 3.1 节的声明式字段（`group`、`description`、`accept`、`options`、`host_panels`）足以覆盖现有全部格式的 UI。
 
 前端代码扩展留给将来单独的扩展点，不经过格式适配器。按对前端的需求，插件分三档：
 
 | 档位             | 例子                                                                                                                                                | 前端机制                                                                                           |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | 只需配置表单     | 格式、推理、训练器、通知、存储连接器、Webhook、服务端质检                                                                                           | 平台按 JSON Schema 渲染表单（现有能力）                                                            |
-| 声明式工作台扩展 | 工具栏按钮调用 HTTP（[取经文档 §3.4](../../ROADMAP/2026-05-18-cvat-labelstudio-inspiration.md#L145-L160) 的“智能贴边”）、平台固定组件展示服务端结果 | 平台渲染，插件不运行代码                                                                           |
-| 必须运行插件代码 | 新几何类型（[长期战略 L6.3](../../ROADMAP/2026-05-12-long-term-strategy.md#L140)）、DICOM / 音频 / 时序 / 文本查看器、浏览器端实时交互工具          | 查看器与面板用独立源沙箱 iframe；纯计算用 Worker 内 WASM；画布工具需同源 JS 模块，仅限官方签名插件 |
+| 声明式工作台扩展 | 工具栏按钮调用 HTTP（[取经文档 §3.4](../../../ROADMAP/2026-05-18-cvat-labelstudio-inspiration.md#L145-L160) 的“智能贴边”）、平台固定组件展示服务端结果 | 平台渲染，插件不运行代码                                                                           |
+| 必须运行插件代码 | 新几何类型（[长期战略 L6.3](../../../ROADMAP/2026-05-12-long-term-strategy.md#L140)）、DICOM / 音频 / 时序 / 文本查看器、浏览器端实时交互工具          | 查看器与面板用独立源沙箱 iframe；纯计算用 Worker 内 WASM；画布工具需同源 JS 模块，仅限官方签名插件 |
 
 第三档的触发条件沿用长期战略 L6：第三个外部客户或第一个集成商。届时以新的 `extension_point`（例如 `workbench_tool`、`media_viewer`）单独设计信任模型，本计划不预留框架。
 
@@ -119,7 +119,7 @@ ExportEntry = ExportFile(path, bytes) | MediaRef(path, task_id)   # MediaRef 由
 
 **已定：推迟到切片 6。** 内置格式在进程内声明描述符，不经过 HTTP 协议，切片 0–5 不需要升级协议。v1 插件按以下规则映射到新描述符：`option_schema` 同时用于导入和导出，`description` 取自注册记录，`accept` 为空表示不限制文件类型，`group` 为空。
 
-只有当第三方插件需要与内置格式同等的 UI（分方向选项、文件类型、分组），或导出包需要包含原图时，才发布 `yoao-format-adapter/v2`。新字段必须换版本号，原因是 v1 的全部协议模型都是 `extra="forbid"`（[format_adapter_contract.py](../../apps/api/app/modules/labeling/format_adapter_contract.py#L437-L440)）：新插件把新字段发给旧平台会注册失败，且错误信息不指向版本不匹配。平台在 v2 发布后继续接受 v1。
+只有当第三方插件需要与内置格式同等的 UI（分方向选项、文件类型、分组），或导出包需要包含原图时，才发布 `yoao-format-adapter/v2`。新字段必须换版本号，原因是 v1 的全部协议模型都是 `extra="forbid"`（[format_adapter_contract.py](../../../apps/api/app/modules/labeling/format_adapter_contract.py#L437-L440)）：新插件把新字段发给旧平台会注册失败，且错误信息不指向版本不匹配。平台在 v2 发布后继续接受 v1。
 
 ## 5. 切片
 
@@ -193,3 +193,12 @@ ExportEntry = ExportFile(path, bytes) | MediaRef(path, task_id)   # MediaRef 由
   - 主仓前端全量 Vitest **426/426 文件（3,229/3,229 用例）通过**，`typecheck`、`lint:css-tokens` 零错误；
   - 实库完成 `bo0558 -> bo0559 -> bo0560` 迁移（含 `downgrade -> upgrade` 往返与受限角色 `yoao_dev_app` 权限验证）并重启 Celery Workers；实机注册 `labelme-json` v2 与 v1 兼容服务，经真实 Celery Worker 验证 v2 `include_images=true` 导出包内嵌全部 8 张 COCO8 原图及匹配 `imagePath`、v1 导出兼容正常，浏览器实测导入向导仅展示 `ignore_unsupported_shapes` 且限制 `.json`、导出弹窗按 `LabelMe` 分组仅展示 `include_images`、插件治理详情页展示分组与分方向徽章、无嵌套卡片且控制台零报错。
 - **下一步：** 全部 7 个切片（0–6）均已闭环验收。
+
+## Outcome
+
+- Landed scope: 切片 0–6 全部落地，完成图像格式插件导出、统一 `FormatDescriptor` 与 `GET /projects/{id}/formats`、纯导出/纯解析模块隔离与 AST 守卫、内置格式治理状态（`bo0559`）以及 `yoao-format-adapter/v2` 与宿主流式媒体嵌入（`bo0560`）。
+- Release milestone: Not yet determined
+- User & Developer documentation: `YOAO-Labs/YOAO-Docs`（导入导出与格式插件文档）、`Plugin-SDK`（v2 契约与清单校验）、`YOAO-Plugins`（`labelme-json` 2.0.0）
+- ADR: [docs/adr/0218-format-adapter-unified-registry-and-v2-protocol.md](../../adr/0218-format-adapter-unified-registry-and-v2-protocol.md)
+- CHANGELOG: Unreleased entries added
+- Remaining work: 无阻塞项；后续内置格式家族归并由 `1797828693_builtin-format-families.md` 承接。

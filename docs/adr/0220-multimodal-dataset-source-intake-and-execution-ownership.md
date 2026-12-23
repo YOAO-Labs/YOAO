@@ -63,6 +63,6 @@
 
 ## Notes
 
-- 实施计划：[1797840584_dataset-source-intake-and-storage-ui-unification.md](../plans/1797840584_dataset-source-intake-and-storage-ui-unification.md)
+- 实施计划：[1797840584_dataset-source-intake-and-storage-ui-unification.md](../plans/archive/1797840584_dataset-source-intake-and-storage-ui-unification.md)
 - 运行台账：[intake-run-ledger.md](../plans/evidence/1797840584_dataset-source-intake-and-storage-ui-unification/intake-run-ledger.md)
 - 相关迁移：`0572_multimodal_dataset_source_intake.py`（配套 SQL：`0572_multimodal_dataset_source_intake.sql`）

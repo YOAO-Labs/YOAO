@@ -31,11 +31,11 @@
    - 取消局促的目录详情小弹窗；点击 `插件目录` 或 `我的已启用` 中的任意插件卡片主体、标题或 `README` 按钮，直接进入内页标签详情视图（`?plugin=<id>&pTab=readme|manifest|setup`）。
    - 默认激活 `README 文档` 标签页，复用项目既有 `MarkdownView`（`remarkGfm` + `skipHtml` + 安全 URL 转换）完整渲染插件包内的 `README.zh-CN.md` / `README.md`；同时提供 `清单与文件检测 (manifest.json)` 标签页与 `接入与配置预览` 标签页，支持浏览器前进后退、`Escape` 与顶部返回导航。
 5. **权限模型（Role）边界裁决**
-   - 核心 RBAC 授权求值与同事务数据库锁（`yoao_workspace_v1.project_access_step`、在线学习 5 节点权限复核、成员离职交接）继续归核心身份与工作区模块所有，不外包给可启停的外部插件（遵循 [51-plugin-capability-boundaries-and-ecosystem.md](../research/51-plugin-capability-boundaries-and-ecosystem.md) 核心不变量）。自定义员工等级由后续核心能力集角色模板（见 [1788952434_internal-identity-governance.md](backlog/1788952434_internal-identity-governance.md)）承接；外部组织架构同步可作为身份源连接器扩展。
+   - 核心 RBAC 授权求值与同事务数据库锁（`yoao_workspace_v1.project_access_step`、在线学习 5 节点权限复核、成员离职交接）继续归核心身份与工作区模块所有，不外包给可启停的外部插件（遵循 [51-plugin-capability-boundaries-and-ecosystem.md](../../research/51-plugin-capability-boundaries-and-ecosystem.md) 核心不变量）。自定义员工等级由后续核心能力集角色模板（见 [1788952434_internal-identity-governance.md](../backlog/1788952434_internal-identity-governance.md)）承接；外部组织架构同步可作为身份源连接器扩展。
 
 ## 当前状态（Status）
 
-- **基线核对**：当前工作分支为 `dev`，后端四类扩展点（[0180-installable-inference-plugins.md](../adr/0180-installable-inference-plugins.md)、[0187-notification-channel-extension-point.md](../adr/archive/0187-notification-channel-extension-point.md)、[0188-format-adapter-extension-point.md](../adr/archive/0188-format-adapter-extension-point.md)、[0189-trainer-extension-point.md](../adr/archive/0189-trainer-extension-point.md)）管理与绑定 API 已在主干就绪；`UIPreferences` 由 Python [preferences.py](../../apps/api/app/modules/identity/preferences.py) 统一校验合并，无需新增 SQL 表迁移。
+- **基线核对**：当前工作分支为 `dev`，后端四类扩展点（[0180-installable-inference-plugins.md](../../adr/0180-installable-inference-plugins.md)、[0187-notification-channel-extension-point.md](../../adr/archive/0187-notification-channel-extension-point.md)、[0188-format-adapter-extension-point.md](../../adr/archive/0188-format-adapter-extension-point.md)、[0189-trainer-extension-point.md](../../adr/archive/0189-trainer-extension-point.md)）管理与绑定 API 已在主干就绪；`UIPreferences` 由 Python [preferences.py](../../../apps/api/app/modules/identity/preferences.py) 统一校验合并，无需新增 SQL 表迁移。
 - **跨仓契约对齐**：已核对同级 `Plugin-SDK`（`packages/js/src/{manifest,theme}.mjs`、`packages/python/src/yoao_plugin_sdk/manifest.py`）、`YOAO-Plugins`（10 款官方插件 `manifest.json` 与双语 `README`）与 `YOAO-Docs`（`plugins/protocols/*`、`plugins/manage/*`）。
 - **视觉原型状态**：开发态临时审查路由 `/states/plugin-market`（22 个状态）已完成浏览器实测与 WCAG 2A/2AA 零违规验证，当前保留供视觉对照；将在 Slice 1 正式挂载 `/plugins` 生产路由时按 `state-machine` 规范清理移除，并将清单文件名与五类 `extension_point` 完全收敛至 `Plugin-SDK` 的 `manifest.json` / `tokens.json` 标准。
 - **切片进度**：Slice 1（待开始）、Slice 2（待开始）、Slice 3（待开始）、Slice 4（待开始）。
@@ -75,10 +75,10 @@
 
 ### 2. 后端增量契约与模块所有权边界
 
-保持 [ADR-0211](../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) 单一写所有者边界，**不新建第二套插件注册表**：
+保持 [ADR-0211](../../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) 单一写所有者边界，**不新建第二套插件注册表**：
 
 1. **个人前端插件偏好持久化（归属 `identity` 模块）**
-   - 在 [preference_models.py](../../apps/api/app/modules/identity/preference_models.py) 增量扩展 `UIPreferences`：
+   - 在 [preference_models.py](../../../apps/api/app/modules/identity/preference_models.py) 增量扩展 `UIPreferences`：
      - `active_theme_plugin: str | None = None`（匹配 `PLUGIN_ID_RE`）
      - `custom_url_plugins: list[CustomThemePluginPreference] = []`（最多 32 项，严格校验 `plugin_id`、`version`、`display_name`、`publisher`、`license`、`source_url`、`content_hash`、受限长度 `readme_markdown`，以及经服务端二次复核 `--sc-*` 白名单与禁注入规则的 `tokens: dict[Literal["light", "dark"], dict[str, str]]`）
    - 直接复用既有 `GET / PATCH /api/v1/me/preferences` 原子锁与版本合并逻辑，零数据库 DDL 迁移；非法 token 名或含 `url(` / `@import` / `javascript:` / `;` / `{` 的值在服务端 `422` 拒绝。
@@ -90,19 +90,19 @@
      - 接收 `{ "source_url": str }`，由服务端受控 HTTP 客户端按出网守卫拉取并离线校验远端仓库或清单目录中的 `manifest.json`、`README.zh-CN.md` / `README.md`、`LICENSE` 与（当 `extension_point == "theme"` 时）`tokens.json`。
      - 返回结构化检测清单（文件列表、各文件核验状态、规范化 `manifest`、整包 `content_hash`、`needs_approval`、`approval_fingerprint`、`readme_markdown` 与校验通过的 `theme_tokens`），杜绝浏览器跨域 CORS 受阻及客户端绕过校验。
 3. **OpenAPI 快照与 Python SDK 覆盖清单同步**
-   - 运行 `pnpm openapi:export` 更新 [openapi.snapshot.json](../../apps/api/openapi.snapshot.json)。
-   - 在 [api-coverage.toml](../../packages/python-sdk/api-coverage.toml) 为新增 Web 消费端点登记明确覆盖状态，确保 `packages/python-sdk/tests/test_openapi_contract.py` 全绿。
+   - 运行 `pnpm openapi:export` 更新 [openapi.snapshot.json](../../../apps/api/openapi.snapshot.json)。
+   - 在 [api-coverage.toml](../../../packages/python-sdk/api-coverage.toml) 为新增 Web 消费端点登记明确覆盖状态，确保 `packages/python-sdk/tests/test_openapi_contract.py` 全绿。
    - 运行 `pnpm codegen` 重新生成前端 `apps/web/src/api/generated`。
 
 ### 3. 前端信息架构、基线缺陷清零与 UI 规范
 
 1. **路由、侧栏与旧入口收敛**
-   - 在 [permissions.ts](../../apps/web/src/constants/permissions.ts) `ROLE_PAGE_ACCESS` 为全部四个角色加入 `"plugins"`（[types/index.ts](../../apps/web/src/types/index.ts) `PageKey` 同步扩展）。
-   - 在 [navigation.ts](../../apps/web/src/components/shell/navigation.ts) `NAV` 与 `ACCOUNT_DESTINATIONS` 注册 `plugins`（路径 `/plugins`，名称 `插件市场`），使所有角色在「系统与设置」侧栏均可直达，同时核对并更新受 `flatSettingsOnly` 影响的侧栏导航单测。
-   - 在 [App.tsx](../../apps/web/src/App.tsx) 挂载全局 `<ActiveThemePluginHost />`（订阅当前登录用户的 `UIPreferences` 并在全站注入受控 `<style id="yoao-active-theme-plugin">`，工作台 `[data-density="workbench"]` 画布类别色保持隔离）与生产 `/plugins` 路由；将旧 `/model-market?tab=registry&registry_view=plugins` 平滑重定向至 `/plugins?tab=governance&ext=inference`，并清理开发态临时 `/states/plugin-market` 目录与路由。
+   - 在 [permissions.ts](../../../apps/web/src/constants/permissions.ts) `ROLE_PAGE_ACCESS` 为全部四个角色加入 `"plugins"`（[types/index.ts](../../../apps/web/src/types/index.ts) `PageKey` 同步扩展）。
+   - 在 [navigation.ts](../../../apps/web/src/components/shell/navigation.ts) `NAV` 与 `ACCOUNT_DESTINATIONS` 注册 `plugins`（路径 `/plugins`，名称 `插件市场`），使所有角色在「系统与设置」侧栏均可直达，同时核对并更新受 `flatSettingsOnly` 影响的侧栏导航单测。
+   - 在 [App.tsx](../../../apps/web/src/App.tsx) 挂载全局 `<ActiveThemePluginHost />`（订阅当前登录用户的 `UIPreferences` 并在全站注入受控 `<style id="yoao-active-theme-plugin">`，工作台 `[data-density="workbench"]` 画布类别色保持隔离）与生产 `/plugins` 路由；将旧 `/model-market?tab=registry&registry_view=plugins` 平滑重定向至 `/plugins?tab=governance&ext=inference`，并清理开发态临时 `/states/plugin-market` 目录与路由。
 2. **一次性清零基线 UI 审查发现的 11 项问题**
    - 彻底移除旧推理插件面板的 `safe_to_stop: true/false` 内部字段直出（改为中文排空就绪语义文案与分步排空确认）、修复无 CSS 定义的失效 `.spin` 类（统一替换为 `<Spinner>`）、将全部弹窗裸原生输入框/下拉框升级为满足 `>= 3.79:1` 边框对比度的 `<Input>` 与标准 `border-input` 控件。
-   - 全页面与弹窗严格遵守 [AGENTS.md](../../AGENTS.md) Design Gate（零嵌套卡片、最多三档字号 `text-heading` / `text-sm` / `text-xs` 与三档字重 `400 / 500 / 600`、中文邻接数字一律 `tabular-nums`、纯 ASCII 标识与哈希用 `font-mono`、原生 `<form noValidate>` 提交时行内关联 `aria-invalid` + `aria-describedby` 并聚焦首个错误字段、常驻 `aria-live="polite"` 状态播报区）。
+   - 全页面与弹窗严格遵守 [AGENTS.md](../../../AGENTS.md) Design Gate（零嵌套卡片、最多三档字号 `text-heading` / `text-sm` / `text-xs` 与三档字重 `400 / 500 / 600`、中文邻接数字一律 `tabular-nums`、纯 ASCII 标识与哈希用 `font-mono`、原生 `<form noValidate>` 提交时行内关联 `aria-invalid` + `aria-describedby` 并聚焦首个错误字段、常驻 `aria-live="polite"` 状态播报区）。
 
 ## 切片顺序、依赖关系与验收标准
 
@@ -121,7 +121,7 @@ Slice 3 (项目管理员跨页消费衔接、多角色真实浏览器全链路�
 ### Slice 1：后端偏好与 URL 预检契约、全角色目录与 `README` 标签详情页
 
 - **变更范围**：
-  - 后端：扩展 [preference_models.py](../../apps/api/app/modules/identity/preference_models.py) `UIPreferences`（含服务端 `yoao-theme/v1` `--sc-*` 白名单与禁注入校验）；新增 `apps/api/app/api/v1/plugins.py`（`GET /api/v1/plugins/catalog-status`、`POST /api/v1/plugins/inspect-url`）并挂载至平台装配模块；同步 `openapi.snapshot.json`、`packages/python-sdk/api-coverage.toml` 与 `pnpm codegen`。
+  - 后端：扩展 [preference_models.py](../../../apps/api/app/modules/identity/preference_models.py) `UIPreferences`（含服务端 `yoao-theme/v1` `--sc-*` 白名单与禁注入校验）；新增 `apps/api/app/api/v1/plugins.py`（`GET /api/v1/plugins/catalog-status`、`POST /api/v1/plugins/inspect-url`）并挂载至平台装配模块；同步 `openapi.snapshot.json`、`packages/python-sdk/api-coverage.toml` 与 `pnpm codegen`。
   - 前端：开通全角色 `/plugins` 生产路由与侧栏导航；将 `PluginMarket` 组件群（`officialPluginCatalog.ts` 收录 10 款 `YOAO-Plugins` 官方插件 + 3 款官方 `yoao-theme/v1` 主题、点击整卡直达 `PluginDetailView` `README.md` / `manifest.json` / 配置三标签页、`UrlPluginInstallModal` 对接真实 `POST /api/v1/plugins/inspect-url` 与 `PATCH /api/v1/me/preferences`、全局 `ActiveThemePluginHost`）正式接入真实 API；删除临时 `/states/plugin-market` 目录及开发态挂载。
 - **独立验收边界**：
   - 后端单测覆盖：`GET /api/v1/plugins/catalog-status` 对 `employee` / `viewer` 零敏感字段泄露；`POST /api/v1/plugins/inspect-url` 拦截内嵌凭据 URL、私网/回环 SSRF、缺失或非法 `manifest.json`、非法 CSS 注入 token，并正确分级 `theme`（`needs_approval=false`）与后端扩展（`needs_approval=true`）；`PATCH /api/v1/me/preferences` 持久化与拒绝越界 token。
@@ -130,9 +130,9 @@ Slice 3 (项目管理员跨页消费衔接、多角色真实浏览器全链路�
 ### Slice 2：超管跨四类后端扩展点统一实例治理闭环
 
 - **变更范围**：
-  - 新增前端类型化 API 客户端 `apps/web/src/api/adminTrainerPlugins.ts`、`adminFormatAdapters.ts`、`notificationChannels.ts`，并在 [adminInferencePlugins.ts](../../apps/web/src/api/adminInferencePlugins.ts) 补齐 `getAssets` / `setAssets`。
+  - 新增前端类型化 API 客户端 `apps/web/src/api/adminTrainerPlugins.ts`、`adminFormatAdapters.ts`、`notificationChannels.ts`，并在 [adminInferencePlugins.ts](../../../apps/web/src/api/adminInferencePlugins.ts) 补齐 `getAssets` / `setAssets`。
   - 将 `/plugins?tab=governance` 完整接入真实后端 CRUD、只读探活（`/probe`）、推理容器资产 SHA-256 审批（`PUT .../assets`）、训练器冒烟报告 Web Crypto SHA-256 计算与资格晋升（`POST /admin/trainer-plugins/{id}/qualify`）、通知渠道限流与密钥轮换（`PATCH /admin/notification-channels/{id}`）、CAS `409` 版本冲突刷新提示，以及两步排空退役向导。
-  - 将 [RegisteredBackendsTab.tsx](../../apps/web/src/pages/ModelMarket/RegisteredBackendsTab.tsx) 中的旧 `registry_view=plugins` 重定向至 `/plugins?tab=governance&ext=inference`，退役存在 11 项基线缺陷的旧 `InferencePluginInstallationsSection.tsx`（同步更新 `marketUrlState.test.ts` 等相关测试）。
+  - 将 [RegisteredBackendsTab.tsx](../../../apps/web/src/pages/ModelMarket/RegisteredBackendsTab.tsx) 中的旧 `registry_view=plugins` 重定向至 `/plugins?tab=governance&ext=inference`，退役存在 11 项基线缺陷的旧 `InferencePluginInstallationsSection.tsx`（同步更新 `marketUrlState.test.ts` 等相关测试）。
 - **独立验收边界**：
   - 前端治理交互单测覆盖四类扩展点列表聚合、单源失败局部降级（`Promise.allSettled`）、CAS `409` 冲突提示、排空后退役守卫与 URL 预检超管导入衔接。
   - 搜索全仓确认旧 `InferencePluginInstallationsSection` 无残留死引用，模型市场其余注册子视图（服务池、实例、GPU、异常）测试全绿。
@@ -141,7 +141,7 @@ Slice 3 (项目管理员跨页消费衔接、多角色真实浏览器全链路�
 
 - **变更范围**：
   - 将插件市场通知渠道卡片与详情页的「绑定我的接收账号」弹窗接入真实 `GET /api/v1/notification-channels`、`PUT /api/v1/notification-channels/{id}/binding`、`POST .../verify-address`（解析 HTTP `429` `Retry-After` 秒级倒计时）与 `DELETE .../binding`。
-  - 在 [NotificationPreferencesPanel.tsx](../../apps/web/src/components/notifications/NotificationPreferencesPanel.tsx)（`/settings?section=notifications`）顶部增加「外部通知渠道绑定摘要」快捷区（支持与 `/plugins?cat=notification_channel` 双向跳转），并在事件偏好行中为当前已绑定的活跃外部渠道渲染 `external_channels[channel_id]` 独立开关（复用 [useNotificationPreferences.ts](../../apps/web/src/hooks/useNotificationPreferences.ts) 既有乐观更新与失败回滚机制）。
+  - 在 [NotificationPreferencesPanel.tsx](../../../apps/web/src/components/notifications/NotificationPreferencesPanel.tsx)（`/settings?section=notifications`）顶部增加「外部通知渠道绑定摘要」快捷区（支持与 `/plugins?cat=notification_channel` 双向跳转），并在事件偏好行中为当前已绑定的活跃外部渠道渲染 `external_channels[channel_id]` 独立开关（复用 [useNotificationPreferences.ts](../../../apps/web/src/hooks/useNotificationPreferences.ts) 既有乐观更新与失败回滚机制）。
 - **独立验收边界**：
   - 单测验证基于封闭 JSON Schema 的动态地址表单渲染、429 倒计时禁用恢复、以及 `NotificationPreferencesPanel` 中 `external_channels` 开关的请求载荷与失败回滚。
 
