@@ -1336,10 +1336,24 @@ async def serve_authority(ready_fd):
                                 from app.api.v1._test_seed_backfill_image import (
                                     router as backfill_image_router,
                                 )
-                                from app.db.base import engine
+                                from app.core.master_key import (
+                                    verify_or_initialize_master_key_in_db,
+                                )
+                                from app.db.base import AsyncSessionLocal, engine
                                 from app.services.e2e_fixture_backend import (
                                     FixtureBackends,
                                 )
+                                from app.services.plugin_control_access import (
+                                    initialize_control_capabilities,
+                                )
+
+                                async with AsyncSessionLocal() as master_key_session:
+                                    fingerprint = (
+                                        await verify_or_initialize_master_key_in_db(
+                                            master_key_session
+                                        )
+                                    )
+                                initialize_control_capabilities(fingerprint=fingerprint)
 
                                 app = FastAPI()
                                 app.state.fixture_backends = FixtureBackends()
