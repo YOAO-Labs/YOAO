@@ -767,9 +767,18 @@ def index_approved_local_plugins(raw_approved: Any) -> dict[str, dict[str, Any]]
         if not isinstance(item, Mapping):
             continue
         raw_pid = item.get("plugin_id")
+        nested = item.get("approved_artifact")
+        if isinstance(nested, Mapping):
+            entry = dict(nested)
+            if not isinstance(raw_pid, str) or not raw_pid.strip():
+                raw_pid = entry.get("plugin_id")
+            if isinstance(raw_pid, str) and raw_pid.strip():
+                entry.setdefault("plugin_id", raw_pid.strip())
+        else:
+            entry = dict(item)
         if not isinstance(raw_pid, str) or not raw_pid.strip():
             continue
-        indexed[raw_pid.strip()] = dict(item)
+        indexed[raw_pid.strip()] = entry
     return indexed
 
 

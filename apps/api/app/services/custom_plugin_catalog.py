@@ -208,9 +208,9 @@ class CustomPluginCatalogUpsertRequest(BaseModel):
     catalog_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
     extension_point: CustomCatalogExtensionPoint | None = None
     display_name: StrictStr | None = Field(default=None, max_length=64)
-    version: StrictStr | None = Field(default=None, max_length=32)
-    publisher: StrictStr | None = Field(default=None, max_length=64)
-    license: StrictStr | None = Field(default=None, max_length=32)
+    version: StrictStr | None = Field(default=None, max_length=128)
+    publisher: StrictStr | None = Field(default=None, max_length=255)
+    license: StrictStr | None = Field(default=None, max_length=255)
     summary: StrictStr | None = Field(default=None, max_length=280)
     homepage: StrictStr | None = Field(default=None, max_length=255)
     artifact: StrictStr | None = Field(default=None, max_length=512)
@@ -629,29 +629,29 @@ async def build_custom_catalog_upsert_payload(
     version = (request.version or "").strip() or (
         validated_manifest.version if validated_manifest else "1.0.0"
     )
-    if not version or len(version) > 32:
+    if not version or len(version) > 128:
         raise CustomPluginCatalogError(
             422,
             "custom_catalog_invalid_version",
-            "版本号长度须在 1~32 个字符之间。",
+            "版本号长度须在 1~128 个字符之间。",
         )
     publisher = (request.publisher or "").strip() or (
         validated_manifest.publisher if validated_manifest else "团队自建"
     )
-    if not publisher or len(publisher) > 64:
+    if not publisher or len(publisher) > 255:
         raise CustomPluginCatalogError(
             422,
             "custom_catalog_invalid_publisher",
-            "发布方名称长度须在 1~64 个字符之间。",
+            "发布方名称长度须在 1~255 个字符之间。",
         )
     license_name = (request.license or "").strip() or (
         validated_manifest.license if validated_manifest else "Proprietary"
     )
-    if not license_name or len(license_name) > 32:
+    if not license_name or len(license_name) > 255:
         raise CustomPluginCatalogError(
             422,
             "custom_catalog_invalid_license",
-            "许可证标识长度须在 1~32 个字符之间。",
+            "许可证标识长度须在 1~255 个字符之间。",
         )
     summary = (
         (request.summary or "").strip()

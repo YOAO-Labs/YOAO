@@ -604,3 +604,62 @@ async def test_master_key_guard_blocks_silent_new_key_when_paired_node_exists(
     monkeypatch.setattr(db_session, "scalar", _fake_scalar)
     with pytest.raises(MasterKeyMismatchError):
         await verify_or_initialize_master_key_in_db(db_session)
+
+
+def test_manage_inference_ssh_accepts_rotated_paired_host_fingerprint(tmp_path):
+    from app.services.plugin_deploy_operations import PluginDeployJobStore
+
+    store = PluginDeployJobStore(tmp_path / "ops")
+    node_id = str(uuid.uuid4())
+    inst_id = str(uuid.uuid4())
+    old_fp = "SHA256:" + "A" * 43
+    new_fp = "SHA256:" + "B" * 43
+
+    store.record_node_heartbeat(
+        {
+            "deployment": "local-ssh",
+            "runner_id": "runner-ssh-1",
+            "endpoint_host": "127.0.0.1",
+            "docker_available": True,
+            "docker_network": "yoao-plugins",
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_ports": [18100],
+            "occupied_ports": [],
+            "available_gpus": [],
+            "owned_installations": [inst_id],
+            "ssh_targets": [
+                {
+                    "installation_id": inst_id,
+                    "remote_node_id": node_id,
+                    "ssh_host": "10.20.30.40",
+                    "ssh_port": 22,
+                    "ssh_username": "yoao",
+                    "expected_host_key_fingerprint": old_fp,
+                    "runtime_mode": "container",
+                    "host_port": 18100,
+                }
+            ],
+            "catalog_images": [],
+            "execution_modes": ["container"],
+        }
+    )
+
+    reserved = store.reserve(
+        action="manage_inference_ssh",
+        payload={
+            "installation_id": inst_id,
+            "operation": "uninstall",
+            "remote_node_id": node_id,
+            "ssh_host": "10.20.30.40",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": new_fp,
+            "runtime_mode": "container",
+            "host_port": 18100,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local-ssh",
+        expected_runner_id="runner-ssh-1",
+    )
+    assert reserved["payload"]["expected_host_key_fingerprint"] == new_fp

@@ -538,79 +538,127 @@ async def _run_via_host_runner(
     timeout_seconds: float,
 ) -> Path:
     """Delegate third-party ephemeral container execution to the host Deployer Runner."""
+    import uuid as _uuid
+
     from app.services.plugin_deploy_operations import (
         PluginDeployJobStore,
         plugin_deploy_operations_directory,
     )
 
-    stdin_path = output_dir.parent / "runner_stdin.ndjson"
-    stdout_path = output_dir.parent / "runner_stdout.ndjson"
-    with stdin_path.open("w", encoding="utf-8") as fh:
-        for line in stdin_lines:
-            fh.write(line)
-
-    store = PluginDeployJobStore(plugin_deploy_operations_directory())
-    job = store.reserve(
-        action="run_format_adapter_stdio",
-        payload={
-            "installation_id": installation_id,
-            "artifact_path": artifact_path,
-            "artifact_sha256": artifact_sha256,
-            "entrypoint": list(entrypoint),
-            "operation": operation,
-            "input_dir": str(input_dir),
-            "output_dir": str(output_dir),
-            "stdin_path": str(stdin_path),
-            "stdout_path": str(stdout_path),
-            "timeout_seconds": int(max(5, min(timeout_seconds, 600))),
-        },
-        requested_by_id="format-adapter-host",
-        requested_by_role="super_admin",
-        expected_deployment=deployment,
-        expected_runner_id=runner_id,
-    )
-    job_id = str(job["id"])
-    store.publish(job_id)
-    deadline = time.monotonic() + timeout_seconds + 15.0
+    ops_root = plugin_deploy_operations_directory().resolve()
+    runs_root = ops_root / "format-adapter-runs"
+    runs_root.mkdir(parents=True, exist_ok=True)
     try:
-        while True:
+        os.chmod(runs_root, 0o700)
+    except OSError:
+        pass
+
+    run_name = f"run-{_uuid.uuid4().hex}"
+    run_root = runs_root / run_name
+    staged_input = run_root / "input"
+    staged_output = run_root / "output"
+    staged_stdin = run_root / "runner_stdin.ndjson"
+    staged_stdout = run_root / "runner_stdout.ndjson"
+    run_root.mkdir(mode=0o700)
+    staged_input.mkdir(mode=0o700)
+    staged_output.mkdir(mode=0o700)
+
+    local_stdout = output_dir.parent / "runner_stdout.ndjson"
+
+    try:
+        for src in sorted(input_dir.iterdir()):
+            if src.is_symlink() or not src.is_file():
+                continue
+            dst = staged_input / src.name
+            shutil.copy2(src, dst)
             try:
-                current = store.read(f"{job_id}.json")
-            except FileNotFoundError:
-                raise StdioFormatAdapterError(
-                    "format_adapter_process_failed",
-                    "宿主 Runner 格式执行作业丢失。",
-                    status_code=502,
-                ) from None
-            status = current.get("status")
-            if status == "succeeded":
-                if not stdout_path.is_file():
+                os.chmod(dst, 0o444)
+            except OSError:
+                pass
+        with staged_stdin.open("w", encoding="utf-8") as fh:
+            for line in stdin_lines:
+                fh.write(line)
+
+        store = PluginDeployJobStore(ops_root)
+        job = store.reserve(
+            action="run_format_adapter_stdio",
+            payload={
+                "installation_id": installation_id,
+                "artifact_path": artifact_path,
+                "artifact_sha256": artifact_sha256,
+                "entrypoint": list(entrypoint),
+                "operation": operation,
+                "run_dir": f"format-adapter-runs/{run_name}",
+                "timeout_seconds": int(max(5, min(timeout_seconds, 600))),
+            },
+            requested_by_id="format-adapter-host",
+            requested_by_role="super_admin",
+            expected_deployment=deployment,
+            expected_runner_id=runner_id,
+        )
+        job_id = str(job["id"])
+        store.publish(job_id)
+        deadline = time.monotonic() + timeout_seconds + 15.0
+        try:
+            while True:
+                try:
+                    current = store.read(f"{job_id}.json")
+                except FileNotFoundError:
                     raise StdioFormatAdapterError(
-                        "format_adapter_protocol_error",
-                        "宿主 Runner 未生成 stdout 输出文件。",
+                        "format_adapter_process_failed",
+                        "宿主 Runner 格式执行作业丢失。",
+                        status_code=502,
+                    ) from None
+                status = current.get("status")
+                if status == "succeeded":
+                    if not staged_stdout.is_file():
+                        raise StdioFormatAdapterError(
+                            "format_adapter_protocol_error",
+                            "宿主 Runner 未生成 stdout 输出文件。",
+                            status_code=502,
+                        )
+                    for current_dir, dirs, files in os.walk(
+                        staged_output, followlinks=False
+                    ):
+                        rel_dir = Path(current_dir).relative_to(staged_output)
+                        for dirname in list(dirs):
+                            if (Path(current_dir) / dirname).is_symlink():
+                                dirs.remove(dirname)
+                                continue
+                            (output_dir / rel_dir / dirname).mkdir(
+                                parents=True, exist_ok=True
+                            )
+                        for fname in files:
+                            src_file = Path(current_dir) / fname
+                            if src_file.is_symlink() or not src_file.is_file():
+                                continue
+                            dst_file = output_dir / rel_dir / fname
+                            dst_file.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(src_file, dst_file)
+                    shutil.copy2(staged_stdout, local_stdout)
+                    return local_stdout
+                if status in {"failed", "interrupted"}:
+                    err_msg = str(current.get("error") or "宿主 Runner 容器执行失败")
+                    raise StdioFormatAdapterError(
+                        "format_adapter_process_failed",
+                        err_msg,
                         status_code=502,
                     )
-                return stdout_path
-            if status in {"failed", "interrupted"}:
-                err_msg = str(current.get("error") or "宿主 Runner 容器执行失败")
-                raise StdioFormatAdapterError(
-                    "format_adapter_process_failed",
-                    err_msg,
-                    status_code=502,
-                )
-            if time.monotonic() >= deadline:
-                raise StdioFormatAdapterError(
-                    "format_adapter_timeout",
-                    f"第三方格式插件容器执行超时（>{int(timeout_seconds)}s）。",
-                    status_code=504,
-                )
-            await asyncio.sleep(0.1)
-    except asyncio.CancelledError:
-        try:
-            store.abort_reservation(job_id)
-        except Exception:
-            pass
-        raise
+                if time.monotonic() >= deadline:
+                    raise StdioFormatAdapterError(
+                        "format_adapter_timeout",
+                        f"第三方格式插件容器执行超时（>{int(timeout_seconds)}s）。",
+                        status_code=504,
+                    )
+                await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            try:
+                store.abort_reservation(job_id)
+            except Exception:
+                pass
+            raise
+    finally:
+        shutil.rmtree(run_root, ignore_errors=True)
 
 
 def _parse_import_stdout_lines(

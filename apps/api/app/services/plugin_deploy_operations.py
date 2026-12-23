@@ -919,11 +919,12 @@ def _matches_pending_start(
         and all(
             original.get(key) == payload.get(key)
             for key in (
+                "remote_node_id",
                 "ssh_host",
                 "ssh_port",
-                "expected_host_key_fingerprint",
                 "runtime_mode",
             )
+            if key != "remote_node_id" or original.get(key)
         )
     )
 
@@ -2190,10 +2191,9 @@ class PluginDeployJobStore:
                     or target["ssh_username"] != ssh_user
                     or target["ssh_port"] != ssh_port
                     or target["runtime_mode"] != runtime_mode
-                    or target["expected_host_key_fingerprint"] != fingerprint
                 ):
                     raise DeployerValidationError(
-                        "SSH 主机、指纹或运行模式与登记实例不匹配"
+                        "SSH 主机、配对节点或运行模式与登记实例不匹配"
                     )
                 if payload.get("operation") == "recover":
                     if (

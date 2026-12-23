@@ -13003,7 +13003,7 @@
           "license": {
             "anyOf": [
               {
-                "maxLength": 32,
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -13015,7 +13015,7 @@
           "publisher": {
             "anyOf": [
               {
-                "maxLength": 64,
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -13071,7 +13071,7 @@
           "version": {
             "anyOf": [
               {
-                "maxLength": 32,
+                "maxLength": 128,
                 "type": "string"
               },
               {

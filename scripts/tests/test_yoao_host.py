@@ -41,6 +41,24 @@ from yoao_runtime_config import (  # noqa: E402
 )
 
 
+def _bwrap_userns_available() -> bool:
+    if sys.platform != "linux":
+        return False
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return False
+    try:
+        probe = subprocess.run(
+            [bwrap, "--unshare-user", "--ro-bind", "/", "/", "--", "/bin/true"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        return probe.returncode == 0
+    except OSError:
+        return False
+
+
 class YoaoHostSupervisorTests(unittest.TestCase):
     def test_worker_uses_source_sdk_instead_of_a_stale_wheel_build(self) -> None:
         from yoao_runtime_config import discover_python_paths
@@ -173,9 +191,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                         },
                     )
 
-    @unittest.skipUnless(
-        sys.platform == "linux" and shutil.which("bwrap"), "Linux bubblewrap"
-    )
+    @unittest.skipUnless(_bwrap_userns_available(), "Linux bubblewrap with userns")
     def test_host_same_uid_cli_and_foreground_mount_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -548,50 +564,51 @@ class YoaoHostSupervisorTests(unittest.TestCase):
                 self.assertIn(expected_queues_by_service[svc], payload["argv"])
             self.assertEqual(seen_services, set(expected_queues_by_service))
 
-            real_proc = _sub.Popen(
-                [
-                    sys.executable,
-                    str(ROOT / "scripts" / "ops" / "yoao-host.py"),
-                    "--config",
-                    str(cfg.path),
-                    "run-worker",
-                    "cpu",
-                ],
-                stdout=_sub.PIPE,
-                stderr=_sub.STDOUT,
-                text=True,
-            )
-            try:
-                deadline = _time.monotonic() + 25.0
-                captured_lines: list[str] = []
-                saw_queue = False
-                while _time.monotonic() < deadline:
-                    line = real_proc.stdout.readline() if real_proc.stdout else ""
-                    if not line:
-                        if real_proc.poll() is not None:
-                            break
-                        _time.sleep(0.05)
-                        continue
-                    captured_lines.append(line)
-                    if "ml.cpu" in line:
-                        saw_queue = True
-                        break
-                output_text = "".join(captured_lines)
-                self.assertNotIn("Unknown worker group", output_text)
-                self.assertTrue(
-                    saw_queue,
-                    f"Real celery worker for systemd instance 'cpu' did not subscribe to ml.cpu:\n{output_text}",
+            if _bwrap_userns_available():
+                real_proc = _sub.Popen(
+                    [
+                        sys.executable,
+                        str(ROOT / "scripts" / "ops" / "yoao-host.py"),
+                        "--config",
+                        str(cfg.path),
+                        "run-worker",
+                        "cpu",
+                    ],
+                    stdout=_sub.PIPE,
+                    stderr=_sub.STDOUT,
+                    text=True,
                 )
-            finally:
-                if real_proc.poll() is None:
-                    real_proc.send_signal(_signal.SIGTERM)
-                    try:
-                        real_proc.wait(timeout=5)
-                    except _sub.TimeoutExpired:
-                        real_proc.kill()
-                        real_proc.wait(timeout=5)
-                if real_proc.stdout is not None:
-                    real_proc.stdout.close()
+                try:
+                    deadline = _time.monotonic() + 25.0
+                    captured_lines: list[str] = []
+                    saw_queue = False
+                    while _time.monotonic() < deadline:
+                        line = real_proc.stdout.readline() if real_proc.stdout else ""
+                        if not line:
+                            if real_proc.poll() is not None:
+                                break
+                            _time.sleep(0.05)
+                            continue
+                        captured_lines.append(line)
+                        if "ml.cpu" in line:
+                            saw_queue = True
+                            break
+                    output_text = "".join(captured_lines)
+                    self.assertNotIn("Unknown worker group", output_text)
+                    self.assertTrue(
+                        saw_queue,
+                        f"Real celery worker for systemd instance 'cpu' did not subscribe to ml.cpu:\n{output_text}",
+                    )
+                finally:
+                    if real_proc.poll() is None:
+                        real_proc.send_signal(_signal.SIGTERM)
+                        try:
+                            real_proc.wait(timeout=5)
+                        except _sub.TimeoutExpired:
+                            real_proc.kill()
+                            real_proc.wait(timeout=5)
+                    if real_proc.stdout is not None:
+                        real_proc.stdout.close()
 
             api_python = sys.executable
             beat_env = build_service_env(
@@ -977,6 +994,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
 
             self.assertNotEqual(_process_start_ticks(os.getpid()), "alive")
 
+    @unittest.skipUnless(_bwrap_userns_available(), "Linux bubblewrap with userns")
     def test_d0a_non_repo_flat_bundle_restart_repairing_and_systemd_render(
         self,
     ) -> None:

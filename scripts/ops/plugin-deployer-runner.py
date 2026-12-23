@@ -7331,13 +7331,24 @@ class PluginDeployerRunner:
         if (
             ssh_target.get("ssh_host") != ssh_host
             or ssh_target.get("ssh_port") != ssh_port
-            or ssh_target.get("expected_host_key_fingerprint") != fingerprint
             or ssh_target.get("installation_id") != normalized
+            or (
+                not recorded_node_id
+                and ssh_target.get("expected_host_key_fingerprint") != fingerprint
+            )
         ):
             raise DeployerRunnerError(
                 f"请求 SSH 目标 {ssh_host}:{ssh_port} 与受管实例登记地址不一致，拒绝跨主机越权操作",
                 rolled_back=True,
             )
+        if (
+            recorded_node_id
+            and fingerprint
+            and ssh_target.get("expected_host_key_fingerprint") != fingerprint
+        ):
+            ssh_target["expected_host_key_fingerprint"] = fingerprint
+            receipt["ssh_target"] = ssh_target
+            self._save_receipt(normalized, receipt)
         if receipt.get("execution_mode") and receipt["execution_mode"] != runtime_mode:
             raise DeployerRunnerError(
                 f"请求运行模式 {runtime_mode} 与受管实例模式 {receipt['execution_mode']} 不一致",
@@ -10055,8 +10066,8 @@ class PluginDeployerRunner:
             ssh_target.get("ssh_username") or payload.get("ssh_username") or ""
         ).strip()
         fingerprint = str(
-            ssh_target.get("expected_host_key_fingerprint")
-            or payload.get("expected_host_key_fingerprint")
+            payload.get("expected_host_key_fingerprint")
+            or ssh_target.get("expected_host_key_fingerprint")
             or ""
         ).strip()
         auth_method: Literal["password", "private_key"] = (
@@ -11494,10 +11505,30 @@ class PluginDeployerRunner:
         artifact_rel = str(payload.get("artifact_path") or "").strip()
         expected_digest = str(payload.get("artifact_sha256") or "").strip()
         entrypoint = payload.get("entrypoint")
-        input_dir = Path(str(payload.get("input_dir") or "")).resolve()
-        output_dir = Path(str(payload.get("output_dir") or "")).resolve()
-        stdin_path = Path(str(payload.get("stdin_path") or "")).resolve()
-        stdout_path = Path(str(payload.get("stdout_path") or "")).resolve()
+        run_dir_rel = str(payload.get("run_dir") or "").strip()
+        if not run_dir_rel or "\\" in run_dir_rel or run_dir_rel.startswith("/"):
+            raise DeployerRunnerError("格式插件作业暂存目录无效。")
+        runs_root = (Path(self.operations_dir) / "format-adapter-runs").resolve()
+        run_posix = PurePosixPath(run_dir_rel)
+        if any(part in {"", ".", ".."} for part in run_posix.parts):
+            raise DeployerRunnerError("格式插件作业暂存目录包含非法路径段。")
+        run_root = (Path(self.operations_dir).resolve() / run_posix).resolve()
+        if runs_root not in run_root.parents or not run_root.is_dir():
+            raise DeployerRunnerError("格式插件作业暂存目录越界或不存在。")
+        input_dir = (run_root / "input").resolve()
+        output_dir = (run_root / "output").resolve()
+        stdin_path = (run_root / "runner_stdin.ndjson").resolve()
+        stdout_path = (run_root / "runner_stdout.ndjson").resolve()
+        if (
+            input_dir.parent != run_root
+            or output_dir.parent != run_root
+            or stdin_path.parent != run_root
+            or stdout_path.parent != run_root
+            or not input_dir.is_dir()
+            or not output_dir.is_dir()
+            or not stdin_path.is_file()
+        ):
+            raise DeployerRunnerError("格式插件作业暂存文件缺失或路径非法。")
         timeout_seconds = int(payload.get("timeout_seconds") or 120)
         if not isinstance(entrypoint, list) or not entrypoint:
             raise DeployerRunnerError("格式插件入口命令无效。")

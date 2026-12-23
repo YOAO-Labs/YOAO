@@ -72,6 +72,8 @@ async def backend_for(db, project):
         state="connected",
         enabled_pool=True,
         is_interactive=False,
+        last_checked_at=datetime.now(timezone.utc),
+        health_meta={"capabilities": {}},
     )
     db.add(ProjectMLBackendPool(project_id=project.id, pool_id=pool.id, enabled=True))
     project.ml_backend_pool_id = pool.id

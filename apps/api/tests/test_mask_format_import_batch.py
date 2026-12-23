@@ -216,6 +216,48 @@ async def test_session_factory(test_engine):
         async with factory() as db:
             await db.execute(
                 text(
+                    "DELETE FROM public.mask_format_imports "
+                    "WHERE format_id LIKE 'batch-fmt-%' OR format_id LIKE 'key-fmt-%'"
+                )
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM public.async_jobs "
+                    "WHERE project_id IN ("
+                    "  SELECT id FROM public.projects WHERE name LIKE 'StdioBatch %'"
+                    ")"
+                )
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM public.annotations "
+                    "WHERE task_id IN ("
+                    "  SELECT t.id FROM public.tasks t "
+                    "  JOIN public.projects p ON p.id = t.project_id "
+                    "  WHERE p.name LIKE 'StdioBatch %'"
+                    ")"
+                )
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM public.tasks "
+                    "WHERE project_id IN ("
+                    "  SELECT id FROM public.projects WHERE name LIKE 'StdioBatch %'"
+                    ")"
+                )
+            )
+            await db.execute(
+                text("DELETE FROM public.projects WHERE name LIKE 'StdioBatch %'")
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM public.users "
+                    "WHERE email LIKE 'stdio-batch-%@example.com' "
+                    "OR email LIKE 'key-%@example.com'"
+                )
+            )
+            await db.execute(
+                text(
                     "DELETE FROM yoao_labeling_v1.format_adapter_plugins "
                     "WHERE format_id LIKE 'batch-fmt-%' OR format_id LIKE 'key-fmt-%'"
                 )

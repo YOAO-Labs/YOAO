@@ -474,7 +474,7 @@ def isolated_environment(
         "TEST_DATABASE_URL": test_url,
         "PLAYWRIGHT_E2E_DATABASE_URL": test_url,
         "YOAO_WORKTREE_RESOURCE_ROOT": resources["root"],
-        "YOAO_DATA_DIR": str(directory / "data"),
+        "YOAO_DATA_DIR": str(directory / "data" / "plugin-keys"),
         "YOAO_SUPERVISOR_SERVICE": "api",
         "AAP_FIXTURE_TOOLS_ROOT": str(code_root / "scripts"),
         "YOAO_WORKTREE_MODE": resources["mode"],

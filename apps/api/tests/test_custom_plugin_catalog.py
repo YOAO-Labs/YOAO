@@ -567,3 +567,31 @@ async def test_custom_catalog_restricted_login_role_blocks_direct_table_allows_f
             )
             await conn.execute(text(f"DROP ROLE IF EXISTS {role_name}"))
         await admin_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_custom_catalog_accepts_manifest_aligned_metadata_lengths(
+    db_session, super_admin, httpx_client
+):
+    _, token = super_admin
+    long_license = "GPL-2.0-or-later WITH Classpath-exception-2.0"
+    long_version = "1.0.0-rc.20261223+" + "a" * 64
+    long_publisher = "Acme Vision Research Organization " + "B" * 80
+    resp = await httpx_client.post(
+        "/api/v1/admin/plugins/custom-catalog",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "source_type": "manual",
+            "catalog_id": f"acme.longmeta.{uuid.uuid4().hex[:6]}",
+            "extension_point": "inference",
+            "display_name": "Long Metadata Plugin",
+            "version": long_version,
+            "publisher": long_publisher,
+            "license": long_license,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    entry = resp.json()["entry"]
+    assert entry["version"] == long_version
+    assert entry["publisher"] == long_publisher
+    assert entry["license"] == long_license

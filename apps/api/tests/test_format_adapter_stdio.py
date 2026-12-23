@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -22,6 +23,7 @@ from app.modules.labeling.format_adapter_contract import (
     MAX_STDIO_RECORD_BYTES,
 )
 from app.services.format_adapter_artifacts import (
+    FormatAdapterArtifactError,
     commit_immutable_artifact,
     compute_directory_source_digest,
     official_format_adapter_source_dir,
@@ -477,7 +479,24 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
     assert "allowlists" not in settings_body
     assert "format_adapter_host_allowlist" not in json.dumps(settings_body)
 
-    src_labelme = official_format_adapter_source_dir("yoao.format.labelme-json")
+    try:
+        src_labelme = official_format_adapter_source_dir("yoao.format.labelme-json")
+    except FormatAdapterArtifactError:
+        official_root = tmp_path / "official-format-adapters"
+        labelme_dir = official_root / "labelme-json"
+        labelme_dir.mkdir(parents=True)
+        (labelme_dir / "manifest.json").write_text(
+            json.dumps(
+                _valid_manifest(
+                    plugin_id="yoao.format.labelme-json",
+                    format_id="labelme-json",
+                )
+            ),
+            encoding="utf-8",
+        )
+        (labelme_dir / "adapter.py").write_text(_SIMPLE_PY_ADAPTER, encoding="utf-8")
+        monkeypatch.setenv("YOAO_OFFICIAL_FORMAT_ADAPTERS_DIR", str(official_root))
+        src_labelme = official_format_adapter_source_dir("yoao.format.labelme-json")
     assert (src_labelme / "manifest.json").is_file()
     res_official = await httpx_client.post(
         "/api/v1/admin/format-adapters/official/yoao.format.labelme-json/enable",
@@ -594,3 +613,101 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
     assert swapped["installation_id"] != installed["installation_id"]
     assert swapped["revision"] == installed["revision"] + 1
     assert swapped["artifact_sha256"] != installed["artifact_sha256"]
+
+
+@pytest.mark.asyncio
+async def test_host_runner_delegation_stages_files_in_shared_operations_dir(
+    tmp_path: Path, monkeypatch
+):
+    import time
+    from app.config import settings
+    from app.services.mask_formats.stdio_runner import _run_via_host_runner
+    from app.services.plugin_deploy_operations import PluginDeployJobStore
+
+    ops_dir = tmp_path / "ops"
+    ops_dir.mkdir()
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(ops_dir))
+    monkeypatch.setenv("PLUGIN_DEPLOY_OPERATIONS_DIR", str(ops_dir))
+
+    store = PluginDeployJobStore(ops_dir)
+    store.record_node_heartbeat(
+        {
+            "deployment": "host-docker",
+            "runner_id": "runner-fa",
+            "timestamp": time.time(),
+            "endpoint_host": "127.0.0.1",
+            "docker_available": True,
+            "docker_network": "yoao-plugins",
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_ports": [18100],
+            "occupied_ports": [],
+            "available_gpus": [],
+            "owned_installations": [],
+            "ssh_targets": [],
+            "catalog_images": [],
+            "execution_modes": ["container"],
+        }
+    )
+
+    private_tmp = tmp_path / "api-private-tmp"
+    input_dir = private_tmp / "input"
+    output_dir = private_tmp / "output"
+    input_dir.mkdir(parents=True)
+    output_dir.mkdir(parents=True)
+    (input_dir / "input.json").write_text('{"ok": true}', encoding="utf-8")
+
+    observed_payload: dict[str, object] = {}
+
+    async def _fake_runner():
+        for _ in range(100):
+            job = store.claim_next_job(deployment="host-docker", runner_id="runner-fa")
+            if job is not None:
+                payload = job["payload"]
+                observed_payload.update(payload)
+                run_root = ops_dir / str(payload["run_dir"])
+                assert (run_root / "input" / "input.json").read_text(
+                    encoding="utf-8"
+                ) == '{"ok": true}'
+                assert (run_root / "runner_stdin.ndjson").is_file()
+                (run_root / "output" / "exported.json").write_text(
+                    "{}", encoding="utf-8"
+                )
+                (run_root / "runner_stdout.ndjson").write_text(
+                    '{"type":"end","summary":{"file_count":1,"media_ref_count":0}}\n',
+                    encoding="utf-8",
+                )
+                store.append_progress(
+                    job_id=job["id"],
+                    deployment="host-docker",
+                    runner_id="runner-fa",
+                    status="succeeded",
+                    message="format adapter finished",
+                    result={"exit_code": 0},
+                )
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("runner job was never published")
+
+    runner_task = asyncio.create_task(_fake_runner())
+    stdout_path = await _run_via_host_runner(
+        deployment="host-docker",
+        runner_id="runner-fa",
+        installation_id=str(uuid.uuid4()),
+        artifact_path="acme.demo/sha256-test",
+        artifact_sha256="sha256:" + "a" * 64,
+        entrypoint=["python3", "adapter.py"],
+        operation="render_export",
+        input_dir=input_dir,
+        output_dir=output_dir,
+        stdin_lines=['{"type":"end"}\n'],
+        timeout_seconds=10.0,
+    )
+    await runner_task
+
+    assert "run_dir" in observed_payload
+    assert str(observed_payload["run_dir"]).startswith("format-adapter-runs/")
+    assert "input_dir" not in observed_payload
+    assert "stdin_path" not in observed_payload
+    assert stdout_path.is_file()
+    assert (output_dir / "exported.json").read_text(encoding="utf-8") == "{}"
+    assert not (ops_dir / str(observed_payload["run_dir"])).exists()

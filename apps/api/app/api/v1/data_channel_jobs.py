@@ -343,6 +343,9 @@ def report_channel(
     store: ChannelStore = (
         get_training_channel_store() if report.node_id else InferenceDataChannelStore()
     )
+    doc = _current(
+        store, key, job_id, report.channel_epoch, report.deployment, report.runner_id
+    )
     if (
         not report.node_id
         and report.direct_presigned_verified
@@ -363,10 +366,6 @@ def report_channel(
             "direct_presigned_verified": True,
             "channel_epoch": report.channel_epoch,
         }
-
-    doc = _current(
-        store, key, job_id, report.channel_epoch, report.deployment, report.runner_id
-    )
     if report.state == "connected":
         heartbeat = queue.heartbeat(report.deployment)
         if (

@@ -79,19 +79,43 @@ function activeJobStorageKey(catalogId?: string): string {
   return `yoao:plugin-deploy-active-job:v1:${catalogId || "default"}`;
 }
 
-function readActiveJobId(catalogId?: string): string | null {
+interface ActiveDeployJobState {
+  jobId: string;
+  projectIds: string[];
+}
+
+function readActiveJobState(catalogId?: string): ActiveDeployJobState | null {
   try {
     const raw = window.sessionStorage.getItem(activeJobStorageKey(catalogId));
-    return raw && raw.trim() ? raw.trim() : null;
+    if (!raw || !raw.trim()) return null;
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{")) {
+      const parsed = JSON.parse(trimmed) as { jobId?: unknown; projectIds?: unknown };
+      if (typeof parsed.jobId === "string" && parsed.jobId.trim()) {
+        const projectIds = Array.isArray(parsed.projectIds)
+          ? parsed.projectIds.filter((id): id is string => typeof id === "string" && Boolean(id))
+          : [];
+        return { jobId: parsed.jobId.trim(), projectIds };
+      }
+      return null;
+    }
+    return { jobId: trimmed, projectIds: [] };
   } catch {
     return null;
   }
 }
 
-function saveActiveJobId(catalogId: string | undefined, jobId: string | null): void {
+function saveActiveJobState(
+  catalogId: string | undefined,
+  jobId: string | null,
+  projectIds: string[] = [],
+): void {
   try {
     if (jobId) {
-      window.sessionStorage.setItem(activeJobStorageKey(catalogId), jobId);
+      window.sessionStorage.setItem(
+        activeJobStorageKey(catalogId),
+        JSON.stringify({ jobId, projectIds }),
+      );
     } else {
       window.sessionStorage.removeItem(activeJobStorageKey(catalogId));
     }
@@ -289,15 +313,21 @@ export function InferenceContainerDeployModal({
     setImageUnsupportedReason(null);
     setRewriteNotice(null);
     setCompletedReachabilityWarning(null);
-    setSelectedProjectIds(defaultProjectId ? [defaultProjectId] : []);
     setPostInstallEnable({ status: "idle" });
     setPortManuallyEdited(false);
-
     const retry = prefill?.retryJob;
     const summary = retry?.request_summary ?? {};
     const savedDraft = retry ? null : readDeployDraft(prefill?.catalogId);
-    if (retry) saveActiveJobId(prefill?.catalogId, null);
-    setActiveJobId(retry ? null : readActiveJobId(prefill?.catalogId));
+    if (retry) saveActiveJobState(prefill?.catalogId, null);
+    const savedActiveJob = retry ? null : readActiveJobState(prefill?.catalogId);
+    setActiveJobId(savedActiveJob?.jobId ?? null);
+    setSelectedProjectIds(
+      savedActiveJob?.projectIds.length
+        ? savedActiveJob.projectIds
+        : defaultProjectId
+          ? [defaultProjectId]
+          : [],
+    );
     setSelectedDeployment(prefill?.deployment ?? savedDraft?.deployment ?? "");
     const initialImage = prefill?.image || savedDraft?.image || "";
     setName(savedDraft?.name || prefill?.name || prefill?.catalogId || "");
@@ -838,7 +868,7 @@ export function InferenceContainerDeployModal({
           },
         });
         setActiveJobId(created.id);
-        saveActiveJobId(prefill?.catalogId, created.id);
+        saveActiveJobState(prefill?.catalogId, created.id, selectedProjectIds);
         onRefreshStatus();
       } catch (err) {
         setErrorMsg(
@@ -876,7 +906,7 @@ export function InferenceContainerDeployModal({
           },
         });
         setActiveJobId(created.id);
-        saveActiveJobId(prefill?.catalogId, created.id);
+        saveActiveJobState(prefill?.catalogId, created.id, selectedProjectIds);
         onRefreshStatus();
       } catch (err) {
         setErrorMsg(
@@ -945,7 +975,7 @@ export function InferenceContainerDeployModal({
         },
       });
       setActiveJobId(created.id);
-      saveActiveJobId(prefill?.catalogId, created.id);
+      saveActiveJobState(prefill?.catalogId, created.id, selectedProjectIds);
       onRefreshStatus();
     } catch (err) {
       setErrorMsg(
@@ -965,7 +995,7 @@ export function InferenceContainerDeployModal({
       );
       return;
     }
-    saveActiveJobId(prefill?.catalogId, null);
+    saveActiveJobState(prefill?.catalogId, null);
     setFailedJob(job);
     onRefreshStatus();
   };
@@ -1013,7 +1043,10 @@ export function InferenceContainerDeployModal({
   };
 
   const handleJobCompletedAndClear = (job: PluginDeployJobOut) => {
-    saveActiveJobId(prefill?.catalogId, null);
+    const persistedProjectIds = readActiveJobState(prefill?.catalogId)?.projectIds ?? [];
+    const targetProjectIds =
+      selectedProjectIds.length > 0 ? selectedProjectIds : persistedProjectIds;
+    saveActiveJobState(prefill?.catalogId, null);
     const resultObj = job.result;
     if (
       resultObj?.trial_ready === false &&
@@ -1035,7 +1068,7 @@ export function InferenceContainerDeployModal({
     } else {
       setCompletedReachabilityWarning(null);
     }
-    if (job.status === "succeeded" && !isPersonalEdition && selectedProjectIds.length > 0) {
+    if (job.status === "succeeded" && !isPersonalEdition && targetProjectIds.length > 0) {
       const registryId =
         typeof resultObj?.registry_id === "string" && resultObj.registry_id
           ? resultObj.registry_id
@@ -1045,7 +1078,7 @@ export function InferenceContainerDeployModal({
       const poolId =
         typeof resultObj?.pool_id === "string" && resultObj.pool_id ? resultObj.pool_id : null;
       if (poolId || registryId) {
-        void runProjectEnablement(selectedProjectIds, registryId, poolId);
+        void runProjectEnablement(targetProjectIds, registryId, poolId);
       }
     }
     onJobCompleted(job);
@@ -1161,7 +1194,7 @@ export function InferenceContainerDeployModal({
               open={open}
               jobId={activeJobId}
               onClose={() => {
-                saveActiveJobId(prefill?.catalogId, null);
+                saveActiveJobState(prefill?.catalogId, null);
                 handleCloseModal();
               }}
               onJobCompleted={handleJobCompletedAndClear}

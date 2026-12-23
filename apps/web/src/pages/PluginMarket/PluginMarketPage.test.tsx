@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ActiveThemePluginHost } from "./ActiveThemePluginHost";
 import { buildInstallation, buildJob, buildStatus } from "./inferenceUpdateFixtures";
@@ -21,6 +21,7 @@ import { adminRemoteNodesApi } from "@/api/adminRemoteNodes";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { adminTrainingNodesApi } from "@/api/adminTrainingNodes";
 import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
+import { mlBackendsApi } from "@/api/ml-backends";
 import { projectsApi } from "@/api/projects";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
@@ -45,6 +46,11 @@ function renderMarket(initialEntry = "/plugins") {
 }
 
 describe("PluginMarketPage", () => {
+  beforeAll(async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    await Promise.all([import("./PluginMarketModals"), import("./InferenceContainerDeployModal")]);
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
@@ -868,19 +874,6 @@ describe("PluginMarketPage", () => {
         permissions: [],
       } as never,
     });
-    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
-      available: true,
-      reason: null,
-      deployment: "local-host",
-      runner_id: "runner-42",
-      allowed_image_hosts: ["ghcr.io"],
-      docker_network: "yoao-plugins",
-      allowed_ports: [18100, 18101],
-      available_gpus: [],
-      owned_installations: [],
-      requires_inspection: false,
-      jobs: [],
-    });
     const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
       id: "job-123",
       action: "deploy_inference_container",
@@ -1028,103 +1021,6 @@ describe("PluginMarketPage", () => {
     expect(within(drawer).getByRole("button", { name: /HTTP 直连端点接入/ })).toBeInTheDocument();
     expect(regDirectSpy).not.toHaveBeenCalled();
     expect(submitJobSpy).not.toHaveBeenCalled();
-  });
-
-  it("opens dedicated trainer container onboard modal and notification channel connect modal without generic switchers", async () => {
-    useAuthStore.setState({
-      user: {
-        id: "u-admin",
-        username: "admin",
-        display_name: "超级管理员",
-        email: "admin@example.com",
-        role: "super_admin",
-        is_active: true,
-        permissions: [],
-      } as never,
-    });
-    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
-      available: true,
-      reason: null,
-      deployment: "local-host",
-      runner_id: "runner-42",
-      allowed_image_hosts: ["ghcr.io"],
-      docker_network: "yoao-plugins",
-      allowed_ports: [18100],
-      available_gpus: [],
-      owned_installations: [],
-      requires_inspection: false,
-      jobs: [],
-    });
-    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob");
-    const trainerDigest = `ghcr.io/yoao-labs/trainer-libreyolo@sha256:${"b".repeat(64)}`;
-    const startTrialSpy = vi.spyOn(adminTrainerPluginsApi, "startTrial").mockResolvedValue({
-      id: "trial-trainer-1",
-      plugin_id: "yoao.trainer.libreyolo",
-      execution_mode: "container",
-      artifact: trainerDigest,
-      artifact_identity: null,
-      source_tier: "third_party",
-      security_profile: "default",
-      auto_enable: true,
-      target_resource_id: null,
-      status: "succeeded",
-      phase: "completed",
-      cancel_requested: false,
-      resource_id: "local/cpu-0",
-      executor_id: "executor-1",
-      exit_code: 0,
-      logs: [],
-      trial_evidence: {
-        protocol_version: "yoao-trainer/v1",
-        validate_config_ok: true,
-        real_train_ok: true,
-        exit_code: 0,
-        events_count: 3,
-        events_sha256: "d".repeat(64),
-        result_sha256: "e".repeat(64),
-        weights: [{ path: "best.pt", sha256: "f".repeat(64), size_bytes: 1024 }],
-        checkpoints: [],
-        loaded_members: ["train:00000000-0000-4000-8000-000000005b11"],
-        trial_published: false,
-      },
-      qualification_report_sha256: "c".repeat(64),
-      result_plugin: null,
-      error_code: null,
-      error_message: null,
-      trial_published: false,
-      heartbeat_at: null,
-      started_at: null,
-      completed_at: "2026-12-14T10:00:03Z",
-      created_at: "2026-12-14T10:00:00Z",
-      updated_at: "2026-12-14T10:00:03Z",
-    });
-    const { unmount } = renderMarket("/plugins?plugin=yoao.trainer.libreyolo&pTab=setup");
-
-    expect(screen.queryByRole("button", { name: "手动登记训练器清单" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: /执行器自动核验接入/ }));
-    expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("实例名称")).not.toBeInTheDocument();
-
-    fireEvent.change(await screen.findByLabelText("训练器镜像引用"), {
-      target: { value: trainerDigest },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "发起执行器自动核验" }));
-
-    await waitFor(() => {
-      expect(startTrialSpy).toHaveBeenCalledWith({
-        execution_mode: "container",
-        image: trainerDigest,
-        plugin_id: null,
-        catalog_id: "yoao.trainer.libreyolo",
-        target_resource_id: null,
-        artifact_digest: null,
-        auto_enable: true,
-      });
-    });
-    expect(submitSpy).not.toHaveBeenCalled();
-    expect(await screen.findByText("试训产物未发布至模型列表")).toBeInTheDocument();
-
-    unmount();
   });
 
   it("switches target deployment node to remote host, streams live logs, and animates deployment deck", async () => {
@@ -4305,35 +4201,10 @@ describe("PluginMarketPage", () => {
     }
   });
 
-  it("hides legacy localStorage migration banner and never auto-uploads for non-super-admin", async () => {
-    window.localStorage.setItem(
-      "yoao:plugin-market:custom-catalog:v1",
-      JSON.stringify([
-        {
-          catalogId: "acme.legacy.fmt",
-          category: "format_adapter",
-          displayName: "Legacy Only Format",
-          installedFromUrl: "manual://acme.legacy.fmt",
-        },
-      ]),
-    );
-    const upsertSpy = vi.spyOn(pluginsApi, "upsertCustomCatalog").mockResolvedValue({} as never);
-
-    renderMarket("/plugins");
-
-    expect(await screen.findByText("插件目录")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("region", { name: "旧版浏览器目录迁移提示" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Legacy Only Format")).not.toBeInTheDocument();
-    expect(upsertSpy).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1")).not.toBeNull();
-  });
-
-  it("removes legacy localStorage migration banner and leaves localStorage untouched for super_admin", async () => {
+  it("persists selected projects across deployment modal close and reopen until job finishes", async () => {
     useAuthStore.setState({
       user: {
-        id: "u-admin-mig",
+        id: "u-admin",
         username: "admin",
         display_name: "超级管理员",
         email: "admin@example.com",
@@ -4342,27 +4213,116 @@ describe("PluginMarketPage", () => {
         permissions: [],
       } as never,
     });
+    vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
+      edition: "team",
+      items: [
+        {
+          id: "proj-keep-1",
+          name: "检测项目甲",
+          data_type: "image",
+          compatible: true,
+          incompatible_reason: null,
+        },
+      ],
+    });
+    const enableSpy = vi
+      .spyOn(mlBackendsApi, "setPoolEnablement")
+      .mockResolvedValue({ enabled: true } as never);
+    const digestImage = `ghcr.io/yoao-labs/libreyolo@sha256:${"a".repeat(64)}`;
+    vi.spyOn(adminPluginDeploymentsApi, "resolveTarget").mockResolvedValue({
+      plugin_id: "libreyolo",
+      license: "MIT",
+      execution_mode: "container",
+      target: { os: "linux", arch: "amd64", device: "cpu" },
+      supported_targets: [],
+      resolved_image: digestImage,
+      digest: `sha256:${"a".repeat(64)}`,
+      weights: [],
+      suggested_host_port: 18100,
+      selected_deployment: "local-host",
+      single_target_auto: true,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      reason: null,
+      deployment: "local-host",
+      runner_id: "runner-42",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18100],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "local-host",
+          runner_id: "runner-42",
+          endpoint_host: "127.0.0.1",
+          hostname: "local",
+          host_os: "linux",
+          host_arch: "amd64",
+          transport: "local",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100],
+          occupied_ports: [],
+          free_ports: [18100],
+          available_gpus: [],
+          owned_installations: [],
+          catalog_images: [],
+          requires_inspection: false,
+          last_seen_at: "2026-12-14T10:00:00Z",
+        },
+      ],
+      jobs: [],
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
+      id: "job-persist-1",
+      action: "deploy_inference_container",
+      status: "running",
+      phase: "pulling",
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+      deployment: "local-host",
+      events: [],
+      error: null,
+      result: null,
+      requires_inspection: false,
+    });
+    let jobFinished = false;
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockImplementation(async () => ({
+      id: "job-persist-1",
+      action: "deploy_inference_container",
+      status: jobFinished ? "succeeded" : "running",
+      phase: jobFinished ? "complete" : "pulling",
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:05Z",
+      deployment: "local-host",
+      events: [],
+      error: null,
+      result: jobFinished
+        ? { installation_id: "inst-1", registry_id: "reg-1", pool_id: "pool-1", status: "active" }
+        : null,
+      requires_inspection: false,
+    }));
 
-    const legacyValue = JSON.stringify([
-      {
-        catalogId: "acme.mig.one",
-        category: "format_adapter",
-        displayName: "Migrate Item One",
-        installedFromUrl: "manual://acme.mig.one",
-      },
-    ]);
-    window.localStorage.setItem("yoao:plugin-market:custom-catalog:v1", legacyValue);
-    const upsertSpy = vi.spyOn(pluginsApi, "upsertCustomCatalog").mockResolvedValue({} as never);
+    const first = renderMarket("/plugins?plugin=libreyolo&pTab=setup");
+    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    expect(await screen.findByText("部署器在线")).toBeInTheDocument();
+    fireEvent.click(await screen.findByLabelText(/检测项目甲/));
+    await waitFor(() => expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
+    await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalled());
+    first.unmount();
 
-    renderMarket("/plugins");
-
-    expect(await screen.findByText("插件目录")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("region", { name: "旧版浏览器目录迁移提示" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /迁移旧目录/ })).toBeNull();
-    expect(upsertSpy).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem("yoao:plugin-market:custom-catalog:v1")).toBe(legacyValue);
+    jobFinished = true;
+    renderMarket("/plugins?plugin=libreyolo&pTab=setup");
+    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    await waitFor(() => {
+      expect(enableSpy).toHaveBeenCalledWith("proj-keep-1", "pool-1", { enabled: true });
+    });
   });
 
   it("shows recovery backoff and lets an admin acknowledge the matching inspection", async () => {

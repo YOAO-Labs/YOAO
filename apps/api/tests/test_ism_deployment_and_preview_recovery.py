@@ -22,7 +22,7 @@ from app.services import trained_models
 from app.services import training_previews as preview_svc
 from tests.factory import create_project
 from tests.test_training_previews import (
-    TOKEN,
+    PREVIEW_TOKEN,
     claim_body,
     fence,
     preview as create_preview_world,
@@ -262,7 +262,7 @@ async def test_training_preview_persists_lost_forbids_lost_to_cancelling_and_sup
     _project, _dataset, path, headers, body = await create_preview_world(
         db_session, httpx_client, super_admin, create=False
     )
-    executor_headers = {"x-training-executor-token": TOKEN}
+    executor_headers = {"x-training-executor-token": PREVIEW_TOKEN}
     claim = claim_body()
 
     created = await httpx_client.post(path, headers=headers, json=body)

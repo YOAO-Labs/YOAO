@@ -1814,3 +1814,54 @@ async def test_admin_inference_data_channels_excludes_retired_plugin_registries(
         with pytest.raises(HTTPException) as exc_info:
             await call
         assert exc_info.value.status_code == 404
+
+
+def test_direct_presigned_report_requires_channel_ownership(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from app.api.v1 import data_channel_jobs as jobs_mod
+
+    from app.services import inference_data_channel as dc_mod
+
+    monkeypatch.setattr(
+        dc_mod, "data_channels_directory", lambda: tmp_path / "channels"
+    )
+    store = InferenceDataChannelStore()
+    queue = PluginDeployJobStore(tmp_path / "deployer")
+
+    reg_id = uuid.uuid4()
+    job_id = uuid.uuid4()
+    auth_rec = store.authorize_channel(
+        reg_id,
+        remote_bind_port=18955,
+        ttl_seconds=600,
+        owner_deployment="node-a",
+        owner_runner_id="runner-a",
+        job_id=str(job_id),
+    )
+
+    spoofed = jobs_mod.RunnerChannelState(
+        deployment="node-b",
+        runner_id="runner-b",
+        job_id=job_id,
+        registry_id=reg_id,
+        channel_epoch=auth_rec["channel_epoch"],
+        state="disconnected",
+        direct_presigned_verified=True,
+        direct_presigned_origin="http://10.0.0.5:9000",
+        consumer_probe_namespace="host",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        jobs_mod.report_channel(queue, spoofed)
+    assert exc_info.value.status_code == 409
+    unchanged = store.get_channel(reg_id)
+    assert unchanged["state"] == "authorized"
+    assert unchanged["channel_epoch"] == auth_rec["channel_epoch"]
+    assert not unchanged.get("direct_presigned_verified")
+
+    legit = spoofed.model_copy(update={"deployment": "node-a", "runner_id": "runner-a"})
+    accepted = jobs_mod.report_channel(queue, legit)
+    assert accepted["ok"] is True
+    assert accepted["direct_presigned_verified"] is True
+    updated = store.get_channel(reg_id)
+    assert updated["state"] == "disconnected"
+    assert updated["direct_presigned_verified"] is True

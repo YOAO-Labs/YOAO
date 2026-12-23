@@ -103,7 +103,20 @@ async def test_health_meta_rejects_duplicate_exact_echoes() -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_meta_falls_back_for_strict_legacy_backend_without_proof() -> None:
+async def test_health_meta_falls_back_for_strict_legacy_backend_without_proof(
+    tmp_path, monkeypatch
+) -> None:
+    from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
+    from yoao_inference_contract.master_key import (
+        INFERENCE_KEY_FILE_ENV_VAR,
+        generate_master_key,
+    )
+
+    fernet_key = generate_master_key()
+    key_path = tmp_path / "inference.key"
+    key_path.write_text(fernet_key, encoding="ascii")
+    monkeypatch.setenv(INFERENCE_KEY_FILE_ENV_VAR, str(key_path))
+
     challenge = "ab" * 32
     requests: list[httpx.Request] = []
 
@@ -119,7 +132,7 @@ async def test_health_meta_falls_back_for_strict_legacy_backend_without_proof() 
 
     backend = _backend()
     backend.auth_method = "token"
-    backend.auth_token = "strict-legacy-token"
+    backend.auth_token = encrypt_plugin_token("strict-legacy-token", fernet_key)
     client = _transport(backend)
     with _patched(httpx.MockTransport(handler)):
         ok, meta = await client.health_meta(gpu_health_challenge=challenge)

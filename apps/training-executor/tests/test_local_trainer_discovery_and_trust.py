@@ -720,3 +720,37 @@ def test_supervisor_run_plugin_attempt_blocks_revoked_and_tampered_local_plugin(
         assert not marker.exists()
     finally:
         sup.close()
+
+
+def test_index_approved_local_plugins_unwraps_claim_response_entries() -> None:
+    from training_executor.plugin_runner import (
+        index_approved_local_plugins,
+        resolve_approved_local_identity,
+    )
+
+    flat_artifact = {
+        "plugin_id": "yoao.trainer.local-demo",
+        "package_dir": "/opt/trainers/local-demo",
+        "entrypoint": ["python", "-m", "demo"],
+        "manifest_sha256": "a" * 64,
+        "entrypoint_sha256": "b" * 64,
+        "lockfile_sha256": "c" * 64,
+        "package_digest": "d" * 64,
+    }
+    claim_entries = [
+        {
+            "plugin_id": "yoao.trainer.local-demo",
+            "version": "1.0.0",
+            "framework_id": "demo",
+            "revision": 2,
+            "approved_artifact": dict(flat_artifact),
+        }
+    ]
+    indexed = index_approved_local_plugins(claim_entries)
+    resolved = resolve_approved_local_identity(
+        "yoao.trainer.local-demo",
+        synced_approved=indexed,
+        claim_approved_artifact=flat_artifact,
+        has_synced_approved=True,
+    )
+    assert resolved == flat_artifact

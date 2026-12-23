@@ -1456,11 +1456,11 @@ CREATE TABLE yoao_settings_v1.custom_plugin_catalog_entries (
     display_name text NOT NULL
         CHECK (pg_catalog.char_length(pg_catalog.btrim(display_name)) BETWEEN 1 AND 64),
     version text NOT NULL
-        CHECK (pg_catalog.char_length(pg_catalog.btrim(version)) BETWEEN 1 AND 32),
+        CHECK (pg_catalog.char_length(pg_catalog.btrim(version)) BETWEEN 1 AND 128),
     publisher text NOT NULL
-        CHECK (pg_catalog.char_length(pg_catalog.btrim(publisher)) BETWEEN 1 AND 64),
+        CHECK (pg_catalog.char_length(pg_catalog.btrim(publisher)) BETWEEN 1 AND 255),
     license text NOT NULL
-        CHECK (pg_catalog.char_length(pg_catalog.btrim(license)) BETWEEN 1 AND 32),
+        CHECK (pg_catalog.char_length(pg_catalog.btrim(license)) BETWEEN 1 AND 255),
     summary text NOT NULL DEFAULT ''
         CHECK (pg_catalog.char_length(summary) <= 280),
     homepage text
