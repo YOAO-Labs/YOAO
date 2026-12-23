@@ -512,7 +512,12 @@ def verify_permission_sql(
         ),
         (
             "infra/docker/m2b-runtime-grants.sql",
-            ["-v", f"application_role={runtime_role}"],
+            [
+                "-v",
+                f"application_role={runtime_role}",
+                "-v",
+                f"platform_runtime={runtime_role}",
+            ],
             read_psql_grant_script(ROOT / "infra/docker/m2b-runtime-grants.sql"),
         ),
         (
