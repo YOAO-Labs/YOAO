@@ -1106,16 +1106,21 @@ def fixture_provider_host(owner):
 
 def require_broker_idle(queue, paused_run_ids):
     """Keep passive bindings and sealed workers' expiring heartbeat metadata."""
-    heartbeats = [
-        f"celery:hb:aap-fixture-{uuid.UUID(run_id).hex}-{kind}@127.0.0.1"
+    workers = [
+        f"aap-fixture-{uuid.UUID(run_id).hex}-{kind}@127.0.0.1"
         for run_id in paused_run_ids
         for kind in ("media", "pyramid")
     ]
+    heartbeats = [f"celery:hb:{worker}" for worker in workers]
+    heartbeat_metas = [f"celery:hb-meta:{worker}" for worker in workers]
     blocked = queue.eval_ro(
         """
         local bindings = '_kombu.binding.'
+        local count = tonumber(ARGV[1])
         local heartbeats = {}
-        for _, key in ipairs(ARGV) do heartbeats[key] = true end
+        local heartbeat_metas = {}
+        for i = 2, count + 1 do heartbeats[ARGV[i]] = true end
+        for i = count + 2, #ARGV do heartbeat_metas[ARGV[i]] = true end
         for _, key in ipairs(redis.call('KEYS', '*')) do
             local kind = redis.call('TYPE', key).ok
             local passive = kind == 'set'
@@ -1123,6 +1128,11 @@ def require_broker_idle(queue, paused_run_ids):
             if not passive and heartbeats[key] and kind == 'string' then
                 passive = redis.call('PTTL', key) > 0
                     and string.match(redis.call('GET', key), '^%d+$') ~= nil
+            elseif not passive and heartbeat_metas[key] and kind == 'string' then
+                local val = redis.call('GET', key)
+                passive = redis.call('PTTL', key) > 0
+                    and string.sub(val, 1, 1) == '{'
+                    and string.sub(val, -1) == '}'
             end
             if not passive then
                 local size = -1
@@ -1139,7 +1149,9 @@ def require_broker_idle(queue, paused_run_ids):
         return {}
         """,
         0,
+        len(heartbeats),
         *heartbeats,
+        *heartbeat_metas,
     )
     if blocked:
         error = ContractError("raster_queue_not_empty")
