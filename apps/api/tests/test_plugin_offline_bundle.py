@@ -408,8 +408,21 @@ async def test_shared_target_resolution_pins_target_arch_and_never_swallows_erro
                 http_client=oci_client,
             )
 
+        with pytest.raises(ImageResolveError, match="不支持交付方式 container"):
+            await resolve_plugin_delivery_target(
+                plugin_id="rapidocr",
+                execution_mode="container",
+                image_ref="ghcr.io/yoao-labs/rapidocr:cpu",
+                device="cpu",
+                target_arch="arm64",
+                host_port=18108,
+                online_nodes=[{"allowed_image_hosts": ["ghcr.io"]}],
+                catalog_cache_dir=tmp_path / "empty-catalog",
+                oci_http_client=oci_client,
+            )
+
         plan = await resolve_plugin_delivery_target(
-            plugin_id="rapidocr",
+            plugin_id="custom-rapidocr",
             execution_mode="container",
             image_ref="ghcr.io/yoao-labs/rapidocr:cpu",
             device="cpu",
