@@ -102,7 +102,7 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
 
 
 PLUGIN_MANIFEST_SHA256 = (
-    "a10995f1b2ec12a91029a94343375d8d8058a35200caefca6fcc42ccfc76be1c"
+    "4ea8c6ff09f3c4c8da645145169903d540f53ef36eadb2b2ef217ed4bc0739b9"
 )
 
 
