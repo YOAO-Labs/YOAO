@@ -35,6 +35,7 @@ export interface ManageablePluginInstanceOut {
   display_name: string;
   description: string | null;
   homepage: string | null;
+  icon_url?: string | null;
   source_tier: "builtin" | "official" | "third_party";
   execution_mode: "direct" | "container" | "uv_venv" | "local_process" | "builtin" | "stdio";
   status: "prepared" | "registered" | "qualified" | "active" | "enabled" | "disabled";
@@ -75,7 +76,7 @@ export interface RemoteCatalogPluginItemOut {
   repo_path: string;
   commit_sha: string;
   content_hash: string;
-  icon_data_url: string | null;
+  icon_url: string | null;
   readme_markdown: string;
   readme_markdown_zh_cn?: string | null;
   readme_markdown_en?: string | null;
@@ -129,7 +130,7 @@ export interface CustomPluginCatalogEntryOut {
   runtime_format_id: string | null;
   protocol_version: string | null;
   artifact: string | null;
-  icon_data_url: string | null;
+  icon_url: string | null;
   readme_markdown: string | null;
   readme_markdown_zh_cn: string | null;
   readme_markdown_en: string | null;

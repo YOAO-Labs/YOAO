@@ -125,7 +125,7 @@ export function customPrefToCatalogItem(
       "个人隔离生效",
     ],
     homepage: pref.homepage ?? undefined,
-    brandIconSrc: pref.icon_data_url ?? undefined,
+    brandIconSrc: pref.icon_url ?? undefined,
     installedFromUrl: pref.source_url,
     customReadmeMarkdown: pref.readme_markdown || undefined,
     customReadmeLocales: buildLocalizedMarkdown({

@@ -225,7 +225,7 @@ export function remoteItemToCatalogManifest(
   const capabilities =
     remote.capabilities.length > 0 ? remote.capabilities : (staticBaseline?.capabilities ?? []);
   const homepage = remote.homepage.trim() || staticBaseline?.homepage;
-  const brandIconSrc = remote.icon_data_url ?? staticBaseline?.brandIconSrc;
+  const brandIconSrc = remote.icon_url ?? staticBaseline?.brandIconSrc;
   const remoteFiles = remote.files.length > 0 ? toDetectedPluginFiles(remote.files) : undefined;
   const customReadmeLocales = buildLocalizedMarkdown({
     zhCn: remote.readme_markdown_zh_cn,
@@ -409,7 +409,7 @@ export function customCatalogEntryToManifest(
     summary: entry.summary,
     capabilities: entry.capabilities,
     homepage: entry.homepage ?? undefined,
-    brandIconSrc: entry.icon_data_url ?? undefined,
+    brandIconSrc: entry.icon_url ?? undefined,
     installedFromUrl: entry.source_url ?? undefined,
     customReadmeMarkdown: entry.readme_markdown ?? undefined,
     customReadmeLocales,

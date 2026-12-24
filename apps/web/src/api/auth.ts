@@ -284,7 +284,7 @@ export interface CustomThemePluginPreference {
   install_markdown?: string | null;
   install_markdown_zh_cn?: string | null;
   install_markdown_en?: string | null;
-  icon_data_url?: string | null;
+  icon_url?: string | null;
 }
 
 export interface UIPreferences {

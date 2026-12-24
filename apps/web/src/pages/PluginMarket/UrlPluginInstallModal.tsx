@@ -77,7 +77,7 @@ export function toCustomThemePreference(
     install_markdown: res.install_markdown ?? null,
     install_markdown_zh_cn: res.install_markdown_zh_cn ?? null,
     install_markdown_en: res.install_markdown_en ?? null,
-    icon_data_url: res.icon_data_url ?? null,
+    icon_url: res.icon_url ?? null,
   };
 }
 
@@ -113,7 +113,7 @@ export function toCatalogManifestFromUrl(
     summary: m.description || `从 ${res.source_url} 检出的第三方扩展插件。`,
     capabilities: m.capabilities,
     homepage: m.homepage ?? undefined,
-    brandIconSrc: res.icon_data_url ?? undefined,
+    brandIconSrc: res.icon_url ?? undefined,
     installedFromUrl: res.source_url,
     customReadmeMarkdown: res.readme_markdown ?? undefined,
     customReadmeLocales,
