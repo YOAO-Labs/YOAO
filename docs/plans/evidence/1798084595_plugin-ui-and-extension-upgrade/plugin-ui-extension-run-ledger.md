@@ -202,3 +202,51 @@
     - 16 valid modes: median **0.2770 ms/call** (range 0.2738–0.2869 ms)
     - Per-call delta: median **+0.2572 ms**, mean **+0.2583 ms** (range 0.2543–0.2669 ms; gate `<= 1.0 ms`: **PASS**).
   - Limiter note (separate `cProfile` run): single-core Python CPU bound on Pydantic `InferenceUiModeV1.model_validate` (`32,000` calls per 1,000 runs) and `_has_control_chars` character scanning; spread across rounds (`0.015 ms`) is ~17× smaller than the measured delta and ~66× smaller than the 1.0 ms gate.
+
+### PR-U4 — 预设选择、路由绑定与会话失效
+
+- **Cross-repo commits** (local commits; unpushed pending maintainer push):
+  - Main repo (`dev`):
+    - `cf9583bcd` `feat(workbench): add interactive preset domain, strict model binding, session invalidation, and mask icon`
+    - `2e199f44b` `feat(workbench): wire interactive presets into ToolDock, InteractiveToolBar, hotkeys, and shell`
+    - `c920e0728` `refactor(workbench): simplify preset invalidation, DockItem union, and async selection refs`
+    - Docs, `CHANGELOG.md`, plan checkboxes, and this ledger committed on `dev` on top of `c920e0728`.
+  - `third-party/YOAO-Docs` (`main`):
+    - `6d55b95` `docs(workbench): document interactive preset selection, binding, and session isolation` (`user-guide/workbench/sam-tool.md`, `plugins/protocols/inference-v2.md`; `check-doc-snippets`, `check-doc-frontmatter` 269/269, `check-doc-freshness` 269/269, `check-doc-readability --strict` 270/270, `check-dead-links` 0/306, `generate-hotkeys --check` 136/136 all PASS).
+- **Scope verification**: Zero edits to canvas pointer loops (`ImageStage*`, `VideoKonvaStage*`, `stage/tools/*`), zero new top-level `ToolId`s, zero new `keydown` listeners, zero public API / OpenAPI / preference schema changes.
+
+- **Unit, Typecheck, Lint & Comment Audit**:
+  - `pnpm --filter web exec vitest run src/pages/Workbench src/components/ui/InteractivePresetIcon.test.tsx`: **279 test files passed, 2,315 tests passed**.
+    - Covered new/extended tests: `interactivePresets.test.ts` (13), `InteractivePresetIcon.test.tsx` (4), `useMLCapabilities.test.ts` (6), `useInteractiveAI.params.test.tsx` (4), `useWorkbenchInteractiveAi.presets.test.tsx` (5), `ToolDock.test.tsx` (4), `InteractiveToolBar.test.tsx` (9), `useWorkbenchHotkeys.test.ts` (16).
+    - Verified: two backends with same-named model, two modes on same model differing only in params, late responses dropped via session generation + `cancel()`, re-selecting active mode, backend disablement & capability invalidation & project switch, video & refinement context changes (`scribble`, `mask_prompt`, `exemplar` output/geometry parity), 4-layer preference restoration, monochrome `plugin_svg` mask rendering + load-error fallback, and advisory `suggested_hotkey` conflict rules.
+  - `pnpm --filter web typecheck`: **PASS** (0 errors).
+  - `pnpm --filter web lint`: **PASS** (ESLint 0 errors/warnings; `check-tw-tokens`, `check-filter-ownership`, `check-page-shell`, `check-async-state-antipatterns` 0/199 violations, `check-no-legacy-pagination`).
+  - `pnpm --filter web lint:css-tokens`: **PASS** (0 violations).
+  - `pnpm --filter web build`: **PASS** (production bundle `apps/web/dist` built cleanly).
+  - `uv run scripts/checks/check_comments.py --base 71ec87412`: **0 new explanatory comments**; `no-comments` (`comment-sicko`) audit completed and accepted refactors landed in `c920e0728`.
+
+- **Live Verification** (100% isolated disposable stack: `postgres:16-alpine` migrated to Alembic head with function-only Inference & Assets Source DB roles, `redis:7-alpine`, MinIO with versioned `accepted-inputs`/`import` buckets, real `yoao_inference.PipelineHttpServer`, real `yoao_storage_gateway_runtime`, real FastAPI API, production `apps/web/dist` served via `vite preview`, two SAM3 v2.2 backends sharing `sam3-interactive-seg` where Backend A is project default with no `ui_modes` and Backend B declares `sam3-box-polygon`, `sam3-box-fine`, `sam3-scribble-mask`, `sam3-exemplar-mask`; fresh named `agent-browser` session `pr-u4-6a925a5b5639`):
+  - **Image task flow**:
+    - Opened `ToolDock` preset menu (`tool-dock-presets`), verified `笔迹精修` (`scribble`) hidden without a selected native Mask, tested `ArrowDown` + `Escape` focus restoration back to `tool-dock-presets`, and selected `框选分割` (`sam3-box-polygon`).
+    - Dragged real box on canvas: verified real request URL `POST /api/v1/projects/{image_project_id}/ml-backends/{backend_b_id}/interactive-annotating` returned `200 OK` (Backend A received 0 requests); Backend B received `context.model_id="sam3-interactive-seg"`, `context.simplify_tolerance=1.5`, `context.output_geometry="polygon"`, `context.type="interactive_box"`.
+    - Accepted candidate via real `Enter` + `class-picker-popover` UI, verified persisted `polygon` annotation (`car`) via `GET /api/v1/tasks/{image_task_id}/annotations` (count `1`), verified Undo (API count `0`), Redo (API count `1`), and full reload readback (API count `1`, UI `1 已确认`).
+    - Verified 4-layer preference precedence & hotkey: saved Backend B user pref `simplify_tolerance=4.5`, activated `sam3-box-polygon` via advisory hotkey `Alt+Shift+Q` (`simplify_tolerance=1.5`), applied temp edit `3.2` (`恢复预设默认` shown), reset to `1.5`, and exited preset to restore user pref `4.5` untouched.
+    - **Mid-flight same-model preset switch**: injected 1.8 s server delay on `simplify_tolerance=1.5`, dragged box in `sam3-box-polygon`, switched `interactive-preset-select` to `sam3-box-fine` (same backend/model/prompt/geometry, `simplify_tolerance=0.4`) while request #1 was in flight, waited 2.4 s past request #1 completion on Backend B, confirmed `候选 0 / 0` / `等待提示` (stale candidate dropped and un-acceptable); cleared delay and confirmed fresh drag in `sam3-box-fine` sent `simplify_tolerance=0.4`.
+    - **Backend disablement + reload**: disabled Backend B on image project (`enabled=false`), reloaded Workbench, verified `tool-dock-presets` removed and normal `智能框` routed cleanly to Backend A (`simplify_tolerance=2`, `output_geometry="polygon"`, `200 OK`, `候选 1 / 1`).
+  - **Video current-frame flow**:
+    - Opened seeded `video-track` task (`smart-point.webm`, `1280×720`, `video.readyState=4`), verified `ToolDock` preset menu hides `笔迹精修` (`scribble`) and any `text` modes, selected `框选分割` (`sam3-box-polygon`).
+    - Dragged real box on current video frame: verified real request URL `POST /api/v1/projects/{video_project_id}/ml-backends/{backend_b_id}/interactive-annotating-frame` returned `200 OK` (Backend A received 0 requests); Backend B received `context.model_id="sam3-interactive-seg"`, `context.simplify_tolerance=1.5`, `context.output_geometry="polygon"`, `context.type="interactive_box"`.
+    - Accepted candidate via real UI, verified persisted `video_polygon` annotation (`car`) via API (`count=1`), Undo (`count=0`), Redo (`count=1`), and reload readback (`count=1`, UI `1 已确认`).
+  - **Themes, compact layout, console & UI Design Gate**:
+    - Inspected temporary screenshots across dark theme (settled preset menu + expanded `InteractiveToolBar`), light theme (expanded `InteractiveToolBar` + preset menu), compact viewport (`1100×720`), and dark video workbench: zero nested cards, zero redundant container borders/backgrounds/shadows, zero overflow/clipping, and **0 browser console / page errors** across all image and video flows.
+  - **Environment retirement receipt**: Closed `agent-browser` session `pr-u4-6a925a5b5639`, stopped live stack daemon, removed disposable `yoao-pr-u4-pg` / `yoao-pr-u4-redis` / `yoao-pr-u4-minio` containers, temp runtime directories, and `pr_u4_live_state.json`; verified `docker ps -a --filter name=yoao-pr-u4` and all 6 isolated ports (`15174, 18004, 18768, 18769, 19101, 19102`) empty.
+
+- **Comparison (`对照`)**:
+  - Environment: Apple Silicon macOS (14 CPUs; load avg before `2.54 2.27 2.34`, after `2.36 2.30 2.34`), production `apps/web/dist` (`vite preview`), fixed 60 Hz headless Chrome (`idle 3s` baseline: `180` frames, `p50=16.7 ms`, `p95=16.7 ms`, `p99=16.8 ms`, `max=16.8 ms`), same image task, same Backend B (`sam3-interactive-seg`, `output_geometry="polygon"`), collapsed `InteractiveToolBar` capsule.
+  - Protocol: 1 warmup pair (discarded) + 6 counterbalanced interleaved pairs (`ABBA`, 12 timed drags × 3.0 s continuous CDP mouse moves, `180` real `pointermove` + `180` `mousemove` events captured on Konva canvas per run, 12/12 real `interactive_box` requests verified on Backend B with `simplify_tolerance=4.5` normal vs `1.5` preset, 0 browser errors).
+  - Results:
+    - Normal `smart-box` (6 runs): `rAF P95` median **16.7 ms** (range `16.7–16.8 ms`; `mean` `16.665–16.756 ms`, `185–186` frames/run, `180` `pointermove`/run).
+    - Preset `sam3-box-polygon` (6 runs): `rAF P95` median **16.7 ms** (range `16.7–16.8 ms`; `mean` `16.666–16.757 ms`, `184–186` frames/run, `180` `pointermove`/run).
+    - Paired delta (`preset P95 − normal P95`): median **0.0 ms** (pairs: `[+0.1, 0.0, 0.0, 0.0, 0.0, 0.0] ms`).
+    - Gates: Preset P95 `16.7 ms <= 16.7 ms` (**PASS**); degradation `0.0 ms <= 1.5 ms` (**PASS**).
+  - Limiter note: No measurable difference; both sides sit on Chromium's fixed 60 Hz display vsync floor (`16.667 ms`, quantized to `0.1 ms` timer resolution, explaining the `16.7–16.8 ms` jitter matching the idle 3 s baseline) because PR-U4 does not touch the canvas pointer loop.
