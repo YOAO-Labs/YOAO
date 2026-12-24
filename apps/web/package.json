@@ -45,8 +45,7 @@
     "mask:webgpu-operation-bench": "node scripts/benchmark-mask-webgpu-operation.mjs",
     "mask:webgpu-separable-bench": "node scripts/benchmark-mask-webgpu-separable.mjs",
     "gen:avatars": "node scripts/gen-pixel-avatars.mjs",
-    "gen:icons": "node scripts/gen-product-icons.mjs",
-    "sync:official-plugins": "node scripts/sync-official-plugins.mjs"
+    "gen:icons": "node scripts/gen-product-icons.mjs"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",
