@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { apiErrorDetailMessage } from "@/api/client";
-import { mlBackendsApi, mlBackendSetupQueryKey, type MLBackendCapability } from "@/api/ml-backends";
+import {
+  mlBackendsApi,
+  mlBackendSetupQueryKey,
+  type InferenceUiModeV1,
+  type MLBackendCapability,
+} from "@/api/ml-backends";
 import { INTERACTIVE_ROUTE_PROMPT_IDS } from "@/api/generated/capabilityVocab.gen";
 
 export const INTERACTIVE_PROMPTS = INTERACTIVE_ROUTE_PROMPT_IDS;
@@ -15,6 +20,7 @@ export interface BackendCapEntry {
   prompts: Set<InteractivePrompt>;
   interactiveModels: Array<{
     id: string;
+    task?: string;
     prompts: Set<InteractivePrompt>;
     inputs: Set<string>;
     outputs: Set<string>;
@@ -28,6 +34,7 @@ export interface BackendCapEntry {
     textDrivenTrackers: Set<string>;
     maxWindowFrames: number | null;
   }>;
+  uiModes: InferenceUiModeV1[];
   textCapable: boolean;
   isInteractive: boolean;
   trackers: string[];
@@ -48,6 +55,7 @@ export function buildCapEntry(cap: MLBackendCapability | undefined): BackendCapE
       prompts,
       interactiveModels: [],
       videoModels: [],
+      uiModes: [],
       textCapable,
       isInteractive,
       trackers: [],
@@ -73,6 +81,7 @@ export function buildCapEntry(cap: MLBackendCapability | undefined): BackendCapE
       if (mInteractive) {
         interactiveModels.push({
           id: m.id,
+          task: m.task,
           prompts: new Set((m.supported_prompts ?? []).filter(isInteractivePrompt)),
           inputs: new Set(m.supported_inputs ?? []),
           outputs: new Set(m.supported_geometric_outputs ?? []),
@@ -133,6 +142,7 @@ export function buildCapEntry(cap: MLBackendCapability | undefined): BackendCapE
     prompts,
     interactiveModels,
     videoModels,
+    uiModes: Array.isArray(cap.ui_modes) ? cap.ui_modes : [],
     textCapable,
     isInteractive,
     trackers: [...trackers],
@@ -145,16 +155,19 @@ export type CapIndex = Record<string, BackendCapEntry>;
 
 export function capFingerprint(cap: MLBackendCapability | undefined): string {
   if (!cap) return "";
+  const uiModesSig =
+    Array.isArray(cap.ui_modes) && cap.ui_modes.length > 0 ? JSON.stringify(cap.ui_modes) : "";
   const models = Array.isArray(cap.models) ? cap.models : [];
   if (models.length > 0) {
-    return models
+    const modelSig = models
       .map(
         (m) =>
-          `${m.is_interactive ? 1 : 0}/${(m.supported_prompts ?? []).join(",")}/${(m.supported_inputs ?? []).join(",")}/${(m.supported_geometric_outputs ?? []).join(",")}/${(m.supported_trackers ?? []).join(",")}/${(m.text_driven_trackers ?? []).join(",")}/${m.max_window_frames ?? ""}`,
+          `${m.id}/${m.task ?? ""}/${m.is_interactive ? 1 : 0}/${(m.supported_prompts ?? []).join(",")}/${(m.supported_inputs ?? []).join(",")}/${(m.supported_geometric_outputs ?? []).join(",")}/${(m.supported_trackers ?? []).join(",")}/${(m.text_driven_trackers ?? []).join(",")}/${m.max_window_frames ?? ""}`,
       )
       .join(";");
+    return `${modelSig}#${uiModesSig}`;
   }
-  return `${cap.is_interactive === false ? 0 : 1}/${(cap.supported_prompts ?? []).join(",")}/${(cap.supported_inputs ?? []).join(",")}/${(cap.supported_geometric_outputs ?? []).join(",")}/${(cap.supported_trackers ?? []).join(",")}/${(cap.text_driven_trackers ?? []).join(",")}/${cap.max_window_frames ?? ""}`;
+  return `${cap.is_interactive === false ? 0 : 1}/${(cap.supported_prompts ?? []).join(",")}/${(cap.supported_inputs ?? []).join(",")}/${(cap.supported_geometric_outputs ?? []).join(",")}/${(cap.supported_trackers ?? []).join(",")}/${(cap.text_driven_trackers ?? []).join(",")}/${cap.max_window_frames ?? ""}#${uiModesSig}`;
 }
 
 export interface InteractiveRouteRequirement {
@@ -237,7 +250,7 @@ export function pickDefaultPreferred(
 
 export interface BackendRoutingArgs {
   projectId: string | null | undefined;
-  backends: Array<{ id: string; name: string }>;
+  backends: Array<{ id: string; name: string; state?: string }>;
   defaultBackendId: string | null;
   savedInteractiveBackendId?: string | null;
   onSaveInteractiveBackend: (id: string | null) => void;

@@ -213,6 +213,7 @@ export interface UseInteractiveAIArgs {
   mlBackendId: string | undefined | null;
   transport?: InteractiveTransport;
   cacheScope?: string | number;
+  sessionGeneration?: number;
   requestContextDefaults?: Record<string, unknown>;
 }
 
@@ -268,7 +269,7 @@ const defaultTransport: InteractiveTransport = ({
   mlBackendsApi.interactiveAnnotate(projectId, mlBackendId, { task_id: taskId, context }, signal);
 
 export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIReturn {
-  const { projectId, taskId, mlBackendId, cacheScope } = args;
+  const { projectId, taskId, mlBackendId, cacheScope, sessionGeneration = 0 } = args;
   const transport = args.transport ?? defaultTransport;
   const transportRef = useRef(transport);
   transportRef.current = transport;
@@ -364,6 +365,43 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     cache.clearAll();
   }, [mlBackendId, cache]);
 
+  const sessionKey = [
+    projectId ?? "",
+    taskId ?? "",
+    mlBackendId ?? "",
+    cacheScope ?? "",
+    sessionGeneration,
+  ].join("|");
+  const sessionKeyRef = useRef(sessionKey);
+  const sessionEpochRef = useRef(0);
+  if (sessionKeyRef.current !== sessionKey) {
+    sessionKeyRef.current = sessionKey;
+    sessionEpochRef.current += 1;
+    inflightRef.current += 1;
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    if (exemplarDebounceRef.current) {
+      clearTimeout(exemplarDebounceRef.current);
+      exemplarDebounceRef.current = null;
+    }
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (warmupAbortRef.current) {
+      warmupAbortRef.current.abort();
+      warmupAbortRef.current = null;
+    }
+    maskInputRef.current = null;
+    maskInputVariantSigRef.current = null;
+    lastFailedRequestRef.current = null;
+    pointSessionRef.current = [];
+    scribbleSessionRef.current = [];
+    exemplarSessionRef.current = [];
+    activeRefinementFamilyRef.current = null;
+    cache.clearAll();
+  }
+
   useEffect(() => {
     return () => {
       cancelPendingTimers();
@@ -433,6 +471,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       if (!projectId || !taskId || !mlBackendId) return;
       abortRef.current?.abort();
       const myInflight = ++inflightRef.current;
+      const myEpoch = sessionEpochRef.current;
       const baseDefaults =
         source === "exemplar"
           ? omitScoreThresholdKey(requestContextDefaultsRef.current)
@@ -482,7 +521,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
           context: requestContext,
           signal: controller.signal,
         });
-        if (myInflight !== inflightRef.current) return;
+        if (myInflight !== inflightRef.current || myEpoch !== sessionEpochRef.current) return;
         lastFailedRequestRef.current = null;
         maskInputRef.current = resp.mask_input_next ?? null;
         maskInputVariantSigRef.current = resp.mask_input_next ? variantSig : null;
@@ -512,7 +551,12 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
           });
         }
       } catch (err) {
-        if (controller.signal.aborted || myInflight !== inflightRef.current) return;
+        if (
+          controller.signal.aborted ||
+          myInflight !== inflightRef.current ||
+          myEpoch !== sessionEpochRef.current
+        )
+          return;
         retireCandidates(false, false);
         const formatted = formatPredictError(err);
         const msg = err instanceof Error ? err.message : String(err);
@@ -834,6 +878,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       warmedRef.current = null;
     }
     inflightRef.current++;
+    sessionEpochRef.current++;
     lastFailedRequestRef.current = null;
   }, [cancelPendingTimers, resetRefinementSession, resetExemplarSession, cache, retireCandidates]);
 
@@ -870,7 +915,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     return () => {
       cancel();
     };
-  }, [projectId, taskId, mlBackendId, cacheScope, cancel]);
+  }, [projectId, taskId, mlBackendId, cacheScope, sessionGeneration, cancel]);
 
   const sessionPoints = promptSession.kind === "point" ? promptSession.points : [];
   const sessionScribbles = promptSession.kind === "scribble" ? promptSession.strokes : [];

@@ -227,4 +227,93 @@ describe("useMLCapabilities paramsSchema resolution", () => {
     expect(isWorkbenchToolIconId("smart-box")).toBe(true);
     expect(isWorkbenchToolIconId("not-a-host-icon")).toBe(false);
   });
+
+  it("enforces strict boundModelId without falling back to preferredModelId, session selection, or models[0]", async () => {
+    const capability: MLBackendCapability = {
+      name: "SAM Suite",
+      supported_prompts: ["point", "interactive_box"],
+      models: [
+        {
+          id: "sam-first",
+          task: "interactive_seg",
+          is_interactive: true,
+          supported_prompts: ["point"],
+          supported_inputs: ["point_prompt"],
+          supported_geometric_outputs: ["polygon"],
+          params: {
+            type: "object",
+            properties: { first_param: { type: "number", default: 1 } },
+          },
+        },
+        {
+          id: "sam-second",
+          task: "interactive_seg",
+          is_interactive: true,
+          supported_prompts: ["interactive_box"],
+          supported_inputs: ["bbox_prompt"],
+          supported_geometric_outputs: ["mask"],
+          params: {
+            type: "object",
+            properties: { second_param: { type: "number", default: 2 } },
+          },
+        },
+      ],
+    };
+    vi.spyOn(mlBackendsApi, "setup").mockResolvedValue(capability);
+
+    const { result, rerender } = renderHook(
+      ({ boundModelId }: { boundModelId: string | null | undefined }) =>
+        useMLCapabilities("proj-1", "backend-strict", "sam-first", null, boundModelId),
+      { initialProps: { boundModelId: "sam-second" as string | null | undefined }, wrapper },
+    );
+
+    await waitFor(() => expect(result.current.capability).toBeDefined());
+    expect(result.current.activeModelId).toBe("sam-second");
+    expect(result.current.prompts).toEqual(["interactive_box"]);
+    expect(result.current.paramsSchema?.properties).toHaveProperty("second_param");
+
+    rerender({ boundModelId: "missing-model" });
+    expect(result.current.activeModel).toBeUndefined();
+    expect(result.current.activeModelId).toBeUndefined();
+    expect(result.current.prompts).toEqual([]);
+    expect(result.current.inputs).toEqual([]);
+    expect(result.current.paramsSchema).toBeUndefined();
+  });
+
+  it("scopes session selectedModelId per backendId so switching backends never leaks selection", async () => {
+    const capA: MLBackendCapability = {
+      name: "Backend A",
+      supported_prompts: ["point"],
+      models: [
+        { id: "shared-model-1", is_interactive: true, supported_prompts: ["point"] },
+        { id: "shared-model-2", is_interactive: true, supported_prompts: ["point"] },
+      ],
+    };
+    const capB: MLBackendCapability = {
+      name: "Backend B",
+      supported_prompts: ["point"],
+      models: [
+        { id: "shared-model-1", is_interactive: true, supported_prompts: ["point"] },
+        { id: "shared-model-2", is_interactive: true, supported_prompts: ["point"] },
+      ],
+    };
+    vi.spyOn(mlBackendsApi, "setup").mockImplementation(async (_projectId, backendId) =>
+      backendId === "backend-a" ? capA : capB,
+    );
+
+    const { result, rerender } = renderHook(
+      ({ backendId }: { backendId: string }) => useMLCapabilities("proj-1", backendId),
+      { initialProps: { backendId: "backend-a" }, wrapper },
+    );
+
+    await waitFor(() => expect(result.current.activeModelId).toBe("shared-model-1"));
+    act(() => {
+      result.current.setActiveModelId("shared-model-2");
+    });
+    expect(result.current.activeModelId).toBe("shared-model-2");
+
+    rerender({ backendId: "backend-b" });
+    await waitFor(() => expect(result.current.capability?.name).toBe("Backend B"));
+    expect(result.current.activeModelId).toBe("shared-model-1");
+  });
 });

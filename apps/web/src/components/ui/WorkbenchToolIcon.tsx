@@ -1,4 +1,7 @@
+import { useState, type CSSProperties } from "react";
 import { motion, useReducedMotion, type Transition } from "motion/react";
+import type { InferenceUiModeIcon } from "@/api/ml-backends";
+import styles from "./WorkbenchToolIcon.module.css";
 
 export type WorkbenchToolAccentGroup = "draw" | "ai" | "track" | "threed";
 
@@ -101,6 +104,89 @@ export function StaticToolIcon({
   group?: WorkbenchToolAccentGroup;
 }) {
   return <WorkbenchToolIcon id={id} group={group} size={size} className={className} />;
+}
+
+const HOSTED_PLUGIN_SVG_ICON_URL_RE = /^\/api\/v1\/plugins\/icons\/[0-9a-f]{64}\.svg$/;
+
+export function isHostedPluginSvgIconUrl(url: string | null | undefined): url is string {
+  return typeof url === "string" && HOSTED_PLUGIN_SVG_ICON_URL_RE.test(url);
+}
+
+export interface InteractivePresetIconProps {
+  icon: InferenceUiModeIcon;
+  fallbackToolId: WorkbenchToolIconId;
+  group?: WorkbenchToolAccentGroup;
+  size?: number;
+  active?: boolean;
+  hovered?: boolean;
+  className?: string;
+}
+
+export function InteractivePresetIcon({
+  icon,
+  fallbackToolId,
+  group = "ai",
+  size = 18,
+  active = false,
+  hovered = false,
+  className,
+}: InteractivePresetIconProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  if (icon.kind === "host") {
+    const hostId = isWorkbenchToolIconId(icon.id) ? icon.id : fallbackToolId;
+    return (
+      <WorkbenchToolIcon
+        id={hostId}
+        group={group}
+        size={size}
+        active={active}
+        hovered={hovered}
+        className={className}
+      />
+    );
+  }
+
+  const iconUrl = icon.icon_url;
+  if (!isHostedPluginSvgIconUrl(iconUrl) || failedUrl === iconUrl) {
+    return (
+      <WorkbenchToolIcon
+        id={fallbackToolId}
+        group={group}
+        size={size}
+        active={active}
+        hovered={hovered}
+        className={className}
+      />
+    );
+  }
+
+  const maskStyle = {
+    "--preset-icon-size": `${size}px`,
+    "--preset-icon-url": `url("${iconUrl}")`,
+  } as CSSProperties;
+
+  return (
+    <span
+      aria-hidden="true"
+      data-preset-icon-kind="plugin_svg"
+      data-preset-icon-url={iconUrl}
+      className={`${styles.presetMaskHost} ${className ?? ""}`}
+      // eslint-disable-next-line no-restricted-syntax
+      style={maskStyle}
+    >
+      <span className={styles.presetMaskGlyph} data-preset-icon-mask="" />
+      <img
+        src={iconUrl}
+        alt=""
+        aria-hidden="true"
+        data-preset-icon-probe=""
+        className={styles.presetMaskProbe}
+        onLoad={() => setFailedUrl(null)}
+        onError={() => setFailedUrl(iconUrl)}
+      />
+    </span>
+  );
 }
 
 export function WorkbenchToolIcon({

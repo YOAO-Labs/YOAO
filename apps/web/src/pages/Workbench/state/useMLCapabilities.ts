@@ -55,6 +55,7 @@ export function useMLCapabilities(
     requiredInputs: string[];
     output: string;
   } | null,
+  boundModelId?: string | null,
 ): MLCapabilitiesResult {
   const enabled = Boolean(projectId && backendId);
   const query = useQuery({
@@ -85,16 +86,31 @@ export function useMLCapabilities(
     );
   }, [allModels, requirement]);
 
-  const [selectedModelId, setSelectedModelId] = useState<string | undefined>(undefined);
+  const [selectedModelByBackend, setSelectedModelByBackend] = useState<Record<string, string>>({});
+  const selectedModelId = backendId ? selectedModelByBackend[backendId] : undefined;
+  const setActiveModelId = useCallback(
+    (id: string) => {
+      if (!backendId) return;
+      setSelectedModelByBackend((prev) =>
+        prev[backendId] === id ? prev : { ...prev, [backendId]: id },
+      );
+    },
+    [backendId],
+  );
   const activeModel = useMemo<MLModelCapability | undefined>(() => {
     if (models.length === 0) return undefined;
+    if (boundModelId != null) {
+      return models.find((m) => m.id === boundModelId);
+    }
     const bySession = selectedModelId ? models.find((m) => m.id === selectedModelId) : undefined;
     const byPref = preferredModelId ? models.find((m) => m.id === preferredModelId) : undefined;
     return bySession ?? byPref ?? pickDefaultModel(models);
-  }, [models, selectedModelId, preferredModelId]);
+  }, [models, boundModelId, selectedModelId, preferredModelId]);
+
+  const isBoundModelMissing = boundModelId != null && !activeModel;
 
   let prompts: string[];
-  if (query.isError) {
+  if (query.isError || isBoundModelMissing) {
     prompts = [];
   } else if (activeModel && Array.isArray(activeModel.supported_prompts)) {
     prompts = activeModel.supported_prompts;
@@ -113,10 +129,14 @@ export function useMLCapabilities(
     prompts = [];
   }
 
-  const paramsSchema = hasNonEmptyParamsSchema(activeModel?.params)
-    ? activeModel.params
-    : capability?.params;
-  const inputs = activeModel?.supported_inputs ?? capability?.supported_inputs ?? [];
+  const paramsSchema = isBoundModelMissing
+    ? undefined
+    : hasNonEmptyParamsSchema(activeModel?.params)
+      ? activeModel.params
+      : capability?.params;
+  const inputs = isBoundModelMissing
+    ? []
+    : (activeModel?.supported_inputs ?? capability?.supported_inputs ?? []);
 
   return {
     prompts,
@@ -136,7 +156,7 @@ export function useMLCapabilities(
     models,
     activeModel,
     activeModelId: activeModel?.id,
-    setActiveModelId: setSelectedModelId,
+    setActiveModelId,
     hasMultipleModels: models.length > 1,
   };
 }

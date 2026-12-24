@@ -1,0 +1,30 @@
+.presetMaskHost {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: var(--preset-icon-size);
+  height: var(--preset-icon-size);
+}
+
+.presetMaskGlyph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: currentColor;
+  -webkit-mask-image: var(--preset-icon-url);
+  mask-image: var(--preset-icon-url);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.presetMaskProbe {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

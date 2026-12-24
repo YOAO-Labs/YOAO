@@ -264,4 +264,93 @@ describe("useInteractiveAI requestContextDefaults param forwarding", () => {
     });
     expect(sentContexts[2]).not.toHaveProperty("score_threshold");
   });
+
+  it("drops late responses, clears candidates, cache, retry state, and mask_input when sessionGeneration bumps even with identical prompt and model", async () => {
+    let resolveFirst!: (resp: InteractiveAnnotateResponse) => void;
+    let rejectSecond!: (err: Error) => void;
+    const sentContexts: Record<string, unknown>[] = [];
+    const transport: InteractiveTransport = ({ context }) => {
+      sentContexts.push(context);
+      if (sentContexts.length === 1) {
+        return new Promise<InteractiveAnnotateResponse>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      if (sentContexts.length === 2) {
+        return new Promise<InteractiveAnnotateResponse>((_resolve, reject) => {
+          rejectSecond = reject;
+        });
+      }
+      return Promise.resolve({
+        ...okResponse(),
+        mask_input_next: "session-mask-gen-3",
+      });
+    };
+
+    const defaults = {
+      model_id: "sam3-interactive-seg",
+      output_geometry: "polygon",
+      simplify_tolerance: 1.5,
+    };
+
+    const { result, rerender } = renderHook(
+      ({ sessionGeneration }: { sessionGeneration: number }) =>
+        useInteractiveAI({
+          projectId: "proj-1",
+          taskId: "task-1",
+          mlBackendId: "backend-1",
+          transport,
+          sessionGeneration,
+          requestContextDefaults: defaults,
+        }),
+      { initialProps: { sessionGeneration: 0 } },
+    );
+
+    act(() => {
+      result.current.runBbox([0.1, 0.1, 0.5, 0.5]);
+    });
+    expect(result.current.isRunning).toBe(true);
+
+    rerender({ sessionGeneration: 1 });
+    expect(result.current.isRunning).toBe(false);
+    expect(result.current.candidates).toEqual([]);
+
+    await act(async () => {
+      resolveFirst({
+        ...okResponse(),
+        mask_input_next: "stale-mask-from-gen-0",
+      });
+    });
+    expect(result.current.candidates).toEqual([]);
+    expect(result.current.canAcceptCandidates).toBe(false);
+
+    act(() => {
+      result.current.runBbox([0.1, 0.1, 0.5, 0.5]);
+    });
+    expect(sentContexts).toHaveLength(2);
+    expect(sentContexts[1]).not.toHaveProperty("mask_input");
+
+    rerender({ sessionGeneration: 2 });
+    await act(async () => {
+      rejectSecond(new Error("late failure from gen 1"));
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.canRetry).toBe(false);
+
+    await act(async () => {
+      result.current.runBbox([0.1, 0.1, 0.5, 0.5]);
+    });
+    expect(sentContexts).toHaveLength(3);
+    expect(result.current.candidates).toHaveLength(1);
+
+    rerender({ sessionGeneration: 3 });
+    expect(result.current.candidates).toEqual([]);
+    expect(result.current.canAcceptCandidates).toBe(false);
+
+    await act(async () => {
+      result.current.runBbox([0.1, 0.1, 0.5, 0.5]);
+    });
+    expect(sentContexts).toHaveLength(4);
+    expect(sentContexts[3]).not.toHaveProperty("mask_input");
+  });
 });
