@@ -205,6 +205,7 @@ export function resolveInferencePluginSummary(
     display_name: inst.manifest.display_name ?? null,
     description: inst.manifest.description ?? null,
     homepage: inst.manifest.homepage ?? null,
+    icon_url: inst.icon_url ?? null,
     source_tier: inst.source_tier ?? "third_party",
     execution_mode: executionMode,
     status: inst.status,

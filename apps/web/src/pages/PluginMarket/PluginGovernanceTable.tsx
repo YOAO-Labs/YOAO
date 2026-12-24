@@ -36,6 +36,7 @@ import { Icon } from "@/components/ui/Icon";
 import { listStyles } from "@/components/ui/listStyles";
 import { SearchInput } from "@/components/ui/SearchInput";
 
+import { PluginBrandMark } from "./PluginBrandMark";
 import {
   EXTENSION_POINT_LABELS,
   PartialSourceAlert,
@@ -530,23 +531,26 @@ function GovernanceTableRow({
   return (
     <TableRow>
       <TableCell>
-        <div className="flex min-w-0 max-w-[280px] flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onOpenDetail}
-              className="min-w-0 truncate border-0 bg-transparent p-0 text-left text-sm font-medium text-foreground hover:underline"
-            >
-              {entry.displayName}
-            </button>
-            <CopyValueButton
-              value={entry.primaryId}
-              kind="id"
-              label={`复制实例主键：${entry.displayName}`}
-            />
-          </div>
-          <div className="min-w-0 break-all font-mono text-xs text-muted-foreground">
-            {entry.pluginId} · v{entry.version} · r{entry.revision}
+        <div className="flex min-w-0 max-w-[280px] items-center gap-2">
+          <PluginBrandMark category={entry.extensionPoint} iconSrc={entry.iconUrl} size="sm" />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenDetail}
+                className="min-w-0 truncate border-0 bg-transparent p-0 text-left text-sm font-medium text-foreground hover:underline"
+              >
+                {entry.displayName}
+              </button>
+              <CopyValueButton
+                value={entry.primaryId}
+                kind="id"
+                label={`复制实例主键：${entry.displayName}`}
+              />
+            </div>
+            <div className="min-w-0 break-all font-mono text-xs text-muted-foreground">
+              {entry.pluginId} · v{entry.version} · r{entry.revision}
+            </div>
           </div>
         </div>
       </TableCell>

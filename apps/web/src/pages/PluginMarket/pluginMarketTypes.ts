@@ -24,6 +24,8 @@ import type { UrlStateCodec } from "@/hooks/useUrlFilterState";
 import { useAuthStore } from "@/stores/authStore";
 import type { PlatformRole } from "@/types";
 
+import { resolveBuiltinNotificationIconSrc } from "./officialPluginCatalog";
+
 export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
@@ -88,6 +90,7 @@ export interface PublicBackendPluginStatusItem {
   display_name: string;
   description: string | null;
   homepage: string | null;
+  icon_url?: string | null;
   source_tier: PluginSourceTier;
   status: RawBackendPluginStatus;
   capabilities: readonly string[];
@@ -108,6 +111,7 @@ export interface TrainerPluginRecord {
   display_name: string;
   description: string | null;
   homepage: string | null;
+  icon_url?: string | null;
   publisher: string | null;
   license: string | null;
   source_tier: ExternalPluginSourceTier;
@@ -707,6 +711,7 @@ export interface InstalledPluginBase {
   displayName: string;
   description: string | null;
   homepage: string | null;
+  iconUrl: string | null;
   publisher: string;
   license: string;
   sourceTier: PluginSourceTier;
@@ -862,6 +867,7 @@ export function normalizeInstalledPlugins(input: {
       displayName: summary.display_name ?? summary.plugin_id,
       description: summary.description ?? null,
       homepage: summary.homepage ?? null,
+      iconUrl: summary.icon_url ?? inst.icon_url ?? null,
       publisher: inst.manifest.publisher,
       license: inst.manifest.license,
       sourceTier: summary.source_tier,
@@ -900,6 +906,7 @@ export function normalizeInstalledPlugins(input: {
       displayName: trainer.display_name,
       description: trainer.description,
       homepage: trainer.homepage,
+      iconUrl: trainer.icon_url ?? null,
       publisher: trainer.publisher ?? "unspecified",
       license: trainer.license ?? "unspecified",
       sourceTier: trainer.source_tier,
@@ -943,6 +950,7 @@ export function normalizeInstalledPlugins(input: {
       displayName: fmt.display_name,
       description: fmt.description ?? null,
       homepage: fmt.homepage ?? null,
+      iconUrl: fmt.icon_url ?? null,
       publisher: sourceTier === "official" ? "YOAO Labs" : "第三方团队",
       license: "Apache-2.0",
       sourceTier,
@@ -987,6 +995,7 @@ export function normalizeInstalledPlugins(input: {
       displayName: ch.display_name,
       description: ch.description,
       homepage: ch.homepage,
+      iconUrl: resolveBuiltinNotificationIconSrc(ch.channel_id) ?? null,
       publisher: ch.source_tier === "official" ? "YOAO Labs" : "企业自建集成",
       license: "MIT",
       sourceTier: ch.source_tier,

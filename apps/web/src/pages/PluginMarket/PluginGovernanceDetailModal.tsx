@@ -31,6 +31,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 
 import { useInferenceReadiness } from "../ModelMarket/useGlobalRegistry";
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
+import { PluginBrandMark } from "./PluginBrandMark";
 import { InstanceReturnPathDiagnosticsSection } from "./InstanceReturnPathDiagnosticsSection";
 import { InferenceReadinessChecklist } from "./InferenceReadinessChecklist";
 import { InferenceUpdateSection } from "./InferenceUpdateSection";
@@ -1013,6 +1014,7 @@ export function GovernanceInstanceDetailModal({
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
+          <PluginBrandMark category={entry.extensionPoint} iconSrc={entry.iconUrl} size="md" />
           <Badge variant={entry.sourceTier === "official" ? "accent" : "outline"}>
             {formatSourceTierBadgeLabel(entry.sourceTier)}
           </Badge>

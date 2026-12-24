@@ -26,6 +26,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
 import { parseStrictJsonObject } from "./pluginCanonicalHash";
+import { PluginBrandMark } from "./PluginBrandMark";
 import type { StaticCatalogPluginManifest } from "./pluginMarketTypes";
 import {
   buildLocalizedMarkdown,
@@ -526,21 +527,32 @@ export function UrlPluginInstallModal({
             {outcome && outcome.ok && outcome.manifest && (
               <div className="flex flex-col gap-3 border-t border-border pt-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-foreground">
-                        {outcome.manifest.display_name}
-                      </span>
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <PluginBrandMark
+                      category={
+                        outcome.manifest.extension_point === "theme"
+                          ? "ui_theme"
+                          : outcome.manifest.extension_point
+                      }
+                      iconSrc={outcome.icon_url}
+                      size="md"
+                    />
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-foreground">
+                          {outcome.manifest.display_name}
+                        </span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          v{outcome.manifest.version}
+                        </span>
+                        <Badge variant={outcome.needs_approval ? "warning" : "success"} dot>
+                          {outcome.needs_approval ? "添加后在详情页部署" : "纯数据免审批"}
+                        </Badge>
+                      </div>
                       <span className="font-mono text-xs text-muted-foreground">
-                        v{outcome.manifest.version}
+                        {outcome.manifest.plugin_id} · {outcome.manifest.protocol_version}
                       </span>
-                      <Badge variant={outcome.needs_approval ? "warning" : "success"} dot>
-                        {outcome.needs_approval ? "添加后在详情页部署" : "纯数据免审批"}
-                      </Badge>
                     </div>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {outcome.manifest.plugin_id} · {outcome.manifest.protocol_version}
-                    </span>
                   </div>
                   {outcome.content_hash && (
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">

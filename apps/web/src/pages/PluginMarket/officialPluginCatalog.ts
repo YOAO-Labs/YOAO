@@ -8,6 +8,31 @@ import wecomIconUrl from "@/assets/plugin-icons/wecom-dm.svg";
 
 import type { StaticCatalogPluginManifest } from "./pluginMarketTypes";
 
+const BUILTIN_NOTIFICATION_ICON_MAP: Readonly<Record<string, string>> = {
+  feishu_dm: feishuIconUrl,
+  "yoao-feishu-dm": feishuIconUrl,
+  dingtalk_dm: dingtalkIconUrl,
+  "yoao-dingtalk-dm": dingtalkIconUrl,
+  wecom_dm: wecomIconUrl,
+  "yoao-wecom-dm": wecomIconUrl,
+  personal_feishu_webhook: feishuIconUrl,
+  personal_dingtalk_webhook: dingtalkIconUrl,
+  personal_wecom_webhook: wecomIconUrl,
+  personal_wxpusher: wechatPushIconUrl,
+  personal_serverchan: wechatPushIconUrl,
+  personal_bark: barkIconUrl,
+  personal_slack_webhook: slackIconUrl,
+  personal_generic_webhook: webhookIconUrl,
+};
+
+export function resolveBuiltinNotificationIconSrc(
+  channelId: string | null | undefined,
+): string | undefined {
+  const key = channelId?.trim().toLowerCase();
+  if (!key) return undefined;
+  return BUILTIN_NOTIFICATION_ICON_MAP[key];
+}
+
 export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
   {
     catalogId: "yoao.theme.github",
@@ -22,7 +47,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "托管于 YOAO-Plugins 的 GitHub Primer 明暗双色官方主题，自动跟随平台明暗切换，保留高清晰度界面层次与零画布色干扰。",
     capabilities: ["明暗双色自适应", "GitHub Primer", "WCAG 2.2 AA"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github",
-    brandIconSrc: "/plugin-icons/github.svg",
     themePayload: {
       baseAppearance: "light",
       tokens: {
@@ -94,7 +118,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "托管于 YOAO-Plugins 的经典 Gruvbox 暖复古双模主题，日间暖羊皮纸抗眩光、夜间暖炭黑低蓝光，自动跟随明暗切换。",
     capabilities: ["明暗双色自适应", "Gruvbox 暖复古", "WCAG 2.2 AA"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/gruvbox",
-    brandIconSrc: "/plugin-icons/gruvbox.png",
     themePayload: {
       baseAppearance: "dark",
       tokens: {
@@ -166,7 +189,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "托管于 YOAO-Plugins 的 Catppuccin Latte（亮色）与 Mocha（暗色）双模柔和粉彩主题，兼顾现代质感与柔和视觉节奏。",
     capabilities: ["明暗双色自适应", "Latte / Mocha", "WCAG 2.2 AA"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/catppuccin",
-    brandIconSrc: "/plugin-icons/catppuccin.png",
     themePayload: {
       baseAppearance: "dark",
       tokens: {
@@ -238,7 +260,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "托管于 YOAO-Plugins 的极地蓝灰 Nord Snow Storm（亮色）与 Polar Night（暗色）双模主题，适合高密度点云与视频质检。",
     capabilities: ["明暗双色自适应", "Nord 极地蓝灰", "WCAG 2.2 AA"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/nord",
-    brandIconSrc: "/plugin-icons/nord.png",
     themePayload: {
       baseAppearance: "dark",
       tokens: {
@@ -644,7 +665,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     capabilities: ["图像矩形与多边形", "流式导入导出 (>32 MiB)", "零 Docker 一键启用"],
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/format-adapter/labelme-json",
-    brandIconSrc: "/plugin-icons/labelme-json.png",
     backendBinding: {
       extensionPoint: "format_adapter",
       matchPluginIds: ["labelme-json", "yoao.format.labelme-json"],
@@ -666,7 +686,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "基于原生 LibreYOLO（YOLOv9 t/s/m/c）的目标检测推理插件，不依赖 Ultralytics，支持受控训练权重回流与 GPU 生命周期仲裁。",
     capabilities: ["图像目标检测", "受控模型回流", "受控样本评估", "MIT 许可"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/libreyolo",
-    brandIconSrc: "/plugin-icons/libreyolo.png",
     backendBinding: {
       extensionPoint: "inference",
       matchPluginIds: ["libreyolo", "yoao.libreyolo"],
@@ -697,7 +716,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "基于 Ultralytics YOLO 的多任务推理插件，覆盖目标检测、实例分割、姿态估计、旋转框（OBB）、开放词汇检测分割、视觉示例交互与视频跟踪。",
     capabilities: ["检测 / 分割 / 姿态 / OBB", "开放词汇与视觉示例", "受控模型回流"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/yolo",
-    brandIconSrc: "/plugin-icons/yolo.svg",
     backendBinding: {
       extensionPoint: "inference",
       matchPluginIds: ["yolo", "yolo-backend", "ultralytics-inference"],
@@ -725,7 +743,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "基于 RapidOCR（ONNX）的轻量 OCR 推理插件，支持票据与场景图像的文本检测、文本识别与端到端识别。",
     capabilities: ["文本检测", "文本识别", "端到端 OCR", "CPU / ONNX 轻量运行"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/rapidocr",
-    brandIconSrc: "/plugin-icons/rapidocr.png",
     backendBinding: {
       extensionPoint: "inference",
       matchPluginIds: ["rapidocr", "yoao.rapidocr"],
@@ -753,7 +770,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "基于 ONNX Tools 的两阶段车辆属性推理插件，支持道路场景车辆检测与车型、车身颜色属性联合分类。",
     capabilities: ["两阶段车辆检测", "车型与颜色属性分类", "ONNX Runtime 加速"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/onnxtools",
-    brandIconSrc: "/plugin-icons/onnxtools.svg",
     backendBinding: {
       extensionPoint: "inference",
       matchPluginIds: ["onnxtools", "yoao.onnxtools"],
@@ -781,7 +797,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "结合 GroundingDINO 与 SAM 2.1 的开放词汇目标检测、点/框交互式图像分割与长视频掩码跟踪推理插件。",
     capabilities: ["开放词汇检测", "交互式掩码分割", "视频目标跟踪"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/grounded-sam2",
-    brandIconSrc: "/plugin-icons/grounded-sam2.svg",
     backendBinding: {
       extensionPoint: "inference",
       matchPluginIds: ["grounded-sam2", "yoao.grounded-sam2"],
@@ -808,7 +823,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     summary: "基于 SAM 3 与 SAM 3.1 的文本提示检测分割、交互式掩码精修及视频时序跟踪推理插件。",
     capabilities: ["文本提示分割", "交互式分割", "视频时序跟踪"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/sam3",
-    brandIconSrc: "/plugin-icons/sam3.svg",
     backendBinding: {
       extensionPoint: "inference",
       matchPluginIds: ["sam3", "yoao.sam3"],
@@ -836,7 +850,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "基于 yoao-trainer/v1 协议的断网沙箱训练器，支持 YOLOv8 / YOLO11 / YOLO26 检测与实例分割训练及离线 CPU 增强预览。",
     capabilities: ["断网容器隔离训练", "CPU 增强预览", "受控权重导出"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/trainer/ultralytics",
-    brandIconSrc: "/plugin-icons/trainer-ultralytics.svg",
     backendBinding: {
       extensionPoint: "trainer",
       matchPluginIds: ["yoao.trainer.ultralytics", "ultralytics-trainer"],
@@ -873,7 +886,6 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       "MIT 许可、无 Ultralytics 依赖的 LibreYOLO9 目标检测训练器插件，训练权重经试跑核验后可直接回流至 LibreYOLO 推理插件。",
     capabilities: ["MIT 许可无传染", "容器 / 本地隔离进程", "训练到推理闭环"],
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/trainer/libreyolo",
-    brandIconSrc: "/plugin-icons/trainer-libreyolo.png",
     backendBinding: {
       extensionPoint: "trainer",
       matchPluginIds: ["yoao.trainer.libreyolo", "libreyolo-trainer"],

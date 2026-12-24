@@ -15,6 +15,8 @@ import { Icon } from "@/components/ui/Icon";
 import { SearchInput } from "@/components/ui/SearchInput";
 
 import { CatalogPluginCard } from "./CatalogPluginCard";
+import { resolveBuiltinNotificationIconSrc } from "./officialPluginCatalog";
+import { PluginBrandMark } from "./PluginBrandMark";
 import type { PluginPowerSwitchState } from "./PluginDetailView";
 import {
   formatSourceTierFilterLabel,
@@ -253,7 +255,11 @@ export function PluginCatalogView({
       <div className="flex flex-col gap-2">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <Icon name="bell" size={16} className="shrink-0 text-foreground" />
+            <PluginBrandMark
+              category="notification_channel"
+              iconSrc={resolveBuiltinNotificationIconSrc(ch.channel_id)}
+              size="md"
+            />
             <h3 className="m-0 truncate text-sm font-semibold text-foreground">
               {ch.display_name}
             </h3>

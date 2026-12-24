@@ -20,6 +20,8 @@ import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { SearchInput } from "@/components/ui/SearchInput";
 
+import { resolveBuiltinNotificationIconSrc } from "./officialPluginCatalog";
+import { PluginBrandMark } from "./PluginBrandMark";
 import {
   EXTENSION_POINT_LABELS,
   RUNTIME_KIND_LABELS,
@@ -246,13 +248,25 @@ export function ProjectAdminInstancesTab({
               return (
                 <TableRow key={key}>
                   <TableCell>
-                    <div className="flex min-w-0 max-w-[280px] flex-col gap-0.5">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {item.display_name}
-                      </span>
-                      <span className="break-all font-mono text-xs text-muted-foreground">
-                        {item.plugin_id} · v{item.version} · r{item.revision}
-                      </span>
+                    <div className="flex min-w-0 max-w-[280px] items-center gap-2">
+                      <PluginBrandMark
+                        category={item.extension_point}
+                        iconSrc={
+                          item.icon_url ??
+                          (item.extension_point === "notification_channel"
+                            ? resolveBuiltinNotificationIconSrc(item.plugin_id)
+                            : null)
+                        }
+                        size="sm"
+                      />
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {item.display_name}
+                        </span>
+                        <span className="break-all font-mono text-xs text-muted-foreground">
+                          {item.plugin_id} · v{item.version} · r{item.revision}
+                        </span>
+                      </div>
                     </div>
                   </TableCell>
 

@@ -27,6 +27,8 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
+import { resolveBuiltinNotificationIconSrc } from "./officialPluginCatalog";
+import { PluginBrandMark } from "./PluginBrandMark";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
 import { PluginInferenceRuntimeSection } from "./PluginInferenceRuntimeSection";
 import { ManualAndOfflineInstallPanel } from "./ManualAndOfflineInstallPanel";
@@ -842,6 +844,11 @@ export function PluginDetailView({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
+              <PluginBrandMark
+                category={item.category}
+                iconSrc={item.brandIconSrc ?? backendMatch?.icon_url ?? null}
+                size="lg"
+              />
               <div className="m-0 text-heading font-semibold text-foreground">
                 {item.displayName}
               </div>
@@ -1298,13 +1305,20 @@ export function PluginDetailView({
                             return (
                               <TableRow key={entry.uid}>
                                 <TableCell>
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="text-sm font-medium text-foreground">
-                                      {entry.displayName}
-                                    </span>
-                                    <span className="font-mono text-xs text-muted-foreground">
-                                      {entry.pluginId} · v{entry.version} · r{entry.revision}
-                                    </span>
+                                  <div className="flex items-center gap-2">
+                                    <PluginBrandMark
+                                      category={entry.extensionPoint}
+                                      iconSrc={entry.iconUrl}
+                                      size="sm"
+                                    />
+                                    <div className="flex min-w-0 flex-col gap-0.5">
+                                      <span className="text-sm font-medium text-foreground">
+                                        {entry.displayName}
+                                      </span>
+                                      <span className="font-mono text-xs text-muted-foreground">
+                                        {entry.pluginId} · v{entry.version} · r{entry.revision}
+                                      </span>
+                                    </div>
                                   </div>
                                 </TableCell>
                                 <TableCell>
@@ -1396,13 +1410,25 @@ export function PluginDetailView({
                             return (
                               <TableRow key={key}>
                                 <TableCell>
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="text-sm font-medium text-foreground">
-                                      {inst.display_name}
-                                    </span>
-                                    <span className="font-mono text-xs text-muted-foreground">
-                                      {inst.plugin_id} · v{inst.version} · r{inst.revision}
-                                    </span>
+                                  <div className="flex items-center gap-2">
+                                    <PluginBrandMark
+                                      category={inst.extension_point}
+                                      iconSrc={
+                                        inst.icon_url ??
+                                        (inst.extension_point === "notification_channel"
+                                          ? resolveBuiltinNotificationIconSrc(inst.plugin_id)
+                                          : null)
+                                      }
+                                      size="sm"
+                                    />
+                                    <div className="flex min-w-0 flex-col gap-0.5">
+                                      <span className="text-sm font-medium text-foreground">
+                                        {inst.display_name}
+                                      </span>
+                                      <span className="font-mono text-xs text-muted-foreground">
+                                        {inst.plugin_id} · v{inst.version} · r{inst.revision}
+                                      </span>
+                                    </div>
                                   </div>
                                 </TableCell>
                                 <TableCell>

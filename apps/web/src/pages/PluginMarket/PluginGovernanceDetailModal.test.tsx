@@ -258,6 +258,7 @@ function makeTrainerEntry(
     license: "Apache-2.0",
     description: "Demo trainer plugin",
     homepage: null,
+    iconUrl: null,
     sourceTier: "third_party",
     runtimeKind: executionMode,
     rawStatus: status,

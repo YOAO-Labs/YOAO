@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -11,51 +11,20 @@ import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Switch } from "@/components/shadcn/ui/switch";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Icon, type IconName } from "@/components/ui/Icon";
+import { Icon } from "@/components/ui/Icon";
 
 import { FormatMediaBadges } from "./BuiltinFormatVariants";
+import { PluginBrandMark } from "./PluginBrandMark";
 import type { PluginPowerSwitchState } from "./PluginDetailView";
 import { STATUS_BADGE_META } from "./PluginMarketModals";
 import {
   formatSourceTierBadgeLabel,
   type BackendExtensionPoint,
-  type PluginCategory,
   type PluginDetailTab,
   type PublicBackendPluginStatusItem,
   type StaticCatalogPluginManifest,
   type UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
-
-const PURPOSE_FALLBACK_ICONS: Record<PluginCategory, IconName> = {
-  ui_theme: "brush",
-  workbench_preset: "key",
-  notification_channel: "bell",
-  inference: "cpu",
-  trainer: "brain",
-  format_adapter: "layers",
-};
-
-function PluginBrandMark({ item }: { item: StaticCatalogPluginManifest }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-background dark:bg-secondary dark:text-foreground"
-    >
-      {item.brandIconSrc && !imgFailed ? (
-        <img
-          src={item.brandIconSrc}
-          alt=""
-          loading="lazy"
-          className="size-6 rounded-md object-contain"
-          onError={() => setImgFailed(true)}
-        />
-      ) : (
-        <Icon name={PURPOSE_FALLBACK_ICONS[item.category]} size={20} />
-      )}
-    </span>
-  );
-}
 
 function PluginCapabilities({
   item,
@@ -328,7 +297,10 @@ export function CatalogPluginCard({
   return (
     <article className="relative isolate grid min-w-0 grid-cols-1 grid-rows-subgrid gap-y-1.5 rounded-xl border border-border bg-card px-(--sc-pad-box-x) py-(--sc-pad-box-y) hover:border-strong">
       <div className="flex items-center gap-1.5">
-        <PluginBrandMark key={item.brandIconSrc} item={item} />
+        <PluginBrandMark
+          category={item.category}
+          iconSrc={item.brandIconSrc ?? backendMatch?.icon_url ?? null}
+        />
         <button
           type="button"
           title={item.displayName}
