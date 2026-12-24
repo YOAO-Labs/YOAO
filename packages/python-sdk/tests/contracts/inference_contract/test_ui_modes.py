@@ -717,7 +717,7 @@ def test_workbench_tool_icon_ids_match_web_component_tsx():
     )
     source = tsx_path.read_text(encoding="utf-8")
     match = re.search(
-        r"export type WorkbenchToolIconId\s*=\s*(.*?);",
+        r"export const WORKBENCH_TOOL_ICON_IDS = \[(.*?)\] as const;",
         source,
         flags=re.DOTALL,
     )

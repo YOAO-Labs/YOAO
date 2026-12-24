@@ -554,7 +554,7 @@ def _normalize_svg_paint_token(raw_value: str) -> str | None:
 
 
 def is_sanitized_monochrome_svg(svg_bytes: bytes) -> bool:
-    """Verify SVG bytes pass strict sanitization and use at most one paint color."""
+    """Verify SVG bytes pass strict sanitization and render with at most one paint color."""
     if (
         not isinstance(svg_bytes, (bytes, bytearray))
         or not svg_bytes
@@ -566,26 +566,50 @@ def is_sanitized_monochrome_svg(svg_bytes: bytes) -> bool:
     except PluginIconError:
         return False
 
-    geometry_count = 0
+    painted_geometry = 0
     distinct_paints: set[str] = set()
-    stack: list[_SvgNode] = [root]
+    stack: list[tuple[_SvgNode, str, str, str]] = [
+        (root, "#000000", "", "currentcolor")
+    ]
     while stack:
-        node = stack.pop()
-        if node.tag in _SVG_GEOMETRY_ELEMENTS:
-            geometry_count += 1
+        node, inherited_fill, inherited_stroke, inherited_color = stack.pop()
+        next_fill = inherited_fill
+        next_stroke = inherited_stroke
+        next_color = inherited_color
         for attr_name, attr_val in node.attrs:
             if attr_name not in _SVG_PAINT_ATTRS:
                 continue
             normalized = _normalize_svg_paint_token(attr_val)
             if normalized is None:
                 return False
-            if normalized:
-                distinct_paints.add(normalized)
-                if len(distinct_paints) > 1:
-                    return False
-        stack.extend(node.children)
+            if attr_name == "color":
+                if attr_val.strip().lower() != "inherit" and normalized:
+                    next_color = normalized
+            elif attr_name == "fill":
+                if attr_val.strip().lower() != "inherit":
+                    next_fill = normalized
+            elif attr_name == "stroke":
+                if attr_val.strip().lower() != "inherit":
+                    next_stroke = normalized
 
-    return geometry_count >= 1 and len(distinct_paints) <= 1
+        if node.tag in _SVG_GEOMETRY_ELEMENTS:
+            effective_fill = next_color if next_fill == "currentcolor" else next_fill
+            effective_stroke = (
+                next_color if next_stroke == "currentcolor" else next_stroke
+            )
+            if effective_fill or effective_stroke:
+                painted_geometry += 1
+            if effective_fill:
+                distinct_paints.add(effective_fill)
+            if effective_stroke:
+                distinct_paints.add(effective_stroke)
+            if len(distinct_paints) > 1:
+                return False
+
+        for child in node.children:
+            stack.append((child, next_fill, next_stroke, next_color))
+
+    return painted_geometry >= 1 and len(distinct_paints) == 1
 
 
 def sanitize_plugin_icon(raw_bytes: bytes, path_hint: str) -> SanitizedPluginIcon:

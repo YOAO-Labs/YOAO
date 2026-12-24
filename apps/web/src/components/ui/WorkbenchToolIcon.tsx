@@ -2,29 +2,7 @@ import { motion, useReducedMotion, type Transition } from "motion/react";
 
 export type WorkbenchToolAccentGroup = "draw" | "ai" | "track" | "threed";
 
-export type WorkbenchToolIconId =
-  | "box"
-  | "rotated-box"
-  | "polygon"
-  | "polyline"
-  | "keypoint"
-  | "mask"
-  | "smart-point"
-  | "smart-box"
-  | "smart-scribble"
-  | "exemplar"
-  | "magic-box"
-  | "text-prompt"
-  | "track"
-  | "polygon-track"
-  | "polyline-track"
-  | "mask-track"
-  | "3d-box"
-  | "3d-box-track"
-  | "3d-point-mask"
-  | "3d-measure";
-
-const WORKBENCH_TOOL_ICON_IDS = new Set<string>([
+export const WORKBENCH_TOOL_ICON_IDS = [
   "box",
   "rotated-box",
   "polygon",
@@ -45,10 +23,14 @@ const WORKBENCH_TOOL_ICON_IDS = new Set<string>([
   "3d-box-track",
   "3d-point-mask",
   "3d-measure",
-]);
+] as const;
+
+export type WorkbenchToolIconId = (typeof WORKBENCH_TOOL_ICON_IDS)[number];
+
+const WORKBENCH_TOOL_ICON_ID_SET: ReadonlySet<string> = new Set(WORKBENCH_TOOL_ICON_IDS);
 
 export function isWorkbenchToolIconId(id: string): id is WorkbenchToolIconId {
-  return WORKBENCH_TOOL_ICON_IDS.has(id);
+  return WORKBENCH_TOOL_ICON_ID_SET.has(id);
 }
 
 export function cameraTrackIconId(tool: string): WorkbenchToolIconId | null {

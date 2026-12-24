@@ -2,7 +2,7 @@ import { apiClient } from "./client";
 import type { MLBackendResponse } from "@/types";
 import type { OutputAttributeSchemaItem } from "./mlCapabilities";
 import type { MLBackendUnloadResponse } from "./generated/types.gen";
-import type { CocoRle } from "@/pages/Workbench/stage/shared/geometry/maskRle";
+import type { WorkbenchToolIconId } from "@/components/ui/WorkbenchToolIcon";
 
 export interface ProjectMLBackendItem {
   backend: MLBackendResponse;
@@ -145,6 +145,28 @@ export interface CapabilityWarning {
   message: string;
 }
 
+export type InferenceUiModePromptFamily = "point" | "interactive_box" | "scribble" | "exemplar";
+
+export type InferenceUiModeOutputGeometry = "polygon" | "mask";
+
+export type InferenceUiModeDefaultParamValue = boolean | number | string;
+
+export type InferenceUiModeIcon =
+  | { readonly kind: "host"; readonly id: WorkbenchToolIconId }
+  | { readonly kind: "plugin_svg"; readonly path: string; readonly icon_url: string };
+
+export interface InferenceUiModeV1 {
+  id: string;
+  label: string;
+  description?: string | null;
+  prompt_family: InferenceUiModePromptFamily;
+  model_id: string;
+  default_params: Record<string, InferenceUiModeDefaultParamValue>;
+  default_output_geometry: InferenceUiModeOutputGeometry;
+  icon: InferenceUiModeIcon;
+  suggested_hotkey?: string | null;
+}
+
 export interface MLBackendCapability {
   name: string;
   version?: string;
@@ -170,6 +192,7 @@ export interface MLBackendCapability {
   infra?: string;
   warmup_endpoint?: boolean;
   models?: MLModelCapability[];
+  ui_modes?: InferenceUiModeV1[];
   modalities?: string[];
   warnings?: CapabilityWarning[];
 }

@@ -2,7 +2,8 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mlBackendsApi, type MLBackendCapability } from "@/api/ml-backends";
+import { mlBackendsApi, type InferenceUiModeV1, type MLBackendCapability } from "@/api/ml-backends";
+import { WORKBENCH_TOOL_ICON_IDS, isWorkbenchToolIconId } from "@/components/ui/WorkbenchToolIcon";
 import { useMLCapabilities } from "./useMLCapabilities";
 
 let client: QueryClient;
@@ -163,5 +164,67 @@ describe("useMLCapabilities paramsSchema resolution", () => {
     await waitFor(() => expect(result.current.capability).toBeDefined());
     expect(result.current.activeModel).toBeUndefined();
     expect(result.current.paramsSchema).toBe(topParams);
+  });
+
+  it("exposes normalized ui_modes and warnings from /setup and validates host tool icons", async () => {
+    const hostMode: InferenceUiModeV1 = {
+      id: "sam3-box-polygon",
+      label: "框选分割",
+      description: "拖框生成多边形候选",
+      prompt_family: "interactive_box",
+      model_id: "sam3-interactive-seg",
+      default_params: { simplify_tolerance: 1.5 },
+      default_output_geometry: "polygon",
+      icon: { kind: "host", id: "smart-box" },
+      suggested_hotkey: null,
+    };
+    const pluginSvgMode: InferenceUiModeV1 = {
+      id: "sam3-point-mask",
+      label: "点选掩码",
+      prompt_family: "point",
+      model_id: "sam3-interactive-seg",
+      default_params: {},
+      default_output_geometry: "mask",
+      icon: {
+        kind: "plugin_svg",
+        path: "icon.svg",
+        icon_url: `/api/v1/plugins/icons/${"a".repeat(64)}.svg`,
+      },
+      suggested_hotkey: "Shift+P",
+    };
+    const capability: MLBackendCapability = {
+      name: "sam3-backend",
+      supported_prompts: ["point", "interactive_box"],
+      models: [
+        {
+          id: "sam3-interactive-seg",
+          task: "interactive_seg",
+          is_interactive: true,
+          supported_prompts: ["point", "interactive_box"],
+          supported_inputs: ["point_prompt", "bbox_prompt"],
+          supported_geometric_outputs: ["polygon", "mask"],
+        },
+      ],
+      ui_modes: [hostMode, pluginSvgMode],
+      warnings: [
+        {
+          level: "warning",
+          model_id: "missing-model",
+          field: "ui_modes.model_id",
+          value: "missing-model",
+          message: "unknown model",
+        },
+      ],
+    };
+    vi.spyOn(mlBackendsApi, "setup").mockResolvedValue(capability);
+
+    const { result } = renderHook(() => useMLCapabilities("proj-1", "backend-sam3"), { wrapper });
+
+    await waitFor(() => expect(result.current.capability).toBeDefined());
+    expect(result.current.capability?.ui_modes).toEqual([hostMode, pluginSvgMode]);
+    expect(result.current.capability?.warnings).toHaveLength(1);
+    expect(WORKBENCH_TOOL_ICON_IDS).toHaveLength(20);
+    expect(isWorkbenchToolIconId("smart-box")).toBe(true);
+    expect(isWorkbenchToolIconId("not-a-host-icon")).toBe(false);
   });
 });

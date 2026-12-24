@@ -6530,6 +6530,13 @@
             "title": "Text Driven Trackers",
             "type": "array"
           },
+          "ui_modes": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceUiModeV1"
+            },
+            "title": "Ui Modes",
+            "type": "array"
+          },
           "version": {
             "anyOf": [
               {
@@ -26537,6 +26544,48 @@
         "title": "HostInfo",
         "type": "object"
       },
+      "HostToolIconV1": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "enum": [
+              "box",
+              "rotated-box",
+              "polygon",
+              "polyline",
+              "keypoint",
+              "mask",
+              "smart-point",
+              "smart-box",
+              "smart-scribble",
+              "exemplar",
+              "magic-box",
+              "text-prompt",
+              "track",
+              "polygon-track",
+              "polyline-track",
+              "mask-track",
+              "3d-box",
+              "3d-box-track",
+              "3d-point-mask",
+              "3d-measure"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "host",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "HostToolIconV1",
+        "type": "object"
+      },
       "ImagePyramidAssetUrl": {
         "properties": {
           "generation": {
@@ -28620,6 +28669,124 @@
           "items"
         ],
         "title": "InferenceReadinessResponse",
+        "type": "object"
+      },
+      "InferenceUiModeV1": {
+        "additionalProperties": false,
+        "description": "Normalized platform-verified UI mode emitted by /setup, /capabilities, and health.",
+        "properties": {
+          "default_output_geometry": {
+            "enum": [
+              "polygon",
+              "mask"
+            ],
+            "title": "Default Output Geometry",
+            "type": "string"
+          },
+          "default_params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Default Params",
+            "type": "object"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "discriminator": {
+              "mapping": {
+                "host": "#/components/schemas/HostToolIconV1",
+                "plugin_svg": "#/components/schemas/PluginSvgIconV1"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostToolIconV1"
+              },
+              {
+                "$ref": "#/components/schemas/PluginSvgIconV1"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "model_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model Id",
+            "type": "string"
+          },
+          "prompt_family": {
+            "enum": [
+              "point",
+              "interactive_box",
+              "scribble",
+              "exemplar"
+            ],
+            "title": "Prompt Family",
+            "type": "string"
+          },
+          "suggested_hotkey": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "pattern": "^(?:(?:Mod|Ctrl|Alt|Shift|Meta)\\+){0,3}(?:[A-Za-z0-9]|F(?:[1-9]|1[0-2]))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Hotkey"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "prompt_family",
+          "model_id",
+          "default_output_geometry",
+          "icon"
+        ],
+        "title": "InferenceUiModeV1",
         "type": "object"
       },
       "InitializationArtifact": {
@@ -47315,6 +47482,34 @@
           "host_port"
         ],
         "title": "PluginSshTargetOut",
+        "type": "object"
+      },
+      "PluginSvgIconV1": {
+        "additionalProperties": false,
+        "properties": {
+          "icon_url": {
+            "pattern": "^/api/v1/plugins/icons/[0-9a-f]{64}\\.svg$",
+            "title": "Icon Url",
+            "type": "string"
+          },
+          "kind": {
+            "const": "plugin_svg",
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "icon_url"
+        ],
+        "title": "PluginSvgIconV1",
         "type": "object"
       },
       "PluginUpdateActiveJobOut": {

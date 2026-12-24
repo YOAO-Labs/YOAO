@@ -312,6 +312,27 @@ def test_is_sanitized_monochrome_svg_variants():
         is True
     )
     assert is_sanitized_monochrome_svg(_MULTICOLOR_SVG) is False
+    assert (
+        is_sanitized_monochrome_svg(
+            b'<svg xmlns="http://www.w3.org/2000/svg">'
+            b'<path d="M0 0h5v5z"/><path fill="#ff0000" d="M5 5h5v5z"/></svg>'
+        )
+        is False
+    )
+    assert (
+        is_sanitized_monochrome_svg(
+            b'<svg xmlns="http://www.w3.org/2000/svg" fill="none">'
+            b'<path d="M0 0h5v5z"/></svg>'
+        )
+        is False
+    )
+    assert (
+        is_sanitized_monochrome_svg(
+            b'<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor">'
+            b'<path d="M0 0h5v5z"/></svg>'
+        )
+        is True
+    )
     assert is_sanitized_monochrome_svg(_XSS_SVG) is False
     assert (
         is_sanitized_monochrome_svg(
@@ -735,7 +756,7 @@ def test_api_workbench_tool_icon_ids_parity_with_web_tsx():
     )
     source = tsx_path.read_text(encoding="utf-8")
     match = re.search(
-        r"const WORKBENCH_TOOL_ICON_IDS = new Set<string>\(\[(.*?)\]\);",
+        r"export const WORKBENCH_TOOL_ICON_IDS = \[(.*?)\] as const;",
         source,
         flags=re.DOTALL,
     )
