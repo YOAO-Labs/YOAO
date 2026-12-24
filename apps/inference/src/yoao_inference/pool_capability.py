@@ -97,6 +97,27 @@ _DISPLAY_ONLY_KEYS = {
     "note",
 }
 
+_JSON_SCHEMA_MAP_KEYWORDS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+    }
+)
+_JSON_SCHEMA_SINGLE_SUBSCHEMA_KEYWORDS = frozenset(
+    {
+        "additionalProperties",
+        "not",
+        "if",
+        "then",
+        "else",
+    }
+)
+_JSON_SCHEMA_COMBINATOR_KEYWORDS = frozenset({"anyOf", "oneOf", "allOf"})
+_JSON_SCHEMA_DATA_VALUE_KEYWORDS = frozenset({"default", "const", "enum", "examples"})
+
 
 def _canonicalize_schema_value(value: Any) -> Any:
     """Recursively normalize request schemas while dropping presentation hints."""
@@ -112,6 +133,58 @@ def _canonicalize_schema_value(value: Any) -> Any:
     return value
 
 
+def _canonicalize_json_schema_node(value: Any) -> Any:
+    """Canonicalize a JSON Schema node while stripping display and ``x-ui-*`` annotations."""
+    if not isinstance(value, dict):
+        return _canonicalize_schema_value(value)
+
+    out: dict[str, Any] = {}
+    for key in sorted(value):
+        if key in _DISPLAY_ONLY_KEYS or (
+            isinstance(key, str) and key.startswith("x-ui-")
+        ):
+            continue
+        val = value[key]
+        if key in _JSON_SCHEMA_MAP_KEYWORDS:
+            if isinstance(val, dict):
+                out[key] = {
+                    child_key: _canonicalize_json_schema_node(val[child_key])
+                    for child_key in sorted(val)
+                }
+            else:
+                out[key] = _canonicalize_schema_value(val)
+        elif key in _JSON_SCHEMA_SINGLE_SUBSCHEMA_KEYWORDS:
+            out[key] = (
+                _canonicalize_json_schema_node(val)
+                if isinstance(val, dict)
+                else _canonicalize_schema_value(val)
+            )
+        elif key == "items":
+            if isinstance(val, dict):
+                out[key] = _canonicalize_json_schema_node(val)
+            elif isinstance(val, list):
+                out[key] = [_canonicalize_json_schema_node(item) for item in val]
+            else:
+                out[key] = _canonicalize_schema_value(val)
+        elif key == "prefixItems":
+            out[key] = (
+                [_canonicalize_json_schema_node(item) for item in val]
+                if isinstance(val, list)
+                else _canonicalize_schema_value(val)
+            )
+        elif key in _JSON_SCHEMA_COMBINATOR_KEYWORDS:
+            out[key] = (
+                _sorted_unique([_canonicalize_json_schema_node(item) for item in val])
+                if isinstance(val, list)
+                else _canonicalize_schema_value(val)
+            )
+        elif key in _JSON_SCHEMA_DATA_VALUE_KEYWORDS:
+            out[key] = _canonicalize_schema_value(val)
+        else:
+            out[key] = _canonicalize_schema_value(val)
+    return out
+
+
 def _canonicalize_param_schema(value: Any) -> dict:
     """Parameter schema: keep only fields that affect request legality.
 
@@ -122,7 +195,7 @@ def _canonicalize_param_schema(value: Any) -> dict:
     """
     if not isinstance(value, dict):
         return {}
-    return _canonicalize_schema_value(value)
+    return _canonicalize_json_schema_node(value)
 
 
 def _canonicalize_variant_axes(value: Any) -> list[dict]:

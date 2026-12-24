@@ -381,3 +381,301 @@ async def test_rotated_endpoint_after_observation_drops_the_stale_write():
     )
     assert data.trace == ["backend", "health", "setup", "clock", "backend_lock"]
     assert data.values is None
+
+
+@pytest.mark.asyncio
+async def test_health_refresh_keeps_pool_active_on_x_ui_upgrade_and_disables_on_real_schema_drift():
+    registry_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    backend = SimpleNamespace(
+        id=registry_id,
+        gpu_resource_id=None,
+        endpoint_sha256=_ENDPOINT_SHA256,
+        last_checked_at=None,
+    )
+    member = SimpleNamespace(id=uuid.uuid4(), pool_id=pool_id, traffic_state="active")
+    pool = SimpleNamespace(
+        id=pool_id,
+        capability_snapshot=None,
+        capability_fingerprint=None,
+        routing_generation=1,
+        legacy_instance_id=registry_id,
+        enabled=True,
+    )
+    base_setup = {
+        "name": "sam3-plugin",
+        "infra": "pytorch",
+        "models": [
+            {
+                "id": "sam3-interactive-seg",
+                "task": "interactive_seg",
+                "is_interactive": True,
+                "supported_prompts": ["point", "interactive_box"],
+                "supported_geometric_outputs": ["polygon", "mask"],
+                "params": {
+                    "type": "object",
+                    "properties": {
+                        "simplify_tolerance": {
+                            "type": "number",
+                            "minimum": 0.0,
+                            "maximum": 10.0,
+                            "default": 1.5,
+                        },
+                        "output_mode": {
+                            "type": "string",
+                            "enum": ["polygon", "mask"],
+                            "default": "polygon",
+                        },
+                    },
+                    "required": ["output_mode"],
+                },
+            }
+        ],
+    }
+    upgraded_setup = {
+        **base_setup,
+        "models": [
+            {
+                **base_setup["models"][0],
+                "params": {
+                    "type": "object",
+                    "x-ui-group": "interactive",
+                    "properties": {
+                        "simplify_tolerance": {
+                            "type": "number",
+                            "minimum": 0.0,
+                            "maximum": 10.0,
+                            "default": 1.5,
+                            "x-ui-scope": ["point", "interactive_box"],
+                            "x-ui-placement": "primary",
+                            "x-ui-widget": "slider",
+                        },
+                        "output_mode": {
+                            "type": "string",
+                            "enum": ["polygon", "mask"],
+                            "default": "polygon",
+                            "x-ui-scope": ["point", "interactive_box"],
+                            "x-ui-placement": "primary",
+                            "x-ui-widget": "segmented",
+                        },
+                    },
+                    "required": ["output_mode"],
+                },
+            }
+        ],
+    }
+    drifted_setup = {
+        **upgraded_setup,
+        "models": [
+            {
+                **upgraded_setup["models"][0],
+                "params": {
+                    **upgraded_setup["models"][0]["params"],
+                    "properties": {
+                        **upgraded_setup["models"][0]["params"]["properties"],
+                        "simplify_tolerance": {
+                            **upgraded_setup["models"][0]["params"]["properties"][
+                                "simplify_tolerance"
+                            ],
+                            "minimum": 0.5,
+                        },
+                    },
+                },
+            }
+        ],
+    }
+
+    data = _Data(
+        backend=backend,
+        clocks=[
+            t0,
+            t0 + timedelta(seconds=10),
+            t0 + timedelta(seconds=20),
+        ],
+        member=member,
+        pool=pool,
+    )
+    setups = [base_setup, upgraded_setup, drifted_setup]
+    coordinator = _coordinator(
+        data,
+        client_factory=lambda _backend: _Client(
+            data, meta={"compute": {}}, setup=setups.pop(0)
+        ),
+    )
+
+    assert await coordinator.check_health(registry_id) is True
+    seeded_fingerprint = pool.capability_fingerprint
+    assert seeded_fingerprint is not None
+    assert pool.routing_generation == 2
+    assert [entry["operation"] for entry in data.staged] == ["seed"]
+
+    backend.last_checked_at = t0
+    assert await coordinator.check_health(registry_id) is True
+    assert member.traffic_state == "active"
+    assert pool.enabled is True
+    assert pool.capability_fingerprint == seeded_fingerprint
+    assert pool.routing_generation == 2
+    assert [entry["operation"] for entry in data.staged] == ["seed"]
+    persisted_props = data.values["health_meta"]["capabilities"]["models"][0]["params"][
+        "properties"
+    ]
+    assert persisted_props["simplify_tolerance"]["x-ui-placement"] == "primary"
+    assert persisted_props["simplify_tolerance"]["x-ui-widget"] == "slider"
+    assert persisted_props["simplify_tolerance"]["x-ui-scope"] == [
+        "point",
+        "interactive_box",
+    ]
+
+    backend.last_checked_at = t0 + timedelta(seconds=10)
+    assert await coordinator.check_health(registry_id) is True
+    assert member.traffic_state == "disabled"
+    assert pool.enabled is False
+    assert pool.routing_generation == 3
+    assert [entry["operation"] for entry in data.staged] == ["seed", "disable"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("label", "drift_params"),
+    [
+        (
+            "type",
+            {
+                "type": "object",
+                "properties": {
+                    "score_threshold": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "default": 0,
+                    }
+                },
+                "required": ["score_threshold"],
+            },
+        ),
+        (
+            "enum",
+            {
+                "type": "object",
+                "properties": {
+                    "score_threshold": {
+                        "type": "number",
+                        "enum": [0.25, 0.5, 0.75],
+                        "default": 0.5,
+                    }
+                },
+                "required": ["score_threshold"],
+            },
+        ),
+        (
+            "required",
+            {
+                "type": "object",
+                "properties": {
+                    "score_threshold": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "default": 0.5,
+                    }
+                },
+                "required": [],
+            },
+        ),
+    ],
+)
+async def test_single_model_fallback_health_refresh_ignores_x_ui_hints_and_disables_on_constraint_drift(
+    label, drift_params
+):
+    registry_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    t0 = datetime(2026, 2, 1, tzinfo=UTC)
+    backend = SimpleNamespace(
+        id=registry_id,
+        gpu_resource_id=None,
+        endpoint_sha256=_ENDPOINT_SHA256,
+        last_checked_at=None,
+    )
+    member = SimpleNamespace(id=uuid.uuid4(), pool_id=pool_id, traffic_state="active")
+    pool = SimpleNamespace(
+        id=pool_id,
+        capability_snapshot=None,
+        capability_fingerprint=None,
+        routing_generation=1,
+        legacy_instance_id=registry_id,
+        enabled=True,
+    )
+    base_setup = {
+        "name": "legacy-sam",
+        "is_interactive": True,
+        "supported_prompts": ["point", "interactive_box"],
+        "params": {
+            "type": "object",
+            "properties": {
+                "score_threshold": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "default": 0.5,
+                }
+            },
+            "required": ["score_threshold"],
+        },
+    }
+    hinted_setup = {
+        **base_setup,
+        "params": {
+            "type": "object",
+            "properties": {
+                "score_threshold": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "default": 0.5,
+                    "x-ui-scope": ["point", "interactive_box"],
+                    "x-ui-placement": "primary",
+                    "x-ui-widget": "slider",
+                }
+            },
+            "required": ["score_threshold"],
+        },
+    }
+    drifted_setup = {**base_setup, "params": drift_params}
+
+    data = _Data(
+        backend=backend,
+        clocks=[t0, t0 + timedelta(seconds=5), t0 + timedelta(seconds=10)],
+        member=member,
+        pool=pool,
+    )
+    setups = [base_setup, hinted_setup, drifted_setup]
+    coordinator = _coordinator(
+        data,
+        client_factory=lambda _backend: _Client(
+            data, meta={"compute": {}}, setup=setups.pop(0)
+        ),
+    )
+
+    assert await coordinator.check_health(registry_id) is True
+    seeded_fp = pool.capability_fingerprint
+    assert [entry["operation"] for entry in data.staged] == ["seed"]
+
+    backend.last_checked_at = t0
+    assert await coordinator.check_health(registry_id) is True
+    assert member.traffic_state == "active"
+    assert pool.enabled is True
+    assert pool.capability_fingerprint == seeded_fp
+    assert (
+        data.values["health_meta"]["capabilities"]["models"][0]["params"]["properties"][
+            "score_threshold"
+        ]["x-ui-widget"]
+        == "slider"
+    )
+    assert [entry["operation"] for entry in data.staged] == ["seed"]
+
+    backend.last_checked_at = t0 + timedelta(seconds=5)
+    assert await coordinator.check_health(registry_id) is True
+    assert member.traffic_state == "disabled", f"expected disable on {label} drift"
+    assert pool.enabled is False
+    assert [entry["operation"] for entry in data.staged] == ["seed", "disable"]

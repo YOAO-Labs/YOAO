@@ -88,6 +88,10 @@ def _normalize_infra(value: object) -> str:
     return v or "unknown"
 
 
+def _normalize_params(value: object) -> dict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _union(models: list[dict], key: str) -> list[str]:
     """按出现顺序去重合并各 model 的某个列表字段。"""
     out: list[str] = []
@@ -173,7 +177,7 @@ def _normalize_model(model: dict, backend_infra: str, limits: CapabilityLimits) 
         "default_thresholds": model.get("default_thresholds") or {},
         "resource_profile": model.get("resource_profile") or {},
         "composition": model.get("composition") or "atom",
-        "params": model.get("params") or {},
+        "params": _normalize_params(model.get("params")),
         "classes": list(model.get("classes") or []),
         "exemplar_capabilities": model.get("exemplar_capabilities") or None,
     }
@@ -245,7 +249,7 @@ def _synthesize_single_model(setup: dict, backend_infra: str) -> dict:
         "composition": "atom",
         "default_thresholds": {},
         "resource_profile": {},
-        "params": setup.get("params") or {},
+        "params": _normalize_params(setup.get("params")),
         "exemplar_capabilities": setup.get("exemplar_capabilities") or None,
     }
     out["modality"] = _model_modality(out)

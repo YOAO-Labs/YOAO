@@ -257,3 +257,107 @@ def test_registry_protocol_mirrors_stay_in_sync():
     assert {
         key: tuple(value) for key, value in TASK_DEFAULT_GEOMETRY.items()
     } == vocab.TASK_DEFAULT_GEOMETRY
+
+
+def test_extract_capabilities_preserves_ui_param_hints_without_warnings_or_merging():
+    model_params = {
+        "type": "object",
+        "properties": {
+            "simplify_tolerance": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 10.0,
+                "default": 1.5,
+                "x-ui-scope": ["point", "interactive_box"],
+                "x-ui-placement": "primary",
+                "x-ui-widget": "slider",
+            }
+        },
+    }
+    top_level_params = {
+        "type": "object",
+        "properties": {
+            "top_only": {
+                "type": "boolean",
+                "default": False,
+                "x-ui-placement": "primary",
+            }
+        },
+    }
+    setup = {
+        "name": "sam3",
+        "infra": "pytorch",
+        "params": top_level_params,
+        "models": [
+            {
+                "id": "sam3-interactive-seg",
+                "task": "interactive_seg",
+                "is_interactive": True,
+                "supported_prompts": ["point", "interactive_box"],
+                "params": model_params,
+            },
+            {
+                "id": "sam3-empty-params",
+                "task": "interactive_seg",
+                "is_interactive": True,
+                "supported_prompts": ["point"],
+            },
+        ],
+    }
+
+    caps = extract_capabilities(setup)
+    assert caps is not None
+    assert caps["warnings"] == []
+    assert caps["models"][0]["params"] == model_params
+    assert caps["models"][0]["params"] is not model_params
+    assert "top_only" not in caps["models"][0]["params"]["properties"]
+    assert caps["models"][1]["params"] == {}
+
+
+def test_single_model_fallback_preserves_ui_param_hints_and_handles_non_dict_params():
+    top_params = {
+        "type": "object",
+        "properties": {
+            "score_threshold": {
+                "type": "number",
+                "default": 0.5,
+                "x-ui-scope": ["point", "interactive_box"],
+                "x-ui-placement": "primary",
+                "x-ui-widget": "slider",
+            }
+        },
+    }
+    caps = extract_capabilities(
+        {
+            "name": "legacy-interactive",
+            "is_interactive": True,
+            "supported_prompts": ["point", "interactive_box"],
+            "params": top_params,
+        }
+    )
+    assert caps is not None
+    assert caps["warnings"] == []
+    assert caps["models"][0]["params"] == top_params
+    assert caps["models"][0]["params"] is not top_params
+
+    for bad_params in ("invalid", ["not", "a", "dict"], 42):
+        fallback_caps = extract_capabilities(
+            {
+                "name": "legacy-bad-params",
+                "supported_prompts": ["point"],
+                "params": bad_params,
+            }
+        )
+        multi_caps = extract_capabilities(
+            {
+                "models": [
+                    {
+                        "id": "m1",
+                        "task": "detect",
+                        "params": bad_params,
+                    }
+                ]
+            }
+        )
+        assert fallback_caps is not None and fallback_caps["models"][0]["params"] == {}
+        assert multi_caps is not None and multi_caps["models"][0]["params"] == {}
