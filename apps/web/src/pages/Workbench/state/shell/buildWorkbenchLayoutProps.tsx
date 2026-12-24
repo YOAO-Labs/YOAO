@@ -132,6 +132,8 @@ export interface BuildWorkbenchLayoutPropsParams {
   requestImageTool: ComponentProps<typeof WorkbenchLayout>["toolDock"]["onSetTool"];
   requestVideoTool: ComponentProps<typeof WorkbenchLayout>["toolDock"]["onSetVideoTool"];
   requestVideoToolScope: ComponentProps<typeof WorkbenchLayout>["toolDock"]["onSetVideoToolScope"];
+  requestInteractivePreset: (backendId: string, modeId: string) => void;
+  presetHotkeyLabels: Readonly<Record<string, string>>;
   videoToolConfirmationOpen: boolean;
   settleVideoToolConfirmation: (confirmed: boolean) => void;
   requestVideoSelection: ComponentProps<typeof WorkbenchLayout>["inspector"]["onSelectVideoObject"];
@@ -393,6 +395,8 @@ export function buildWorkbenchLayoutProps(
     requestImageTool,
     requestVideoTool,
     requestVideoToolScope,
+    requestInteractivePreset,
+    presetHotkeyLabels,
     videoToolConfirmationOpen,
     settleVideoToolConfirmation,
     requestVideoSelection,
@@ -689,6 +693,11 @@ export function buildWorkbenchLayoutProps(
         : Boolean(sceneHeaderContext || sceneTimelineSnapshot),
       sceneTemporalScope: activeSceneTemporalScope,
       onSetSceneTemporalScope: onSetActiveSceneTemporalScope,
+      interactivePresets: interactiveAi.eligiblePresets,
+      activeInteractivePreset: interactiveAi.activePreset,
+      presetHotkeys: presetHotkeyLabels,
+      onSelectInteractivePreset: requestInteractivePreset,
+      onExitInteractivePreset: () => interactiveAi.exitPreset({ silent: true }),
     },
     banners: {
       mode,
@@ -956,6 +965,15 @@ export function buildWorkbenchLayoutProps(
             interactiveAdvancedParamsSchema={interactiveAi.interactiveAdvancedParamsSchema}
             interactiveParamsValue={interactiveAi.interactiveParamsValue}
             handleInteractiveParamsChange={interactiveAi.handleInteractiveParamsChange}
+            interactivePresets={interactiveAi.eligiblePresets}
+            activeInteractivePreset={interactiveAi.activePreset}
+            hasPresetTempEdits={interactiveAi.hasPresetTempEdits}
+            presetHotkeys={presetHotkeyLabels}
+            onSelectInteractivePreset={requestInteractivePreset}
+            onExitInteractivePreset={() => interactiveAi.exitPreset({ silent: true })}
+            onResetPresetParams={interactiveAi.resetPresetParams}
+            onSelectInteractiveBackend={interactiveAi.selectInteractiveBackend}
+            onSelectActiveModelId={interactiveAi.selectActiveModelId}
             selectedAnnotationForPanel={selectedAnnotationForPanel}
             canUseSecondaryInference={canUseSecondaryInference}
             projectAttributeKeys={projectAttributeKeys}

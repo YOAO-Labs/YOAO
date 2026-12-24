@@ -26,6 +26,10 @@ import type { useMLCapabilities } from "../state/useMLCapabilities";
 import type { useBackendRouting } from "../state/useBackendRouting";
 import type { useInteractiveAI } from "../state/useInteractiveAI";
 import type { useAiToolModelPref } from "../state/useAiToolModelPref";
+import type {
+  ActiveInteractivePreset,
+  ProjectInteractivePreset,
+} from "../state/interactivePresets";
 import type { useImageAnnotationActions } from "../stages/image/useImageAnnotationActions";
 import type { resolveContextToolbar } from "../state/workbenchContextToolbar";
 
@@ -134,6 +138,15 @@ export interface WorkbenchStageOverlaysProps {
   >["advancedParamsSchema"];
   interactiveParamsValue: ComponentProps<typeof InteractiveToolBar>["paramsValue"];
   handleInteractiveParamsChange: ComponentProps<typeof InteractiveToolBar>["onParamsChange"];
+  interactivePresets?: readonly ProjectInteractivePreset[];
+  activeInteractivePreset?: ActiveInteractivePreset | null;
+  hasPresetTempEdits?: boolean;
+  presetHotkeys?: Readonly<Record<string, string>>;
+  onSelectInteractivePreset?: (backendId: string, modeId: string) => void;
+  onExitInteractivePreset?: () => void;
+  onResetPresetParams?: () => void;
+  onSelectInteractiveBackend?: (backendId: string) => void;
+  onSelectActiveModelId?: (modelId: string) => void;
   selectedAnnotationForPanel: AnnotationResponse | null;
   canUseSecondaryInference: boolean;
   projectAttributeKeys: Set<string>;
@@ -258,6 +271,15 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     interactiveAdvancedParamsSchema,
     interactiveParamsValue,
     handleInteractiveParamsChange,
+    interactivePresets,
+    activeInteractivePreset,
+    hasPresetTempEdits,
+    presetHotkeys,
+    onSelectInteractivePreset,
+    onExitInteractivePreset,
+    onResetPresetParams,
+    onSelectInteractiveBackend,
+    onSelectActiveModelId,
     selectedAnnotationForPanel,
     canUseSecondaryInference,
     projectAttributeKeys,
@@ -467,10 +489,13 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             exemplarSessionActive={sam.sessionExemplars.length > 0}
             models={mlCapabilities.models}
             activeModelId={mlCapabilities.activeModelId}
-            onSetActiveModelId={(id) => {
-              mlCapabilities.setActiveModelId(id);
-              modelPref.save(id);
-            }}
+            onSetActiveModelId={
+              onSelectActiveModelId ??
+              ((id) => {
+                mlCapabilities.setActiveModelId(id);
+                modelPref.save(id);
+              })
+            }
             capabilityWarnings={capabilityWarnings}
             onFillAttribute={handleFillAttribute}
             interactiveBackends={(activeInteractivePrompt
@@ -480,7 +505,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
               .map((id) => backends.find((b) => b.id === id))
               .filter((b): b is MLBackendResponse => !!b)}
             selectedInteractiveId={interactiveBackendId}
-            onSelectInteractive={routing.setPreferredInteractiveId}
+            onSelectInteractive={onSelectInteractiveBackend ?? routing.setPreferredInteractiveId}
             variantGroups={interactiveVariantGroups}
             variantCombinations={interactiveVariantCombos}
             variantDefaults={interactiveVariantSlice}
@@ -491,6 +516,13 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             advancedParamsSchema={interactiveAdvancedParamsSchema}
             paramsValue={interactiveParamsValue}
             onParamsChange={handleInteractiveParamsChange}
+            presets={interactivePresets}
+            activePreset={activeInteractivePreset}
+            hasPresetTempEdits={hasPresetTempEdits}
+            presetHotkeys={presetHotkeys}
+            onSelectPreset={onSelectInteractivePreset}
+            onExitPreset={onExitInteractivePreset}
+            onResetPresetParams={onResetPresetParams}
           />
         )}
         {selectedAnnotationForPanel && canUseSecondaryInference && (

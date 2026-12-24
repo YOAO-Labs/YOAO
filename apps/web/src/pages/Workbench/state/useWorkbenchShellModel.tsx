@@ -185,6 +185,7 @@ import {
   useWorkbenchProjectAttributes,
 } from "./shell/useWorkbenchHistoryAndAttributes";
 import { useWorkbenchInteractiveAi } from "./shell/useWorkbenchInteractiveAi";
+import { resolveInteractivePresetHotkeys } from "./interactivePresets";
 import { useWorkbenchMaskAndVideoSam } from "./shell/useWorkbenchMaskAndVideoSam";
 import { useWorkbenchPrefetchAndOffline } from "./shell/useWorkbenchPrefetchAndOffline";
 import { useWorkbenchSelectionAndContinuous } from "./shell/useWorkbenchSelectionAndContinuous";
@@ -1533,15 +1534,19 @@ export function useWorkbenchShellModel({
     taskId,
     stageKind,
     isVideoTask,
+    reviewMode: mode === "review",
+    backends,
     currentProject,
     tool: s.tool,
     setTool: s.setTool,
     videoTool: s.videoTool,
+    setVideoTool: s.setVideoTool,
     videoFrameIndex,
     selectedId: s.selectedId,
     selectedIds: s.selectedIds,
     visibleAnnotationsData,
     enabledToolUnits,
+    isVideoToolEnabled,
     imageMaskSizeDisabledReason,
     imageMaskPersistenceMode,
     routing,
@@ -1821,8 +1826,16 @@ export function useWorkbenchShellModel({
   };
   const requestImageTool = useCallback(
     (nextTool: ToolId) => {
-      if (nextTool === s.tool) return;
+      if (nextTool === s.tool) {
+        if (interactiveAi.activePreset) {
+          interactiveAi.exitPreset({ silent: true });
+        }
+        return;
+      }
       if (!needsMaskLeaveGuard) {
+        if (interactiveAi.activePreset) {
+          interactiveAi.exitPreset({ silent: true });
+        }
         s.setTool(nextTool);
         return;
       }
@@ -1830,13 +1843,16 @@ export function useWorkbenchShellModel({
       void maskNavigationGuardRef.current().then((allowed) => {
         if (!allowed) return;
         if (maskSessionContextRef.current.generation !== startGeneration) return;
+        if (interactiveAi.activePreset) {
+          interactiveAi.exitPreset({ silent: true });
+        }
         s.setTool(nextTool);
       });
     },
-    [needsMaskLeaveGuard, s],
+    [interactiveAi, needsMaskLeaveGuard, s],
   );
   const {
-    requestTool: requestVideoTool,
+    requestTool: requestVideoToolRaw,
     requestScope: requestVideoToolScope,
     requestSelection: requestVideoSelection,
     requestSelectionReady: requestVideoSelectionReady,
@@ -1893,6 +1909,44 @@ export function useWorkbenchShellModel({
     explain: (reason) => pushToast({ msg: reason, kind: "warning" }),
     onUserIntent: videoIssueNavigation.cancel,
   });
+  const requestVideoTool = useCallback(
+    (nextTool: VideoTool) => {
+      void requestVideoToolRaw(nextTool).then((admitted) => {
+        if (admitted && interactiveAi.activePreset) {
+          interactiveAi.exitPreset({ silent: true });
+        }
+      });
+    },
+    [interactiveAi, requestVideoToolRaw],
+  );
+  const requestInteractivePreset = useCallback(
+    (backendId: string, modeId: string) => {
+      const validation = interactiveAi.validatePreset(backendId, modeId);
+      if (!validation.ok) {
+        interactiveAi.selectPreset(backendId, modeId);
+        return;
+      }
+      const targetTool = validation.preset.toolId;
+      if (isVideoTask) {
+        void requestVideoToolRaw(targetTool as VideoTool).then((admitted) => {
+          if (!admitted) return;
+          interactiveAi.selectPreset(backendId, modeId);
+        });
+        return;
+      }
+      if (!needsMaskLeaveGuard) {
+        interactiveAi.selectPreset(backendId, modeId);
+        return;
+      }
+      const startGeneration = maskSessionContextRef.current.generation;
+      void maskNavigationGuardRef.current().then((allowed) => {
+        if (!allowed) return;
+        if (maskSessionContextRef.current.generation !== startGeneration) return;
+        interactiveAi.selectPreset(backendId, modeId);
+      });
+    },
+    [interactiveAi, isVideoTask, needsMaskLeaveGuard, requestVideoToolRaw],
+  );
   requestVideoSeedToolRef.current = requestTemporaryVideoTool;
   requestIssueFrameRef.current = requestVideoIssueFrame;
   videoLeaveGuardRef.current = isVideoTask ? requestVideoLeave : async () => true;
@@ -2468,6 +2522,29 @@ export function useWorkbenchShellModel({
     if (projectId) navigate(`/projects/${projectId}/settings/classes`);
   }, [navigate, projectId]);
 
+  const presetHotkeys = useMemo(
+    () =>
+      resolveInteractivePresetHotkeys(
+        interactiveAi.eligiblePresets,
+        stageKind === "3d" ? "threed" : stageKind,
+        workspaceUi.shortcutPrefs.effective,
+        workspaceUi.shortcutPrefs.matchMode,
+      ),
+    [
+      interactiveAi.eligiblePresets,
+      stageKind,
+      workspaceUi.shortcutPrefs.effective,
+      workspaceUi.shortcutPrefs.matchMode,
+    ],
+  );
+  const presetHotkeyLabels = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const entry of presetHotkeys) {
+      map[entry.key] = entry.label;
+    }
+    return map;
+  }, [presetHotkeys]);
+
   const { spacePan, markSpacePanDrag } = useWorkbenchHotkeys({
     s,
     history: nudges.history,
@@ -2535,6 +2612,8 @@ export function useWorkbenchShellModel({
     videoControlsRef,
     shortcutMode: workspaceUi.shortcutPrefs.matchMode,
     shortcutsEffective: workspaceUi.shortcutPrefs.effective,
+    presetHotkeys,
+    onSelectPreset: requestInteractivePreset,
     isPromptSupported: routing.isPromptSupported,
     aiInteractiveEnabled: currentProject?.ai_interactive_enabled,
     maskToolDisabledReason: imageMaskSizeDisabledReason,
@@ -2970,6 +3049,8 @@ export function useWorkbenchShellModel({
     requestImageTool,
     requestVideoTool,
     requestVideoToolScope,
+    requestInteractivePreset,
+    presetHotkeyLabels,
     videoToolConfirmationOpen,
     settleVideoToolConfirmation,
     requestVideoSelection,

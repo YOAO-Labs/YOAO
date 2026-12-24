@@ -11,7 +11,12 @@ import {
   isSamCandidateHotkeyBlocked,
   type HotkeyStage,
 } from "./hotkeys";
-import { createCommandEventMatcher, type EffectiveCommandState } from "./hotkeyBindings";
+import {
+  createCommandEventMatcher,
+  eventMatchesBinding,
+  type EffectiveCommandState,
+} from "./hotkeyBindings";
+import type { ResolvedInteractivePresetHotkey } from "./interactivePresets";
 import { nextInCategory, nextCategory } from "../stage/frameObjectCycle";
 import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { UseMaskEditorReturn } from "./useMaskEditor";
@@ -129,6 +134,8 @@ export interface UseWorkbenchHotkeysArgs {
   maskInteractionFrozen?: boolean;
   shortcutMode?: ShortcutMatchMode;
   shortcutsEffective?: Map<string, EffectiveCommandState>;
+  presetHotkeys?: readonly ResolvedInteractivePresetHotkey[];
+  onSelectPreset?: (backendId: string, modeId: string) => void;
 }
 
 export interface UseWorkbenchHotkeysReturn {
@@ -228,6 +235,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     maskInteractionFrozen = false,
     shortcutMode,
     shortcutsEffective,
+    presetHotkeys,
+    onSelectPreset,
   } = args;
 
   const [spacePan, setSpacePan] = useState(false);
@@ -495,7 +504,28 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
                 ann.geometry.type === "video_track_mask"),
           ),
       });
-      if (!action) return;
+      if (!action) {
+        if (
+          presetHotkeys &&
+          presetHotkeys.length > 0 &&
+          onSelectPreset &&
+          !matcher?.conflict &&
+          stage !== "threed" &&
+          !e.repeat &&
+          aiInteractiveEnabled !== false &&
+          !isWorkbenchInputFocused(e.target) &&
+          !(!!s.pendingDrawing || !!s.editingClass || batchChanging || classPickerActive)
+        ) {
+          const matchedPreset = presetHotkeys.find((entry) =>
+            eventMatchesBinding(e, entry.binding, shortcutMode),
+          );
+          if (matchedPreset) {
+            e.preventDefault();
+            onSelectPreset(matchedPreset.backendId, matchedPreset.modeId);
+          }
+        }
+        return;
+      }
 
       switch (action.type) {
         case "undo":
@@ -976,6 +1006,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     videoControlsRef,
     shortcutMode,
     shortcutsEffective,
+    presetHotkeys,
+    onSelectPreset,
     reportBindingConflict,
     s,
     history,

@@ -25,7 +25,15 @@ import type { SamPolarity, Tool } from "../state/useWorkbenchState";
 import type { TextOutputMode } from "../state/useInteractiveAI";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
 import { TOOL_REGISTRY, type ToolId } from "../stage/tools";
-import { isWorkbenchToolIconId, StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
+import {
+  InteractivePresetIcon,
+  isWorkbenchToolIconId,
+  StaticToolIcon,
+} from "@/components/ui/WorkbenchToolIcon";
+import type {
+  ActiveInteractivePreset,
+  ProjectInteractivePreset,
+} from "../state/interactivePresets";
 import {
   TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS,
   TOOLBAR_SELECT_CLASS as SELECT_CLASS,
@@ -88,6 +96,13 @@ export interface InteractiveToolBarProps {
   advancedParamsSchema?: JsonSchemaObject;
   paramsValue?: Record<string, unknown>;
   onParamsChange?: (next: Record<string, unknown>, editedSchema?: JsonSchemaObject) => void;
+  presets?: readonly ProjectInteractivePreset[];
+  activePreset?: ActiveInteractivePreset | null;
+  hasPresetTempEdits?: boolean;
+  presetHotkeys?: Readonly<Record<string, string>>;
+  onSelectPreset?: (backendId: string, modeId: string) => void;
+  onExitPreset?: () => void;
+  onResetPresetParams?: () => void;
 }
 
 const MODEL_TASK_LABELS: Record<string, string> = {
@@ -199,9 +214,37 @@ export function InteractiveToolBar({
   advancedParamsSchema,
   paramsValue,
   onParamsChange,
+  presets,
+  activePreset,
+  hasPresetTempEdits = false,
+  presetHotkeys,
+  onSelectPreset,
+  onExitPreset,
+  onResetPresetParams,
 }: InteractiveToolBarProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const advancedId = useId();
+  const presetSelectBaseId = useId();
+  const presetDescBaseId = useId();
+  const groupedPresets = useMemo(() => {
+    const list = presets ?? [];
+    const order: string[] = [];
+    const buckets = new Map<
+      string,
+      { backendId: string; backendName: string; items: ProjectInteractivePreset[] }
+    >();
+    for (const preset of list) {
+      let bucket = buckets.get(preset.backendId);
+      if (!bucket) {
+        bucket = { backendId: preset.backendId, backendName: preset.backendName, items: [] };
+        buckets.set(preset.backendId, bucket);
+        order.push(preset.backendId);
+      }
+      bucket.items.push(preset);
+    }
+    return order.map((id) => buckets.get(id)!);
+  }, [presets]);
+  const activePresetHotkey = activePreset ? presetHotkeys?.[activePreset.key] : undefined;
   const hasExplicitPartition =
     primaryParamsSchema !== undefined || advancedParamsSchema !== undefined;
   const derivedParamsPartition = useMemo(
@@ -381,6 +424,91 @@ export function InteractiveToolBar({
         />
       </div>
     );
+  const renderPresetSelector = (compact: boolean) => {
+    if (capabilityRecoveryOnly || !presets || presets.length === 0 || !onSelectPreset) {
+      return null;
+    }
+    const selectId = `${compact ? "compact" : "panel"}-${presetSelectBaseId}`;
+    const descId = `${compact ? "compact" : "panel"}-${presetDescBaseId}`;
+    return (
+      <div className="flex min-w-0 flex-col gap-1.5" data-testid="interactive-preset-section">
+        <div className="flex min-h-5 flex-wrap items-center justify-between gap-1.5">
+          <label htmlFor={selectId} className={FIELD_LABEL_CLASS}>
+            模式预设
+          </label>
+          {activePreset && (
+            <div className="flex items-center gap-1">
+              {hasPresetTempEdits && onResetPresetParams && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-testid="interactive-preset-reset"
+                  disabled={isRunning || candidateActionPending}
+                  onClick={onResetPresetParams}
+                >
+                  <Icon name="rotate-ccw" size={12} />
+                  恢复预设默认
+                </Button>
+              )}
+              {onExitPreset && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-testid="interactive-preset-exit"
+                  disabled={candidateActionPending}
+                  onClick={onExitPreset}
+                >
+                  退出预设
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+        <select
+          id={selectId}
+          data-testid="interactive-preset-select"
+          aria-label="模式预设"
+          aria-describedby={activePreset?.mode.description ? descId : undefined}
+          value={activePreset?.key ?? ""}
+          disabled={candidateActionPending}
+          onChange={(event) => {
+            const nextKey = event.target.value;
+            if (!nextKey) {
+              onExitPreset?.();
+              return;
+            }
+            const found = presets.find((item) => item.key === nextKey);
+            if (found) onSelectPreset(found.backendId, found.mode.id);
+          }}
+          className={SELECT_CLASS}
+        >
+          <option value="">未选择预设</option>
+          {groupedPresets.length > 1
+            ? groupedPresets.map((group) => (
+                <optgroup key={group.backendId} label={group.backendName}>
+                  {group.items.map((preset) => (
+                    <option key={preset.key} value={preset.key}>
+                      {preset.mode.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))
+            : presets.map((preset) => (
+                <option key={preset.key} value={preset.key}>
+                  {preset.mode.label}
+                </option>
+              ))}
+        </select>
+        {activePreset?.mode.description && (
+          <p id={descId} className="m-0 text-xs text-muted-foreground">
+            {activePreset.mode.description}
+          </p>
+        )}
+      </div>
+    );
+  };
   const renderPrimary = (compact: boolean) => (
     <div
       data-testid="interactive-toolbar-primary"
@@ -388,6 +516,7 @@ export function InteractiveToolBar({
     >
       {!capabilityRecoveryOnly && (
         <>
+          {renderPresetSelector(compact)}
           {!compact && (supportsPolarity || canChoosePersistence || tool === "exemplar") && (
             <div
               className={cn(
@@ -735,24 +864,60 @@ export function InteractiveToolBar({
         onSetSingleFrameOutputGeometry(singleFrameOutputGeometry === "mask" ? "polygon" : "mask"),
     });
   }
+  const renderToolIcon = (size: number) => {
+    if (capabilityRecoveryOnly) {
+      return <Icon name="info" size={size} />;
+    }
+    if (activePreset) {
+      return (
+        <InteractivePresetIcon
+          icon={activePreset.mode.icon}
+          fallbackToolId={activePreset.toolId}
+          group="ai"
+          size={size}
+        />
+      );
+    }
+    if (isWorkbenchToolIconId(tool)) {
+      return <StaticToolIcon id={tool} group="ai" size={size} />;
+    }
+    return <Icon name={meta.icon} size={size} />;
+  };
   if (presentationHidden) return null;
   return (
     <ContextToolbar
       key={presentationKey ?? tool}
       id="interactive"
       label="AI"
-      summaryLabel={capabilityRecoveryOnly ? "AI 连接常用工具" : `${meta.label}常用工具`}
-      summaryTitle={capabilityRecoveryOnly ? "恢复 AI 连接" : `${meta.label} · ${hint ?? ""}`}
+      summaryLabel={
+        capabilityRecoveryOnly
+          ? "AI 连接常用工具"
+          : activePreset
+            ? `${activePreset.mode.label}常用工具`
+            : `${meta.label}常用工具`
+      }
+      summaryTitle={
+        capabilityRecoveryOnly
+          ? "恢复 AI 连接"
+          : activePreset
+            ? `${activePreset.mode.label}${activePreset.mode.description ? ` · ${activePreset.mode.description}` : ""}`
+            : `${meta.label} · ${hint ?? ""}`
+      }
       panelSize="compact"
       summary={
         <>
-          {!capabilityRecoveryOnly && isWorkbenchToolIconId(tool) ? (
-            <StaticToolIcon id={tool} group="ai" />
-          ) : (
-            <Icon name={capabilityRecoveryOnly ? "info" : meta.icon} size={14} />
-          )}
+          {renderToolIcon(15)}
           {!capabilityRecoveryOnly && (
             <>
+              {activePreset && (
+                <span
+                  data-testid="interactive-summary-preset"
+                  className="max-w-28 truncate text-sm font-medium leading-none text-foreground"
+                  title={activePreset.mode.label}
+                >
+                  {activePreset.mode.label}
+                </span>
+              )}
               {supportsPolarity && polarityDot}
               {refinementSummary ? (
                 <span className="max-w-28 truncate text-sm leading-none" title={refinementSummary}>
@@ -806,15 +971,22 @@ export function InteractiveToolBar({
       {(close) => (
         <div className="flex min-w-0 flex-col gap-3" data-workbench-ai-toolbar>
           <ToolPanelHeader
-            icon={
-              !capabilityRecoveryOnly && isWorkbenchToolIconId(tool) ? (
-                <StaticToolIcon id={tool} group="ai" size={16} />
-              ) : (
-                <Icon name={capabilityRecoveryOnly ? "info" : meta.icon} size={15} />
-              )
+            icon={renderToolIcon(16)}
+            title={capabilityRecoveryOnly ? "AI 连接" : (activePreset?.mode.label ?? meta.label)}
+            subtitle={
+              capabilityRecoveryOnly
+                ? "恢复模型连接后继续标注"
+                : (activePreset?.mode.description ?? hint ?? undefined)
             }
-            title={capabilityRecoveryOnly ? "AI 连接" : meta.label}
-            subtitle={capabilityRecoveryOnly ? "恢复模型连接后继续标注" : (hint ?? undefined)}
+            badge={
+              !capabilityRecoveryOnly && activePreset
+                ? hasPresetTempEdits
+                  ? "预设 · 已微调"
+                  : "预设"
+                : undefined
+            }
+            badgeTone="info"
+            hotkey={!capabilityRecoveryOnly ? activePresetHotkey : undefined}
             closeAriaLabel="收起 AI 设置"
             onClose={close}
           />

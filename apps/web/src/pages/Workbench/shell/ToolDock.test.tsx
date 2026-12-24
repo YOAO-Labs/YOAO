@@ -2,6 +2,11 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
+import {
+  makeInteractivePresetKey,
+  type ActiveInteractivePreset,
+  type ProjectInteractivePreset,
+} from "../state/interactivePresets";
 import { ToolDock } from "./ToolDock";
 
 function createPendingAnimation(duration = 150) {
@@ -164,5 +169,152 @@ describe("ToolDock overflow menu lifecycle", () => {
     await user.click(screen.getByTestId("tool-btn-select"));
     expect(onSelectTool).toHaveBeenCalledWith("select");
     expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("ToolDock interactive presets submenu", () => {
+  const presetBox: ProjectInteractivePreset = {
+    key: makeInteractivePresetKey("backend-a", "sam3-box-polygon"),
+    backendId: "backend-a",
+    backendName: "SAM3 Service",
+    toolId: "smart-box",
+    mode: {
+      id: "sam3-box-polygon",
+      label: "框选分割",
+      description: "拖框生成多边形候选",
+      prompt_family: "interactive_box",
+      model_id: "sam3-interactive-seg",
+      default_params: { simplify_tolerance: 1.5 },
+      default_output_geometry: "polygon",
+      icon: { kind: "host", id: "smart-box" },
+      suggested_hotkey: "Alt+P",
+    },
+  };
+  const activePresetBox: ActiveInteractivePreset = {
+    projectId: "proj-1",
+    ...presetBox,
+    tempParams: {},
+  };
+
+  it("opens preset submenu, selects and re-selects presets, exits preset, keeps underlying tool button idle, and restores focus on Escape", async () => {
+    const user = userEvent.setup();
+    const onSetTool = vi.fn();
+    const onSelectInteractivePreset = vi.fn();
+    const onExitInteractivePreset = vi.fn();
+
+    const { rerender } = render(
+      <ToolDock
+        tool="smart-box"
+        onSetTool={onSetTool}
+        interactivePresets={[presetBox]}
+        activeInteractivePreset={null}
+        presetHotkeys={{ [presetBox.key]: "Alt+P" }}
+        onSelectInteractivePreset={onSelectInteractivePreset}
+        onExitInteractivePreset={onExitInteractivePreset}
+      />,
+    );
+
+    const presetBtn = screen.getByTestId("tool-dock-presets");
+    expect(presetBtn).toHaveAttribute("aria-haspopup", "menu");
+    expect(presetBtn).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("tool-btn-smart-box")).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(presetBtn);
+    const menu = await screen.findByTestId("tool-dock-preset-menu");
+    expect(presetBtn).toHaveAttribute("aria-expanded", "true");
+    expect(menu).toHaveTextContent("Alt+P");
+
+    await user.click(screen.getByTestId(`tool-dock-preset-item-${presetBox.key}`));
+    expect(onSelectInteractivePreset).toHaveBeenCalledWith("backend-a", "sam3-box-polygon");
+
+    rerender(
+      <ToolDock
+        tool="smart-box"
+        onSetTool={onSetTool}
+        interactivePresets={[presetBox]}
+        activeInteractivePreset={activePresetBox}
+        presetHotkeys={{ [presetBox.key]: "Alt+P" }}
+        onSelectInteractivePreset={onSelectInteractivePreset}
+        onExitInteractivePreset={onExitInteractivePreset}
+      />,
+    );
+
+    expect(screen.getByTestId("tool-btn-smart-box")).toHaveAttribute("aria-pressed", "false");
+    expect(presetBtn.querySelector('[data-tool-icon="smart-box"]')).not.toBeNull();
+
+    await user.click(presetBtn);
+    await screen.findByTestId("tool-dock-preset-menu");
+    await user.click(screen.getByTestId(`tool-dock-preset-item-${presetBox.key}`));
+    expect(onSelectInteractivePreset).toHaveBeenCalledTimes(2);
+
+    await user.click(presetBtn);
+    await screen.findByTestId("tool-dock-preset-menu");
+    await user.click(screen.getByTestId("tool-dock-preset-exit"));
+    expect(onExitInteractivePreset).toHaveBeenCalledTimes(1);
+
+    await user.click(presetBtn);
+    await screen.findByTestId("tool-dock-preset-menu");
+    await user.keyboard("{Escape}");
+    expect(presetBtn).toHaveFocus();
+    expect(presetBtn).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByTestId("tool-btn-smart-box"));
+    expect(onSetTool).toHaveBeenCalledWith("smart-box");
+  });
+
+  it("swallows outside canvas pointerdown when dismissing preset submenu and respects video scope filtering", async () => {
+    const user = userEvent.setup();
+    const onCanvasPointerDown = vi.fn();
+    const onSelectInteractivePreset = vi.fn();
+
+    const { rerender } = render(
+      <div data-workbench-canvas="">
+        <ToolDock
+          tool="select"
+          onSetTool={vi.fn()}
+          videoMode
+          videoTool="select"
+          videoToolScope="frame"
+          onSetVideoTool={vi.fn()}
+          onSetVideoToolScope={vi.fn()}
+          interactivePresets={[presetBox]}
+          activeInteractivePreset={null}
+          onSelectInteractivePreset={onSelectInteractivePreset}
+        />
+        <canvas data-testid="video-canvas" onPointerDown={onCanvasPointerDown} />
+      </div>,
+    );
+
+    const presetBtn = screen.getByTestId("tool-dock-presets");
+    await user.click(presetBtn);
+    await screen.findByTestId("tool-dock-preset-menu");
+
+    const canvas = screen.getByTestId("video-canvas");
+    const pointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    act(() => {
+      canvas.dispatchEvent(pointerDown);
+    });
+    expect(pointerDown.defaultPrevented).toBe(true);
+    expect(onCanvasPointerDown).not.toHaveBeenCalled();
+    expect(presetBtn).toHaveAttribute("aria-expanded", "false");
+
+    rerender(
+      <div data-workbench-canvas="">
+        <ToolDock
+          tool="select"
+          onSetTool={vi.fn()}
+          videoMode
+          videoTool="track"
+          videoToolScope="track"
+          onSetVideoTool={vi.fn()}
+          onSetVideoToolScope={vi.fn()}
+          interactivePresets={[presetBox]}
+          activeInteractivePreset={null}
+          onSelectInteractivePreset={onSelectInteractivePreset}
+        />
+        <canvas data-testid="video-canvas" onPointerDown={onCanvasPointerDown} />
+      </div>,
+    );
+    expect(screen.queryByTestId("tool-dock-presets")).toBeNull();
   });
 });

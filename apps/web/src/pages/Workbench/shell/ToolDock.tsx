@@ -16,11 +16,16 @@ import { videoToolScopeForTool, type VideoToolScope } from "../stage/videoToolUn
 import { splitToolDock, type ToolDockEntry, type ToolDockMetrics } from "./toolDockOverflow";
 import {
   cameraTrackIconId,
+  InteractivePresetIcon,
   isWorkbenchToolIconId,
   WorkbenchToolIcon,
   type WorkbenchToolAccentGroup,
   type WorkbenchToolIconId,
 } from "@/components/ui/WorkbenchToolIcon";
+import type {
+  ActiveInteractivePreset,
+  ProjectInteractivePreset,
+} from "../state/interactivePresets";
 
 const ROOT_CLASS =
   "relative flex flex-col items-center gap-1.5 border-r border-border bg-card px-1 py-2.5";
@@ -64,6 +69,11 @@ interface ToolDockProps {
   sceneTemporalScope?: SceneTemporalScope;
   onSetSceneTemporalScope?: (scope: SceneTemporalScope) => void;
   toolHotkeys?: Record<string, { label: string; alt?: string } | null>;
+  interactivePresets?: readonly ProjectInteractivePreset[];
+  activeInteractivePreset?: ActiveInteractivePreset | null;
+  presetHotkeys?: Readonly<Record<string, string>>;
+  onSelectInteractivePreset?: (backendId: string, modeId: string) => void;
+  onExitInteractivePreset?: () => void;
 }
 
 interface ToolDescriptor {
@@ -290,6 +300,7 @@ export interface DockTool extends ToolDockEntry {
 }
 
 const ToolDockMenu = lazy(() => import("./ToolDockMenu"));
+const ToolDockPresetMenu = lazy(() => import("./ToolDockPresetMenu"));
 
 function resolveDockAccentGroup(group: DockTool["group"]): WorkbenchToolAccentGroup {
   if (group === "ai" || group === "sam") return "ai";
@@ -455,19 +466,35 @@ function AdaptiveToolDock({
   tools,
   activeId,
   video = false,
+  interactivePresets,
+  activeInteractivePreset,
+  presetHotkeys,
+  onSelectInteractivePreset,
+  onExitInteractivePreset,
 }: {
   tools: DockTool[];
   activeId: string;
   video?: boolean;
+  interactivePresets?: readonly ProjectInteractivePreset[];
+  activeInteractivePreset?: ActiveInteractivePreset | null;
+  presetHotkeys?: Readonly<Record<string, string>>;
+  onSelectInteractivePreset?: (backendId: string, modeId: string) => void;
+  onExitInteractivePreset?: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const presetTriggerRef = useRef<HTMLButtonElement>(null);
   const panelMounted = useRef(false);
+  const presetPanelMounted = useRef(false);
   const lastFocusedId = useRef<string | null>(null);
   const [menuState, setMenuState] = useState<OverflowMenuState>({ phase: "closed" });
+  const [presetMenuState, setPresetMenuState] = useState<OverflowMenuState>({ phase: "closed" });
+  const [presetHovered, setPresetHovered] = useState(false);
   const menuOpen = menuState.phase === "open";
+  const presetMenuOpen = presetMenuState.phase === "open";
   const menuId = useId();
+  const presetMenuId = useId();
 
   const cancelPendingMenu = useCallback(() => {
     setMenuState({ phase: "closed" });
@@ -488,6 +515,27 @@ function AdaptiveToolDock({
 
   const handlePanelMountedChange = useCallback((mounted: boolean) => {
     panelMounted.current = mounted;
+  }, []);
+
+  const cancelPendingPresetMenu = useCallback(() => {
+    setPresetMenuState({ phase: "closed" });
+  }, []);
+
+  const requestClosePresetMenu = useCallback(() => {
+    setPresetMenuState((prev) => {
+      if (prev.phase !== "open") return prev;
+      return presetPanelMounted.current
+        ? { phase: "closing", initialFocus: prev.initialFocus }
+        : { phase: "closed" };
+    });
+  }, []);
+
+  const finishClosePresetMenu = useCallback(() => {
+    setPresetMenuState((prev) => (prev.phase === "closing" ? { phase: "closed" } : prev));
+  }, []);
+
+  const handlePresetPanelMountedChange = useCallback((mounted: boolean) => {
+    presetPanelMounted.current = mounted;
   }, []);
   const [geometry, setGeometry] = useState<{ height: number; metrics: ToolDockMetrics } | null>(
     null,
@@ -546,6 +594,10 @@ function AdaptiveToolDock({
   useLayoutEffect(() => {
     if (signature === previousSignature.current) return;
     previousSignature.current = signature;
+    const presetVisible = allocation.visibleIds.includes("tool-dock-presets");
+    if (!presetVisible && presetMenuState.phase !== "closed") {
+      setPresetMenuState({ phase: "closed" });
+    }
     if (menuOpen) {
       setMenuState({ phase: "closed" });
       restoreFocus();
@@ -563,9 +615,110 @@ function AdaptiveToolDock({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
-  const renderTool = (tool: DockTool) => (
-    <DockToolButton key={tool.id} tool={tool} active={tool.id === activeId} video={video} />
-  );
+  const presets = interactivePresets ?? [];
+  const activePresetHotkey = activeInteractivePreset
+    ? presetHotkeys?.[activeInteractivePreset.key]
+    : undefined;
+
+  const renderTool = (tool: DockTool) => {
+    if (tool.id === "tool-dock-presets") {
+      const isPresetActive = activeId === "tool-dock-presets" && activeInteractivePreset != null;
+      const presetTooltipName = activeInteractivePreset
+        ? `AI 预设 · ${activeInteractivePreset.mode.label}`
+        : "AI 预设";
+      const presetTooltipDesc = activeInteractivePreset
+        ? (activeInteractivePreset.mode.description ??
+          `${activeInteractivePreset.backendName} · 点击切换或重置预设`)
+        : "选择后端声明的交互式分割预设";
+      return (
+        <Fragment key={tool.id}>
+          <Tooltip
+            name={presetTooltipName}
+            desc={presetTooltipDesc}
+            hotkey={activePresetHotkey}
+            side="right"
+            delay={250}
+          >
+            <button
+              ref={presetTriggerRef}
+              type="button"
+              aria-label={presetTooltipName}
+              aria-haspopup="menu"
+              aria-expanded={presetMenuOpen}
+              aria-controls={presetMenuOpen ? presetMenuId : undefined}
+              data-testid="tool-dock-presets"
+              data-workbench-tool-menu-trigger
+              data-tool-dock-entry="tool-dock-presets"
+              data-workbench-video-tool-command={video ? "" : undefined}
+              className={cn(
+                TOOL_BTN_CLASS,
+                isPresetActive ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, TOOL_BTN_HOVER),
+              )}
+              onMouseEnter={() => setPresetHovered(true)}
+              onMouseLeave={() => setPresetHovered(false)}
+              onFocus={() => setPresetHovered(true)}
+              onBlur={() => setPresetHovered(false)}
+              onClick={() => {
+                if (menuOpen) requestCloseMenu();
+                if (presetMenuOpen) requestClosePresetMenu();
+                else setPresetMenuState({ phase: "open", initialFocus: "first" });
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                  event.preventDefault();
+                  if (menuOpen) requestCloseMenu();
+                  setPresetMenuState({
+                    phase: "open",
+                    initialFocus: event.key === "ArrowUp" ? "last" : "first",
+                  });
+                }
+              }}
+            >
+              {activeInteractivePreset ? (
+                <InteractivePresetIcon
+                  icon={activeInteractivePreset.mode.icon}
+                  fallbackToolId={activeInteractivePreset.toolId}
+                  group="ai"
+                  size={18}
+                  active={isPresetActive}
+                  hovered={presetHovered}
+                />
+              ) : (
+                <Icon name="sparkles" size={17} />
+              )}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1 right-1 size-1.5 rounded-full bg-current opacity-60"
+              />
+            </button>
+          </Tooltip>
+          {presetMenuState.phase !== "closed" &&
+            presets.length > 0 &&
+            onSelectInteractivePreset && (
+              <DeferredPopup cancel={cancelPendingPresetMenu} trigger={presetTriggerRef.current}>
+                <ToolDockPresetMenu
+                  id={presetMenuId}
+                  trigger={presetTriggerRef.current}
+                  open={presetMenuOpen}
+                  initialFocus={presetMenuState.initialFocus}
+                  presets={presets}
+                  activePreset={activeInteractivePreset ?? null}
+                  presetHotkeys={presetHotkeys}
+                  video={video}
+                  onSelectPreset={onSelectInteractivePreset}
+                  onExitPreset={onExitInteractivePreset}
+                  onClose={requestClosePresetMenu}
+                  onCloseComplete={finishClosePresetMenu}
+                  onMountedChange={handlePresetPanelMountedChange}
+                />
+              </DeferredPopup>
+            )}
+        </Fragment>
+      );
+    }
+    return <DockToolButton key={tool.id} tool={tool} active={tool.id === activeId} video={video} />;
+  };
   const frames = visibleTools.filter((tool) => tool.group === "frame");
   const sam = visibleTools.filter((tool) => tool.group === "sam");
   const tracks = visibleTools.filter((tool) => tool.group === "track");
@@ -664,6 +817,7 @@ function AdaptiveToolDock({
             data-tool-dock-entry="more"
             className={cn(TOOL_BTN_CLASS, TOOL_BTN_IDLE, TOOL_BTN_HOVER)}
             onClick={() => {
+              if (presetMenuOpen) requestClosePresetMenu();
               if (menuOpen) requestCloseMenu();
               else setMenuState({ phase: "open", initialFocus: "first" });
             }}
@@ -671,6 +825,7 @@ function AdaptiveToolDock({
               if (event.nativeEvent.isComposing) return;
               if (event.key === "ArrowUp" || event.key === "ArrowDown") {
                 event.preventDefault();
+                if (presetMenuOpen) requestClosePresetMenu();
                 setMenuState({
                   phase: "open",
                   initialFocus: event.key === "ArrowUp" ? "last" : "first",
@@ -690,6 +845,11 @@ function AdaptiveToolDock({
                 tools={overflowTools}
                 activeId={activeId}
                 video={video}
+                interactivePresets={presets}
+                activeInteractivePreset={activeInteractivePreset}
+                presetHotkeys={presetHotkeys}
+                onSelectInteractivePreset={onSelectInteractivePreset}
+                onExitInteractivePreset={onExitInteractivePreset}
                 onClose={requestCloseMenu}
                 onCloseComplete={finishCloseMenu}
                 onMountedChange={handlePanelMountedChange}
@@ -726,6 +886,11 @@ export function ToolDock({
   sceneTemporalScope,
   onSetSceneTemporalScope,
   toolHotkeys,
+  interactivePresets,
+  activeInteractivePreset,
+  presetHotkeys,
+  onSelectInteractivePreset,
+  onExitInteractivePreset,
 }: ToolDockProps) {
   const effectiveHotkey = (
     commandId: string | undefined,
@@ -852,6 +1017,29 @@ export function ToolDock({
     const scopedTools = tools.filter(
       (tool) => tool.id === "select" || videoToolScopeForTool(tool.id as VideoTool) === scope,
     );
+    const showVideoPresets =
+      !reviewMode &&
+      scope === "frame" &&
+      aiInteractiveEnabled !== false &&
+      (interactivePresets?.length ?? 0) > 0 &&
+      Boolean(onSelectInteractivePreset);
+    const videoDockTools: DockTool[] = showVideoPresets
+      ? [
+          ...scopedTools,
+          {
+            id: "tool-dock-presets",
+            group: "sam",
+            label: activeInteractivePreset?.mode.label ?? "AI 预设",
+            icon: "sparkles",
+            glyph: null,
+            description: "选择后端声明的交互式分割预设",
+            testId: "tool-dock-presets",
+            onSelect: () => {},
+          },
+        ]
+      : scopedTools;
+    const videoActiveId =
+      showVideoPresets && activeInteractivePreset ? "tool-dock-presets" : videoTool;
     return (
       <div className="flex h-full min-h-0 shrink-0 flex-col">
         <SegmentedControl
@@ -879,7 +1067,16 @@ export function ToolDock({
           ))}
         </SegmentedControl>
         <div className="min-h-0 flex-1">
-          <AdaptiveToolDock tools={scopedTools} activeId={videoTool} video />
+          <AdaptiveToolDock
+            tools={videoDockTools}
+            activeId={videoActiveId}
+            video
+            interactivePresets={interactivePresets}
+            activeInteractivePreset={activeInteractivePreset}
+            presetHotkeys={presetHotkeys}
+            onSelectInteractivePreset={onSelectInteractivePreset}
+            onExitInteractivePreset={onExitInteractivePreset}
+          />
         </div>
       </div>
     );
@@ -966,6 +1163,36 @@ export function ToolDock({
       onSelect: () => onSetTool(t.id),
     };
   });
+  const showImagePresets =
+    !reviewMode &&
+    !camera2DMode &&
+    imageSceneScope === "frame" &&
+    aiInteractiveEnabled !== false &&
+    (interactivePresets?.length ?? 0) > 0 &&
+    Boolean(onSelectInteractivePreset);
+  const imageDockTools: DockTool[] = showImagePresets
+    ? (() => {
+        const presetEntry: DockTool = {
+          id: "tool-dock-presets",
+          group: "ai",
+          label: activeInteractivePreset?.mode.label ?? "AI 预设",
+          icon: "sparkles",
+          glyph: null,
+          description: "选择后端声明的交互式分割预设",
+          testId: "tool-dock-presets",
+          onSelect: () => {},
+        };
+        let lastAiIndex = -1;
+        tools.forEach((entry, idx) => {
+          if (entry.group === "ai") lastAiIndex = idx;
+        });
+        if (lastAiIndex >= 0) {
+          return [...tools.slice(0, lastAiIndex + 1), presetEntry, ...tools.slice(lastAiIndex + 1)];
+        }
+        return [...tools, presetEntry];
+      })()
+    : tools;
+  const imageActiveId = showImagePresets && activeInteractivePreset ? "tool-dock-presets" : tool;
   if (sceneMode && !reviewMode && onSetSceneTemporalScope) {
     return (
       <div className="flex h-full min-h-0 shrink-0 flex-col">
@@ -994,10 +1221,28 @@ export function ToolDock({
           </SegmentedControl>
         </div>
         <div className="min-h-0 flex-1">
-          <AdaptiveToolDock tools={tools} activeId={tool} />
+          <AdaptiveToolDock
+            tools={imageDockTools}
+            activeId={imageActiveId}
+            interactivePresets={interactivePresets}
+            activeInteractivePreset={activeInteractivePreset}
+            presetHotkeys={presetHotkeys}
+            onSelectInteractivePreset={onSelectInteractivePreset}
+            onExitInteractivePreset={onExitInteractivePreset}
+          />
         </div>
       </div>
     );
   }
-  return <AdaptiveToolDock tools={tools} activeId={tool} />;
+  return (
+    <AdaptiveToolDock
+      tools={imageDockTools}
+      activeId={imageActiveId}
+      interactivePresets={interactivePresets}
+      activeInteractivePreset={activeInteractivePreset}
+      presetHotkeys={presetHotkeys}
+      onSelectInteractivePreset={onSelectInteractivePreset}
+      onExitInteractivePreset={onExitInteractivePreset}
+    />
+  );
 }

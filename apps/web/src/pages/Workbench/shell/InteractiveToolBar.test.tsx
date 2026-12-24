@@ -8,6 +8,11 @@ import {
   mergeInteractiveParamPrefs,
   resolveInteractiveParamsValue,
 } from "../state/interactiveParams";
+import {
+  makeInteractivePresetKey,
+  type ActiveInteractivePreset,
+  type ProjectInteractivePreset,
+} from "../state/interactivePresets";
 import { InteractiveToolBar } from "./InteractiveToolBar";
 
 const RAW_PARAMS_SCHEMA: JsonSchemaObject = {
@@ -507,5 +512,92 @@ describe("InteractiveToolBar custom schema parameters", () => {
     expect(within(paramsBox).getByTestId("schema-field-score_threshold")).toBeVisible();
     expect(within(paramsBox).getByTestId("schema-field-simplify_tolerance")).toBeVisible();
     expect(within(paramsBox).getByTestId("schema-field-refine_holes")).toBeVisible();
+  });
+
+  it("renders preset selector in quick capsule and expanded panel, triggers reset and exit, and falls back to host icon on plugin_svg load error", async () => {
+    const user = userEvent.setup();
+    const onSelectPreset = vi.fn();
+    const onExitPreset = vi.fn();
+    const onResetPresetParams = vi.fn();
+    const svgUrl = `/api/v1/plugins/icons/${"c".repeat(64)}.svg`;
+    const presetA: ProjectInteractivePreset = {
+      key: makeInteractivePresetKey("backend-a", "sam3-box-polygon"),
+      backendId: "backend-a",
+      backendName: "SAM3 Service",
+      toolId: "smart-box",
+      mode: {
+        id: "sam3-box-polygon",
+        label: "框选分割",
+        description: "拖框生成多边形候选",
+        prompt_family: "interactive_box",
+        model_id: "sam3-interactive-seg",
+        default_params: { simplify_tolerance: 1.5 },
+        default_output_geometry: "polygon",
+        icon: { kind: "plugin_svg", path: "box.svg", icon_url: svgUrl },
+        suggested_hotkey: "Alt+P",
+      },
+    };
+    const presetB: ProjectInteractivePreset = {
+      key: makeInteractivePresetKey("backend-b", "sam3-point-mask"),
+      backendId: "backend-b",
+      backendName: "SAM3 Backup",
+      toolId: "smart-point",
+      mode: {
+        id: "sam3-point-mask",
+        label: "点选掩码",
+        description: "点选生成原生掩码",
+        prompt_family: "point",
+        model_id: "sam3-interactive-seg",
+        default_params: {},
+        default_output_geometry: "mask",
+        icon: { kind: "host", id: "smart-point" },
+        suggested_hotkey: null,
+      },
+    };
+    const activePreset: ActiveInteractivePreset = {
+      projectId: "proj-1",
+      ...presetA,
+      tempParams: { simplify_tolerance: 3.0 },
+    };
+
+    render(
+      <InteractiveToolBar
+        {...baseProps({
+          tool: "smart-box",
+          presets: [presetA, presetB],
+          activePreset,
+          hasPresetTempEdits: true,
+          presetHotkeys: { [presetA.key]: "Alt+P" },
+          onSelectPreset,
+          onExitPreset,
+          onResetPresetParams,
+        })}
+      />,
+    );
+
+    const trigger = screen.getByTestId("interactive-settings-trigger");
+    expect(within(trigger).getByTestId("interactive-summary-preset")).toHaveTextContent("框选分割");
+    const summaryProbe = trigger.querySelector("[data-preset-icon-probe]") as HTMLImageElement;
+    expect(summaryProbe).not.toBeNull();
+    fireEvent.error(summaryProbe);
+    expect(trigger.querySelector('[data-tool-icon="smart-box"]')).not.toBeNull();
+
+    fireEvent.click(trigger);
+    const quick = screen.getByTestId("interactive-quick-disclosure");
+    const quickSelect = within(quick).getByTestId("interactive-preset-select");
+    expect(quickSelect).toHaveValue(presetA.key);
+    await user.click(within(quick).getByTestId("interactive-preset-reset"));
+    expect(onResetPresetParams).toHaveBeenCalledTimes(1);
+    await user.click(within(quick).getByTestId("interactive-preset-exit"));
+    expect(onExitPreset).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    const toolbar = await screen.findByTestId("interactive-toolbar");
+    expect(toolbar).toHaveTextContent("框选分割");
+    expect(toolbar).toHaveTextContent("预设 · 已微调");
+    expect(toolbar).toHaveTextContent("Alt+P");
+    const panelSelect = within(toolbar).getByTestId("interactive-preset-select");
+    await user.selectOptions(panelSelect, presetB.key);
+    expect(onSelectPreset).toHaveBeenCalledWith("backend-b", "sam3-point-mask");
   });
 });

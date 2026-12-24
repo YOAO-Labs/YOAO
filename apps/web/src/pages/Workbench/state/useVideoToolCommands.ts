@@ -279,9 +279,9 @@ export function useVideoToolCommands(options: Options) {
   );
 
   const requestTool = useCallback(
-    (tool: VideoTool) => {
+    (tool: VideoTool): Promise<boolean> => {
       latest.current.onUserIntent?.();
-      void request({ kind: "tool", tool });
+      return request({ kind: "tool", tool });
     },
     [request],
   );

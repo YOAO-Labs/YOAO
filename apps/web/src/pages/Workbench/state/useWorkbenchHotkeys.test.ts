@@ -7,6 +7,12 @@ import type { AnnotationResponse } from "@/types";
 import { useWorkbenchHotkeys, type UseWorkbenchHotkeysArgs } from "./useWorkbenchHotkeys";
 import { useBboxNudges } from "./useBboxNudges";
 import { confirmDialog } from "@/components/ui/decisionDialog";
+import { EMPTY_OVERRIDES, resolveEffectiveCommands } from "./hotkeyBindings";
+import {
+  makeInteractivePresetKey,
+  resolveInteractivePresetHotkeys,
+  type ProjectInteractivePreset,
+} from "./interactivePresets";
 
 vi.mock("@/components/ui/decisionDialog", () => ({ confirmDialog: vi.fn() }));
 vi.mock("@/hooks/useTasks", () => ({
@@ -357,4 +363,96 @@ it("blocks shortcut and toolbar history until the nudge is recorded", async () =
   shortcut("y");
   expect(history.undo).toHaveBeenCalledOnce();
   expect(history.redo).toHaveBeenCalledOnce();
+});
+
+it("dispatches non-conflicting preset hotkeys in character and physical modes without adding extra keydown listeners or overriding fixed/user bindings", () => {
+  const onSelectPreset = vi.fn();
+  const setTool = vi.fn();
+  const presets: ProjectInteractivePreset[] = [
+    {
+      key: makeInteractivePresetKey("backend-a", "mode-alt-p"),
+      backendId: "backend-a",
+      backendName: "SAM3",
+      toolId: "smart-box",
+      mode: {
+        id: "mode-alt-p",
+        label: "框选分割",
+        prompt_family: "interactive_box",
+        model_id: "sam3-interactive-seg",
+        default_params: {},
+        default_output_geometry: "polygon",
+        icon: { kind: "host", id: "smart-box" },
+        suggested_hotkey: "Alt+P",
+      },
+    },
+    {
+      key: makeInteractivePresetKey("backend-a", "mode-rebound-conflict"),
+      backendId: "backend-a",
+      backendName: "SAM3",
+      toolId: "smart-point",
+      mode: {
+        id: "mode-rebound-conflict",
+        label: "冲突预设",
+        prompt_family: "point",
+        model_id: "sam3-interactive-seg",
+        default_params: {},
+        default_output_geometry: "polygon",
+        icon: { kind: "host", id: "smart-point" },
+        suggested_hotkey: "Alt+Q",
+      },
+    },
+  ];
+  const effective = resolveEffectiveCommands({
+    ...EMPTY_OVERRIDES,
+    image: {
+      "image.tool.box": [{ key: "q", modifiers: ["alt"] }],
+    },
+  });
+  const presetHotkeys = resolveInteractivePresetHotkeys(presets, "image", effective, "character");
+
+  const addSpy = vi.spyOn(window, "addEventListener");
+  const baseArgs = () =>
+    ({
+      s: { tool: "select", selectedIds: [], selectedId: null, setTool },
+      history: { undo: vi.fn(), redo: vi.fn() },
+      classes: [],
+      annotationsRef: { current: [] },
+      aiBoxes: [],
+      nudges: { apply: vi.fn(), flush: vi.fn() },
+      polygonDraftPoints: [],
+      stage: "image",
+      shortcutsEffective: effective,
+      aiInteractiveEnabled: true,
+    }) as unknown as UseWorkbenchHotkeysArgs;
+
+  const withoutPresets = renderHook(() => useWorkbenchHotkeys(baseArgs()));
+  const baselineKeydownCount = addSpy.mock.calls.filter(([type]) => type === "keydown").length;
+  withoutPresets.unmount();
+  addSpy.mockClear();
+
+  const withPresets = renderHook(
+    ({ mode }: { mode: "character" | "physical" }) =>
+      useWorkbenchHotkeys({
+        ...baseArgs(),
+        shortcutMode: mode,
+        presetHotkeys,
+        onSelectPreset,
+      }),
+    { initialProps: { mode: "character" as "character" | "physical" } },
+  );
+  const presetKeydownCount = addSpy.mock.calls.filter(([type]) => type === "keydown").length;
+  expect(presetKeydownCount).toBe(baselineKeydownCount);
+
+  fireEvent.keyDown(window, { key: "p", altKey: true });
+  expect(onSelectPreset).toHaveBeenCalledTimes(1);
+  expect(onSelectPreset).toHaveBeenLastCalledWith("backend-a", "mode-alt-p");
+
+  fireEvent.keyDown(window, { key: "q", altKey: true });
+  expect(setTool).toHaveBeenCalledWith("box");
+  expect(onSelectPreset).toHaveBeenCalledTimes(1);
+
+  withPresets.rerender({ mode: "physical" });
+  fireEvent.keyDown(window, { key: "π", code: "KeyP", altKey: true });
+  expect(onSelectPreset).toHaveBeenCalledTimes(2);
+  expect(onSelectPreset).toHaveBeenLastCalledWith("backend-a", "mode-alt-p");
 });

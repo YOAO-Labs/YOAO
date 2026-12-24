@@ -3,14 +3,23 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/shadcn/ui/dropdown-menu";
 import { Icon } from "@/components/ui/Icon";
 import { OpenMenuSurface } from "@/components/ui/OpenMenuSurface";
 import type { DockTool } from "./ToolDock";
+import { InteractivePresetMenuItems } from "./ToolDockPresetMenu";
 import {
+  InteractivePresetIcon,
   WorkbenchToolIcon,
   type WorkbenchToolAccentGroup,
 } from "@/components/ui/WorkbenchToolIcon";
+import type {
+  ActiveInteractivePreset,
+  ProjectInteractivePreset,
+} from "../state/interactivePresets";
 
 function resolveMenuAccentGroup(group: DockTool["group"]): WorkbenchToolAccentGroup {
   if (group === "ai" || group === "sam") return "ai";
@@ -33,6 +42,11 @@ export default function ToolDockMenu({
   activeId,
   video,
   trigger,
+  interactivePresets,
+  activeInteractivePreset,
+  presetHotkeys,
+  onSelectInteractivePreset,
+  onExitInteractivePreset,
   ...props
 }: Pick<
   ComponentProps<typeof OpenMenuSurface>,
@@ -41,7 +55,23 @@ export default function ToolDockMenu({
   tools: DockTool[];
   activeId: string;
   video: boolean;
+  interactivePresets?: readonly ProjectInteractivePreset[];
+  activeInteractivePreset?: ActiveInteractivePreset | null;
+  presetHotkeys?: Readonly<Record<string, string>>;
+  onSelectInteractivePreset?: (backendId: string, modeId: string) => void;
+  onExitInteractivePreset?: () => void;
 }) {
+  const presets = interactivePresets ?? [];
+  const groups: Array<{ group: DockTool["group"]; tools: DockTool[] }> = [];
+  for (const tool of tools) {
+    const last = groups[groups.length - 1];
+    if (last && last.group === tool.group) {
+      last.tools.push(tool);
+    } else {
+      groups.push({ group: tool.group, tools: [tool] });
+    }
+  }
+
   return (
     <OpenMenuSurface
       trigger={trigger}
@@ -54,58 +84,97 @@ export default function ToolDockMenu({
       className="z-overlay-high w-64"
       {...props}
     >
-      <DropdownMenuRadioGroup
-        value={activeId}
-        onValueChange={(id) => tools.find((tool) => tool.id === id)?.onSelect()}
-      >
-        {tools.map((tool, index) => (
-          <Fragment key={tool.id}>
-            {(index === 0 || tools[index - 1].group !== tool.group) && (
-              <>
-                {index > 0 && <DropdownMenuSeparator />}
-                <div className="px-2 py-1.5 text-sm font-medium text-muted-foreground">
-                  {GROUP_LABELS[tool.group]}
-                </div>
-              </>
-            )}
-            <DropdownMenuRadioItem
-              value={tool.id}
-              label={tool.label}
-              disabled={!!tool.disabledReason}
-              aria-label={tool.label}
-              aria-describedby={tool.disabledReason ? `dock-tool-reason-${tool.id}` : undefined}
-              data-testid={`tool-overflow-item-${tool.id}`}
-              data-workbench-video-tool-command={video ? "" : undefined}
-            >
-              {tool.glyph ? (
-                <WorkbenchToolIcon
-                  id={tool.glyph}
-                  group={resolveMenuAccentGroup(tool.group)}
-                  size={16}
-                />
-              ) : (
-                <Icon name={tool.icon} size={16} />
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="block">{tool.label}</span>
-                {tool.disabledReason && (
-                  <span
-                    id={`dock-tool-reason-${tool.id}`}
-                    className="block text-sm text-muted-foreground"
+      {groups.map((section, sectionIndex) => {
+        const regularTools = section.tools.filter((tool) => tool.id !== "tool-dock-presets");
+        const hasPresetEntry = section.tools.some((tool) => tool.id === "tool-dock-presets");
+        return (
+          <Fragment key={`${section.group}-${sectionIndex}`}>
+            {sectionIndex > 0 && <DropdownMenuSeparator />}
+            <div className="px-2 py-1.5 text-sm font-medium text-muted-foreground">
+              {GROUP_LABELS[section.group]}
+            </div>
+            {regularTools.length > 0 && (
+              <DropdownMenuRadioGroup
+                value={activeId}
+                onValueChange={(id) => regularTools.find((tool) => tool.id === id)?.onSelect()}
+              >
+                {regularTools.map((tool) => (
+                  <DropdownMenuRadioItem
+                    key={tool.id}
+                    value={tool.id}
+                    label={tool.label}
+                    disabled={!!tool.disabledReason}
+                    aria-label={tool.label}
+                    aria-describedby={
+                      tool.disabledReason ? `dock-tool-reason-${tool.id}` : undefined
+                    }
+                    data-testid={`tool-overflow-item-${tool.id}`}
+                    data-workbench-video-tool-command={video ? "" : undefined}
                   >
-                    {tool.disabledReason}
+                    {tool.glyph ? (
+                      <WorkbenchToolIcon
+                        id={tool.glyph}
+                        group={resolveMenuAccentGroup(tool.group)}
+                        size={16}
+                      />
+                    ) : (
+                      <Icon name={tool.icon} size={16} />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block">{tool.label}</span>
+                      {tool.disabledReason && (
+                        <span
+                          id={`dock-tool-reason-${tool.id}`}
+                          className="block text-sm text-muted-foreground"
+                        >
+                          {tool.disabledReason}
+                        </span>
+                      )}
+                    </span>
+                    {tool.hotkey && (
+                      <kbd className="ml-auto font-mono text-xs leading-none tracking-widest text-muted-foreground">
+                        {tool.hotkey}
+                      </kbd>
+                    )}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            )}
+            {hasPresetEntry && presets.length > 0 && onSelectInteractivePreset && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger
+                  data-testid="tool-overflow-item-tool-dock-presets"
+                  data-workbench-video-tool-command={video ? "" : undefined}
+                >
+                  {activeInteractivePreset ? (
+                    <InteractivePresetIcon
+                      icon={activeInteractivePreset.mode.icon}
+                      fallbackToolId={activeInteractivePreset.toolId}
+                      group="ai"
+                      size={16}
+                    />
+                  ) : (
+                    <Icon name="sparkles" size={16} />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">
+                    {activeInteractivePreset ? activeInteractivePreset.mode.label : "AI 预设"}
                   </span>
-                )}
-              </span>
-              {tool.hotkey && (
-                <kbd className="ml-auto font-mono text-xs leading-none tracking-widest text-muted-foreground">
-                  {tool.hotkey}
-                </kbd>
-              )}
-            </DropdownMenuRadioItem>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="z-overlay-high w-72">
+                  <InteractivePresetMenuItems
+                    presets={presets}
+                    activePreset={activeInteractivePreset ?? null}
+                    presetHotkeys={presetHotkeys}
+                    video={video}
+                    onSelectPreset={onSelectInteractivePreset}
+                    onExitPreset={onExitInteractivePreset}
+                  />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
           </Fragment>
-        ))}
-      </DropdownMenuRadioGroup>
+        );
+      })}
     </OpenMenuSurface>
   );
 }
