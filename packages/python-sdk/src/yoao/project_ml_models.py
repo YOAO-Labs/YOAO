@@ -18,6 +18,12 @@ from pydantic import (
 )
 
 from yoao.models import MLBackend, _SDKModel
+from yoao_inference_contract.ui_modes import (
+    HostToolIconV1 as HostToolIconV1,
+    InferenceUiModeIconV1 as InferenceUiModeIconV1,
+    InferenceUiModeV1 as InferenceUiModeV1,
+    PluginSvgIconV1 as PluginSvgIconV1,
+)
 
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 _MAX_INTERACTIVE_CONTEXT_BYTES = 1024 * 1024
@@ -161,6 +167,7 @@ class ProjectMLBackendCapabilities(_SDKModel):
     warmup_endpoint: bool = False
     managed_lifecycle: dict[str, Any] | None = None
     models: list[ProjectMLModelCapability] = Field(default_factory=list)
+    ui_modes: list[InferenceUiModeV1] = Field(default_factory=list)
     is_interactive: bool = False
     supported_prompts: list[str] = Field(default_factory=list)
     supported_inputs: list[str] = Field(default_factory=list)

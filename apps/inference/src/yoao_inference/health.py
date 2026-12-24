@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao_inference_contract.ui_modes import setup_references_plugin_svg
 from yoao_protocol_v2.lifecycle import managed_lifecycle_capability_sha256
 
 from .backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
@@ -182,10 +184,15 @@ class BackendHealthCoordinator:
         *,
         client_factory: Callable[[BackendRow], BackendHealthClient],
         capability_limits_factory: Callable[[], CapabilityLimits],
+        owned_plugin_svg_icons_loader: Callable[
+            [uuid.UUID], Awaitable[Mapping[str, str]] | Mapping[str, str]
+        ]
+        | None = None,
     ) -> None:
         self._data = data
         self._client_factory = client_factory
         self._capability_limits_factory = capability_limits_factory
+        self._owned_plugin_svg_icons_loader = owned_plugin_svg_icons_loader
 
     async def check_health(
         self,
@@ -244,8 +251,24 @@ class BackendHealthCoordinator:
 
             try:
                 setup = await client.setup()
+                owned_svgs: Mapping[str, str] | None = None
+                if (
+                    self._owned_plugin_svg_icons_loader is not None
+                    and setup_references_plugin_svg(setup)
+                ):
+                    try:
+                        loaded_svgs = self._owned_plugin_svg_icons_loader(registry_id)
+                        if inspect.isawaitable(loaded_svgs):
+                            loaded_svgs = await loaded_svgs
+                        owned_svgs = (
+                            loaded_svgs if isinstance(loaded_svgs, Mapping) else {}
+                        )
+                    except Exception:
+                        owned_svgs = {}
                 caps = extract_capabilities(
-                    setup, limits=self._capability_limits_factory()
+                    setup,
+                    limits=self._capability_limits_factory(),
+                    owned_plugin_svg_icons=owned_svgs,
                 )
             except Exception:
                 caps = None

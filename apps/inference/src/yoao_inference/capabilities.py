@@ -17,7 +17,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao_inference_contract.ui_modes import normalize_ui_modes
 
 from yoao_task_contract import normalize_task
 
@@ -48,6 +51,7 @@ __all__ = [
     "INPUT_VALUES",
     "ModelCapability",
     "extract_capabilities",
+    "normalize_setup_response",
     "derive_modalities",
 ]
 
@@ -352,13 +356,17 @@ def _collect_warnings(models: list[dict]) -> list[dict]:
 
 
 def extract_capabilities(
-    setup: dict | None, *, limits: CapabilityLimits = CapabilityLimits()
+    setup: dict | None,
+    *,
+    limits: CapabilityLimits = CapabilityLimits(),
+    owned_plugin_svg_icons: Mapping[str, str] | None = None,
 ) -> dict | None:
     """从 `/setup` 响应抽能力快照; setup 为空返回 None。
 
     返回结构（协议 v2）：
     - `infra`: backend 默认基础设施 (pytorch / onnx / paddle / ...)。
     - `models`: 规范化后的 model 条目数组 (老 backend 合成单条)。
+    - `ui_modes`: 经执行能力与图标归属约束后的有效交互模式数组。
     - 扁平并集字段 (`is_interactive` / `supported_prompts` / `supported_trackers` /
       `supported_text_outputs` / `supported_geometric_outputs`): 各 model 去重合并,
       供未迁移的消费方继续读, 保证向后兼容。
@@ -368,12 +376,17 @@ def extract_capabilities(
         return None
     infra = _normalize_infra(setup.get("infra"))
     raw_models = setup.get("models")
+    explicit_models: list[dict] = []
     if isinstance(raw_models, list) and raw_models:
-        models = [
-            _normalize_model(m, infra, limits)
-            for m in raw_models
-            if isinstance(m, dict)
-        ]
+        models = []
+        for raw_model in raw_models:
+            if not isinstance(raw_model, dict):
+                continue
+            normalized_model = _normalize_model(raw_model, infra, limits)
+            models.append(normalized_model)
+            raw_id = raw_model.get("id")
+            if type(raw_id) is str and raw_id.strip() != "":
+                explicit_models.append(normalized_model)
     else:
         models = [_synthesize_single_model(setup, infra)]
 
@@ -432,6 +445,12 @@ def extract_capabilities(
                 "message": "managed_evaluation declaration must be a boolean.",
             }
 
+    ui_modes, ui_mode_warnings = normalize_ui_modes(
+        setup.get("ui_modes"),
+        explicit_models=explicit_models,
+        owned_plugin_svg_icons=owned_plugin_svg_icons,
+    )
+
     warnings = _collect_warnings(models)
     if managed_lifecycle_warning is not None:
         warnings.append(managed_lifecycle_warning)
@@ -439,6 +458,7 @@ def extract_capabilities(
         warnings.append(compatibility_warning)
     if managed_evaluation_warning is not None:
         warnings.append(managed_evaluation_warning)
+    warnings.extend(ui_mode_warnings)
 
     caps: dict = {
         "version": setup.get("version"),
@@ -457,6 +477,7 @@ def extract_capabilities(
         "managed_evaluation": managed_evaluation,
         "managed_model_compatibility": managed_compatibility,
         "models": models,
+        "ui_modes": ui_modes,
         "is_interactive": any(m["is_interactive"] for m in models),
         "supported_prompts": _union(models, "supported_prompts"),
         "supported_inputs": _union(models, "supported_inputs"),
@@ -468,6 +489,27 @@ def extract_capabilities(
     }
     caps["modalities"] = derive_modalities(caps)
     return caps
+
+
+def normalize_setup_response(
+    setup: dict | None,
+    *,
+    limits: CapabilityLimits = CapabilityLimits(),
+    owned_plugin_svg_icons: Mapping[str, str] | None = None,
+) -> tuple[dict | None, dict | None]:
+    """Normalize raw /setup once and return (normalized_setup, capabilities)."""
+    caps = extract_capabilities(
+        setup,
+        limits=limits,
+        owned_plugin_svg_icons=owned_plugin_svg_icons,
+    )
+    if caps is None:
+        return (dict(setup) if isinstance(setup, Mapping) else setup), None
+    assert setup is not None
+    normalized_setup = dict(setup)
+    normalized_setup["ui_modes"] = list(caps["ui_modes"])
+    normalized_setup["warnings"] = list(caps["warnings"])
+    return normalized_setup, caps
 
 
 def derive_modalities(caps: dict | None) -> list[str]:

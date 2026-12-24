@@ -66,6 +66,7 @@ _EXCLUDED_FIELDS = frozenset(
         "model_loaded",
         "cache",
         "description",
+        "ui_modes",
     }
 )
 

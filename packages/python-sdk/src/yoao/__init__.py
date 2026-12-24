@@ -605,6 +605,10 @@ from yoao.ml_diagnostic_models import (
 )
 
 from yoao.project_ml_models import (
+    HostToolIconV1,
+    InferenceUiModeIconV1,
+    InferenceUiModeV1,
+    PluginSvgIconV1,
     ProjectMLBackendCreateRequest,
     ProjectMLBackendUpdateRequest,
     ProjectMLBackendReloadRequest,
@@ -1436,6 +1440,10 @@ __all__ = [
     "ProjectMLInteractiveResponse",
     "ProjectMLCapabilityWarning",
     "ProjectMLModelCapability",
+    "HostToolIconV1",
+    "InferenceUiModeIconV1",
+    "InferenceUiModeV1",
+    "PluginSvgIconV1",
     "ProjectMLBackendCapabilities",
     "ProjectMLPredictionResult",
     "ProjectMLPredictTestResponse",

@@ -1,6 +1,7 @@
 from .capabilities import (
     derive_modalities,
     extract_capabilities,
+    normalize_setup_response,
     resolve_model_task,
 )
 from .capability_registry import (
@@ -49,6 +50,7 @@ __all__ = [
     "derive_modalities",
     "extract_capabilities",
     "fetch_backend_setup",
+    "normalize_setup_response",
     "probe_backend_capabilities",
     "resolve_model_task",
     "validate_saved_pipeline",

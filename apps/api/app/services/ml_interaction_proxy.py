@@ -6,6 +6,11 @@ import hashlib
 import json
 from typing import Any, Literal
 
+from yoao_inference_contract.ui_modes import (
+    INTERACTIVE_PROMPT_REQUIRED_INPUTS,
+    evaluate_interactive_model_capability,
+    required_inputs_for_interactive_prompt,
+)
 from yoao_protocol_v2 import (
     MAX_MASK_DIMENSION,
     MAX_MASK_PIXELS,
@@ -108,15 +113,10 @@ def prepare_interactive_context(
             requested=output_geometry,
         )
 
-    required_inputs = {
-        "point": "point_prompt",
-        "interactive_box": "bbox_prompt",
-        "mask": "mask_prompt",
-        "scribble": "scribble_prompt",
-    }
-    required = [required_inputs[prompt]] if prompt in required_inputs else []
-    if "mask_prompt" in prepared and "mask_prompt" not in required:
-        required.append("mask_prompt")
+    required = required_inputs_for_interactive_prompt(
+        prompt,
+        has_mask_prompt="mask_prompt" in prepared,
+    )
 
     models = [
         model
@@ -217,37 +217,14 @@ def prepare_interactive_context(
             )
 
     assert target is not None
-    supported_prompts = list(target.get("supported_prompts") or [])
-    if prompt not in supported_prompts:
-        _error(
-            422,
-            "unsupported_prompt",
-            "target model does not support the requested prompt",
-            model_id=target.get("id"),
-            requested=prompt,
-            supported_prompts=supported_prompts,
-        )
-    supported_outputs = list(target.get("supported_geometric_outputs") or [])
-    if output_geometry not in supported_outputs:
-        _error(
-            422,
-            "unsupported_output_geometry",
-            "target model does not support the requested output geometry",
-            model_id=target.get("id"),
-            requested=output_geometry,
-            supported_geometric_outputs=supported_outputs,
-        )
-    supported_inputs = list(target.get("supported_inputs") or [])
-    missing_inputs = [item for item in required if item not in supported_inputs]
-    if missing_inputs:
-        _error(
-            422,
-            "unsupported_input",
-            "target model does not support the requested prompt input",
-            model_id=target.get("id"),
-            missing_inputs=missing_inputs,
-            supported_inputs=supported_inputs,
-        )
+    rejection = evaluate_interactive_model_capability(
+        target,
+        prompt=prompt,
+        output_geometry=output_geometry,
+        required_inputs=required,
+    )
+    if rejection is not None:
+        _error(422, rejection.reason, rejection.message, **rejection.detail)
 
     try:
         prepared, _deprecated = normalize_context_model_variants(prepared)
@@ -599,6 +576,7 @@ def normalize_native_mask_response(
 
 
 __all__ = [
+    "INTERACTIVE_PROMPT_REQUIRED_INPUTS",
     "normalize_native_mask_response",
     "prepare_interactive_context",
 ]

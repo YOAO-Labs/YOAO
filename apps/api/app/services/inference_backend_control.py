@@ -393,10 +393,24 @@ class BackendControlService:
         *,
         gpu_health_challenge: str | None = None,
     ) -> bool:
+        async def _load_owned_plugin_svg_icons(
+            target_registry_id: uuid.UUID,
+        ) -> dict[str, str]:
+            from app.services.inference_topology_data import InferenceTopologyData
+            from app.services.plugin_icon_store import resolve_owned_plugin_svg_icons
+
+            facts = await InferenceTopologyData(self.db).registry_facts(
+                target_registry_id
+            )
+            if facts is None:
+                return {}
+            return await resolve_owned_plugin_svg_icons(self.db, facts.extra_params)
+
         return await BackendHealthCoordinator(
             InferenceHealthData(self.db),
             client_factory=health_observation_client_factory(self.db),
             capability_limits_factory=capability_limits_from_settings,
+            owned_plugin_svg_icons_loader=_load_owned_plugin_svg_icons,
         ).check_health(registry_id, gpu_health_challenge=gpu_health_challenge)
 
     async def health_meta(

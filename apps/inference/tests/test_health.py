@@ -679,3 +679,98 @@ async def test_single_model_fallback_health_refresh_ignores_x_ui_hints_and_disab
     assert member.traffic_state == "disabled", f"expected disable on {label} drift"
     assert pool.enabled is False
     assert [entry["operation"] for entry in data.staged] == ["seed", "disable"]
+
+
+@pytest.mark.asyncio
+async def test_health_coordinator_resolves_owned_plugin_svg_and_fails_closed():
+    registry_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    t0 = datetime(2026, 3, 1, tzinfo=UTC)
+    hosted_svg = f"/api/v1/plugins/icons/{'d' * 64}.svg"
+    backend = SimpleNamespace(
+        id=registry_id,
+        gpu_resource_id=None,
+        endpoint_sha256=_ENDPOINT_SHA256,
+        last_checked_at=None,
+    )
+    member = SimpleNamespace(id=uuid.uuid4(), pool_id=pool_id, traffic_state="active")
+    pool = SimpleNamespace(
+        id=pool_id,
+        capability_snapshot=None,
+        capability_fingerprint=None,
+        routing_generation=1,
+        legacy_instance_id=registry_id,
+        enabled=True,
+    )
+    setup_with_plugin_svg = {
+        "name": "sam3-plugin",
+        "infra": "pytorch",
+        "models": [
+            {
+                "id": "sam3-interactive-seg",
+                "task": "interactive_seg",
+                "is_interactive": True,
+                "supported_prompts": ["interactive_box"],
+                "supported_inputs": ["bbox_prompt", "full_image"],
+                "supported_geometric_outputs": ["polygon"],
+            }
+        ],
+        "ui_modes": [
+            {
+                "id": "sam3-svg-mode",
+                "label": "自定义图标",
+                "prompt_family": "interactive_box",
+                "model_id": "sam3-interactive-seg",
+                "default_params": {},
+                "default_output_geometry": "polygon",
+                "icon": {"kind": "plugin_svg", "path": "icon.svg"},
+            }
+        ],
+    }
+
+    async def _async_loader(target_id: uuid.UUID) -> dict[str, str]:
+        assert target_id == registry_id
+        return {"icon.svg": hosted_svg}
+
+    data = _Data(
+        backend=backend,
+        clocks=[t0, t0 + timedelta(seconds=10)],
+        member=member,
+        pool=pool,
+    )
+    coordinator = BackendHealthCoordinator(
+        data,
+        client_factory=lambda _backend: _Client(
+            data, meta={"compute": {}}, setup=setup_with_plugin_svg
+        ),
+        capability_limits_factory=CapabilityLimits,
+        owned_plugin_svg_icons_loader=_async_loader,
+    )
+    assert await coordinator.check_health(registry_id) is True
+    caps = data.values["health_meta"]["capabilities"]
+    assert len(caps["ui_modes"]) == 1
+    assert caps["ui_modes"][0]["icon"] == {
+        "kind": "plugin_svg",
+        "path": "icon.svg",
+        "icon_url": hosted_svg,
+    }
+    seeded_fp = pool.capability_fingerprint
+
+    def _failing_loader(_target_id: uuid.UUID):
+        raise RuntimeError("store unavailable")
+
+    backend.last_checked_at = t0
+    failing_coordinator = BackendHealthCoordinator(
+        data,
+        client_factory=lambda _backend: _Client(
+            data, meta={"compute": {}}, setup=setup_with_plugin_svg
+        ),
+        capability_limits_factory=CapabilityLimits,
+        owned_plugin_svg_icons_loader=_failing_loader,
+    )
+    assert await failing_coordinator.check_health(registry_id) is True
+    failed_caps = data.values["health_meta"]["capabilities"]
+    assert failed_caps["ui_modes"] == []
+    assert any(w["field"] == "ui_modes.icon" for w in failed_caps["warnings"])
+    assert pool.capability_fingerprint == seeded_fp
+    assert member.traffic_state == "active"

@@ -10,6 +10,7 @@ from yoao_inference import (
     ModelCapability,
     derive_modalities,
     extract_capabilities,
+    normalize_setup_response,
     resolve_model_task,
 )
 from yoao_inference.capability_registry import (
@@ -361,3 +362,178 @@ def test_single_model_fallback_preserves_ui_param_hints_and_handles_non_dict_par
         )
         assert fallback_caps is not None and fallback_caps["models"][0]["params"] == {}
         assert multi_caps is not None and multi_caps["models"][0]["params"] == {}
+
+
+def test_normalize_setup_response_matches_extract_capabilities_and_preserves_setup_fields():
+    hosted_svg = f"/api/v1/plugins/icons/{'c' * 64}.svg"
+    raw_setup = {
+        "name": "sam3-plugin",
+        "version": "2.1.0",
+        "protocol_version": "2",
+        "infra": "pytorch",
+        "labels": ["person", "car"],
+        "video_model_version": "sam3-video-2.1",
+        "params": {
+            "type": "object",
+            "properties": {"top_flag": {"type": "boolean", "default": False}},
+        },
+        "models": [
+            {
+                "id": "sam3-interactive-seg",
+                "task": "interactive_seg",
+                "is_interactive": True,
+                "supported_prompts": [
+                    "point",
+                    "interactive_box",
+                    "scribble",
+                    "exemplar",
+                ],
+                "supported_inputs": [
+                    "point_prompt",
+                    "bbox_prompt",
+                    "scribble_prompt",
+                    "mask_prompt",
+                    "full_image",
+                ],
+                "supported_geometric_outputs": ["polygon", "mask"],
+                "params": {
+                    "type": "object",
+                    "properties": {
+                        "simplify_tolerance": {
+                            "type": "number",
+                            "minimum": 0.0,
+                            "maximum": 10.0,
+                            "default": 1.5,
+                        }
+                    },
+                },
+            },
+            {
+                "id": "ocr-e2e",
+                "task": "ocr",
+                "is_interactive": False,
+                "supported_prompts": ["none"],
+                "supported_inputs": ["full_image", "crop"],
+                "supported_geometric_outputs": ["bbox"],
+            },
+            {
+                "id": "sam3-video-tracker",
+                "task": "tracker",
+                "is_interactive": False,
+                "supported_prompts": ["text"],
+                "supported_trackers": ["sam3_video"],
+                "supported_inputs": ["video"],
+                "supported_geometric_outputs": ["mask"],
+            },
+        ],
+        "ui_modes": [
+            {
+                "id": "sam3-box-polygon",
+                "label": "框选分割",
+                "description": "拖框生成多边形候选",
+                "prompt_family": "interactive_box",
+                "model_id": "sam3-interactive-seg",
+                "default_params": {"simplify_tolerance": 1.5},
+                "default_output_geometry": "polygon",
+                "icon": {"kind": "host", "id": "smart-box"},
+                "suggested_hotkey": None,
+            },
+            {
+                "id": "sam3-plugin-svg",
+                "label": "插件图标模式",
+                "description": None,
+                "prompt_family": "point",
+                "model_id": "sam3-interactive-seg",
+                "default_params": {},
+                "default_output_geometry": "mask",
+                "icon": {"kind": "plugin_svg", "path": "icon.svg"},
+                "suggested_hotkey": None,
+            },
+            {
+                "id": "bad-ocr",
+                "label": "OCR 框选",
+                "prompt_family": "interactive_box",
+                "model_id": "ocr-e2e",
+                "default_params": {},
+                "default_output_geometry": "polygon",
+                "icon": {"kind": "host", "id": "smart-box"},
+            },
+            {
+                "id": "bad-tracker",
+                "label": "文本跟踪",
+                "prompt_family": "interactive_box",
+                "model_id": "sam3-video-tracker",
+                "default_params": {},
+                "default_output_geometry": "mask",
+                "icon": {"kind": "host", "id": "smart-box"},
+            },
+            {
+                "id": "bad-missing",
+                "label": "缺失模型",
+                "prompt_family": "point",
+                "model_id": "missing-model",
+                "default_params": {},
+                "default_output_geometry": "polygon",
+                "icon": {"kind": "host", "id": "smart-point"},
+            },
+        ],
+    }
+
+    normalized_setup, caps = normalize_setup_response(
+        raw_setup,
+        owned_plugin_svg_icons={"icon.svg": hosted_svg},
+    )
+    direct_caps = extract_capabilities(
+        raw_setup,
+        owned_plugin_svg_icons={"icon.svg": hosted_svg},
+    )
+
+    assert normalized_setup is not None and caps is not None and direct_caps is not None
+    assert caps == direct_caps
+    assert normalized_setup["ui_modes"] == caps["ui_modes"]
+    assert normalized_setup["warnings"] == caps["warnings"]
+    assert [m["id"] for m in normalized_setup["ui_modes"]] == [
+        "sam3-box-polygon",
+        "sam3-plugin-svg",
+    ]
+    assert normalized_setup["ui_modes"][1]["icon"] == {
+        "kind": "plugin_svg",
+        "path": "icon.svg",
+        "icon_url": hosted_svg,
+    }
+    assert normalized_setup["params"] == raw_setup["params"]
+    assert normalized_setup["labels"] == ["person", "car"]
+    assert normalized_setup["video_model_version"] == "sam3-video-2.1"
+    assert len(raw_setup["ui_modes"]) == 5
+    rejected_models = {
+        w["model_id"] for w in caps["warnings"] if w["field"] == "ui_modes.model_id"
+    }
+    assert rejected_models == {"ocr-e2e", "sam3-video-tracker", "missing-model"}
+
+
+def test_single_model_fallback_rejects_ui_modes_targeting_synthesized_model():
+    raw_setup = {
+        "name": "legacy-sam",
+        "is_interactive": True,
+        "supported_prompts": ["point", "interactive_box"],
+        "supported_geometric_outputs": ["polygon"],
+        "ui_modes": [
+            {
+                "id": "legacy-box",
+                "label": "Legacy Box",
+                "prompt_family": "interactive_box",
+                "model_id": "legacy-sam",
+                "default_params": {},
+                "default_output_geometry": "polygon",
+                "icon": {"kind": "host", "id": "smart-box"},
+            }
+        ],
+    }
+    caps = extract_capabilities(raw_setup)
+    assert caps is not None
+    assert caps["models"][0]["id"] == "legacy-sam"
+    assert caps["ui_modes"] == []
+    assert any(
+        w["field"] == "ui_modes.model_id" and w["value"] == "legacy-sam"
+        for w in caps["warnings"]
+    )

@@ -20,9 +20,11 @@ from PIL import Image, ImageFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from yoao_inference_contract.execution import thaw_json
 from yoao_inference_contract.plugin import (
     MAX_PLUGIN_ICON_BYTES,
     PLUGIN_ICON_URL_PATTERN,
+    PluginInstallation,
     validate_hosted_plugin_icon_url,
     validate_plugin_icon_path,
 )
@@ -74,6 +76,20 @@ _SVG_ALLOWED_ELEMENTS = frozenset(
     }
 )
 _SVG_TEXT_ELEMENTS = frozenset({"title", "desc"})
+_SVG_GEOMETRY_ELEMENTS = frozenset(
+    {"path", "circle", "ellipse", "rect", "line", "polyline", "polygon"}
+)
+_SVG_PAINT_ATTRS = frozenset({"fill", "stroke", "color"})
+_SVG_IGNORED_PAINTS = frozenset({"none", "transparent", "inherit"})
+_SVG_HEX3_RE = re.compile(r"^#([0-9a-f]{3})$")
+_SVG_HEX4_RE = re.compile(r"^#([0-9a-f]{4})$")
+_SVG_RGB_RE = re.compile(
+    r"^rgb\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*\)$"
+)
+_SVG_NAMED_COLORS: dict[str, str] = {
+    "black": "#000000",
+    "white": "#ffffff",
+}
 
 _SVG_PRESENTATION_ATTRS = frozenset(
     {
@@ -323,7 +339,7 @@ def _serialize_svg_node(node: _SvgNode, *, is_root: bool = False) -> str:
     return f"<{node.tag}{attrs_str}>{inner}</{node.tag}>"
 
 
-def _sanitize_svg_bytes(raw_bytes: bytes) -> SanitizedPluginIcon:
+def _parse_and_sanitize_svg(raw_bytes: bytes) -> tuple[SanitizedPluginIcon, _SvgNode]:
     if b"\x00" in raw_bytes:
         raise PluginIconError("invalid_svg_nul", "SVG 图标包含非法 NUL 字节")
     try:
@@ -493,14 +509,83 @@ def _sanitize_svg_bytes(raw_bytes: bytes) -> SanitizedPluginIcon:
             f"清洗后的 SVG 体积 {len(sanitized_bytes)}B 超过 64KiB 上限",
         )
     digest = hashlib.sha256(sanitized_bytes).hexdigest()
-    return SanitizedPluginIcon(
-        sha256=digest,
-        ext="svg",
-        media_type="image/svg+xml",
-        content=sanitized_bytes,
-        byte_size=len(sanitized_bytes),
-        detail="SVG 图标（已通过禁 DTD XML 白名单清洗与 64KiB 上限校验）",
+    return (
+        SanitizedPluginIcon(
+            sha256=digest,
+            ext="svg",
+            media_type="image/svg+xml",
+            content=sanitized_bytes,
+            byte_size=len(sanitized_bytes),
+            detail="SVG 图标（已通过禁 DTD XML 白名单清洗与 64KiB 上限校验）",
+        ),
+        root,
     )
+
+
+def _sanitize_svg_bytes(raw_bytes: bytes) -> SanitizedPluginIcon:
+    sanitized, _root = _parse_and_sanitize_svg(raw_bytes)
+    return sanitized
+
+
+def _normalize_svg_paint_token(raw_value: str) -> str | None:
+    token = raw_value.strip().lower()
+    if not token:
+        return None
+    if token in _SVG_IGNORED_PAINTS:
+        return ""
+    if token == "currentcolor":
+        return "currentcolor"
+    if token in _SVG_NAMED_COLORS:
+        return _SVG_NAMED_COLORS[token]
+    hex3 = _SVG_HEX3_RE.fullmatch(token)
+    if hex3 is not None:
+        r, g, b = hex3.group(1)
+        return f"#{r}{r}{g}{g}{b}{b}"
+    hex4 = _SVG_HEX4_RE.fullmatch(token)
+    if hex4 is not None:
+        r, g, b, a = hex4.group(1)
+        return f"#{r}{r}{g}{g}{b}{b}{a}{a}"
+    rgb_match = _SVG_RGB_RE.fullmatch(token)
+    if rgb_match is not None:
+        channels = [int(part) for part in rgb_match.groups()]
+        if all(0 <= ch <= 255 for ch in channels):
+            return f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
+    return token
+
+
+def is_sanitized_monochrome_svg(svg_bytes: bytes) -> bool:
+    """Verify SVG bytes pass strict sanitization and use at most one paint color."""
+    if (
+        not isinstance(svg_bytes, (bytes, bytearray))
+        or not svg_bytes
+        or len(svg_bytes) > MAX_PLUGIN_ICON_BYTES
+    ):
+        return False
+    try:
+        _sanitized, root = _parse_and_sanitize_svg(bytes(svg_bytes))
+    except PluginIconError:
+        return False
+
+    geometry_count = 0
+    distinct_paints: set[str] = set()
+    stack: list[_SvgNode] = [root]
+    while stack:
+        node = stack.pop()
+        if node.tag in _SVG_GEOMETRY_ELEMENTS:
+            geometry_count += 1
+        for attr_name, attr_val in node.attrs:
+            if attr_name not in _SVG_PAINT_ATTRS:
+                continue
+            normalized = _normalize_svg_paint_token(attr_val)
+            if normalized is None:
+                return False
+            if normalized:
+                distinct_paints.add(normalized)
+                if len(distinct_paints) > 1:
+                    return False
+        stack.extend(node.children)
+
+    return geometry_count >= 1 and len(distinct_paints) <= 1
 
 
 def sanitize_plugin_icon(raw_bytes: bytes, path_hint: str) -> SanitizedPluginIcon:
@@ -980,3 +1065,35 @@ def resolve_verified_catalog_icon_for_artifact(
                 ):
                     return icon_url
     return None
+
+
+async def resolve_owned_plugin_svg_icons(
+    db: AsyncSession | AsyncConnection, extra_params: object
+) -> dict[str, str]:
+    """Resolve verified monochrome SVG icons owned by one installed plugin artifact."""
+    if not isinstance(extra_params, Mapping) or "plugin" not in extra_params:
+        return {}
+    try:
+        installation = PluginInstallation.model_validate(
+            thaw_json(extra_params["plugin"])
+        )
+    except (TypeError, ValueError):
+        return {}
+    if installation.execution_mode == "direct":
+        return {}
+    manifest_icon = installation.manifest.icon
+    icon_url = installation.icon_url
+    if manifest_icon is None or icon_url is None:
+        return {}
+    if not manifest_icon.lower().endswith(".svg"):
+        return {}
+    parsed = parse_hosted_plugin_icon_url(icon_url)
+    if parsed is None:
+        return {}
+    sha, ext = parsed
+    if ext != "svg":
+        return {}
+    stored = await PluginIconStore.get(db, sha, "svg")
+    if stored is None or not is_sanitized_monochrome_svg(stored.content):
+        return {}
+    return {manifest_icon: stored.icon_url}

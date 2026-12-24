@@ -452,3 +452,65 @@ def test_nested_json_schema_subschemas_strip_x_ui_annotations_only_at_schema_pos
         {"type": "integer"},
     ]
     assert capability_fingerprint(base) != capability_fingerprint(swapped_tuple)
+
+
+def test_ui_modes_changes_never_alter_pool_fingerprint_while_real_capability_changes_do():
+    base_setup = _sam3_setup(with_ui_hints=True)
+    with_one_mode = copy.deepcopy(base_setup)
+    with_one_mode["ui_modes"] = [
+        {
+            "id": "sam3-box-polygon",
+            "label": "框选分割",
+            "description": "拖框生成多边形候选",
+            "prompt_family": "interactive_box",
+            "model_id": "sam3-interactive-seg",
+            "default_params": {"simplify_tolerance": 1.5},
+            "default_output_geometry": "polygon",
+            "icon": {"kind": "host", "id": "smart-box"},
+            "suggested_hotkey": None,
+        }
+    ]
+    with_edited_modes = copy.deepcopy(with_one_mode)
+    with_edited_modes["ui_modes"][0]["label"] = "快速框选"
+    with_edited_modes["ui_modes"][0]["default_params"] = {"simplify_tolerance": 3.0}
+    with_edited_modes["ui_modes"].append(
+        {
+            "id": "sam3-point-mask",
+            "label": "点选 Mask",
+            "prompt_family": "point",
+            "model_id": "sam3-interactive-seg",
+            "default_params": {"multimask_output": False},
+            "default_output_geometry": "mask",
+            "icon": {"kind": "host", "id": "smart-point"},
+            "suggested_hotkey": "Alt+P",
+        }
+    )
+
+    caps_none = extract_capabilities(base_setup)
+    caps_one = extract_capabilities(with_one_mode)
+    caps_edited = extract_capabilities(with_edited_modes)
+    assert caps_none is not None and caps_one is not None and caps_edited is not None
+    assert len(caps_none["ui_modes"]) == 0
+    assert len(caps_one["ui_modes"]) == 1
+    assert len(caps_edited["ui_modes"]) == 2
+
+    fp_none = capability_fingerprint(caps_none)
+    assert fp_none == capability_fingerprint(caps_one)
+    assert fp_none == capability_fingerprint(caps_edited)
+    assert diff_capabilities(caps_none, caps_edited) is None
+    assert "ui_modes" not in canonicalize_capability(caps_edited)
+
+    changed_inputs = copy.deepcopy(with_edited_modes)
+    changed_inputs["models"][0]["supported_inputs"].remove("bbox_prompt")
+    changed_outputs = copy.deepcopy(with_edited_modes)
+    changed_outputs["models"][0]["supported_geometric_outputs"] = ["polygon"]
+    changed_params = copy.deepcopy(with_edited_modes)
+    changed_params["models"][0]["params"]["properties"]["simplify_tolerance"][
+        "maximum"
+    ] = 5.0
+
+    for mutated in (changed_inputs, changed_outputs, changed_params):
+        mutated_caps = extract_capabilities(mutated)
+        assert mutated_caps is not None
+        assert capability_fingerprint(mutated_caps) != fp_none
+        assert diff_capabilities(caps_edited, mutated_caps) is not None

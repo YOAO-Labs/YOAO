@@ -1,10 +1,15 @@
+import copy
 import hashlib
 import io
 import json
 import time
 import uuid
 
-from yoao_inference import extract_capabilities, resolve_model_task
+from yoao_inference import (
+    extract_capabilities,
+    normalize_setup_response,
+    resolve_model_task,
+)
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 from yoao_inference.gpu.policy import GPUClaimConfigurationError
 from yoao_inference_contract.execution import (
@@ -15,6 +20,7 @@ from yoao_inference_contract.execution import (
 )
 from yoao_inference_contract.plugin import has_reserved_plugin_metadata
 from yoao_inference_contract.topology import to_record
+from yoao_inference_contract.ui_modes import setup_references_plugin_svg
 from yoao_protocol_v2 import (
     MAX_MASK_RESPONSE_BYTES,
     CocoRlePayload,
@@ -84,6 +90,7 @@ from app.services.reference_inference import reference_image_operation
 from app.services.storage import resolve_task_url
 from app.services.project_access import get_workspace_project
 from app.services.inference_limits import capability_limits_from_settings
+from app.services.plugin_icon_store import resolve_owned_plugin_svg_icons
 from app.services.ml_interaction_proxy import (
     normalize_native_mask_response,
     prepare_interactive_context,
@@ -821,14 +828,40 @@ async def _fetch_setup_cached(db: AsyncSession, backend_id: uuid.UUID) -> dict:
     now = time.monotonic()
     cached = _setup_cache.get(backend_id)
     if cached is not None and (now - cached[0]) < _SETUP_CACHE_TTL_SECONDS:
-        return cached[1]
+        return copy.deepcopy(cached[1])
 
     result = await backend_control_service(db).setup(backend_id)
     if result.setup is None:
         reason = result.error.code if result.error is not None else "unknown failure"
         raise HTTPException(status_code=502, detail=f"模型服务 /setup 不可达: {reason}")
-    _setup_cache[backend_id] = (now, result.setup)
-    return result.setup
+    snapshot = copy.deepcopy(result.setup)
+    _setup_cache[backend_id] = (now, snapshot)
+    return copy.deepcopy(snapshot)
+
+
+async def _resolve_setup_and_capabilities(
+    db: AsyncSession,
+    backend,
+    *,
+    force_refresh: bool = False,
+) -> tuple[dict, dict]:
+    if force_refresh:
+        _setup_cache.pop(backend.id, None)
+    raw_setup = await _fetch_setup_cached(db, backend.id)
+    owned_svgs: dict[str, str] | None = None
+    if setup_references_plugin_svg(raw_setup):
+        owned_svgs = await resolve_owned_plugin_svg_icons(
+            db, getattr(backend, "extra_params", None)
+        )
+    normalized_setup, caps = normalize_setup_response(
+        raw_setup,
+        limits=capability_limits_from_settings(),
+        owned_plugin_svg_icons=owned_svgs,
+    )
+    return (
+        normalized_setup if isinstance(normalized_setup, dict) else dict(raw_setup),
+        caps or {},
+    )
 
 
 async def _prepare_safe_interactive_context(
@@ -1131,7 +1164,8 @@ async def get_ml_backend_setup(
     if not backend or not await svc.is_enabled(project_id, backend_id):
         raise HTTPException(status_code=404, detail="模型服务不存在")
 
-    return await _fetch_setup_cached(db, backend_id)
+    normalized_setup, _caps = await _resolve_setup_and_capabilities(db, backend)
+    return normalized_setup
 
 
 @router.get(
@@ -1155,8 +1189,8 @@ async def get_ml_backend_capabilities(
     if not backend or not await svc.is_enabled(project_id, backend_id):
         raise HTTPException(status_code=404, detail="模型服务不存在")
 
-    setup = await _fetch_setup_cached(db, backend_id)
-    return extract_capabilities(setup, limits=capability_limits_from_settings()) or {}
+    _normalized_setup, caps = await _resolve_setup_and_capabilities(db, backend)
+    return caps
 
 
 @router.post(
@@ -1179,9 +1213,10 @@ async def refresh_ml_backend_capabilities(
     if not backend or not await svc.is_enabled(project_id, backend_id):
         raise HTTPException(status_code=404, detail="模型服务不存在")
 
-    _setup_cache.pop(backend_id, None)
-    setup = await _fetch_setup_cached(db, backend_id)
-    return extract_capabilities(setup, limits=capability_limits_from_settings()) or {}
+    _normalized_setup, caps = await _resolve_setup_and_capabilities(
+        db, backend, force_refresh=True
+    )
+    return caps
 
 
 @router.post(
