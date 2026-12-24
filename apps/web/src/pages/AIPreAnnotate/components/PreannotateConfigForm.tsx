@@ -18,9 +18,9 @@ import styles from "./ProjectDetailPanel.module.css";
 
 const ALL_OUTPUT_MODES: readonly TextOutputMode[] = ["box", "mask", "both"];
 const OUTPUT_MODE_LABELS: Record<TextOutputMode, string> = {
-  box: "□ 框",
-  mask: "○ 掩膜",
-  both: "⊕ 全部",
+  box: "矩形框",
+  mask: "掩膜",
+  both: "全部",
 };
 
 const GEOMETRIC_TASK_LABELS: Record<string, string> = {
@@ -43,6 +43,8 @@ interface Props {
   onSelectBackend?: (id: string | null) => void;
   projectMlBackendId?: string | null;
   backendSelectorLabel?: string;
+  hideBackendSelector?: boolean;
+  promptScope?: "batch" | "image" | "frame";
   hideModelTaskSelector?: boolean;
   hideClassWhitelist?: boolean;
   hidePrompt?: boolean;
@@ -59,6 +61,8 @@ export function PreannotateConfigForm({
   onSelectBackend,
   projectMlBackendId,
   backendSelectorLabel = "模型服务",
+  hideBackendSelector = false,
+  promptScope = "batch",
   hideModelTaskSelector = false,
   hideClassWhitelist = false,
   hidePrompt = false,
@@ -133,7 +137,9 @@ export function PreannotateConfigForm({
       ? `未声明模型专属阈值时自动沿用项目级默认（${parts.join(" · ")}）。`
       : null;
   }, [stageParameters, parameters.hasNonVariantParams, cfg.fallbackThresholds, geometric, docMode]);
-  const showBackendSelector = Boolean(backends && backends.length > 1 && onSelectBackend);
+  const showBackendSelector = Boolean(
+    !hideBackendSelector && backends && backends.length > 1 && onSelectBackend,
+  );
   const showCatalogSelector = !hideModelTaskSelector && !cfg.isVideoProject;
   const showTaskModelSelector = Boolean(
     cfg.backendId &&
@@ -366,7 +372,11 @@ export function PreannotateConfigForm({
                     className={styles.promptInput}
                   />
                   <span id={`${promptId}-hint`} className={styles.mutedText}>
-                    同一段文本应用到所有选中批次，以逗号分隔。
+                    {promptScope === "frame"
+                      ? "仅对当前帧运行单帧检测，以逗号分隔。"
+                      : promptScope === "image"
+                        ? "仅对当前图片运行检测，以逗号分隔。"
+                        : "同一段文本应用到所有选中批次，以逗号分隔。"}
                   </span>
                 </label>
               )}

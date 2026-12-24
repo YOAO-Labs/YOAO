@@ -235,6 +235,9 @@ export const PERIPHERAL_PANELS = [
 
 export const defaultDockWidth = (width: number): number => Math.round(width * 0.15);
 
+export const toolPanelDockWidth = (width: number): number =>
+  Math.min(360, Math.max(280, Math.round(width * 0.2)));
+
 export const workbenchAiScopeLabel = (isVideoTask: boolean): "单图" | "单帧" =>
   isVideoTask ? "单帧" : "单图";
 

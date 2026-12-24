@@ -52,6 +52,8 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
+- 优化工作台「单图 / 单帧 AI」与「视频追踪」两个 Dockview 面板的布局、可访问性与信息层级：统一采用「紧凑上下文条 + 扁平可滚动分区 + 底部固定主操作栏」三段式骨架，移除与 Dockview 标签栏重复的内部标题和关闭按钮；「单图 / 单帧 AI」顶部直接展示可用模型服务并支持多后端原地切换，待审阅阶段直接露出置信度阈值与批量采纳控件，不可用原因改为可见说明文本而非禁用按钮 `title`，同时修复提示词输入框边框与进度条轨道对比度；「视频追踪」移除停靠态 `role="dialog"` 与全局 Escape 误关，合并重复的范围摘要，全部下拉框统一复用 `NativeSelect`，统一图标与几何术语并补充错误恢复指引，同时放宽两个 AI 面板的预设停靠宽度以适配窄屏工作区。
+
 - 工作台交互工具栏新增参数 UI 提示（`x-ui-scope`、`x-ui-placement`、`x-ui-widget`）支持与服务池指纹隔离：推理插件可在模型级 `models[].params.properties` 声明参数所属提示族（`point`、`interactive_box`、`scribble`、`exemplar`）、展示位置（`primary` / 默认 `advanced`）及静态控件类型（`slider`、`segmented`、`select`、`switch`，缺省或类型不匹配时安全回退基础控件），常用参数直出工具栏快捷主区、其余参数保留在「模型与参数」，跨分区编辑仅合并当前分区字段且保持原有按后端持久化与 `exemplar` 独立阈值会话；服务池能力指纹仅在参数 Schema 注解位置忽略 `x-ui-*`，插件补齐展示提示不触发服务池失配或重建。
 - 工作台交互工具栏支持按模型 `/setup` 的 `params` schema 渲染并持久化插件自定义参数（如轮廓简化容差、置信度阈值及自定义开关），并在图片交互、视频单帧交互与 exemplar 实时重算中统一透传（`exemplar` 工具自动隐藏重复的 `score_threshold` 项）；同时将交互工具栏与右侧标注详情面板中的模型能力警示条收拢为紧凑警告图标，点击后以浮层展示详情与「一键补全」操作。
 - 统一全平台运行数据与缓存存放路径：无论容器部署、裸机 Host 还是 SSH 远端计算节点，均收敛到单一数据根 `YOAO_DATA_DIR`（源码开发默认 `./data`，容器内固定 `/var/lib/yoao`，直连宿主/SSH 节点默认 `$XDG_DATA_HOME/yoao` 即 `~/.local/share/yoao`）下的固定子目录（`keys/`、`capabilities/`、`control/{plugin-deployer,backend-manager}/`、`plugins/{state,instances,packages,weights}/`、`training/{slots,state}/`、`analytics/`、`host/`）与可丢弃缓存根 `YOAO_CACHE_DIR`（默认 `$XDG_CACHE_HOME/yoao` 即 `~/.cache/yoao`），取代原先分散的 `plugin-keys/`、`derived-capabilities/`、`/var/lib/yoao-plugin-control`、`/run/aap-*`、`~/.local/state/yoao-plugin-deployer`、`~/.local/state/yoao-remote-plugins`、`~/.config/yoao-training-slots`、`/var/lib/yoao-training-executor` 与 `~/.cache/ai-annotation-platform`。

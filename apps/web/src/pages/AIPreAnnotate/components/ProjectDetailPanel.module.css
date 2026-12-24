@@ -26,7 +26,8 @@
 
 .selectInput {
   height: var(--sc-ctrl-h-sm);
-  min-width: 168px;
+  min-width: 0;
+  width: 100%;
   padding-inline-start: var(--sc-ctrl-px-sm);
   padding-inline-end: 28px;
   color: var(--sc-foreground);

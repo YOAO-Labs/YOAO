@@ -9,7 +9,7 @@ import {
   type WorkspaceNode,
   type WorkspaceSnapshot,
 } from "./workbenchLayoutSnapshot";
-import { defaultDockWidth } from "./workbenchPanelRegistry";
+import { defaultDockWidth, toolPanelDockWidth } from "./workbenchPanelRegistry";
 
 export const WORKSPACE_PRESETS = [
   { id: "standard", title: "标准标注" },
@@ -97,6 +97,7 @@ export function createWorkspacePreset(
 ): WorkspaceSnapshot {
   const { width, height } = bounds;
   const sidebarWidth = defaultDockWidth(width);
+  const aiSidebarWidth = toolPanelDockWidth(width);
   const showChapters =
     preset === "video-tracking" || (preset !== "ai-review" && Boolean(context?.endsWith(":video")));
   const parked: PanelId[] =
@@ -118,8 +119,8 @@ export function createWorkspacePreset(
             branch(
               [
                 leaf("task-tools", ["task-queue", "class-palette"], sidebarWidth),
-                leaf("canvas", ["canvas"], width - sidebarWidth * 2),
-                leaf("inspector", ["inspector", "ai-task"], sidebarWidth, false, "ai-task"),
+                leaf("canvas", ["canvas"], width - sidebarWidth - aiSidebarWidth),
+                leaf("inspector", ["inspector", "ai-task"], aiSidebarWidth, false, "ai-task"),
               ],
               height * 0.72,
             ),
@@ -132,11 +133,11 @@ export function createWorkspacePreset(
         ? branch(
             [
               leaf("task-tools", ["task-queue", "class-palette"], sidebarWidth),
-              leaf("canvas", ["canvas"], width - sidebarWidth * 2),
+              leaf("canvas", ["canvas"], width - sidebarWidth - aiSidebarWidth),
               leaf(
                 "video-tracker",
                 ["video-tracker", "inspector", "video-chapters"],
-                sidebarWidth,
+                aiSidebarWidth,
                 false,
                 "video-tracker",
               ),

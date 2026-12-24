@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -148,5 +148,76 @@ describe("W3a entry points: Workbench AIPredictionPopover & Step4Ai", () => {
 
     expect(screen.getByText(/团队版模式/)).toBeInTheDocument();
     expect(listAllSpy).not.toHaveBeenCalled();
+  });
+
+  it("switches backends from the top context bar, exposes unavailable reason text, and surfaces review controls", () => {
+    const onSelectBackend = vi.fn();
+    const setCatalogModel = vi.fn();
+    const cfg = {
+      ...makeMinimalCfg(),
+      backendId: "be-1",
+      configReady: true,
+      setCatalogModel,
+    } as unknown as ComponentProps<typeof AIPredictionPopover>["cfg"];
+    const backends = [
+      { id: "be-1", name: "GPU-SH-02 · 开放词检测" },
+      { id: "be-2", name: "GPU-SH-01 · 视觉基础模型" },
+    ];
+
+    const { rerender } = render(
+      <AIPredictionPopover
+        aiModel="Grounding DINO"
+        aiRunning={false}
+        aiBoxCount={0}
+        confThreshold={0.35}
+        aiTakeoverRate={72}
+        onClose={vi.fn()}
+        onRunAi={vi.fn()}
+        onAcceptAll={vi.fn()}
+        onSetConfThreshold={vi.fn()}
+        cfg={cfg}
+        backends={backends}
+        selectedBackendId="be-1"
+        onSelectBackend={onSelectBackend}
+        runUnavailableReason="请先输入提示词"
+      />,
+    );
+
+    const switcher = screen.getByTestId("ai-prediction-backend-switcher");
+    fireEvent.change(switcher, { target: { value: "be-2" } });
+    expect(setCatalogModel).toHaveBeenCalledWith("");
+    expect(onSelectBackend).toHaveBeenCalledWith("be-2");
+
+    const primaryBtn = screen.getByTestId("ai-prediction-primary-action");
+    expect(primaryBtn).toBeDisabled();
+    expect(primaryBtn.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText("请先输入提示词")).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "AI 接管率" })).toHaveAttribute(
+      "aria-valuenow",
+      "72",
+    );
+
+    rerender(
+      <AIPredictionPopover
+        aiModel="Grounding DINO"
+        aiRunning={false}
+        aiBoxCount={6}
+        confThreshold={0.4}
+        aiTakeoverRate={72}
+        onClose={vi.fn()}
+        onRunAi={vi.fn()}
+        onReviewCandidates={vi.fn()}
+        onAcceptAll={vi.fn()}
+        onSetConfThreshold={vi.fn()}
+        cfg={cfg}
+        backends={backends}
+        selectedBackendId="be-1"
+        onSelectBackend={onSelectBackend}
+      />,
+    );
+
+    expect(screen.getByTestId("ai-prediction-advanced")).not.toBeVisible();
+    expect(screen.getByTestId("ai-threshold-display")).toBeVisible();
+    expect(screen.getByTestId("ai-prediction-accept-all")).toBeVisible();
   });
 });

@@ -60,4 +60,23 @@ describe("VideoTrackerPropagateDialog range preview visibility", () => {
     );
     expect(onRangeChange).toHaveBeenLastCalledWith({ startFrame: 0, endFrame: 15 });
   });
+
+  it("renders as a docked section without dialog semantics, ignores Escape, and provides recovery guidance", () => {
+    const onCancel = vi.fn();
+    render(<VideoTrackerPropagateDialog {...baseProps({ onCancel, isPolylineTrack: true })} />);
+
+    const panel = screen.getByTestId("video-tracker-propagate-dialog");
+    expect(panel.tagName).toBe("SECTION");
+    expect(panel).not.toHaveAttribute("role", "dialog");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).not.toHaveBeenCalled();
+
+    expect(screen.getByTestId("tracker-polyline-unsupported")).toHaveTextContent(
+      "请改用矩形框、多边形或手动标注关键帧",
+    );
+
+    const modelSelect = screen.getByLabelText("追踪模型");
+    expect(modelSelect.getAttribute("aria-describedby")).toBeTruthy();
+  });
 });

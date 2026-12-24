@@ -1226,7 +1226,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     );
     await expectScope(page, "frame");
     expect(scopeCase.writes).toEqual([]);
-    await panel.getByRole("button", { name: "关闭发现新目标", exact: true }).click();
+    await page.getByRole("button", { name: "隐藏视频追踪", exact: true }).click();
     await expect(panel).toBeHidden();
     await clickPoint(page, points[2]);
     await key(page, "Enter");
@@ -1271,7 +1271,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     expect(capabilityRequests.setup).toBeGreaterThan(0);
     expect(capabilityRequests.catalog).toBeGreaterThan(0);
     expect(modelRequests).toEqual([]);
-    await panel.getByRole("button", { name: "关闭发现新目标", exact: true }).click();
+    await page.getByRole("button", { name: "隐藏视频追踪", exact: true }).click();
     await page.reload();
     const stored = await annotations(request, scopeCase);
     expect(stored).toHaveLength(1);

@@ -32,6 +32,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SelectionBar } from "@/components/ui/SelectionBar";
 import {
@@ -74,8 +75,8 @@ const LazyPreannotateConfigForm = lazy(() =>
   })),
 );
 import {
-  AI_PANEL_HEADER_CLASS,
-  AI_PANEL_ICON_CLASS,
+  AI_PANEL_CONTEXT_BAR_CLASS,
+  AI_PANEL_FOOTER_CLASS,
   AI_PANEL_SECTION_CLASS,
   AI_PANEL_SURFACE_CLASS,
 } from "./workbenchAiPanelChrome";
@@ -597,7 +598,7 @@ function RouterAwareMarketLink({
     <Link
       data-testid="ai-popover-market-cta"
       to={buildPluginMarketInferenceHref(resolvedProjectId, resolvedReturnTo)}
-      className="inline-flex h-(--sc-ctrl-h-sm) w-full items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+      className="inline-flex h-(--sc-ctrl-h-sm) w-full items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:bg-primary-hover"
     >
       <Icon name="puzzle" size={12} />
       前往插件市场配置模型服务
@@ -638,7 +639,7 @@ function WorkbenchNoBackendNotice({
         <a
           data-testid="ai-popover-market-cta"
           href={buildPluginMarketInferenceHref(projectId ?? null, returnTo ?? null)}
-          className="inline-flex h-(--sc-ctrl-h-sm) w-full items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:opacity-90"
+          className="inline-flex h-(--sc-ctrl-h-sm) w-full items-center justify-center gap-(--sc-ctrl-gap-sm) rounded-md bg-primary px-(--sc-ctrl-px-sm) text-sm leading-none font-medium text-primary-foreground no-underline hover:bg-primary-hover"
         >
           <Icon name="puzzle" size={12} />
           前往插件市场配置模型服务
@@ -681,9 +682,9 @@ function requestInputSummary(input: Record<string, unknown>): Array<[string, str
     if (values.length > 0) rows.push(["权重", values.join(" · ")]);
   }
   const outputLabels: Record<string, string> = {
-    box: "框",
+    box: "矩形框",
     mask: "掩膜",
-    both: "框和掩膜",
+    both: "矩形框与掩膜",
   };
   if (typeof input.output_mode === "string" && outputLabels[input.output_mode]) {
     rows.push(["输出", outputLabels[input.output_mode]]);
@@ -709,7 +710,7 @@ export function AIPredictionPopover({
   isSceneTask,
   confThreshold,
   aiTakeoverRate,
-  onClose,
+  onClose: _onClose,
   onRunAi,
   hasProjectPipeline,
   projectPipelineStageCount,
@@ -734,6 +735,10 @@ export function AIPredictionPopover({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const aiPanelTitle = `${workbenchAiScopeLabel(!!isVideoTask || !!isSceneTask)} AI`;
   const advancedId = useId();
+  const promptId = useId();
+  const thresholdId = useId();
+  const thresholdHintId = useId();
+  const primaryHintId = useId();
   const running = request ? request.status === "running" : aiRunning;
   const batchEligibleCount = batchEligibleCountProp ?? aiBoxCount;
   const phase = running
@@ -766,96 +771,216 @@ export function AIPredictionPopover({
   const canRetry = !!request?.canRetry && !!onRetryRequest;
   const needsPrompt = !!cfg.backendId && !cfg.isDocMode && !cfg.isGeometricBackend;
   const hasNoBackends = Array.isArray(backends) && backends.length === 0 && !cfg.backendId;
+  const canSwitchBackend = Boolean(backends && backends.length > 1 && onSelectBackend);
+  const activeBackendName =
+    backends?.find((backend) => backend.id === (selectedBackendId ?? cfg.backendId))?.name ??
+    backends?.[0]?.name ??
+    (hasNoBackends ? "未接入模型服务" : aiModel);
+
+  const renderConfidenceAndBatchControls = () => (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <label htmlFor={thresholdId} className="font-medium text-foreground">
+          置信度阈值
+        </label>
+        <span className="rounded-sm bg-status-info-soft px-1.5 py-0.5 text-xs leading-none font-semibold tabular-nums text-status-info">
+          {(confThreshold * 100).toFixed(0)}%
+        </span>
+      </div>
+      <input
+        id={thresholdId}
+        type="range"
+        min={0}
+        max={1}
+        step={0.01}
+        value={confThreshold}
+        onChange={(event) => onSetConfThreshold(Number(parseFloat(event.target.value).toFixed(2)))}
+        onWheel={(event) => {
+          event.preventDefault();
+          const step = event.shiftKey ? 0.1 : 0.05;
+          const next = Math.min(1, Math.max(0, confThreshold + (event.deltaY < 0 ? step : -step)));
+          onSetConfThreshold(Number(next.toFixed(2)));
+        }}
+        className="my-0.5 w-full cursor-pointer accent-primary"
+        aria-label="置信度阈值"
+        aria-describedby={thresholdHintId}
+        data-testid="ai-threshold-display"
+      />
+      <p id={thresholdHintId} className="text-xs leading-normal text-muted-foreground">
+        低于阈值的候选会隐藏，不纳入批量采纳。可用工具栏{" "}
+        <kbd className="rounded border border-border bg-muted px-1 font-mono text-xs text-foreground">
+          [
+        </kbd>{" "}
+        /{" "}
+        <kbd className="rounded border border-border bg-muted px-1 font-mono text-xs text-foreground">
+          ]
+        </kbd>{" "}
+        或滚轮微调。
+      </p>
+      <p
+        data-testid="ai-prediction-bulk-scope"
+        className="text-xs leading-normal text-muted-foreground"
+      >
+        批量采纳沿用当前题已加载、符合筛选的候选范围（{batchEligibleCount}{" "}
+        个），跳过与人工标注重复的候选。
+        {isVideoTask && "视频范围可能包括其他帧。"}
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        data-testid="ai-prediction-accept-all"
+        onClick={onAcceptAll}
+        disabled={batchEligibleCount === 0}
+        className="mt-0.5 w-full"
+      >
+        <Icon name="check" size={12} />
+        采纳已加载候选（{batchEligibleCount}）
+      </Button>
+    </div>
+  );
 
   return (
-    <div
+    <section
+      aria-label={aiPanelTitle}
       data-testid="ai-prediction-popover"
       data-workbench-ai-toolbar
       className={AI_PANEL_SURFACE_CLASS}
     >
-      <div className={AI_PANEL_HEADER_CLASS}>
-        <span className={AI_PANEL_ICON_CLASS}>
-          <Icon name="bot" size={14} />
-        </span>
-        <b className="whitespace-nowrap text-sm">{aiPanelTitle}</b>
-        <Badge
-          variant={phase === "error" ? "danger" : "ai"}
-          className="ml-auto min-w-0 shrink gap-1"
-        >
-          {running && <Icon name="loader2" size={10} />}
+      <div className={AI_PANEL_CONTEXT_BAR_CLASS}>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <Icon name="bot" size={14} className="text-muted-foreground" />
+          {canSwitchBackend && backends && onSelectBackend ? (
+            <NativeSelect
+              size="sm"
+              aria-label="切换可用模型服务"
+              data-testid="ai-prediction-backend-switcher"
+              disabled={running}
+              title={running ? "推理进行中，完成后可切换模型服务" : activeBackendName}
+              value={selectedBackendId ?? ""}
+              onChange={(event) => {
+                cfg.setCatalogModel?.("");
+                onSelectBackend(event.target.value || null);
+              }}
+              wrapperClassName="min-w-0 flex-1"
+              className="h-(--sc-ctrl-h-xs) truncate border-transparent bg-transparent pl-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-70"
+            >
+              {!selectedBackendId && <option value="" disabled hidden />}
+              {backends.map((backend) => (
+                <option key={backend.id} value={backend.id}>
+                  {backend.name}
+                  {backend.id === projectMlBackendId ? "（默认）" : ""}
+                </option>
+              ))}
+            </NativeSelect>
+          ) : (
+            <span
+              className={cn(
+                "truncate text-xs font-medium",
+                hasNoBackends ? "text-muted-foreground" : "text-foreground",
+              )}
+              title={activeBackendName}
+            >
+              {activeBackendName}
+            </span>
+          )}
+        </div>
+        <Badge variant={phase === "error" ? "danger" : "ai"} className="shrink-0 gap-1">
+          {running && (
+            <Icon name="loader2" size={10} className="animate-spin motion-reduce:animate-none" />
+          )}
           <span className="truncate" title={phaseLabels[phase]}>
             {phaseLabels[phase]}
           </span>
         </Badge>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          className="w-(--sc-ctrl-h-xs) px-0!"
-          onClick={onClose}
-          aria-label={`关闭${aiPanelTitle}`}
-          title={`关闭${aiPanelTitle}`}
-        >
-          <Icon name="x" size={12} />
-        </Button>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
-        <section
+      <ScrollArea className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div
           className={AI_PANEL_SECTION_CLASS}
           data-testid="ai-prediction-phase"
           data-phase={phase}
         >
           {phase === "idle" ? (
-            <div className="mb-2.5">
-              <div className="mb-1 text-xs text-muted-foreground">
-                待运行模型：<span className="font-medium text-foreground">{aiModel}</span>
-              </div>
+            <div className="flex flex-col gap-2">
               {request?.status === "cancelled" && (
-                <p role="status" className="mb-2 text-xs text-muted-foreground">
+                <p
+                  role="status"
+                  className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground"
+                >
                   本次请求已取消，可以调整输入后重新运行。
                 </p>
               )}
               {request?.status === "completed" && aiBoxCount === 0 && (
-                <p role="status" className="mb-2 text-xs text-muted-foreground">
+                <p
+                  role="status"
+                  className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground"
+                >
                   本次运行已完成，当前没有待审候选。
                 </p>
               )}
               <div hidden={advancedOpen}>
                 {needsPrompt ? (
-                  <label className="mb-2 flex flex-col gap-1 text-sm text-foreground">
-                    提示词
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor={promptId} className="text-xs font-medium text-foreground">
+                        目标提示词
+                      </label>
+                      <span className="truncate text-xs text-muted-foreground" title={aiModel}>
+                        {aiModel}
+                      </span>
+                    </div>
                     <textarea
+                      id={promptId}
                       rows={2}
                       data-testid="ai-prediction-prompt"
                       value={cfg.prompt}
                       onChange={(event) => cfg.setPrompt(event.target.value)}
-                      placeholder="例如 car, person"
-                      className="w-full resize-y rounded-sm border border-border bg-card px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground"
+                      placeholder="例如：car, person"
+                      aria-describedby={`${promptId}-hint`}
+                      className="w-full resize-y rounded-md border border-input bg-card px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground"
                     />
-                  </label>
+                    <p
+                      id={`${promptId}-hint`}
+                      className="text-xs leading-normal text-muted-foreground"
+                    >
+                      {isVideoTask
+                        ? "仅对当前帧做单帧检测，以逗号分隔。整段追踪可用 Ctrl+B 打开视频追踪。"
+                        : "仅对当前图片运行检测，以逗号分隔。"}
+                    </p>
+                  </div>
                 ) : hasNoBackends ? (
                   <WorkbenchNoBackendNotice projectId={projectId} returnTo={returnTo} />
                 ) : (
-                  <p className="my-1 text-xs leading-normal text-muted-foreground">
-                    {cfg.backendId
-                      ? "使用当前模型与输入配置，可在高级配置中调整。"
-                      : "请在高级配置中选择已接入的模型服务。"}
-                  </p>
+                  <div className="flex flex-col gap-1">
+                    <div className="text-xs text-muted-foreground">
+                      当前模型：<span className="font-medium text-foreground">{aiModel}</span>
+                    </div>
+                    <p className="text-xs leading-normal text-muted-foreground">
+                      {cfg.backendId
+                        ? "使用当前模型与输入配置，可在高级配置中调整参数。"
+                        : "请在上方选择已接入的模型服务后再运行。"}
+                    </p>
+                  </div>
                 )}
               </div>
               {cfg.sourceBatchableWarning && (
-                <p role="alert" className="my-1 text-sm text-status-caution">
+                <p role="alert" className="text-xs text-status-caution">
                   {cfg.sourceBatchableWarning}
+                </p>
+              )}
+              {isVideoTask && !needsPrompt && (
+                <p className="text-xs leading-normal text-muted-foreground">
+                  仅对当前帧做单帧检测。整段目标可用 Ctrl+B 种子追踪，或到「AI
+                  预标」批量页按整段序列运行。
                 </p>
               )}
             </div>
           ) : (
-            <>
+            <div className="flex flex-col gap-2.5">
               {summary ? (
-                <div className="mb-2.5" data-testid="ai-request-summary">
-                  <div className="mb-1.5 text-sm font-semibold text-foreground">本次请求</div>
-                  <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs leading-normal">
+                <div data-testid="ai-request-summary">
+                  <h3 className="mb-1.5 text-xs font-semibold text-foreground">本次请求</h3>
+                  <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1 text-xs leading-normal">
                     <dt className="text-muted-foreground">模型</dt>
                     <dd className="m-0 break-words text-foreground">{summary.modelName}</dd>
                     <dt className="text-muted-foreground">后端</dt>
@@ -865,7 +990,7 @@ export function AIPredictionPopover({
                       {summary.taskLabel ?? summary.taskId}
                     </dd>
                     <dt className="text-muted-foreground">范围</dt>
-                    <dd className="m-0 text-foreground">
+                    <dd className="m-0 tabular-nums text-foreground">
                       {summary.frameIndex == null ? "当前图片" : `当前帧 F${summary.frameIndex}`}
                     </dd>
                     {requestInputSummary(summary.input).map(([label, value]) => (
@@ -877,17 +1002,17 @@ export function AIPredictionPopover({
                   </dl>
                 </div>
               ) : (
-                <p className="mb-2.5 text-xs text-muted-foreground">
+                <p className="text-xs leading-normal text-muted-foreground">
                   {phase === "review"
                     ? "请选择候选，核对类别和属性后决定是否接受。"
-                    : "本次请求摘要不可用。"}
+                    : "暂未获取到本次请求摘要，可重新运行或查看模型服务状态。"}
                 </p>
               )}
               {phase === "running" && (
-                <div className="mb-2.5" data-testid="ai-request-progress">
+                <div className="flex flex-col gap-1.5" data-testid="ai-request-progress">
                   {dispatchLabel || progressPct == null ? (
-                    <p role="status" className="my-1 text-xs text-muted-foreground">
-                      {dispatchLabel ?? "推理正在进行，尚无可用进度。"}
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {dispatchLabel ?? "推理正在进行，等待节点返回进度。"}
                     </p>
                   ) : (
                     <div
@@ -896,26 +1021,33 @@ export function AIPredictionPopover({
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={progressPct}
+                      className="flex flex-col gap-1"
                     >
-                      <div className="mb-1 text-right text-xs tabular-nums text-muted-foreground">
-                        {progressPct.toFixed(0)}%
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">推理进度</span>
+                        <span className="font-medium tabular-nums text-foreground">
+                          {progressPct.toFixed(0)}%
+                        </span>
                       </div>
                       <ProgressBar value={progressPct} />
                     </div>
                   )}
-                  <p className="my-1 text-xs leading-normal text-muted-foreground">
+                  <p className="text-xs leading-normal text-muted-foreground">
                     隐藏或移动面板不影响本次运行。
                   </p>
                 </div>
               )}
               {request?.error && (
-                <div className="mb-2.5" data-testid="ai-request-error">
-                  <p role="alert" className="my-1 break-words text-sm text-status-danger">
+                <div className="flex flex-col gap-1.5" data-testid="ai-request-error">
+                  <div
+                    role="alert"
+                    className="break-words rounded-md bg-status-danger-soft px-2.5 py-2 text-xs text-status-danger"
+                  >
                     {phase === "error" && request.retryCreatesNewRequest && (
-                      <strong className="block">本次预标失败</strong>
+                      <span className="mb-0.5 block font-semibold">本次预标失败</span>
                     )}
                     <CopyableError message={request.error} />
-                  </p>
+                  </div>
                   {phase === "running" && canRetry && (
                     <Button
                       type="button"
@@ -931,73 +1063,57 @@ export function AIPredictionPopover({
                 </div>
               )}
               {phase === "review" && (
-                <p className="mb-2 text-sm text-foreground">
-                  <span className="font-semibold tabular-nums">{aiBoxCount}</span> 个候选待审阅
-                  {batchEligibleCount !== aiBoxCount && (
-                    <span className="text-muted-foreground">
-                      ，{batchEligibleCount} 个已加载候选可批量采纳
-                    </span>
-                  )}
-                </p>
+                <div className="flex flex-col gap-2.5">
+                  <p className="text-sm text-foreground">
+                    <span className="font-semibold tabular-nums">{aiBoxCount}</span> 个候选待审阅
+                    {batchEligibleCount !== aiBoxCount && (
+                      <span className="text-muted-foreground">
+                        ，{batchEligibleCount} 个已加载候选可批量采纳
+                      </span>
+                    )}
+                  </p>
+                  <div className="border-t border-border pt-2.5">
+                    {renderConfidenceAndBatchControls()}
+                  </div>
+                </div>
               )}
-            </>
+            </div>
           )}
+        </div>
 
-          {phase === "running" ? (
-            <Button
-              type="button"
-              variant={canCancel ? "default" : "ghost"}
-              size="sm"
-              data-testid="ai-prediction-primary-action"
-              disabled={!canCancel || request?.cancelling}
-              onClick={onCancelRequest}
-              className="w-full"
+        <div className={AI_PANEL_SECTION_CLASS}>
+          <div className="mb-1 flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">AI 接管率</span>
+            <span className="font-semibold tabular-nums text-status-info">{aiTakeoverRate}%</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="AI 接管率"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={aiTakeoverRate}
+          >
+            <ProgressBar value={aiTakeoverRate} color="var(--sc-status-info)" />
+          </div>
+          {taskAiPredictionCount != null && taskAiPredictionCount > 0 && (
+            <div
+              data-testid="task-ai-cost"
+              className="mt-1.5 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground"
             >
-              <Icon name={canCancel && !request?.cancelling ? "x" : "loader2"} size={12} />
-              {request?.cancelling ? "正在取消本次请求" : canCancel ? "取消本次请求" : "推理进行中"}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              data-testid="ai-prediction-primary-action"
-              disabled={
-                phase === "idle"
-                  ? !!runUnavailableReason || !cfg.configReady
-                  : phase === "error"
-                    ? !canRetry
-                    : !onReviewCandidates
-              }
-              title={phase === "idle" ? runUnavailableReason : undefined}
-              onClick={
-                phase === "idle" ? onRunAi : phase === "error" ? onRetryRequest : onReviewCandidates
-              }
-              className="w-full"
-            >
-              <Icon
-                name={phase === "idle" ? "wandSparkles" : phase === "error" ? "rotate-ccw" : "list"}
-                size={12}
-              />
-              {phase === "idle"
-                ? isVideoTask
-                  ? "运行当前帧"
-                  : "运行当前图片"
-                : phase === "error"
-                  ? request?.retryCreatesNewRequest
-                    ? "按原配置重新运行"
-                    : "重试本次请求"
-                  : "审阅候选"}
-            </Button>
+              <span>本题统计</span>
+              <span className="tabular-nums text-foreground">
+                {taskAiCost != null && taskAiCost > 0 ? `¥${taskAiCost.toFixed(4)}` : "¥0"}
+                {taskAiAvgMs != null && (
+                  <>
+                    <span className="mx-1 text-muted-foreground">·</span>
+                    {taskAiAvgMs}ms
+                  </>
+                )}
+                <span className="ml-1 text-muted-foreground">({taskAiPredictionCount} 次)</span>
+              </span>
+            </div>
           )}
-
-          {isVideoTask && (
-            <p className="mb-0 mt-2 text-xs leading-normal text-muted-foreground">
-              仅对当前帧做单帧检测。整段目标可用 Ctrl+B 种子追踪，或到「AI
-              预标」批量页按整段序列运行。
-            </p>
-          )}
-        </section>
+        </div>
 
         <div className="flex h-(--sc-ctrl-h-sm) items-center border-b border-border px-2">
           <Button
@@ -1010,16 +1126,16 @@ export function AIPredictionPopover({
             onClick={() => setAdvancedOpen((open) => !open)}
             className="w-full justify-between"
           >
-            <span>{phase === "idle" ? "高级配置" : "高级配置 · 下一轮"}</span>
+            <span>{phase === "idle" ? "高级配置" : "下一轮配置与诊断"}</span>
             <Icon name={advancedOpen ? "chevUp" : "chevDown"} size={12} />
           </Button>
         </div>
 
         <div id={advancedId} data-testid="ai-prediction-advanced" hidden={!advancedOpen}>
           <div className={AI_PANEL_SECTION_CLASS}>
-            <div className="mb-2 text-sm font-semibold text-foreground">
+            <h3 className="mb-2 text-xs font-semibold text-foreground">
               {phase === "idle" ? "运行输入" : "下一轮配置"}
-            </div>
+            </h3>
             {phase !== "idle" && (
               <p className="mb-2 text-xs leading-normal text-muted-foreground">
                 这里的改动用于下一轮，不会改变上方本次请求或重试输入。
@@ -1033,130 +1149,65 @@ export function AIPredictionPopover({
                 onSelectBackend={onSelectBackend}
                 projectMlBackendId={projectMlBackendId}
                 backendSelectorLabel={phase === "idle" ? "本次后端" : "下一轮后端"}
+                hideBackendSelector={canSwitchBackend}
+                promptScope={isVideoTask ? "frame" : "image"}
               />
             </Suspense>
             {phase !== "idle" && (
-              <Button
-                type="button"
-                size="sm"
-                data-testid="ai-prediction-run-next"
-                onClick={onRunAi}
-                disabled={running || !!runUnavailableReason || !cfg.configReady}
-                title={runUnavailableReason}
-                className="mt-2 w-full"
-              >
-                <Icon name="wandSparkles" size={12} />
-                运行下一轮
-              </Button>
+              <div className="mt-2 flex flex-col gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="ai-prediction-run-next"
+                  onClick={onRunAi}
+                  disabled={running || !!runUnavailableReason || !cfg.configReady}
+                  className="w-full"
+                >
+                  <Icon name="wandSparkles" size={12} />
+                  运行下一轮
+                </Button>
+                {runUnavailableReason && (
+                  <p className="text-xs leading-normal text-muted-foreground">
+                    {runUnavailableReason}
+                  </p>
+                )}
+              </div>
             )}
             {!isVideoTask && hasProjectPipeline && onRunPipeline && (
-              <Button
-                type="button"
-                size="sm"
-                data-testid="ai-prediction-run-pipeline"
-                onClick={onRunPipeline}
-                disabled={running || !projectPipelineRunnable}
-                className="mt-2 w-full"
-                title={
-                  projectPipelineRunnable
-                    ? "按项目已保存的多阶段编排，对当前图片运行完整流程"
-                    : `编排引用的 ${pipelineMissingBackendCount} 个后端不可用，请检查后端启用、连接和能力状态`
-                }
-              >
-                <Icon name="layers" size={12} />
-                {projectPipelineRunnable
-                  ? `运行当前图片（项目编排 · ${projectPipelineStageCount} 阶段）`
-                  : `编排引用 ${pipelineMissingBackendCount} 个后端不可用`}
-              </Button>
-            )}
-          </div>
-
-          <div className={AI_PANEL_SECTION_CLASS}>
-            <h3 className="mb-1.5 text-sm font-semibold text-foreground">候选筛选与批量采纳</h3>
-            <div className="mb-1 flex items-baseline justify-between text-sm">
-              <span className="text-muted-foreground">置信度阈值</span>
-              <span className="rounded-sm bg-status-info-soft px-1.5 text-xs font-semibold tabular-nums text-status-info">
-                {(confThreshold * 100).toFixed(0)}%
-              </span>
-            </div>
-            <p className="mb-1.5 text-xs leading-normal text-muted-foreground">
-              低于阈值的候选会隐藏，不纳入批量采纳。可拖动滑块，或使用工具栏 <kbd>[</kbd> /{" "}
-              <kbd>]</kbd>； 滚轮每次 5%，按住 Shift 为 10%。
-            </p>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={confThreshold}
-              onChange={(event) =>
-                onSetConfThreshold(Number(parseFloat(event.target.value).toFixed(2)))
-              }
-              onWheel={(event) => {
-                event.preventDefault();
-                const step = event.shiftKey ? 0.1 : 0.05;
-                const next = Math.min(
-                  1,
-                  Math.max(0, confThreshold + (event.deltaY < 0 ? step : -step)),
-                );
-                onSetConfThreshold(Number(next.toFixed(2)));
-              }}
-              className="my-0.5 w-full cursor-pointer accent-primary"
-              aria-label="置信度阈值"
-              data-testid="ai-threshold-display"
-            />
-            <p
-              data-testid="ai-prediction-bulk-scope"
-              className="mb-2 text-xs leading-normal text-muted-foreground"
-            >
-              批量采纳沿用当前题已加载、符合筛选的候选范围（{batchEligibleCount}{" "}
-              个），跳过与人工标注重复的候选。
-              {isVideoTask && "视频范围可能包括其他帧。"}
-            </p>
-            <Button
-              type="button"
-              size="sm"
-              data-testid="ai-prediction-accept-all"
-              onClick={onAcceptAll}
-              disabled={batchEligibleCount === 0}
-              className="w-full"
-              title={`采纳当前题已加载的 ${batchEligibleCount} 个候选`}
-            >
-              <Icon name="check" size={12} />
-              采纳已加载候选（{batchEligibleCount}）
-            </Button>
-          </div>
-
-          <div className={AI_PANEL_SECTION_CLASS}>
-            <div className="mb-1.5 text-xs text-muted-foreground">本题效率</div>
-            <div className="mb-1 flex justify-between text-xs">
-              <span>AI 接管率</span>
-              <span className="font-semibold tabular-nums text-status-info">{aiTakeoverRate}%</span>
-            </div>
-            <ProgressBar value={aiTakeoverRate} color="var(--sc-chart-4)" />
-            {taskAiPredictionCount != null && taskAiPredictionCount > 0 && (
-              <div
-                data-testid="task-ai-cost"
-                className="mt-1.5 flex flex-wrap justify-between gap-2.5 text-xs text-muted-foreground"
-              >
-                <span>本题</span>
-                <span className="tabular-nums text-foreground">
-                  {taskAiCost != null && taskAiCost > 0 ? `¥${taskAiCost.toFixed(4)}` : "¥0"}
-                  {taskAiAvgMs != null && (
-                    <>
-                      <span className="mx-1 text-muted-foreground">·</span>
-                      {taskAiAvgMs}ms
-                    </>
-                  )}
-                  <span className="ml-1 text-muted-foreground">({taskAiPredictionCount} 次)</span>
-                </span>
+              <div className="mt-2 flex flex-col gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="ai-prediction-run-pipeline"
+                  onClick={onRunPipeline}
+                  disabled={running || !projectPipelineRunnable}
+                  className="w-full"
+                >
+                  <Icon name="layers" size={12} />
+                  {projectPipelineRunnable
+                    ? `运行当前图片（项目编排 · ${projectPipelineStageCount} 阶段）`
+                    : `编排引用 ${pipelineMissingBackendCount} 个后端不可用`}
+                </Button>
+                {!projectPipelineRunnable && (
+                  <p className="text-xs leading-normal text-muted-foreground">
+                    编排引用的 {pipelineMissingBackendCount}{" "}
+                    个后端不可用，请检查项目设置中的后端启用、连接与能力状态。
+                  </p>
+                )}
               </div>
             )}
           </div>
 
+          {phase !== "review" && (
+            <div className={AI_PANEL_SECTION_CLASS}>
+              <h3 className="mb-1.5 text-xs font-semibold text-foreground">候选筛选与批量采纳</h3>
+              {renderConfidenceAndBatchControls()}
+            </div>
+          )}
+
           {summary && (
             <details className={AI_PANEL_SECTION_CLASS} data-testid="ai-request-diagnostics">
-              <summary className="cursor-pointer text-sm text-muted-foreground">
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                 本次请求诊断
               </summary>
               <p className="my-1 break-all text-xs text-muted-foreground">
@@ -1164,7 +1215,7 @@ export function AIPredictionPopover({
               </p>
               <ScrollArea
                 as="pre"
-                className="m-0 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-card p-2 font-mono text-xs text-muted-foreground"
+                className="m-0 max-h-52 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-sm bg-muted p-2 font-mono text-xs text-muted-foreground"
               >
                 {JSON.stringify(summary.input, null, 2)}
               </ScrollArea>
@@ -1172,7 +1223,68 @@ export function AIPredictionPopover({
           )}
         </div>
       </ScrollArea>
-    </div>
+
+      <footer className={AI_PANEL_FOOTER_CLASS}>
+        {phase === "idle" && runUnavailableReason && (
+          <p id={primaryHintId} className="text-xs leading-normal text-muted-foreground">
+            {runUnavailableReason}
+          </p>
+        )}
+        {phase === "running" ? (
+          <Button
+            type="button"
+            variant={canCancel ? "default" : "ghost"}
+            size="sm"
+            data-testid="ai-prediction-primary-action"
+            disabled={!canCancel || request?.cancelling}
+            onClick={onCancelRequest}
+            className="w-full"
+          >
+            <Icon
+              name={canCancel && !request?.cancelling ? "x" : "loader2"}
+              size={12}
+              className={cn(
+                (!canCancel || request?.cancelling) && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+            {request?.cancelling ? "正在取消本次请求" : canCancel ? "取消本次请求" : "推理进行中"}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            data-testid="ai-prediction-primary-action"
+            disabled={
+              phase === "idle"
+                ? !!runUnavailableReason || !cfg.configReady
+                : phase === "error"
+                  ? !canRetry
+                  : !onReviewCandidates
+            }
+            aria-describedby={phase === "idle" && runUnavailableReason ? primaryHintId : undefined}
+            onClick={
+              phase === "idle" ? onRunAi : phase === "error" ? onRetryRequest : onReviewCandidates
+            }
+            className="w-full"
+          >
+            <Icon
+              name={phase === "idle" ? "wandSparkles" : phase === "error" ? "rotate-ccw" : "list"}
+              size={12}
+            />
+            {phase === "idle"
+              ? isVideoTask
+                ? "运行当前帧"
+                : "运行当前图片"
+              : phase === "error"
+                ? request?.retryCreatesNewRequest
+                  ? "按原配置重新运行"
+                  : "重试本次请求"
+                : "审阅候选"}
+          </Button>
+        )}
+      </footer>
+    </section>
   );
 }
 
