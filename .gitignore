@@ -47,7 +47,6 @@ third-party/
 .hermes/
 
 /plugins/YOAO-plugins/
-/apps/web/public/plugin-icons/
 
 pyrightconfig.json
 
