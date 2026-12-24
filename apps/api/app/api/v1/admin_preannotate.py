@@ -345,20 +345,12 @@ async def list_preannotate_project_summary(
     project_ids = [project.id for project in projects]
 
     if is_personal_edition():
-        from yoao_inference_contract.topology import ProjectBackendFact
-
         ml_svc = MLBackendService(db)
         backend_facts = []
         for pid in project_ids:
-            for reg in await ml_svc.list_enabled_for_project(pid):
-                backend_facts.append(
-                    ProjectBackendFact(
-                        project_id=pid,
-                        registry_id=reg.id,
-                        state=reg.state,
-                        health_meta=reg.health_meta,
-                    )
-                )
+            backend_facts.extend(
+                await ml_svc.list_enabled_backend_facts_for_project(pid)
+            )
     else:
         backend_facts = []
         for start in range(0, len(project_ids), 500):

@@ -11503,11 +11503,20 @@ class PluginDeployerRunner:
         run_dir_rel = str(payload.get("run_dir") or "").strip()
         if not run_dir_rel or "\\" in run_dir_rel or run_dir_rel.startswith("/"):
             raise DeployerRunnerError("格式插件作业暂存目录无效。")
-        runs_root = (Path(self.operations_dir) / "format-adapter-runs").resolve()
+        ops_root = (
+            Path(self.store.directory).resolve()
+            if self.store is not None
+            and getattr(self.store, "directory", None) is not None
+            else Path(
+                os.environ.get("PLUGIN_DEPLOY_OPERATIONS_DIR", "").strip()
+                or str(self.state_root / "operations")
+            ).resolve()
+        )
+        runs_root = (ops_root / "format-adapter-runs").resolve()
         run_posix = PurePosixPath(run_dir_rel)
         if any(part in {"", ".", ".."} for part in run_posix.parts):
             raise DeployerRunnerError("格式插件作业暂存目录包含非法路径段。")
-        run_root = (Path(self.operations_dir).resolve() / run_posix).resolve()
+        run_root = (ops_root / run_posix).resolve()
         if runs_root not in run_root.parents or not run_root.is_dir():
             raise DeployerRunnerError("格式插件作业暂存目录越界或不存在。")
         input_dir = (run_root / "input").resolve()
@@ -11530,11 +11539,35 @@ class PluginDeployerRunner:
         artifacts_root = (
             Path(os.environ.get("FORMAT_ADAPTER_ARTIFACTS_DIR", "").strip())
             if os.environ.get("FORMAT_ADAPTER_ARTIFACTS_DIR", "").strip()
-            else Path(self.operations_dir) / "format-adapter-artifacts"
+            else ops_root / "format-adapter-artifacts"
         ).resolve()
         package_dir = (artifacts_root / PurePosixPath(artifact_rel)).resolve()
         if artifacts_root not in package_dir.parents or not package_dir.is_dir():
             raise DeployerRunnerError("格式插件制品路径非法或不存在。")
+        if expected_digest:
+            hasher = hashlib.sha256()
+            for cur_dir, dirs, fnames in os.walk(package_dir, followlinks=False):
+                dirs.sort()
+                cpath = Path(cur_dir)
+                if "__pycache__" in dirs:
+                    dirs.remove("__pycache__")
+                for dname in dirs:
+                    if (cpath / dname).is_symlink():
+                        raise DeployerRunnerError("格式插件制品目录禁止包含符号链接。")
+                for fname in sorted(fnames):
+                    fpath = cpath / fname
+                    if fpath.is_symlink():
+                        raise DeployerRunnerError("格式插件制品目录禁止包含符号链接。")
+                    rel = fpath.relative_to(package_dir).as_posix()
+                    hasher.update(rel.encode("utf-8"))
+                    hasher.update(b"\0")
+                    hasher.update(fpath.read_bytes())
+                    hasher.update(b"\0")
+            actual_digest = f"sha256:{hasher.hexdigest()}"
+            if actual_digest != expected_digest:
+                raise DeployerRunnerError(
+                    f"格式插件制品摘要校验失败（期望 {expected_digest}，实际 {actual_digest}）。"
+                )
         head = str(entrypoint[0]).lower()
         runtime_image = (
             os.environ.get("YOAO_FORMAT_STDIO_NODE_IMAGE", "node:22-alpine")

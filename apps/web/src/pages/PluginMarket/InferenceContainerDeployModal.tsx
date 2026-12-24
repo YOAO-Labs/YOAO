@@ -12,7 +12,6 @@ import {
   type ResolvePluginImageOut,
 } from "@/api/adminPluginDeployments";
 import type { RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
-import { mlBackendsApi } from "@/api/ml-backends";
 import { pluginsApi } from "@/api/plugins";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
@@ -75,53 +74,34 @@ function draftStorageKey(catalogId?: string): string {
   return `yoao:plugin-deploy-draft:v1:${catalogId || "default"}`;
 }
 
-function activeJobStorageKey(catalogId?: string): string {
-  return `yoao:plugin-deploy-active-job:v1:${catalogId || "default"}`;
-}
-
-interface ActiveDeployJobState {
-  jobId: string;
-  projectIds: string[];
-}
-
-function readActiveJobState(catalogId?: string): ActiveDeployJobState | null {
-  try {
-    const raw = window.sessionStorage.getItem(activeJobStorageKey(catalogId));
-    if (!raw || !raw.trim()) return null;
-    const trimmed = raw.trim();
-    if (trimmed.startsWith("{")) {
-      const parsed = JSON.parse(trimmed) as { jobId?: unknown; projectIds?: unknown };
-      if (typeof parsed.jobId === "string" && parsed.jobId.trim()) {
-        const projectIds = Array.isArray(parsed.projectIds)
-          ? parsed.projectIds.filter((id): id is string => typeof id === "string" && Boolean(id))
-          : [];
-        return { jobId: parsed.jobId.trim(), projectIds };
-      }
-      return null;
+function findServerActiveJobForCatalog(
+  deployerStatus: PluginDeployerStatusOut | null,
+  catalogId?: string,
+): PluginDeployJobOut | null {
+  const recent = deployerStatus?.jobs ?? [];
+  const installActions = new Set([
+    "deploy_inference_container",
+    "deploy_inference_uv",
+    "deploy_inference_ssh",
+  ]);
+  for (const job of recent) {
+    if (!installActions.has(job.action)) continue;
+    const summaryCatalog =
+      typeof job.request_summary?.catalog_id === "string"
+        ? job.request_summary.catalog_id
+        : undefined;
+    if (catalogId && summaryCatalog !== catalogId) continue;
+    if (job.status === "queued" || job.status === "running") return job;
+    if (job.status === "interrupted" || job.requires_inspection) return job;
+    const scopeItems = job.project_authorization_scope?.items ?? [];
+    if (
+      job.status === "succeeded" &&
+      scopeItems.some((item) => item.status === "pending" || item.status === "failed")
+    ) {
+      return job;
     }
-    return { jobId: trimmed, projectIds: [] };
-  } catch {
-    return null;
   }
-}
-
-function saveActiveJobState(
-  catalogId: string | undefined,
-  jobId: string | null,
-  projectIds: string[] = [],
-): void {
-  try {
-    if (jobId) {
-      window.sessionStorage.setItem(
-        activeJobStorageKey(catalogId),
-        JSON.stringify({ jobId, projectIds }),
-      );
-    } else {
-      window.sessionStorage.removeItem(activeJobStorageKey(catalogId));
-    }
-  } catch {
-    return;
-  }
+  return null;
 }
 
 function readDeployDraft(catalogId?: string): InferenceDeployDraft | null {
@@ -189,8 +169,7 @@ type PostInstallEnableState =
   | { status: "ready"; enabledIds: string[] }
   | {
       status: "partial_failed";
-      registryId: string | null;
-      poolId: string | null;
+      jobId: string;
       succeededIds: string[];
       failed: Array<{ id: string; name: string; error: string }>;
     };
@@ -318,16 +297,8 @@ export function InferenceContainerDeployModal({
     const retry = prefill?.retryJob;
     const summary = retry?.request_summary ?? {};
     const savedDraft = retry ? null : readDeployDraft(prefill?.catalogId);
-    if (retry) saveActiveJobState(prefill?.catalogId, null);
-    const savedActiveJob = retry ? null : readActiveJobState(prefill?.catalogId);
-    setActiveJobId(savedActiveJob?.jobId ?? null);
-    setSelectedProjectIds(
-      savedActiveJob?.projectIds.length
-        ? savedActiveJob.projectIds
-        : defaultProjectId
-          ? [defaultProjectId]
-          : [],
-    );
+    setActiveJobId(null);
+    setSelectedProjectIds(defaultProjectId ? [defaultProjectId] : []);
     setSelectedDeployment(prefill?.deployment ?? savedDraft?.deployment ?? "");
     const initialImage = prefill?.image || savedDraft?.image || "";
     setName(savedDraft?.name || prefill?.name || prefill?.catalogId || "");
@@ -378,6 +349,17 @@ export function InferenceContainerDeployModal({
     );
     setSshTargetPort(remote && port ? port : savedDraft?.sshTargetPort || "8005");
   }, [open, prefill, defaultProjectId]);
+
+  useEffect(() => {
+    if (!open || activeJobId || prefill?.retryJob || failedJob) return;
+    const serverActive = findServerActiveJobForCatalog(deployerStatus, prefill?.catalogId);
+    if (!serverActive) return;
+    setActiveJobId(serverActive.id);
+    const frozen = serverActive.project_authorization_scope?.target_project_ids ?? [];
+    if (frozen.length > 0) {
+      setSelectedProjectIds(frozen);
+    }
+  }, [open, activeJobId, prefill?.retryJob, prefill?.catalogId, failedJob, deployerStatus]);
 
   const selectedNode = useMemo(() => {
     const hasOnlineNode = nodes.some((n) => n.online);
@@ -859,6 +841,7 @@ export function InferenceContainerDeployModal({
           action: "deploy_inference_ssh",
           expected_deployment: selectedNode.deployment,
           expected_runner_id: selectedNode.runner_id,
+          target_project_ids: isPersonalEdition ? [] : selectedProjectIds,
           deploy_ssh: {
             ...source,
             name: trimmedName,
@@ -868,7 +851,6 @@ export function InferenceContainerDeployModal({
           },
         });
         setActiveJobId(created.id);
-        saveActiveJobState(prefill?.catalogId, created.id, selectedProjectIds);
         onRefreshStatus();
       } catch (err) {
         setErrorMsg(
@@ -896,6 +878,7 @@ export function InferenceContainerDeployModal({
           action: "deploy_inference_uv",
           expected_deployment: selectedNode.deployment,
           expected_runner_id: selectedNode.runner_id,
+          target_project_ids: isPersonalEdition ? [] : selectedProjectIds,
           deploy_uv: {
             ...uvSource.payload,
             name: trimmedName,
@@ -906,7 +889,6 @@ export function InferenceContainerDeployModal({
           },
         });
         setActiveJobId(created.id);
-        saveActiveJobState(prefill?.catalogId, created.id, selectedProjectIds);
         onRefreshStatus();
       } catch (err) {
         setErrorMsg(
@@ -961,6 +943,7 @@ export function InferenceContainerDeployModal({
         action: "deploy_inference_container",
         expected_deployment: selectedNode.deployment,
         expected_runner_id: selectedNode.runner_id,
+        target_project_ids: isPersonalEdition ? [] : selectedProjectIds,
         deploy_inference: {
           catalog_id: prefill?.catalogId ?? null,
           name: trimmedName,
@@ -975,7 +958,6 @@ export function InferenceContainerDeployModal({
         },
       });
       setActiveJobId(created.id);
-      saveActiveJobState(prefill?.catalogId, created.id, selectedProjectIds);
       onRefreshStatus();
     } catch (err) {
       setErrorMsg(
@@ -995,7 +977,6 @@ export function InferenceContainerDeployModal({
       );
       return;
     }
-    saveActiveJobState(prefill?.catalogId, null);
     setFailedJob(job);
     onRefreshStatus();
   };
@@ -1004,49 +985,55 @@ export function InferenceContainerDeployModal({
     onClose();
   };
 
-  const runProjectEnablement = async (
-    targetProjectIds: string[],
-    registryId: string | null,
-    poolId: string | null,
-    previouslySucceeded: string[] = [],
-  ) => {
-    if (targetProjectIds.length === 0 || (!poolId && !registryId)) return;
+  const runServerProjectEnablement = async (jobId: string) => {
     setPostInstallEnable({ status: "enabling" });
-    const succeededIds = [...previouslySucceeded];
-    const failed: Array<{ id: string; name: string; error: string }> = [];
-    for (const pid of targetProjectIds) {
-      try {
-        if (poolId) {
-          await mlBackendsApi.setPoolEnablement(pid, poolId, { enabled: true });
-        } else if (registryId) {
-          await mlBackendsApi.setEnablement(pid, registryId, { enabled: true });
-        }
-        succeededIds.push(pid);
+    try {
+      const updated = await adminPluginDeploymentsApi.enableJobProjects(jobId);
+      const scope = updated.project_authorization_scope;
+      const items = scope?.items ?? [];
+      const succeededIds = items
+        .filter((it) => it.status === "succeeded")
+        .map((it) => it.project_id);
+      const failed = items
+        .filter((it) => it.status !== "succeeded")
+        .map((it) => ({
+          id: it.project_id,
+          name: manageableProjects.find((p) => p.id === it.project_id)?.name ?? it.project_id,
+          error: it.error ?? "启用失败",
+        }));
+      for (const pid of succeededIds) {
         await queryClient.invalidateQueries({ queryKey: ["ml-backends", pid] });
         await queryClient.invalidateQueries({ queryKey: ["project", pid] });
-      } catch (err) {
-        const projName = manageableProjects.find((p) => p.id === pid)?.name ?? pid;
-        failed.push({ id: pid, name: projName, error: formatInferencePluginError(err) });
       }
-    }
-    if (failed.length > 0) {
+      if (failed.length > 0) {
+        setPostInstallEnable({
+          status: "partial_failed",
+          jobId,
+          succeededIds,
+          failed,
+        });
+      } else if (succeededIds.length > 0) {
+        setPostInstallEnable({ status: "ready", enabledIds: succeededIds });
+      } else {
+        setPostInstallEnable({ status: "idle" });
+      }
+    } catch (err) {
       setPostInstallEnable({
         status: "partial_failed",
-        registryId,
-        poolId,
-        succeededIds,
-        failed,
+        jobId,
+        succeededIds: [],
+        failed: [
+          {
+            id: jobId,
+            name: "冻结项目范围",
+            error: formatInferencePluginError(err),
+          },
+        ],
       });
-    } else {
-      setPostInstallEnable({ status: "ready", enabledIds: succeededIds });
     }
   };
 
   const handleJobCompletedAndClear = (job: PluginDeployJobOut) => {
-    const persistedProjectIds = readActiveJobState(prefill?.catalogId)?.projectIds ?? [];
-    const targetProjectIds =
-      selectedProjectIds.length > 0 ? selectedProjectIds : persistedProjectIds;
-    saveActiveJobState(prefill?.catalogId, null);
     const resultObj = job.result;
     if (
       resultObj?.trial_ready === false &&
@@ -1068,18 +1055,9 @@ export function InferenceContainerDeployModal({
     } else {
       setCompletedReachabilityWarning(null);
     }
-    if (job.status === "succeeded" && !isPersonalEdition && targetProjectIds.length > 0) {
-      const registryId =
-        typeof resultObj?.registry_id === "string" && resultObj.registry_id
-          ? resultObj.registry_id
-          : typeof resultObj?.installation_id === "string" && resultObj.installation_id
-            ? resultObj.installation_id
-            : null;
-      const poolId =
-        typeof resultObj?.pool_id === "string" && resultObj.pool_id ? resultObj.pool_id : null;
-      if (poolId || registryId) {
-        void runProjectEnablement(targetProjectIds, registryId, poolId);
-      }
+    const frozenTargets = job.project_authorization_scope?.target_project_ids ?? [];
+    if (job.status === "succeeded" && !isPersonalEdition && frozenTargets.length > 0) {
+      void runServerProjectEnablement(job.id);
     }
     onJobCompleted(job);
   };
@@ -1168,14 +1146,7 @@ export function InferenceContainerDeployModal({
                     type="button"
                     size="sm"
                     variant="primary"
-                    onClick={() =>
-                      void runProjectEnablement(
-                        postInstallEnable.failed.map((f) => f.id),
-                        postInstallEnable.registryId,
-                        postInstallEnable.poolId,
-                        postInstallEnable.succeededIds,
-                      )
-                    }
+                    onClick={() => void runServerProjectEnablement(postInstallEnable.jobId)}
                   >
                     仅重试项目启用
                   </Button>
@@ -1194,7 +1165,6 @@ export function InferenceContainerDeployModal({
               open={open}
               jobId={activeJobId}
               onClose={() => {
-                saveActiveJobState(prefill?.catalogId, null);
                 handleCloseModal();
               }}
               onJobCompleted={handleJobCompletedAndClear}

@@ -2465,6 +2465,7 @@ class PluginDeployJobStore:
         expected_deployment: str,
         expected_runner_id: str,
         expected_node_id: uuid.UUID | None = None,
+        target_project_ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         if action not in DEPLOY_ACTIONS:
             raise DeployerValidationError(f"未知部署动作: {action}")
@@ -2538,6 +2539,28 @@ class PluginDeployJobStore:
                 raise DeployerValidationError(
                     "未找到该实例待核查的启动作业，请刷新节点状态"
                 )
+            frozen_project_ids: list[str] = []
+            if target_project_ids:
+                seen_pids: set[str] = set()
+                for raw_pid in target_project_ids:
+                    norm_pid = str(uuid.UUID(str(raw_pid)))
+                    if norm_pid not in seen_pids:
+                        seen_pids.add(norm_pid)
+                        frozen_project_ids.append(norm_pid)
+            project_scope = (
+                {
+                    "requested_by_id": requested_by_id,
+                    "target_project_ids": frozen_project_ids,
+                    "installation_id": None,
+                    "pool_id": None,
+                    "items": [
+                        {"project_id": pid, "status": "pending", "error": None}
+                        for pid in frozen_project_ids
+                    ],
+                }
+                if frozen_project_ids
+                else None
+            )
             now_iso = utc_now_iso()
             job = {
                 "id": str(uuid.uuid4()),
@@ -2554,6 +2577,11 @@ class PluginDeployJobStore:
                 "payload": stored_payload,
                 "request_summary": build_request_summary(action, stored_payload),
                 "lock_scope": _extract_lock_scope(action, stored_payload),
+                **(
+                    {"project_authorization_scope": project_scope}
+                    if project_scope is not None
+                    else {}
+                ),
                 "events": [],
                 "logs": [],
                 "error": None,
@@ -2562,6 +2590,45 @@ class PluginDeployJobStore:
                 "submitted": False,
             }
             self.write(f"{job['id']}.json", job)
+            return job
+
+    def update_project_authorization_scope(
+        self,
+        job_id: str,
+        *,
+        installation_id: str,
+        pool_id: str | None,
+        items: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        with self.lock():
+            job = self.read(f"{job_id}.json")
+            self.validate_job(job, job_id)
+            scope = job.get("project_authorization_scope")
+            if not isinstance(scope, Mapping):
+                raise DeployerValidationError("该部署作业未冻结项目授权范围")
+            frozen_ids = list(scope.get("target_project_ids") or [])
+            by_pid = {str(item["project_id"]): dict(item) for item in items}
+            if set(by_pid) != set(frozen_ids):
+                raise DeployerValidationError("项目启用结果不得超出或遗漏已冻结范围")
+            existing_inst = scope.get("installation_id")
+            if existing_inst and str(existing_inst) != str(installation_id):
+                raise DeployerTargetChanged()
+            job["project_authorization_scope"] = {
+                "requested_by_id": scope.get("requested_by_id"),
+                "target_project_ids": frozen_ids,
+                "installation_id": str(installation_id),
+                "pool_id": str(pool_id) if pool_id else None,
+                "items": [
+                    {
+                        "project_id": pid,
+                        "status": str(by_pid[pid].get("status") or "pending"),
+                        "error": by_pid[pid].get("error"),
+                    }
+                    for pid in frozen_ids
+                ],
+            }
+            job["updated_at"] = utc_now_iso()
+            self.write(f"{job_id}.json", job)
             return job
 
     def enqueue_recovery_job(

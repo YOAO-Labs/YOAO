@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 import json
+import os
 from typing import Any, Protocol
 import uuid
 
@@ -235,6 +236,7 @@ class RoutingManager:
         lease_ttl_ms: int,
         backend_control: BackendControl | None = None,
         transport_subject_opener: TransportSubjectOpener | None = None,
+        personal_edition: bool | None = None,
     ) -> None:
         if (
             not callable(data_factory)
@@ -247,6 +249,7 @@ class RoutingManager:
                 transport_subject_opener is not None
                 and not callable(transport_subject_opener)
             )
+            or (personal_edition is not None and type(personal_edition) is not bool)
         ):
             raise RoutingUnavailable()
         self._data_factory = data_factory
@@ -254,6 +257,12 @@ class RoutingManager:
         self.lease_ttl_ms = lease_ttl_ms
         self.backend_control = backend_control
         self.transport_subject_opener = transport_subject_opener
+        self.personal_edition = personal_edition
+
+    def _is_personal_edition(self) -> bool:
+        if self.personal_edition is not None:
+            return self.personal_edition
+        return os.environ.get("YOAO_EDITION", "team").strip().lower() == "personal"
 
     async def readiness(self) -> bool:
         try:
@@ -502,17 +511,20 @@ class RoutingManager:
     ) -> dict[str, Any]:
         if body["operation"].startswith("control:"):
             raise _Rejected("invalid_command")
+        snapshot_args: dict[str, Any] = {
+            "pool_id": body["pool_id"],
+            "registry_id": body["registry_id"],
+            "project_id": body["project_id"],
+            "mode": body["mode"],
+            "required_instance_id": body["required_instance_id"],
+            "health_max_age_seconds": self.health_max_age_seconds,
+        }
+        if self._is_personal_edition():
+            snapshot_args["personal_default"] = True
         snapshot_result = await _native_step(
             data,
             "admission_snapshot",
-            {
-                "pool_id": body["pool_id"],
-                "registry_id": body["registry_id"],
-                "project_id": body["project_id"],
-                "mode": body["mode"],
-                "required_instance_id": body["required_instance_id"],
-                "health_max_age_seconds": self.health_max_age_seconds,
-            },
+            snapshot_args,
             keys={"snapshot", "pool", "members", "observed_at"},
         )
         snapshot = snapshot_result["snapshot"]

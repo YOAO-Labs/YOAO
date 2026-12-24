@@ -141,6 +141,20 @@ class PluginSshTargetOut(BaseModel):
     python_version: str | None = None
 
 
+class ProjectAuthorizationScopeItemOut(BaseModel):
+    project_id: str
+    status: Literal["pending", "succeeded", "failed", "skipped"]
+    error: str | None = None
+
+
+class ProjectAuthorizationScopeOut(BaseModel):
+    requested_by_id: str | None = None
+    target_project_ids: list[str] = Field(default_factory=list)
+    installation_id: str | None = None
+    pool_id: str | None = None
+    items: list[ProjectAuthorizationScopeItemOut] = Field(default_factory=list)
+
+
 class PluginDeployJobOut(BaseModel):
     id: str
     action: DeployAction
@@ -151,6 +165,7 @@ class PluginDeployJobOut(BaseModel):
     deployment: str
     endpoint_host: str | None = None
     request_summary: dict[str, Any] | None = None
+    project_authorization_scope: ProjectAuthorizationScopeOut | None = None
     events: list[PluginDeployEventOut]
     logs: list[PluginDeployLogLineOut] = Field(default_factory=list)
     error: str | None = None
@@ -531,6 +546,7 @@ class PluginDeployJobSubmission(BaseModel):
     action: SubmitDeployAction
     expected_deployment: StrictStr = Field(min_length=1, max_length=128)
     expected_runner_id: StrictStr = Field(min_length=1, max_length=128)
+    target_project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
     deploy_inference: DeployInferenceContainerPayload | None = None
     deploy_uv: DeployInferenceUvPayload | None = None
     deploy_ssh: DeployInferenceSshPayload | None = None
@@ -4197,6 +4213,17 @@ async def submit_plugin_deploy_job(
             expected_node_id=(
                 existing_inst.installation.owner_node_id if existing_inst else None
             ),
+            target_project_ids=(
+                [str(pid) for pid in data.target_project_ids]
+                if data.action
+                in {
+                    "deploy_inference_container",
+                    "deploy_inference_uv",
+                    "deploy_inference_ssh",
+                }
+                and data.target_project_ids
+                else None
+            ),
         )
     except DeployerTargetChanged:
         raise HTTPException(
@@ -4320,6 +4347,259 @@ async def read_plugin_deploy_job(
         return PluginDeployJobOut.model_validate(sanitize_job_for_project_admin(job))
 
     return PluginDeployJobOut.model_validate(job)
+
+
+@router.post("/jobs/{job_id}/enable-projects", response_model=PluginDeployJobOut)
+async def enable_frozen_deploy_job_projects(
+    job_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)
+    ),
+) -> PluginDeployJobOut:
+    """Enable the installed inference service strictly for the job's frozen target_project_ids."""
+    from app.services.inference_project_availability import (
+        is_plugin_service_approved,
+        service_compatible_with_project,
+    )
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.ml_backend import MLBackendService
+    from app.services.workspace_project_query import execute_project_query
+
+    store = get_plugin_deploy_store()
+    try:
+        with store.lock():
+            job = store.read(f"{job_id}.json")
+        PluginDeployJobStore.validate_job(job, str(job_id))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=503, detail="插件部署队列异常，请管理员检查。"
+        ) from None
+
+    if job.get("status") != "succeeded":
+        raise HTTPException(
+            status_code=409, detail="部署作业尚未成功，无法执行项目启用。"
+        )
+    scope = job.get("project_authorization_scope")
+    if not isinstance(scope, Mapping) or not scope.get("target_project_ids"):
+        return PluginDeployJobOut.model_validate(job)
+
+    result_obj = job.get("result") if isinstance(job.get("result"), Mapping) else {}
+    raw_inst_id = result_obj.get("installation_id") or result_obj.get("registry_id")
+    if not isinstance(raw_inst_id, str) or not raw_inst_id.strip():
+        raise HTTPException(
+            status_code=409, detail="部署作业结果缺少已安装的推理实例标识。"
+        )
+    try:
+        inst_uuid = uuid.UUID(raw_inst_id.strip())
+    except ValueError:
+        raise HTTPException(
+            status_code=409, detail="部署作业结果中的推理实例标识无效。"
+        ) from None
+
+    frozen_inst_id = scope.get("installation_id")
+    if frozen_inst_id and str(frozen_inst_id) != str(inst_uuid):
+        raise HTTPException(
+            status_code=409, detail="目标推理实例身份已变更，拒绝跨实例启用项目。"
+        )
+
+    topology = InferenceTopologyData(db)
+    inst_resp = await topology.get_plugin_installation(inst_uuid)
+    if inst_resp is None or inst_resp.installation.status != "active":
+        raise HTTPException(
+            status_code=409, detail="目标推理实例未处于活跃状态，无法启用项目。"
+        )
+    reg_facts = await topology.registry_facts(inst_resp.registry_id)
+    if reg_facts is None or not is_plugin_service_approved(reg_facts.extra_params):
+        raise HTTPException(
+            status_code=409, detail="目标推理实例尚未通过批准，无法启用项目。"
+        )
+
+    pool = await topology.pool_for_registry(inst_resp.registry_id)
+    pool_id = pool.id if pool is not None else None
+    raw_pool = result_obj.get("pool_id")
+    if pool_id is None and isinstance(raw_pool, str) and raw_pool.strip():
+        try:
+            pool_id = uuid.UUID(raw_pool.strip())
+        except ValueError:
+            pool_id = None
+    if pool_id is None:
+        raise HTTPException(
+            status_code=409, detail="未找到目标推理实例对应的服务池，无法启用项目。"
+        )
+
+    ml_svc = MLBackendService(db)
+    manifest_models = [
+        m.model_dump(mode="python") for m in inst_resp.installation.manifest.models
+    ]
+    existing_items = {
+        str(item["project_id"]): dict(item)
+        for item in (scope.get("items") or [])
+        if isinstance(item, Mapping) and item.get("project_id")
+    }
+    requester_id = str(scope.get("requested_by_id") or "")
+    requester_role = str(job.get("requested_by_role") or "")
+    visible_projects = await execute_project_query(
+        db,
+        operation="list_projects",
+        actor=actor,
+        filters={},
+    )
+    visible_by_id: dict[str, Any] = {}
+    for vp in visible_projects:
+        vid = vp.get("id") if isinstance(vp, Mapping) else getattr(vp, "id", None)
+        if vid is not None:
+            visible_by_id[str(vid)] = vp
+    updated_items: list[dict[str, Any]] = []
+
+    for pid_str in list(scope.get("target_project_ids") or []):
+        prev = existing_items.get(pid_str) or {
+            "project_id": pid_str,
+            "status": "pending",
+            "error": None,
+        }
+        if prev.get("status") == "succeeded":
+            updated_items.append(prev)
+            continue
+        try:
+            pid = uuid.UUID(pid_str)
+        except ValueError:
+            updated_items.append(
+                {"project_id": pid_str, "status": "failed", "error": "无效项目 ID"}
+            )
+            continue
+
+        proj = visible_by_id.get(str(pid))
+        if not proj:
+            updated_items.append(
+                {
+                    "project_id": pid_str,
+                    "status": "failed",
+                    "error": "目标项目不存在或无权管理",
+                }
+            )
+            continue
+
+        owner_val = (
+            proj.get("owner_id")
+            if isinstance(proj, Mapping)
+            else getattr(proj, "owner_id", None)
+        )
+        data_type_val = (
+            proj.get("data_type")
+            if isinstance(proj, Mapping)
+            else getattr(proj, "data_type", None)
+        )
+        owner_id = str(owner_val or "")
+        if actor.role != UserRole.SUPER_ADMIN and owner_id != str(actor.id):
+            updated_items.append(
+                {
+                    "project_id": pid_str,
+                    "status": "failed",
+                    "error": "无权管理该项目，已拒绝启用",
+                }
+            )
+            continue
+        if (
+            requester_role
+            and requester_role != UserRole.SUPER_ADMIN
+            and requester_id
+            and owner_id != requester_id
+        ):
+            updated_items.append(
+                {
+                    "project_id": pid_str,
+                    "status": "failed",
+                    "error": "原发起人已失去该项目管理权，已拒绝启用",
+                }
+            )
+            continue
+
+        compatible, compat_reason = service_compatible_with_project(
+            data_type_val,
+            health_meta=reg_facts.health_meta,
+            extra_params=reg_facts.extra_params,
+            manifest_models=manifest_models,
+        )
+        if not compatible:
+            updated_items.append(
+                {
+                    "project_id": pid_str,
+                    "status": "failed",
+                    "error": compat_reason or "模型模态与项目数据类型不兼容",
+                }
+            )
+            continue
+
+        existing_assoc = await topology.project_assoc_for_registry(
+            pid, inst_resp.registry_id
+        )
+        if existing_assoc is not None and existing_assoc.enabled is False:
+            updated_items.append(
+                {
+                    "project_id": pid_str,
+                    "status": "failed",
+                    "error": "该项目已显式禁用此服务，不会自动覆盖",
+                }
+            )
+            continue
+
+        try:
+            await ml_svc.set_pool_enabled(pid, pool_id, True)
+            await db.commit()
+            updated_items.append(
+                {"project_id": pid_str, "status": "succeeded", "error": None}
+            )
+        except Exception as exc:
+            await db.rollback()
+            updated_items.append(
+                {
+                    "project_id": pid_str,
+                    "status": "failed",
+                    "error": str(exc)[:240] or "启用失败",
+                }
+            )
+
+    try:
+        updated_job = store.update_project_authorization_scope(
+            str(job_id),
+            installation_id=str(inst_uuid),
+            pool_id=str(pool_id),
+            items=updated_items,
+        )
+    except DeployerTargetChanged:
+        raise HTTPException(
+            status_code=409, detail="目标推理实例身份已变更，拒绝更新启用状态。"
+        ) from None
+    except (DeployerValidationError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    await AuditService.log(
+        db,
+        actor=actor,
+        action="plugin_deploy.projects_enabled",
+        target_type="plugin_deploy_job",
+        target_id=str(job_id),
+        request=request,
+        status_code=200,
+        detail={
+            "installation_id": str(inst_uuid),
+            "pool_id": str(pool_id),
+            "succeeded": [
+                it["project_id"] for it in updated_items if it["status"] == "succeeded"
+            ],
+            "failed": [
+                {"project_id": it["project_id"], "error": it["error"]}
+                for it in updated_items
+                if it["status"] != "succeeded"
+            ],
+        },
+    )
+    await db.commit()
+    return PluginDeployJobOut.model_validate(updated_job)
 
 
 @router.post("/jobs/{job_id}/acknowledge", response_model=PluginDeployJobOut)

@@ -831,7 +831,7 @@ class PluginInstallation(BaseModel):
 
     installation_id: UUID
     manifest: PluginManifest
-    status: Literal["prepared", "active", "disabled", "retired"]
+    status: Literal["prepared", "active", "disabled", "needs_reauth", "retired"]
     revision: int = Field(ge=1, strict=True)
     resource: PluginResourceBinding
     execution_mode: InferenceExecutionMode = "container"
@@ -1221,7 +1221,7 @@ class InferencePluginSummary(BaseModel):
     homepage: str | None = None
     source_tier: PluginSourceTier
     execution_mode: InferenceExecutionMode
-    status: Literal["prepared", "active", "disabled", "retired"]
+    status: Literal["prepared", "active", "disabled", "needs_reauth", "retired"]
     desired_state: Literal["running", "stopped"] = "stopped"
     intent_revision: int = Field(default=1, ge=1, strict=True)
     device: Literal["cpu", "cuda"]
@@ -1280,7 +1280,7 @@ class DirectPluginProbeResponse(BaseModel):
     registry_id: UUID
     installation_id: UUID
     execution_mode: InferenceExecutionMode
-    status: Literal["prepared", "active", "disabled", "retired"]
+    status: Literal["prepared", "active", "disabled", "needs_reauth", "retired"]
     healthy: bool
     protocol_version: str | None = None
     boot_id: str | None = None

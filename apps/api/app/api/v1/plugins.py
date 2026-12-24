@@ -89,6 +89,7 @@ class PublicPluginCatalogStatusItem(BaseModel):
         "active",
         "enabled",
         "disabled",
+        "needs_reauth",
         "retired",
     ]
     capabilities: list[str] = Field(default_factory=list)
@@ -120,6 +121,7 @@ class ManageablePluginInstanceOut(BaseModel):
         "active",
         "enabled",
         "disabled",
+        "needs_reauth",
     ]
     revision: int
     capabilities: list[str] = Field(default_factory=list)
@@ -522,6 +524,9 @@ async def list_manageable_plugin_instances(
             if inst.status == "active":
                 can_start = False
                 blocker = None
+            elif inst.status == "needs_reauth":
+                can_start = False
+                blocker = "访问凭据缺失或已失效（需重新授权），请更新服务凭据并实测连通后再启用"
             elif exec_mode == "direct":
                 if inst.status == "disabled":
                     can_start = True

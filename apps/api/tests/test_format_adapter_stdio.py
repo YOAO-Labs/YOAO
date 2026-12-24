@@ -443,6 +443,9 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
     ops_dir.mkdir()
     monkeypatch.setenv("PLUGIN_DEPLOY_OPERATIONS_DIR", str(ops_dir))
     monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(ops_dir / "artifacts"))
+    from app.config import settings as _app_settings
+
+    monkeypatch.setattr(_app_settings, "plugin_deploy_operations_dir", str(ops_dir))
 
     assert (
         await httpx_client.post(

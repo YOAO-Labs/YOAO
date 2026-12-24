@@ -1009,3 +1009,134 @@ async def test_local_process_trial_requires_discovered_plugin_on_online_executor
     assert (
         exc_unlisted.value.detail["error_code"] == "trainer_local_plugin_not_discovered"
     )
+
+
+@pytest.mark.asyncio
+async def test_retry_trainer_trial_package_swap_revokes_prior_qualification(
+    db_session, super_admin, httpx_client, tmp_path, monkeypatch
+) -> None:
+    from app.config import settings
+    from app.services.training_node_registry import TrainingNodeRegistry
+
+    gpu_uuid = "GPU-22222222-3333-4444-5555-666666666666"
+    monkeypatch.setattr(settings, "training_enabled", True)
+    monkeypatch.setattr(settings, "training_gpu_uuid", gpu_uuid)
+    monkeypatch.setattr(settings, "training_node_id", "local-p12")
+    monkeypatch.setattr(
+        "app.services.training_node_registry.training_nodes_registry_path",
+        lambda base_dir=None: (
+            (base_dir or tmp_path) / "training-nodes" / "registry.json"
+        ),
+    )
+    node_registry = TrainingNodeRegistry(tmp_path)
+    provisioned = node_registry.provision_node(
+        node_id="local-p12",
+        host="127.0.0.1",
+        install_mode="manual",
+        api_base_url="http://127.0.0.1:8000",
+        gpus=[{"physical_gpu_uuid": gpu_uuid}],
+        include_raw_tokens=True,
+    )
+    exec_token = next(
+        s["token"] for s in provisioned["_issued_slots"] if s["purpose"] == "training"
+    )
+    _owner, token = super_admin
+    headers = {"Authorization": f"Bearer {token}"}
+    executor_headers = {"x-training-executor-token": exec_token}
+
+    pkg_dir = tmp_path / "trainer-swap"
+    pkg_dir.mkdir(parents=True)
+    plugin_id = f"yoao.trainer.swap_{uuid.uuid4().hex[:8]}"
+    (pkg_dir / "manifest.json").write_text(
+        json.dumps(_sample_manifest(plugin_id, "2.0.0")), encoding="utf-8"
+    )
+
+    store = TrainerPluginsPostgresData(db_session)
+    reg = validate_registration_payload(
+        RegisterTrainerPluginRequest(
+            manifest=_sample_manifest(plugin_id, "1.0.0"),
+            capabilities_snapshot=_sample_capabilities("1.0.0"),
+            execution_mode="local_process",
+            source_tier="official",
+            artifact=None,
+            approved_artifact={
+                "plugin_id": plugin_id,
+                "package_dir": str(pkg_dir),
+                "entrypoint": ["python", "-m", "demo_trainer"],
+                "package_digest": "1" * 64,
+                "manifest_sha256": "a" * 64,
+                "entrypoint_sha256": "b" * 64,
+                "lockfile_sha256": "c" * 64,
+                "node_id": "local-p12",
+                "resource_id": f"local-p12/{gpu_uuid}",
+            },
+        )
+    )
+    rec = await store.register_plugin(reg)
+    rep, sha = build_verified_qualification_report(
+        rec, trial_evidence=_sample_trial_evidence(rec.entrypoint)
+    )
+    rec_q = await store.qualify_plugin(
+        {
+            "plugin_id": rec.plugin_id,
+            "expected_revision": rec.revision,
+            "qualification_report_sha256": sha,
+            "qualification_report": rep,
+        }
+    )
+    rec_en = await store.transition_plugin(
+        {
+            "plugin_id": rec_q.plugin_id,
+            "expected_revision": rec_q.revision,
+            "target_status": "enabled",
+        }
+    )
+    assert rec_en.status == "enabled"
+    await db_session.commit()
+
+    hb = await httpx_client.post(
+        "/api/v1/internal/training/claim",
+        headers=executor_headers,
+        json={
+            "executor_id": "exec-p12",
+            "boot_id": str(uuid.uuid4()),
+            "claim_id": str(uuid.uuid4()),
+            "resource_id": f"local-p12/{gpu_uuid}",
+            "runtime": {
+                "executor_protocol": 3,
+                "trainer_protocols": [TRAINER_PROTOCOL_VERSION],
+                "execution_modes": ["local_process"],
+                "gpu_uuid": gpu_uuid,
+                "discovered_local_plugins": [
+                    {
+                        "plugin_id": plugin_id,
+                        "version": "2.0.0",
+                        "display_name": "Swapped Trainer",
+                        "package_dir": str(pkg_dir),
+                        "package_digest": "2" * 64,
+                        "manifest_sha256": "d" * 64,
+                        "entrypoint_sha256": "e" * 64,
+                        "lockfile_sha256": "f" * 64,
+                        "entrypoint": ["python", "-m", "demo_trainer"],
+                        "source_tier": "official",
+                    }
+                ],
+            },
+        },
+    )
+    assert hb.status_code == 200, hb.text
+
+    retry_resp = await httpx_client.post(
+        f"/api/v1/admin/trainer-plugins/{plugin_id}/trials",
+        headers=headers,
+        json={},
+    )
+    assert retry_resp.status_code == 202, retry_resp.text
+    job_data = retry_resp.json()
+    assert job_data["manifest"]["version"] == "2.0.0"
+    assert job_data["artifact_identity"]["package_digest"] == "2" * 64
+    after = await store.get_plugin(plugin_id)
+    assert after is not None
+    assert after.status == "disabled", (
+        f"Expected disabled after package swap, got {after.status}"
+    )

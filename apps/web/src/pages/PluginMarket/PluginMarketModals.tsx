@@ -42,6 +42,7 @@ export const STATUS_BADGE_META: Record<
   prepared: { label: "已预留", variant: "accent", dot: true },
   registered: { label: "待资格核验", variant: "warning", dot: true },
   disabled: { label: "已停用", variant: "warning", dot: true },
+  needs_reauth: { label: "需重授权", variant: "warning", dot: true },
   retired: { label: "已退役", variant: "default", dot: false },
 };
 

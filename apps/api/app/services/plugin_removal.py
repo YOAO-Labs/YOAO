@@ -272,6 +272,14 @@ async def reconcile_removal_job(
 ) -> dict[str, Any]:
     if job.get("status") not in _ACTIVE_REMOVAL_STATUSES:
         return job
+    if job.get("removal_kind") == "disconnect":
+        if job.get("status") in {"queued", "draining"}:
+            res = await _attempt_direct_retire_once(
+                db, UUID(str(job["id"])), UUID(str(job["installation_id"]))
+            )
+            if not res.get("pending") and res:
+                return res
+        return job
     if job.get("removal_kind") != "uninstall" or not job.get("deploy_job_id"):
         return job
     store = PluginDeployJobStore(plugin_deploy_operations_directory())

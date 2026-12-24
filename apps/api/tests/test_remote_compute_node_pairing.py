@@ -96,6 +96,61 @@ def test_ed25519_keypair_hkdf_wrap_and_restricted_authorized_keys() -> None:
     assert "YOAO_NODE_KEY_INSTALLED" in install_cmd
     assert "YOAO_NODE_KEY_REMOVED" in cleanup_cmd
 
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp_home:
+        ssh_dir = Path(tmp_home) / ".ssh"
+        ssh_dir.mkdir(mode=0o700)
+        ak_path = ssh_dir / "authorized_keys"
+        unrelated = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnrelatedKey owner@host"
+        other_node_id = uuid.uuid4()
+        other_node_line = build_restricted_authorized_keys_line(
+            pub, f"yoao-node:{other_node_id}:g1"
+        )
+        g1_line = build_restricted_authorized_keys_line(pub, f"yoao-node:{node_id}:g1")
+        g2_line = build_restricted_authorized_keys_line(pub, f"yoao-node:{node_id}:g2")
+        ak_path.write_text(
+            f"{unrelated}\n{other_node_line}\n{g1_line}\n{g2_line}\n", encoding="utf-8"
+        )
+        env = {"HOME": tmp_home, "PATH": "/usr/bin:/bin"}
+        g3_comment = f"yoao-node:{node_id}:g3"
+        g3_line = build_restricted_authorized_keys_line(pub, g3_comment)
+        res_install = subprocess.run(
+            ["bash", "-lc", build_pairing_install_command(g3_line, g3_comment)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "YOAO_NODE_KEY_INSTALLED" in res_install.stdout
+        lines_after_install = [
+            ln for ln in ak_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+        ]
+        assert unrelated in lines_after_install
+        assert other_node_line in lines_after_install
+        assert g3_line in lines_after_install
+        assert not any(f"yoao-node:{node_id}:g1" in ln for ln in lines_after_install)
+        assert not any(f"yoao-node:{node_id}:g2" in ln for ln in lines_after_install)
+
+        ak_path.write_text(
+            "\n".join([unrelated, other_node_line, g1_line, g3_line]) + "\n",
+            encoding="utf-8",
+        )
+        res_cleanup = subprocess.run(
+            ["bash", "-lc", build_pairing_cleanup_command(g3_comment)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "YOAO_NODE_KEY_REMOVED" in res_cleanup.stdout
+        lines_after_cleanup = [
+            ln for ln in ak_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+        ]
+        assert lines_after_cleanup == [unrelated, other_node_line]
+
     wrapped = wrap_node_private_key(priv)
     assert wrapped != priv
     assert "BEGIN OPENSSH PRIVATE KEY" not in wrapped
@@ -316,6 +371,37 @@ async def test_one_time_pair_fingerprint_mismatch_and_unpair_lifecycle(
     )
     assert blocked_cred.status_code == 409
     assert blocked_cred.json()["detail"]["error_code"] == "ssh_host_key_mismatch"
+
+    monkeypatch.setattr(
+        rcn,
+        "probe_ssh_host_fingerprint",
+        lambda host, port=22, timeout=8.0: {
+            "host": host,
+            "port": port,
+            "key_type": "ssh-ed25519",
+            "fingerprint": _DRIFT_FP,
+        },
+    )
+
+    bad_repair = await client.post(
+        f"/api/v1/admin/remote-nodes/{node_id}/re-pair",
+        headers=headers,
+        json={
+            "name": "GPU Box 1",
+            "ssh_host": "10.20.30.40",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": _SAMPLE_FP,
+            "bootstrap_auth_method": "manual_command",
+        },
+    )
+    assert bad_repair.status_code == 409
+    assert bad_repair.json()["detail"]["error_code"] == "ssh_host_key_mismatch"
+    still_node = await client.get(
+        f"/api/v1/admin/remote-nodes/{node_id}", headers=headers
+    )
+    assert still_node.status_code == 200
+    assert still_node.json()["key_generation"] == node["key_generation"]
 
     repair_res = await client.post(
         f"/api/v1/admin/remote-nodes/{node_id}/re-pair",

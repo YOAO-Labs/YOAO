@@ -21,7 +21,6 @@ import { adminRemoteNodesApi } from "@/api/adminRemoteNodes";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { adminTrainingNodesApi } from "@/api/adminTrainingNodes";
 import { adminFormatAdaptersApi } from "@/api/adminFormatAdapters";
-import { mlBackendsApi } from "@/api/ml-backends";
 import { projectsApi } from "@/api/projects";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
@@ -4225,9 +4224,31 @@ describe("PluginMarketPage", () => {
         },
       ],
     });
-    const enableSpy = vi
-      .spyOn(mlBackendsApi, "setPoolEnablement")
-      .mockResolvedValue({ enabled: true } as never);
+    const enableSpy = vi.spyOn(adminPluginDeploymentsApi, "enableJobProjects").mockResolvedValue({
+      id: "job-persist-1",
+      action: "deploy_inference_container",
+      status: "succeeded",
+      phase: "complete",
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:06Z",
+      deployment: "local-host",
+      request_summary: { catalog_id: "libreyolo" },
+      events: [],
+      error: null,
+      result: {
+        installation_id: "inst-1",
+        registry_id: "reg-1",
+        pool_id: "pool-1",
+        status: "active",
+      },
+      project_authorization_scope: {
+        target_project_ids: ["proj-keep-1"],
+        installation_id: "inst-1",
+        pool_id: "pool-1",
+        items: [{ project_id: "proj-keep-1", status: "succeeded", error: null }],
+      },
+      requires_inspection: false,
+    });
     const digestImage = `ghcr.io/yoao-labs/libreyolo@sha256:${"a".repeat(64)}`;
     vi.spyOn(adminPluginDeploymentsApi, "resolveTarget").mockResolvedValue({
       plugin_id: "libreyolo",
@@ -4242,7 +4263,31 @@ describe("PluginMarketPage", () => {
       selected_deployment: "local-host",
       single_target_auto: true,
     });
-    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+    let jobSubmitted = false;
+    let jobFinished = false;
+    const makeJobSnapshot = () => ({
+      id: "job-persist-1",
+      action: "deploy_inference_container" as const,
+      status: (jobFinished ? "succeeded" : "running") as "succeeded" | "running",
+      phase: (jobFinished ? "complete" : "pulling") as "complete" | "pulling",
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:05Z",
+      deployment: "local-host",
+      request_summary: { catalog_id: "libreyolo" },
+      events: [],
+      error: null,
+      result: jobFinished
+        ? { installation_id: "inst-1", registry_id: "reg-1", pool_id: "pool-1", status: "active" }
+        : null,
+      project_authorization_scope: {
+        target_project_ids: ["proj-keep-1"],
+        installation_id: jobFinished ? "inst-1" : null,
+        pool_id: jobFinished ? "pool-1" : null,
+        items: [{ project_id: "proj-keep-1", status: "pending" as const, error: null }],
+      },
+      requires_inspection: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockImplementation(async () => ({
       available: true,
       reason: null,
       deployment: "local-host",
@@ -4276,37 +4321,15 @@ describe("PluginMarketPage", () => {
           last_seen_at: "2026-12-14T10:00:00Z",
         },
       ],
-      jobs: [],
-    });
-    vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
-      id: "job-persist-1",
-      action: "deploy_inference_container",
-      status: "running",
-      phase: "pulling",
-      created_at: "2026-12-14T10:00:00Z",
-      updated_at: "2026-12-14T10:00:00Z",
-      deployment: "local-host",
-      events: [],
-      error: null,
-      result: null,
-      requires_inspection: false,
-    });
-    let jobFinished = false;
-    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockImplementation(async () => ({
-      id: "job-persist-1",
-      action: "deploy_inference_container",
-      status: jobFinished ? "succeeded" : "running",
-      phase: jobFinished ? "complete" : "pulling",
-      created_at: "2026-12-14T10:00:00Z",
-      updated_at: "2026-12-14T10:00:05Z",
-      deployment: "local-host",
-      events: [],
-      error: null,
-      result: jobFinished
-        ? { installation_id: "inst-1", registry_id: "reg-1", pool_id: "pool-1", status: "active" }
-        : null,
-      requires_inspection: false,
+      jobs: jobSubmitted ? [makeJobSnapshot()] : [],
     }));
+    vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockImplementation(async () => {
+      jobSubmitted = true;
+      return makeJobSnapshot();
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockImplementation(async () =>
+      makeJobSnapshot(),
+    );
 
     const first = renderMarket("/plugins?plugin=libreyolo&pTab=setup");
     fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
@@ -4314,14 +4337,19 @@ describe("PluginMarketPage", () => {
     fireEvent.click(await screen.findByLabelText(/检测项目甲/));
     await waitFor(() => expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
-    await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({ target_project_ids: ["proj-keep-1"] }),
+      ),
+    );
     first.unmount();
 
+    window.sessionStorage.clear();
     jobFinished = true;
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
     fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
     await waitFor(() => {
-      expect(enableSpy).toHaveBeenCalledWith("proj-keep-1", "pool-1", { enabled: true });
+      expect(enableSpy).toHaveBeenCalledWith("job-persist-1");
     });
   });
 

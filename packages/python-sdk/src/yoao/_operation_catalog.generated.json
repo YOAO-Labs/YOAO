@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 888,
+  "operation_count": 889,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -37475,6 +37475,55 @@
       "operation_id": "acknowledge_interrupted_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__acknowledge_post",
       "summary": "Acknowledge Interrupted Plugin Deploy Job",
       "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/jobs/{job_id}/enable-projects",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/jobs/{job_id}/enable-projects",
+      "operation_id": "enable_frozen_deploy_job_projects_api_v1_admin_plugin_deployments_jobs__job_id__enable_projects_post",
+      "summary": "Enable Frozen Deploy Job Projects",
+      "description": "Enable the installed inference service strictly for the job's frozen target_project_ids.",
       "tags": [
         "admin-plugin-deployments"
       ],

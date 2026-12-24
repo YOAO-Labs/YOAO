@@ -20244,6 +20244,7 @@
               "prepared",
               "active",
               "disabled",
+              "needs_reauth",
               "retired"
             ],
             "title": "Status",
@@ -28455,6 +28456,7 @@
               "prepared",
               "active",
               "disabled",
+              "needs_reauth",
               "retired"
             ],
             "title": "Status",
@@ -32542,7 +32544,8 @@
               "qualified",
               "active",
               "enabled",
-              "disabled"
+              "disabled",
+              "needs_reauth"
             ],
             "title": "Status",
             "type": "string"
@@ -44569,6 +44572,16 @@
             "title": "Phase",
             "type": "string"
           },
+          "project_authorization_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectAuthorizationScopeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "recovery_stage": {
             "anyOf": [
               {
@@ -44735,6 +44748,15 @@
                 "type": "null"
               }
             ]
+          },
+          "target_project_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Target Project Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -45689,6 +45711,7 @@
               "prepared",
               "active",
               "disabled",
+              "needs_reauth",
               "retired"
             ],
             "title": "Status",
@@ -51896,6 +51919,94 @@
         "title": "ProjectAccessOut",
         "type": "object"
       },
+      "ProjectAuthorizationScopeItemOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "succeeded",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "status"
+        ],
+        "title": "ProjectAuthorizationScopeItemOut",
+        "type": "object"
+      },
+      "ProjectAuthorizationScopeOut": {
+        "properties": {
+          "installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectAuthorizationScopeItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pool Id"
+          },
+          "requested_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Id"
+          },
+          "target_project_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Project Ids",
+            "type": "array"
+          }
+        },
+        "title": "ProjectAuthorizationScopeOut",
+        "type": "object"
+      },
       "ProjectBatchSummary": {
         "properties": {
           "assigned": {
@@ -55813,6 +55924,7 @@
               "active",
               "enabled",
               "disabled",
+              "needs_reauth",
               "retired"
             ],
             "title": "Status",
@@ -60107,6 +60219,16 @@
             ],
             "title": "Phase",
             "type": "string"
+          },
+          "project_authorization_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectAuthorizationScopeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recovery_stage": {
             "anyOf": [
@@ -93347,6 +93469,55 @@
           }
         ],
         "summary": "Acknowledge Interrupted Plugin Deploy Job",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/jobs/{job_id}/enable-projects": {
+      "post": {
+        "description": "Enable the installed inference service strictly for the job's frozen target_project_ids.",
+        "operationId": "enable_frozen_deploy_job_projects_api_v1_admin_plugin_deployments_jobs__job_id__enable_projects_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Enable Frozen Deploy Job Projects",
         "tags": [
           "admin-plugin-deployments"
         ]

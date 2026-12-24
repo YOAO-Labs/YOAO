@@ -12,7 +12,6 @@ import {
   type ResolvePluginTargetOut,
 } from "@/api/adminPluginDeployments";
 import { adminRemoteNodesApi, type RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
-import { mlBackendsApi } from "@/api/ml-backends";
 import { pluginsApi } from "@/api/plugins";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
 
@@ -24,6 +23,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
       ...actual.adminPluginDeploymentsApi,
       submitJob: vi.fn(),
       readJob: vi.fn(),
+      enableJobProjects: vi.fn(),
       resolveImage: vi.fn(),
       resolveTarget: vi.fn(),
     },
@@ -228,11 +228,7 @@ describe("InferenceContainerDeployModal", () => {
         }),
       );
     });
-    expect(
-      JSON.parse(
-        window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr") || "null",
-      ),
-    ).toEqual({ jobId: fakeJob.id, projectIds: [] });
+    expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBeNull();
   });
 
   it("refuses CUDA image on a node without GPUs instead of falling back to CPU", () => {
@@ -250,10 +246,9 @@ describe("InferenceContainerDeployModal", () => {
     expect(submitBtn.disabled).toBe(true);
   });
 
-  it("resumes an active deploy job after modal reopen or refresh", async () => {
+  it("resumes an active deploy job after modal reopen or refresh from server deployer status", async () => {
     const jobId = "22222222-2222-2222-2222-222222222222";
-    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", jobId);
-    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+    const runningJob: PluginDeployJobOut = {
       id: jobId,
       action: "deploy_inference_container",
       status: "running",
@@ -262,14 +257,31 @@ describe("InferenceContainerDeployModal", () => {
       updated_at: new Date().toISOString(),
       deployment: "local",
       endpoint_host: "127.0.0.1",
+      request_summary: { catalog_id: "rapidocr" },
       events: [
         { at: new Date().toISOString(), phase: "pulling", message: "拉取镜像", kind: "info" },
       ],
       logs: [],
       requires_inspection: false,
-    });
+    };
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(runningJob);
 
-    renderModal();
+    renderModal({
+      deployerStatus: {
+        available: true,
+        deployment: "local",
+        runner_id: "runner-local-1",
+        endpoint_host: "127.0.0.1",
+        allowed_image_hosts: ["ghcr.io"],
+        docker_network: "yoao-plugins",
+        allowed_ports: [18100, 18101],
+        available_gpus: [],
+        owned_installations: [],
+        requires_inspection: false,
+        jobs: [runningJob],
+        nodes: [],
+      },
+    });
 
     await waitFor(() => {
       expect(adminPluginDeploymentsApi.readJob).toHaveBeenCalledWith(jobId);
@@ -304,6 +316,7 @@ describe("InferenceContainerDeployModal", () => {
         action: "deploy_inference_uv",
         expected_deployment: "bare-uv",
         expected_runner_id: "runner-uv",
+        target_project_ids: [],
         deploy_uv: {
           catalog_id: "rapidocr",
           name: "rapidocr-on-node",
@@ -432,14 +445,13 @@ describe("InferenceContainerDeployModal", () => {
 
   it("resolves a failed download again on retry instead of reusing the draft or old catalog digest", async () => {
     const job = queueDeploy("deploy_inference_uv");
-    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", job.id);
     window.sessionStorage.setItem(
       "yoao:plugin-deploy-draft:v1:rapidocr",
       JSON.stringify({
         uvPackagePath: "/srv/old/rapidocr",
       }),
     );
-    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValueOnce({
+    const failedJob: PluginDeployJobOut = {
       ...job,
       status: "failed",
       request_summary: {
@@ -451,11 +463,18 @@ describe("InferenceContainerDeployModal", () => {
         package_sha256: "d".repeat(64),
       },
       error: "download interrupted",
-    });
+    };
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage());
-    renderModal({ deployerStatus: uvStatus() });
+    renderModal({
+      deployerStatus: uvStatus(),
+      prefill: {
+        catalogId: "rapidocr",
+        displayName: "RapidOCR",
+        sourceTier: "official",
+        retryJob: failedJob,
+      },
+    });
 
-    fireEvent.click(await screen.findByRole("button", { name: /修改参数并重试/ }));
     await screen.findByText("已匹配官方插件包");
     expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
@@ -868,8 +887,7 @@ describe("InferenceContainerDeployModal", () => {
 
   it("blocks retrying an interrupted job while requires_inspection remains true", async () => {
     const lockedJobId = "77777777-7777-7777-7777-777777777777";
-    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", lockedJobId);
-    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+    const lockedJob: PluginDeployJobOut = {
       id: lockedJobId,
       action: "deploy_inference_container",
       status: "interrupted",
@@ -879,6 +897,7 @@ describe("InferenceContainerDeployModal", () => {
       deployment: "local",
       endpoint_host: "127.0.0.1",
       request_summary: {
+        catalog_id: "rapidocr",
         name: "rapidocr-local",
         image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"a".repeat(64)}`,
         host_port: 18101,
@@ -894,17 +913,30 @@ describe("InferenceContainerDeployModal", () => {
       ],
       logs: [],
       requires_inspection: true,
-    });
+    };
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(lockedJob);
 
-    renderModal();
+    renderModal({
+      deployerStatus: {
+        available: true,
+        deployment: "local",
+        runner_id: "runner-local-1",
+        endpoint_host: "127.0.0.1",
+        allowed_image_hosts: ["ghcr.io"],
+        docker_network: "yoao-plugins",
+        allowed_ports: [18100, 18101],
+        available_gpus: [],
+        owned_installations: [],
+        requires_inspection: false,
+        jobs: [lockedJob],
+        nodes: [],
+      },
+    });
 
     const retryBtn = await screen.findByRole("button", { name: /修改参数并重试/ });
     fireEvent.click(retryBtn);
 
     expect(await screen.findByText(/该中断任务存在待核查的宿主机容器状态/)).toBeTruthy();
-    expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBe(
-      lockedJobId,
-    );
   });
 
   it("blocks uv_venv deployment when allowed_build_roots is empty or path escapes controlled root, and restores uv_venv on retry", async () => {
@@ -926,10 +958,8 @@ describe("InferenceContainerDeployModal", () => {
     expect(blockedBtn.disabled).toBe(true);
     unmount();
 
-    const failedUvJobId = "88888888-8888-8888-8888-888888888888";
-    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", failedUvJobId);
-    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
-      id: failedUvJobId,
+    const failedUvJob: PluginDeployJobOut = {
+      id: "88888888-8888-8888-8888-888888888888",
       action: "deploy_inference_uv",
       status: "failed",
       phase: "validating",
@@ -948,7 +978,7 @@ describe("InferenceContainerDeployModal", () => {
       logs: [],
       error: "lockfile missing",
       requires_inspection: false,
-    });
+    };
 
     renderModal({
       deployerStatus: {
@@ -968,11 +998,9 @@ describe("InferenceContainerDeployModal", () => {
         catalogId: "rapidocr",
         displayName: "RapidOCR",
         sourceTier: "official",
+        retryJob: failedUvJob,
       },
     });
-
-    const retryBtn = await screen.findByRole("button", { name: /修改参数并重试/ });
-    fireEvent.click(retryBtn);
 
     const pkgInput = (await screen.findByLabelText(/官方插件包目录/)) as HTMLInputElement;
     expect(pkgInput.value).toBe("/srv/yoao-packages/rapidocr");
@@ -1002,8 +1030,7 @@ describe("InferenceContainerDeployModal", () => {
   it("links an installed uv service to weight selection without offering a premature trial", async () => {
     const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     const installationId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-    window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", id);
-    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+    const completedJob: PluginDeployJobOut = {
       id,
       action: "deploy_inference_uv",
       status: "succeeded",
@@ -1015,9 +1042,18 @@ describe("InferenceContainerDeployModal", () => {
       requires_inspection: false,
       request_summary: { catalog_id: "rapidocr" },
       result: { installation_id: installationId, trial_ready: false, needs_asset_approval: true },
+    };
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce({
+      ...completedJob,
+      status: "running",
+      phase: "pulling",
     });
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(completedJob);
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage());
     const onOpenInstallationDetail = vi.fn();
-    renderModal({ onOpenInstallationDetail });
+    renderModal({ deployerStatus: uvStatus(), onOpenInstallationDetail });
+    await screen.findByText("已匹配官方插件包");
+    fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
     fireEvent.click(await screen.findByRole("button", { name: /前往实例详情选择模型权重/ }));
     expect(onOpenInstallationDetail).toHaveBeenCalledWith(installationId);
     expect(screen.queryByText(/网络探测未完全就绪/)).toBeNull();
@@ -1027,8 +1063,7 @@ describe("InferenceContainerDeployModal", () => {
     "warns about an unreachable return route but keeps weight selection available for on-demand installs (%s)",
     async (needsWeights) => {
       const returnWarnJobId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-      window.sessionStorage.setItem("yoao:plugin-deploy-active-job:v1:rapidocr", returnWarnJobId);
-      vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+      const completedWarnJob: PluginDeployJobOut = {
         id: returnWarnJobId,
         action: "deploy_inference_ssh",
         status: "succeeded",
@@ -1038,7 +1073,10 @@ describe("InferenceContainerDeployModal", () => {
         deployment: "local",
         events: [],
         logs: [],
-        request_summary: { runtime_mode: needsWeights ? "uv_venv" : "container" },
+        request_summary: {
+          catalog_id: "rapidocr",
+          runtime_mode: needsWeights ? "uv_venv" : "container",
+        },
         result: {
           installation_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
           needs_asset_approval: needsWeights,
@@ -1050,10 +1088,17 @@ describe("InferenceContainerDeployModal", () => {
           },
         },
         requires_inspection: false,
+      };
+      vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce({
+        ...completedWarnJob,
+        status: "running",
+        phase: "activating",
       });
+      vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(completedWarnJob);
 
       const onOpenDetailSpy = vi.fn();
       renderModal({ onOpenInstallationDetail: onOpenDetailSpy });
+      fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
 
       expect(
         await screen.findByText(/远端到平台数据回程不可达（failed_direction=remote_to_platform）/),
@@ -1266,23 +1311,34 @@ describe("InferenceContainerDeployModal", () => {
         registry_id: "reg-new-1",
         pool_id: "pool-new-1",
       },
+      project_authorization_scope: {
+        target_project_ids: ["proj-a"],
+        installation_id: "inst-new-1",
+        pool_id: "pool-new-1",
+        items: [{ project_id: "proj-a", status: "pending", error: null }],
+      },
     };
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(succeededJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(succeededJob);
     const enableSpy = vi
-      .spyOn(mlBackendsApi, "setPoolEnablement")
-      .mockRejectedValueOnce(new Error("project pool bind timeout"))
+      .mocked(adminPluginDeploymentsApi.enableJobProjects)
       .mockResolvedValueOnce({
-        pool: {
-          id: "pool-new-1",
-          name: "RapidOCR",
-          enabled: true,
-          legacy_instance_id: "reg-new-1",
-          member_count: 1,
-          routing_generation: 1,
+        ...succeededJob,
+        project_authorization_scope: {
+          target_project_ids: ["proj-a"],
+          installation_id: "inst-new-1",
+          pool_id: "pool-new-1",
+          items: [{ project_id: "proj-a", status: "failed", error: "project pool bind timeout" }],
         },
-        enabled: true,
-        default_variants: null,
+      })
+      .mockResolvedValueOnce({
+        ...succeededJob,
+        project_authorization_scope: {
+          target_project_ids: ["proj-a"],
+          installation_id: "inst-new-1",
+          pool_id: "pool-new-1",
+          items: [{ project_id: "proj-a", status: "succeeded", error: null }],
+        },
       });
 
     renderModal({ defaultProjectId: "proj-a" });
@@ -1294,12 +1350,16 @@ describe("InferenceContainerDeployModal", () => {
 
     const retryBtn = await screen.findByRole("button", { name: "仅重试项目启用" });
     expect(screen.getByRole("alert").textContent).toContain("Road Det");
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+      expect.objectContaining({ target_project_ids: ["proj-a"] }),
+    );
     expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1);
 
     fireEvent.click(retryBtn);
 
     expect(await screen.findByText(/已为所选 1 个项目启用该推理服务/)).toBeInTheDocument();
     expect(enableSpy).toHaveBeenCalledTimes(2);
+    expect(enableSpy).toHaveBeenCalledWith(succeededJob.id);
     expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1);
   });
 });

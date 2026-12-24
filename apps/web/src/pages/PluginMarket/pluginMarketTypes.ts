@@ -78,6 +78,7 @@ export type RawBackendPluginStatus =
   | "active"
   | "enabled"
   | "disabled"
+  | "needs_reauth"
   | "retired";
 
 export interface PublicBackendPluginStatusItem {
@@ -808,6 +809,7 @@ export function toLifecycleGroup(status: RawBackendPluginStatus): NormalizedLife
     case "prepared":
     case "registered":
     case "qualified":
+    case "needs_reauth":
       return "pending_gate";
     case "disabled":
       return "disabled";
@@ -875,8 +877,13 @@ export function normalizeInstalledPlugins(input: {
       } · ${inst.manifest.models.length} 个模型${
         compatCount > 0 ? ` · ${compatCount} 项受控回流` : ""
       }`,
-      needsAttention: pendingAssetGate,
-      attentionBadge: pendingAssetGate ? { label: "待资产审批", variant: "warning" } : null,
+      needsAttention: summary.status === "needs_reauth" || pendingAssetGate,
+      attentionBadge:
+        summary.status === "needs_reauth"
+          ? { label: "需重授权", variant: "warning" }
+          : pendingAssetGate
+            ? { label: "待资产审批", variant: "warning" }
+            : null,
       assetApproved,
       quiescedAtCurrentRevision: quiesced,
       raw: item,

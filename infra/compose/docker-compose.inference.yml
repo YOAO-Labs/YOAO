@@ -7,6 +7,7 @@ services:
     environment:
       INFERENCE_HOST: 0.0.0.0
       INFERENCE_PORT: 8768
+      YOAO_EDITION: ${YOAO_EDITION:-team}
       INFERENCE_MAX_CONCURRENCY: ${INFERENCE_MAX_CONCURRENCY:-8}
       INFERENCE_REQUIRED_CAPABILITIES: pipelines,backend_probe,health_observation,registry_ingress,routing,execution,backend_control,gpu
       INFERENCE_ROUTING_HEALTH_MAX_AGE_SECONDS: ${INFERENCE_ROUTING_HEALTH_MAX_AGE_SECONDS:-90}

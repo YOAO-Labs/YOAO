@@ -263,33 +263,43 @@ def _find_online_docker_runner() -> tuple[str, str] | None:
 
 def probe_isolation_environment() -> IsolationEnvironmentInfo:
     unshare_ok = _probe_unshare_net()
-    official_backend: IsolationBackendKind = (
-        "official_unshare_net" if unshare_ok else "official_restricted_subprocess"
-    )
+    bwrap_ok = _probe_bwrap()
     runner = _find_online_docker_runner()
+    if unshare_ok:
+        official_backend: IsolationBackendKind = "official_unshare_net"
+        official_network_isolated = True
+    elif bwrap_ok:
+        official_backend = "third_party_bwrap"
+        official_network_isolated = True
+    elif runner is not None:
+        official_backend = "third_party_runner_container"
+        official_network_isolated = True
+    else:
+        official_backend = "unavailable"
+        official_network_isolated = False
     if runner is not None:
         _, runner_id = runner
         return IsolationEnvironmentInfo(
             official_backend=official_backend,
-            official_network_isolated=unshare_ok,
+            official_network_isolated=official_network_isolated,
             third_party_backend="third_party_runner_container",
             third_party_available=True,
             runner_id=runner_id,
         )
-    if _probe_bwrap():
+    if bwrap_ok:
         return IsolationEnvironmentInfo(
             official_backend=official_backend,
-            official_network_isolated=unshare_ok,
+            official_network_isolated=official_network_isolated,
             third_party_backend="third_party_bwrap",
             third_party_available=True,
         )
     return IsolationEnvironmentInfo(
         official_backend=official_backend,
-        official_network_isolated=unshare_ok,
+        official_network_isolated=official_network_isolated,
         third_party_backend="unavailable",
         third_party_available=False,
         third_party_unavailable_reason=(
-            "第三方格式插件需要受控无网隔离环境（在线宿主 Runner 容器隔离或本机 bwrap 沙箱均不可用），"
+            "格式插件需要受控无网隔离环境（unshare/bwrap 沙箱或在线宿主 Runner 容器均不可用），"
             "宿主已拒绝降级为裸进程执行。"
         ),
     )
@@ -481,18 +491,40 @@ def _prepare_command_and_env(
     env_info = probe_isolation_environment()
 
     if source_tier == "official":
-        env = _build_clean_env(
-            package_dir=str(package_dir),
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            resolved_exe=resolved_exe,
-        )
-        cmd = [str(resolved_exe), *validated[1:]]
-        if env_info.official_network_isolated:
+        if env_info.official_backend == "official_unshare_net":
             unshare = shutil.which("unshare")
             if unshare:
-                cmd = [unshare, "-Urn", *cmd]
-        return cmd, env, package_dir, is_node
+                env = _build_clean_env(
+                    package_dir=str(package_dir),
+                    input_dir=str(input_dir),
+                    output_dir=str(output_dir),
+                    resolved_exe=resolved_exe,
+                )
+                return (
+                    [unshare, "-Urn", str(resolved_exe), *validated[1:]],
+                    env,
+                    package_dir,
+                    is_node,
+                )
+        if env_info.official_backend == "third_party_bwrap":
+            env = _build_clean_env(
+                package_dir="/plugin",
+                input_dir="/work/input",
+                output_dir="/work/output",
+                resolved_exe=resolved_exe,
+            )
+            bwrap_cmd = _bwrap_base_args(
+                package_dir=package_dir,
+                input_dir=input_dir,
+                output_dir=output_dir,
+                resolved_exe=resolved_exe,
+            ) + [str(resolved_exe), *validated[1:]]
+            return bwrap_cmd, env, package_dir, is_node
+        raise StdioFormatAdapterError(
+            "format_adapter_isolation_unavailable",
+            "官方格式插件需要无网隔离环境（unshare/bwrap 或宿主 Runner 均不可用），拒绝裸进程执行。",
+            status_code=503,
+        )
 
     if not env_info.third_party_available:
         raise StdioFormatAdapterError(
@@ -1067,7 +1099,15 @@ async def run_stdio_parse_import(
             + '{"type":"end"}\n'
         )
 
-        runner = _find_online_docker_runner() if source_tier == "third_party" else None
+        runner = (
+            _find_online_docker_runner()
+            if (
+                source_tier == "third_party"
+                or probe_isolation_environment().official_backend
+                == "third_party_runner_container"
+            )
+            else None
+        )
         if runner is not None:
             deployment, runner_id = runner
             stdout_path = await _run_via_host_runner(
@@ -1280,7 +1320,15 @@ async def run_stdio_render_export(
         yield '{"type":"end"}\n'
 
     try:
-        runner = _find_online_docker_runner() if source_tier == "third_party" else None
+        runner = (
+            _find_online_docker_runner()
+            if (
+                source_tier == "third_party"
+                or probe_isolation_environment().official_backend
+                == "third_party_runner_container"
+            )
+            else None
+        )
         if runner is not None:
             deployment, runner_id = runner
             stdout_path = await _run_via_host_runner(

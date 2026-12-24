@@ -2268,6 +2268,12 @@ ALTER FUNCTION yoao_inference_routing_v1.reconcile_offline_host_reboot_scopes(uu
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1._routing_step_0279(text, text)
     OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_routing_v1._routing_registry_compatible_with_data_type(text, jsonb, jsonb)
+    OWNER TO :"inference_owner";
+ALTER FUNCTION yoao_inference_routing_v1._routing_project_pool_admitted(uuid, uuid, boolean)
+    OWNER TO :"inference_owner";
+REVOKE ALL ON FUNCTION yoao_inference_routing_v1._routing_registry_compatible_with_data_type(text, jsonb, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION yoao_inference_routing_v1._routing_project_pool_admitted(uuid, uuid, boolean) FROM PUBLIC;
 ALTER FUNCTION yoao_inference_routing_v1.scope_retirement_step(text, text)
     OWNER TO :"inference_owner";
 ALTER FUNCTION yoao_inference_routing_v1.supersede_unbegun_scope(text)
@@ -7043,4 +7049,12 @@ GRANT SELECT (account_status),
     INSERT (account_status),
     UPDATE (account_status)
     ON public.users TO :"identity_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_workspace_v1 TO :"workspace_owner";
+ALTER FUNCTION yoao_workspace_v1.read_project_data_type(uuid)
+    OWNER TO :"workspace_owner";
+REVOKE ALL ON FUNCTION yoao_workspace_v1.read_project_data_type(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION yoao_workspace_v1.read_project_data_type(uuid)
+    TO :"inference_owner";
+REVOKE CREATE ON SCHEMA yoao_workspace_v1 FROM :"workspace_owner";
 COMMIT;

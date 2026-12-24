@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import json
+from pathlib import Path
 from typing import Any, Literal
 import uuid
 
@@ -459,6 +461,7 @@ async def retry_trainer_plugin_trial(
     target_resource_id = (body.target_resource_id or "").strip() or None
     artifact_identity: dict[str, Any] | None = None
     package_path: str | None = None
+    artifact_changed = False
     if target.execution_mode == "local_process":
         if not target_resource_id and isinstance(target.approved_artifact, dict):
             raw_res = target.approved_artifact.get("resource_id")
@@ -474,6 +477,45 @@ async def retry_trainer_plugin_trial(
         package_path = resolved_identity["package_dir"]
         if not target_resource_id and resolved_res_id:
             target_resource_id = resolved_res_id
+
+        prev_artifact = (
+            target.approved_artifact
+            if isinstance(target.approved_artifact, dict)
+            else {}
+        )
+        for digest_key in (
+            "package_digest",
+            "manifest_sha256",
+            "entrypoint_sha256",
+            "lockfile_sha256",
+        ):
+            if resolved_identity.get(digest_key) != prev_artifact.get(digest_key):
+                artifact_changed = True
+                break
+
+        pkg_manifest_path = Path(package_path) / "manifest.json"
+        if pkg_manifest_path.is_file():
+            try:
+                loaded_manifest = json.loads(
+                    pkg_manifest_path.read_text(encoding="utf-8")
+                )
+                if isinstance(loaded_manifest, dict):
+                    loaded_manifest.pop("artifact", None)
+                    clean_manifest = loaded_manifest
+            except (OSError, ValueError):
+                pass
+
+        if artifact_changed and existing.status in {"enabled", "qualified"}:
+            try:
+                await store.transition_plugin(
+                    {
+                        "plugin_id": existing.plugin_id,
+                        "expected_revision": existing.revision,
+                        "target_status": "disabled",
+                    }
+                )
+            except TrainerPluginStoreError:
+                pass
     source_tier = resolve_verified_trainer_source_tier(
         execution_mode=target.execution_mode,
         plugin_id=target.plugin_id,
@@ -493,7 +535,7 @@ async def retry_trainer_plugin_trial(
                 "auto_enable": effective_auto_enable,
                 "target_resource_id": target_resource_id,
                 "manifest": clean_manifest,
-                "capabilities_snapshot": target.capabilities_snapshot,
+                "capabilities_snapshot": None,
                 "requested_by_id": (
                     str(admin.id) if getattr(admin, "id", None) else None
                 ),

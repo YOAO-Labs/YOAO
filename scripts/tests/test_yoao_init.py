@@ -998,9 +998,10 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             self.assertIsNone(row_bad[1])
             bad_extra = json.loads(row_bad[2])
             self.assertNotIn("needs_reauth", bad_extra)
-            disabled = PluginInstallation.model_validate(bad_extra["plugin"])
-            self.assertEqual(disabled.status, "disabled")
-            self.assertEqual(disabled.installation_id, installation.installation_id)
+            reauth_inst = PluginInstallation.model_validate(bad_extra["plugin"])
+            self.assertEqual(reauth_inst.status, "needs_reauth")
+            self.assertEqual(reauth_inst.desired_state, "stopped")
+            self.assertEqual(reauth_inst.installation_id, installation.installation_id)
 
             ch_ok = conn.execute(
                 text(
@@ -1054,7 +1055,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             ).scalar_one()
             self.assertEqual(
                 PluginInstallation.model_validate(json.loads(repaired)["plugin"]),
-                disabled,
+                reauth_inst,
             )
             self.assertEqual(second["notification_channels"]["migrated"], 0)
             self.assertEqual(second["notification_channels"]["already_migrated"], 1)

@@ -4558,3 +4558,146 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
         assert api_calls == []
         assert ct_stopped == []
         assert plugins_api.get(ct_inst_id).installation.status == "active"
+
+
+@pytest.mark.asyncio
+async def test_server_frozen_project_scope_enable_retry_and_revocation(
+    db_session, super_admin, httpx_client, tmp_path, monkeypatch
+) -> None:
+    from sqlalchemy import select
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.config import settings
+    from app.db.models.project import Project
+    from app.services import plugin_deploy_operations as ops_mod
+    from app.services.ml_backend import MLBackendService
+    from tests.test_plugin_availability_and_removal import _seed_active_direct_plugin
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    monkeypatch.setattr(settings, "audit_async", False)
+
+    queue_dir = tmp_path / "deploy-queue-p1-10"
+    store = PluginDeployJobStore(queue_dir)
+    _write_heartbeat(store)
+    monkeypatch.setattr(
+        ops_mod, "plugin_deploy_operations_directory", lambda: queue_dir
+    )
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+
+    owner, token = super_admin
+    headers = {"Authorization": f"Bearer {token}"}
+
+    proj_ok = Project(
+        display_id=f"P10-{uuid4().hex[:6]}",
+        name="P1-10 Image OK",
+        type_label="Object Detection",
+        type_key="object_detection",
+        data_type="image",
+        owner_id=owner.id,
+        label_config={},
+    )
+    proj_disabled = Project(
+        display_id=f"P10-{uuid4().hex[:6]}",
+        name="P1-10 Image Disabled",
+        type_label="Object Detection",
+        type_key="object_detection",
+        data_type="image",
+        owner_id=owner.id,
+        label_config={},
+    )
+    proj_pc = Project(
+        display_id=f"P10-{uuid4().hex[:6]}",
+        name="P1-10 PointCloud",
+        type_label="3D Point Cloud",
+        type_key="point_cloud",
+        data_type="point_cloud",
+        owner_id=owner.id,
+        label_config={},
+    )
+    db_session.add_all([proj_ok, proj_disabled, proj_pc])
+    await db_session.flush()
+
+    activated, pool = await _seed_active_direct_plugin(
+        db_session,
+        name="P1-10 OCR",
+        url=f"http://127.0.0.1:19{uuid4().int % 800 + 100}",
+        supported_inputs=["full_image"],
+    )
+    ml_svc = MLBackendService(db_session)
+    await ml_svc.set_pool_enabled(proj_disabled.id, pool.id, False)
+    await db_session.commit()
+
+    reserved = store.reserve(
+        action="deploy_inference_container",
+        payload={
+            "catalog_id": "rapidocr",
+            "name": "p1-10-ocr",
+            "image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'a' * 64}",
+            "host_port": 18100,
+            "cpus": 2.0,
+            "source_tier": "official",
+        },
+        requested_by_id=str(owner.id),
+        requested_by_role="super_admin",
+        expected_deployment="host-a",
+        expected_runner_id="runner-1",
+        target_project_ids=[str(proj_ok.id), str(proj_disabled.id), str(proj_pc.id)],
+    )
+    job_id = reserved["id"]
+    store.publish(job_id)
+    claimed = store.claim_next_job(deployment="host-a", runner_id="runner-1")
+    assert claimed is not None and claimed["id"] == job_id
+    store.append_progress(
+        job_id=job_id,
+        deployment="host-a",
+        runner_id="runner-1",
+        phase="complete",
+        status="succeeded",
+        result={
+            "installation_id": str(activated.registry_id),
+            "registry_id": str(activated.registry_id),
+            "pool_id": str(pool.id),
+        },
+    )
+
+    resp1 = await httpx_client.post(
+        f"/api/v1/admin/plugin-deployments/jobs/{job_id}/enable-projects",
+        headers=headers,
+    )
+    assert resp1.status_code == 200, resp1.text
+    scope1 = resp1.json()["project_authorization_scope"]
+    assert scope1["target_project_ids"] == [
+        str(proj_ok.id),
+        str(proj_disabled.id),
+        str(proj_pc.id),
+    ]
+    by_pid1 = {it["project_id"]: it for it in scope1["items"]}
+    assert by_pid1[str(proj_ok.id)]["status"] == "succeeded"
+    assert by_pid1[str(proj_disabled.id)]["status"] == "failed"
+    assert "禁用" in (by_pid1[str(proj_disabled.id)]["error"] or "")
+    assert by_pid1[str(proj_pc.id)]["status"] == "failed"
+
+    reloaded = store.read(f"{job_id}.json")
+    assert reloaded is not None
+    assert reloaded["project_authorization_scope"]["installation_id"] == str(
+        activated.registry_id
+    )
+    assert len(reloaded["project_authorization_scope"]["target_project_ids"]) == 3
+
+    await ml_svc.set_pool_enabled(proj_disabled.id, pool.id, True)
+    await db_session.commit()
+    resp2 = await httpx_client.post(
+        f"/api/v1/admin/plugin-deployments/jobs/{job_id}/enable-projects",
+        headers=headers,
+    )
+    assert resp2.status_code == 200, resp2.text
+    by_pid2 = {
+        it["project_id"]: it
+        for it in resp2.json()["project_authorization_scope"]["items"]
+    }
+    assert by_pid2[str(proj_ok.id)]["status"] == "succeeded"
+    assert by_pid2[str(proj_disabled.id)]["status"] == "succeeded"
+    assert by_pid2[str(proj_pc.id)]["status"] == "failed"
+    assert (
+        await db_session.scalar(select(Project.id).where(Project.id == proj_ok.id))
+        == proj_ok.id
+    )

@@ -5,7 +5,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg libvips-tools icc-profiles-free \
+  && apt-get install -y --no-install-recommends ffmpeg libvips-tools icc-profiles-free nodejs bubblewrap \
   && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv==0.11.29
 COPY packages/owner-data /src/packages/owner-data

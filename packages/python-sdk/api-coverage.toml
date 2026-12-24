@@ -863,6 +863,7 @@ watched_tags = ["*"]
 "DELETE /api/v1/admin/plugin-deployments/jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/jobs/prune" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/jobs/{job_id}/enable-projects" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/heartbeat" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/claim" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/jobs/{job_id}/progress" = { status = "uncovered", reason = "not-implemented" }

@@ -97,6 +97,20 @@ export interface PluginCatalogImageOut {
   source: "local" | "registry";
 }
 
+export interface ProjectAuthorizationScopeItemOut {
+  project_id: string;
+  status: "pending" | "succeeded" | "failed" | "skipped";
+  error?: string | null;
+}
+
+export interface ProjectAuthorizationScopeOut {
+  requested_by_id?: string | null;
+  target_project_ids: string[];
+  installation_id?: string | null;
+  pool_id?: string | null;
+  items: ProjectAuthorizationScopeItemOut[];
+}
+
 export interface PluginDeployJobOut {
   id: string;
   action: PluginDeployAction;
@@ -107,6 +121,7 @@ export interface PluginDeployJobOut {
   deployment: string;
   endpoint_host?: string | null;
   request_summary?: Record<string, unknown> | null;
+  project_authorization_scope?: ProjectAuthorizationScopeOut | null;
   events: PluginDeployEventOut[];
   logs?: PluginDeployLogLineOut[];
   error?: string | null;
@@ -401,6 +416,7 @@ export interface PluginDeployJobSubmission {
   action: PluginDeployAction;
   expected_deployment: string;
   expected_runner_id: string;
+  target_project_ids?: string[];
   deploy_inference?: DeployInferenceContainerPayload;
   deploy_uv?: DeployInferenceUvPayload;
   deploy_ssh?: DeployInferenceSshPayload;
@@ -591,6 +607,11 @@ export const adminPluginDeploymentsApi = {
   readJob: (jobId: string) =>
     apiClient.get<PluginDeployJobOut>(
       `/admin/plugin-deployments/jobs/${encodeURIComponent(jobId)}`,
+    ),
+  enableJobProjects: (jobId: string) =>
+    apiClient.silentPost<PluginDeployJobOut>(
+      `/admin/plugin-deployments/jobs/${encodeURIComponent(jobId)}/enable-projects`,
+      {},
     ),
   acknowledgeJob: (jobId: string) =>
     apiClient.silentPost<PluginDeployJobOut>(

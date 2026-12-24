@@ -367,37 +367,14 @@ class MLBackendService:
             and job.get("installation_id")
         }
 
-    async def list_enabled_for_project(self, project_id: uuid.UUID):
+    async def list_enabled_backend_facts_for_project(self, project_id: uuid.UUID):
         from app.services.inference_project_availability import (
             is_personal_edition,
             is_registry_available_for_project,
         )
         from app.services.inference_topology_data import InferenceTopologyData
 
-        if not is_personal_edition():
-            project_data_type = await self._project_data_type(project_id)
-            removing_ids = await self._active_removal_installation_ids()
-            topology = InferenceTopologyData(self.db)
-            pools_by_id = {p.id: p for p in await topology.pool_catalog()}
-            facts = await topology.project_backend_catalog(project_id)
-            out = []
-            for fact in facts:
-                if fact.association is None or not fact.association.enabled:
-                    continue
-                pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
-                if is_registry_available_for_project(
-                    edition="team",
-                    association_enabled=fact.association.enabled,
-                    pool_enabled=pool.enabled if pool is not None else True,
-                    traffic_state=fact.traffic_state,
-                    project_data_type=project_data_type,
-                    health_meta=fact.registry.health_meta,
-                    extra_params=fact.registry.extra_params,
-                    has_active_removal=fact.registry.id in removing_ids,
-                ):
-                    out.append(fact.registry)
-            return out
-
+        edition = "personal" if is_personal_edition() else "team"
         project_data_type = await self._project_data_type(project_id)
         removing_ids = await self._active_removal_installation_ids()
         topology = InferenceTopologyData(self.db)
@@ -405,12 +382,16 @@ class MLBackendService:
         facts = await topology.project_backend_catalog(project_id)
         out = []
         for fact in facts:
+            if edition == "team" and (
+                fact.association is None or not fact.association.enabled
+            ):
+                continue
             pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
             assoc_enabled = (
                 fact.association.enabled if fact.association is not None else None
             )
             if is_registry_available_for_project(
-                edition="personal",
+                edition=edition,
                 association_enabled=assoc_enabled,
                 pool_enabled=pool.enabled if pool is not None else True,
                 traffic_state=fact.traffic_state,
@@ -419,8 +400,12 @@ class MLBackendService:
                 extra_params=fact.registry.extra_params,
                 has_active_removal=fact.registry.id in removing_ids,
             ):
-                out.append(fact.registry)
+                out.append(fact)
         return out
+
+    async def list_enabled_for_project(self, project_id: uuid.UUID):
+        facts = await self.list_enabled_backend_facts_for_project(project_id)
+        return [fact.registry for fact in facts]
 
     async def list_available_for_project(self, project_id: uuid.UUID):
         from yoao_inference_contract.topology import ProjectAssociationFacts
@@ -459,6 +444,16 @@ class MLBackendService:
                         pool_id=fact.pool_id,
                         enabled=True,
                         default_variants=None,
+                        created_at=(
+                            pool.created_at
+                            if pool is not None
+                            else fact.registry.created_at
+                        ),
+                        updated_at=(
+                            pool.updated_at
+                            if pool is not None
+                            else fact.registry.updated_at
+                        ),
                     )
             items.append((fact.registry, assoc))
         return items
@@ -507,6 +502,8 @@ class MLBackendService:
                         pool_id=pf.pool.id,
                         enabled=True,
                         default_variants=None,
+                        created_at=pf.pool.created_at,
+                        updated_at=pf.pool.updated_at,
                     )
             out.append((pf.pool, pf.member_count, assoc))
         return out

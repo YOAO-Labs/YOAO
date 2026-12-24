@@ -663,3 +663,137 @@ async def test_manageable_projects_scope_and_trained_models_personal_backend(
     by_id_disabled = {item.id: item for item in res_pma_disabled.items}
     assert by_id_disabled[proj_a_img.id].already_enabled is False
     assert by_id_disabled[proj_a_img.id].explicitly_disabled is True
+
+
+@pytest.mark.asyncio
+async def test_p0_04_personal_edition_lists_facts_and_sql_routing_admission(
+    db_session, monkeypatch
+):
+    from app.db.models.project import Project
+    from app.db.models.user import User
+    from app.services.inference_topology_data import InferenceTopologyData
+    from app.services.ml_backend import MLBackendService
+
+    owner = User(
+        id=uuid.uuid4(),
+        email=f"p004-{uuid.uuid4().hex[:8]}@test.local",
+        name="P0-04 Owner",
+        password_hash="not-used",
+        role="super_admin",
+        is_active=True,
+    )
+    db_session.add(owner)
+    await db_session.flush()
+
+    proj_img = Project(
+        id=uuid.uuid4(),
+        display_id=f"P004-IMG-{uuid.uuid4().hex[:6]}",
+        name="P004 Image",
+        type_key="object_detection",
+        type_label="目标检测",
+        owner_id=owner.id,
+        data_type="image",
+        status="active",
+    )
+    proj_pc = Project(
+        id=uuid.uuid4(),
+        display_id=f"P004-PC-{uuid.uuid4().hex[:6]}",
+        name="P004 Lidar",
+        type_key="3d_detection",
+        type_label="3D 检测",
+        owner_id=owner.id,
+        data_type="point_cloud",
+        status="active",
+    )
+    db_session.add_all([proj_img, proj_pc])
+    await db_session.flush()
+
+    activated, pool = await _seed_active_direct_plugin(
+        db_session,
+        name=f"P004 Svc {uuid.uuid4().hex[:6]}",
+        url=f"http://127.0.0.1:{29200 + (uuid.uuid4().int % 600)}",
+        supported_inputs=["full_image"],
+    )
+    ml_svc = MLBackendService(db_session)
+    topology = InferenceTopologyData(db_session)
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    avail = await ml_svc.list_available_for_project(proj_img.id)
+    found_reg = next(((r, a) for r, a in avail if r.id == activated.registry_id), None)
+    assert found_reg is not None
+    assert found_reg[1] is not None
+    assert found_reg[1].enabled is True
+    assert found_reg[1].created_at is not None
+    assert found_reg[1].updated_at is not None
+
+    pool_avail = await ml_svc.list_pools_available_for_project(proj_img.id)
+    found_pool = next(((p, c, a) for p, c, a in pool_avail if p.id == pool.id), None)
+    assert found_pool is not None
+    assert found_pool[2] is not None and found_pool[2].created_at is not None
+
+    facts = await ml_svc.list_enabled_backend_facts_for_project(proj_img.id)
+    assert any(f.registry.id == activated.registry_id for f in facts)
+    pc_facts = await ml_svc.list_enabled_backend_facts_for_project(proj_pc.id)
+    assert not any(f.registry.id == activated.registry_id for f in pc_facts)
+
+    team_admit = await db_session.scalar(
+        text(
+            "SELECT yoao_inference_routing_v1._routing_project_pool_admitted("
+            "CAST(:pid AS uuid), CAST(:pool_id AS uuid), false)"
+        ),
+        {"pid": proj_img.id, "pool_id": pool.id},
+    )
+    assert team_admit is False
+
+    personal_img_admit = await db_session.scalar(
+        text(
+            "SELECT yoao_inference_routing_v1._routing_project_pool_admitted("
+            "CAST(:pid AS uuid), CAST(:pool_id AS uuid), true)"
+        ),
+        {"pid": proj_img.id, "pool_id": pool.id},
+    )
+    assert personal_img_admit is True
+
+    personal_pc_admit = await db_session.scalar(
+        text(
+            "SELECT yoao_inference_routing_v1._routing_project_pool_admitted("
+            "CAST(:pid AS uuid), CAST(:pool_id AS uuid), true)"
+        ),
+        {"pid": proj_pc.id, "pool_id": pool.id},
+    )
+    assert personal_pc_admit is False
+
+    await ml_svc.set_pool_enabled(proj_img.id, pool.id, False)
+    personal_disabled_admit = await db_session.scalar(
+        text(
+            "SELECT yoao_inference_routing_v1._routing_project_pool_admitted("
+            "CAST(:pid AS uuid), CAST(:pool_id AS uuid), true)"
+        ),
+        {"pid": proj_img.id, "pool_id": pool.id},
+    )
+    assert personal_disabled_admit is False
+
+    await db_session.execute(
+        text(
+            "UPDATE public.ml_backend_registry "
+            "SET state = 'disconnected', error_message = 'w2_cutover_needs_reauth', "
+            "    extra_params = jsonb_set(extra_params, '{plugin,needs_reauth}', 'true'::jsonb, true) "
+            "WHERE id = CAST(:rid AS uuid)"
+        ),
+        {"rid": activated.registry_id},
+    )
+    listed = await topology.list_plugin_installations()
+    reauth_item = next(
+        (item for item in listed if item.registry_id == activated.registry_id), None
+    )
+    assert reauth_item is not None
+    assert reauth_item.installation.status == "needs_reauth"
+    assert reauth_item.installation.desired_state == "stopped"
+
+    reauthed = await topology.update_direct_plugin_credentials(
+        activated.registry_id,
+        expected_revision=reauth_item.installation.revision,
+        auth_token=None,
+    )
+    assert reauthed.installation.status == "disabled"
+    assert reauthed.installation.revision == reauth_item.installation.revision + 1

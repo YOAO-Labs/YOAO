@@ -295,7 +295,8 @@ def _installation_extra(raw: object, *, digest: str | None) -> dict[str, object]
     installation.pop("needs_reauth", None)
     installation.pop("auth_token_sha256", None)
     if digest is None:
-        installation["status"] = "disabled"
+        installation["status"] = "needs_reauth"
+        installation["desired_state"] = "stopped"
         extra.pop("plugin_auth_token_sha256", None)
     else:
         extra["plugin_auth_token_sha256"] = digest

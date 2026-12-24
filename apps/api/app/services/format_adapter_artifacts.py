@@ -354,24 +354,34 @@ def official_format_adapter_source_dir(plugin_id_or_slug: str) -> Path:
     env_plugins = os.environ.get("YOAO_PLUGINS_DIR", "").strip()
     if env_plugins:
         candidates.append(Path(env_plugins) / "plugins" / "format-adapter" / slug)
-    repo_root = Path(__file__).resolve().parents[4]
     candidates.extend(
         [
-            repo_root
-            / "third-party"
-            / "YOAO-Plugins"
-            / "plugins"
-            / "format-adapter"
-            / slug,
-            repo_root / "apps" / "api" / "official_format_adapters" / slug,
-            repo_root.parent.parent
-            / "YOAO-plugins"
-            / "main"
-            / "plugins"
-            / "format-adapter"
-            / slug,
+            Path("/opt/yoao/official_format_adapters") / slug,
+            Path("/app/official_format_adapters") / slug,
         ]
     )
+    resolved_parents = Path(__file__).resolve().parents
+    if len(resolved_parents) > 2:
+        candidates.append(resolved_parents[2] / "official_format_adapters" / slug)
+    if len(resolved_parents) > 4:
+        repo_root = resolved_parents[4]
+        candidates.extend(
+            [
+                repo_root
+                / "third-party"
+                / "YOAO-Plugins"
+                / "plugins"
+                / "format-adapter"
+                / slug,
+                repo_root / "apps" / "api" / "official_format_adapters" / slug,
+                repo_root.parent.parent
+                / "YOAO-plugins"
+                / "main"
+                / "plugins"
+                / "format-adapter"
+                / slug,
+            ]
+        )
     for candidate in candidates:
         if (candidate / "manifest.json").is_file():
             return candidate.resolve()

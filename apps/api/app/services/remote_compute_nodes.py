@@ -127,19 +127,35 @@ def build_restricted_authorized_keys_line(public_openssh: str, key_comment: str)
     return f"{_RESTRICTED_KEY_OPTIONS} {public_openssh.strip()} {key_comment.strip()}"
 
 
+def _node_key_prefix(key_comment: str) -> str:
+    """Return the node-scoped prefix covering all key generations for a node."""
+    cleaned = key_comment.strip()
+    match = re.fullmatch(r"(yoao-node:[0-9a-fA-F-]+):g[0-9]+", cleaned)
+    if match:
+        return f"{match.group(1)}:g"
+    return cleaned
+
+
 def build_pairing_install_command(restricted_line: str, key_comment: str) -> str:
     payload = base64.b64encode(
-        json.dumps({"line": restricted_line, "comment": key_comment}).encode("utf-8")
+        json.dumps(
+            {
+                "line": restricted_line,
+                "comment": key_comment,
+                "prefix": _node_key_prefix(key_comment),
+            }
+        ).encode("utf-8")
     ).decode("ascii")
     script = (
-        "import base64,json,os,pathlib,tempfile;"
+        "import base64,json,os,pathlib,re,tempfile;"
         f"d=json.loads(base64.b64decode({payload!r}).decode());"
         "ssh_dir=pathlib.Path.home()/'.ssh';"
         "ssh_dir.mkdir(mode=0o700,exist_ok=True);"
         "os.chmod(ssh_dir,0o700);"
         "ak=ssh_dir/'authorized_keys';"
         "lines=ak.read_text(encoding='utf-8').splitlines() if ak.exists() else [];"
-        "kept=[l for l in lines if d['comment'] not in l and l.strip()];"
+        "pat=re.compile(re.escape(d['prefix'])+r'[0-9]+(?:\\s|$)') if d['prefix'].endswith(':g') else None;"
+        "kept=[l for l in lines if l.strip() and d['comment'] not in l and (pat is None or not pat.search(l))];"
         "kept.append(d['line']);"
         "fd,tmp=tempfile.mkstemp(dir=str(ssh_dir),prefix='.ak.');"
         "os.fchmod(fd,0o600);"
@@ -152,15 +168,20 @@ def build_pairing_install_command(restricted_line: str, key_comment: str) -> str
 
 
 def build_pairing_cleanup_command(key_comment: str) -> str:
-    payload = base64.b64encode(key_comment.encode("utf-8")).decode("ascii")
+    payload = base64.b64encode(
+        json.dumps(
+            {"comment": key_comment, "prefix": _node_key_prefix(key_comment)}
+        ).encode("utf-8")
+    ).decode("ascii")
     script = "\n".join(
         [
-            "import base64, os, pathlib, tempfile",
-            f"marker = base64.b64decode({payload!r}).decode()",
+            "import base64, json, os, pathlib, re, tempfile",
+            f"d = json.loads(base64.b64decode({payload!r}).decode())",
+            "pat = re.compile(re.escape(d['prefix']) + r'[0-9]+(?:\\s|$)') if d['prefix'].endswith(':g') else None",
             "ak = pathlib.Path.home() / '.ssh' / 'authorized_keys'",
             "if ak.exists():",
             "    lines = ak.read_text(encoding='utf-8').splitlines()",
-            "    kept = [l for l in lines if marker not in l]",
+            "    kept = [l for l in lines if d['comment'] not in l and (pat is None or not pat.search(l))]",
             "    fd, tmp = tempfile.mkstemp(dir=str(ak.parent), prefix='.ak.')",
             "    os.fchmod(fd, 0o600)",
             "    os.write(fd, ('\\n'.join(kept) + ('\\n' if kept else '')).encode('utf-8'))",
@@ -540,6 +561,30 @@ async def pair_remote_compute_node(
     ciphertext = wrap_node_private_key(priv_pem)
 
     if bootstrap_auth_method == "manual_command":
+        try:
+            probed = await asyncio.to_thread(probe_ssh_host_fingerprint, host, port)
+        except Exception as exc:
+            raise RemoteNodeError(
+                "ssh_host_probe_failed",
+                f"无法连接目标主机核对 SSH 指纹：{exc}",
+                status_code=502,
+            ) from None
+        observed_fp = str(probed.get("fingerprint") or "").strip()
+        if observed_fp != expected_fp:
+            if (
+                existing_node_id is not None
+                and prior is not None
+                and observed_fp
+                and observed_fp != str(prior.get("host_key_fingerprint") or "").strip()
+            ):
+                await mark_remote_compute_node_fingerprint_mismatch(
+                    db, existing_node_id, observed_fp
+                )
+            raise RemoteNodeError(
+                "ssh_host_key_mismatch",
+                f"目标主机指纹变化（期望 {expected_fp}，实际 {observed_fp}），已中止配对，请重新核对主机指纹。",
+                status_code=409,
+            )
         node_doc = await upsert_remote_compute_node_row(
             db,
             {
@@ -549,7 +594,8 @@ async def pair_remote_compute_node(
                 "ssh_port": port,
                 "ssh_username": user,
                 "host_key_fingerprint": expected_fp,
-                "host_key_type": host_key_type.strip(),
+                "host_key_type": host_key_type.strip()
+                or str(probed.get("key_type") or "").strip(),
                 "ssh_public_key": pub_key,
                 "ssh_key_fingerprint": key_fp,
                 "ssh_key_comment": comment,
@@ -578,7 +624,11 @@ async def pair_remote_compute_node(
             generated_private_key=priv_pem,
         )
     except _PinnedHostKeyMismatch as exc:
-        if existing_node_id is not None:
+        if (
+            existing_node_id is not None
+            and prior is not None
+            and exc.observed != str(prior.get("host_key_fingerprint") or "").strip()
+        ):
             await mark_remote_compute_node_fingerprint_mismatch(
                 db, existing_node_id, exc.observed
             )
