@@ -21,7 +21,7 @@
 - Web 已使用 React 19.2.9、Vite 6、TypeScript 5.6 和 `@ui-sdk/react`。候选 [TanStack Hotkeys](https://tanstack.com/hotkeys/latest) 的 [React 包](https://registry.npmjs.org/@tanstack/react-hotkeys/1.0.1) 声明支持 React 18 及以上，最小类型样例通过。Web 核心包试点已通过生产构建和体积检查，实机兼容性待验证。
 - [快捷键绑定表](../../apps/web/src/pages/Workbench/state/hotkeyBindings.ts) 有 35 条可改命令、43 个默认绑定和 59 条固定冲突定义。[命令与分发](../../apps/web/src/pages/Workbench/state/hotkeys.ts) 同时覆盖键盘、鼠标和上下文提示。YOAO-Docs 从 `HOTKEYS` 生成的 136 项已与源码核对。各项统计口径不同，不能按总行数或条目数估算可删代码。
 - 对比 2,064 个合成样例，直接用库的 `Mod` 有 18 个匹配差异，集中在 `common.task.next`、`common.task.prev`、`video.track.bookmark`。显式保留原修饰键语义后这组差异为零。另测俄文字母和法语数字行时，库会根据物理位置额外命中。K2a 只在用户明确选择物理模式后按位置匹配。
-- [个人桌面版计划](1797590641_yoao-personal-desktop.md) 约定复用 `apps/web`、现有 API 和持久本地用户，D2 在 host 验证，D4 才增加 Electron。工作区尚无 `apps/desktop`。按[最近的插件交接复验](1797655886_plugin-reliability-and-desktop-handoff.md)执行，旧台账中的通过项不能替代同一候选提交上的 P0 与 D0a–D0d 合验。**K0–K3 可在团队 Web 独立开展，个人版 K4–K6 跟随原桌面计划的前置条件。**
+- [个人桌面版计划](1797590641_yoao-personal-desktop.md) 约定复用 `apps/web`、现有 API 和持久本地用户，D2 在 host 验证，D4 才增加 Electron。工作区尚无 `apps/desktop`。按[最近的插件交接复验](archive/1797655886_plugin-reliability-and-desktop-handoff.md)执行，旧台账中的通过项不能替代同一候选提交上的 P0 与 D0a–D0d 合验。**K0–K3 可在团队 Web 独立开展，个人版 K4–K6 跟随原桌面计划的前置条件。**
 - 应用改动集中在 YOAO。YOAO-Docs 负责生成和发布用户指南。Plugin-SDK 与 YOAO-Plugins 沿用已有桌面交接边界，插件不直接监听标注窗口的按键。TrackEval 无快捷键职责。
 
 ## 共同约定

@@ -11,7 +11,7 @@
 - **工作树与环境约束**：当前检出无冲突未提交修改；本机主开发环境已启用存储配置守卫（见 [1797909786_primary-dev-storage-guard.md](1797909786_primary-dev-storage-guard.md)）。实施期间所有数据库迁移与故障注入测试必须绑定独立临时测试库，严禁触碰日常开发库；真机整机重启验收须在获准维护窗口的隔离双 GPU 主机上执行，不得擅自重启共享开发宿主机。
 - **既有能力与缺口确认**：
   - `POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger` 已提供整卡紧急重置入口，但会清空整张物理卡账本，不核验宿主机跨开机事实，也不自动拉起新容器或保留原池接流开关，不能替代单安装无感恢复。
-  - [插件操作计划 F02](1797742476_plugin-operations-and-recovery.md) 已落地同一次开机内本机 CPU `uv_venv` 进程的 `PluginProcessExit` 恢复，但显式排除了 GPU 与容器模式。
+  - [插件操作计划 F02](archive/1797742476_plugin-operations-and-recovery.md) 已落地同一次开机内本机 CPU `uv_venv` 进程的 `PluginProcessExit` 恢复，但显式排除了 GPU 与容器模式。
   - 本次线上故障（本机重启后 YOLO 与 SAM3 平台状态仍为 `active`、健康 `error`、Docker `Exited (255)` 且历史收据无 `host_boot_id`）仍未被现有系统覆盖。
 - **触发条件与范围复核表**：
 

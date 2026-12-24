@@ -1,6 +1,6 @@
 # YOAO 本体部署、推理插件与训练执行联合治理实施计划
 
-> Status: superseded。已停止按 G01 至 G17 推进，未通过联合验收。后续安装体验见[插件安装与更新计划草案](../1797580472_plugin-installation-and-updates.md)。
+> Status: superseded。已停止按 G01 至 G17 推进，未通过联合验收。后续安装体验见[插件安装与更新计划草案](1797580472_plugin-installation-and-updates.md)。
 >
 > **归档原因：原计划违背了降低安装门槛的初衷。** 用户希望本机点安装即可试跑，局域网有 SSH 就直接安装或推送镜像，没有 SSH 就自行部署后只填 `IP:端口`，上游更新后能直接升级。原计划却先规定不减少任何治理步骤，只合并表单、预填参数。这样即使少点几次，管理员仍得先配置执行组件、授权地址、配对令牌和确认能力。目录同步也没有解决已安装实例的升级和回滚。
 >
@@ -323,7 +323,7 @@ flowchart TD
 ## 归档时的交付边界
 
 - [原验收台账与 C0 勘误](../evidence/1797559153_runtime-and-plugin-governance/run-ledger.md)撤回了“17 项已完成”的结论。G07、G10 至 G12、G15 至 G17 没有接通主流程。其余项也只部分接入。
-- [清理方案](../1797568504_runtime-governance-cleanup.md)已执行 C0 至 C7，删除旁路实现，撤下未闭合的一键移除和项目自助入口。后续修复保留凭据加密、宿主启动、训练槽隔离和租约恢复，不代表统一 Agent、共卡或自动试训已交付。
+- [清理方案](1797568504_runtime-governance-cleanup.md)已执行 C0 至 C7，删除旁路实现，撤下未闭合的一键移除和项目自助入口。后续修复保留凭据加密、宿主启动、训练槽隔离和租约恢复，不代表统一 Agent、共卡或自动试训已交付。
 - [清理与修复台账](../evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)记录了隔离 PostgreSQL 迁移、API 和进程验证。未完成的真实 GPU、浏览器端到端和远端验收不能据此判为通过。
 
 ## Outcome
@@ -332,4 +332,4 @@ flowchart TD
 - Delivery status: **Superseded, not completed.** The original joint end-to-end acceptance did not pass.
 - Release milestone: Not yet determined
 - CHANGELOG: Overstated `[Unreleased]` entry withdrawn in C0 until cleaned, verified changes are complete.
-- Remaining work: The [installation and update draft](../1797580472_plugin-installation-and-updates.md) replaces the original rollout. Archival does not authorize implementation or restore withdrawn capabilities.
+- Remaining work: The [installation and update draft](1797580472_plugin-installation-and-updates.md) replaces the original rollout. Archival does not authorize implementation or restore withdrawn capabilities.

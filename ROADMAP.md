@@ -15,6 +15,10 @@
 
 - **`YOAO-Plugins` `publish-uv` 后续扩面**：已覆盖 `rapidocr`、`yolo` 与 `libreyolo`（MIT，4 档 YOLOv9 权重按需校验拉取）。`onnxtools` 待权重上游托管地址与许可证核验（当前 `source_url: null`、`license: unverified`）后可纳入 `publish-uv`；`grounded-sam2`（需编译 C++/CUDA 扩展 `sam2._C` / `groundingdino._C`）与 `sam3`（需 `vendor/sam3` 源码补丁、`fairscale` 编译与 Meta 门控权重）保持 Compose / Dockerfile 本地源码构建。
 - **公共包索引按需接入**：待需要面向外部开发者开放公共安装源时，通过 OIDC Trusted Publishing 将 `yoao-sdk`、`yoao-plugin-sdk` 发布至 PyPI、`@yoao/plugin-sdk` 发布至 npm。
+- **插件运维与离线交付剩余项**（承接[运维恢复计划](docs/plans/archive/1797742476_plugin-operations-and-recovery.md#outcome)）：
+  - **F10 容器资产入库与离线导出复用**：容器 `prepare_assets` 复用标准 `assets.json` / `asset-descriptor.json` 写入 `plugin_artifact_cache.py`，`plugin_bundle_exporter.py` 导出已验证的容器与 uv 包及权重并在无外网、无缓存目标机完成推理。
+  - **F12 Runner 上线判定**：`yoao-init.py` 以目标 API 收到匹配 `deployment` 与 `runner_id` 的新鲜认证心跳为准判定 Runner 上线（结合 W2-K 凭据体系核对），不以 `systemctl is-active` 替代。
+  - **F14 训练执行器 SIGTERM 日志持久化**：执行器关机时持久化全部超过 500 条的未确认试训日志批次并在重启后按 `acked_log_seq` 顺序补发，确认终态与进程退出后再清理。
 
 ## 待验收
 
@@ -46,6 +50,7 @@
 - [对象存储选型与迁移](docs/plans/archive/1792661016_dataset-s3-selection-migration.md#outcome)：在目标拓扑补齐生命周期到期、TLS、容量耗尽、多节点故障、滚动升级与成本验证，处理 RustFS 显式 SSE-S3 写入失败，记录选型决策。按[九用途迁移范围](docs/plans/archive/1792752668_dataset-storage-epic-execution.md#outcome)核验恢复点、全量与增量对账、所有写入方停写、切换和保留新写入的回滚。观察期、旧签名过期和保留要求均满足后再批准旧实例退役。
 - [YOLO 训练与回流](docs/plans/archive/1792500140_yolo-model-family-expansion.md#outcome)：按实际启用的模型、权重与运行时，在目标 GPU 验证训练、评估、停止恢复、故障恢复、回流和预标。测量并发下的显存与延迟，核验跨后端资源仲裁。用独立双机验证签名对象可达、节点独立安装和掉线改派，补齐移动端、主题与键盘操作验收。
 - [文档站迁移](docs/plans/archive/1795511333_docs-site-separate-repo-migration.md#outcome)：在线抽查旧站首页和深链跳转，核对路径、查询串及锚点。用一次实际源变更核对跨仓派发、生成提交和公开页面更新。
+- [运行时精简栈对照基准](docs/plans/archive/1797568504_runtime-governance-cleanup.md#outcome)：在隔离环境对照默认栈与 `infra/compose/docker-compose.compact.yml` 的常驻内存及控制、恢复队列 p95 延迟（至少三轮交替），核对逐队列订阅与单例 Beat，达标后再考虑推广。
 
 ## 满足条件再启动
 

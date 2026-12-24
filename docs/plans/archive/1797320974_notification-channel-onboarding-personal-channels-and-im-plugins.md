@@ -1,12 +1,12 @@
 # 通知渠道插件安装优化、个人免部署通道与钉钉/微信插件实施计划
 
-> Status: done
+> Status: done (archived; P2 通知容器托管部署与 P3 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 已由 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) W1b / W2-D 删除替代，剩余真实供应商投递实测归口 W1b)
 > Release milestone: Not yet determined
 > Scope note: 本计划跨越主仓（`apps/api`、`apps/web`、`scripts/ops`、`packages/python-sdk`）与官方插件仓（`YOAO-Labs/YOAO-Plugins`），按 4 个可独立验收的阶段推进，先止痛交互与白名单缺口，再落地组织级一键托管部署与个人免部署通道，最后补齐官方钉钉与企业微信/微信通知插件。
 
 ## 1. 背景与现状诊断
 
-当前通知渠道扩展点基于 [ADR-0187](../../docs/adr/archive/0187-notification-channel-extension-point.md) 的「平台网关 + 个人绑定」双层模型设计：主 API 保持零第三方 IM 代码与零企业应用密钥，仅通过 `yoao-notification-channel/v1` 向独立插件进程投递脱敏事件信封。该安全隔离方向正确，但在当前落地形态下存在四处明显摩擦：
+当前通知渠道扩展点基于 [ADR-0187](../../../docs/adr/archive/0187-notification-channel-extension-point.md) 的「平台网关 + 个人绑定」双层模型设计：主 API 保持零第三方 IM 代码与零企业应用密钥，仅通过 `yoao-notification-channel/v1` 向独立插件进程投递脱敏事件信封。该安全隔离方向正确，但在当前落地形态下存在四处明显摩擦：
 
 1. **概念与角色视图错位**：`officialPluginCatalog.ts` 将 `yoao-feishu-dm` 标为 `scopeTier: "personal"`，`PluginDetailView.tsx` 顶部向所有角色展示「作用域：个人账号隔离生效」，但页签仍以「部署与启动」「平台未部署」「需超管审批指纹」为主导，导致普通成员误以为个人通知插件也要自己部署。
 2. **组织级通知插件缺少一键托管部署**：`plugin_deploy_operations.py` 与 `scripts/ops/plugin-deployer-runner.py` 仅支持重型 GPU 推理与训练器容器部署；128 MB 的轻量通知插件反而在前端只有裸 HTTP 直连表单（`NotificationChannelConnectModal.tsx`）。超级管理员必须手工构建并运行容器、手工生成 32 位随机 Bearer Token、手动放行出网白名单并核对 `NOTIFICATION_CHANNEL_ENCRYPTION_KEY`，运维成本高于推理插件。
@@ -63,10 +63,10 @@ flowchart LR
 #### 4.1 后端改动
 
 - **修复投递 Worker 数据库出网白名单读取**：
-  - 文件：[notification_channel_delivery.py](../../apps/api/app/services/notification_channel_delivery.py)
+  - 文件：[notification_channel_delivery.py](../../../apps/api/app/services/notification_channel_delivery.py)
   - 改动：`run_notification_channel_deliveries` 在构建 `NotificationChannelHttpClient` 前，通过 `session_factory` 异步读取 `get_notification_channel_allowlists(db)`，将数据库覆写白名单传入 `build_channel_http_client(host_allowlist=..., allow_insecure_http_hosts=...)`；保持对独立只读投递 DSN（`NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL`）的兼容（设置读取走主 `session_factory`，投递领取仍走隔离 DSN）。
 - **单接口补齐用户渠道订阅摘要**：
-  - 文件：[notification_channels.py](../../apps/api/app/api/v1/notification_channels.py)、[channel_store_postgres.py](../../apps/api/app/modules/notifications/channel_store_postgres.py)
+  - 文件：[notification_channels.py](../../../apps/api/app/api/v1/notification_channels.py)、[channel_store_postgres.py](../../../apps/api/app/modules/notifications/channel_store_postgres.py)
   - 改动：`GET /api/v1/notification-channels` 补充每个渠道当前用户已开启的外发事件数量 `enabled_event_count` 与可外发事件总数 `total_event_count`（前端 `UserNotificationChannelRecord` 已预留这两个字段但目前写死 `0`，见 `PluginMarketPage.tsx`），让插件卡片和详情页能准确提示「已绑定但尚未开启任何事件」。
 - **渠道接入前只读就绪态**：
   - 复用既有 `GET /api/v1/settings/plugins`（已返回 `notification_channel_encryption_key_configured` 与通知渠道两项白名单），前端在超管打开接入或部署面板时消费，不再新增冗余接口。
@@ -74,7 +74,7 @@ flowchart LR
 #### 4.2 前端改动
 
 - **作用域与详情页签角色分流**：
-  - 文件：[pluginMarketTypes.ts](../../apps/web/src/pages/PluginMarket/pluginMarketTypes.ts)、[PluginDetailView.tsx](../../apps/web/src/pages/PluginMarket/PluginDetailView.tsx)、[PluginMarketPage.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx)
+  - 文件：[pluginMarketTypes.ts](../../../apps/web/src/pages/PluginMarket/pluginMarketTypes.ts)、[PluginDetailView.tsx](../../../apps/web/src/pages/PluginMarket/PluginDetailView.tsx)、[PluginMarketPage.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketPage.tsx)
   - 改动：
     - `PluginDetailTab` 新增 `"subscribe"`（URL 参数 `?pTab=subscribe`，保留对旧 `?pTab=setup` 的向后兼容）。
     - 通知渠道的顶部作用域元数据改为明确区分：`组织开通 · 个人订阅`（`direct`/`managed`）与 `个人免部署 · 即填即用`（`builtin_personal`）。
@@ -83,12 +83,12 @@ flowchart LR
       - 渠道已启用时：直接内嵌个人地址绑定表单、测试验证按钮与常用事件订阅区块。
     - **超管角色**访问通知渠道详情页时，同时可见「**我的接收与订阅**」（渠道启用后可用）与「**部署与接入**」两个清晰标签页，互不混淆。
 - **「绑定 → 测试 → 一键订阅推荐事件」单页闭环**：
-  - 文件：[PluginMarketModals.tsx](../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx)（拆出可复用的 `NotificationChannelSubscriptionPanel` 同时服务详情页与弹窗）
+  - 文件：[PluginMarketModals.tsx](../../../apps/web/src/pages/PluginMarket/PluginMarketModals.tsx)（拆出可复用的 `NotificationChannelSubscriptionPanel` 同时服务详情页与弹窗）
   - 改动：
     - 首次保存绑定时，默认提供勾选框「同时为我开启常用提醒（任务被退回、批次被驳回、评论 `@` 提及、导出完成与失败，共 6 项）」，勾选后并行调用 `PUT /api/v1/notification-preferences` 写入 `external_channels`。
     - 已绑定但 `enabled_event_count === 0` 时，展示醒目提示条与「一键开启常用提醒」按钮，并提供直达「设置 > 通知偏好」自定义全部 23 项事件的链接。
 - **超管直连接入前置检查与一键放行主机**：
-  - 文件：[NotificationChannelConnectModal.tsx](../../apps/web/src/pages/PluginMarket/NotificationChannelConnectModal.tsx)
+  - 文件：[NotificationChannelConnectModal.tsx](../../../apps/web/src/pages/PluginMarket/NotificationChannelConnectModal.tsx)
   - 改动：打开弹窗时检查 `notification_channel_encryption_key_configured`，未配置则顶部提示设置环境变量指引；当用户输入私网 URL（或 `http://`）且主机未在当前白名单时，提供行内「放行此主机至通知白名单」按钮直接调用 `PUT /api/v1/settings/plugins`。
 
 #### 4.3 P1 验收标准
@@ -103,7 +103,7 @@ flowchart LR
 
 #### 4.4 清单契约扩展（`yoao-extension-manifest/v1`）
 
-- 文件：[channel_contract.py](../../apps/api/app/modules/notifications/channel_contract.py)
+- 文件：[channel_contract.py](../../../apps/api/app/modules/notifications/channel_contract.py)
 - 在 `NotificationChannelExtensionBlock` 新增可选字段 `config_schema: dict[str, Any] | None = None`：
   - 沿用抗 ReDoS 封闭 Schema 子集（`type: "object"`、`additionalProperties: false`、最多 16 个属性、总序列化体积 `<= 8 KiB`）。
   - 每个配置项仅允许白名单字段：`type`（`string`/`integer`/`boolean`）、`title`、`description`、`env`（`^[A-Z][A-Z0-9_]{1,63}$`）、`file_env`（可选，须以 `_FILE` 结尾）、`secret`（`bool`，默认 `false`）、`default`、`default_from_host`（仅允许 `"public_base_url"`）、`minLength`/`maxLength`/`minimum`/`maximum`/`enum`。
@@ -113,10 +113,10 @@ flowchart LR
 #### 4.5 宿主机部署器与 API 扩展
 
 - 文件：
-  - [plugin_deploy_operations.py](../../apps/api/app/services/plugin_deploy_operations.py)
-  - [admin_plugin_deployments.py](../../apps/api/app/api/v1/admin_plugin_deployments.py)
-  - [plugin-deployer-runner.py](../../scripts/ops/plugin-deployer-runner.py)
-  - [plugin_image_recipes.py](../../scripts/ops/plugin_image_recipes.py)
+  - [plugin_deploy_operations.py](../../../apps/api/app/services/plugin_deploy_operations.py)
+  - [admin_plugin_deployments.py](../../../apps/api/app/api/v1/admin_plugin_deployments.py)
+  - [plugin-deployer-runner.py](../../../scripts/ops/plugin-deployer-runner.py)
+  - [plugin_image_recipes.py](../../../scripts/ops/plugin_image_recipes.py)
 - **新增部署动作**：
   - `deploy_notification_channel_container`
   - `start_notification_channel_container`
@@ -160,7 +160,7 @@ flowchart LR
 
 #### 4.8 数据模型与前向迁移（`0558_personal_builtin_notification_channels.py`）
 
-- 严格延续 `0557_cleanup_retired_plugin_pools_and_enable_active.py` 为前向单一迁移，并同步更新 [0541_private_routines.txt](../../apps/api/alembic/sql/0541_private_routines.txt) 私有例程清单与授权脚本：
+- 严格延续 `0557_cleanup_retired_plugin_pools_and_enable_active.py` 为前向单一迁移，并同步更新 [0541_private_routines.txt](../../../apps/api/alembic/sql/0541_private_routines.txt) 私有例程清单与授权脚本：
   1. **`yoao_notifications_v1.notification_channels` 扩展**：
      - `mode` 约束升级为 `CHECK (mode IN ('direct', 'managed', 'builtin_personal'))`。
      - 新增 `builtin_driver text`（仅 `mode = 'builtin_personal'` 时非空，受封闭枚举约束：`feishu_webhook`、`dingtalk_webhook`、`wecom_webhook`、`wxpusher`、`serverchan`、`bark`、`slack_webhook`、`generic_webhook`）。
@@ -281,5 +281,5 @@ flowchart LR
 - **角色视图与单页闭环（P1）**：`NotificationChannelDeliveryWorker` 投递前自动从数据库读取出网白名单；`GET /api/v1/notification-channels` 返回准确 `enabled_event_count` / `total_event_count`；非超管成员在详情页直接进入「我的接收与订阅」完成「绑定地址 → 发送测试 → 一键勾选 6 项常用提醒」；超管直连弹窗提供密钥就绪提示与一键放行主机。
 - **组织托管容器一键部署（P2）**：`yoao-extension-manifest/v1` 新增抗 ReDoS `config_schema` 校验；`plugin_deploy_operations.py`、`admin_plugin_deployments.py` 与 `scripts/ops/plugin-deployer-runner.py` 支持 `deploy/start/stop/retire_notification_channel_container`，实现 `encrypted_secrets` 单次认领即擦除、宿主机 `0400` 只读密钥文件挂载、`--read-only --cap-drop ALL --user 1000:1000` 非 root 运行及失败自动清理；前端新增 `NotificationChannelDeployModal`。
 - **个人免部署通知通道（P3）**：新增迁移 `bo0558` 扩展 `mode = 'builtin_personal'`、独立 Fernet 加密个人凭据列 `secret_ciphertext` 与 `secret_hint`、每 `(user_id, channel_id)` 投递节流及 8 个预置 `disabled` 官方个人通道；新增 `personal_drivers` 零依赖驱动包与 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 公网域名白名单；所有个人通道强制公网 HTTPS + IP 固定防 SSRF。
-- **官方钉钉与企业微信/微信插件（P4）**：`YOAO-Plugins` 新增零依赖 `dingtalk-dm` 与 `wecom-dm` 插件、更新 `feishu-dm`（补齐 `config_schema` 与非 root `Dockerfile`）、新增多架构 GHCR 发布工作流并同步主仓目录与 SVG 图标；新增 [ADR-0217](../adr/0217-notification-channel-managed-deploy-and-personal-channels.md)、`.env.example`、`DEV.md` 与 `CHANGELOG.md`。
-- **尚未执行的外部环境项**：未在远端 GitHub Actions 运行多架构镜像推送，未连接真实飞书/钉钉/企业微信/WxPusher/Server酱 线上凭据发送真实消息，也未对日常本地开发库执行 `alembic upgrade head`（部署到目标环境时运行一次迁移即可激活 8 个预置个人通道行）。
+- **官方钉钉与企业微信/微信插件（P4）**：`YOAO-Plugins` 新增零依赖 `dingtalk-dm` 与 `wecom-dm` 插件、更新 `feishu-dm`（补齐 `config_schema` 与非 root `Dockerfile`）、新增多架构 GHCR 发布工作流并同步主仓目录与 SVG 图标；新增 [ADR-0217](../../adr/0217-notification-channel-managed-deploy-and-personal-channels.md)、`.env.example`、`DEV.md` 与 `CHANGELOG.md`。
+- **尚未执行的外部环境项**：原远端 GitHub Actions 通知镜像推送与 `bo0558` 迁移已随 `1797924354` W1b（通知退出插件部署体系）及 `0001_baseline.py` 迁移合并而作废；唯一仍有效的真实飞书/钉钉/企业微信/WxPusher/Server酱 线上凭据投递实测已归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) W1b Live 验收。

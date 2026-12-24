@@ -2,7 +2,7 @@
 
 Reviewed branch: `deploy/deploy-opt`
 Initial implementation range: `6d3ac074f..c76c09ed5`
-Active plan: [1797580472_plugin-installation-and-updates.md](../../1797580472_plugin-installation-and-updates.md)
+Active plan: [1797580472_plugin-installation-and-updates.md](../../archive/1797580472_plugin-installation-and-updates.md)
 Prior cleanup ledger: [cleanup-run-ledger.md](../1797568504_runtime-governance-cleanup/cleanup-run-ledger.md)
 
 ---

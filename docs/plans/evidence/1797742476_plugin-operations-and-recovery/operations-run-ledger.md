@@ -1,6 +1,6 @@
 # 插件操作与恢复执行台账
 
-[执行计划](../../1797742476_plugin-operations-and-recovery.md)
+[执行计划](../../archive/1797742476_plugin-operations-and-recovery.md)
 
 ## Run 1：F01 切流对账
 

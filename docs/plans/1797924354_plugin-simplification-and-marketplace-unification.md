@@ -34,7 +34,7 @@ flowchart TD
 
 - W2-K、W2-D 从同一主仓基线独立开始。图中箭头表示下游使用上游对应能力。W3 只取本机分支；W4 负责远端安装、远端清理和回程的实机结果。两者不互等。W5 汇合所有分支，不能用本机通过勾掉跨环境条目。
 - 每个变更同批切换主仓、`Plugin-SDK`、`YOAO-Plugins`、`YOAO-Docs` 的生产者、消费者、制品、测试和文档。禁止先合别名、旧版适配器或回退开关。已提交的实现与目标冲突时直接删除。共享文件按实际合入顺序复核。
-- [插件可靠性计划](1797655886_plugin-reliability-and-desktop-handoff.md)和[运维恢复计划](1797742476_plugin-operations-and-recovery.md)的任务恢复、授权范围、队列隔离和真实执行要求继续有效。原手工步骤由对应波次替换。[个人桌面版](1797590641_yoao-personal-desktop.md)只接收已验证的平台能力，本机交接不代表桌面安装包已交付。
+- [插件可靠性计划](archive/1797655886_plugin-reliability-and-desktop-handoff.md)和[运维恢复计划](archive/1797742476_plugin-operations-and-recovery.md)的任务恢复、授权范围、队列隔离和真实执行要求继续有效。原手工步骤由对应波次替换。[个人桌面版](1797590641_yoao-personal-desktop.md)只接收已验证的平台能力，本机交接不代表桌面安装包已交付。
 
 ## 执行与证据
 

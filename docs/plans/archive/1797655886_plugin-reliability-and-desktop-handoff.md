@@ -1,10 +1,10 @@
 # YOAO 插件修复与优化：生产路径、故障恢复与桌面交接
 
-> Status: 进行中（R1–R10、DB、H1–H3 的代码修复、自动化回归、一次性 PostgreSQL 16 迁移与受限角色复验已完成；实机单机/双机硬件、独立远端 GPU、`YOAO-Plugins` 上游发布及 P0/D0 交接待独立实机环境验收，仍不开放 D1a、D2a、D3a）。审核基线为 `deploy/deploy-opt` 的 `c76c09ed5..54b188c7d`（本轮实施基线 `b4a34adf1`）。运行与验收记录见[修复运行台账](evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。后续只改写本段和勾选项，逐次结果追加到台账。
+> Status: superseded (archived)。R1–R10、DB、H1–H3 的代码修复、自动化回归、PG16 迁移复验及 Run 2 双机实测已完成，详见[修复运行台账](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。未关闭项与后续插件体系简化已分别归口 [1797742476](1797742476_plugin-operations-and-recovery.md)、[1797906851](../1797906851_local-gpu-plugin-recovery.md) 与 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)，本计划不再单独继续验收。
 
 用户从网页选定插件和项目后，试跑必须命中所选模型。升级中断后，平台能说明哪个版本正在接单。远端推理和训练必须能读到获准的真实样本。平台不能仅凭作业返回成功就卸载旧实例、释放训练槽或宣称网络已连通。
 
-本计划承接[插件安装与更新计划](1797580472_plugin-installation-and-updates.md)的 P1 至 P5b、P0 和 D0a 至 D0d。保留[上轮实机台账](evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)的单机结果。上轮勾选与本次审核冲突的项，以本文列出的生产入口重新验收。桌面壳、个人会话、跨平台打包和共卡调度仍归[个人桌面版计划](1797590641_yoao-personal-desktop.md)。
+本计划承接[插件安装与更新计划](1797580472_plugin-installation-and-updates.md)的 P1 至 P5b、P0 和 D0a 至 D0d。保留[上轮实机台账](../evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)的单机结果。上轮勾选与本次审核冲突的项，以本文列出的生产入口重新验收。桌面壳、个人会话、跨平台打包和共卡调度仍归[个人桌面版计划](../1797590641_yoao-personal-desktop.md)。
 
 ## 执行顺序与范围
 
@@ -38,13 +38,13 @@ flowchart TD
 
 ### R1 本地队列必须执行真实操作（P4）
 
-- [x] 在 [Runner](../../scripts/ops/plugin-deployer-runner.py) 移除 `LocalFileJobTransport` 中固定的空闲、退役、试跑和切流成功结果。本地文件和 HTTP 队列共用有授权的安装控制接口。缺少凭据、控制端不可达或返回不完整时，在破坏性操作前停止，保留原部署。
-- [x] 扩展 [更新用例](../../apps/api/tests/test_plugin_updates.py)。通过 CLI 选择 `--transport local`、`auto` 配合 `--operations-dir` 和 HTTP 模式，发布作业并由真实 Runner 领取。不注入 `in_flight_checker`、`fixed_sample_runner` 或 `cutover_executor`。分别让旧实例忙碌、候选只通过健康检查、控制端拒绝切流。
+- [x] 在 [Runner](../../../scripts/ops/plugin-deployer-runner.py) 移除 `LocalFileJobTransport` 中固定的空闲、退役、试跑和切流成功结果。本地文件和 HTTP 队列共用有授权的安装控制接口。缺少凭据、控制端不可达或返回不完整时，在破坏性操作前停止，保留原部署。
+- [x] 扩展 [更新用例](../../../apps/api/tests/test_plugin_updates.py)。通过 CLI 选择 `--transport local`、`auto` 配合 `--operations-dir` 和 HTTP 模式，发布作业并由真实 Runner 领取。不注入 `in_flight_checker`、`fixed_sample_runner` 或 `cutover_executor`。分别让旧实例忙碌、候选只通过健康检查、控制端拒绝切流。
 - [x] 用同一项目分别走两种队列。对照模型解码的固定样本、预测内容、平台绑定和进程。未试跑、未切流、仍在使用或状态未知时，旧实例卸载次数为零。成功时新请求只到候选，已接收请求仍在原版本完成。（Run 2 已在隔离实机复验通过，见台账）
 
 ### R2 切流提交与回执丢失分开处理（P4）
 
-- [x] 在 [切流接口](../../apps/api/app/api/v1/admin_plugin_deployments.py) 收回事务控制权。`_inspect_installation_in_flight` 不回滚调用方事务，也不把查询失败当作零在途。按既有锁序和修订检查项目池、主绑定、冻结任务及路由。迁移绑定、旧实例停接新单和切流结果一起提交。退役另等排空和退出证明。
+- [x] 在 [切流接口](../../../apps/api/app/api/v1/admin_plugin_deployments.py) 收回事务控制权。`_inspect_installation_in_flight` 不回滚调用方事务，也不把查询失败当作零在途。按既有锁序和修订检查项目池、主绑定、冻结任务及路由。迁移绑定、旧实例停接新单和切流结果一起提交。退役另等排空和退出证明。
 - [x] Runner 在请求切流前持久化作业 ID、原实例、候选、预期修订和阶段。丢失响应时先查平台已提交结果和实际绑定。已提交则续办排空，明确未提交且候选未被引用才允许清理。证据不一致或查不到时保留两侧收据和仍在运行的实例，阻止再次切流或卸载。
 - [x] 统一容器、uv、SSH 的恢复规则。双实例切换失败保留原路由。单卡按原计划确认停服窗口，排空并核实退出后再替换。恢复旧制品后必须重新试跑。只有确认停止派发才能报告 `traffic_halted=true`。停流本身失败时保留未决记录并告警，不报告回滚成功。
 - [x] 在真实 PostgreSQL 事务中覆盖 `retire_previous_when_quiescent=false`、在途计数失败、登记使用量查询失败、并发改绑、提交前异常、提交后丢回包、重复请求及 Runner 重启。再让旧版复测失败且停流接口不可达。每次用独立连接回读项目、两侧状态和作业结果。
@@ -52,14 +52,14 @@ flowchart TD
 
 ### R3 过期操作不能控制新进程（P2b、P3a）
 
-- [x] 从 `PluginMarketPage.tsx` 经 [部署作业](../../apps/api/app/services/plugin_deploy_operations.py) 到 Runner，保存提交时的 `expected_revision` 和对应启动身份。首次禁用按原修订比较，此后只接受本作业推进的修订。发停止信号前核对代次、PID 启动时钟、进程组或容器 ID。不用执行时最新值替换原预期。
+- [x] 从 `PluginMarketPage.tsx` 经 [部署作业](../../../apps/api/app/services/plugin_deploy_operations.py) 到 Runner，保存提交时的 `expected_revision` 和对应启动身份。首次禁用按原修订比较，此后只接受本作业推进的修订。发停止信号前核对代次、PID 启动时钟、进程组或容器 ID。不用执行时最新值替换原预期。
 - [x] SSH 收据区分初装所有权与当前未决启动作业。重启失联时，队列、Runner 和网页用同一个未决作业 ID 恢复。已禁用但存在未决启动的实例也能重新授权核实。主机指纹或进程身份不符时拒绝接管，不留存一次性凭据。
-- [x] 扩展 [部署用例](../../apps/api/tests/test_plugin_deployments.py) 和 [SSH 用例](../../apps/api/tests/test_plugin_ssh_deploy.py)。旧页面先提交或排队停止、卸载，另一会话完成重启后再消费旧命令。覆盖 PID 复用和远端启动后、激活回执前断线。不能只直接调用 `_stop_uv_inference`。
+- [x] 扩展 [部署用例](../../../apps/api/tests/test_plugin_deployments.py) 和 [SSH 用例](../../../apps/api/tests/test_plugin_ssh_deploy.py)。旧页面先提交或排队停止、卸载，另一会话完成重启后再消费旧命令。覆盖 PID 复用和远端启动后、激活回执前断线。不能只直接调用 `_stop_uv_inference`。
 - [ ] 实机用两个网页会话确认旧操作未禁用新实例。核实远端重新授权后仍只有一个受管进程。经许可重启隔离宿主机，验证旧启动身份失效、无重复拉起和孤儿进程。修改测试用 `boot_id` 不算重启证据。（Run 2 已复验修订锁与单受管进程；物理宿主机重启按非重启约束未执行）
 
 ### R4 远端 CUDA 容器取得真实资格（P3a、P4）
 
-- [x] [SSH 部署器](../../scripts/ops/plugin_ssh_deployer.py) 在目标机按现有 GPU 生命周期协议运行隔离资格测试。报告绑定实际镜像、设备、插件和启动证据。首次安装、重启、候选更新和失联补录都经[平台激活校验](../../apps/api/app/services/plugin_installation_observation.py)。只在原契约允许且身份仍匹配时复用证据。不得跳过验证或降级 CPU。
+- [x] [SSH 部署器](../../../scripts/ops/plugin_ssh_deployer.py) 在目标机按现有 GPU 生命周期协议运行隔离资格测试。报告绑定实际镜像、设备、插件和启动证据。首次安装、重启、候选更新和失联补录都经[平台激活校验](../../../apps/api/app/services/plugin_installation_observation.py)。只在原契约允许且身份仍匹配时复用证据。不得跳过验证或降级 CPU。
 - [x] 用真实激活接口验证缺报告、错卡、换镜像、无效签名和旧报告重放。检查没有可派发的错误实例，失败收据可供核实。保留 CPU 和 uv 的既有激活规则。
 - [x] 用独立远端 GPU 主机分别验证直拉、冷推送和已缓存镜像。安装 SSH 断开后，从网页试跑、重启、更新、排空并卸载。核对真实物理卡、模型执行、显存释放和目标机镜像。缓存命中不再传镜像正文。（Run 2 已在独立物理 GPU 机 `172.26.1.17` RTX 4060 实机复验通过，见台账）
 
@@ -67,15 +67,15 @@ flowchart TD
 
 ### R5 官方目录刷新与制品身份（P2b、P4、D0b）
 
-- [x] 按[目录同步函数](../../apps/api/app/services/plugin_catalog_sync.py)的关键字签名修正 `_build_installation_update_evaluations`。手动检查与 Beat 复用同一刷新逻辑。网络不可达可展示带时间的旧缓存。调用错误、清单无效和摘要失败分别报告，不更新成功时间，不据此自动升级。
-- [x] 让[目标解析器](../../apps/api/app/services/plugin_image_resolver.py)把目录项、插件、版本、目标系统、架构、设备、Python、依赖锁、入口和固定制品摘要传给实际作业。平台依据经核实的目录授予信任。Runner 核对收到的包，不采信表单的 `official`、目录名或同名标签。
+- [x] 按[目录同步函数](../../../apps/api/app/services/plugin_catalog_sync.py)的关键字签名修正 `_build_installation_update_evaluations`。手动检查与 Beat 复用同一刷新逻辑。网络不可达可展示带时间的旧缓存。调用错误、清单无效和摘要失败分别报告，不更新成功时间，不据此自动升级。
+- [x] 让[目标解析器](../../../apps/api/app/services/plugin_image_resolver.py)把目录项、插件、版本、目标系统、架构、设备、Python、依赖锁、入口和固定制品摘要传给实际作业。平台依据经核实的目录授予信任。Runner 核对收到的包，不采信表单的 `official`、目录名或同名标签。
 - [x] 扩展 `test_plugin_updates.py` 和 `test_plugin_target_artifacts.py`。只在上游网络边界提供可控响应，保留真实函数签名。分别覆盖未设置 `tracked_image_ref`、显式 OCI 跟踪、旧缓存、断网、目录异常、选择 B 却提供 A 以及错误架构。
 - [ ] 发布一个可区分的新目录条目。在无手填路径和镜像引用的环境，分别从网页和定时任务观察更新。核对上游、已安装、实际运行版本及最后成功检查时间，失败不得显示为已是最新版。（阻塞：需上游 `YOAO-Plugins` 发布新目录条目与实机观察）
 
 ### R6 官方 uv 安装、权重复用和离线交付（P2b、P3b、D0b）
 
 - [x] `InferenceContainerDeployModal.tsx` 和 `InferenceUpdateSection.tsx` 使用 R5 的制品选择。本机、SSH 和候选更新按 `package_url` 取得包并核验 `package_sha256`，不要求用户预置源码目录。找不到新包时报告原因，不能退回旧 `package_path` 并返回 `no_change`。显式受控目录仍须走原有权限和身份核验。
-- [x] 让容器 `prepare_assets`、uv 和[离线导出器](../../scripts/ops/plugin_bundle_exporter.py)复用同一份已校验权重。将安装私有目录中已核实的制品按清单纳入现有缓存引用，不扫描或打包整个 `inst-*/data`。复用前分别检查读取、模型选择和再分发许可。更新、取消、退役只释放自己的引用。
+- [x] 让容器 `prepare_assets`、uv 和[离线导出器](../../../scripts/ops/plugin_bundle_exporter.py)复用同一份已校验权重。将安装私有目录中已核实的制品按清单纳入现有缓存引用，不扫描或打包整个 `inst-*/data`。复用前分别检查读取、模型选择和再分发许可。更新、取消、退役只释放自己的引用。
 - [x] 覆盖下载中断和续传、包被替换、磁盘不足、并发安装、许可变化、受限权重、导出取消和卸载后回收。`test_plugin_offline_bundle.py` 从真实安装产物开始，不手填权重搜索目录。验证缺件或受限包不会标成完整包。
 - [x] 从空缓存安装两个共享权重的兼容版本，再断网重启、导出并卸载其中一个。目标机无源码、无缓存、无外网，分别从容器包和 uv 包启动并实际推理。相同可复用权重不重复下载，仍有引用的文件不被删除，归档不含令牌或私钥。（Run 2 已复验权重复用、断网重启及零凭据离线包远端执行，见台账）
 
@@ -87,15 +87,15 @@ flowchart TD
 
 ### R8 全新 Compose 具备可用的宿主 Runner（P2a）
 
-- [x] 从 [初始化命令](../../scripts/ops/yoao-init.py) 的 `init --mode compose` 默认路径开始，让 `yoao_credentials.py`、宿主服务和 [Compose 配置](../../infra/compose/docker-compose.plugin-deployer.yml) 使用同一份实际程序目录、凭据、网络和端口。区分配置完成、服务已安装、Runner 已上线。环境不支持自动启动时给出具体阻塞原因，不静默跳过服务。
-- [x] 核对[生产 Compose](../../docker-compose.lan-prod.yml) 中 API、Beat、更新任务消费者与批量推理 Worker 的实际进程边界。策略和通道授权必须从同一权威记录读取。普通 Worker 不得获得部署令牌、SSH 凭据、Runner 私有目录或 Docker Socket。不能靠把全部状态卷挂给所有服务解决。
+- [x] 从 [初始化命令](../../../scripts/ops/yoao-init.py) 的 `init --mode compose` 默认路径开始，让 `yoao_credentials.py`、宿主服务和 [Compose 配置](../../../infra/compose/docker-compose.plugin-deployer.yml) 使用同一份实际程序目录、凭据、网络和端口。区分配置完成、服务已安装、Runner 已上线。环境不支持自动启动时给出具体阻塞原因，不静默跳过服务。
+- [x] 核对[生产 Compose](../../../docker-compose.lan-prod.yml) 中 API、Beat、更新任务消费者与批量推理 Worker 的实际进程边界。策略和通道授权必须从同一权威记录读取。普通 Worker 不得获得部署令牌、SSH 凭据、Runner 私有目录或 Docker Socket。不能靠把全部状态卷挂给所有服务解决。
 - [x] 扩展 `test_yoao_init.py`。验证未指定 `--program-dir`、显式启用服务、重复初始化、服务启动失败和既有严格配置升级。分别从独立进程写入策略、读取策略和触发更新检查。
 - [ ] 在全新隔离 Compose 主机完成初始化、网页安装、试跑、查日志、重启和卸载。不手工启动第二个 Runner，不复制密钥。宿主重启后检查服务数、节点配对和未决作业。定时消费者能看到网页修改的策略。（阻塞：待全新隔离 Compose 宿主机复验）
 
 ### R9 直连续办和试跑锁定用户所选服务（P1）
 
-- [x] [连接接口](../../apps/api/app/api/v1/admin_ml_integrations.py) 区分登记成功但项目未绑定、同名冲突和服务身份失配。实时探测不符时，不能靠静态 ID、版本或令牌重新判定可续办。续办写入前再核对目标和当前权限，不让弹窗直接绕过失败的探测。
-- [x] `ConnectInferenceServiceModal.tsx` 把明确的试跑选择交给 [项目预标注页](../../apps/web/src/pages/AIPreAnnotate/components/ProjectPreannotateWorkspace.tsx)。等待该项目可用后端返回后再消费选择。目标失效时提示重新选择，不静默试跑默认后端，不改写已保存的流水线。
+- [x] [连接接口](../../../apps/api/app/api/v1/admin_ml_integrations.py) 区分登记成功但项目未绑定、同名冲突和服务身份失配。实时探测不符时，不能靠静态 ID、版本或令牌重新判定可续办。续办写入前再核对目标和当前权限，不让弹窗直接绕过失败的探测。
+- [x] `ConnectInferenceServiceModal.tsx` 把明确的试跑选择交给 [项目预标注页](../../../apps/web/src/pages/AIPreAnnotate/components/ProjectPreannotateWorkspace.tsx)。等待该项目可用后端返回后再消费选择。目标失效时提示重新选择，不静默试跑默认后端，不改写已保存的流水线。
 - [x] 覆盖默认后端 A、刚接入 B，交换项目与后端列表返回顺序，包含已有流水线、刷新、跨项目和 B 被撤权。在相同 ID 和版本下更换资产摘要，验证无法续办。测试实际预览请求和绑定结果，不以页面跳转为成功。
 - [x] 浏览器用不同响应内容的 A、B 服务验收。错令牌不退出平台，纠正后只登记一次。B 收到试跑且不产生业务写入，明确选择 B 的批量预标注按任务落库。解除连接不停止用户自管服务。（Run 2 已通过全新 `agent-browser` 会话实测通过，见台账）
 
@@ -103,8 +103,8 @@ flowchart TD
 
 ### R10 可信训练器能领单，长日志不占死槽位（P5a、P5b）
 
-- [x] 统一[节点安装](../../apps/api/app/services/training_node_provisioner.py)、SSH 和手动命令对可信本地包清单的交付。沿用 `TRAINING_LOCAL_PLUGINS_FILE` 或已批准配置，核对入口、摘要、权限和实际运行账号。执行器只声明可运行的模式。未配置时指出为什么不能领取，不信任网页任意路径，不转发整个宿主环境。
-- [x] 在[执行器](../../apps/training-executor/training_executor/worker.py)与[回执接口](../../apps/api/app/api/v1/training_runs.py)之间按序号分批发送日志。每批遵守 500 条上限，已确认日志不在完成时整批重发。保留必要诊断。只有确认平台终态和进程退出后才清理恢复记录并按协议释放槽位。`422` 不是已完成，丢响应先核实原尝试。
+- [x] 统一[节点安装](../../../apps/api/app/services/training_node_provisioner.py)、SSH 和手动命令对可信本地包清单的交付。沿用 `TRAINING_LOCAL_PLUGINS_FILE` 或已批准配置，核对入口、摘要、权限和实际运行账号。执行器只声明可运行的模式。未配置时指出为什么不能领取，不信任网页任意路径，不转发整个宿主环境。
+- [x] 在[执行器](../../../apps/training-executor/training_executor/worker.py)与[回执接口](../../../apps/api/app/api/v1/training_runs.py)之间按序号分批发送日志。每批遵守 500 条上限，已确认日志不在完成时整批重发。保留必要诊断。只有确认平台终态和进程退出后才清理恢复记录并按协议释放槽位。`422` 不是已完成，丢响应先核实原尝试。
 - [x] 覆盖 499、500、501 条和多批日志，心跳重发、终态拒绝、提交后丢响应、重启、取消和旧代回执。用 `test_trainer_trial_execution.py`、`test_trainer_trial_qualification.py`、`test_training_node_provisioning.py` 联查执行器日志、平台状态和下一次正式领取。
 - [x] 实机在本机、SSH 和手动配置节点分别验证领取与 CPU 预览。容器和可信本地包都完成试训、启用、正式训练、取消恢复与权重回读。失败后可核实并重试，试训不发布模型，下一项正式训练能使用原槽位。禁止同一尝试重复执行。（Run 2 已在 `172.26.1.17` 实机通过试训失败重试、563 条分批日志、取消恢复与正式权重回读，见台账）
 
@@ -113,7 +113,7 @@ flowchart TD
 上轮在一次性 PostgreSQL 16 中临时补过 `yoao_labeling_owner` 对 `scene_tracks` 的读取权限，以及 `yoao_learning_owner` 对 `async_jobs` 的读写权限。它们是既有问题，不计为本轮新增回归，也不把临时授权照搬到生产。
 
 - [x] 在确认可销毁的全新库和从原基线升级的库，使用真实受限登录分别执行接收预测、创建标注和 `training_finish_executor_attempt`。记录失败函数、实际执行角色和所需操作。查明应由原模块授权还是改用已有受限函数。若涉及跨模块权限变更，先由对应维护者确认。（已在一次性 PG16 复现 `bo0569` 缺权根因并交付 `bo0571` 受限 `yoao_jobs_v1.clear_training_execution_lost` 方案；跨模块变更待对应维护者审批）
-- [x] 试训日志序号、模块权限和训练存储授权由[同一条前向迁移](../../apps/api/alembic/versions/0571_trainer_trial_logs_and_module_access.py)交付，`bo0569` 直接升级至 `bo0571`。保留历史 SQL 和 `bo0569`。台账中的 `bo0570` 仅指合并前的中间状态，停在该状态的库不能直接升级或标记为完成。通过 `scripts/validate_migrations.py` 验证新装、升级和快照修复，并验证无关表和函数仍拒绝访问。
+- [x] 试训日志序号、模块权限和训练存储授权由[同一条前向迁移](../../../apps/api/alembic/versions/0571_trainer_trial_logs_and_module_access.py)交付，`bo0569` 直接升级至 `bo0571`。保留历史 SQL 和 `bo0569`。台账中的 `bo0570` 仅指合并前的中间状态，停在该状态的库不能直接升级或标记为完成。通过 `scripts/validate_migrations.py` 验证新装、升级和快照修复，并验证无关表和函数仍拒绝访问。
 - [ ] 在未追加临时 `GRANT`、未切换超级用户的环境重跑两条业务路径。独立修复未获批准或未通过时，允许继续其他分项，但 P0 保持阻塞。（Run 2 已在零手工 `GRANT` 的受限角色 `bo0571` 隔离环境中完整跑通两条应用层业务路径；跨模块权限变更仍待维护者签字批准）
 
 ### P0 同项目合验
@@ -130,15 +130,15 @@ flowchart TD
 
 ### H2 授权后由真实进程建立受限通道（D0c）
 
-- [x] 从 `InferenceDataChannelPanel.tsx` 和训练授权入口出发，区分授权、连接中、已连通、断开、过期和撤销。由现有受管 Runner 启动并监督[推理会话](../../scripts/ops/plugin_data_channel.py)和[训练会话](../../scripts/ops/training_data_channel.py)。安装连接用完即断，数据连接独立授权。平台记录通道归属、代次、有效期和最近探测结果，不持久化一次性 SSH 私钥或密码。
-- [x] [推理通道](../../apps/api/app/services/inference_data_channel.py)与[训练通道](../../apps/api/app/services/training_remote_channel.py)不能仅凭 `ready`、PID 或端口判定可用。在实际消费者的网络命名空间完成授权字节探测后才下发地址。分别验证宿主 uv 和桥接容器，不能把远端宿主的 `127.0.0.1` 当成容器回环。不能以开放 LAN 监听、挂载宿主目录或转发完整 API 代替受限通道。
+- [x] 从 `InferenceDataChannelPanel.tsx` 和训练授权入口出发，区分授权、连接中、已连通、断开、过期和撤销。由现有受管 Runner 启动并监督[推理会话](../../../scripts/ops/plugin_data_channel.py)和[训练会话](../../../scripts/ops/training_data_channel.py)。安装连接用完即断，数据连接独立授权。平台记录通道归属、代次、有效期和最近探测结果，不持久化一次性 SSH 私钥或密码。
+- [x] [推理通道](../../../apps/api/app/services/inference_data_channel.py)与[训练通道](../../../apps/api/app/services/training_remote_channel.py)不能仅凭 `ready`、PID 或端口判定可用。在实际消费者的网络命名空间完成授权字节探测后才下发地址。分别验证宿主 uv 和桥接容器，不能把远端宿主的 `127.0.0.1` 当成容器回环。不能以开放 LAN 监听、挂载宿主目录或转发完整 API 代替受限通道。
 - [x] 单张和批量路径读取 R8 的同一授权状态。绑定项目、作业、任务、对象版本、摘要和期限。续期、主动断开、Runner 退出、端口被占用、旧代回报和撤销后读入都要验证。授权但没有转发进程时不签发可用地址。结果未知不重复派发。
 - [x] 两台独立主机分别设置双向 LAN、平台可访问模型但回程只能经出站 SSH、回程完全阻断。用网页授权，不手动启动转发类。前两种网络下让远端真实解码图片，完成单张和批量预标注。第三种指出失败方向。核对两端字节摘要、请求次数、数据库结果与端口回收。越权读出或额外对外暴露端口均拒收。（Run 2 已在 `172.26.1.23` 与 `172.26.1.17` 实机完成三种网络拓扑、93 字节真图隧道解码、双越权 `403 0` 拒绝与断连端口回收，并修复 Runner 凭据领取与通道转发缺陷，见台账）
 
 ### H3 远端训练能领取、续租、传输和恢复（D0d）
 
 - [x] 将远端监督器实际使用的 `TRAINING_API_URL` 与 H2 的受限控制路径接通。只允许本节点、用途、槽位和尝试所需的领取、心跳、预览、上传、完成与恢复操作。仅有数据下载通道不能视为可训练。没有控制回程时不宣称可领取。
-- [x] 统一 `training_remote_channel.py`、`training_storage_io.py`、`training_saved_io.py`、[存储网关](../../apps/storage-gateway/src/yoao_storage_gateway_runtime/saved_io_training.py)和[现有 SQL 授权](../../apps/api/alembic/sql/0507_training_saved_io.sql)。签发期不超过网关的 600 秒上限并受剩余授权期约束。图片、掩码和归档按各自许可读取。不能直接签发的成员走获准的读取方式，无权则明确拒绝。
+- [x] 统一 `training_remote_channel.py`、`training_storage_io.py`、`training_saved_io.py`、[存储网关](../../../apps/storage-gateway/src/yoao_storage_gateway_runtime/saved_io_training.py)和[现有 SQL 授权](../../../apps/api/alembic/sql/0507_training_saved_io.sql)。签发期不超过网关的 600 秒上限并受剩余授权期约束。图片、掩码和归档按各自许可读取。不能直接签发的成员走获准的读取方式，无权则明确拒绝。
 - [x] 核对 `training_channel_head`、`training_channel_input_read` 和 `training_channel_upload_commit` 的调用目的、主体和实际授权。不扩大通用存储权限。读取固定冻结版本和原登记目标，上传绑定当前尝试。领取已提交但分发材料失败时保留可对账的尝试，不遗留无人处理的运行中槽位。
 - [ ] 分别验证原有存储和真实登记存储，不能只替换成内存 S3。覆盖签发上限、到期重取、含掩码数据、缓存命中、跨项目拒绝、上传提交丢响应和旧尝试迟到。用实际加载清单、文件大小和摘要核对数据，不以 HEAD 成功代替下载或发布证明。（阻塞：待真实登记存储网关实机联调复验）
 - [x] 两台主机仅允许控制端主动建立 SSH。完成训练和预览，分别在下载、训练、上传阶段制造短暂中断及超过租约的中断。有效租约内按既有规则续传。超期按执行器协议停工，保留检查点和未决记录。重连先核实进程及尝试，恢复训练用新尝试。原项目回读权重并试用。未变成员不整批重传，旧尝试不发布，已确认的检查点不丢失。（Run 2 已在 `172.26.1.23` 与 `172.26.1.17` 实机通过 `Range 206` 下载续传、`Upload-Offset` 上传续传、0 字节缓存命中、36s 超租约断网停工与 Attempt 2 检查点续训及 P0 发布后推理闭环，见台账）
@@ -147,5 +147,11 @@ flowchart TD
 
 - [x] 台账按分项记录提交、运行方式、实际命令、目标设备、浏览器动作、作业与尝试标识、制品摘要、故障注入点、恢复前后状态及清理结果。失败记录与后续通过记录并存。仅保留脱敏证据。使用独立测试环境，按归属回收进程、容器、数据库和存储。不得重启共享开发机。（Run 1 与 Run 2 台账及双机彻底清理记录已落盘）
 - [ ] 网页用新命名的 `agent-browser` 会话操作正式控件并刷新。跨机验收使用两台独立物理主机、独立 Docker Daemon 和隔离网络，不共享制品目录。同机 `sshd`、独立 Session 类、手填候选目录或手工补权限只能定位问题，不能替代相应的验收。
-- [ ] 接口变更同步 OpenAPI、生成类型、SDK 与调用方。更新实际受影响的 `README.md`、`DEV.md`、`.env.example`、`CHANGELOG.md` 和 `YOAO-Docs`。变更原计划列出的 ADR 边界前取得维护者确认。验收后按[计划约定](README.md)补 `Outcome`，不预定发布版本。
-- [ ] 将 P0、D0a、D0b、D0c、D0d 分别链接到同一候选提交的通过证据，在原计划回填复验结论。整体验收仍需五项。桌面 D1a、D2a、D3a 只等本机适用的 P0、D0a、D0b 和 [W3 本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)，D0c、D0d 和 W4 只约束 D4b。仅交接已验证的 Linux 能力，不推定 Windows、macOS、ARM64 或 MPS 已通过。
+- [ ] 接口变更同步 OpenAPI、生成类型、SDK 与调用方。更新实际受影响的 `README.md`、`DEV.md`、`.env.example`、`CHANGELOG.md` 和 `YOAO-Docs`。变更原计划列出的 ADR 边界前取得维护者确认。验收后按[计划约定](../README.md)补 `Outcome`，不预定发布版本。
+- [ ] 将 P0、D0a、D0b、D0c、D0d 分别链接到同一候选提交的通过证据，在原计划回填复验结论。整体验收仍需五项。桌面 D1a、D2a、D3a 只等本机适用的 P0、D0a、D0b 和 [W3 本机交接](../1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)，D0c、D0d 和 W4 只约束 D4b。仅交接已验证的 Linux 能力，不推定 Windows、macOS、ARM64 或 MPS 已通过。
+
+## Outcome
+
+- Landed work: R1–R10、DB（`bo0571`，现已并入 `0001_baseline.py`）与 H1–H3 的代码修复、自动化回归及 Run 1 / Run 2 双机隔离实机复验已落地，详见 [repair-run-ledger.md](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。
+- Release milestone: Not yet determined
+- Superseded / Remaining work: 本计划多项前置入口（`lan` 档位、`TRAINING_LOCAL_PLUGINS_FILE`、手工数据通道面板等）已在后续架构中移除；剩余有效验收项已全部分流：物理宿主机重启归口 [1797906851](../1797906851_local-gpu-plugin-recovery.md) PR5；真实登记存储联调已在 [1797742476](1797742476_plugin-operations-and-recovery.md) F06 通过；上游 `YOAO-Plugins` 正式发行、全新生产/LAN Compose 及 P0/D0 联合验收与桌面交接归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)（W2–W5）。

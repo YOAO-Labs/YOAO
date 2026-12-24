@@ -1,6 +1,6 @@
 # WebGPU 统一渲染深化与 YOAO-P 桌面前置优化计划
 
-> Status: 本轮 Web 交付（`U0`、`U1a`、`U1b-1..3`、`U2a`、`U2b`、`U3a`、`U3b`、`U4a`）及 10 项审查 P1 修复已完成，并经 RTX 3090 视觉 Oracle、合成基准、授权隔离环境全栈 Playwright E2E 与三模态 `--workbench` 实测验证（见 [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md) 与 [ADR-0219](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)）。基线为 `perf/webgpu-unify` 当前工作树源码。承接 [ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md) 与 [工作台播放优化计划](1797424359_workbench-video-playback-performance.md)（见 [验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)），与 [YOAO-P 个人桌面版计划](1797590641_yoao-personal-desktop.md) 及 [插件修复与桌面交接计划](1797655886_plugin-reliability-and-desktop-handoff.md) 共享接口约束，不预设发布版本。
+> Status: 本轮 Web 交付（`U0`、`U1a`、`U1b-1..3`、`U2a`、`U2b`、`U3a`、`U3b`、`U4a`）及 10 项审查 P1 修复已完成，并经 RTX 3090 视觉 Oracle、合成基准、授权隔离环境全栈 Playwright E2E 与三模态 `--workbench` 实测验证（见 [验证台账](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md) 与 [ADR-0219](../adr/0219-dual-domain-webgpu-topology-and-zero-readback-3d.md)）。基线为 `perf/webgpu-unify` 当前工作树源码。承接 [ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md) 与 [工作台播放优化计划](1797424359_workbench-video-playback-performance.md)（见 [验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)），与 [YOAO-P 个人桌面版计划](1797590641_yoao-personal-desktop.md) 及 [插件修复与桌面交接计划](archive/1797655886_plugin-reliability-and-desktop-handoff.md) 共享接口约束，不预设发布版本。
 
 本轮先建立可复现的视觉基线，再让点云渲染、计算和相机投影共用设备，并将独立图片与视频的渲染移入 Worker。任何阶段都不得以丢失标注、错帧编辑或无法恢复场景换取性能。
 
@@ -26,7 +26,7 @@
 
 - **单工作台会话至多一个活跃 WebGPU 设备。** 组件互斥不保证设备互斥。主线程协调交接，不假设其他标签页或整个 Chromium 进程共享这一上限。U3b 之前，独立图片和视频也由主线程持有设备。
 - **保留现有回退语义。** 遇到软件适配器、无 WebGPU 或设备丢失后的 30 秒冷却期，媒体走 `webgl2-media-fallback`，3D 走 `three/webgpu` 的 `webgl2-fallback`，标注保持可见。恢复期间明确显示就绪状态，不允许按旧画面写入新帧。
-- **不把 `apps/desktop` 阻塞前置到本分支。** `apps/desktop` 仍受 [1797655886](1797655886_plugin-reliability-and-desktop-handoff.md) 的 P0/D0 与 [1797590641](1797590641_yoao-personal-desktop.md) 的 D1a–D3b 门控。本计划将 `U4` 拆为本分支可提前交付的 `apps/web` 传输抽象层（`U4a`），以及随 D4a 落地的 Electron 主进程特权层（`U4b`）。
+- **不把 `apps/desktop` 阻塞前置到本分支。** `apps/desktop` 仍受 [1797655886](archive/1797655886_plugin-reliability-and-desktop-handoff.md) 的 P0/D0 与 [1797590641](1797590641_yoao-personal-desktop.md) 的 D1a–D3b 门控。本计划将 `U4` 拆为本分支可提前交付的 `apps/web` 传输抽象层（`U4a`），以及随 D4a 落地的 Electron 主进程特权层（`U4b`）。
 - **保持纯 TypeScript 与按需分包。** `apps/web/vite.config.ts` 的 `typegpu({ include: [/src\/pages\/Workbench\/engine-gpu\//] })` 继续收口所有 WGSL/TypeGPU 模块；新增的视觉回归夹具、Worker 入口与端侧 SAM 解码器必须按需异步加载，非工作台页面首屏保持零字节增量。
 
 ## 执行依赖图

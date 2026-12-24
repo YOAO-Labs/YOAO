@@ -1,6 +1,6 @@
 # Repair Run Ledger: Plugin Reliability & Desktop Handoff (`1797655886`)
 
-- **Plan**: [1797655886_plugin-reliability-and-desktop-handoff.md](../../1797655886_plugin-reliability-and-desktop-handoff.md)
+- **Plan**: [1797655886_plugin-reliability-and-desktop-handoff.md](../../archive/1797655886_plugin-reliability-and-desktop-handoff.md)
 - **Branch**: `deploy/deploy-opt`
 - **Baseline HEAD**: `b4a34adf1`
 - **Migrations added**: `bo0571` (`0571_trainer_trial_logs_and_module_access.py`, consolidated from `0570`+`0571` with `down_revision = "bo0569"`); `bo0569` and historical SQL left untouched.
