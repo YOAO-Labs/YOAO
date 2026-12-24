@@ -50,6 +50,10 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ## [Unreleased]
 
+### Added
+
+- 推理插件 `/setup` 新增受执行能力约束的可执行交互预设 `ui_modes[]`（同步更新 `Plugin-SDK`、`YOAO-Plugins` 的 SAM3 `sam3-box-polygon` 预设与 `YOAO-Docs`）：单后端最多 16 条严格契约模式，平台在 `/setup`、`/capabilities`、`POST /capabilities/refresh` 与健康快照复用同一规范化路径，仅放行指向当前响应中已声明交互分割模型且满足提示族、必需输入、几何输出及参数约束的预设，越界或无效条目以结构化 `warnings[]` 排除且不阻断普通模型能力；`icon.kind="plugin_svg"` 仅允许已安装插件引用经核验的制品自有单色 SVG 并解析为同源托管 `icon_url`，`ui_modes[]` 不参与服务池能力指纹计算。
+
 ### Changed
 
 - 插件市场、详情抽屉、项目管理员实例页与超管实例表统一展示平台核验托管图标（或内置通知驱动随包图标），并清理 13 个旧静态 `/plugin-icons/` 复制文件与 `sync:official-plugins` 脚本：未同步或离线首次打开时，已安装/随包插件优先展示制品自带托管图标，其余缺省或加载失败安全回退分类图标；已安装实例（含无市场卡片的纯包安装）严格绑定自身安装制品图标，目录升级不篡改旧实例展示。

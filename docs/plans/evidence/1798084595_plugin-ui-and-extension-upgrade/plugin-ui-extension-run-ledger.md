@@ -151,3 +151,54 @@
     - Direct API (`:18221`): median **2.992 ms**, P95 **3.284 ms** (range 2.814–3.539 ms; gate `<= 20 ms`: **PASS**).
     - Via production Vite preview proxy (`:15121`): median **3.804 ms**, P95 **4.163 ms** (range 3.466–6.096 ms; gate `<= 20 ms`: **PASS**).
   - Limiter note: Local loopback HTTP calls are dominated by single-worker Uvicorn/Python JSON serialization & SQLAlchemy query round-trip on loopback; payload reduction matches exact Base64 icon removal arithmetic.
+
+### PR-U3 — 以实际执行能力约束 `ui_modes[]`
+
+- **W5 Gate Note**: Maintainer explicitly approved relaxing PR-U3's W5 joint-acceptance gate (W5 remains unpassed and remains the gate for PR-U5; `Plugin-SDK` and `YOAO-Plugins` artifacts containing PR-U3 changes will be re-verified in the full W5 release acceptance matrix).
+- **Cross-repo commits** (local commits; unpushed pending maintainer push):
+  - Main repo (`dev`):
+    - `9b0fd9887` `feat(inference): constrain ui_modes by execution capability and icon ownership`
+    - `ba933bd54` `feat(web,api): sync ui_modes OpenAPI types, host icons, and monochrome SVG checks`
+    - `CHANGELOG.md`, plan checkboxes, and this ledger committed on `dev` on top of `ba933bd54`.
+  - `third-party/Plugin-SDK` (`main`):
+    - `98a4a2a` `feat(inference): add strict ui_modes v1 models and validator`
+    - `cb02e17` `test(inference): verify ui_modes schema parity with platform contract`
+  - `third-party/YOAO-Plugins` (`main`):
+    - `fdbb1c4` `feat(sam3): expose canonical sam3-box-polygon preset in setup ui_modes`
+  - `third-party/YOAO-Docs` (`main`):
+    - `20c6d14` `docs(inference): document ui_modes capability constraints and icon ownership`
+
+- **Unit & Contract Checks**:
+  - Shared contract, OpenAPI snapshot, and Python SDK (`packages/python-sdk`):
+    - `pnpm openapi:export`, `pnpm openapi:check` (**PASS**), `pnpm codegen`, `scripts/generate_operation_catalog.py`.
+    - `packages/python-sdk/.venv/bin/python -m pytest -q tests/contracts/inference_contract/test_ui_modes.py tests/test_openapi_contract.py tests/test_project_ml.py`: **90 passed in 2.09s** (including exact parity against `apps/web/src/components/ui/WorkbenchToolIcon.tsx::WORKBENCH_TOOL_ICON_IDS` and OpenAPI schema round-trip).
+  - Inference & API unit suites (`apps/api/.venv/bin/pytest`):
+    - `apps/inference/tests/` + `apps/api/tests/test_ml_backend_ui_modes.py` + `apps/api/tests/test_plugin_icon_contract_and_store.py`: **351 passed, 1 skipped** in 3.17s; post-format re-run of `test_ml_backend_ui_modes.py` + `test_plugin_icon_contract_and_store.py`: **63 passed, 1 skipped** (1 DB-gated icon test skipped when `TEST_DATABASE_URL` is unset).
+    - Covered: >16 array rejection, duplicate `id`, unknown `model_id`, non-`interactive_seg` / `is_interactive=false`, `ocr-e2e` and `text`-supporting video tracker rejections, missing prompt inputs (`point_prompt`, `bbox_prompt`, `scribble_prompt`+`mask_prompt`+`mask`), invalid geometry, read-only / out-of-range / forbidden `default_params` overrides (variants, `score_threshold` on `exemplar`, credentials, session keys), unauthorized `host` icon ID, direct-instance / non-owned / multi-color / inherited-black+color / invisible-none `plugin_svg` rejections, single-source normalization parity across `/setup`, `/capabilities`, `/capabilities/refresh`, and health snapshots, and pool capability fingerprint invariance when adding/mutating `ui_modes[]`.
+  - Sibling repos:
+    - `Plugin-SDK`: `test_manifest_parity.py` + `test_ui_modes.py` (**53 passed in 0.26s**, exact JSON Schema parity with `yoao_inference_contract.ui_modes`), core `test_sdk.py` (**71 passed** combined), JS `node --test packages/js/test/sdk.test.mjs` (**7 passed**), dependency-free base import verified (no platform contract dependency required).
+    - `YOAO-Plugins`: SAM3 `test_setup_protocol_v2_models.py` + `test_interactive_schema.py` (**27 passed**; **31 passed** with `test_setup_variants.py` when `torch` pre-imported); `scripts/validate-catalog.py --check` (**13/13 OK**).
+    - `YOAO-Docs`: `check-doc-snippets.mjs` (1/1 OK), `check-doc-frontmatter.mjs` (269 files OK), `check-doc-freshness.mjs` (269 files OK), `check-doc-readability.mjs --strict` (270 files OK), `check-dead-links.mjs` (0 dead links in edited files).
+  - Web checks:
+    - `pnpm --filter web typecheck` (**PASS**, 0 errors), `pnpm --filter web lint` (**PASS**, 0 errors), targeted Vitest (`useMLCapabilities.test.ts`, `interactiveParams.test.ts`, `InteractiveToolBar.test.tsx`): **3 files / 23 tests passed**.
+  - Hygiene: `ruff==0.15.22 check` & `format --check` (**PASS** across main and sibling Python files), `scripts/checks/check_comments.py --base 45c84bba9` (**0 new explanatory comments**), all pre-commit hooks passed.
+
+- **Live Verification** (100% isolated disposable containers: `postgres:16-alpine` migrated to Alembic head `0004` with function-only Inference DB roles + `minio` with versioned `accepted-inputs` & `import` buckets + `redis:7-alpine`, real `yoao_inference.PipelineHttpServer` with `YOAO_INFERENCE_KEY_FILE` Fernet decryption, real Uvicorn FastAPI API, real SAM3 `sam3/main.py::setup()` payload augmented with invalid `sam3-missing-model` and `sam3-tracker-text-invalid` modes, real `yoao.Client` SDK):
+  - `POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/health` returned `200 OK` and persisted normalized `health_meta.capabilities` in PostgreSQL.
+  - `GET /setup`, `GET /capabilities`, `POST /capabilities/refresh`, persisted `health_meta.capabilities`, and live `yoao.Client` (`setup`, `capabilities`, `refresh_capabilities`) returned identical `ui_modes` (`['sam3-box-polygon']`) and identical structured `warnings` (`('ui_modes.model_id', 'sam3-missing-model')`, `('ui_modes.prompt_family', 'text')`).
+  - `GET /setup` preserved original `params` schema, model-level `x-ui-placement`/`x-ui-widget` hints on `simplify_tolerance`, `video_model_version`, and `labels`.
+  - Uploaded a real PNG image via `POST /api/v1/files/upload-init` → `PUT` → `POST /api/v1/files/upload-complete/{task_id}`, built an interactive request from the returned `sam3-box-polygon` mode, and issued `POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/interactive-annotating`: returned `200 OK` (`output_geometry="polygon"`, `routing.model_id="sam3-interactive-seg"`, 1 `polygonlabels` candidate, score `0.96`), and live SAM3 `/predict` received exact `context` (`type="interactive_box"`, `model_id="sam3-interactive-seg"`, `simplify_tolerance=1.5`, `output_geometry="polygon"`).
+  - Installed plugin backend with owned monochrome SAM3 `icon.svg` resolved `icon.kind="plugin_svg"` to `/api/v1/plugins/icons/153e85c60896c1961452eacbb585a4b981ffa9d275db5326aa5c6da540c7ac60.svg` across `/setup` and `/capabilities`, and `GET` returned `200 OK` with `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; sandbox`.
+  - **Environment retirement**: Removed disposable `postgres`, `minio`, and `redis` containers and temp directories; verified `docker ps -a --filter name=yoao-pr-u3` returned 0 containers.
+
+- **Comparison (`对照`)**:
+  - Environment: Apple Silicon macOS (14 CPUs, load avg `3.90 3.98 3.68`), Python 3.12.12 (`apps/api/.venv/bin/python`), fixed real `sam3/main.py::setup()` capabilities (5 models), 0 modes vs 16 valid distinct modes, 50 warmup iterations + 7 interleaved A/B rounds × 1,000 normalizations per round (112,000 validated mode entries verified, 0 errors).
+  - `extract_capabilities`:
+    - 0 modes: median **0.0189 ms/call** (range 0.0186–0.0193 ms)
+    - 16 valid modes: median **0.2797 ms/call** (range 0.2744–0.2891 ms)
+    - Per-call delta: median **+0.2604 ms**, mean **+0.2616 ms** (range 0.2555–0.2704 ms; gate `<= 1.0 ms`: **PASS**).
+  - `normalize_setup_response`:
+    - 0 modes: median **0.0194 ms/call** (range 0.0190–0.0207 ms)
+    - 16 valid modes: median **0.2770 ms/call** (range 0.2738–0.2869 ms)
+    - Per-call delta: median **+0.2572 ms**, mean **+0.2583 ms** (range 0.2543–0.2669 ms; gate `<= 1.0 ms`: **PASS**).
+  - Limiter note (separate `cProfile` run): single-core Python CPU bound on Pydantic `InferenceUiModeV1.model_validate` (`32,000` calls per 1,000 runs) and `_has_control_chars` character scanning; spread across rounds (`0.015 ms`) is ~17× smaller than the measured delta and ~66× smaller than the 1.0 ms gate.

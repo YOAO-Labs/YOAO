@@ -1,8 +1,8 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: in_progress（PR-U1、PR-U2a、PR-U2b 已完成并通过正式源空缓存发行校验与 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U3–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: in_progress（PR-U1、PR-U2a、PR-U2b、PR-U3 已完成并通过 Unit / Live / 对照验收，其中 U2b 已完成正式源空缓存发行校验，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U4–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
 >
-> 当前准入：W2-D 的单一清单已落地，正式制品与空缓存发行验收仍有未勾选项。W5 联合验收尚未通过。前置计划已有 `Outcome`，不等于所有验收完成。批准后仅 U1 和 U2a 可先行，其余按下图准入。
+> 当前准入：W2-D 单一清单与推理协议代码已落地，PR-U1、PR-U2a、PR-U2b、PR-U3 均已通过验收；W5 联合验收尚未通过（前置计划已有 `Outcome`，不等于所有跨环境与外部发行验收完成）。经维护者批准，已放宽 PR-U3 的 W5 门禁并完成实施与验收（下游 U4 后续可按序推进）；W5 联合验收仍作为 PR-U5 的准入门禁，后续 W5 正式全矩阵发行验收将一并核验含 U3 改动的制品。
 
 ## 目标与边界
 
@@ -23,12 +23,11 @@ flowchart TD
     W2D[W2-D 单一清单] --> U2a[PR-U2a 图标契约与制品迁移]
     U2a --> U2b[PR-U2b 市场切换与静态资源清理]
     Release[正式制品与空缓存验收] --> U2b
-    W5{W5 联合验收通过} --> U3[PR-U3 可执行推理预设]
-    U1 --> U3
+    W5{W5 联合验收通过} --> U5[PR-U5 只读 RPC 与任务授权]
+    U1 --> U3[PR-U3 可执行推理预设]
     U2b --> U3
     U3 --> U4[PR-U4 预设选择与会话隔离]
-    U2a --> U5[PR-U5 只读 RPC 与任务授权]
-    W5 --> U5
+    U2a --> U5
     U5 --> U6a[PR-U6a 布局升级与只读面板]
     U6a --> U6b[PR-U6b 提案接受与并发写入]
     U6b -.-> T3a[Track 3a 沙箱面板]
@@ -37,7 +36,7 @@ flowchart TD
 ```
 
 - U2a 可以用固定源码构建的真实候选包验证。U2b 删除静态资源前，须从正式来源空缓存下载并验证含图标的制品，不能用本地源码覆盖代替。
-- U3、U5 开始前核对[前置计划的 W5 准入项](1797924354_plugin-simplification-and-marketplace-unification.md)和[验证台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)。本机、双机或单项修复不替代发行、生产和 LAN 环境的合验。先行 PR 改动已验收制品时，重验受影响路径。
+- U5 开始前核对[前置计划的 W5 准入项](1797924354_plugin-simplification-and-marketplace-unification.md)和[验证台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)。本机、双机或单项修复不替代发行、生产和 LAN 环境的合验。U3 已获准放宽 W5 门禁先行，其对 `Plugin-SDK` 与 `YOAO-Plugins` 制品的改动须在后续 W5 全矩阵发行验收中一并重验。
 - 框选 OCR 不作为 U3/U4 验收样例。若要支持，单独评审 OCR 输入与路由、文本属性映射、候选确认、保存和撤销，不通过放宽交互分割校验接入。
 
 ## 共用验收与文档要求
@@ -92,7 +91,7 @@ flowchart TD
 
 ## PR-U3：以实际执行能力约束 `ui_modes[]`
 
-**依赖：** W5 联合验收通过、U1、U2b。**交付结果：** 工作台读取的 `/setup` 和能力快照返回相同的有效模式与诊断，不能执行的模式不进入选择器。
+**依赖：** U1、U2b（W5 联合验收门禁已按维护者批准放宽；W5 未完成状态不变）。**交付结果：** 工作台读取的 `/setup` 和能力快照返回相同的有效模式与诊断，不能执行的模式不进入选择器。
 
 **修改范围：** `packages/python-sdk/src/yoao_inference_contract/`、`apps/inference/src/yoao_inference/` 的能力提取和指纹、API 的 `schemas/ml_backend.py`、`api/v1/ml_backends.py`、`services/ml_interaction_proxy.py`，Web 的 `api/ml-backends.ts`、`components/ui/WorkbenchToolIcon.tsx`，以及 `Plugin-SDK` 与 `YOAO-Plugins` 的 SAM3 示例。
 
@@ -112,13 +111,13 @@ flowchart TD
 }
 ```
 
-- [ ] **规范化一次。** 单后端最多 16 条，严格类型 `InferenceUiModeV1` 禁止额外字段。数组超限拒绝整组模式，单条不合法或 ID 重复则排除相关条目，均生成结构化 `CapabilityWarning`，不阻断普通模型能力。`/setup` 保留原参数 schema 和其他合法字段，只替换受控模式与诊断；`/capabilities`、刷新接口和健康快照复用同一校验，`BackendCapabilities` 显式声明新字段。不得只改 `extract_capabilities` 而让工作台继续读取未校验的模式。
-- [ ] **执行条件。** 目标必须是同一响应中明确声明的 `models[].id`，满足 `task == interactive_seg`、`is_interactive == true`，并同时支持提示、所需输入和输出几何。复用交互代理的能力判定，不放宽实际派发校验。`point` 需 `point_prompt`，`interactive_box` 需 `bbox_prompt`，`scribble` 需 `scribble_prompt`、`mask_prompt` 和原生 Mask 输出，`exemplar` 走现有示例召回。几何只支持 `polygon`、`mask`。`text` 走批量路径，跟踪器、OCR 和 3D 不在本次交互契约内。
-- [ ] **默认参数。** 只允许目标模型 `params.properties` 中可编辑且符合类型、枚举、范围的值。不得覆盖变体、模型身份、提示、输入来源、输出几何、会话凭据或示例召回专属阈值。无效覆盖不下发，并报告字段原因。
-- [ ] **图标与指纹。** `host` 仅引用 `WorkbenchToolIconId`。`plugin_svg` 只能引用平台能核对为当前安装制品所有的已清洗单色 SVG，由平台解析出同源 `icon_url`，不接受上游任意 URL。预设是请求构造提示，不是服务池执行能力；不将 `ui_modes` 加入路由指纹，实际模型、输入、输出和参数约束仍参与指纹。
-- [ ] **Unit。** 覆盖超限、重复 ID、未知模型、任务不符、缺输入、非法几何或默认值、越权图标和未开放提示。验证两个公开端点、强制刷新和 SDK 序列化结果一致，纯展示变化不改变指纹。以 `ocr-e2e` 和支持 `text` 的跟踪器为拒绝样例。
-- [ ] **Live。** 真实 SAM3 同时发布合法框选模式和错误模型引用。请求 `/projects/{project_id}/ml-backends/{backend_id}/setup` 与 `/capabilities`，核对有效条目、警告及保留的模型参数，再用合法模式发出一次真实交互请求。
-- [ ] **对照。** 固定同一份模型能力，分别用无模式和 16 条有效模式运行 1,000 次规范化，核对实际输出条目。单次平均新增耗时超过 1 ms 拒收。
+- [x] **规范化一次。** 单后端最多 16 条，严格类型 `InferenceUiModeV1` 禁止额外字段。数组超限拒绝整组模式，单条不合法或 ID 重复则排除相关条目，均生成结构化 `CapabilityWarning`，不阻断普通模型能力。`/setup` 保留原参数 schema 和其他合法字段，只替换受控模式与诊断；`/capabilities`、刷新接口和健康快照复用同一校验，`BackendCapabilities` 显式声明新字段。不得只改 `extract_capabilities` 而让工作台继续读取未校验的模式。
+- [x] **执行条件。** 目标必须是同一响应中明确声明的 `models[].id`，满足 `task == interactive_seg`、`is_interactive == true`，并同时支持提示、所需输入和输出几何。复用交互代理的能力判定，不放宽实际派发校验。`point` 需 `point_prompt`，`interactive_box` 需 `bbox_prompt`，`scribble` 需 `scribble_prompt`、`mask_prompt` 和原生 Mask 输出，`exemplar` 走现有示例召回。几何只支持 `polygon`、`mask`。`text` 走批量路径，跟踪器、OCR 和 3D 不在本次交互契约内。
+- [x] **默认参数。** 只允许目标模型 `params.properties` 中可编辑且符合类型、枚举、范围的值。不得覆盖变体、模型身份、提示、输入来源、输出几何、会话凭据或示例召回专属阈值。无效覆盖不下发，并报告字段原因。
+- [x] **图标与指纹。** `host` 仅引用 `WorkbenchToolIconId`。`plugin_svg` 只能引用平台能核对为当前安装制品所有的已清洗单色 SVG，由平台解析出同源 `icon_url`，不接受上游任意 URL。预设是请求构造提示，不是服务池执行能力；不将 `ui_modes` 加入路由指纹，实际模型、输入、输出和参数约束仍参与指纹。
+- [x] **Unit。** 覆盖超限、重复 ID、未知模型、任务不符、缺输入、非法几何或默认值、越权图标和未开放提示。验证两个公开端点、强制刷新和 SDK 序列化结果一致，纯展示变化不改变指纹。以 `ocr-e2e` 和支持 `text` 的跟踪器为拒绝样例。
+- [x] **Live。** 真实 SAM3 同时发布合法框选模式和错误模型引用。请求 `/projects/{project_id}/ml-backends/{backend_id}/setup` 与 `/capabilities`，核对有效条目、警告及保留的模型参数，再用合法模式发出一次真实交互请求。
+- [x] **对照。** 固定同一份模型能力，分别用无模式和 16 条有效模式运行 1,000 次规范化，核对实际输出条目。单次平均新增耗时超过 1 ms 拒收。
 
 ## PR-U4：预设选择、路由绑定与会话失效
 
