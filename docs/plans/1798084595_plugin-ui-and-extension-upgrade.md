@@ -1,6 +1,6 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: in_progress（PR-U1 已完成并通过 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U2a–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: in_progress（PR-U1、PR-U2a 已完成并通过 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U2b–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
 >
 > 当前准入：W2-D 的单一清单已落地，正式制品与空缓存发行验收仍有未勾选项。W5 联合验收尚未通过。前置计划已有 `Outcome`，不等于所有验收完成。批准后仅 U1 和 U2a 可先行，其余按下图准入。
 
@@ -69,14 +69,14 @@ flowchart TD
 
 **修改范围：** `packages/python-sdk/src/yoao_inference_contract/plugin.py`、`yoao/_plugin_uv.py`；API 的 `plugin_url_inspector.py`、`plugin_catalog_sync.py`、`custom_plugin_catalog.py`、新增 `plugin_icon_store.py`、安装投影与 `api/v1/plugins.py`；格式包校验与暂存、训练器注册、个人主题偏好及相关迁移。同步 `Plugin-SDK` 的 JS/Python 校验和 `YOAO-Plugins` 的清单、构建、发布锁及离线交付流程。
 
-- [ ] **统一入口。** `yoao-extension-manifest/v1` 的 `inference`、`trainer`、`format_adapter`、`theme` 支持可选 `icon`。只允许包内规范相对路径及 `.png`、`.webp`、`.svg`；拒绝绝对路径、URL、路径穿越和符号链接越界。推理模型补齐 `InferenceExtensionManifestV1`、`_projected_fields()` 和 `PluginImageManifest` 到安装记录的投影。格式包预检与提交共用 `FormatAdapterManifestV1`。训练器的 `RegisterTrainerPluginRequest.manifest` 是字典，在 `services/trainer_plugins.py` 的注册校验处执行规则，不能只改外层 DTO。
-- [ ] **制品随清单交付。** 为 13 个官方映射对应的插件补齐声明与资源（4 个主题、6 个推理插件、2 个训练器、1 个格式插件）。不能只靠目录中的 `icon.*` 文件名探测。检查 `scripts/build-uv-packages.py` 产出的 ZIP 确实包含声明路径；对适用的 OCI、离线包和纯包安装明确图标字节来源及其与已核验制品的绑定。没有包文件的直连实例使用分类图标，不向任意地址取图。
-- [ ] **清洗与托管。** 读取时限制原始字节不超过 64 KiB，检查 PNG/WebP 魔数、格式与后缀。SVG 使用禁用 DTD 和外部实体的 XML 解析器，限定图形元素与安全属性，拒绝脚本、事件、样式、`foreignObject`、`image`、外链和 `url()`。用清洗后实际响应字节的 SHA-256 寻址，不替换原制品、目录内容或审批摘要。
-- [ ] **读路径。** 提供 `GET /api/v1/plugins/icons/{sha256}.{ext}`，只读取已发布的安全图标，限定 MIME，返回 `Cache-Control: public, max-age=31536000, immutable`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`。托管位置须支持部署中的 API 副本和重启恢复。安装记录按制品身份保留引用，不能按插件 ID 追随最新目录。
-- [ ] **迁移。** 为官方缓存、第三方 `CustomPluginCatalogEntryOut`、个人主题偏好、安装状态、可管理实例和各域管理投影提供 `icon_url`。一次性重新清洗存量 `icon_data_url` 或从已核验来源重建，不信任旧数据前缀。损坏项记录原因并使用分类图标。新引用可读后再切换快照，不能删除仍被安装或偏好引用的内容。U2a 同步现有消费者读取新字段，不新增长期双读路径。
-- [ ] **Unit。** 四类清单合法与非法路径、超限字节、伪装格式、事件大小写混淆、XML 实体、外链和非法节点；验证图标摘要、响应头、重复迁移、旧记录损坏、同 ID 不同制品、安装后目录升级及删除。
-- [ ] **Live。** 从固定候选构建并解包、预检、安装；分别同步官方目录、添加第三方 URL、安装个人主题和无目录的本地包。升级旧库、重启服务后回读图标字节与安装身份。记录包摘要、清单路径和实际消费结果。
-- [ ] **对照。** 记录迁移前后的 `GET /api/v1/plugins/catalog` 与 `/custom-catalog` 列表大小和延迟，区分空缓存和已同步快照。`/catalog-status` 原本不内联图标，不能作为移除 Base64 的体积基线。迁移改变原审批结论或导致已有插件不可列出即拒收。
+- [x] **统一入口。** `yoao-extension-manifest/v1` 的 `inference`、`trainer`、`format_adapter`、`theme` 支持可选 `icon`。只允许包内规范相对路径及 `.png`、`.webp`、`.svg`；拒绝绝对路径、URL、路径穿越和符号链接越界。推理模型补齐 `InferenceExtensionManifestV1`、`_projected_fields()` 和 `PluginImageManifest` 到安装记录的投影。格式包预检与提交共用 `FormatAdapterManifestV1`。训练器的 `RegisterTrainerPluginRequest.manifest` 是字典，在 `services/trainer_plugins.py` 的注册校验处执行规则，不能只改外层 DTO。
+- [x] **制品随清单交付。** 为 13 个官方映射对应的插件补齐声明与资源（4 个主题、6 个推理插件、2 个训练器、1 个格式插件）。不能只靠目录中的 `icon.*` 文件名探测。检查 `scripts/build-uv-packages.py` 产出的 ZIP 确实包含声明路径；对适用的 OCI、离线包和纯包安装明确图标字节来源及其与已核验制品的绑定。没有包文件的直连实例使用分类图标，不向任意地址取图。
+- [x] **清洗与托管。** 读取时限制原始字节不超过 64 KiB，检查 PNG/WebP 魔数、格式与后缀。SVG 使用禁用 DTD 和外部实体的 XML 解析器，限定图形元素与安全属性，拒绝脚本、事件、样式、`foreignObject`、`image`、外链和 `url()`。用清洗后实际响应字节的 SHA-256 寻址，不替换原制品、目录内容或审批摘要。
+- [x] **读路径。** 提供 `GET /api/v1/plugins/icons/{sha256}.{ext}`，只读取已发布的安全图标，限定 MIME，返回 `Cache-Control: public, max-age=31536000, immutable`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`。托管位置须支持部署中的 API 副本和重启恢复。安装记录按制品身份保留引用，不能按插件 ID 追随最新目录。
+- [x] **迁移。** 为官方缓存、第三方 `CustomPluginCatalogEntryOut`、个人主题偏好、安装状态、可管理实例和各域管理投影提供 `icon_url`。一次性重新清洗存量 `icon_data_url` 或从已核验来源重建，不信任旧数据前缀。损坏项记录原因并使用分类图标。新引用可读后再切换快照，不能删除仍被安装或偏好引用的内容。U2a 同步现有消费者读取新字段，不新增长期双读路径。
+- [x] **Unit。** 四类清单合法与非法路径、超限字节、伪装格式、事件大小写混淆、XML 实体、外链和非法节点；验证图标摘要、响应头、重复迁移、旧记录损坏、同 ID 不同制品、安装后目录升级及删除。
+- [x] **Live。** 从固定候选构建并解包、预检、安装；分别同步官方目录、添加第三方 URL、安装个人主题和无目录的本地包。升级旧库、重启服务后回读图标字节与安装身份。记录包摘要、清单路径和实际消费结果。
+- [x] **对照。** 记录迁移前后的 `GET /api/v1/plugins/catalog` 与 `/custom-catalog` 列表大小和延迟，区分空缓存和已同步快照。`/catalog-status` 原本不内联图标，不能作为移除 Base64 的体积基线。迁移改变原审批结论或导致已有插件不可列出即拒收。
 
 ## PR-U2b：市场展示与静态资源清理
 

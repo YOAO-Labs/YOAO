@@ -52,6 +52,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
+- 插件图标统一升级为清单契约与平台内容寻址托管（Alembic 迁移 `0003`）：四类扩展点（`inference`、`trainer`、`format_adapter`、`theme`）清单 `yoao-extension-manifest/v1` 统一校验包内相对路径 `icon`（仅允许 `.png`/`.webp`/`.svg`，拒绝绝对路径、URL、路径穿越与符号链接越界），所有 13 个官方插件补齐清单声明与随包/OCI 制品交付；平台新增禁用 DTD 的严格 XML/魔数清洗与 PostgreSQL 内容寻址托管端点 `GET /api/v1/plugins/icons/{sha256}.{ext}`（不可变缓存、`nosniff` 与沙箱 CSP 头）及 `POST /api/v1/admin/plugins/icons`；官方目录、第三方自定义目录、个人主题偏好、安装状态、可管理实例及各域管理投影统一返回按制品身份绑定的 `icon_url`（无包直连推理实例使用分类图标），存量 `icon_data_url` 在升级迁移及首次目录读取时自动重新清洗转换，不再在目录列表中内联 Base64 图标数据。
 - 优化工作台「单图 / 单帧 AI」与「视频追踪」两个 Dockview 面板的布局、可访问性与信息层级：统一采用「紧凑上下文条 + 扁平可滚动分区 + 底部固定主操作栏」三段式骨架，移除与 Dockview 标签栏重复的内部标题和关闭按钮；「单图 / 单帧 AI」顶部直接展示可用模型服务并支持多后端原地切换，待审阅阶段直接露出置信度阈值与批量采纳控件，不可用原因改为可见说明文本而非禁用按钮 `title`，同时修复提示词输入框边框与进度条轨道对比度；「视频追踪」移除停靠态 `role="dialog"` 与全局 Escape 误关，合并重复的范围摘要，全部下拉框统一复用 `NativeSelect`，统一图标与几何术语并补充错误恢复指引，同时放宽两个 AI 面板的预设停靠宽度以适配窄屏工作区。
 
 - 工作台交互工具栏新增参数 UI 提示（`x-ui-scope`、`x-ui-placement`、`x-ui-widget`）支持与服务池指纹隔离：推理插件可在模型级 `models[].params.properties` 声明参数所属提示族（`point`、`interactive_box`、`scribble`、`exemplar`）、展示位置（`primary` / 默认 `advanced`）及静态控件类型（`slider`、`segmented`、`select`、`switch`，缺省或类型不匹配时安全回退基础控件），常用参数直出工具栏快捷主区、其余参数保留在「模型与参数」，跨分区编辑仅合并当前分区字段且保持原有按后端持久化与 `exemplar` 独立阈值会话；服务池能力指纹仅在参数 Schema 注解位置忽略 `x-ui-*`，插件补齐展示提示不触发服务池失配或重建。

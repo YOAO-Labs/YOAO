@@ -3,6 +3,7 @@
 - Plan: [1798084595_plugin-ui-and-extension-upgrade.md](../../1798084595_plugin-ui-and-extension-upgrade.md)
 - Main repo base: `1f38f01dd` (`dev`, 2026-12-24)
 - Sibling repo bases:
+  - `third-party/Plugin-SDK`: `main` `65db8ce`
   - `third-party/YOAO-Plugins`: `main` `c410a9c`
   - `third-party/YOAO-Docs`: `main` `f6ffc35`
 
@@ -55,3 +56,44 @@
     - Pure `partitionInteractiveParamsSchema`: SAM3 median **0.0011 ms**; 30 params median **0.0111 ms**.
     - Interleaved 20 tool switches (100 samples/side): React `<Profiler>` commit baseline **2.56 ms** → treatment **3.23 ms** (**+0.67 ms**, gate `<= 3.0 ms`: **PASS**); wall delta **+0.75 ms**.
     - Note: jsdom 30-param full mount measured 32.27 ms median due to React dev-mode + jsdom DOM emulation overhead (~7× slower than real Chromium production Blink/V8).
+
+### PR-U2a — 图标契约、制品与存量迁移
+
+- **Cross-repo commits**:
+  - Main repo (`dev`):
+    - `4eead5792` `feat(sdk): add manifest icon contract, uv/OCI icon checks, and publish API`
+    - `48039a071` `feat(api): add content-addressed plugin icon store, read path, and legacy migration`
+    - `fb6f7e2d4` `feat(web): switch existing plugin icon consumers from icon_data_url to icon_url`
+    - `CHANGELOG.md`, plan checkboxes, and this ledger committed on `dev` on top of `fb6f7e2d4`.
+  - `third-party/Plugin-SDK` (`main`): `bbd4377` `feat(manifest): enforce canonical relative icon path and package icon bounds`
+  - `third-party/YOAO-Plugins` (`main`): `1146714` `feat(catalog): declare and bundle manifest icons across all 13 official plugins`
+  - `third-party/YOAO-Docs` (`main`): `d5a3b57` `docs(plugins): document manifest icon contract and content-addressed hosting`
+  - Note: `apps/web/public/plugin-icons/` and `apps/web/scripts/sync-official-plugins.mjs` remain untouched per PR-U2a boundary (deferred to PR-U2b after release cold-cache verification).
+
+- **Unit & Contract Checks**:
+  - `Plugin-SDK` JS (`node --test test/sdk.test.mjs`): **7/7 passed**; Python (`tests/test_sdk.py`, `tests/test_format_adapter_sdk.py`, `tests/trainer/`, `tests/inference_authoring/test_manifest_parity.py`): **75 passed** (72 + 3 parity).
+  - `YOAO-Plugins`: `scripts/validate-catalog.py --check` **OK** (13/13 official plugins declare `"icon"` + `icon_sha256`); `pytest scripts/test_catalog_artifacts.py` **3 passed, 1 skipped** (`UV_RELEASE_DIR` unset); trainer/inference/format-adapter unit suites (`libreyolo` trainer 5 passed, `ultralytics` trainer 4 passed, `libreyolo` inference 8 passed, `labelme-json` 9 passed); `uv build --offline --wheel --sdist` across all 8 Python plugins **8/8 OK** with verified icon bytes in both wheel and sdist.
+  - Main repo OpenAPI & Python SDK contracts: `pnpm openapi:export` + `pnpm openapi:check` + `pnpm codegen` **PASS**; `packages/python-sdk` `scripts/generate_operation_catalog.py` + `pytest tests/test_openapi_contract.py tests/contracts/inference_contract/test_plugin.py tests/test_plugin_uv.py` **64 passed in 5.52s**.
+  - Disposable PostgreSQL (`yoao_pr_u2a_unit_test`, created and dropped cleanly): `alembic upgrade head` (`0001 -> 0002 -> 0003`) **PASS**; `pytest tests/test_plugin_icon_contract_and_store.py tests/test_plugin_marketplace.py tests/test_custom_plugin_catalog.py tests/test_plugin_protocol_identity.py tests/test_format_adapter_stdio.py tests/test_trainer_trial_qualification.py` **112 passed in 51s** (covering all 4 manifest types valid/invalid paths, symlink escape, >64 KiB, spoofed magic/suffix, mixed-case event attrs, XML DTD/entity/PI/CDATA, external refs, `url()`, content-addressed SHA-256, `GET /api/v1/plugins/icons/{sha256}.{ext}` headers + 304 + 404, idempotent double migration, spoofed legacy `data:` prefix re-sanitization, corrupt legacy entry logging without breaking listability/approval, same `plugin_id` different artifacts, catalog upgrade retention, unreferenced GC protection, and restricted DB role table isolation).
+  - Web checks: `pnpm --filter web typecheck` **PASS**, `pnpm --filter web lint` **PASS** (0 errors), `pnpm --filter web exec vitest run src/pages/PluginMarket/` **17 files / 153 tests passed**.
+
+- **Live Verification** (isolated disposable PostgreSQL `yoao_pr_u2a_live_test`, isolated `YOAO_DATA_DIR` / `YOAO_CACHE_DIR` / `PLUGIN_CATALOG_CACHE_DIR` / `PLUGIN_DEPLOY_OPERATIONS_DIR`, real Uvicorn API process started → tested → killed → restarted → re-read, and completely cleaned up):
+  - **Legacy DB upgrade (`0002 -> 0003`)**: Seeded `0002` DB with 13-plugin legacy `official-catalog.json` (Base64 `icon_data_url`), 3 legacy `custom_plugin_catalog_entries` (including spoofed `data:image/svg+xml;base64,...` carrying PNG bytes + 1 `<script>` corrupt SVG), and 1 legacy personal theme preference. Upgraded to `0003`: verified corrupt SVG logged (`forbidden_svg_element`), spoofed prefix re-sanitized to `.png`, all approvals (`has_valid_manifest`, `install_eligible`, `revision`, `content_hash`) preserved, and all entries listable without `icon_data_url`.
+  - **Candidate artifacts built from fixed source (no catalog entry)**:
+    - Format adapter (`plugins/format-adapter/labelme-json` candidate ZIP, `sha256:6dabc9608f7679850415b762a44a6bd0429c3884716f9750a1dacefb9413a722`, manifest icon `icon.png`): uploaded → preflight returned `icon_url=/api/v1/plugins/icons/3221e6020123855fa3fd9276b8d54e72ad5f0495856cbd3a2ca66cd9757933e5.png` → installed & projected in `/admin/format-adapters`, `/plugins/catalog-status`, `/plugins/instances`.
+    - Inference `uv_venv` (`plugins/inference/rapidocr` candidate ZIP, `sha256:7f748aae01a711e8291a7468aba5441d84f2f2086ddf680b430752d0822c6707`, manifest icon `icon.png`): unpacked → `validate_uv_package_source` verified icon → published via `POST /api/v1/admin/plugins/icons` → prepared via `POST /api/v1/admin/ml-integrations/plugins/installations` with `icon_url=/api/v1/plugins/icons/fc20aa4f258997977e4878c25570c43becfa3d866690bdde1bac7b62261d6713.png` → projected in `summary.icon_url`, `/plugins/catalog-status`, `/plugins/instances`.
+  - **Third-party URL + Personal theme**: Inspected & saved third-party URL plugin (`icon_url=/api/v1/plugins/icons/3221e6020123855fa3fd9276b8d54e72ad5f0495856cbd3a2ca66cd9757933e5.png`) and personal theme (`icon_url=/api/v1/plugins/icons/153e85c60896c1961452eacbb585a4b981ffa9d275db5326aa5c6da540c7ac60.svg`) into `PATCH /api/v1/auth/me/preferences`.
+  - **Service restart recovery**: Terminated Uvicorn Process #1 and launched fresh Uvicorn Process #2 against the same PostgreSQL DB; re-read all 4 icon URLs (`200 OK`, exact bytes, MIME, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`) and verified all installation identities and user theme preferences persisted.
+  - **Environment retirement**: Stopped Uvicorn + fixture HTTP server, dropped `yoao_pr_u2a_live_test`, deleted temp directories; verified 0 `yoao_pr_u2a*` databases remain in Postgres.
+
+- **Comparison (`对照`, 112-core Linux host, load avg ~5.2, 20 timed HTTP calls after 3 warmups, 0 errors)**:
+  - `GET /api/v1/plugins/catalog` (empty cache): **128 B**, median **3.357 ms**, P95 **3.623 ms** (range 3.073–4.813 ms).
+  - `GET /api/v1/plugins/catalog` (13 synced official plugins):
+    - Pre-migration (inline Base64 `icon_data_url`): **107,224 B** (disk JSON read+serialize median 1.046 ms, P95 1.110 ms).
+    - Post-migration (`icon_url`, zero Base64): **35,500 B** (**-71,724 B / -66.9%**), live HTTP median **4.117 ms**, P95 **5.034 ms** (range 3.918–6.164 ms).
+  - `GET /api/v1/plugins/custom-catalog` (3 legacy entries):
+    - Pre-migration (inline Base64 `icon_data_url`): **21,126 B** (DB function+serialize median 1.653 ms, P95 1.675 ms).
+    - Post-migration (`icon_url`, zero Base64): **3,038 B** (**-18,088 B / -85.6%**), live HTTP median **4.518 ms**, P95 **4.778 ms** (range 4.322–4.869 ms).
+  - `GET /api/v1/plugins/catalog-status` (separate baseline, never inlined icons): **12,911 B**, live HTTP median **8.663 ms**, P95 **10.030 ms** (range 8.336–10.060 ms).
+  - Single hosted icon read (`GET /api/v1/plugins/icons/{sha256}.{ext}`, 4,558 B PNG, post-restart): live HTTP median **2.367 ms**, P95 **2.553 ms** (range 2.118–3.789 ms; well within 20 ms target).
+  - Approval / listability gate: 0 approval changes, 0 unlisted plugins.
