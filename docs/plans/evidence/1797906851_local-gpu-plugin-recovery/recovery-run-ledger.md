@@ -1,6 +1,6 @@
 # 本机 GPU 推理插件异常恢复 — 执行与验证台账
 
-> Plan: [`1797906851_local-gpu-plugin-recovery.md`](../../1797906851_local-gpu-plugin-recovery.md)
+> Plan: [`1797906851_local-gpu-plugin-recovery.md`](../../archive/1797906851_local-gpu-plugin-recovery.md)
 > 隔离测试库：`gpu_plugin_recovery_test`（测试完成后已删除，未触碰主开发库 `annotation` 或生产库 `annotation_production`）
 > 隔离 Redis：`redis://127.0.0.1:6379/14`（测试完成后已清空）
 > 脱敏声明：本台账不包含任何私钥、节点令牌、数据库密码、业务原图或预签名 URL。

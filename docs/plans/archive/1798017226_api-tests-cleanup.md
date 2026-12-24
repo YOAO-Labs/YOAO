@@ -1,6 +1,6 @@
 # `apps/api/tests` 清理与命名治理计划
 
-> 状态：本地五个阶段与文档同步均已完成并验收通过（阶段二远端 CI `Pytest` job JUnit 核对与合入归档待推送至远端后完成）。五个阶段均在范围内。
+> 状态：五个阶段与文档同步均已完成，已通过 PR #273（`fd29dd781`）合入 `dev`，远端 CI（`Lint`、`Docs`、`Scripts`、`Pytest 1–3`、`Verdict`）全绿，现已归档。
 
 ## 目标与范围
 
@@ -24,7 +24,7 @@
 
 - 静态盘点基线：`dd0a108a2`，分支 `test/test-cleanup`。原盘点记录 383 个 Python 文件，其中 327 个 `test_*.py`、54 个辅助模块，另有 22 个非 Python 文件。原统计的 2,445 个测试定义不能代替 pytest 收集结果。
 - 已完成：候选文件盘点、关键行为抽查、调用方与 CI 选测规则审阅。尚未验证候选用例是否都有等价覆盖。
-- 执行记录：[api-tests-cleanup-run-ledger.md](evidence/1798017226_api-tests-cleanup/api-tests-cleanup-run-ledger.md)。当前进度：阶段一与阶段二已完成（`320` 文件 / `3,623` nodeid，`AAP_MODULE_DATA_ROLE_ACCEPTANCE` 残留归零，`skipif` 标记由 `55` 降至 `1`；远程 CI JUnit 待推送后复核），正在执行阶段三。
+- 执行记录：[api-tests-cleanup-run-ledger.md](../evidence/1798017226_api-tests-cleanup/api-tests-cleanup-run-ledger.md)。当前进度：阶段一与阶段二已完成（`320` 文件 / `3,623` nodeid，`AAP_MODULE_DATA_ROLE_ACCEPTANCE` 残留归零，`skipif` 标记由 `55` 降至 `1`；远程 CI JUnit 待推送后复核），正在执行阶段三。
 
 ## 各阶段共同验收
 
@@ -35,7 +35,7 @@
 - [ ] **核对 CI 层级。** 复用 `pytest_sharding.py` 按 CI 实际忽略项检查 PR 3 片和全量 4 片。先不传 `--include-tests` 验证日常覆盖，再验证变更文件回拉。原本常规 PR 执行的场景不得降为 `pr.full_only`、忽略或跳过。每个应执行项在相应层级只出现一次。
 - [ ] **检查改动。** 运行 `git diff --check`。证据不足时保留原用例，记录具体缺口，不将该项标为完成。
 
-本地从仓库根目录按[工作树隔离规则](../../.agents/skills/yoao-runtime/references/worktree-isolation.md)确认测试资源。以下为收集和分片验证示例；各批在同一入口下指定对应文件，测试报告不记录凭据。
+本地从仓库根目录按[工作树隔离规则](../../../.agents/skills/yoao-runtime/references/worktree-isolation.md)确认测试资源。以下为收集和分片验证示例；各批在同一入口下指定对应文件，测试报告不记录凭据。
 
 ```sh
 pnpm dev:worktree -- doctor --mode test
@@ -274,14 +274,15 @@ pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python 
 ## 文档与收尾
 
 - [x] 在 `YOAO-Labs/YOAO-Docs` 的 `dev/testing` 同步命名、删除判据、守卫行为及隔离验证方式。纯测试整理无用户可见变化，不修改 `CHANGELOG.md`。
-- [x] 依照[计划归档规范](README.md)补充 `## Outcome`，列出落地提交、正式文档路径、覆盖变化、未解决项和执行记录链接。区分本地实际通过、条件跳过和远程 CI 结果。文件数与行数只作附录，不能替代行为验收。
-- [ ] 合入并确认不再约束后续工作后归档，同步更新指向本计划的链接。
+- [x] 依照[计划归档规范](../README.md)补充 `## Outcome`，列出落地提交、正式文档路径、覆盖变化、未解决项和执行记录链接。区分本地实际通过、条件跳过和远程 CI 结果。文件数与行数只作附录，不能替代行为验收。
+- [x] 合入并确认不再约束后续工作后归档，同步更新指向本计划的链接。
 
 ## Outcome
 
-- **基线与工作分支**：基于 `dd0a108a2`（分支 `test/test-cleanup`，当前改动位于本地工作区，尚未推送/合入）。
+- **落地提交**：`fd29dd781`（PR #273，基于 `dd0a108a2` 分支 `test/test-cleanup` 合入 `dev`）。
+- **Release milestone**：Not yet determined（纯测试与 CI 守卫治理，无独立发版要求）。
 - **正式文档与台账**：
-  - 执行记录与全量处置台账：[api-tests-cleanup-run-ledger.md](evidence/1798017226_api-tests-cleanup/api-tests-cleanup-run-ledger.md)
+  - 执行记录与全量处置台账：[api-tests-cleanup-run-ledger.md](../evidence/1798017226_api-tests-cleanup/api-tests-cleanup-run-ledger.md)
   - 开发者测试文档：`third-party/YOAO-Docs/dev/testing.md`（同步了命名约定、清理判据、本机 `psql` 隔离授权验收、`test_project_pagination.py` 引用以及 `check_api_test_hygiene.py` 门禁说明；纯测试整理未修改 `CHANGELOG.md`）。
   - 活动技能与未完成计划同步：`.agents/skills/yoao-backend-boundaries/references/inference-lifecycle.md`、`.agents/skills/yoao-dataset-storage/SKILL.md`、`.agents/skills/yoao-online-learning/SKILL.md`、`docs/plans/1797568504_runtime-governance-cleanup.md`、`docs/plans/1797590641_yoao-personal-desktop.md`。
 - **覆盖变化与分层核对**：
@@ -292,5 +293,5 @@ pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python 
 - **验证结果区分**：
   - **本地隔离实跑通过**：全部阶段二迁移/授权/角色审计用例、阶段三 43 个改名/拆分/受影响文件、阶段四改写/合并/改名文件及调用方、`test_pytest_sharding.py`（6 passed）、`check_api_test_hygiene.py`（0 blocking, 0 advisory）、`test_check_api_test_hygiene.py`（3 passed）、`plan-ci.test.mjs`（12 passed）、`check-workflow-names.mjs --strict` 与 `git diff --check`。临时隔离容器（`yoao-cleanup-pg`、`yoao-cleanup-redis`）与 `/tmp/yoao-cleanup-bin` 已在验收后销毁。
   - **条件跳过**：常规 PR 层仅余 1 个既有的非本次引入的条件跳过项；CI 忽略列表维持 5 个 `test_gpu_*` 与 1 个需要 `CREATEROLE` 的 `test_project_role_audit.py`（本地已在隔离 `CREATEROLE` 库实跑 4/4 通过）。
-  - **未解决项（远端 CI）**：本分支尚未推送至远端，阶段二在远端 GitHub Actions `Pytest` job 中通过 JUnit 核对授权测试实际执行结果以及合入后归档计划仍待推送与合并时完成。
+  - **远端 CI 结果**：PR #273（`fd29dd781`）在 GitHub Actions 的 `Lint`、`Docs`、`Scripts`、`Pytest 1`、`Pytest 2`、`Pytest 3`、`Verdict` 等检查全部 `SUCCESS` 并已合入 `dev`（按 PR Checks 结论归档，未另行下载 JUnit XML 逐项复查授权测试条目）。
 - **附录（文件与用例数变化，不替代行为验收）**：基线 `327` 测试文件 / `3,636` 参数化 nodeids（`pr_regular`: `3,155`、`pr_full_only`: `343`、`ci_ignored`: `138`）→ 复审后 `324` 测试文件 / `3,628` 参数化 nodeids（`pr_regular`: `3,147`、`pr_full_only`: `343`、`ci_ignored`: `138`；Full 4-shard `[79, 66, 85, 88]`，PR 3-shard `[116, 98, 93]`）。

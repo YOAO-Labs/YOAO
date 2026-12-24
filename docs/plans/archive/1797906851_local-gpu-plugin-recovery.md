@@ -1,23 +1,23 @@
 # 本机 GPU 推理插件异常恢复
 
-> Status: implemented（PR1–PR5 代码、迁移、契约、文档与隔离层自动化验证已完成；双 GPU 真机整机 `reboot` 验收与存量实机接管演练待维护者批准维护窗口后执行）。
+> Status: implemented (archived)（PR1–PR5 代码、迁移、契约、文档与隔离层自动化验证已通过 PR #270 / `0f8760c75` 合入 `dev`；双 GPU 真机整机 `reboot` 验收与存量实机接管演练留待维护窗口顺带复核）。
 > Release milestone: Not yet determined（由维护者另行确定，不从时间戳或切片顺序推断版本号）。
 > Execution ledger: `docs/plans/evidence/1797906851_local-gpu-plugin-recovery/recovery-run-ledger.md`（实施首次运行创建，仅记录脱敏证据；私密回执留存于未跟踪运行目录）。
 
 ## 现状复核与范围判定（Promotion Gate 审计结论）
 
-基于仓库当前提交（Alembic 迁移头 [`0572_multimodal_dataset_source_intake.py`](../../apps/api/alembic/versions/0572_multimodal_dataset_source_intake.py)）、`CHANGELOG.md` Unreleased 记录及既有插件计划的现状核对结果如下：
+基于仓库当前提交（Alembic 迁移头 [`0572_multimodal_dataset_source_intake.py`](../../../apps/api/alembic/versions/0572_multimodal_dataset_source_intake.py)）、`CHANGELOG.md` Unreleased 记录及既有插件计划的现状核对结果如下：
 
-- **工作树与环境约束**：当前检出无冲突未提交修改；本机主开发环境已启用存储配置守卫（见 [1797909786_primary-dev-storage-guard.md](1797909786_primary-dev-storage-guard.md)）。实施期间所有数据库迁移与故障注入测试必须绑定独立临时测试库，严禁触碰日常开发库；真机整机重启验收须在获准维护窗口的隔离双 GPU 主机上执行，不得擅自重启共享开发宿主机。
+- **工作树与环境约束**：当前检出无冲突未提交修改；本机主开发环境已启用存储配置守卫（见 [1797909786_primary-dev-storage-guard.md](../1797909786_primary-dev-storage-guard.md)）。实施期间所有数据库迁移与故障注入测试必须绑定独立临时测试库，严禁触碰日常开发库；真机整机重启验收须在获准维护窗口的隔离双 GPU 主机上执行，不得擅自重启共享开发宿主机。
 - **既有能力与缺口确认**：
   - `POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger` 已提供整卡紧急重置入口，但会清空整张物理卡账本，不核验宿主机跨开机事实，也不自动拉起新容器或保留原池接流开关，不能替代单安装无感恢复。
-  - [插件操作计划 F02](archive/1797742476_plugin-operations-and-recovery.md) 已落地同一次开机内本机 CPU `uv_venv` 进程的 `PluginProcessExit` 恢复，但显式排除了 GPU 与容器模式。
+  - [插件操作计划 F02](1797742476_plugin-operations-and-recovery.md) 已落地同一次开机内本机 CPU `uv_venv` 进程的 `PluginProcessExit` 恢复，但显式排除了 GPU 与容器模式。
   - 本次线上故障（本机重启后 YOLO 与 SAM3 平台状态仍为 `active`、健康 `error`、Docker `Exited (255)` 且历史收据无 `host_boot_id`）仍未被现有系统覆盖。
 - **触发条件与范围复核表**：
 
 | 条目                                                 | 复核结论 | 处理方式                                                                                           |
 | ---------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------- |
-| 本机 Runner 独占物理 GPU Linux 容器跨开机自动恢复    | 仍然成立 | P0 核心交付（PR1-PR5），沿用 [ADR-0180](../adr/0180-installable-inference-plugins.md) 终止证明要求 |
+| 本机 Runner 独占物理 GPU Linux 容器跨开机自动恢复    | 仍然成立 | P0 核心交付（PR1-PR5），沿用 [ADR-0180](../../adr/0180-installable-inference-plugins.md) 终止证明要求 |
 | 用户主动停止的实例重启后保持停止                     | 仍然成立 | 新增持久化 `desired_state` 与 `intent_revision`，与临时停流 `status = "disabled"` 解耦             |
 | 保留服务池、成员接流开关、权重、项目绑定与资产审批   | 需修代码 | 恢复前快照 `pool.enabled` 与 `member.traffic_state`，激活后按快照还原，跳过无条件开流辅助函数      |
 | 宿主机驱动随重启更新时原镜像重新校验 GPU 资格        | 需修代码 | 开放已提交离线终止凭证且镜像未变时的 `disabled` 状态重跑 `qualify`                                 |
@@ -214,9 +214,11 @@ trunk (dev)
 
 ## Outcome
 
-已完成 PR1–PR5 全部代码、合并前向数据库迁移（`bo0573`，[0573_local_gpu_plugin_recovery.py](../../apps/api/alembic/versions/0573_local_gpu_plugin_recovery.py)）、OpenAPI 与 Python SDK 契约同步、Web 插件市场三态治理界面以及正式文档更新（ADR-0180、`CHANGELOG.md` 与 `third-party/YOAO-Docs`）：
+- **Landed commits**：`0f8760c75`（PR #270，已合入 `dev`）。
+- **Release milestone**：Not yet determined。
+- **落地内容**：已完成 PR1–PR5 全部代码、合并前向数据库迁移（`bo0573`，[0573_local_gpu_plugin_recovery.py](../../../apps/api/alembic/versions/0573_local_gpu_plugin_recovery.py)）、OpenAPI 与 Python SDK 契约同步、Web 插件市场三态治理界面以及正式文档更新（ADR-0180、`CHANGELOG.md` 与 `third-party/YOAO-Docs`）。
 
-- **已完成自动化验证**（详见 [执行与验证台账](evidence/1797906851_local-gpu-plugin-recovery/recovery-run-ledger.md)）：
+- **已完成自动化验证**（详见 [执行与验证台账](../evidence/1797906851_local-gpu-plugin-recovery/recovery-run-ledger.md)）：
   - SDK 与协议契约层 `90 passed`（含 `test_plugin_offline_recovery.py`、`test_plugin_runtime_evidence.py`、`test_openapi_contract.py`）。
   - Inference GPU 与路由层 `83 passed`。
   - 前向迁移校验 `scripts/validate_migrations.py --json` 三阶段（`fresh` / `forward` / `snapshot_repair`）全部通过并完成零残留清理。

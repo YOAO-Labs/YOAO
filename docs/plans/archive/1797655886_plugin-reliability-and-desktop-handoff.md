@@ -1,6 +1,6 @@
 # YOAO 插件修复与优化：生产路径、故障恢复与桌面交接
 
-> Status: superseded (archived)。R1–R10、DB、H1–H3 的代码修复、自动化回归、PG16 迁移复验及 Run 2 双机实测已完成，详见[修复运行台账](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。未关闭项与后续插件体系简化已分别归口 [1797742476](1797742476_plugin-operations-and-recovery.md)、[1797906851](../1797906851_local-gpu-plugin-recovery.md) 与 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)，本计划不再单独继续验收。
+> Status: superseded (archived)。R1–R10、DB、H1–H3 的代码修复、自动化回归、PG16 迁移复验及 Run 2 双机实测已完成，详见[修复运行台账](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。未关闭项与后续插件体系简化已分别归口 [1797742476](1797742476_plugin-operations-and-recovery.md)、[1797906851](1797906851_local-gpu-plugin-recovery.md) 与 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)，本计划不再单独继续验收。
 
 用户从网页选定插件和项目后，试跑必须命中所选模型。升级中断后，平台能说明哪个版本正在接单。远端推理和训练必须能读到获准的真实样本。平台不能仅凭作业返回成功就卸载旧实例、释放训练槽或宣称网络已连通。
 
@@ -154,4 +154,4 @@ flowchart TD
 
 - Landed work: R1–R10、DB（`bo0571`，现已并入 `0001_baseline.py`）与 H1–H3 的代码修复、自动化回归及 Run 1 / Run 2 双机隔离实机复验已落地，详见 [repair-run-ledger.md](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。
 - Release milestone: Not yet determined
-- Superseded / Remaining work: 本计划多项前置入口（`lan` 档位、`TRAINING_LOCAL_PLUGINS_FILE`、手工数据通道面板等）已在后续架构中移除；剩余有效验收项已全部分流：物理宿主机重启归口 [1797906851](../1797906851_local-gpu-plugin-recovery.md) PR5；真实登记存储联调已在 [1797742476](1797742476_plugin-operations-and-recovery.md) F06 通过；上游 `YOAO-Plugins` 正式发行、全新生产/LAN Compose 及 P0/D0 联合验收与桌面交接归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)（W2–W5）。
+- Superseded / Remaining work: 本计划多项前置入口（`lan` 档位、`TRAINING_LOCAL_PLUGINS_FILE`、手工数据通道面板等）已在后续架构中移除；剩余有效验收项已全部分流：物理宿主机重启归口 [1797906851](1797906851_local-gpu-plugin-recovery.md) PR5；真实登记存储联调已在 [1797742476](1797742476_plugin-operations-and-recovery.md) F06 通过；上游 `YOAO-Plugins` 正式发行、全新生产/LAN Compose 及 P0/D0 联合验收与桌面交接归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)（W2–W5）。

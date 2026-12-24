@@ -1,6 +1,6 @@
 # 工作台视频、图片和点云验证记录
 
-[返回优化计划](../../1797424359_workbench-video-playback-performance.md)
+[返回优化计划](../../archive/1797424359_workbench-video-playback-performance.md)
 
 以下为 2026-12-16 的既有观察摘要，时间按 UTC+8 记录。未使用同一配置完成转发和局域网直连的配对测试。后续在此追加验证结果，保留每次运行的条件和限制。
 
