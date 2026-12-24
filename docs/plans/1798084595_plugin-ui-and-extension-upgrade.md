@@ -1,284 +1,186 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: draft (pending approval)。本计划未经维护者批准不授权实施，不分配发布版本，不替代正在收口的[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: in_progress（PR-U1 已完成并通过 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U2a–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
 >
-> 基线核对：`dev` 分支 `33adb8bfb`（2026-12-24）。相关约束见[插件能力边界研究](../research/51-plugin-capability-boundaries-and-ecosystem.md)与[3D AI 候选助手草案](backlog/2026-08-24-3d-ai-candidate-assistant-draft.md)。
+> 当前准入：W2-D 的单一清单已落地，正式制品与空缓存发行验收仍有未勾选项。W5 联合验收尚未通过。前置计划已有 `Outcome`，不等于所有验收完成。批准后仅 U1 和 U2a 可先行，其余按下图准入。
 
-## 目标与架构判断
+## 目标与边界
 
-本计划将 YOAO 的插件体系从「仅扩展后端推理/训练/格式执行」升级为**三层渐进式全栈扩展架构**，同时守住三条硬不变量：
+标注员可以在工作台调整插件参数、切换模型预设、打开质检面板，并在确认后采纳候选或修改属性。插件作者声明参数、模式和视图，不编写宿主画布代码。先验证只读质检，再开放写提案。
 
-1. **宿主垄断 60fps 核心画布循环与状态所有权。** 第三方插件不注入 Konva、Three.js 或 WebGPU 指针/渲染循环，也不绕过工作台前端直接写标注数据库。
-2. **变更必须经宿主提案流与撤销栈。** 任何插件产生的几何或属性修改，只能作为带 `source_revision` 的候选提案（`ProposalBundle`）或受控意图命令交由工作台前端校验、预览、入 Undo/Redo 栈并最终提交，彻底消除后台直接改库引发的画布覆盖竞态。
-3. **凭据与隔离按边界收敛。** 插件前端永远不持有用户 JWT、数据库 DSN 或内部服务地址。所有插件后端调用由 API 网关校验项目权限、插件启用状态与声明的方法白名单后代理转发。
+- **画布和编辑状态归宿主。** 插件不进入 Konva、Three.js 或 WebGPU 的指针、渲染循环，不注册新的顶层 `ToolId` 或每插件一个 `PanelId`。插件不能直接写标注库。工作台负责预览、确认和撤销，Labeling 负责最终授权、并发检查和事务提交。
+- **API 授权，Inference 出站。** API 校验用户、项目、任务和已冻结的安装声明。只有 [Inference](../../apps/inference/README.md) 打开已核准的后端端点并使用该实例的凭据。插件拿不到用户 JWT、数据库 DSN 或平台内部凭据，浏览器不直连插件。
+- **首版 RPC 只支持有冻结声明的 HTTP 推理插件。** 不新增 `workflow` 扩展点。格式插件仍走 stdio，训练器仍走执行器，主题只读静态资源，通知仍由内置驱动处理。直连服务不能仅凭实时 `/setup` 自行取得面板或 RPC 权限。
+- **展示不授予执行权。** 参数提示、预设名称、图标、面板及其动作都不能扩大模型能力、项目授权或任务可见范围。目录同步、安装、启用、实际执行和结果提交分别验收。依据[插件能力边界研究](../research/51-plugin-capability-boundaries-and-ecosystem.md)。
 
-### 代码基线核对（与早期调研的差异）
+## 交付顺序与依赖
 
-写计划前对当前仓库 `33adb8bfb` 的只读核对发现四项关键事实，直接决定后续切片范围：
-
-1. **`InteractiveToolBar` 已接入 `<SchemaForm>`。** `33adb8bfb` 已在 `apps/web/src/pages/Workbench/shell/InteractiveToolBar.tsx` 的「模型与参数」区渲染 `<SchemaForm>` 并持久化参数偏好（`interactiveParams.ts`）。当下缺的不是接入表单，而是声明式 `x-ui-scope`、`x-ui-placement`、`x-ui-widget` 控制项，用以替代 `interactiveParams.ts` 中硬编码的 `omitScoreThreshold` 特判和 `InteractiveToolBar.tsx` 中写死的 `exemplarConfidenceControl`。
-2. **服务池指纹尚未剥离 `x-ui-*` 提示字段。** `apps/inference/src/yoao_inference/pool_capability.py` 的 `_DISPLAY_ONLY_KEYS` 仅剥离 `label`、`title`、`description` 等基础键，未剥离 `x-ui-*`。若直接往 `/setup.params` 加 `x-ui-*`，相同模型的不同 UI 提示会破坏服务池准入指纹（`409 ml_backend_pool_capability_mismatch`）。PR-U1 必须先在 `pool_capability.py` 剥离 `x-ui-*`。
-3. **插件品牌图标链路已完成一半。** `apps/api/app/services/plugin_url_inspector.py` 已允许清单顶层 `icon` 字段并实现 `sanitize_and_encode_icon`，`remoteCatalogMerge.ts` 已优先读取 `remote.icon_data_url`。尚未闭合的是：`packages/python-sdk/src/yoao_inference_contract/plugin.py`、`format_adapter_contract.py` 和 `trainer_plugin.py` 因 `extra="forbid"` 仍拒绝 `icon` 字段；已安装实例未做内容寻址图标托管；`officialPluginCatalog.ts` 仍硬编码 14 个 `/plugin-icons/...` 路径（另有 7 个通知图标属于 W1b 内置出站驱动，不应一并删除）。
-4. **3D 交互原语已有独立触发门。** [3D AI 候选助手草案](backlog/2026-08-24-3d-ai-candidate-assistant-draft.md)规定必须先用本地算法闭环验证 3D 候选状态机并在 500 帧验证集证明收益，才开放远程 3D 模型协议。因此本计划的 `ui_modes[]` 仅绑定现有 2D/视频宿主提示原语（`point`、`interactive_box`、`scribble`、`exemplar`、`text`），不在 W5 后提前把 `3d_lasso` 等未验证端点塞进 `yoao-inference/v2`。
-
-### 架构选型对比（两个关键设计决策）
-
-1. **Dockview 插件面板标识（PR-U6）**：
-   - _备选方案 A_：为每个插件动态注册顶层 `PanelId`（如 `plugin:<id>:<panel>`）。缺点是 `workbenchLayoutSnapshot.ts` 的 `PANEL_IDS` 必须放宽为开放字符串，插件卸载、停用或切换项目时会污染用户已持久化的 `WorkspaceSnapshot` 和 5 组命名布局预设。
-   - _采用方案 B_：在 `PANEL_IDS` 中只新增**一个**宿主拥有的稳定面板 `"plugin-panel"`（`插件面板`，默认隐藏，仅当当前项目启用了声明 `workbench.inspector` 的插件时可用），内部承载该项目的插件面板切换与错误边界。布局快照格式、停靠/悬浮/重置和卸载清理全部保持单一 owner，零快照损坏风险。
-2. **工作台侧栏渲染形态（PR-U6 vs Track 3）**：
-   - _采用先声明式视图（`yoao-ui-view/v1`）、后按触发门开放沙箱 `iframe`（`WebviewView`）_。声明式视图复现 OpenCode GUI 的受控原语树思路，直接用 YOAO 原生 shadcn/Workbench 组件渲染（表单复用 `SchemaForm`），天然继承暗亮主题、紧凑密度和 WCAG 对比度，零额外内存与 XSS 风险。沙箱 `iframe` 与独立项目视图作为 Track 3 触发门控项，避免在没有真实消费方前先建一套空沙箱基础设施。
-
-## 交付顺序与依赖图
-
-本计划包含 **6 个可独立合入验证的 PR（PR-U1 至 PR-U6）** 与 **3 项触发门控后续方向（Track 3）**。其中 `PR-U1` 可在当前 `dev` 上立即独立推进，不依赖 W1–W5 收口；`PR-U2` 在 W2-D 单一清单落地后即可切出；`PR-U3` 至 `PR-U6` 在 W5 插件减法合验关闭后按序落地。
+共 8 个可独立验收的 PR。实线为前置条件，两条分支可以独立推进。虚线只标出后续评审入口，不授权实施。
 
 ```mermaid
 flowchart TD
-    Dev[当前 dev 基线 33adb8bfb] --> U1[PR-U1 Schema UI 提示与指纹隔离]
-    W2D[1797924354 W2-D 单一清单] --> U2[PR-U2 清单图标托管与硬编码清理]
-    W5[1797924354 W5 联合验收] --> Gate{W5 减法收口}
-    U1 --> U3[PR-U3 推理 ui_modes 协议与语义图标词表]
-    U2 --> U3
-    Gate --> U3
-    U3 --> U4[PR-U4 工作台工具预设切换器]
-    U2 --> U5[PR-U5 清单 ui 声明与受控 RPC 代理]
-    Gate --> U5
-    U5 --> U6[PR-U6 宿主 plugin-panel 与声明式视图桥]
-    U6 -.触发门.-> T2B[Track 3a 沙箱 iframe 面板]
-    U6 -.触发门.-> T3[Track 3b 独立项目视图路由]
-    U4 -.3D 500帧门.-> T3D[Track 3c 3D 远程交互原语]
+    Dev[当前 dev 基线] --> U1[PR-U1 参数展示与指纹隔离]
+    W2D[W2-D 单一清单] --> U2a[PR-U2a 图标契约与制品迁移]
+    U2a --> U2b[PR-U2b 市场切换与静态资源清理]
+    Release[正式制品与空缓存验收] --> U2b
+    W5{W5 联合验收通过} --> U3[PR-U3 可执行推理预设]
+    U1 --> U3
+    U2b --> U3
+    U3 --> U4[PR-U4 预设选择与会话隔离]
+    U2a --> U5[PR-U5 只读 RPC 与任务授权]
+    W5 --> U5
+    U5 --> U6a[PR-U6a 布局升级与只读面板]
+    U6a --> U6b[PR-U6b 提案接受与并发写入]
+    U6b -.-> T3a[Track 3a 沙箱面板]
+    U6b -.-> T3b[Track 3b 独立项目视图]
+    U4 -.-> T3c[Track 3c 远程 3D 原语]
 ```
 
-### PR 清单、分支关系与审阅门禁
+- U2a 可以用固定源码构建的真实候选包验证。U2b 删除静态资源前，须从正式来源空缓存下载并验证含图标的制品，不能用本地源码覆盖代替。
+- U3、U5 开始前核对[前置计划的 W5 准入项](1797924354_plugin-simplification-and-marketplace-unification.md)和[验证台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)。本机、双机或单项修复不替代发行、生产和 LAN 环境的合验。先行 PR 改动已验收制品时，重验受影响路径。
+- 框选 OCR 不作为 U3/U4 验收样例。若要支持，单独评审 OCR 输入与路由、文本属性映射、候选确认、保存和撤销，不通过放宽交互分割校验接入。
 
-| PR ID   | 目标                                                                | 依赖                   | 可修改范围摘要                                              | UI 交互审阅门禁          |
-| ------- | ------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------- | ------------------------ |
-| `PR-U1` | `SchemaForm` 的 `x-ui-*` 扩展与路由指纹剥离                         | `dev`（可独立建分支）  | `apps/inference`、`apps/web` Workbench、`YOAO-Docs`         | 是（工作台工具栏）       |
-| `PR-U2` | 清单 `icon` 统一契约、内容寻址托管与硬编码删除                      | `W2-D`                 | `packages/python-sdk`、`apps/api`、`apps/web` PluginMarket  | 是（插件市场卡片）       |
-| `PR-U3` | `yoao-inference/v2` 新增 `ui_modes[]` 与安全图标词表                | `W5`、`PR-U1`、`PR-U2` | `packages/python-sdk`、`apps/inference`、`apps/api` OpenAPI | 否                       |
-| `PR-U4` | 工作台 `ToolDock` / `InteractiveToolBar` 接入预设模式               | `PR-U3`                | `apps/web` Workbench、`YOAO-Plugins` 示例预设               | 是（工作台工具栏）       |
-| `PR-U5` | 清单可选 `ui` 块与项目级受控插件 RPC 代理                           | `W5`、`PR-U2`          | `packages/python-sdk`、`apps/api`、OpenAPI                  | 否                       |
-| `PR-U6` | Dockview `plugin-panel`、`yoao-ui-view/v1` 与 `WorkbenchHostBridge` | `PR-U5`                | `apps/web` Workbench、`apps/api`、`YOAO-Plugins` 示例面板   | 是（工作台侧栏与设计门） |
+## 共用验收与文档要求
 
-## 通用执行与文档要求
+- 在独立工作树和隔离环境验证。涉及数据库时先核实为一次性测试库。按需同步主仓、`Plugin-SDK`、`YOAO-Plugins` 和 `YOAO-Docs`，记录实际加载的提交、锁文件、wheel、包或镜像摘要。每个 PR 的 Unit、Live、对照和适用的维护者审阅均通过后才勾选。执行证据按[计划约定](README.md)写入本计划的独立台账，不含密钥或可重放地址。
+- 公开 API 或偏好模型变化（包括 U2a、U3、U5、U6a、U6b）当 PR 执行 `pnpm openapi:export`、`pnpm openapi:check`、`pnpm codegen`。更新受影响的快照、Web 类型和手写适配器。新增或删除操作时同步 `packages/python-sdk/api-coverage.toml`，在 `packages/python-sdk/` 运行 `.venv/bin/python scripts/generate_operation_catalog.py` 和 `.venv/bin/python -m pytest tests/test_openapi_contract.py`，另测契约和实际调用方。
+- Web 变更运行受影响单测、`pnpm --filter web typecheck` 和 `pnpm --filter web lint`，样式变更另跑 `pnpm --filter web lint:css-tokens`。U1、U2b、U4、U6a、U6b 以及其他可见改动须用新命名 `agent-browser` 会话操作真实控件，检查请求、控制台、刷新回读、键盘、明暗主题和紧凑布局。移除无用容器和嵌套卡片，提交临时截图供维护者审阅。
+- 性能阈值是拟定的拒收条件，不是实测结论。变更前后固定设备、浏览器、刷新率、数据、角色、缓存状态和构建模式。记录样本数、分布和实际完成的操作，失败、空结果或被跳过的请求不能作为更快的样本。波动大于判定差异时不判通过。
+- 实施 PR 同步 `CHANGELOG.md` 的 Unreleased 及受影响的 `YOAO-Docs` 用户、插件、API 和架构文档。公开 API 变化同步 `README.md`。不在实施前记录已交付结果。
 
-- 任何涉及 API 契约的 PR（`PR-U2`、`PR-U3`、`PR-U5`）必须在当 PR 内同步运行 `pnpm openapi:export`、`pnpm openapi:check`、`pnpm codegen`，更新 `packages/python-sdk/api-coverage.toml`、重新生成 SDK 操作目录并运行 `tests/test_openapi_contract.py`。
-- 任何涉及 `apps/web` 样式或组件的 PR（`PR-U1`、`PR-U2`、`PR-U4`、`PR-U6`）必须通过 `pnpm --filter web typecheck`、`pnpm --filter web lint`、`pnpm --filter web lint:css-tokens`，并在合入前用新命名 `agent-browser` 会话完成真实交互核验与临时截图审阅，落实设计门（禁止嵌套卡片样式）。
-- 每个 PR 同步更新 `CHANGELOG.md`（Unreleased）及受影响的 `YOAO-Labs/YOAO-Docs` 页面（`plugins/`、`user-guide/`、`api/`、`dev/concepts/`）。
+## PR-U1：参数展示与服务池指纹隔离
 
----
+**依赖：** 当前 `dev`，不等待 W5。**可见结果：** 插件能把常用参数放在工具栏主区，其他参数保留在「模型与参数」，未声明提示的插件和已有示例召回操作不变。
 
-## PR-U1：`SchemaForm` 的 `x-ui-*` 声明式提示与路由指纹隔离
+**修改范围：** `apps/inference/src/yoao_inference/` 的 `capabilities.py`、`pool_capability.py`、`health.py` 及相关测试；`apps/web/src/pages/Workbench/` 的 `components/SchemaForm/`、`state/interactiveParams.ts`、`state/useMLCapabilities.ts`、`state/shell/useWorkbenchInteractiveAi.ts`、`state/useInteractiveAI.ts`、`shell/InteractiveToolBar.tsx`、`shell/WorkbenchStageOverlays.tsx` 及相关测试。用 `YOAO-Plugins` 的真实模型声明验证。
 
-- [ ] **依赖**：当前 `dev` 基线（`33adb8bfb`），与 W2–W5 无阻塞冲突。
-- [ ] **修改文件**：
-  - `apps/inference/src/yoao_inference/pool_capability.py`
-  - `apps/inference/tests/test_pool_capability.py`（或对应既有单测）
-  - `apps/web/src/pages/Workbench/components/SchemaForm/index.tsx`
-  - `apps/web/src/pages/Workbench/components/SchemaForm/index.test.tsx`
-  - `apps/web/src/pages/Workbench/state/interactiveParams.ts`
-  - `apps/web/src/pages/Workbench/state/interactiveParams.test.ts`
-  - `apps/web/src/pages/Workbench/state/shell/useWorkbenchInteractiveAi.ts`
-  - `apps/web/src/pages/Workbench/shell/InteractiveToolBar.tsx`
-  - `apps/web/src/pages/Workbench/shell/InteractiveToolBar.test.tsx`
-- [ ] **核心契约与实现**：
-  - 在 `pool_capability.py` 的 `_canonicalize_schema_value` 中剥离全部 `x-ui-*` 键，确保 UI 呈现提示不影响服务池能力指纹与副本互换性。
-  - 在 `SchemaForm` 的 `JsonSchemaField` 中新增三个受控可选扩展字段，并保持未声明插件的既有渲染不变：
-    - `"x-ui-scope"?: ReadonlyArray<"point" | "interactive_box" | "scribble" | "exemplar" | "text" | "batch">`
-    - `"x-ui-placement"?: "primary" | "advanced"`（默认 `"advanced"`）
-    - `"x-ui-widget"?: "slider" | "segmented" | "select" | "switch"`
-  - 为 `segmented` 复用本地 `SegmentedControl`（严格遵守 `--sc-ctrl-h-sm` 与 `leading-none`），为 `switch` 复用本地语义开关控件；未知 `x-ui-widget` 值静默回退到基础类型控件，不做崩溃或任意组件查找。
-  - 在 `interactiveParams.ts` 提供 `partitionInteractiveParamsSchema(schema, { activePrompt })`，按 `x-ui-scope` 过滤并拆分为 `primarySchema` 与 `advancedSchema`；在 `InteractiveToolBar.tsx` 的 `renderPrimary` 中渲染 `primarySchema`，消除针对特定字段名的硬编码特判。
-- [ ] **可见结果**：推理插件在 `/setup.params` 标注 `x-ui-placement: "primary"` 和 `x-ui-scope: ["exemplar"]` 后，对应高频滑块或分段器直接出现在交互工具栏主区，切换为 `smart-point` 时自动隐藏，低频参数保留在折叠的「模型与参数」区内。
-- [ ] **Unit 验证**：
-  - 后端单测：两个除 `x-ui-scope` / `x-ui-placement` / `x-ui-widget` 外完全一致的 `/setup` 响应产出相同 `capability_fingerprint`。
-  - 前端单测：`SchemaForm` 四种 `x-ui-widget` 渲染与变更、非法扩展值回退、`partitionInteractiveParamsSchema` 作用域拆分与偏好读写保留。
-  - 静态门禁：`pnpm --filter web typecheck && pnpm --filter web lint && pnpm --filter web lint:css-tokens`。
-- [ ] **Live 验证（独立工作树 + 审阅门禁）**：启动真实 API 与本地推理插件，打开新命名 `agent-browser` 会话进入工作台，在 `smart-point`、`smart-box`、`exemplar` 间切换，确认主区参数随 `x-ui-scope` 显隐、修改后发出真实 `/interactive-annotating` 请求携带新参数、刷新页面偏好保持，且明暗主题和工作台紧凑密度下无布局溢出。提交截图等待维护者审阅。
-- [ ] **Perf 验证**：
-  - 指标与探针：工作台 `InteractiveToolBar` 切换工具时的 React commit 耗时（`performance.mark` 测量 20 次工具切换中位数）与 `filter/partition` 纯函数耗时。
-  - 对比基线：先在变更前 `dev` 同机测得中位数；失败阈值：工具切换中位耗时增加超过 `3ms` 或在 30 个参数 schema 下单次渲染超过 `16ms`。
+- [x] **提示来源。** 在所选模型的 `models[].params.properties` 字段描述符上读取 `x-ui-scope`、`x-ui-placement` 和 `x-ui-widget`。模型没有非空参数定义时才回退顶层 `params`，不合并两套同名字段。`x-ui-scope` 是提示族数组，首版只消费 `point`、`interactive_box`、`scribble`、`exemplar`；`text`、`batch` 留给相应入口，本 PR 不宣称已接入批量表单。
+- [x] **只拆展示。** `partitionInteractiveParamsSchema` 根据当前提示族产生主区和高级区视图，各自只带本区的 `required`。`x-ui-placement` 为 `primary` 或默认 `advanced`。`x-ui-widget` 为 `slider`、`segmented`、`select`、`switch`，复用本地控件。未声明、未知或与类型不符时保留基础控件和原有可编辑性，不动态查找组件。
+- [x] **请求和偏好独立于布局。** 继续按完整的有效参数契约解析默认值、只读字段、变体和已有偏好。显隐不改变必填约束或请求合法性。只合并本次编辑的字段，不能因另一分区没提交某个键而清空它。参数仍由 `useAiToolParamPrefs` 按后端保存。
+- [x] **保留示例召回会话。** 阈值控件可以复用渲染器，但 `exemplarThreshold` 仍由 `useInteractiveAI` 管理。普通参数默认值或历史 `score_threshold` 不进入示例召回。首次和重置后省略该键，修改时防抖重跑已有示例。没有提示的插件仍显示原主区控件且只显示一次。不把删除现有特判作为验收目标。
+- [x] **指纹只忽略展示注解。** 仅在参数 schema 的注解位置排除 `x-ui-*`，不得在通用递归函数中按前缀删除 `properties` 下的真实参数名、默认值对象、变体或其他业务键。上线前检查已冻结的池快照；若有旧提示参与哈希，先按 W2-U 做可核对的离线转换，保留真实能力差异，不自动重置池基线。
+- [x] **Unit。** 走 `/setup` 数据 → `extract_capabilities` → `capability_fingerprint` 和健康刷新。分别覆盖单模型回退、多模型、纯提示变化不改指纹、真实类型或枚举变化仍改指纹、同前缀参数名不丢失。覆盖四种控件、非法提示、跨分区保存以及 `useInteractiveAI.params.test.tsx` 的阈值省略、重跑与重置。
+- [x] **Live。** 真实插件在模型级声明一个主区参数。在 `smart-point`、`smart-box`、`exemplar` 间切换，检查 `/interactive-annotating` 的实际 `context`，刷新回读普通偏好。另用未声明提示的插件验证示例召回首次、拖动和重置请求，确认升级后原服务池成员仍可派发。
+- [x] **对照。** 同机切换工具 20 次，以用户触发至对应 React 提交完成为一个样本，分开记录纯分区函数耗时。中位耗时增加超过 3 ms，或 30 个参数下单次渲染超过 16 ms，拒收。
 
----
+## PR-U2a：图标契约、制品与存量迁移
 
-## PR-U2：清单 `icon` 统一契约、内容寻址托管与硬编码删除
+**依赖：** W2-D 单一清单。**交付结果：** 从清单、目录到已安装制品都能解析同一个已清洗图标。此步不删除静态资源。
 
-- [ ] **依赖**：[1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) 的 W2-D（单一 `manifest.json` 契约收敛）。
-- [ ] **修改文件**：
-  - `packages/python-sdk/src/yoao_inference_contract/plugin.py`
-  - `apps/api/app/modules/labeling/format_adapter_contract.py`
-  - `apps/api/app/schemas/trainer_plugin.py`
-  - `apps/api/app/services/plugin_icon_store.py`（新增：统一图标清洗与内容寻址存储）
-  - `apps/api/app/services/plugin_url_inspector.py`
-  - `apps/api/app/services/plugin_catalog_sync.py`
-  - `apps/api/app/api/v1/plugins.py`
-  - `apps/web/src/pages/PluginMarket/officialPluginCatalog.ts`
-  - `apps/web/src/pages/PluginMarket/remoteCatalogMerge.ts`
-  - `apps/web/public/plugin-icons/`（仅删除已迁移至清单托管的插件图标）
-  - `apps/api/openapi.snapshot.json`、`apps/web/src/api/generated/`、`packages/python-sdk/api-coverage.toml`
-- [ ] **核心契约与实现**：
-  - 在 `yoao-extension-manifest/v1` 各类清单（`inference`、`trainer`、`format_adapter`、`theme`）补齐可选字段 `icon: StrictStr | None`（仅允许包内相对路径，禁止 `..`、绝对路径、URL，仅允许 `.png`/`.webp`/`.svg`）。
-  - 在 `plugin_icon_store.py` 中以严格 XML 解析 + 元素/属性白名单替代正则黑名单清洗 SVG（仅允许安全图形原语与 `viewBox`/`fill`/`stroke`/`d`/`transform`，禁止 `script`、`foreignObject`、`image`、外链 `href`/`url()`、内联事件和 `<style>`）；PNG/WebP 校验魔数与 `<= 64 KiB` 上限。
-  - 目录同步与包安装时提取图标写入内容寻址目录，按 `GET /api/v1/plugins/icons/{sha256}.{ext}` 托管，响应头固定 `Cache-Control: public, max-age=31536000, immutable`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`。前端一律走 `<img src>`，禁止内联 `dangerouslySetInnerHTML`。
-  - 在 `RemoteCatalogPluginItemOut`、`PublicPluginCatalogStatusItem`、`ManageablePluginInstanceOut` 暴露 `icon_url`；删除 `officialPluginCatalog.ts` 中 14 个可安装插件的硬编码 `/plugin-icons/...` 映射，**保留** 7 个 W1b 内置出站通知驱动的静态图标资源。
-- [ ] **可见结果**：官方和第三方插件只要在 `manifest.json` 声明 `icon`，同步或安装后即在插件市场卡片、详情抽屉和已安装列表自动展示图标，新增插件不再修改前端主仓代码。
-- [ ] **Unit 验证**：
-  - 四类插件清单合法 `icon` 与非法路径（`../`、`https://`、`.gif`、超 64 KiB）测试。
-  - SVG 白名单清洗对抗用例（含 `<foreignObject>`、`<use href="https://...">`、大小写混淆 `OnLoad`、XML 实体炸弹）。
-  - OpenAPI 契约测试与 SDK 操作目录检查。
-- [ ] **Live 验证（独立工作树 + 审阅门禁）**：执行真实目录同步和本地第三方包预检安装，打开 `agent-browser` 访问 `/plugins`，检查市场卡片与详情抽屉图标均由 `/api/v1/plugins/icons/...` 返回 `200` 且带安全响应头，控制台零 404/CSP 错误，内置通知渠道图标仍正常显示。提交截图等待维护者审阅。
-- [ ] **Perf 验证**：
-  - 指标与探针：`GET /api/v1/plugins/remote-catalog` 与 `GET /api/v1/plugins/catalog-status` 响应体大小（bytes）和 P95 延迟（20 次请求）。
-  - 对比基线：变更前带内联 `icon_data_url` 的列表响应体积；失败阈值：切换到 `icon_url` 后列表 JSON 体积不降反增，或单图标静态响应 P95 超过 `20ms`。
+**修改范围：** `packages/python-sdk/src/yoao_inference_contract/plugin.py`、`yoao/_plugin_uv.py`；API 的 `plugin_url_inspector.py`、`plugin_catalog_sync.py`、`custom_plugin_catalog.py`、新增 `plugin_icon_store.py`、安装投影与 `api/v1/plugins.py`；格式包校验与暂存、训练器注册、个人主题偏好及相关迁移。同步 `Plugin-SDK` 的 JS/Python 校验和 `YOAO-Plugins` 的清单、构建、发布锁及离线交付流程。
 
----
+- [ ] **统一入口。** `yoao-extension-manifest/v1` 的 `inference`、`trainer`、`format_adapter`、`theme` 支持可选 `icon`。只允许包内规范相对路径及 `.png`、`.webp`、`.svg`；拒绝绝对路径、URL、路径穿越和符号链接越界。推理模型补齐 `InferenceExtensionManifestV1`、`_projected_fields()` 和 `PluginImageManifest` 到安装记录的投影。格式包预检与提交共用 `FormatAdapterManifestV1`。训练器的 `RegisterTrainerPluginRequest.manifest` 是字典，在 `services/trainer_plugins.py` 的注册校验处执行规则，不能只改外层 DTO。
+- [ ] **制品随清单交付。** 为 13 个官方映射对应的插件补齐声明与资源（4 个主题、6 个推理插件、2 个训练器、1 个格式插件）。不能只靠目录中的 `icon.*` 文件名探测。检查 `scripts/build-uv-packages.py` 产出的 ZIP 确实包含声明路径；对适用的 OCI、离线包和纯包安装明确图标字节来源及其与已核验制品的绑定。没有包文件的直连实例使用分类图标，不向任意地址取图。
+- [ ] **清洗与托管。** 读取时限制原始字节不超过 64 KiB，检查 PNG/WebP 魔数、格式与后缀。SVG 使用禁用 DTD 和外部实体的 XML 解析器，限定图形元素与安全属性，拒绝脚本、事件、样式、`foreignObject`、`image`、外链和 `url()`。用清洗后实际响应字节的 SHA-256 寻址，不替换原制品、目录内容或审批摘要。
+- [ ] **读路径。** 提供 `GET /api/v1/plugins/icons/{sha256}.{ext}`，只读取已发布的安全图标，限定 MIME，返回 `Cache-Control: public, max-age=31536000, immutable`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`。托管位置须支持部署中的 API 副本和重启恢复。安装记录按制品身份保留引用，不能按插件 ID 追随最新目录。
+- [ ] **迁移。** 为官方缓存、第三方 `CustomPluginCatalogEntryOut`、个人主题偏好、安装状态、可管理实例和各域管理投影提供 `icon_url`。一次性重新清洗存量 `icon_data_url` 或从已核验来源重建，不信任旧数据前缀。损坏项记录原因并使用分类图标。新引用可读后再切换快照，不能删除仍被安装或偏好引用的内容。U2a 同步现有消费者读取新字段，不新增长期双读路径。
+- [ ] **Unit。** 四类清单合法与非法路径、超限字节、伪装格式、事件大小写混淆、XML 实体、外链和非法节点；验证图标摘要、响应头、重复迁移、旧记录损坏、同 ID 不同制品、安装后目录升级及删除。
+- [ ] **Live。** 从固定候选构建并解包、预检、安装；分别同步官方目录、添加第三方 URL、安装个人主题和无目录的本地包。升级旧库、重启服务后回读图标字节与安装身份。记录包摘要、清单路径和实际消费结果。
+- [ ] **对照。** 记录迁移前后的 `GET /api/v1/plugins/catalog` 与 `/custom-catalog` 列表大小和延迟，区分空缓存和已同步快照。`/catalog-status` 原本不内联图标，不能作为移除 Base64 的体积基线。迁移改变原审批结论或导致已有插件不可列出即拒收。
 
-## PR-U3：`yoao-inference/v2` 新增声明式 `ui_modes[]` 与语义图标词表
+## PR-U2b：市场展示与静态资源清理
 
-- [ ] **依赖**：W5 合验关闭 + `PR-U1` + `PR-U2`。
-- [ ] **修改文件**：
-  - `packages/python-sdk/src/yoao_inference_contract/plugin.py`（或新增 `ui_modes.py` 导出）
-  - `apps/inference/src/yoao_inference/capabilities.py`
-  - `apps/inference/src/yoao_inference/pool_capability.py`
-  - `apps/api/app/api/v1/ml_backends.py`
-  - `apps/web/src/api/ml-backends.ts`
-  - `apps/api/openapi.snapshot.json`、`packages/python-sdk/api-coverage.toml`
-- [ ] **核心契约与实现**：
-  - 在 `yoao-inference/v2` `/setup` 响应新增可选数组 `ui_modes[]`（单后端上限 16 条），每条由强类型 Pydantic 模型 `InferenceUiModeV1`（`extra="forbid"`）校验：
-    ```json
-    {
-      "id": "ocr-line-box",
-      "label": "文字行框选 OCR",
-      "description": "拖框识别区域内文本并写入属性",
-      "prompt_family": "interactive_box",
-      "model_id": "ocr-e2e",
-      "default_params": { "text_score": 0.6 },
-      "default_output_geometry": "polygon",
-      "icon": { "kind": "host", "id": "smart-box" },
-      "suggested_hotkey": null
-    }
-    ```
-  - 边界校验（fail-closed）：
-    - `prompt_family` 仅接受当前宿主 2D/视频原语集合 `{"point", "interactive_box", "scribble", "exemplar", "text"}`；3D 原语暂不开放。
-    - `model_id` 必须命中同一 `/setup` 中已声明的 `models[].id`，且该模型必须声明 `is_interactive == true` 并包含对应的 `prompt_family`；不匹配条目在规范化阶段丢弃并写入 `warnings[]`，不污染有效能力。
-    - `default_params` 仅保留在目标模型 `params.properties` 中已声明且类型匹配的键。
-    - `icon` 采用受控标签联合：`{ kind: "host", id: WorkbenchToolIconId }`（引用 `WorkbenchToolIcon.tsx` 的固定语义词表）或 `{ kind: "plugin_svg", icon_url: string }`（仅允许来自本插件已通过 PR-U2 清洗的单色 SVG 托管地址）。
-  - `pool_capability.py` 明确排除 `ui_modes` 展示字段（`label`、`description`、`icon`、`suggested_hotkey`），避免展示文案差异阻断服务池副本复用。
-- [ ] **可见结果**：`/projects/{project_id}/ml-backends/{backend_id}/setup` 返回经过规范化与交叉校验的 `ui_modes[]`，非法引用自动降级为结构化 `CapabilityWarning` 而不中断普通推理。
-- [ ] **Unit 验证**：
-  - 合法多模式、超 16 条截断/拒绝、`model_id` 不存在、`prompt_family` 与模型不匹配、非法 `icon` 类型、含 3D 未开放原语拒绝。
-  - 服务池指纹单测：变更 `ui_modes[].label` 不改变 `capability_fingerprint`。
-  - OpenAPI 快照与 Python SDK 契约测试通过。
-- [ ] **Live 验证**：在隔离工作树用真实本地 RapidOCR 或 SAM 插件暴露 1 条 `ui_modes[]`，通过真实 API 调用 `/setup` 与 `/capabilities`，确认返回规范化条目；故意配置一条指向不存在 `model_id` 的脏条目，确认被过滤并在 `warnings[]` 报告原因。
-- [ ] **Perf 验证**：
-  - 指标与探针：`extract_capabilities` 规范化含 16 条 `ui_modes[]` 的 `/setup` 载荷单次耗时（pytest benchmark 1000 次循环平均）。
-  - 对比基线：无 `ui_modes[]` 时的 `extract_capabilities` 耗时；失败阈值：单次规范化增加超过 `1.0ms`。
+**依赖：** U2a，且对应正式制品已通过空缓存发行验收。**可见结果：** 市场卡片、详情抽屉和已安装列表展示核验过的图标，离线首次打开也有可用的默认展示。
 
----
+**修改范围：** `apps/web/src/api/plugins.ts`，`PluginMarket/` 下的 `officialPluginCatalog.ts`、`remoteCatalogMerge.ts`、`pluginMarketTypes.ts`、`CatalogPluginCard.tsx`、`PluginDetailView.tsx`、`ProjectAdminInstancesTab.tsx`、`PluginMarketPage.tsx`、超管实例表和个人主题入口；`apps/web/public/plugin-icons/`、`apps/web/scripts/sync-official-plugins.mjs` 和 `apps/web/package.json`。
 
-## PR-U4：工作台 `ToolDock` / `InteractiveToolBar` 接入声明式预设模式
+- [ ] **消费端。** 复用 `PluginBrandMark` 的 `<img>` 与分类图标回退，不内联 SVG 或 HTML。同步生成类型和手写接口。项目管理员与超管的不同数据源都必须携带安装身份对应的图标；纯包安装不以存在市场卡片为前提。未同步时使用已核验的随包资源，确无图标或加载失败才回退分类图标。
+- [ ] **删旧入口。** 逐项核对 13 个静态 `/plugin-icons/` 映射已有替代来源，再删除相应文件、旧复制脚本和 `sync:official-plugins` 命令。保留 7 个 W1b 内置出站通知驱动及其导入资源。不按目录整批删除。
+- [ ] **Unit。** 覆盖官方与第三方合并、个人主题、无目录安装、图标加载失败、旧版本与新目录同 ID、空缓存首屏和通知驱动。
+- [ ] **Live。** 使用正式下载源和全新缓存，验证离线首次打开、同步、安装、刷新、目录升级后，普通成员、项目管理员和超管看到的图标与对应制品一致。检查托管请求 200、响应头、无意外 404 或 CSP 错误，并审阅卡片、抽屉与实例页截图。
+- [ ] **对照。** 用 U2a 迁移前同一批有内联图标的非空目录作基线，每条列表请求 20 次，记录 JSON 字节数与 P95。`/catalog` 与 `/custom-catalog` 的内联数据未移除、对应体积未下降，或本机单图标实际读取 P95 超过 20 ms，拒收。另记录 `/catalog-status`，不要求它因新增 URL 而变小。
 
-- [ ] **依赖**：`PR-U3`。
-- [ ] **修改文件**：
-  - `apps/web/src/pages/Workbench/shell/ToolDock.tsx`
-  - `apps/web/src/pages/Workbench/shell/InteractiveToolBar.tsx`
-  - `apps/web/src/pages/Workbench/state/shell/useWorkbenchInteractiveAi.ts`
-  - `apps/web/src/pages/Workbench/state/useAiToolParamPrefs.ts`
-  - `apps/web/src/pages/Workbench/components/PluginMonochromeIcon.tsx`（新增：用 CSS `mask-image` 渲染 `plugin_svg` 单色图标，跟随 `currentColor`）
-  - 对应单测文件与 `YOAO-Plugins` 一条真实预设样例
-- [ ] **核心契约与实现**：
-  - 不新增 `ToolId`，不修改 `ImageStage.tsx` / Three.js / WebGPU 60fps 指针状态机。
-  - 当项目绑定的交互推理后端返回 `ui_modes[]` 时，在对应宿主工具（如 `smart-box`、`smart-point`）的悬浮子菜单及 `InteractiveToolBar` 顶部提供「预设模式」选择器。
-  - 选中预设模式时原子切换四项状态：宿主交互工具（`prompt_family`）、目标 `activeModelId`、`default_params` 覆写层（不破坏用户默认偏好，支持一键「恢复预设默认」）、`singleFrameOutputGeometry`。
-  - 快捷键冲突仲裁：`suggested_hotkey` 仅作为无冲突建议，永远不抢占宿主内置工具快捷键，且遵循现有 `1797769957_yoao-personal-hotkeys.md` 快捷键注册表。
-  - 图标渲染：`kind === "host"` 直接复用 `WorkbenchToolIcon`；`kind === "plugin_svg"` 通过 CSS `mask-image: url(icon_url)` + `background-color: currentColor` 渲染单色矢量，确保暗亮主题和激活态反白一致且无内联 DOM `<svg>`。
-- [ ] **可见结果**：标注员在工作台直接一键切到插件声明的「精抠 / 框选 OCR」等模式，获得原生 60fps 画布手感和候选预览/接受/撤销流，插件作者无需编写前端画布代码。
-- [ ] **Unit 验证**：预设切换原子同步 model/params/geometry、后端断开或切换项目时自动清除失效预设态、快捷键冲突不覆盖宿主键、单色图标降级回退到宿主默认图标。`typecheck`、`lint`、`lint:css-tokens` 全绿。
-- [ ] **Live 验证（独立工作树 + 审阅门禁）**：启动带真实 `ui_modes[]` 的本地推理插件，在 `agent-browser` 中打开工作台图片任务，从工具栏选择插件预设模式，画布交互生成真实候选，验证请求携带预设的 `model_id` 与 `default_params`，接受候选后回读落库并验证 `Ctrl+Z` 撤销正常；停用插件后刷新，工作台平滑回退无报错。提交截图等待维护者审阅。
-- [ ] **Perf 验证**：
-  - 指标与探针：画布指针移动帧率（在预设激活态下持续拖拽 3 秒的 `requestAnimationFrame` P95 帧间隔）。
-  - 对比基线：同一工作台非预设 `smart-box` 拖拽 P95 帧间隔；失败阈值：P95 帧间隔退化超过 `1.5ms` 或超过 `16.7ms`。
+## PR-U3：以实际执行能力约束 `ui_modes[]`
 
----
+**依赖：** W5 联合验收通过、U1、U2b。**交付结果：** 工作台读取的 `/setup` 和能力快照返回相同的有效模式与诊断，不能执行的模式不进入选择器。
 
-## PR-U5：清单可选 `ui` 块与项目级受控插件 RPC 代理
+**修改范围：** `packages/python-sdk/src/yoao_inference_contract/`、`apps/inference/src/yoao_inference/` 的能力提取和指纹、API 的 `schemas/ml_backend.py`、`api/v1/ml_backends.py`、`services/ml_interaction_proxy.py`，Web 的 `api/ml-backends.ts`、`components/ui/WorkbenchToolIcon.tsx`，以及 `Plugin-SDK` 与 `YOAO-Plugins` 的 SAM3 示例。
 
-- [ ] **依赖**：W5 合验关闭 + `PR-U2`。
-- [ ] **修改文件**：
-  - `packages/python-sdk/src/yoao_inference_contract/plugin.py`（及格式/通用扩展清单模型）
-  - `apps/api/app/schemas/plugin_ui.py`（新增：`PluginUiContributionV1`、`PluginRpcMethodV1`、`PluginUiViewV1`、`ProposalBundleV1`）
-  - `apps/api/app/services/plugin_rpc_proxy.py`（新增：鉴权、白名单校验、出站转发、尺寸与超时围栏）
-  - `apps/api/app/api/v1/plugin_ui_rpc.py`（新增路由挂载至 `router.py`）
-  - `apps/api/tests/test_plugin_ui_rpc.py`
-  - `apps/api/openapi.snapshot.json`、`apps/web/src/api/generated/`、`packages/python-sdk/api-coverage.toml`
-- [ ] **核心契约与实现**：
-  - 在 `yoao-extension-manifest/v1` 新增可选 `ui` 节（不新增顶层 `extension_point`，现有推理或工作流插件可按需声明）：
-    - `panels[]`（上限 4 个）：`id`、`title`（`<= 32` 字）、`slot: "workbench.inspector"`、`renderer: "declarative"`、`contexts: ("annotate:image" | "annotate:video" | "review:image" | "review:video")[]`、`initial_method: str`。
-    - `rpc_methods[]`（上限 16 个）：`name`、`read_only: bool`、`timeout_ms`（上限 `15000`）、`input_schema`、`output_kind: "ui_view" | "proposal_bundle" | "data"`。
-  - 新增项目级代理端点：
-    - `GET /api/v1/projects/{project_id}/plugin-ui/panels`：返回当前项目已启用且 `active` 的插件所声明的面板清单（不含内部 URL 或凭据）。
-    - `POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}`：
-      1. 核验当前用户是该项目有效成员（写意图方法按项目标注权限核验；审阅模式下拒收写提案）。
-      2. 核验 `installation_id` 属于已启用于该项目的 `active` 安装，且 `method` 在冻结清单的 `rpc_methods[]` 中。
-      3. 校验输入载荷 `<= 256 KiB` 并符合 `input_schema`，剥离任何调用方伪造的身份字段，由网关注入经核验的 `project_id` 与 `task_id` 上下文。
-      4. 使用平台托管凭据转发到该插件的 `POST /plugin-rpc/{method}`，严格限制响应体 `<= 256 KiB`、解析为 `PluginUiViewV1` 或 `ProposalBundleV1` 并做边界 Schema 校验（深度 `<= 4`、节点 `<= 200`、候选数 `<= 500`）。
-      5. **严禁**该代理直接修改 `annotations` 表；审计日志记录 `installation_id`、`method`、`actor_id`、`project_id` 与耗时/状态码。
-- [ ] **可见结果**：已启用插件可通过声明式清单把侧栏能力安全暴露给指定项目，未授权项目、停用插件、未声明方法、超限载荷与非法视图节点均在网关边界明确拒绝（403/404/422/504）。
-- [ ] **Unit 验证**：跨项目越权调用拒绝、未在项目启用拒绝、停用/卸载中插件拒绝、未声明 `method` 拒绝、响应超深度/超节点/含非法组件拒绝、上游超时 504、上游返回凭据头被剥离。OpenAPI 与 SDK 测试全绿。
-- [ ] **Live 验证**：在隔离工作树运行真实 API + 一个启用了 `POST /plugin-rpc/inspect` 的本地插件服务，用项目成员调用返回合法 `PluginUiViewV1`，用非项目成员与未启用项目调用确认 `403`，确认插件收到的请求不含平台用户 JWT。
-- [ ] **Perf 验证**：
-  - 指标与探针：代理网关本身开销（本地 echo 插件在回环下端到端延迟减去插件处理耗时，100 次请求 P95）。
-  - 对比基线：现有 `POST /projects/{id}/ml-backends/{id}/interactive-annotating` 代理开销；失败阈值：网关附加 P95 延迟超过 `15ms`。
+`yoao-inference/v2` 的 `/setup` 新增可选 `ui_modes[]`。首个真实示例使用 `sam3-interactive-seg` 的框提示和多边形输出：
 
----
+```json
+{
+  "id": "sam3-box-polygon",
+  "label": "框选分割",
+  "description": "拖框生成多边形候选",
+  "prompt_family": "interactive_box",
+  "model_id": "sam3-interactive-seg",
+  "default_params": { "simplify_tolerance": 1.5 },
+  "default_output_geometry": "polygon",
+  "icon": { "kind": "host", "id": "smart-box" },
+  "suggested_hotkey": null
+}
+```
 
-## PR-U6：工作台宿主 `plugin-panel`、`yoao-ui-view/v1` 渲染器与 `WorkbenchHostBridge`
+- [ ] **规范化一次。** 单后端最多 16 条，严格类型 `InferenceUiModeV1` 禁止额外字段。数组超限拒绝整组模式，单条不合法或 ID 重复则排除相关条目，均生成结构化 `CapabilityWarning`，不阻断普通模型能力。`/setup` 保留原参数 schema 和其他合法字段，只替换受控模式与诊断；`/capabilities`、刷新接口和健康快照复用同一校验，`BackendCapabilities` 显式声明新字段。不得只改 `extract_capabilities` 而让工作台继续读取未校验的模式。
+- [ ] **执行条件。** 目标必须是同一响应中明确声明的 `models[].id`，满足 `task == interactive_seg`、`is_interactive == true`，并同时支持提示、所需输入和输出几何。复用交互代理的能力判定，不放宽实际派发校验。`point` 需 `point_prompt`，`interactive_box` 需 `bbox_prompt`，`scribble` 需 `scribble_prompt`、`mask_prompt` 和原生 Mask 输出，`exemplar` 走现有示例召回。几何只支持 `polygon`、`mask`。`text` 走批量路径，跟踪器、OCR 和 3D 不在本次交互契约内。
+- [ ] **默认参数。** 只允许目标模型 `params.properties` 中可编辑且符合类型、枚举、范围的值。不得覆盖变体、模型身份、提示、输入来源、输出几何、会话凭据或示例召回专属阈值。无效覆盖不下发，并报告字段原因。
+- [ ] **图标与指纹。** `host` 仅引用 `WorkbenchToolIconId`。`plugin_svg` 只能引用平台能核对为当前安装制品所有的已清洗单色 SVG，由平台解析出同源 `icon_url`，不接受上游任意 URL。预设是请求构造提示，不是服务池执行能力；不将 `ui_modes` 加入路由指纹，实际模型、输入、输出和参数约束仍参与指纹。
+- [ ] **Unit。** 覆盖超限、重复 ID、未知模型、任务不符、缺输入、非法几何或默认值、越权图标和未开放提示。验证两个公开端点、强制刷新和 SDK 序列化结果一致，纯展示变化不改变指纹。以 `ocr-e2e` 和支持 `text` 的跟踪器为拒绝样例。
+- [ ] **Live。** 真实 SAM3 同时发布合法框选模式和错误模型引用。请求 `/projects/{project_id}/ml-backends/{backend_id}/setup` 与 `/capabilities`，核对有效条目、警告及保留的模型参数，再用合法模式发出一次真实交互请求。
+- [ ] **对照。** 固定同一份模型能力，分别用无模式和 16 条有效模式运行 1,000 次规范化，核对实际输出条目。单次平均新增耗时超过 1 ms 拒收。
 
-- [ ] **依赖**：`PR-U5`。
-- [ ] **修改文件**：
-  - `apps/web/src/pages/Workbench/layout/workbenchLayoutSnapshot.ts`
-  - `apps/web/src/pages/Workbench/layout/workbenchPanelRegistry.tsx`
-  - `apps/web/src/pages/Workbench/layout/WorkbenchDockWorkspace.tsx`
-  - `apps/web/src/pages/Workbench/shell/PluginInspectorHostPanel.tsx`（新增）
-  - `apps/web/src/pages/Workbench/components/DeclarativePluginView/index.tsx`（新增）
-  - `apps/web/src/pages/Workbench/state/useWorkbenchPluginBridge.ts`（新增）
-  - `apps/web/src/pages/Workbench/state/shell/buildWorkbenchLayoutProps.tsx`
-  - 对应单测及 `YOAO-Plugins` 一条真实端到端示例面板（如 OCR 结构化字段校对或质检规则面板）
-- [ ] **核心契约与实现**：
-  - 在 `PANEL_IDS` 新增唯一稳定面板 `"plugin-panel"`（标题「插件面板」，默认停靠右侧、默认隐藏；仅当当前项目 `GET .../plugin-ui/panels` 非空时出现在可添加面板列表中）。
-  - 实现 `DeclarativePluginView`（消费 `yoao-ui-view/v1` 闭合联合类型）：
-    - 允许的宿主原语节点：`section`、`kv_list`、`table`、`metric_row`、`form`（直接复用 `SchemaForm`）、`candidate_list`、`action_bar`、`alert`、`markdown`（复用现有安全 AST Markdown 渲染器，剥离原始 HTML）。
-    - 强制设计约束：平铺分区 + 细分割线，禁止嵌套卡片，遵循工作台 `13px/18px` 字体与 `--sc-*` 语义色；外部未知节点类型渲染降级提示并记录警告。
-  - 实现窄接口 `WorkbenchHostBridge`（`useWorkbenchPluginBridge.ts`）：
-    - **只读上下文快照**（仅在面板显式触发、切任务/切帧或选中项变化防抖后按需拉取，绝不接入 60fps 指针流）：`task_id`、`frame_index`、`source_revision`、`selected_annotation_id`、`selected_annotation_summary`、`classes`。
-    - **受控宿主意图命令**（全部由工作台状态机校验并纳入现有 Undo/Redo 栈）：
-      - `propose_candidates`：携带 `source_revision` 注入工作台现有虚线候选确认流；若用户在此期间已切帧或修改标注导致 `source_revision` 过期，宿主直接丢弃旧提案并提示「画布已变更，请重新生成」，彻底避免覆盖用户当前编辑。
-      - `patch_selected_attributes`：校验选中标注 ID 与乐观锁 `version`，经由工作台现有编辑事务与撤销栈落盘。
-      - `focus_annotation(id)`、`seek_frame(frame_index)`。
-      - `invoke_rpc(method, payload)`：走 PR-U5 代理端点，前端零直连插件地址。
-- [ ] **可见结果**：项目启用带 UI 声明的插件后，标注员可在工作台右侧打开「插件面板」，查看结构化检测/OCR/质检结果、点击定位画布标注或一键发起候选提案，在画布预览确认后统一入撤销栈并保存。卸载插件或切换无插件项目时，布局快照零报错、零残留。
-- [ ] **Unit 验证**：
-  - `WorkbenchLayoutSnapshot` 旧快照向后兼容（不含 `plugin-panel` 的存量用户偏好正常恢复）、卸载插件后自动隐藏面板且不破坏命名预设。
-  - `DeclarativePluginView` 所有节点类型渲染、超深度/未知节点安全降级、表单提交触发 `invoke_rpc`。
-  - `WorkbenchHostBridge` 竞态单测：发送 RPC 后立即修改画布/切帧，迟到的旧 `source_revision` 提案被拒绝而不覆盖当前画布；合法提案接受后可 `Ctrl+Z` 撤销。
-  - `pnpm --filter web typecheck && pnpm --filter web lint && pnpm --filter web lint:css-tokens`。
-- [ ] **Live 验证（独立工作树 + 审阅门禁）**：启动真实 API、本地示例插件与前端，在 `agent-browser` 中验证完整链路：打开「插件面板」→ 拉取当前任务分析视图 → 点击 `focus_annotation` 选中画布目标 → 触发 `propose_candidates` 在画布呈现候选 → 接受并刷新回读 → `Ctrl+Z` 撤销 → 制造竞态（请求返回前切到下一任务）确认旧提案被丢弃 → 在市场停用插件后回到工作台确认面板自动收起且布局正常。检查 UI 设计门并提交截图等待维护者审阅。
-- [ ] **Perf 验证**：
-  - 指标与探针：含 200 个节点的 `DeclarativePluginView` 首次挂载耗时，以及面板打开状态下的画布平移/缩放 P95 帧间隔。
-  - 对比基线：未打开 `plugin-panel` 时的画布平移/缩放 P95 帧间隔；失败阈值：200 节点面板挂载超过 `50ms`，或画布交互 P95 帧间隔退化超过 `1.5ms`。
+## PR-U4：预设选择、路由绑定与会话失效
 
----
+**依赖：** U3。**可见结果：** 从 `ToolDock` 子菜单或 `InteractiveToolBar` 选择「框选分割」，请求发往声明该模式的后端，候选仍走原生确认和撤销流程。
 
-## Track 3：触发门控后续演进（当前不排期、不授权实施）
+**修改范围：** `Workbench/` 的 `shell/ToolDock.tsx`、`shell/InteractiveToolBar.tsx`、`state/useBackendRouting.ts`、`state/useMLCapabilities.ts`、`state/useInteractiveAI.ts`、`state/shell/useWorkbenchInteractiveAi.ts`、模型与参数偏好、工具图标及对应测试。不改画布指针循环。
 
-以下三项能力只有在对应业务触发门明确满足并通过评审后，才单独拆出实施计划，避免在无真实消费方时提前引入复杂隔离或协议债务：
+- [ ] **选择是一次状态变更。** 在当前项目内绑定 `backend_id + mode_id + model_id`，同时确定提示工具、临时参数覆盖和有效输出几何。选择前核对后端仍可用，模型仍属于该后端；若不匹配则退出预设并提示，不得静默换到首个模型或其他后端继续使用原预设名。服务池内实际副本仍由平台路由选择。
+- [ ] **按上下文筛选。** 图片和视频当前帧沿用各自已有的事件。笔迹仅在图片选中已保存、未锁定且可精修的原生 Mask 时开放。精修要求同时满足当前提示输入、`mask_prompt` 与 `mask`。示例召回按实际 `output` 与 `output_geometry` 判定，不能展示会被请求层改写为另一几何的预设。视频不展示笔迹或独立文本模式。
+- [ ] **偏好和并发。** 预设参数覆盖普通偏好，预设内临时编辑优先，恢复预设默认只清除临时编辑，退出后恢复用户偏好。切换预设或有效参数、后端停用、能力失效、切项目时更新会话代次，复用 `cancel()` 作废在途请求、待确认候选、重试、缓存和精修输入。即便模型、提示和几何都没变，也不能接收旧响应。
+- [ ] **呈现。** 复用宿主工具图标，单色托管图标使用 CSS `mask-image` 和 `currentColor`，失败回退宿主图标。`suggested_hotkey` 仅作建议，遵循[个人快捷键计划](1797769957_yoao-personal-hotkeys.md)，不覆盖固定键、用户绑定或另起监听器。
+- [ ] **Unit。** 两个后端有同名模型、同模型两个模式只差参数、旧响应晚到、重新选择原模式、停用和切项目、视频与精修条件变化、恢复偏好、图标加载失败及按键冲突。
+- [ ] **Live。** 在图片和视频当前帧分别检查真实请求地址、`context.model_id`、展开的参数与几何。接受并回读候选，验证撤销和重做。请求期间切换同模型预设，确认旧候选不可接受；停用后刷新，普通工具仍可用。
+- [ ] **对照。** 同一任务、同一模型，普通 `smart-box` 和预设各持续拖拽 3 秒，记录实际指针事件和 `requestAnimationFrame` P95 帧间隔。在固定 60 Hz 环境下，退化超过 1.5 ms 或超过 16.7 ms 拒收。
 
-1. **Track 3a — 沙箱 `iframe` 面板（`renderer: "webview"`）**
-   - _触发门_：至少 1 个真实插件的交互需求被确认无法由 `yoao-ui-view/v1` 表达（如自定义光谱曲线、交互式医疗窗宽曲线编辑器）。
-   - _前置安全契约_：预构建静态产物经清单 SHA-256 校验，由独立非同源沙箱域挂载（`sandbox="allow-scripts"`，**禁止** `allow-same-origin`），CSP 固定 `default-src 'none'; connect-src 'none'`，仅通过 `MessageChannel` 暴露与 PR-U6 完全相同的 `WorkbenchHostBridge` 窄接口。
-2. **Track 3b — 独立项目视图路由（`slot: "project.view"`）**
-   - _触发门_：出现非 2D/3D/视频标准画布的垂类标注/审核场景（如多轮对话排序、海量图库瀑布流筛选）。
-   - _前置边界_：挂载在 `/projects/:projectId/extensions/:pluginId`，仅通过平台公开批量提案与审核 REST API 落库，复用现有 RBAC 与审计账本。
-3. **Track 3c — 3D 远程交互原语（`3d_lasso`、`3d_click_autofit`、`2d_to_3d_transfer`）**
-   - _触发门_：严格受[3D AI 候选助手草案](backlog/2026-08-24-3d-ai-candidate-assistant-draft.md)约束，必须先交付本地 3D 候选状态机并在 500 帧验证集证明远程模型收益，再扩展 `yoao-inference/v2` 的 `prompt_family` 集合。
+## PR-U5：只读面板声明与任务级 RPC
+
+**依赖：** W5 联合验收通过、U2a。**交付结果：** 项目成员只能对自己可见的任务获取已授权插件的只读质检视图。本 PR 不接收候选或属性修改。
+
+**修改范围：** 主仓共享推理契约、`Plugin-SDK` 的 JS/Python 清单与服务端认证、`YOAO-Plugins` 示例插件；API 的 `plugin_url_inspector.py`、安装投影与观察、`schemas/plugin_ui.py`、`services/plugin_rpc_proxy.py`、`api/v1/plugin_ui_rpc.py` 和 `assembly/modules/` 的路由声明；`apps/inference` 的受控操作、端点、传输与相应权限配置。覆盖本机和独立 Inference 部署。
+
+- [ ] **声明与冻结。** 只对 `extension_point: inference` 开放 `yoao-extension-manifest/v1.ui`。同步顶层白名单、严格模型、OCI/uv 投影、预检、安装批准与重启后的读取。安装时冻结面板、方法和制品身份；升级重新核准。无冻结授权的直连安装不展示面板。实时声明不能替换已批准的方法。
+- [ ] **只读类型。** `panels[]` 最多 4 个，包含唯一 `id`、不超过 32 字的 `title`、`slot: workbench.inspector`、`renderer: declarative`、非空 `contexts`、可调用的 `methods` 和 `initial_method`。上下文仅 `annotate:image`、`annotate:video`、`review:image`、`review:video`。`rpc_methods[]` 最多 16 个，方法名唯一且为单段受控标识，`0 < timeout_ms <= 15000`，声明有界 `input_schema`。首版仅允许 `read_only: true` 与 `output_kind: ui_view`。面板只能引用已声明的只读方法，初始方法必须属于本面板。拒绝任意 `data`、写意图、外部 schema 引用和未声明动作。
+- [ ] **发现。** `GET /api/v1/projects/{project_id}/plugin-ui/panels` 返回可用安装的公开面板、安装修订与适用上下文，不返回地址、凭据或内部配置。复用 `MLBackendService` 和项目可用性规则，区分个人版按需可用与团队版显式授权。显式禁用、池或成员停派、卸载中、模态不符均不可用。发现结果不是调用授权。
+- [ ] **请求。** `POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}` 的宿主信封包含 `task_id`、适用的 `video_segment_id`、`frame_index`、`panel_id`、安装修订和独立 `input`。身份从认证会话解析。服务端验证任务归属和 `task_access.assert_task_visible`、任务阶段、批次与分配、视频分段和帧范围、当前用户权限及适用的 API Key scopes。根据实际任务和允许的上下文核对面板、方法与安装修订，不能信任客户端自报审核模式。必要的选中项摘要从有权读取的任务数据构建，不转发任意前端快照或伪造身份。
+- [ ] **执行。** API 只提交有类型的操作和授权上下文，不解密后端令牌、不接收任意目标 URL。Inference 按确切安装与修订打开端点，执行现有网络策略和实例认证，固定调用 `POST /plugin-rpc/{method}`。方法不能拼接任意路径或重定向。只读视图不得借此触发模型执行、GPU 加载或生命周期命令；需要推理时另走已有模型执行准入。停用阻止新请求，排空跟踪已准入调用，超时不等于已停止，不自动重放。
+- [ ] **返回。** 请求和响应各限 256 KiB，读取时执行限制。按 U6a 所列闭合节点契约校验 `yoao-ui-view/v1`，深度不超过 4、总节点不超过 200。递归验证表单、动作栏及嵌套节点的方法引用，禁止只读视图返回提案或写动作。不透传请求凭据、上游头或原始错误体。返回前重新检查账号、任务可见性、安装可用性和修订，撤权或停用后丢弃结果。审计记录操作者、项目、任务、安装修订、方法、耗时和结果，不记录敏感内容。
+- [ ] **Unit。** 覆盖非成员、跨项目、同项目他人任务、失效分段、伪造身份、审核嵌套写动作、错误初始方法、未声明方法、无授权直连、在途撤权和停用。验证不可见任务返回 404、权限不足 403、过期修订 409、非法输入 422、超限请求 413、非法上游响应 502、超时 504，拒绝路径不泄漏上游凭据或写标注。
+- [ ] **Live。** 从实际安装包启用只读 `inspect` 面板，经过真实 API 和独立 Inference 请求质检视图。对比获准任务与同项目不可见任务、另一项目、审核任务和停用中实例。核对插件只收到允许的上下文及本实例认证，没有用户 JWT；验证超时、迟到结果和卸载排空。
+- [ ] **对照。** 用同一只读检查、载荷和连接状态采样 100 次，分开记录 API 授权、Inference 出站和插件处理耗时。以每次端到端耗时减当次插件处理耗时计算附加 P95，超过 15 ms 拒收。不得用不同推理工作的总耗时相减。
+
+## PR-U6a：布局协议升级与只读质检面板
+
+**依赖：** U5。**可见结果：** 在适用项目和任务中打开右侧「插件面板」，查看质检结果、定位标注或跳转视频帧。停用插件不破坏用户的布局与命名预设。
+
+**修改范围：** API 的 `modules/identity/workbench_workspace.py`、`preference_models.py`、偏好读写及生成类型；工作台的 `layout/workbenchLayoutSnapshot.ts`、`workbenchLayoutPresets.ts`、`workbenchPanelRegistry.tsx`、`workbenchLayoutExecutor.ts`、`WorkbenchDockWorkspace.tsx`，`state/useWorkbenchWorkspaceLayout.ts`、`useWorkbenchNamedPresets.ts`、`state/shell/buildWorkbenchLayoutProps.tsx`；新增 `PluginInspectorHostPanel`、`DeclarativePluginView` 和 `useWorkbenchPluginBridge`，配套真实质检示例。
+
+- [ ] **协议升级。** Dockview 引擎仍为 `dockview@8`，宿主快照 `schemaVersion` 从 8 升到 9。前后端统一新增唯一 `plugin-panel`，面板集合从 12 个变为 13 个，`returns` 上限从 11 增至 12。同步检查分组、分支、节点、返回索引、锚点、最大化路径及可见性规则。旧版本仍严格验证原集合；保留 64 KiB、树深和最多 5 个命名预设的约束。
+- [ ] **迁移与恢复。** 旧快照 1–8 按各自版本升级，版本 8 已有 `track-workbench`，不能重复插入。新面板只出现一次，默认放在隐藏的 `parking`，首次打开停靠右侧。当前布局与命名预设都要能迁移和写回，保留预设修订检查、损坏或更新格式只读恢复、切换上下文前的原属写回。无插件、无匹配上下文、3D 或卸载时仅隐藏，不从快照删除，不把项目可用性写成个人偏好。
+- [ ] **视图。** 只在当前上下文有可用面板时显示入口。内部按安装与面板切换并隔离渲染错误。U5 与 Web 共用 `yoao-ui-view/v1` 的闭合类型：`section`、`kv_list`、`table`、`metric_row`、`form`、`action_bar`、`alert`、`markdown`。表单复用 `SchemaForm`，Markdown 只用安全 AST，不执行原始 HTML 或加载任意外部资源。网关拒绝非法视图，客户端遇到不兼容视图只显示错误并允许重试，不执行其动作。
+- [ ] **只读桥。** 面板打开时按需获取上下文，切任务、切帧或选择变化立即作废旧请求，防抖只用于发起新请求。关闭、切换用户或安装失效后停止更新。只允许用户触发的 `focus_annotation`、`seek_frame` 和只读 `invoke_rpc`，目标必须在当前可见范围，导航复用离开和草稿保护。定位和跳帧不入编辑历史。不得订阅指针流、自动执行返回动作或显示采纳入口。
+- [ ] **Unit。** 覆盖旧快照、最大布局、停靠与悬浮、命名预设、旧客户端读取新快照、损坏数据和并发偏好写入。所有节点验证键盘行为、错误隔离、超限拒绝及表单提交。覆盖从有插件项目切到无插件项目再返回、同任务快速切帧和迟到响应。
+- [ ] **Live。** 用旧用户偏好打开真实质检插件，切换两个面板、定位标注、跳帧、浮动再停靠、保存预设。刷新并独立回读 API，验证当前快照和命名预设。切到审核模式、无插件项目并停用插件，入口和内容正确收起，原预设未丢失，无标注写请求。审阅平铺分区、焦点和工作台密度。
+- [ ] **对照。** 200 个实际渲染节点的首次挂载超过 50 ms，或与同画布关闭面板相比，平移、缩放 P95 帧间隔退化超过 1.5 ms，拒收。
+
+## PR-U6b：提案确认、并发写入与撤销
+
+**依赖：** U6a 的只读面板、布局迁移和任务级授权验收通过。**可见结果：** 标注员主动请求候选或属性差异，预览并确认后才提交。过期结果不能覆盖当前编辑，已接受的结果可撤销、重做。
+
+**修改范围：** 扩展 U5 的共享清单、SDK、网关与 Inference 操作；API `schemas/plugin_ui.py`、Labeling 的创建、属性更新、采纳与历史恢复入口；Web `useWorkbenchPluginBridge`、`DeclarativePluginView`、`state/useInteractiveAI.ts`、`state/shell/useWorkbenchHistoryAndAttributes.ts`、`state/useAnnotationHistory.ts`、图片和视频的候选接受路径、`hooks/useTasks.ts` 和 `api/tasks.ts`。同步真实插件示例。
+
+- [ ] **意图与授权。** 新增显式 `read_only: false`、`output_kind: proposal_bundle` 的提案方法。面板在冻结清单的 `proposal_methods` 中单独列出获准方法，不能与只读 `methods` 混用。宿主仅在有权标注时显示请求按钮，由用户主动触发，结果由宿主渲染为 `candidate_list` 或属性差异。初始方法仍只读，不能通过只读响应或嵌套动作发起提案。审核上下文从网关到界面都禁止提案和修改。复用当前任务的标注权限、可编辑状态、分配、锁、分段及项目交互开关。若需模型执行，走现有路由、输入授权、GPU 准入和结果来源校验，不用只读 RPC 承载推理。
+- [ ] **宿主拥有 `source_revision`。** 每次请求由宿主生成不可复用的请求标识，捕获账号会话、项目、任务、视频分段与帧、安装修订、选中标注 ID 与版本、当前编辑代次。请求开始后换任务、帧、分段、选中项、用户或插件，编辑、撤销、重做或收到影响当前输入的远端变更，都使旧快照失效。切走再切回也不可复用。插件只能回显标识，不能指定目标或新版本；宿主与发起时保留的快照比较，不能用客户端代次替代服务端版本检查。
+- [ ] **`ProposalBundleV1`。** 绑定请求标识和 `source_revision`，平台附加已核验的安装、制品、方法与输入来源。按 `kind` 区分 `propose_candidates` 和 `patch_selected_attributes`，禁止混装。前者含 1–500 个 ID 唯一的候选，遵守 256 KiB 上限；只接受当前图片或视频帧上工具允许的矩形及多边形。坐标按原图或原帧宽高归一化到 `[0,1]`，验证有限值、边界、正面积、类别及可编辑属性 schema。原生 Mask 只能引用经平台校验并签发采纳凭据的候选，拒绝插件自报 RLE、伪造来源或自签回执。后者仅含当前目标 ID、原始版本和允许修改的属性差异，不得修改几何、所属任务、锁或系统字段。
+- [ ] **两次检查。** 响应到达时及用户确认时分别核对宿主快照和当前权限。过期则移除旧预览，提示「画布已变更，请重新生成」。几何走虚线预览，属性展示修改前后差异。RPC 本身不写库，最终提交仍由 Labeling 在写事务中复核当前账号、可见性、可编辑性、任务锁、安装授权与原始版本。停用、撤权、冲突或来源不符不得写入。
+- [ ] **条件写与历史。** 属性更新以发起时的原始版本传 `If-Match`，不能用提交时新读到的版本替换；冲突 409 保留用户当前编辑，不入撤销栈。候选可选单项或多项，确认的集合使用同一个幂等键、同一事务，全部成功才记一条历史，失败整体回滚。复用采纳历史的结果版本、恢复凭据和重试语义。不得用循环调用多次创建伪装原子提交。超时先核对原操作结果，不重复写入；未获服务端确认不记成功、不在离线队列中盲重放。撤销、重做也做版本检查，插件停用后历史仍可读和恢复。
+- [ ] **Unit。** 覆盖请求后修改、预览后修改、切帧再返回、切任务或账号、切分段、切选择、丢锁、撤权、停用、审核嵌套动作、空或混合提案、越界几何、无效属性、伪造 Mask 回执。模拟另一用户在本地检查与提交间更新，验证 `If-Match` 冲突不覆盖、不入栈；验证批量部分失败回滚、重复确认幂等和历史恢复冲突。
+- [ ] **Live。** 真实图片与视频任务执行「打开面板 → 定位 → 请求 → 预览 → 选择 → 确认 → 独立回读 → 撤销 → 重做」。另测属性差异和第二会话抢先修改、请求中切任务、预览后切帧、插件停用。核对标注、版本、历史与审计，确认拒绝时没有写入。提交交互截图审阅。
+- [ ] **对照。** 在大小上限内分别验证单项与 500 个小候选的预览、选择和提交，分开记录网关、渲染和写事务耗时。沿用 U6a 的画布帧间隔门槛。任何重复写入、部分成功、旧提案可接受或失败后多出历史记录均拒收。
+
+## Track 3：触发后另行评审，不排期、不授权实施
+
+1. **沙箱面板（`renderer: webview`）。** 至少一个真实插件证明确实无法用声明式节点表达交互后再评审。静态产物校验清单摘要，使用独立非同源沙箱、`sandbox="allow-scripts"`，禁用 `allow-same-origin`。CSP 默认拒绝并禁止网络直连，仅允许经核验的本地脚本；通过 `MessageChannel` 暴露与 U6a、U6b 相同的受控操作，不放宽上下文或写权限。
+2. **独立项目视图（`slot: project.view`）。** 对话排序、图库筛选等非标准画布场景出现实际需求后，再评审 `/projects/:projectId/extensions/:pluginId`。复用公开提案、审核、RBAC 和审计入口，不另建写入或作业账本。
+3. **远程 3D 原语。** 遵循[3D AI 候选助手草案](backlog/2026-08-24-3d-ai-candidate-assistant-draft.md)。先验证本地候选状态机，再以至少 500 帧分层人工验证集对比纯人工、本地算法与远程模型。须有可运维后端、明确资产授权与坐标契约、稳定的接受率或耗时收益，以及超时或无 GPU 时的安全回退，才评审 `3d_lasso`、`3d_click_autofit`、`2d_to_3d_transfer`。
