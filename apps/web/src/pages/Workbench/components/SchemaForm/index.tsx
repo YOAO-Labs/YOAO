@@ -184,7 +184,7 @@ export function SchemaForm({
   onChange,
   disabled = false,
   columns = 1,
-  descriptionMode = "inline",
+  descriptionMode = "hint",
 }: SchemaFormProps) {
   const entries = useMemo(
     () =>
@@ -228,7 +228,7 @@ export function SchemaForm({
           ? "grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3"
           : effectiveColumns === 2
             ? "grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2"
-            : "flex flex-col gap-2.5",
+            : "flex flex-col gap-3",
         "workbench:[overflow-wrap:anywhere]",
       )}
     >
@@ -262,8 +262,7 @@ interface SchemaFieldProps {
 
 const CONTROL_CLASS =
   "h-(--sc-ctrl-h-sm) appearance-none border border-input rounded-[var(--radius-sm)] bg-card text-foreground text-sm leading-none px-(--sc-ctrl-px-sm) workbench:min-w-0 workbench:text-sm";
-const LABEL_CLASS =
-  "text-xs font-medium text-foreground workbench:font-normal workbench:text-muted-foreground workbench:text-sm";
+const LABEL_CLASS = "text-xs font-medium leading-4 text-muted-foreground";
 
 function SchemaField({
   name,
@@ -363,7 +362,7 @@ function SchemaField({
     const stringValue = resolved === undefined ? "" : String(resolved);
     if (widget === "segmented") {
       return (
-        <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
+        <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1.5">
           <div className="flex min-h-5 items-center gap-1">
             <span className={LABEL_CLASS}>{title}</span>
             {hint}
@@ -389,7 +388,7 @@ function SchemaField({
       );
     }
     return (
-      <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
+      <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1.5">
         <div className="flex min-h-5 items-center gap-1">
           <label htmlFor={inputId} className={LABEL_CLASS}>
             {title}
@@ -448,7 +447,7 @@ function SchemaField({
 
   const v = typeof value === "string" ? value : String(field.default ?? "");
   return (
-    <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
+    <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1.5">
       <div className="flex min-h-5 items-center gap-1">
         <label htmlFor={inputId} className={LABEL_CLASS}>
           {title}
@@ -544,7 +543,7 @@ function NumericSchemaField({
   if (hasRange && v !== undefined && min != null && max != null) {
     const numberInputValue = draftText ?? formatBoundedValue(v, isInt);
     return (
-      <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
+      <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1.5">
         <div className="flex min-h-5 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1">
             <label htmlFor={inputId} className={LABEL_CLASS}>
@@ -608,7 +607,7 @@ function NumericSchemaField({
   }
 
   return (
-    <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
+    <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-h-5 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1">
           <label htmlFor={inputId} className={LABEL_CLASS}>
@@ -616,7 +615,7 @@ function NumericSchemaField({
           </label>
           {hint}
         </div>
-        <span className="shrink-0 text-xs text-foreground tabular-nums workbench:text-sm">
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           {v === undefined ? "—" : isInt ? v : Number(v).toFixed(2)}
         </span>
       </div>

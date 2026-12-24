@@ -43,8 +43,8 @@ describe("VariantSelector", () => {
     expect(screen.getByTestId("ai-variant-selector")).toBeInTheDocument();
     expect(screen.getByText("显存约 2.5GB")).toBeInTheDocument();
     expect(screen.getByText("均衡")).toBeInTheDocument();
-    expect(screen.getByText("推荐")).toBeInTheDocument();
-    expect(screen.getByText("推荐默认档")).toBeInTheDocument();
+    expect(screen.queryByText("推荐")).not.toBeInTheDocument();
+    expect(screen.queryByText("推荐默认档")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId("ai-variant-sam_variant"), {
       target: { value: "tiny" },
@@ -329,8 +329,9 @@ describe("VariantSelector", () => {
 
     expect(screen.getByRole("radiogroup", { name: "尺寸" })).toBeInTheDocument();
     expect(screen.getByText("显存约 1.2GB")).toBeInTheDocument();
-    expect(screen.getByText("极速轻量")).toBeInTheDocument();
-    expect(screen.getByText("日常均衡")).toBeInTheDocument();
+    expect(screen.queryByText("推荐")).not.toBeInTheDocument();
+    expect(screen.queryByText("极速轻量")).not.toBeInTheDocument();
+    expect(screen.queryByText("日常均衡")).not.toBeInTheDocument();
 
     const largeCard = screen.getByTestId("ai-variant-size-option-l");
     fireEvent.click(largeCard);
@@ -365,7 +366,7 @@ describe("VariantSelector", () => {
     expect(screen.getAllByRole("radio")).toHaveLength(6);
     expect(screen.getByText("显存约 2.4GB")).toBeInTheDocument();
     expect(screen.getByText("均衡")).toBeInTheDocument();
-    expect(screen.getByText("推荐")).toBeInTheDocument();
+    expect(screen.queryByText("推荐")).not.toBeInTheDocument();
 
     const v12Pill = screen.getByRole("radio", { name: "YOLO12" });
     fireEvent.click(v12Pill);

@@ -1,7 +1,7 @@
 .root {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .field {
@@ -15,12 +15,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-height: 20px;
 }
 
 .label {
   color: var(--sc-muted-foreground);
-  font-size: var(--sc-workbench-body, var(--sc-text-xs));
+  font-size: var(--sc-text-xs);
   font-weight: 500;
+  line-height: var(--sc-leading-xs);
 }
 
 .cardGrid {
@@ -111,12 +113,6 @@
   line-height: 1.25;
 }
 
-.cardNote {
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-  line-height: 1.4;
-}
-
 .metaRow {
   display: flex;
   flex-wrap: wrap;
@@ -154,16 +150,4 @@
   border-color: var(--sc-status-info-alt);
   background: var(--sc-status-info-alt-soft);
   color: var(--sc-status-info-alt);
-}
-
-.recommended {
-  border-color: var(--sc-status-caution);
-  background: var(--sc-status-caution-soft);
-  color: var(--sc-status-caution);
-}
-
-.note {
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-workbench-meta, var(--sc-text-xs));
-  line-height: 1.4;
 }

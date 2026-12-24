@@ -241,7 +241,6 @@ export function ModelCard({
                           {metaBits.length > 0 && (
                             <span className="text-muted-foreground"> · {metaBits.join(" · ")}</span>
                           )}
-                          {v.recommended && <span className="text-status-caution"> ★</span>}
                         </span>
                       );
                     })}

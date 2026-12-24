@@ -1132,12 +1132,9 @@ export function AIPredictionPopover({
         </div>
 
         <div id={advancedId} data-testid="ai-prediction-advanced" hidden={!advancedOpen}>
-          <div className={AI_PANEL_SECTION_CLASS}>
-            <h3 className="mb-2 text-xs font-semibold text-foreground">
-              {phase === "idle" ? "运行输入" : "下一轮配置"}
-            </h3>
+          <div className={cn(AI_PANEL_SECTION_CLASS, "flex flex-col gap-3")}>
             {phase !== "idle" && (
-              <p className="mb-2 text-xs leading-normal text-muted-foreground">
+              <p className="text-xs leading-normal text-muted-foreground">
                 这里的改动用于下一轮，不会改变上方本次请求或重试输入。
               </p>
             )}
@@ -1154,7 +1151,7 @@ export function AIPredictionPopover({
               />
             </Suspense>
             {phase !== "idle" && (
-              <div className="mt-2 flex flex-col gap-1">
+              <div className="flex flex-col gap-1">
                 <Button
                   type="button"
                   size="sm"

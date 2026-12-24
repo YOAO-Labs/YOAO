@@ -75,7 +75,6 @@ export function PreannotateConfigForm({
   const backendSelectId = useId();
   const taskModelSelectId = useId();
   const promptId = useId();
-  const paramsHintId = useId();
   const parameters = stageParameters ?? cfg;
   const docMode = !!stageParameters || cfg.isDocMode;
   const geometric = !stageParameters && cfg.isGeometricBackend;
@@ -150,13 +149,23 @@ export function PreannotateConfigForm({
   );
   const topSelectorCount =
     Number(showBackendSelector) + Number(showCatalogSelector) + Number(showTaskModelSelector);
-  const useParamsInfoHint = isWorkspace && !stageParameters && !fallbackThresholdText;
+  const paramsHintText = stageParameters
+    ? "仅用于当前识别阶段。"
+    : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。");
+  const promptHintText =
+    promptScope === "frame"
+      ? "仅对当前帧运行单帧检测，以逗号分隔。"
+      : promptScope === "image"
+        ? "仅对当前图片运行检测，以逗号分隔。"
+        : "同一段文本应用到所有选中批次，以逗号分隔。";
 
   const backendSelectorNode = showBackendSelector && backends && onSelectBackend && (
     <div className={styles.field}>
-      <label className={styles.fieldLabel} htmlFor={backendSelectId}>
-        {backendSelectorLabel}
-      </label>
+      <div className={styles.fieldHeader}>
+        <label className={styles.fieldLabel} htmlFor={backendSelectId}>
+          {backendSelectorLabel}
+        </label>
+      </div>
       <NativeSelect
         id={backendSelectId}
         size="sm"
@@ -184,9 +193,11 @@ export function PreannotateConfigForm({
 
   const taskModelSelectorNode = !showTaskModelSelector ? null : taskModels.length > 1 ? (
     <div className={styles.field}>
-      <label className={styles.fieldLabel} htmlFor={taskModelSelectId}>
-        模型任务
-      </label>
+      <div className={styles.fieldHeader}>
+        <label className={styles.fieldLabel} htmlFor={taskModelSelectId}>
+          模型任务
+        </label>
+      </div>
       <NativeSelect
         id={taskModelSelectId}
         size="sm"
@@ -203,13 +214,15 @@ export function PreannotateConfigForm({
     </div>
   ) : taskModel ? (
     <div className={styles.field}>
-      <span className={styles.fieldLabel}>当前模型</span>
+      <div className={styles.fieldHeader}>
+        <span className={styles.fieldLabel}>当前模型</span>
+      </div>
       <span className={styles.readonlyValue}>{taskModelLabel(taskModel)}</span>
     </div>
   ) : null;
 
   return (
-    <>
+    <div className={cx(styles.formStack, isWorkspace && styles.formStackWorkspace)}>
       {isWorkspace ? (
         topSelectorCount > 0 && (
           <div
@@ -326,10 +339,22 @@ export function PreannotateConfigForm({
               )}
 
               {!docMode && !geometric && !hidePrompt && (
-                <label className={styles.field} htmlFor={promptId}>
-                  <span id={`${promptId}-label`} className={styles.fieldLabel}>
-                    提示词
-                  </span>
+                <div className={styles.field}>
+                  <div className={styles.fieldHeader}>
+                    <label
+                      id={`${promptId}-label`}
+                      htmlFor={promptId}
+                      className={styles.fieldLabel}
+                    >
+                      提示词
+                    </label>
+                    <InfoHint
+                      kind="help"
+                      label="提示词说明"
+                      content={promptHintText}
+                      className="size-5"
+                    />
+                  </div>
                   {cfg.aliases.length > 0 && (
                     <ScrollArea className={styles.aliasList}>
                       {cfg.aliases.map((a) => {
@@ -364,40 +389,25 @@ export function PreannotateConfigForm({
                   <textarea
                     id={promptId}
                     aria-labelledby={`${promptId}-label`}
-                    aria-describedby={`${promptId}-hint`}
                     rows={2}
                     value={cfg.prompt}
                     onChange={(e) => cfg.setPrompt(e.target.value)}
                     placeholder="例：car, person, traffic light"
                     className={styles.promptInput}
                   />
-                  <span id={`${promptId}-hint`} className={styles.mutedText}>
-                    {promptScope === "frame"
-                      ? "仅对当前帧运行单帧检测，以逗号分隔。"
-                      : promptScope === "image"
-                        ? "仅对当前图片运行检测，以逗号分隔。"
-                        : "同一段文本应用到所有选中批次，以逗号分隔。"}
-                  </span>
-                </label>
+                </div>
               )}
 
-              <div
-                className={styles.field}
-                role="group"
-                aria-label="推理参数"
-                aria-describedby={useParamsInfoHint ? undefined : paramsHintId}
-              >
+              <div className={styles.paramsGroup} role="group" aria-label="推理参数">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    <span className={styles.fieldLabel}>推理参数</span>
-                    {useParamsInfoHint && (
-                      <InfoHint
-                        kind="help"
-                        label="推理参数说明"
-                        content="按模型服务保存，覆盖项目默认值。"
-                        className="size-5"
-                      />
-                    )}
+                  <div className={styles.fieldHeader}>
+                    <span className={styles.paramsGroupTitle}>推理参数</span>
+                    <InfoHint
+                      kind="help"
+                      label="推理参数说明"
+                      content={paramsHintText}
+                      className="size-5"
+                    />
                   </div>
                   {isWorkspace && (
                     <PresetRow
@@ -435,17 +445,9 @@ export function PreannotateConfigForm({
                         value={parameters.paramsValue}
                         onChange={parameters.onParamsChange}
                         columns={isWorkspace ? "auto" : 1}
-                        descriptionMode={isWorkspace ? "hint" : "inline"}
                       />
                     )}
                   </div>
-                )}
-                {!useParamsInfoHint && (
-                  <span id={paramsHintId} className={styles.mutedText}>
-                    {stageParameters
-                      ? "仅用于当前识别阶段。"
-                      : (fallbackThresholdText ?? "按模型服务保存，覆盖项目默认值。")}
-                  </span>
                 )}
               </div>
 
@@ -462,7 +464,9 @@ export function PreannotateConfigForm({
                 (cfg.isTextPath
                   ? cfg.textOutputOptions.length > 1 && (
                       <div className={styles.field}>
-                        <span className={styles.fieldLabel}>输出形态</span>
+                        <div className={styles.fieldHeader}>
+                          <span className={styles.fieldLabel}>输出形态</span>
+                        </div>
                         <SegmentedControl
                           aria-label="输出形态"
                           value={cfg.outputMode}
@@ -478,7 +482,9 @@ export function PreannotateConfigForm({
                     )
                   : cfg.panelShape.showOutputMode && (
                       <div className={styles.field}>
-                        <span className={styles.fieldLabel}>输出形态</span>
+                        <div className={styles.fieldHeader}>
+                          <span className={styles.fieldLabel}>输出形态</span>
+                        </div>
                         <SegmentedControl
                           aria-label="输出形态"
                           value={cfg.outputMode}
@@ -496,6 +502,6 @@ export function PreannotateConfigForm({
           )}
         </>
       )}
-    </>
+    </div>
   );
 }

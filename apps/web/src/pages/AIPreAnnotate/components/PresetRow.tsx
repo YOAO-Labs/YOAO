@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import type { AiParamPreset } from "../utils/useAiParamPresets";
@@ -60,7 +61,6 @@ export function PresetRow({
         size="sm"
         aria-label={variant === "header-inline" ? "参数预设" : undefined}
         wrapperClassName={variant === "header-inline" ? "min-w-36" : "min-w-40"}
-        aria-describedby={variant === "field" ? `${selectId}-hint` : undefined}
         value={selected?.id ?? ""}
         disabled={disabled || presets.length === 0}
         onChange={(e) => {
@@ -154,13 +154,18 @@ export function PresetRow({
 
   return (
     <div className={styles.field}>
-      <label className={styles.fieldLabel} htmlFor={selectId}>
-        参数预设
-      </label>
+      <div className={styles.fieldHeader}>
+        <label className={styles.fieldLabel} htmlFor={selectId}>
+          参数预设
+        </label>
+        <InfoHint
+          kind="help"
+          label="参数预设说明"
+          content="包含模型变体和参数，按模型服务与任务保存。"
+          className="size-5"
+        />
+      </div>
       {controls}
-      <span id={`${selectId}-hint`} className={styles.mutedText}>
-        包含模型变体和参数，按模型服务与任务保存。
-      </span>
     </div>
   );
 }

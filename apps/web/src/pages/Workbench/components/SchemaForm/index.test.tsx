@@ -258,7 +258,6 @@ describe("SchemaForm defaults, required checks, and defaultless controls", () =>
         schema={schema}
         value={deriveDefaults(schema)}
         columns="auto"
-        descriptionMode="hint"
         onChange={() => {}}
       />,
     );
@@ -355,13 +354,15 @@ describe("SchemaForm x-ui-widget hints and safe fallbacks", () => {
 
     const switchControl = screen.getByRole("switch", { name: "保留孔洞" });
     expect(switchControl).toHaveAttribute("aria-checked", "false");
-    expect(switchControl).toHaveAttribute("aria-describedby");
+    expect(switchControl).not.toHaveAttribute("aria-describedby");
+    expect(screen.getByRole("button", { name: "保留孔洞说明" })).toBeInTheDocument();
     await user.click(switchControl);
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ refine_holes: true }));
     expect(switchControl).toHaveAttribute("aria-checked", "true");
 
     const precisionGroup = screen.getByRole("radiogroup", { name: "精度模式" });
-    expect(precisionGroup).toHaveAttribute("aria-describedby");
+    expect(precisionGroup).not.toHaveAttribute("aria-describedby");
+    expect(screen.getByRole("button", { name: "精度模式说明" })).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "accurate" }));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ precision_mode: "accurate" }),

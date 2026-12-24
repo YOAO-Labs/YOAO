@@ -522,7 +522,6 @@ export function InteractiveToolBar({
                     handlePartitionParamsChange(next, resolvedPrimaryParamsSchema)
                   }
                   disabled={isRunning || candidateActionPending}
-                  descriptionMode={compact ? "hint" : "inline"}
                 />
               </div>
             )}

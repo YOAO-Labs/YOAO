@@ -277,10 +277,7 @@ export function VariantSelector({
         const controlKind = resolveAxisControlKind(field, presentation);
         const selectId = `${idPrefix}-${field.key}`;
         const labelId = `${selectId}-label`;
-        const noteId = `${selectId}-note`;
-        const note = selected.note ?? field.description;
-        const hasMeta =
-          selected.vram_gb != null || Boolean(selected.tier) || Boolean(selected.recommended);
+        const hasMeta = selected.vram_gb != null || Boolean(selected.tier);
 
         switch (controlKind) {
           case "cards":
@@ -293,7 +290,6 @@ export function VariantSelector({
                 </div>
                 <RadioGroup
                   aria-labelledby={labelId}
-                  aria-describedby={field.description ? noteId : undefined}
                   data-testid={`ai-variant-${field.key}`}
                   value={selected.value}
                   disabled={disabled}
@@ -324,9 +320,6 @@ export function VariantSelector({
                             {isChecked && <span className={styles.radioDotInner} />}
                           </span>
                           <span className={styles.cardTitle}>{optionDisplayName(option)}</span>
-                          {option.recommended && (
-                            <span className={cn(styles.pill, styles.recommended)}>推荐</span>
-                          )}
                         </div>
                         {hasOptionMeta && (
                           <div className={styles.metaRow}>
@@ -340,16 +333,10 @@ export function VariantSelector({
                             )}
                           </div>
                         )}
-                        {option.note && <span className={styles.cardNote}>{option.note}</span>}
                       </Radio>
                     );
                   })}
                 </RadioGroup>
-                {field.description && (
-                  <span id={noteId} className={styles.note}>
-                    {field.description}
-                  </span>
-                )}
               </div>
             );
 
@@ -370,15 +357,11 @@ export function VariantSelector({
                           {tierLabel(selected.tier)}
                         </span>
                       )}
-                      {selected.recommended && (
-                        <span className={cn(styles.pill, styles.recommended)}>推荐</span>
-                      )}
                     </div>
                   )}
                 </div>
                 <SegmentedControl
                   aria-labelledby={labelId}
-                  aria-describedby={note ? noteId : undefined}
                   data-testid={`ai-variant-${field.key}`}
                   value={selected.value}
                   disabled={disabled}
@@ -396,11 +379,6 @@ export function VariantSelector({
                     </SegmentedControlItem>
                   ))}
                 </SegmentedControl>
-                {note && (
-                  <span id={noteId} className={styles.note}>
-                    {note}
-                  </span>
-                )}
               </div>
             );
 
@@ -419,7 +397,6 @@ export function VariantSelector({
                   data-testid={`ai-variant-${field.key}`}
                   value={selected.value}
                   disabled={disabled}
-                  aria-describedby={note ? noteId : undefined}
                   onChange={(e) => handleChange(field.key, e.target.value)}
                 >
                   {field.options.map((option) => (
@@ -438,15 +415,7 @@ export function VariantSelector({
                         {tierLabel(selected.tier)}
                       </span>
                     )}
-                    {selected.recommended && (
-                      <span className={cn(styles.pill, styles.recommended)}>推荐</span>
-                    )}
                   </div>
-                )}
-                {note && (
-                  <span id={noteId} className={styles.note}>
-                    {note}
-                  </span>
                 )}
               </div>
             );

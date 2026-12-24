@@ -7,11 +7,29 @@
   font-size: var(--sc-text-xs);
 }
 
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.formStackWorkspace {
+  gap: 16px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
+}
+
+.fieldHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
 }
 
 .textInput {
@@ -41,6 +59,24 @@
 .fieldLabel {
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
+  font-weight: 500;
+  line-height: var(--sc-leading-xs);
+}
+
+.paramsGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--sc-border);
+}
+
+.paramsGroupTitle {
+  color: var(--sc-foreground);
+  font-size: var(--sc-text-xs);
+  font-weight: 600;
+  line-height: var(--sc-leading-xs);
 }
 
 .readonlyValue {
@@ -72,7 +108,7 @@
 .backendParamsStack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .aliasList {
