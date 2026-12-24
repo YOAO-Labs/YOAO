@@ -253,6 +253,7 @@ export type DeployInferenceSshPayload = {
       image: string;
       catalog_id?: string | null;
       source_tier: "official" | "third_party";
+      prepare_assets?: boolean;
       package_path?: never;
       package_url?: never;
       package_sha256?: never;

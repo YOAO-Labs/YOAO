@@ -833,6 +833,7 @@ export function InferenceContainerDeployModal({
           catalog_id: prefill?.catalogId ?? null,
           source_tier: effectiveSourceTier,
           image: candidate,
+          prepare_assets: prepareAssets,
         } as const;
       }
       setSubmitting(true);
@@ -1805,23 +1806,33 @@ export function InferenceContainerDeployModal({
 
                 {!uvSource && (
                   <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-foreground">
-                    <label className="inline-flex cursor-pointer items-center gap-2">
+                    <label
+                      htmlFor={`${idPrefix}-prepare-assets`}
+                      className="inline-flex cursor-pointer items-center gap-2"
+                    >
                       <Checkbox
+                        id={`${idPrefix}-prepare-assets`}
                         checked={prepareAssets}
                         onCheckedChange={(v) => setPrepareAssets(Boolean(v))}
                       />
                       <span>镜像声明了权重准备命令时自动执行资产准备</span>
                     </label>
-                    <label className="inline-flex cursor-pointer items-center gap-2">
-                      <Checkbox
-                        checked={runQualify}
-                        disabled={!selectedGpuSlot}
-                        onCheckedChange={(v) => setRunQualify(Boolean(v))}
-                      />
-                      <span className={!selectedGpuSlot ? "text-muted-foreground" : undefined}>
-                        部署时自动运行 GPU 生命周期资格测试（选择 GPU 时默认开启）
-                      </span>
-                    </label>
+                    {installLocation === "local" && (
+                      <label
+                        htmlFor={`${idPrefix}-run-qualify`}
+                        className="inline-flex cursor-pointer items-center gap-2"
+                      >
+                        <Checkbox
+                          id={`${idPrefix}-run-qualify`}
+                          checked={runQualify}
+                          disabled={!selectedGpuSlot}
+                          onCheckedChange={(v) => setRunQualify(Boolean(v))}
+                        />
+                        <span className={!selectedGpuSlot ? "text-muted-foreground" : undefined}>
+                          部署时自动运行 GPU 生命周期资格测试（选择 GPU 时默认开启）
+                        </span>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>

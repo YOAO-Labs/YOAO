@@ -437,6 +437,7 @@ def build_request_summary(
             "cpus",
             "gpu_resource_id",
             "gpu_uuid",
+            "prepare_assets",
             "return_probe_url",
             "source_tier",
         )

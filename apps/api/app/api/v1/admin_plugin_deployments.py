@@ -448,6 +448,7 @@ class DeployInferenceSshPayload(BaseModel):
         default=None, min_length=1, max_length=255
     )
     gpu_uuid: StrictStr | None = Field(default=None, max_length=128)
+    prepare_assets: StrictBool = True
     return_probe_url: StrictStr | None = Field(default=None, max_length=512)
     source_tier: Literal["official", "third_party"] = "official"
 

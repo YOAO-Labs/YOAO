@@ -6453,6 +6453,94 @@ class PluginDeployerRunner:
             return None
         return PluginLifecycleQualification(report=validated, sha256=actual_sha)
 
+    def _run_ssh_prepare_assets(
+        self,
+        client: Any,
+        *,
+        installation_id: str,
+        registry_id: str | None,
+        image_ref: str,
+        image_target: str | None,
+        image_id: str,
+        prepare_assets_command: Sequence[str],
+        gpu_uuid: str | None,
+        gpu_resource_id: str | None,
+        manifest: Any,
+        cpus: float,
+        reporter: _JobProgressReporter,
+    ) -> None:
+        import plugin_ssh_deployer
+
+        reporter.event(
+            "preparing",
+            "正在远端执行插件镜像声明的受控模型资产准备步骤",
+        )
+        try:
+            plugin_ssh_deployer.run_remote_prepare_assets(
+                client,
+                installation_id=installation_id,
+                registry_id=registry_id,
+                image_ref=image_ref,
+                image_target=image_target,
+                image_id=image_id,
+                prepare_assets_command=prepare_assets_command,
+                gpu_uuid=gpu_uuid,
+                gpu_resource_id=gpu_resource_id,
+                manifest=manifest,
+                cpus=cpus,
+                memory_mb=manifest.resource.memory_mb,
+                image_hosts=_strip_port_from_hosts(self.allowed_image_hosts),
+            )
+        except plugin_ssh_deployer.SshDeployError as exc:
+            raise DeployerRunnerError(str(exc), rolled_back=True) from None
+        reporter.log(
+            "远端模型资产准备命令执行完成。",
+            stream="stdout",
+            phase="preparing",
+        )
+
+    def _submit_ssh_official_asset_approval(
+        self,
+        *,
+        installation_id: str,
+        inst: Any,
+        descriptor: Any,
+        inventory: list[Any],
+        container_id: str,
+        image_id: str,
+        reporter: _JobProgressReporter,
+    ) -> bool:
+        set_approval = getattr(self.api_client.plugins, "set_asset_approval", None)
+        if not callable(set_approval) or not container_id or not image_id:
+            return False
+        from yoao_inference_contract.plugin_assets import (
+            PluginAssetApprovalUpdate,
+            PluginSelectionKey,
+        )
+
+        approved_keys = [
+            PluginSelectionKey(model_id=sel.model_id, variants=dict(sel.variants))
+            for sel in descriptor.selections
+        ]
+        update = PluginAssetApprovalUpdate(
+            expected_revision=0,
+            expected_installation_revision=int(inst.revision),
+            descriptor=descriptor,
+            descriptor_sha256=descriptor.sha256(),
+            approved=approved_keys,
+            inventory=inventory,
+            container_id=container_id,
+            image_id=image_id,
+        )
+        set_approval(installation_id, update)
+        expected_sha = str(getattr(inst.manifest, "asset_manifest_sha256", "") or "")
+        reporter.log(
+            f"已自动核验并批准远端官方插件权重清单（{len(approved_keys)} 项模型组合，sha256={expected_sha[:12]}...）。",
+            stream="stdout",
+            phase="activating",
+        )
+        return True
+
     def _run_and_persist_ssh_cuda_qualification(
         self,
         client: Any,
@@ -6597,6 +6685,11 @@ class PluginDeployerRunner:
         return_probe_url = (
             str(payload.get("return_probe_url") or "").strip() or self.api_url
         )
+        prepare_assets_enabled = bool(payload.get("prepare_assets", True))
+        allow_auto_approve = bool(
+            payload.get("auto_approve_official_assets")
+            and payload.get("catalog_verified_official") is True
+        )
 
         pinned_image: str | None = None
         local_image_id: str | None = None
@@ -6650,6 +6743,9 @@ class PluginDeployerRunner:
         binding: Any = None
         launch_info: dict[str, Any] = {}
         launch_started = False
+        remote_state_created = False
+        ran_prepare_assets = False
+        prepared_official_assets: tuple[Any, list[Any]] | None = None
         cuda_qualification: Any | None = None
         inspected_remote_img: dict[str, Any] | None = None
         return_ok = True
@@ -6914,8 +7010,32 @@ class PluginDeployerRunner:
 
             if runtime_mode == "container":
                 assert pinned_image is not None
+                prep_cmd = (
+                    inspected_remote_img.get("prepare_assets_command")
+                    if isinstance(inspected_remote_img, Mapping)
+                    else None
+                )
+                if prepare_assets_enabled and prep_cmd:
+                    assert verified_image_id is not None
+                    remote_state_created = True
+                    self._run_ssh_prepare_assets(
+                        client,
+                        installation_id=prepared_id,
+                        registry_id=str(prepared.registry_id),
+                        image_ref=pinned_image,
+                        image_target=image_target,
+                        image_id=verified_image_id,
+                        prepare_assets_command=prep_cmd,
+                        gpu_uuid=gpu_uuid,
+                        gpu_resource_id=gpu_resource_id,
+                        manifest=manifest,
+                        cpus=cpus,
+                        reporter=reporter,
+                    )
+                    ran_prepare_assets = True
                 if gpu_uuid and gpu_resource_id:
                     assert verified_image_id is not None
+                    remote_state_created = True
                     q_cmd = (
                         inspected_remote_img.get("qualification_command")
                         if isinstance(inspected_remote_img, Mapping)
@@ -6942,6 +7062,7 @@ class PluginDeployerRunner:
                     f"正在启动远端受管容器 {prepared_id}",
                     result={"installation_id": prepared_id},
                 )
+                remote_state_created = True
                 launch_started = True
                 launch_info = plugin_ssh_deployer.deploy_remote_container(
                     client,
@@ -6977,6 +7098,22 @@ class PluginDeployerRunner:
                     ),
                     facts=facts,
                 )
+                if (
+                    allow_auto_approve
+                    and manifest.asset_manifest_sha256
+                    and manifest.weight_plan is None
+                    and callable(
+                        getattr(self.api_client.plugins, "set_asset_approval", None)
+                    )
+                ):
+                    prepared_official_assets = (
+                        plugin_ssh_deployer.inspect_remote_official_assets(
+                            client,
+                            installation_id=prepared_id,
+                            manifest=manifest,
+                            pinned_image=pinned_image,
+                        )
+                    )
             else:
                 assert uv_pkg is not None
                 reporter.event(
@@ -7045,6 +7182,14 @@ class PluginDeployerRunner:
                     cleaned_remote = True
                 except Exception:
                     cleaned_remote = False
+            elif remote_state_created:
+                try:
+                    plugin_ssh_deployer.remove_remote_instance_state(
+                        client,
+                        installation_id=prepared_id,
+                    )
+                except Exception:
+                    pass
             cancelled = (
                 self._cancel_prepared_installation(prepared_id, reporter)
                 if cleaned_remote
@@ -7184,6 +7329,32 @@ class PluginDeployerRunner:
         self._save_ssh_target_mapping(prepared_id, ssh_target_record)
 
         inst = activated.installation
+        auto_approved_assets = False
+        if prepared_official_assets is not None:
+            desc_obj, inv_objs = prepared_official_assets
+            try:
+                auto_approved_assets = self._submit_ssh_official_asset_approval(
+                    installation_id=prepared_id,
+                    inst=inst,
+                    descriptor=desc_obj,
+                    inventory=inv_objs,
+                    container_id=str(launch_info.get("container_id") or ""),
+                    image_id=str(launch_info.get("image_id") or ""),
+                    reporter=reporter,
+                )
+            except Exception as approve_exc:
+                receipt_doc["requires_inspection"] = True
+                receipt_doc["phase"] = "requires_inspection"
+                self._save_uv_receipt(state_dir, receipt_doc)
+                raise DeployerRunnerError(
+                    f"远端实例已激活但官方插件权重自动批准失败（请检查资产审批状态）：{approve_exc}",
+                    rolled_back=False,
+                ) from None
+
+        needs_asset_approval = bool(
+            inst.manifest.weight_plan is not None
+            or (inst.manifest.asset_manifest_sha256 and not auto_approved_assets)
+        )
         return {
             "installation_id": str(inst.installation_id),
             "registry_id": str(activated.registry_id),
@@ -7211,9 +7382,10 @@ class PluginDeployerRunner:
             "python_version": facts.python_version,
             "adopted_existing": False,
             "ssh_disconnected": True,
-            "needs_asset_approval": inst.manifest.weight_plan is not None,
-            "trial_ready": reachability.trial_ready
-            and inst.manifest.weight_plan is None,
+            "ran_prepare_assets": ran_prepare_assets,
+            "auto_approved_assets": auto_approved_assets,
+            "needs_asset_approval": needs_asset_approval,
+            "trial_ready": reachability.trial_ready and not needs_asset_approval,
             "failed_direction": reachability.failed_direction,
             "reachability": reachability.to_dict(),
             **launch_info,
@@ -10571,6 +10743,27 @@ class PluginDeployerRunner:
 
             if runtime_mode == "container":
                 assert pinned_image is not None
+                cand_prep_cmd = (
+                    inspected_remote.get("prepare_assets_command")
+                    if isinstance(inspected_remote, Mapping)
+                    else None
+                )
+                if cand_prep_cmd:
+                    assert verified_image_id is not None
+                    self._run_ssh_prepare_assets(
+                        client,
+                        installation_id=cand_id,
+                        registry_id=str(prepared.registry_id),
+                        image_ref=pinned_image,
+                        image_target=image_target,
+                        image_id=verified_image_id,
+                        prepare_assets_command=cand_prep_cmd,
+                        gpu_uuid=binding.physical_gpu_uuid,
+                        gpu_resource_id=binding.gpu_resource_id,
+                        manifest=manifest,
+                        cpus=cpus,
+                        reporter=reporter,
+                    )
                 cand_qual: Any | None = None
                 if binding.physical_gpu_uuid and binding.gpu_resource_id:
                     assert verified_image_id is not None
@@ -10713,19 +10906,52 @@ class PluginDeployerRunner:
             elif (
                 runtime_mode == "container"
                 and manifest.asset_manifest_sha256
-                and current_resp.installation.manifest.asset_manifest_sha256
-                and manifest.asset_manifest_sha256
-                == current_resp.installation.manifest.asset_manifest_sha256
+                and manifest.weight_plan is None
             ):
-                self._carry_forward_ssh_candidate_asset_approval(
-                    previous_installation_id=normalized,
-                    candidate_installation_id=cand_id,
-                    candidate_resp=activated_cand,
-                    pinned_image=pinned_image,
-                    container_id=str(cand_launch_info.get("container_id") or ""),
-                    image_id=str(cand_launch_info.get("image_id") or ""),
-                    reporter=reporter,
+                orig_asset_sha = (
+                    current_resp.installation.manifest.asset_manifest_sha256
                 )
+                carried_forward = False
+                if orig_asset_sha and manifest.asset_manifest_sha256 == orig_asset_sha:
+                    carried_forward = self._carry_forward_ssh_candidate_asset_approval(
+                        previous_installation_id=normalized,
+                        candidate_installation_id=cand_id,
+                        candidate_resp=activated_cand,
+                        pinned_image=pinned_image,
+                        container_id=str(cand_launch_info.get("container_id") or ""),
+                        image_id=str(cand_launch_info.get("image_id") or ""),
+                        reporter=reporter,
+                    )
+                if (
+                    not carried_forward
+                    and bool(payload.get("auto_approve_official_assets"))
+                    and payload.get("catalog_verified_official") is True
+                    and (
+                        not orig_asset_sha
+                        or manifest.asset_manifest_sha256 == orig_asset_sha
+                        or bool(payload.get("confirm_permission_expansion"))
+                    )
+                ):
+                    assert pinned_image is not None
+                    cand_assets = plugin_ssh_deployer.inspect_remote_official_assets(
+                        client,
+                        installation_id=cand_id,
+                        manifest=manifest,
+                        pinned_image=pinned_image,
+                    )
+                    if cand_assets is not None:
+                        cand_desc_obj, cand_inv_objs = cand_assets
+                        self._submit_ssh_official_asset_approval(
+                            installation_id=cand_id,
+                            inst=activated_cand.installation,
+                            descriptor=cand_desc_obj,
+                            inventory=cand_inv_objs,
+                            container_id=str(
+                                cand_launch_info.get("container_id") or ""
+                            ),
+                            image_id=str(cand_launch_info.get("image_id") or ""),
+                            reporter=reporter,
+                        )
 
             self._write_update_job_ledger(job_id, {"cutover_phase": "smoke_testing"})
             smoke_res = self._run_fixed_sample_smoke(

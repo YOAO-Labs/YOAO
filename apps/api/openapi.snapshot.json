@@ -19650,6 +19650,11 @@
             ],
             "title": "Package Url"
           },
+          "prepare_assets": {
+            "default": true,
+            "title": "Prepare Assets",
+            "type": "boolean"
+          },
           "remote_node_id": {
             "format": "uuid",
             "title": "Remote Node Id",

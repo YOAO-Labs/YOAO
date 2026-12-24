@@ -720,6 +720,56 @@ describe("InferenceContainerDeployModal", () => {
           deploy_ssh: expect.objectContaining({
             remote_node_id: pairedNode.id,
             runtime_mode: "container",
+            prepare_assets: true,
+          }),
+        }),
+      );
+    });
+  });
+
+  it("propagates prepare_assets=false on SSH container deploy and restores it from retry summary", async () => {
+    const pairedNode = buildPairedRemoteNode({
+      id: "44444444-5555-4666-8777-888888888899",
+      name: "paired-gpu-99",
+      ssh_host: "192.168.1.99",
+      ssh_username: "ubuntu",
+    });
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
+    queueDeploy("deploy_inference_ssh");
+
+    renderModal({
+      prefill: {
+        retryJob: {
+          action: "deploy_inference_ssh",
+          deployment: "local",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "retry-ssh-no-prep",
+            runtime_mode: "container",
+            remote_node_id: pairedNode.id,
+            image: `ghcr.io/yoao-labs/rapidocr-cuda@sha256:${"e".repeat(64)}`,
+            host_port: 8005,
+            prepare_assets: false,
+          },
+        },
+      },
+    });
+
+    expect(await screen.findByText("paired-gpu-99")).toBeInTheDocument();
+    const prepCheckbox = screen.getByRole("checkbox", {
+      name: "镜像声明了权重准备命令时自动执行资产准备",
+    });
+    expect(prepCheckbox).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "通过 SSH 远程安装" }));
+    await waitFor(() => {
+      expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "deploy_inference_ssh",
+          deploy_ssh: expect.objectContaining({
+            remote_node_id: pairedNode.id,
+            runtime_mode: "container",
+            prepare_assets: false,
           }),
         }),
       );

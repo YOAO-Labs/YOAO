@@ -31,6 +31,7 @@ _PINNED_IMAGE_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 _IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
+PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL = "io.yoao.plugin.prepare-assets-command"
 _ALLOWED_REMOTE_OPERATIONS = frozenset({"logs", "restart", "stop", "uninstall"})
 _CONTAINER_LOCAL_HOSTNAME_MARKERS = frozenset(
     {"localhost", "minio", "api", "redis", "postgres", "host.docker.internal"}
@@ -919,12 +920,25 @@ def inspect_remote_plugin_image(
         except Exception as exc:
             raise SshDeployError(f"远端镜像 GPU 资格命令标签非法：{exc}") from exc
 
+    prepare_cmd: list[str] | None = None
+    raw_prepare = labels.get(PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL)
+    if raw_prepare is not None:
+        try:
+            prepare_cmd = list(parse_oci_qualification_command(raw_prepare))
+        except Exception as exc:
+            msg = str(exc).replace(
+                PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
+                PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL,
+            )
+            raise SshDeployError(f"远端镜像资产准备命令标签非法：{msg}") from exc
+
     return {
         "image_id": image_id,
         "architecture": arch,
         "os": doc.get("Os"),
         "manifest": manifest,
         "qualification_command": qual_cmd,
+        "prepare_assets_command": prepare_cmd,
     }
 
 
@@ -1281,6 +1295,365 @@ def run_remote_qualification(
         }
     finally:
         _exec_fixed(client, f"rm -rf {shlex.quote(work_dir)}", timeout=20)
+
+
+def remove_remote_instance_state(
+    client: paramiko.SSHClient,
+    *,
+    installation_id: str,
+) -> None:
+    if not _SAFE_ID_RE.fullmatch(installation_id):
+        raise SshDeployError("无效的安装标识")
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
+    _exec_fixed(client, f"rm -rf {state_rel}", timeout=20)
+
+
+def run_remote_prepare_assets(
+    client: paramiko.SSHClient,
+    *,
+    installation_id: str,
+    image_ref: str,
+    image_target: str | None = None,
+    image_id: str,
+    prepare_assets_command: Sequence[str],
+    manifest: Any,
+    registry_id: str | None = None,
+    gpu_resource_id: str | None = None,
+    gpu_uuid: str | None = None,
+    cpus: float = 2.0,
+    memory_mb: int | None = None,
+    image_hosts: Sequence[str] = (),
+    timeout: int = 900,
+) -> dict[str, Any]:
+    """Run the image-declared non-shell prepare-assets command in a one-shot remote container."""
+    import secrets as _secrets
+    from yoao_inference_contract.plugin import (
+        PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
+        validate_oci_qualification_command,
+    )
+
+    if not _SAFE_ID_RE.fullmatch(installation_id):
+        raise SshDeployError("无效的安装标识")
+    if not _PINNED_IMAGE_RE.fullmatch(image_ref.strip()):
+        raise SshDeployError(
+            f"远端资产准备必须使用锁定 @sha256 的镜像引用：{image_ref!r}"
+        )
+    if not _IMAGE_ID_RE.fullmatch(image_id.strip()):
+        raise SshDeployError(f"远端资产准备缺少合法镜像 ID：{image_id!r}")
+    try:
+        cmd_parts = list(validate_oci_qualification_command(prepare_assets_command))
+    except ValueError as exc:
+        msg = str(exc).replace(
+            PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
+            PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL,
+        )
+        raise SshDeployError(f"远端资产准备命令非法：{msg}") from None
+
+    effective_target = (image_target or image_ref).strip()
+    if (
+        not effective_target
+        or effective_target.startswith("-")
+        or any(ch.isspace() or ch == "\x00" for ch in effective_target)
+    ):
+        raise SshDeployError(f"远端资产准备镜像目标非法：{effective_target!r}")
+
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
+    rc, dir_out, err = _exec_fixed(
+        client,
+        f"mkdir -p -m 0700 {state_rel}/data && realpath {state_rel}",
+        timeout=15,
+    )
+    if rc != 0 or not dir_out.strip():
+        raise SshDeployError(f"创建远端资产准备状态目录失败：{err.strip() or rc}")
+    abs_state_dir = dir_out.strip().splitlines()[-1].strip()
+    abs_data_dir = f"{abs_state_dir}/data"
+    work_dir = f"{abs_state_dir}/.prepare-assets-{_secrets.token_hex(6)}"
+    env_file = f"{work_dir}/prepare.env"
+
+    mk_rc, _, mk_err = _exec_fixed(
+        client,
+        f"mkdir -p -m 0700 {shlex.quote(work_dir)}",
+        timeout=15,
+    )
+    if mk_rc != 0:
+        raise SshDeployError(f"创建远端资产准备临时目录失败：{mk_err.strip() or mk_rc}")
+
+    logical_device = "cuda:0" if gpu_uuid else "cpu"
+    env_map = _build_remote_container_env(
+        registry_id=registry_id,
+        installation_id=installation_id,
+        logical_device=logical_device,
+        cpus=cpus,
+        gpu_resource_id=gpu_resource_id,
+        gpu_uuid=gpu_uuid,
+        has_gpu_keyring=False,
+        manifest=manifest,
+        image_hosts=image_hosts,
+        has_auth_token=False,
+        image_ref=image_ref.strip(),
+        image_id=image_id.strip(),
+        qualification_sha256=None,
+    )
+    if any(
+        not isinstance(val, str) or any(ch in val for ch in "\n\r\x00")
+        for val in env_map.values()
+    ):
+        raise SshDeployError("远端资产准备环境变量包含非法控制字符")
+
+    try:
+        _write_remote_private_file(
+            client,
+            env_file,
+            "".join(f"{k}={v}\n" for k, v in sorted(env_map.items())).encode("utf-8"),
+            mode=0o600,
+        )
+
+        id_rc, id_out, _ = _exec_fixed(client, "id -u && id -g", timeout=10)
+        remote_user_spec: str | None = None
+        if id_rc == 0:
+            id_lines = [line.strip() for line in id_out.splitlines() if line.strip()]
+            if len(id_lines) >= 2 and id_lines[0].isdigit() and id_lines[1].isdigit():
+                remote_user_spec = f"{id_lines[0]}:{id_lines[1]}"
+
+        run_args = [
+            "docker",
+            "run",
+            "--rm",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--cpus",
+            str(float(cpus)),
+        ]
+        if remote_user_spec:
+            run_args.extend(["--user", remote_user_spec])
+        if memory_mb is not None and int(memory_mb) > 0:
+            run_args.extend(["--memory", f"{int(memory_mb)}m"])
+        run_args.extend(
+            [
+                "--env-file",
+                env_file,
+                "-v",
+                f"{abs_data_dir}:/var/lib/yoao-plugin:rw",
+                "--entrypoint",
+                cmd_parts[0],
+                effective_target,
+                *cmd_parts[1:],
+            ]
+        )
+        p_rc, p_out, p_err = _exec_fixed(
+            client,
+            " ".join(shlex.quote(arg) for arg in run_args),
+            timeout=timeout,
+        )
+        if p_rc != 0:
+            raise SshDeployError(
+                f"远端模型资产准备失败（exit={p_rc}）：{(p_err or p_out).strip()[:400]}"
+            )
+        return {
+            "command": cmd_parts,
+            "data_dir": abs_data_dir,
+            "output": (p_out or p_err).strip()[:1000],
+        }
+    finally:
+        _exec_fixed(client, f"rm -rf {shlex.quote(work_dir)}", timeout=20)
+
+
+def inspect_remote_official_assets(
+    client: paramiko.SSHClient,
+    *,
+    installation_id: str,
+    manifest: Any,
+    pinned_image: str,
+) -> tuple[Any, list[Any]] | None:
+    """Verify remote official asset descriptor/inventory files and return (descriptor, inventory)."""
+    from yoao_inference_contract.plugin_assets import (
+        PluginAsset,
+        PluginAssetDescriptor,
+        PluginAssetSelection,
+    )
+
+    expected_sha = getattr(manifest, "asset_manifest_sha256", None)
+    if not expected_sha:
+        return None
+    if not _SAFE_ID_RE.fullmatch(installation_id):
+        raise SshDeployError("无效的安装标识")
+
+    state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
+    inspect_py = (
+        "import hashlib, json, os, sys\n"
+        "from pathlib import Path\n"
+        "data_dir = Path(os.path.expanduser(sys.argv[1]))\n"
+        "if not data_dir.is_dir():\n"
+        "    print(json.dumps({'found': False}))\n"
+        "    sys.exit(0)\n"
+        "root_real = os.path.realpath(data_dir)\n"
+        "def safe_file(rel):\n"
+        "    if not isinstance(rel, str) or not rel.strip() or rel.startswith('/') or '\\x00' in rel:\n"
+        "        return None\n"
+        "    p = Path(rel)\n"
+        "    if p.is_absolute() or '..' in p.parts:\n"
+        "        return None\n"
+        "    cand = data_dir / p\n"
+        "    if cand.is_symlink() or not cand.is_file():\n"
+        "        return None\n"
+        "    real = os.path.realpath(cand)\n"
+        "    if real != root_real and not real.startswith(root_real + os.sep):\n"
+        "        return None\n"
+        "    return cand\n"
+        "def hash_file(path):\n"
+        "    h = hashlib.sha256()\n"
+        "    size = 0\n"
+        "    with path.open('rb') as fh:\n"
+        "        for chunk in iter(lambda: fh.read(1024 * 1024), b''):\n"
+        "            h.update(chunk)\n"
+        "            size += len(chunk)\n"
+        "    return h.hexdigest(), size\n"
+        "chosen = None\n"
+        "for name in ('asset-descriptor.json', 'assets-descriptor.json', 'assets.json'):\n"
+        "    f = safe_file(name)\n"
+        "    if f is not None:\n"
+        "        chosen = (name, f)\n"
+        "        break\n"
+        "if chosen is None:\n"
+        "    print(json.dumps({'found': False}))\n"
+        "    sys.exit(0)\n"
+        "name, fpath = chosen\n"
+        "raw_bytes = fpath.read_bytes()\n"
+        "raw_sha = hashlib.sha256(raw_bytes).hexdigest()\n"
+        "raw_data = json.loads(raw_bytes.decode('utf-8'))\n"
+        "measured = {}\n"
+        "if isinstance(raw_data, dict) and raw_data.get('schema_version') == 1:\n"
+        "    for sel in raw_data.get('selections') or []:\n"
+        "        for asset in (sel.get('assets') or []) if isinstance(sel, dict) else []:\n"
+        "            rel = str(asset.get('path') or '').strip() if isinstance(asset, dict) else ''\n"
+        "            if not rel or rel in measured:\n"
+        "                continue\n"
+        "            target = safe_file(rel)\n"
+        "            if target is None:\n"
+        "                measured[rel] = {'missing': True}\n"
+        "            else:\n"
+        "                sha, sz = hash_file(target)\n"
+        "                measured[rel] = {'missing': False, 'path': rel, 'sha256': sha, 'size_bytes': sz}\n"
+        "elif name == 'assets.json' and isinstance(raw_data, dict) and isinstance(raw_data.get('files'), list):\n"
+        "    for entry in raw_data['files']:\n"
+        "        if not isinstance(entry, dict):\n"
+        "            continue\n"
+        "        rel_raw = str(entry.get('path') or '').strip()\n"
+        "        if not rel_raw or rel_raw in measured:\n"
+        "            continue\n"
+        "        rel_used = rel_raw\n"
+        "        target = safe_file(rel_raw)\n"
+        "        if target is None:\n"
+        "            prefixed = f'models/{rel_raw}'\n"
+        "            target = safe_file(prefixed)\n"
+        "            if target is not None:\n"
+        "                rel_used = prefixed\n"
+        "        if target is None:\n"
+        "            measured[rel_raw] = {'missing': True}\n"
+        "        else:\n"
+        "            sha, sz = hash_file(target)\n"
+        "            measured[rel_raw] = {'missing': False, 'path': rel_used, 'sha256': sha, 'size_bytes': sz}\n"
+        "print(json.dumps({'found': True, 'candidate': name, 'raw_sha256': raw_sha, 'raw_data': raw_data, 'files': measured}))\n"
+    )
+    rc, out, err = _exec_fixed(
+        client,
+        f"python3 -c {shlex.quote(inspect_py)} {shlex.quote(f'~/.local/share/yoao/plugins/instances/{installation_id}/data')}",
+        timeout=120,
+    )
+    if rc != 0 or not out.strip():
+        raise SshDeployError(
+            f"读取远端官方插件权重清单失败：{err.strip() or rc}（{state_rel}）"
+        )
+    try:
+        doc = json.loads(out.strip().splitlines()[-1])
+    except ValueError as exc:
+        raise SshDeployError(f"远端官方插件权重清单输出非法：{exc}") from None
+    if not isinstance(doc, Mapping) or not doc.get("found"):
+        return None
+
+    candidate_name = str(doc.get("candidate") or "")
+    raw_sha = str(doc.get("raw_sha256") or "").strip().lower()
+    raw_data = doc.get("raw_data")
+    files_map = doc.get("files") if isinstance(doc.get("files"), Mapping) else {}
+
+    if isinstance(raw_data, Mapping) and raw_data.get("schema_version") == 1:
+        parsed = PluginAssetDescriptor.model_validate(raw_data)
+        if parsed.asset_manifest_sha256 != expected_sha:
+            raise SshDeployError(
+                "远端官方插件权重描述符摘要与镜像清单声明不一致，已阻止自动批准"
+            )
+        inv_by_path: dict[str, PluginAsset] = {}
+        for sel in parsed.selections:
+            for asset in sel.assets:
+                info = files_map.get(asset.path)
+                if not isinstance(info, Mapping) or info.get("missing"):
+                    raise SshDeployError(f"远端官方插件权重文件缺失：{asset.path}")
+                actual_sha = str(info.get("sha256") or "").lower()
+                if actual_sha != asset.sha256.lower():
+                    raise SshDeployError(
+                        f"远端官方插件权重文件摘要不匹配：{asset.path}"
+                    )
+                inv_by_path[asset.path] = PluginAsset(
+                    path=asset.path,
+                    sha256=actual_sha,
+                    size_bytes=int(info.get("size_bytes") or asset.size_bytes),
+                )
+        return parsed, [inv_by_path[p] for p in sorted(inv_by_path)]
+
+    if (
+        candidate_name == "assets.json"
+        and isinstance(raw_data, Mapping)
+        and isinstance(raw_data.get("files"), list)
+    ):
+        if raw_sha != str(expected_sha).strip().lower():
+            raise SshDeployError(
+                f"远端官方插件权重清单校验失败：期望 {str(expected_sha)[:12]}，实际 {raw_sha[:12]}"
+            )
+        measured_assets: list[PluginAsset] = []
+        inv_by_path = {}
+        for entry in raw_data["files"]:
+            if not isinstance(entry, Mapping):
+                continue
+            rel_raw = str(entry.get("path") or "").strip()
+            file_sha = str(entry.get("sha256") or "").strip().lower()
+            if not rel_raw or not file_sha:
+                continue
+            info = files_map.get(rel_raw)
+            if not isinstance(info, Mapping) or info.get("missing"):
+                raise SshDeployError(f"远端官方插件权重文件缺失：{rel_raw}")
+            actual_sha = str(info.get("sha256") or "").lower()
+            resolved_path = str(info.get("path") or rel_raw)
+            if actual_sha != file_sha:
+                raise SshDeployError(f"远端官方插件权重文件摘要不匹配：{resolved_path}")
+            asset_obj = PluginAsset(
+                path=resolved_path,
+                sha256=file_sha,
+                size_bytes=int(info.get("size_bytes") or 0),
+            )
+            measured_assets.append(asset_obj)
+            inv_by_path[resolved_path] = asset_obj
+        selections = [
+            PluginAssetSelection(
+                model_id=model.id,
+                variants={},
+                asset_free=not measured_assets,
+                assets=measured_assets,
+            )
+            for model in (getattr(manifest, "models", None) or ())
+        ]
+        descriptor = PluginAssetDescriptor(
+            schema_version=1,
+            plugin_id=manifest.plugin_id,
+            plugin_version=manifest.version,
+            artifact=pinned_image,
+            asset_manifest_sha256=expected_sha,
+            selections=selections,
+        )
+        return descriptor, [inv_by_path[p] for p in sorted(inv_by_path)]
+
+    return None
 
 
 def deploy_remote_container(
