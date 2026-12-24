@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { ApiError } from "@/api/client";
 import {
   mlBackendsApi,
@@ -365,42 +365,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     cache.clearAll();
   }, [mlBackendId, cache]);
 
-  const sessionKey = [
-    projectId ?? "",
-    taskId ?? "",
-    mlBackendId ?? "",
-    cacheScope ?? "",
-    sessionGeneration,
-  ].join("|");
-  const sessionKeyRef = useRef(sessionKey);
   const sessionEpochRef = useRef(0);
-  if (sessionKeyRef.current !== sessionKey) {
-    sessionKeyRef.current = sessionKey;
-    sessionEpochRef.current += 1;
-    inflightRef.current += 1;
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-    if (exemplarDebounceRef.current) {
-      clearTimeout(exemplarDebounceRef.current);
-      exemplarDebounceRef.current = null;
-    }
-    abortRef.current?.abort();
-    abortRef.current = null;
-    if (warmupAbortRef.current) {
-      warmupAbortRef.current.abort();
-      warmupAbortRef.current = null;
-    }
-    maskInputRef.current = null;
-    maskInputVariantSigRef.current = null;
-    lastFailedRequestRef.current = null;
-    pointSessionRef.current = [];
-    scribbleSessionRef.current = [];
-    exemplarSessionRef.current = [];
-    activeRefinementFamilyRef.current = null;
-    cache.clearAll();
-  }
 
   useEffect(() => {
     return () => {
@@ -910,7 +875,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       });
   }, [projectId, taskId, mlBackendId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     warmedRef.current = null;
     return () => {
       cancel();

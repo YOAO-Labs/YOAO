@@ -327,15 +327,30 @@ export function useWorkbenchInteractiveAi({
     },
     [pushToast],
   );
+  const presetSelectionDepsRef = useRef({
+    projectId,
+    backends,
+    capIndex: routing.capIndex,
+    presetContext,
+    isVideoTask,
+  });
+  presetSelectionDepsRef.current = {
+    projectId,
+    backends,
+    capIndex: routing.capIndex,
+    presetContext,
+    isVideoTask,
+  };
   const selectPreset = useCallback(
     (backendId: string, modeId: string): boolean => {
-      if (!projectId) return false;
+      const current = presetSelectionDepsRef.current;
+      if (!current.projectId) return false;
       const result = validateInteractivePreset(
-        backends,
-        routing.capIndex,
+        current.backends,
+        current.capIndex,
         backendId,
         modeId,
-        presetContext,
+        current.presetContext,
       );
       if (!result.ok) {
         if (activePresetStateRef.current !== null) {
@@ -351,7 +366,7 @@ export function useWorkbenchInteractiveAi({
         return false;
       }
       const nextPreset: ActiveInteractivePreset = {
-        projectId,
+        projectId: current.projectId,
         key: result.preset.key,
         backendId: result.preset.backendId,
         backendName: result.preset.backendName,
@@ -361,7 +376,7 @@ export function useWorkbenchInteractiveAi({
       };
       setActivePresetState(nextPreset);
       setSessionGeneration((g) => g + 1);
-      if (isVideoTask) {
+      if (current.isVideoTask) {
         setVideoTool(result.preset.toolId as VideoTool);
       } else {
         setTool(result.preset.toolId);
@@ -369,16 +384,7 @@ export function useWorkbenchInteractiveAi({
       samCancelRef.current();
       return true;
     },
-    [
-      backends,
-      isVideoTask,
-      presetContext,
-      projectId,
-      pushToast,
-      routing.capIndex,
-      setTool,
-      setVideoTool,
-    ],
+    [pushToast, setTool, setVideoTool],
   );
   const resetPresetParams = useCallback(() => {
     const current = activePresetStateRef.current;
@@ -786,19 +792,21 @@ export function useWorkbenchInteractiveAi({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
   const warmupPointBackendId = routing.resolveInteractive("point");
+  const activePresetPromptFamily = activePreset?.mode.prompt_family;
+  const warmupSam = sam.warmup;
   useEffect(() => {
     if (stageKind !== "image" || !activeInteractivePrompt) return;
-    if (activePreset && activePreset.mode.prompt_family !== "point") return;
+    if (activePresetPromptFamily && activePresetPromptFamily !== "point") return;
     if (!taskId || !warmupPointBackendId || interactiveBackendId !== warmupPointBackendId) return;
-    sam.warmup();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    warmupSam();
   }, [
     stageKind,
     taskId,
     warmupPointBackendId,
     interactiveBackendId,
     activeInteractivePrompt,
-    activePreset?.key,
+    activePresetPromptFamily,
+    warmupSam,
   ]);
   const prevToolPromptRef = useRef(promptOfTool(tool));
   useEffect(() => {
@@ -836,16 +844,15 @@ export function useWorkbenchInteractiveAi({
   useEffect(() => {
     if (tool !== "smart-scribble" || canRefineSelectedMask || capabilityError) return;
     setTool("select");
-    sam.cancel();
-    if (activePresetState?.toolId !== "smart-scribble") {
+    samCancelRef.current();
+    if (activePresetStateRef.current?.toolId !== "smart-scribble") {
       pushToast({
         msg: "智能笔迹已结束",
         sub: "请先选中一个已保存、未锁定的原生 Mask",
         kind: "warning",
       });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canRefineSelectedMask, capabilityError, tool]);
+  }, [canRefineSelectedMask, capabilityError, pushToast, setTool, tool]);
   useEffect(() => {
     if (!isVideoTask) return;
     if (tool !== "box" && tool !== "select") setTool("box");

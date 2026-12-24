@@ -9,7 +9,7 @@ import {
 } from "@/components/shadcn/ui/dropdown-menu";
 import { Icon } from "@/components/ui/Icon";
 import { OpenMenuSurface } from "@/components/ui/OpenMenuSurface";
-import type { DockTool } from "./ToolDock";
+import type { DockItem, DockTool } from "./ToolDock";
 import { InteractivePresetMenuItems } from "./ToolDockPresetMenu";
 import {
   InteractivePresetIcon,
@@ -52,7 +52,7 @@ export default function ToolDockMenu({
   ComponentProps<typeof OpenMenuSurface>,
   "id" | "trigger" | "open" | "initialFocus" | "onClose" | "onCloseComplete" | "onMountedChange"
 > & {
-  tools: DockTool[];
+  tools: DockItem[];
   activeId: string;
   video: boolean;
   interactivePresets?: readonly ProjectInteractivePreset[];
@@ -62,13 +62,13 @@ export default function ToolDockMenu({
   onExitInteractivePreset?: () => void;
 }) {
   const presets = interactivePresets ?? [];
-  const groups: Array<{ group: DockTool["group"]; tools: DockTool[] }> = [];
-  for (const tool of tools) {
+  const groups: Array<{ group: DockItem["group"]; items: DockItem[] }> = [];
+  for (const item of tools) {
     const last = groups[groups.length - 1];
-    if (last && last.group === tool.group) {
-      last.tools.push(tool);
+    if (last && last.group === item.group) {
+      last.items.push(item);
     } else {
-      groups.push({ group: tool.group, tools: [tool] });
+      groups.push({ group: item.group, items: [item] });
     }
   }
 
@@ -85,8 +85,8 @@ export default function ToolDockMenu({
       {...props}
     >
       {groups.map((section, sectionIndex) => {
-        const regularTools = section.tools.filter((tool) => tool.id !== "tool-dock-presets");
-        const hasPresetEntry = section.tools.some((tool) => tool.id === "tool-dock-presets");
+        const regularTools = section.items.filter((item): item is DockTool => item.kind === "tool");
+        const hasPresetEntry = section.items.some((item) => item.kind === "preset-menu");
         return (
           <Fragment key={`${section.group}-${sectionIndex}`}>
             {sectionIndex > 0 && <DropdownMenuSeparator />}

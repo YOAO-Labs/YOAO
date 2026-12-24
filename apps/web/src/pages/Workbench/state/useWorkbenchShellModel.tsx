@@ -1928,6 +1928,16 @@ export function useWorkbenchShellModel({
       }
       const targetTool = validation.preset.toolId;
       if (isVideoTask) {
+        if (
+          s.videoTool === targetTool &&
+          !needsMaskLeaveGuard &&
+          !s.pendingDrawing &&
+          !seedCollecting &&
+          !maskCompareInteractionBlocked
+        ) {
+          interactiveAi.selectPreset(backendId, modeId);
+          return;
+        }
         void requestVideoToolRaw(targetTool as VideoTool).then((admitted) => {
           if (!admitted) return;
           interactiveAi.selectPreset(backendId, modeId);
@@ -1945,7 +1955,16 @@ export function useWorkbenchShellModel({
         interactiveAi.selectPreset(backendId, modeId);
       });
     },
-    [interactiveAi, isVideoTask, needsMaskLeaveGuard, requestVideoToolRaw],
+    [
+      interactiveAi,
+      isVideoTask,
+      maskCompareInteractionBlocked,
+      needsMaskLeaveGuard,
+      requestVideoToolRaw,
+      s.pendingDrawing,
+      s.videoTool,
+      seedCollecting,
+    ],
   );
   requestVideoSeedToolRef.current = requestTemporaryVideoTool;
   requestIssueFrameRef.current = requestVideoIssueFrame;

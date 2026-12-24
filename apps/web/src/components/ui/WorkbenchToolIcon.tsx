@@ -172,7 +172,7 @@ export function InteractivePresetIcon({
       data-preset-icon-kind="plugin_svg"
       data-preset-icon-url={iconUrl}
       className={`${styles.presetMaskHost} ${className ?? ""}`}
-      // eslint-disable-next-line no-restricted-syntax
+      // eslint-disable-next-line no-restricted-syntax -- runtime hosted monochrome SVG URL and icon pixel size
       style={maskStyle}
     >
       <span className={styles.presetMaskGlyph} data-preset-icon-mask="" />

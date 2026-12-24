@@ -289,6 +289,7 @@ function unitForThreeDTool(tool: ThreeDTool): string | null {
 const cn = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(" ");
 
 export interface DockTool extends ToolDockEntry {
+  kind: "tool";
   label: string;
   icon: IconName;
   glyph: WorkbenchToolIconId | null;
@@ -298,6 +299,13 @@ export interface DockTool extends ToolDockEntry {
   testId: string;
   onSelect: () => void;
 }
+
+export interface DockPresetMenuItem extends ToolDockEntry {
+  kind: "preset-menu";
+  id: "tool-dock-presets";
+}
+
+export type DockItem = DockTool | DockPresetMenuItem;
 
 const ToolDockMenu = lazy(() => import("./ToolDockMenu"));
 const ToolDockPresetMenu = lazy(() => import("./ToolDockPresetMenu"));
@@ -472,7 +480,7 @@ function AdaptiveToolDock({
   onSelectInteractivePreset,
   onExitInteractivePreset,
 }: {
-  tools: DockTool[];
+  tools: DockItem[];
   activeId: string;
   video?: boolean;
   interactivePresets?: readonly ProjectInteractivePreset[];
@@ -620,9 +628,9 @@ function AdaptiveToolDock({
     ? presetHotkeys?.[activeInteractivePreset.key]
     : undefined;
 
-  const renderTool = (tool: DockTool) => {
-    if (tool.id === "tool-dock-presets") {
-      const isPresetActive = activeId === "tool-dock-presets" && activeInteractivePreset != null;
+  const renderTool = (item: DockItem) => {
+    if (item.kind === "preset-menu") {
+      const isPresetActive = activeId === item.id && activeInteractivePreset != null;
       const presetTooltipName = activeInteractivePreset
         ? `AI 预设 · ${activeInteractivePreset.mode.label}`
         : "AI 预设";
@@ -631,7 +639,7 @@ function AdaptiveToolDock({
           `${activeInteractivePreset.backendName} · 点击切换或重置预设`)
         : "选择后端声明的交互式分割预设";
       return (
-        <Fragment key={tool.id}>
+        <Fragment key={item.id}>
           <Tooltip
             name={presetTooltipName}
             desc={presetTooltipDesc}
@@ -717,7 +725,7 @@ function AdaptiveToolDock({
         </Fragment>
       );
     }
-    return <DockToolButton key={tool.id} tool={tool} active={tool.id === activeId} video={video} />;
+    return <DockToolButton key={item.id} tool={item} active={item.id === activeId} video={video} />;
   };
   const frames = visibleTools.filter((tool) => tool.group === "frame");
   const sam = visibleTools.filter((tool) => tool.group === "sam");
@@ -998,6 +1006,7 @@ export function ToolDock({
               ? "当前后端不支持此交互模式"
               : undefined;
       return {
+        kind: "tool",
         id: t.id,
         group: t.group,
         label: t.label,
@@ -1023,20 +1032,8 @@ export function ToolDock({
       aiInteractiveEnabled !== false &&
       (interactivePresets?.length ?? 0) > 0 &&
       Boolean(onSelectInteractivePreset);
-    const videoDockTools: DockTool[] = showVideoPresets
-      ? [
-          ...scopedTools,
-          {
-            id: "tool-dock-presets",
-            group: "sam",
-            label: activeInteractivePreset?.mode.label ?? "AI 预设",
-            icon: "sparkles",
-            glyph: null,
-            description: "选择后端声明的交互式分割预设",
-            testId: "tool-dock-presets",
-            onSelect: () => {},
-          },
-        ]
+    const videoDockTools: DockItem[] = showVideoPresets
+      ? [...scopedTools, { kind: "preset-menu", id: "tool-dock-presets", group: "sam" }]
       : scopedTools;
     const videoActiveId =
       showVideoPresets && activeInteractivePreset ? "tool-dock-presets" : videoTool;
@@ -1142,6 +1139,7 @@ export function ToolDock({
           : undefined);
     const h = effectiveHotkey(IMAGE_TOOL_COMMAND[t.id]);
     return {
+      kind: "tool",
       id: t.id,
       group,
       label: trackLabelForImageTool(t),
@@ -1170,17 +1168,12 @@ export function ToolDock({
     aiInteractiveEnabled !== false &&
     (interactivePresets?.length ?? 0) > 0 &&
     Boolean(onSelectInteractivePreset);
-  const imageDockTools: DockTool[] = showImagePresets
+  const imageDockTools: DockItem[] = showImagePresets
     ? (() => {
-        const presetEntry: DockTool = {
+        const presetEntry: DockPresetMenuItem = {
+          kind: "preset-menu",
           id: "tool-dock-presets",
           group: "ai",
-          label: activeInteractivePreset?.mode.label ?? "AI 预设",
-          icon: "sparkles",
-          glyph: null,
-          description: "选择后端声明的交互式分割预设",
-          testId: "tool-dock-presets",
-          onSelect: () => {},
         };
         let lastAiIndex = -1;
         tools.forEach((entry, idx) => {

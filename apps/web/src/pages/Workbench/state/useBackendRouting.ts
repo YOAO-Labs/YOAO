@@ -157,6 +157,7 @@ export function capFingerprint(cap: MLBackendCapability | undefined): string {
   if (!cap) return "";
   const uiModesSig =
     Array.isArray(cap.ui_modes) && cap.ui_modes.length > 0 ? JSON.stringify(cap.ui_modes) : "";
+  const topTrackersSig = `${(cap.supported_trackers ?? []).join(",")}/${(cap.text_driven_trackers ?? []).join(",")}`;
   const models = Array.isArray(cap.models) ? cap.models : [];
   if (models.length > 0) {
     const modelSig = models
@@ -165,9 +166,9 @@ export function capFingerprint(cap: MLBackendCapability | undefined): string {
           `${m.id}/${m.task ?? ""}/${m.is_interactive ? 1 : 0}/${(m.supported_prompts ?? []).join(",")}/${(m.supported_inputs ?? []).join(",")}/${(m.supported_geometric_outputs ?? []).join(",")}/${(m.supported_trackers ?? []).join(",")}/${(m.text_driven_trackers ?? []).join(",")}/${m.max_window_frames ?? ""}`,
       )
       .join(";");
-    return `${modelSig}#${uiModesSig}`;
+    return `${modelSig}|${topTrackersSig}#${uiModesSig}`;
   }
-  return `${cap.is_interactive === false ? 0 : 1}/${(cap.supported_prompts ?? []).join(",")}/${(cap.supported_inputs ?? []).join(",")}/${(cap.supported_geometric_outputs ?? []).join(",")}/${(cap.supported_trackers ?? []).join(",")}/${(cap.text_driven_trackers ?? []).join(",")}/${cap.max_window_frames ?? ""}#${uiModesSig}`;
+  return `${cap.is_interactive === false ? 0 : 1}/${(cap.supported_prompts ?? []).join(",")}/${(cap.supported_inputs ?? []).join(",")}/${(cap.supported_geometric_outputs ?? []).join(",")}/${topTrackersSig}/${cap.max_window_frames ?? ""}#${uiModesSig}`;
 }
 
 export interface InteractiveRouteRequirement {
