@@ -131,11 +131,13 @@ async def _install_grants(url: URL) -> None:
         raise RuntimeError(f"failed to prepare grant database: {prep.stderr}")
     applied = await apply_grant_script(
         url,
-        _GRANTS_DIR / "module-data-grants.sql",
+        _GRANTS_DIR / "pg-module-owners-grants.sql",
         dict(MODULE_OWNER_ROLES + _BOOTSTRAP_LOGIN_ROLES),
     )
     if applied.returncode:
-        raise RuntimeError(f"failed to apply module-data-grants.sql: {applied.stderr}")
+        raise RuntimeError(
+            f"failed to apply pg-module-owners-grants.sql: {applied.stderr}"
+        )
 
 
 def _psql_binary() -> str:

@@ -501,7 +501,10 @@ async def test_worker_with_runtime_grants_finishes_stale_scan(
     await db_session.flush()
     role = f"quality_worker_{uuid.uuid4().hex}"
     await db_session.execute(text(f"CREATE ROLE {role} NOLOGIN"))
-    grants = Path(__file__).resolve().parents[3] / "infra/docker/m2b-runtime-grants.sql"
+    grants = (
+        Path(__file__).resolve().parents[3]
+        / "infra/docker/pg-ordinary-runtime-grants.sql"
+    )
     for statement in read_runtime_grant_statements(grants, role=role):
         await db_session.execute(text(statement))
     await db_session.execute(text(f"SET LOCAL ROLE {role}"))

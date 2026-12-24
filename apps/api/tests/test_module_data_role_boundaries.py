@@ -195,7 +195,7 @@ async def test_workflow_and_cleanup_roles_enforce_least_privilege_and_tx_boundar
     ):
         applied = await apply_grant_script(
             migration_url,
-            ROOT / "infra/docker/module-data-grants.sql",
+            ROOT / "infra/docker/pg-module-owners-grants.sql",
             {
                 **dict(MODULE_OWNER_ROLES),
                 "workflow_role": workflow_role,

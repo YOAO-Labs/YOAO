@@ -807,7 +807,7 @@ class LocalResources:
                         raise WorktreeError(f"缺少 Assets {lane} worker 专用账号")
                     self._validate_runtime_role(role, credentials)
                     grants = read_psql_grant_script(
-                        self.code_root / "infra/docker/assets-grants.sql",
+                        self.code_root / "infra/docker/pg-assets-grants.sql",
                         capability=script,
                     )
                     prefix = f'\n    TO :"{variable}";'
@@ -1255,10 +1255,10 @@ class LocalResources:
         runtime = self.runtime_url()
         directory = self.code_root / "infra/docker"
         grants = read_runtime_grant_statements(
-            directory / "m2b-runtime-grants.sql", role=runtime.username
+            directory / "pg-ordinary-runtime-grants.sql", role=runtime.username
         )
-        revoke = (directory / "ordinary-runtime-revoke.sql").read_text()
-        verify = (directory / "ordinary-runtime-verify.sql").read_text()
+        revoke = (directory / "pg-ordinary-runtime-revoke.sql").read_text()
+        verify = (directory / "pg-ordinary-runtime-verify.sql").read_text()
         engine = create_async_engine(self.url, poolclass=NullPool, hide_parameters=True)
         quote = engine.dialect.identifier_preparer.quote_identifier
         role = quote(runtime.username)

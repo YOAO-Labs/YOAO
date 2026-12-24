@@ -416,7 +416,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="MIGRATION_DATABASE_URL",
         file_var="MIGRATION_DATABASE_URL_FILE",
         consumers=("migrate",),
-        grant_sql="infra/docker/platform-grants.sql",
+        grant_sql="infra/docker/pg-platform-grants.sql",
         runtime_forbidden=True,
         description="Schema-owner DDL role used only by explicit Alembic migration and grant runs.",
     ),
@@ -426,7 +426,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="JOBS_DISPATCH_DATABASE_URL",
         file_var="JOBS_DISPATCH_DATABASE_URL_FILE",
         consumers=("celery-worker-jobs-recovery",),
-        grant_sql="infra/docker/jobs-grants.sql",
+        grant_sql="infra/docker/pg-jobs-grants.sql",
         description="Function-only LOGIN restricted to jobs recovery claim worker.",
     ),
     RestrictedDbAccountSpec(
@@ -442,7 +442,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
             "celery-worker-export",
             "celery-worker-jobs-recovery",
         ),
-        grant_sql="infra/docker/jobs-grants.sql",
+        grant_sql="infra/docker/pg-jobs-grants.sql",
         description="Function-only LOGIN restricted to Jobs publishers and recovery worker.",
     ),
     RestrictedDbAccountSpec(
@@ -451,7 +451,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="EXPORT_EXECUTION_DATABASE_URL",
         file_var="EXPORT_EXECUTION_DATABASE_URL_FILE",
         consumers=("celery-worker-export",),
-        grant_sql="infra/docker/module-data-grants.sql",
+        grant_sql="infra/docker/pg-module-owners-grants.sql",
         description="Dedicated export worker execution-control LOGIN.",
     ),
     RestrictedDbAccountSpec(
@@ -460,7 +460,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="INSIGHTS_REFRESH_DATABASE_URL",
         file_var="INSIGHTS_REFRESH_DATABASE_URL_FILE",
         consumers=("celery-worker-maintenance",),
-        grant_sql="infra/docker/lan-production-grants.sql",
+        grant_sql="infra/docker/pg-lan-production-grants.sql",
         description="Dedicated maintenance-worker Insights refresh LOGIN.",
     ),
     RestrictedDbAccountSpec(
@@ -469,7 +469,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="GPU_ARBITER_COLLECTOR_DATABASE_URL",
         file_var="GPU_ARBITER_COLLECTOR_DATABASE_URL_FILE",
         consumers=("celery-worker-gpu-control", "inference"),
-        grant_sql="infra/docker/inference-grants.sql",
+        grant_sql="infra/docker/pg-inference-grants.sql",
         description="Function-only LOGIN for Inference GPU arbiter collector.",
     ),
     RestrictedDbAccountSpec(
@@ -478,7 +478,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL",
         file_var="NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL_FILE",
         consumers=("celery-worker",),
-        grant_sql="infra/docker/notification-channel-delivery-grants.sql",
+        grant_sql="infra/docker/pg-notifications-channel-delivery-grants.sql",
         description="Restricted LOGIN for notification channel delivery sweep.",
     ),
     RestrictedDbAccountSpec(
@@ -487,7 +487,7 @@ RESTRICTED_DB_ACCOUNTS: tuple[RestrictedDbAccountSpec, ...] = (
         env_var="ASSETS_SOURCE_SAVED_IO_DATABASE_URL",
         file_var="ASSETS_SOURCE_SAVED_IO_DATABASE_URL_FILE",
         consumers=("assets-source", "storage-gateway"),
-        grant_sql="infra/docker/source-channel-saved-io-grants.sql",
+        grant_sql="infra/docker/pg-assets-source-saved-io-grants.sql",
         description="Restricted LOGIN for independent assets-source saved I/O.",
     ),
 )

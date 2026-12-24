@@ -158,7 +158,7 @@ async def test_metrics_reads_current_tracker_and_accept_ledger_as_api_login(
     ):
         applied = await apply_grant_script(
             grant_engine.url,
-            root / "infra/docker/lan-production-grants.sql",
+            root / "infra/docker/pg-lan-production-grants.sql",
             {"application_role": role, "asset_cleanup_role": cleanup_role},
         )
         assert applied.returncode == 0, applied.stderr

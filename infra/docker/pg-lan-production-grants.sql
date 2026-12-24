@@ -35,11 +35,11 @@ BEGIN
 END $$;
 
 \set platform_runtime :application_role
-\ir ordinary-runtime-revoke.sql
+\ir pg-ordinary-runtime-revoke.sql
 REVOKE ALL ON DATABASE :"expected_database" FROM PUBLIC, :"application_role";
 GRANT CONNECT, TEMPORARY ON DATABASE :"expected_database" TO :"application_role";
-\ir m2b-runtime-grants.sql
-\ir ordinary-runtime-verify.sql
+\ir pg-ordinary-runtime-grants.sql
+\ir pg-ordinary-runtime-verify.sql
 
 REVOKE ALL ON DATABASE :"expected_database" FROM :"asset_cleanup_role";
 GRANT CONNECT ON DATABASE :"expected_database" TO :"asset_cleanup_role";

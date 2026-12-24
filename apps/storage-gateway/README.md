@@ -251,7 +251,7 @@ Enable the Source channel with `ASSETS_SOURCE_SAVED_IO_DATABASE_URL[_FILE]`
 and the distinct `ASSETS_SOURCE_SAVED_IO_READ_TOKEN[_FILE]`,
 `ASSETS_SOURCE_SAVED_IO_WRITE_TOKEN[_FILE]`, and
 `ASSETS_SOURCE_SAVED_IO_CLEANUP_TOKEN[_FILE]`. After the Assets migrations,
-run `infra/docker/source-channel-saved-io-grants.sql` with psql variables
+run `infra/docker/pg-assets-source-saved-io-grants.sql` with psql variables
 `expected_database` and `assets_source_saved_io_login`. It installs all physical
 operation grants in one transaction. The Saved I/O login cannot read relations or
 execute management or unrelated owner functions; an incomplete or broadened login prevents startup. Keep the
@@ -352,7 +352,7 @@ docker build -f apps/storage-gateway/Dockerfile .
 
 `Dockerfile.import` builds a separate worker process, started with
 `python -m yoao_storage_gateway_import`. It uses its own PostgreSQL LOGIN role
-with the exact functions in `infra/docker/assets-grants.sql` (`-v grant_import=1`); it exposes
+with the exact functions in `infra/docker/pg-assets-grants.sql` (`-v grant_import=1`); it exposes
 no HTTP port. Install the lease-bound import capabilities and grants with the
 Source Saved I/O capabilities before starting the worker.
 

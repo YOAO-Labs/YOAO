@@ -34,7 +34,7 @@ async def test_tracker_clients_have_only_their_control_and_worker_operations(
     ):
         applied = await apply_grant_script(
             grant_engine.url,
-            ROOT / "infra/docker/assets-grants.sql",
+            ROOT / "infra/docker/pg-assets-grants.sql",
             {
                 "assets_owner": "assets_code",
                 "asset_media_control_role": control_role,

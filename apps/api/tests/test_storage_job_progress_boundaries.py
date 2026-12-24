@@ -88,7 +88,7 @@ async def test_restricted_api_records_progress_without_private_relation_rights(
     ):
         applied = await apply_grant_script(
             grant_engine.url,
-            ROOT / "infra/docker/lan-production-grants.sql",
+            ROOT / "infra/docker/pg-lan-production-grants.sql",
             {"application_role": role, "asset_cleanup_role": cleanup_role},
         )
         assert applied.returncode == 0, applied.stderr

@@ -91,11 +91,11 @@ $guard$;
 \if :{?identity_avatar_runtime}
 \if :identity_avatar_runtime
 \set platform_runtime :application_role
-\ir ordinary-runtime-revoke.sql
+\ir pg-ordinary-runtime-revoke.sql
 REVOKE ALL ON DATABASE :"expected_database" FROM :"consumer_role";
 GRANT CONNECT, TEMPORARY ON DATABASE :"expected_database" TO :"consumer_role";
-\ir m2b-runtime-grants.sql
-\ir ordinary-runtime-verify.sql
+\ir pg-ordinary-runtime-grants.sql
+\ir pg-ordinary-runtime-verify.sql
 \endif
 \endif
 

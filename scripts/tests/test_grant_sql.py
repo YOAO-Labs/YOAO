@@ -142,15 +142,46 @@ def test_driver_refuses_other_sql_and_psql_commands(tmp_path, sql):
 
 def test_checked_in_installers_resolve_for_actual_consumers():
     directory = Path(__file__).resolve().parents[2] / "infra/docker"
-    owner_sql = read_psql_grant_script(directory / "module-data-grants.sql")
+    sql_files = sorted(path.name for path in directory.glob("*.sql"))
+    assert sql_files
+    assert all(
+        name.startswith("pg-")
+        and name.endswith(("-grants.sql", "-revoke.sql", "-verify.sql"))
+        for name in sql_files
+    ), sql_files
+    owner_sql = read_psql_grant_script(directory / "pg-module-owners-grants.sql")
     assert "SELECT yoao_assets_storage_v1._adopt_installed_owners();" in owner_sql
     assert owner_sql.rstrip().endswith("COMMIT;")
-    lan_sql = read_psql_grant_script(directory / "lan-production-grants.sql")
+    lan_sql = read_psql_grant_script(directory / "pg-lan-production-grants.sql")
     assert lan_sql.rstrip().endswith("COMMIT;")
-    assert read_psql_grant_script(directory / "identity-consumer-grants.sql")
-    assert read_runtime_grant_statements(
-        directory / "m2b-runtime-grants.sql", role="ordinary"
+    assert read_psql_grant_script(directory / "pg-identity-consumer-grants.sql")
+    runtime_statements = read_runtime_grant_statements(
+        directory / "pg-ordinary-runtime-grants.sql", role="ordinary"
     )
+    assert runtime_statements
+    runtime_sql = "\n".join(runtime_statements)
+    verify_sql = (directory / "pg-ordinary-runtime-verify.sql").read_text(
+        encoding="utf-8"
+    )
+    for signature in (
+        "yoao_settings_v1.put_plugin_icon(text,text,text,bytea)",
+        "yoao_settings_v1.get_plugin_icon(text,text)",
+        "yoao_settings_v1.plugin_icon_exists(text)",
+        "yoao_settings_v1.delete_unreferenced_plugin_icon(text,text[])",
+    ):
+        assert signature in owner_sql
+        assert signature in runtime_sql
+        assert f"'{signature}'" in verify_sql
+    assert "ALTER TABLE yoao_settings_v1.plugin_icons OWNER TO" in owner_sql
+    for predicate in (
+        "yoao_inference_topology_v1.plugin_icon_referenced(text)",
+        "yoao_labeling_v1.plugin_icon_referenced(text)",
+        "yoao_learning_v1.plugin_icon_referenced(text)",
+        "yoao_identity_v1.plugin_icon_referenced(text)",
+    ):
+        assert predicate in owner_sql
+        assert predicate not in runtime_sql
+        assert f"'{predicate}'" in verify_sql
 
 
 def test_capability_section_extraction_handles_nested_conditionals_and_rejects_unknown(
@@ -187,7 +218,7 @@ def test_capability_section_extraction_handles_nested_conditionals_and_rejects_u
 def test_merged_module_installers_extract_every_capability_section():
     directory = Path(__file__).resolve().parents[2] / "infra/docker"
     expected_modules = {
-        "assets-grants.sql": (
+        "pg-assets-grants.sql": (
             "catalog",
             "image",
             "import",
@@ -195,8 +226,8 @@ def test_merged_module_installers_extract_every_capability_section():
             "operator",
             "source",
         ),
-        "audit-grants.sql": ("maintenance", "read"),
-        "identity-grants.sql": (
+        "pg-audit-grants.sql": ("maintenance", "read"),
+        "pg-identity-grants.sql": (
             "accounts",
             "auth",
             "briefs",
@@ -205,7 +236,7 @@ def test_merged_module_installers_extract_every_capability_section():
             "recovery",
             "role_audit",
         ),
-        "inference-grants.sql": (
+        "pg-inference-grants.sql": (
             "backend_probe",
             "health_data",
             "health_observation",
@@ -215,20 +246,20 @@ def test_merged_module_installers_extract_every_capability_section():
             "routing",
             "video_restore",
         ),
-        "jobs-grants.sql": (
+        "pg-jobs-grants.sql": (
             "dispatch",
             "recovery",
         ),
-        "labeling-grants.sql": (
+        "pg-labeling-grants.sql": (
             "mask_gc_data",
             "preannotation_result_data",
             "role_audit",
         ),
-        "workspace-grants.sql": (
+        "pg-workspace-grants.sql": (
             "consumer",
             "role_audit",
         ),
-        "platform-grants.sql": (
+        "pg-platform-grants.sql": (
             "insights_refresh",
             "module_execution",
             "storage_migration_control",

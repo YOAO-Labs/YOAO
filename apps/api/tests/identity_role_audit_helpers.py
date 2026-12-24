@@ -56,13 +56,21 @@ async def audit_reader(test_engine, *, cli_role=False):
                 text(f"GRANT SELECT (id,role) ON public.project_members TO {role}")
             )
         for installer, capability, variables in (
-            ("identity-grants.sql", "role_audit", {"identity_owner": "identity_code"}),
             (
-                "workspace-grants.sql",
+                "pg-identity-grants.sql",
+                "role_audit",
+                {"identity_owner": "identity_code"},
+            ),
+            (
+                "pg-workspace-grants.sql",
                 "role_audit",
                 {"workspace_owner": "workspace_code"},
             ),
-            ("labeling-grants.sql", "role_audit", {"labeling_owner": "labeling_code"}),
+            (
+                "pg-labeling-grants.sql",
+                "role_audit",
+                {"labeling_owner": "labeling_code"},
+            ),
         ):
             result = await apply_grant_script(
                 validated_url,

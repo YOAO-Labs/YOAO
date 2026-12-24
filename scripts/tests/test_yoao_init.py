@@ -716,8 +716,8 @@ class YoaoCredentialsInitTests(unittest.TestCase):
 
     def test_grants_plan_and_cli_entrypoint(self) -> None:
         plan = grants_plan(capabilities=("core", "jobs", "gpu"))
-        self.assertIn("infra/docker/jobs-grants.sql", plan["grant_sql_files"])
-        self.assertIn("infra/docker/inference-grants.sql", plan["grant_sql_files"])
+        self.assertIn("infra/docker/pg-jobs-grants.sql", plan["grant_sql_files"])
+        self.assertIn("infra/docker/pg-inference-grants.sql", plan["grant_sql_files"])
 
         proc = subprocess.run(
             [

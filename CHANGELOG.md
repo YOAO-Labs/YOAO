@@ -330,6 +330,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 修复受限 PostgreSQL 运行角色与模块 `NOLOGIN` owner 分离部署下插件图标存储函数权限缺失与跨模块读表越界问题（Alembic 迁移 `0004`）：将 `delete_unreferenced_plugin_icon` 中的跨模块引用检查下沉至各属主模块只读谓词（`yoao_{inference_topology,labeling,learning,identity}_v1.plugin_icon_referenced(text)`），并在 `pg-module-owners-grants.sql`、`pg-ordinary-runtime-grants.sql` 与 `pg-ordinary-runtime-verify.sql` 中补齐 `yoao_settings_v1.plugin_icons` 表归属及 4 个 `*plugin_icon*` 函数授权与核验。
 - 修复远端 SSH 容器部署与升级（`deploy_inference_ssh` / `update_inference_plugin`）在预检和启动前未执行镜像声明的 `io.yoao.plugin.prepare-assets-command` 的问题：依赖预拉取权重清单（如 `rapidocr`）的 CUDA/CPU 镜像现可直接经 SSH 首次部署到空状态目录；同步补齐失败回滚时的远端状态目录清理、官方资产摘要核验与自动批准、以及部署弹窗与接口的 `prepare_assets` 开关透传。
 - 修复插件市场连接已有服务时，免认证服务能探测却无法预测、独立启动的插件缺少身份，以及连接失败后地址被占用的问题。已由平台管理的服务请从原安装启用项目。断开直连不会停止外部进程。
 - 修复多版本 Python 共存时本机插件预检通过却选错解释器的问题。推理服务健康检查过期时，预标注会提示刷新状态，不再误报权重不可用。

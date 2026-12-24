@@ -81,7 +81,7 @@ async def cleanup_login(grant_engine):
     ):
         installed = await apply_grant_script(
             grant_engine.url,
-            ROOT / "infra/docker/lan-production-grants.sql",
+            ROOT / "infra/docker/pg-lan-production-grants.sql",
             {"application_role": application_role, "asset_cleanup_role": role},
         )
         assert installed.returncode == 0, installed.stderr

@@ -58,7 +58,7 @@ async def routing_owner(grant_engine, unused_tcp_port):
     ):
         applied = await apply_grant_script(
             grant_engine.url,
-            ROOT / "infra/docker/inference-grants.sql",
+            ROOT / "infra/docker/pg-inference-grants.sql",
             {"inference_owner": "inference_code", "inference_routing_role": role},
             capability="routing",
         )

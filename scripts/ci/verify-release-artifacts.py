@@ -533,28 +533,30 @@ def verify_permission_sql(
     )
     steps: list[tuple[str, list[str], str]] = [
         (
-            "infra/docker/ordinary-runtime-revoke.sql",
+            "infra/docker/pg-ordinary-runtime-revoke.sql",
             [],
             guc_preamble
-            + (ROOT / "infra/docker/ordinary-runtime-revoke.sql").read_text(
+            + (ROOT / "infra/docker/pg-ordinary-runtime-revoke.sql").read_text(
                 encoding="utf-8"
             ),
         ),
         (
-            "infra/docker/m2b-runtime-grants.sql",
+            "infra/docker/pg-ordinary-runtime-grants.sql",
             [
                 "-v",
                 f"application_role={runtime_role}",
                 "-v",
                 f"platform_runtime={runtime_role}",
             ],
-            read_psql_grant_script(ROOT / "infra/docker/m2b-runtime-grants.sql"),
+            read_psql_grant_script(
+                ROOT / "infra/docker/pg-ordinary-runtime-grants.sql"
+            ),
         ),
         (
-            "infra/docker/ordinary-runtime-verify.sql",
+            "infra/docker/pg-ordinary-runtime-verify.sql",
             [],
             guc_preamble
-            + (ROOT / "infra/docker/ordinary-runtime-verify.sql").read_text(
+            + (ROOT / "infra/docker/pg-ordinary-runtime-verify.sql").read_text(
                 encoding="utf-8"
             ),
         ),

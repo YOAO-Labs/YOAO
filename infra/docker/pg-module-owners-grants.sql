@@ -562,6 +562,10 @@ BEGIN
             (current_setting('yoao.notifications_owner'), 'public.datasets'),
             (current_setting('yoao.settings_owner'), 'public.users'),
             (current_setting('yoao.settings_owner'), 'public.async_jobs'),
+            (current_setting('yoao.settings_owner'), 'public.ml_backend_registry'),
+            (current_setting('yoao.settings_owner'), 'public.identity_account_preferences'),
+            (current_setting('yoao.settings_owner'), 'yoao_labeling_v1.format_adapter_plugins'),
+            (current_setting('yoao.settings_owner'), 'yoao_learning_v1.trainer_plugins'),
             (current_setting('yoao.identity_owner'), 'public.projects'),
             (current_setting('yoao.identity_owner'), 'public.project_members'),
             (current_setting('yoao.identity_owner'), 'public.tasks'),
@@ -5024,6 +5028,15 @@ ALTER FUNCTION yoao_settings_v1.delete_custom_plugin_catalog_entry(text,integer)
 ALTER FUNCTION yoao_settings_v1.get_master_key_fingerprint() OWNER TO :"settings_owner";
 ALTER FUNCTION yoao_settings_v1.set_master_key_fingerprint_if_absent(text)
     OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.plugin_icons OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.put_plugin_icon(text,text,text,bytea)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_plugin_icon(text,text)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.plugin_icon_exists(text)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.delete_unreferenced_plugin_icon(text,text[])
+    OWNER TO :"settings_owner";
 REVOKE CREATE ON SCHEMA yoao_settings_v1 FROM :"settings_owner";
 
 GRANT USAGE ON SCHEMA yoao_identity_v1 TO :"settings_owner", :"diagnostics_owner";
@@ -7057,4 +7070,40 @@ REVOKE ALL ON FUNCTION yoao_workspace_v1.read_project_data_type(uuid) FROM PUBLI
 GRANT EXECUTE ON FUNCTION yoao_workspace_v1.read_project_data_type(uuid)
     TO :"inference_owner";
 REVOKE CREATE ON SCHEMA yoao_workspace_v1 FROM :"workspace_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_inference_topology_v1 TO :"inference_owner";
+ALTER FUNCTION yoao_inference_topology_v1.plugin_icon_referenced(text)
+    OWNER TO :"inference_owner";
+REVOKE ALL ON FUNCTION yoao_inference_topology_v1.plugin_icon_referenced(text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA yoao_inference_topology_v1 TO :"settings_owner";
+GRANT EXECUTE ON FUNCTION yoao_inference_topology_v1.plugin_icon_referenced(text)
+    TO :"settings_owner";
+REVOKE CREATE ON SCHEMA yoao_inference_topology_v1 FROM :"inference_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_labeling_v1 TO :"labeling_owner";
+ALTER FUNCTION yoao_labeling_v1.plugin_icon_referenced(text)
+    OWNER TO :"labeling_owner";
+REVOKE ALL ON FUNCTION yoao_labeling_v1.plugin_icon_referenced(text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA yoao_labeling_v1 TO :"settings_owner";
+GRANT EXECUTE ON FUNCTION yoao_labeling_v1.plugin_icon_referenced(text)
+    TO :"settings_owner";
+REVOKE CREATE ON SCHEMA yoao_labeling_v1 FROM :"labeling_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_learning_v1 TO :"learning_owner";
+ALTER FUNCTION yoao_learning_v1.plugin_icon_referenced(text)
+    OWNER TO :"learning_owner";
+REVOKE ALL ON FUNCTION yoao_learning_v1.plugin_icon_referenced(text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA yoao_learning_v1 TO :"settings_owner";
+GRANT EXECUTE ON FUNCTION yoao_learning_v1.plugin_icon_referenced(text)
+    TO :"settings_owner";
+REVOKE CREATE ON SCHEMA yoao_learning_v1 FROM :"learning_owner";
+
+GRANT USAGE, CREATE ON SCHEMA yoao_identity_v1 TO :"identity_owner";
+ALTER FUNCTION yoao_identity_v1.plugin_icon_referenced(text)
+    OWNER TO :"identity_owner";
+REVOKE ALL ON FUNCTION yoao_identity_v1.plugin_icon_referenced(text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA yoao_identity_v1 TO :"settings_owner";
+GRANT EXECUTE ON FUNCTION yoao_identity_v1.plugin_icon_referenced(text)
+    TO :"settings_owner";
+REVOKE CREATE ON SCHEMA yoao_identity_v1 FROM :"identity_owner";
 COMMIT;

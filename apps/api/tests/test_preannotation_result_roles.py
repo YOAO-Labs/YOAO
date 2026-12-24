@@ -15,7 +15,7 @@ from tests.grant_script import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
-GRANTS = ROOT / "infra/docker/labeling-grants.sql"
+GRANTS = ROOT / "infra/docker/pg-labeling-grants.sql"
 
 EXPECTED = {
     "yoao_jobs_v1.claim_batch_result_execution(jsonb)",
