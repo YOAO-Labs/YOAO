@@ -34,6 +34,18 @@ function pickDefaultModel(models: MLModelCapability[]): MLModelCapability | unde
   return models.find((m) => m.is_interactive) ?? models[0];
 }
 
+function hasNonEmptyParamsSchema(
+  params: MLBackendCapability["params"] | undefined,
+): params is NonNullable<MLBackendCapability["params"]> {
+  const props = params?.properties;
+  return (
+    typeof props === "object" &&
+    props !== null &&
+    !Array.isArray(props) &&
+    Object.keys(props).length > 0
+  );
+}
+
 export function useMLCapabilities(
   projectId: string | undefined | null,
   backendId: string | undefined | null,
@@ -101,10 +113,9 @@ export function useMLCapabilities(
     prompts = [];
   }
 
-  const paramsSchema =
-    activeModel?.params && Object.keys(activeModel.params.properties ?? {}).length > 0
-      ? activeModel.params
-      : capability?.params;
+  const paramsSchema = hasNonEmptyParamsSchema(activeModel?.params)
+    ? activeModel.params
+    : capability?.params;
   const inputs = activeModel?.supported_inputs ?? capability?.supported_inputs ?? [];
 
   return {

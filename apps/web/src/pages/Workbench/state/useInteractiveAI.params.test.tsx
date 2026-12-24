@@ -177,5 +177,91 @@ describe("useInteractiveAI requestContextDefaults param forwarding", () => {
       simplify_tolerance: 3.5,
       refine_holes: false,
     });
+
+    act(() => {
+      result.current.setExemplarThreshold(null);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+
+    expect(sentContexts).toHaveLength(3);
+    expect(sentContexts[2]).toMatchObject({
+      type: "exemplar",
+      simplify_tolerance: 3.5,
+      refine_holes: false,
+    });
+    expect(sentContexts[2]).not.toHaveProperty("score_threshold");
+  });
+
+  it("strips score_threshold from requestContextDefaults on initial exemplar dispatch and reset even if defaults contain score_threshold", async () => {
+    vi.useFakeTimers();
+    const sentContexts: Record<string, unknown>[] = [];
+    const transport: InteractiveTransport = async ({ context }) => {
+      sentContexts.push(context);
+      return okResponse();
+    };
+
+    const { result, rerender } = renderHook(
+      ({ simplify }: { simplify: number }) =>
+        useInteractiveAI({
+          projectId: "proj-1",
+          taskId: "task-1",
+          mlBackendId: "backend-1",
+          transport,
+          requestContextDefaults: {
+            score_threshold: 0.85,
+            simplify_tolerance: simplify,
+            model_id: "sam-exemplar",
+            output_geometry: "polygon",
+          },
+        }),
+      { initialProps: { simplify: 1.5 } },
+    );
+
+    await act(async () => {
+      result.current.runExemplar([0.1, 0.1, 0.3, 0.3], 1, "mask");
+    });
+
+    expect(sentContexts).toHaveLength(1);
+    expect(sentContexts[0]).not.toHaveProperty("score_threshold");
+    expect(sentContexts[0]).toMatchObject({ type: "exemplar", simplify_tolerance: 1.5 });
+
+    rerender({ simplify: 2.5 });
+    act(() => {
+      result.current.setExemplarThreshold(0.7);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(sentContexts).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(sentContexts).toHaveLength(2);
+    expect(sentContexts[1]).toMatchObject({
+      type: "exemplar",
+      score_threshold: 0.7,
+      simplify_tolerance: 2.5,
+    });
+
+    act(() => {
+      result.current.setExemplarThreshold(null);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(sentContexts).toHaveLength(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(sentContexts).toHaveLength(3);
+    expect(sentContexts[2]).toMatchObject({
+      type: "exemplar",
+      simplify_tolerance: 2.5,
+    });
+    expect(sentContexts[2]).not.toHaveProperty("score_threshold");
   });
 });

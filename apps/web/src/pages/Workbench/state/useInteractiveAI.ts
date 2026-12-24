@@ -433,8 +433,12 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       if (!projectId || !taskId || !mlBackendId) return;
       abortRef.current?.abort();
       const myInflight = ++inflightRef.current;
+      const baseDefaults =
+        source === "exemplar"
+          ? omitScoreThresholdKey(requestContextDefaultsRef.current)
+          : requestContextDefaultsRef.current;
       const normalized = normalizePredictContext({
-        ...requestContextDefaultsRef.current,
+        ...baseDefaults,
         ...context,
       });
       let requestContext = normalized.context;
@@ -930,6 +934,14 @@ function variantLabel(context: Record<string, unknown>): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+function omitScoreThresholdKey(record: Record<string, unknown>): Record<string, unknown> {
+  if (!Object.prototype.hasOwnProperty.call(record, "score_threshold")) {
+    return record;
+  }
+  const { score_threshold: _omitted, ...rest } = record;
+  return rest;
 }
 
 function readModelVariants(context: Record<string, unknown>): Record<string, string> {

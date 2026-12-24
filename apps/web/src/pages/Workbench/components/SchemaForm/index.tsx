@@ -1,8 +1,25 @@
 import { useId, useMemo, useState } from "react";
 
+import { Switch } from "@/components/shadcn/ui/switch";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { cn } from "@/lib/utils";
+
+export const PARAM_UI_WIDGETS = ["slider", "segmented", "select", "switch"] as const;
+export type ParamUiWidget = (typeof PARAM_UI_WIDGETS)[number];
+
+export function parseParamUiWidget(raw: unknown): ParamUiWidget | undefined {
+  switch (raw) {
+    case "slider":
+    case "segmented":
+    case "select":
+    case "switch":
+      return raw;
+    default:
+      return undefined;
+  }
+}
 
 export interface JsonSchemaField {
   type?: "number" | "integer" | "boolean" | "string";
@@ -21,6 +38,9 @@ export interface JsonSchemaField {
     | "textThreshold"
     | "simplifyTolerance"
     | "modelVariant";
+  "x-ui-scope"?: unknown;
+  "x-ui-placement"?: unknown;
+  "x-ui-widget"?: unknown;
   readOnly?: boolean;
 }
 
@@ -31,7 +51,7 @@ export interface JsonSchemaObject {
 }
 
 function asField(v: unknown): JsonSchemaField {
-  if (v && typeof v === "object") return v as JsonSchemaField;
+  if (v && typeof v === "object" && !Array.isArray(v)) return v as JsonSchemaField;
   return {};
 }
 
@@ -259,6 +279,7 @@ function SchemaField({
   const inputId = `${baseId}-${name}`;
   const title = fieldTitle(name, field);
   const ro = disabled || field.readOnly === true;
+  const widget = parseParamUiWidget(field["x-ui-widget"]);
   const useHintDesc = descriptionMode === "hint" && Boolean(field.description);
   const descId = !useHintDesc && field.description ? `${inputId}-desc` : undefined;
   const desc =
@@ -277,6 +298,32 @@ function SchemaField({
 
   if (field.type === "boolean") {
     const v = typeof value === "boolean" ? value : Boolean(field.default ?? false);
+    if (widget === "switch") {
+      return (
+        <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
+          <div className="flex min-h-(--sc-ctrl-h-xs) items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1">
+              <label
+                htmlFor={inputId}
+                className={cn(LABEL_CLASS, ro ? "cursor-not-allowed" : "cursor-pointer")}
+              >
+                {title}
+              </label>
+              {hint}
+            </div>
+            <Switch
+              id={inputId}
+              size="sm"
+              checked={v}
+              disabled={ro}
+              aria-describedby={descId}
+              onCheckedChange={(next) => onChange(next)}
+            />
+          </div>
+          {desc}
+        </div>
+      );
+    }
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
         <div className="flex min-h-5 items-center gap-1">
@@ -314,6 +361,33 @@ function SchemaField({
           ? field.default
           : undefined;
     const stringValue = resolved === undefined ? "" : String(resolved);
+    if (widget === "segmented") {
+      return (
+        <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-h-5 items-center gap-1">
+            <span className={LABEL_CLASS}>{title}</span>
+            {hint}
+          </div>
+          <SegmentedControl
+            value={resolved === undefined ? null : stringValue}
+            disabled={ro}
+            aria-label={title}
+            aria-describedby={descId}
+            onValueChange={(next) => {
+              if (next === null || next === "") return;
+              onChange(isInt ? Number(next) : next);
+            }}
+          >
+            {field.enum.map((opt) => (
+              <SegmentedControlItem key={String(opt)} value={String(opt)}>
+                {String(opt)}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          {desc}
+        </div>
+      );
+    }
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
         <div className="flex min-h-5 items-center gap-1">
@@ -363,6 +437,7 @@ function SchemaField({
         hint={hint}
         compactNumberInput={compactNumberInput}
         field={field}
+        widget={widget}
         value={value}
         required={required}
         disabled={ro}
@@ -414,6 +489,7 @@ interface NumericSchemaFieldProps {
   hint: React.ReactNode;
   compactNumberInput: boolean;
   field: JsonSchemaField;
+  widget: ParamUiWidget | undefined;
   value: unknown;
   required: boolean;
   disabled: boolean;
@@ -429,6 +505,7 @@ function NumericSchemaField({
   hint,
   compactNumberInput,
   field,
+  widget,
   value,
   required,
   disabled,
@@ -441,7 +518,8 @@ function NumericSchemaField({
   const min = field.minimum;
   const max = field.maximum;
   const step = isInt ? 1 : max != null && min != null ? (max - min) / 100 : 0.01;
-  const hasRange = min != null && max != null && def !== undefined;
+  const hasRange =
+    min != null && max != null && (def !== undefined || (widget === "slider" && v !== undefined));
 
   const commitDraft = () => {
     if (draftText === null || min == null || max == null) {
@@ -548,18 +626,26 @@ function NumericSchemaField({
         min={min}
         max={max}
         step={step}
-        value={v ?? ""}
+        value={draftText ?? v ?? ""}
         disabled={disabled}
         required={required}
         aria-describedby={descId}
         onChange={(e) => {
-          if (e.target.value === "") {
+          const raw = e.target.value;
+          if (raw === "") {
+            setDraftText("");
             onChange(undefined);
             return;
           }
-          const parsed = isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
-          onChange(Number.isNaN(parsed) ? undefined : parsed);
+          const parsed = isInt ? parseInt(raw, 10) : parseFloat(raw);
+          if (Number.isFinite(parsed)) {
+            setDraftText(null);
+            onChange(parsed);
+            return;
+          }
+          setDraftText(raw);
         }}
+        onBlur={() => setDraftText(null)}
         className={CONTROL_CLASS}
       />
       {desc}

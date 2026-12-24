@@ -126,7 +126,7 @@ export interface MLModelCapability {
   default_variants?: Record<string, string>;
   default_thresholds?: Record<string, unknown>;
   resource_profile?: Record<string, unknown>;
-  params?: { type?: string; properties?: Record<string, unknown> };
+  params?: { type?: string; properties?: Record<string, unknown>; required?: string[] };
   modality?: string;
   classes?: { index: number; name: string }[];
   exemplar_capabilities?: {
@@ -165,6 +165,7 @@ export interface MLBackendCapability {
   params?: {
     type?: string;
     properties?: Record<string, unknown>;
+    required?: string[];
   };
   infra?: string;
   warmup_endpoint?: boolean;

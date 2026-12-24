@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { JsonSchemaObject } from "../components/SchemaForm";
 import {
   filterInteractiveParamsSchema,
+  mergeInteractiveParamPrefs,
   resolveInteractiveParamsValue,
 } from "../state/interactiveParams";
 import { InteractiveToolBar } from "./InteractiveToolBar";
@@ -238,5 +239,271 @@ describe("InteractiveToolBar custom schema parameters", () => {
     expect(popover).toHaveTextContent("模型输出多边形，但当前项目未启用对应工具。");
     expect(popover).toHaveTextContent("模型输出掩码，但当前项目未启用对应工具。");
     expect(screen.getByTestId("interactive-toolbar")).toBeVisible();
+  });
+
+  it("renders primary params in both quick capsule and expanded primary area, keeps advanced params in 模型与参数, and preserves values across cross-partition edits", async () => {
+    const user = userEvent.setup();
+    const onParamsChange = vi.fn();
+    const hintedSchema: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        precision_mode: {
+          type: "string",
+          title: "精度模式",
+          enum: ["fast", "accurate"],
+          default: "fast",
+          "x-ui-scope": ["point", "interactive_box"],
+          "x-ui-placement": "primary",
+          "x-ui-widget": "segmented",
+        },
+        refine_holes: {
+          type: "boolean",
+          title: "保留孔洞",
+          default: false,
+          "x-ui-scope": ["point"],
+          "x-ui-placement": "primary",
+          "x-ui-widget": "switch",
+        },
+        simplify_tolerance: {
+          type: "number",
+          title: "轮廓简化容差",
+          minimum: 0,
+          maximum: 10,
+          default: 1.5,
+          "x-ui-placement": "advanced",
+        },
+        text_only_param: {
+          type: "number",
+          title: "文本阈值",
+          default: 0.3,
+          "x-ui-scope": ["text"],
+          "x-ui-placement": "primary",
+        },
+      },
+    };
+
+    function Harness() {
+      const [saved, setSaved] = useState<Record<string, unknown>>({
+        ...resolveInteractiveParamsValue(hintedSchema, undefined),
+        text_only_param: 0.42,
+      });
+      return (
+        <InteractiveToolBar
+          {...baseProps({
+            tool: "smart-point",
+            paramsSchema: hintedSchema,
+            paramsValue: saved,
+            onParamsChange: (next, editedSchema) => {
+              onParamsChange(next, editedSchema);
+              setSaved((prev) => mergeInteractiveParamPrefs(prev, editedSchema ?? hintedSchema, next));
+            },
+          })}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    fireEvent.click(screen.getByTestId("interactive-settings-trigger"));
+    const quickDisclosure = screen.getByTestId("interactive-quick-disclosure");
+    const quickPrimary = within(quickDisclosure).getByTestId("interactive-toolbar-primary-params");
+    expect(within(quickPrimary).getByTestId("schema-field-precision_mode")).toBeVisible();
+    expect(within(quickPrimary).getByTestId("schema-field-refine_holes")).toBeVisible();
+    expect(within(quickPrimary).queryByTestId("schema-field-simplify_tolerance")).toBeNull();
+    expect(within(quickPrimary).queryByTestId("schema-field-text_only_param")).toBeNull();
+
+    await user.click(within(quickPrimary).getByRole("switch", { name: "保留孔洞" }));
+    expect(onParamsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        precision_mode: "fast",
+        refine_holes: true,
+        simplify_tolerance: 1.5,
+        text_only_param: 0.42,
+      }),
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          precision_mode: expect.anything(),
+          refine_holes: expect.anything(),
+        }),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    const toolbar = await screen.findByTestId("interactive-toolbar");
+    const expandedPrimary = within(toolbar).getByTestId("interactive-toolbar-primary-params");
+    expect(within(expandedPrimary).getByRole("switch", { name: "保留孔洞" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await user.click(within(expandedPrimary).getByRole("radio", { name: "accurate" }));
+    expect(onParamsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        precision_mode: "accurate",
+        refine_holes: true,
+        simplify_tolerance: 1.5,
+        text_only_param: 0.42,
+      }),
+      expect.anything(),
+    );
+
+    fireEvent.click(within(toolbar).getByTestId("interactive-toolbar-advanced-toggle"));
+    const advanced = within(toolbar).getByTestId("interactive-toolbar-advanced");
+    const advancedParams = within(advanced).getByTestId("interactive-toolbar-params");
+    expect(within(advancedParams).getByTestId("schema-field-simplify_tolerance")).toBeVisible();
+    expect(within(advancedParams).queryByTestId("schema-field-precision_mode")).toBeNull();
+    expect(within(advancedParams).queryByTestId("schema-field-refine_holes")).toBeNull();
+
+    const simplifyNumeric = within(advancedParams).getByLabelText("轮廓简化容差数值");
+    await user.clear(simplifyNumeric);
+    await user.type(simplifyNumeric, "4");
+    expect(onParamsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        precision_mode: "accurate",
+        refine_holes: true,
+        simplify_tolerance: 4,
+        text_only_param: 0.42,
+      }),
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          simplify_tolerance: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it("updates partitioned fields when switching tools and avoids duplicate exemplar score_threshold even when marked primary", async () => {
+    const scopedSchema: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        score_threshold: {
+          type: "number",
+          title: "置信度阈值",
+          minimum: 0,
+          maximum: 1,
+          default: 0.5,
+          "x-ui-placement": "primary",
+        },
+        point_only: {
+          type: "boolean",
+          title: "点专属开关",
+          default: false,
+          "x-ui-scope": ["point"],
+          "x-ui-placement": "primary",
+          "x-ui-widget": "switch",
+        },
+        box_only: {
+          type: "string",
+          title: "框专属模式",
+          enum: ["tight", "loose"],
+          default: "tight",
+          "x-ui-scope": ["interactive_box"],
+          "x-ui-placement": "primary",
+          "x-ui-widget": "segmented",
+        },
+        exemplar_only: {
+          type: "boolean",
+          title: "示例去重",
+          default: true,
+          "x-ui-scope": ["exemplar"],
+          "x-ui-placement": "primary",
+          "x-ui-widget": "switch",
+        },
+        shared_advanced: {
+          type: "number",
+          title: "通用容差",
+          minimum: 0,
+          maximum: 10,
+          default: 1.5,
+        },
+      },
+    };
+
+    const { rerender } = render(
+      <InteractiveToolBar
+        {...baseProps({
+          tool: "smart-point",
+          paramsSchema: scopedSchema,
+          paramsValue: resolveInteractiveParamsValue(scopedSchema, undefined),
+          onParamsChange: vi.fn(),
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("interactive-settings-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    let toolbar = await screen.findByTestId("interactive-toolbar");
+    let primaryParams = within(toolbar).getByTestId("interactive-toolbar-primary-params");
+    expect(within(primaryParams).getByTestId("schema-field-point_only")).toBeVisible();
+    expect(within(primaryParams).getByTestId("schema-field-score_threshold")).toBeVisible();
+    expect(within(primaryParams).queryByTestId("schema-field-box_only")).toBeNull();
+    expect(within(primaryParams).queryByTestId("schema-field-exemplar_only")).toBeNull();
+
+    rerender(
+      <InteractiveToolBar
+        {...baseProps({
+          tool: "smart-box",
+          paramsSchema: scopedSchema,
+          paramsValue: resolveInteractiveParamsValue(scopedSchema, undefined),
+          onParamsChange: vi.fn(),
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("interactive-settings-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "更多 AI 工具" }));
+    toolbar = await screen.findByTestId("interactive-toolbar");
+    primaryParams = within(toolbar).getByTestId("interactive-toolbar-primary-params");
+    expect(within(primaryParams).getByTestId("schema-field-box_only")).toBeVisible();
+    expect(within(primaryParams).queryByTestId("schema-field-point_only")).toBeNull();
+    expect(within(primaryParams).queryByTestId("schema-field-exemplar_only")).toBeNull();
+
+    rerender(
+      <InteractiveToolBar
+        {...baseProps({
+          tool: "exemplar",
+          exemplarThreshold: 0.6,
+          exemplarThresholdDefault: 0.5,
+          onSetExemplarThreshold: vi.fn(),
+          paramsSchema: scopedSchema,
+          paramsValue: resolveInteractiveParamsValue(scopedSchema, undefined),
+          onParamsChange: vi.fn(),
+        })}
+      />,
+    );
+    const advanced = await openAdvancedSection();
+    toolbar = screen.getByTestId("interactive-toolbar");
+    expect(within(toolbar).getAllByTestId("exemplar-threshold")).toHaveLength(1);
+    primaryParams = within(toolbar).getByTestId("interactive-toolbar-primary-params");
+    expect(within(primaryParams).getByTestId("schema-field-exemplar_only")).toBeVisible();
+    expect(within(primaryParams).queryByTestId("schema-field-score_threshold")).toBeNull();
+    expect(within(primaryParams).queryByTestId("schema-field-point_only")).toBeNull();
+    expect(within(primaryParams).queryByTestId("schema-field-box_only")).toBeNull();
+
+    const advancedParams = within(advanced).getByTestId("interactive-toolbar-params");
+    expect(within(advancedParams).getByTestId("schema-field-shared_advanced")).toBeVisible();
+    expect(within(advancedParams).queryByTestId("schema-field-score_threshold")).toBeNull();
+  });
+
+  it("keeps plugins without x-ui-* hints unchanged with no primary params block", async () => {
+    const schema = filterInteractiveParamsSchema(RAW_PARAMS_SCHEMA, {
+      omitScoreThreshold: false,
+    });
+    render(
+      <InteractiveToolBar
+        {...baseProps({
+          paramsSchema: schema,
+          paramsValue: resolveInteractiveParamsValue(schema, undefined),
+          onParamsChange: vi.fn(),
+        })}
+      />,
+    );
+
+    const advanced = await openAdvancedSection();
+    const toolbar = screen.getByTestId("interactive-toolbar");
+    expect(within(toolbar).queryByTestId("interactive-toolbar-primary-params")).toBeNull();
+    const paramsBox = within(advanced).getByTestId("interactive-toolbar-params");
+    expect(within(paramsBox).getByTestId("schema-field-score_threshold")).toBeVisible();
+    expect(within(paramsBox).getByTestId("schema-field-simplify_tolerance")).toBeVisible();
+    expect(within(paramsBox).getByTestId("schema-field-refine_holes")).toBeVisible();
   });
 });

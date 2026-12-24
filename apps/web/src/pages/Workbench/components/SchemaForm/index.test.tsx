@@ -287,3 +287,221 @@ describe("SchemaForm defaults, required checks, and defaultless controls", () =>
     expect(await screen.findByText("仅保留高置信度结果。")).toBeVisible();
   });
 });
+
+describe("SchemaForm x-ui-widget hints and safe fallbacks", () => {
+  it("renders switch, segmented (string and integer), select, and slider widgets and updates values", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const schema: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        refine_holes: {
+          type: "boolean",
+          title: "保留孔洞",
+          description: "开启后保留内环孔洞。",
+          default: false,
+          "x-ui-widget": "switch",
+        },
+        precision_mode: {
+          type: "string",
+          title: "精度模式",
+          description: "在速度与精细度间权衡。",
+          enum: ["fast", "balanced", "accurate"],
+          default: "balanced",
+          "x-ui-widget": "segmented",
+        },
+        mask_level: {
+          type: "integer",
+          title: "掩码层级",
+          enum: [0, 1, 2],
+          default: 1,
+          "x-ui-widget": "segmented",
+        },
+        postprocess: {
+          type: "string",
+          title: "后处理",
+          enum: ["none", "smooth"],
+          default: "none",
+          "x-ui-widget": "select",
+        },
+        simplify_tolerance: {
+          type: "number",
+          title: "轮廓容差",
+          minimum: 0,
+          maximum: 10,
+          "x-ui-widget": "slider",
+        },
+      },
+    };
+
+    function Harness() {
+      const [value, setValue] = useState<Record<string, unknown>>({
+        ...deriveDefaults(schema),
+        simplify_tolerance: 2.5,
+      });
+      return (
+        <SchemaForm
+          schema={schema}
+          value={value}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    const switchControl = screen.getByRole("switch", { name: "保留孔洞" });
+    expect(switchControl).toHaveAttribute("aria-checked", "false");
+    expect(switchControl).toHaveAttribute("aria-describedby");
+    await user.click(switchControl);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ refine_holes: true }));
+    expect(switchControl).toHaveAttribute("aria-checked", "true");
+
+    const precisionGroup = screen.getByRole("radiogroup", { name: "精度模式" });
+    expect(precisionGroup).toHaveAttribute("aria-describedby");
+    await user.click(screen.getByRole("radio", { name: "accurate" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ precision_mode: "accurate" }),
+    );
+
+    const levelGroup = screen.getByRole("radiogroup", { name: "掩码层级" });
+    expect(levelGroup).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "0" }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ mask_level: 0 }));
+
+    const selectControl = screen.getByLabelText("后处理");
+    expect(selectControl.tagName).toBe("SELECT");
+    await user.selectOptions(selectControl, "smooth");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ postprocess: "smooth" }));
+
+    const sliderControl = screen.getByLabelText("轮廓容差");
+    const sliderNumeric = screen.getByLabelText("轮廓容差数值");
+    expect(sliderControl).toHaveAttribute("type", "range");
+    expect(sliderNumeric).toHaveValue(2.5);
+    await user.clear(sliderNumeric);
+    await user.type(sliderNumeric, "4");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ simplify_tolerance: 4 }));
+  });
+
+  it("falls back to base controls for unknown, type-mismatched, or unbounded x-ui-widget hints while keeping editability and readOnly", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const schema: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        bool_unknown: {
+          type: "boolean",
+          title: "未知布尔控件",
+          default: false,
+          "x-ui-widget": "knob",
+        },
+        bool_mismatched: {
+          type: "boolean",
+          title: "错配布尔控件",
+          default: false,
+          "x-ui-widget": "segmented",
+        },
+        string_mismatched: {
+          type: "string",
+          title: "错配文本控件",
+          default: "hello",
+          "x-ui-widget": "switch",
+        },
+        enum_mismatched: {
+          type: "string",
+          title: "错配枚举控件",
+          enum: ["a", "b"],
+          default: "a",
+          "x-ui-widget": "slider",
+        },
+        unbounded_slider: {
+          type: "number",
+          title: "无界滑块",
+          default: 3,
+          "x-ui-widget": "slider",
+        },
+        defaultless_empty_slider: {
+          type: "number",
+          title: "空值有界滑块",
+          minimum: 0,
+          maximum: 1,
+          "x-ui-widget": "slider",
+        },
+        readonly_switch: {
+          type: "boolean",
+          title: "只读开关",
+          default: true,
+          readOnly: true,
+          "x-ui-widget": "switch",
+        },
+        readonly_segmented: {
+          type: "string",
+          title: "只读分段",
+          enum: ["x", "y"],
+          default: "x",
+          readOnly: true,
+          "x-ui-widget": "segmented",
+        },
+      },
+    };
+
+    function Harness() {
+      const [value, setValue] = useState<Record<string, unknown>>(deriveDefaults(schema));
+      return (
+        <SchemaForm
+          schema={schema}
+          value={value}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    const unknownCheckbox = screen.getByLabelText("未知布尔控件");
+    expect(unknownCheckbox).toHaveAttribute("type", "checkbox");
+    await user.click(unknownCheckbox);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ bool_unknown: true }));
+
+    const mismatchedCheckbox = screen.getByLabelText("错配布尔控件");
+    expect(mismatchedCheckbox).toHaveAttribute("type", "checkbox");
+    await user.click(mismatchedCheckbox);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ bool_mismatched: true }));
+
+    const textInput = screen.getByLabelText("错配文本控件");
+    expect(textInput).toHaveAttribute("type", "text");
+    await user.type(textInput, "!");
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ string_mismatched: "hello!" }),
+    );
+
+    const enumSelect = screen.getByLabelText("错配枚举控件");
+    expect(enumSelect.tagName).toBe("SELECT");
+    await user.selectOptions(enumSelect, "b");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ enum_mismatched: "b" }));
+
+    const unboundedNumber = screen.getByLabelText("无界滑块");
+    expect(unboundedNumber).toHaveAttribute("type", "number");
+    await user.clear(unboundedNumber);
+    await user.type(unboundedNumber, "5");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ unbounded_slider: 5 }));
+
+    const emptySliderInput = screen.getByLabelText("空值有界滑块");
+    expect(emptySliderInput).toHaveAttribute("type", "number");
+    expect(emptySliderInput).toHaveValue(null);
+
+    const readonlySwitch = screen.getByRole("switch", { name: "只读开关" });
+    expect(readonlySwitch).toBeDisabled();
+    const readonlyRadioY = screen.getByRole("radio", { name: "y" });
+    expect(readonlyRadioY).toHaveAttribute("aria-disabled", "true");
+    const callsBeforeReadonlyClick = onChange.mock.calls.length;
+    await user.click(readonlyRadioY);
+    expect(onChange).toHaveBeenCalledTimes(callsBeforeReadonlyClick);
+  });
+});

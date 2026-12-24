@@ -952,6 +952,8 @@ export function buildWorkbenchLayoutProps(
             interactiveProjectVariantSlice={interactiveAi.interactiveProjectVariantSlice}
             handleInteractiveVariantChange={interactiveAi.handleInteractiveVariantChange}
             interactiveParamsSchema={interactiveAi.interactiveParamsSchema}
+            interactivePrimaryParamsSchema={interactiveAi.interactivePrimaryParamsSchema}
+            interactiveAdvancedParamsSchema={interactiveAi.interactiveAdvancedParamsSchema}
             interactiveParamsValue={interactiveAi.interactiveParamsValue}
             handleInteractiveParamsChange={interactiveAi.handleInteractiveParamsChange}
             selectedAnnotationForPanel={selectedAnnotationForPanel}

@@ -19,11 +19,13 @@ import type { useRasterResourceCoordinator } from "../../stage/shared/useRasterR
 import { isAIToolId, type ToolId } from "../../stage/tools";
 import type { VideoStageControls } from "../../stage/videoStageControls";
 import type { VideoSamPrompt } from "../../stage/videoStageTypes";
-import { toJsonSchemaObject } from "../../components/SchemaForm";
+import { toJsonSchemaObject, type JsonSchemaObject } from "../../components/SchemaForm";
 import {
   filterInteractiveParamsSchema,
   mergeInteractiveParamPrefs,
+  partitionInteractiveParamsSchema,
   resolveInteractiveParamsValue,
+  toInteractiveUiScope,
 } from "../interactiveParams";
 import { useAiToolModelPref } from "../useAiToolModelPref";
 import { useAiToolParamPrefs } from "../useAiToolParamPrefs";
@@ -178,15 +180,27 @@ export function useWorkbenchInteractiveAi({
       }),
     [activeAiTool, mlCapabilities.paramsSchema],
   );
+  const interactiveParamsPartition = useMemo(
+    () =>
+      partitionInteractiveParamsSchema(
+        interactiveParamsSchema,
+        toInteractiveUiScope(activeInteractivePrompt),
+      ),
+    [interactiveParamsSchema, activeInteractivePrompt],
+  );
   const interactiveParamsValue = useMemo(
     () => resolveInteractiveParamsValue(interactiveParamsSchema, savedInteractiveParams),
     [interactiveParamsSchema, savedInteractiveParams],
   );
   const handleInteractiveParamsChange = useCallback(
-    (next: Record<string, unknown>) => {
+    (next: Record<string, unknown>, editedSchema?: JsonSchemaObject) => {
       if (!interactiveBackendId) return;
       saveInteractiveParamPrefs(
-        mergeInteractiveParamPrefs(savedInteractiveParams, interactiveParamsSchema, next),
+        mergeInteractiveParamPrefs(
+          savedInteractiveParams,
+          editedSchema ?? interactiveParamsSchema,
+          next,
+        ),
       );
     },
     [
@@ -533,6 +547,8 @@ export function useWorkbenchInteractiveAi({
     interactiveProjectVariantSlice,
     interactiveVariantSlice,
     interactiveParamsSchema,
+    interactivePrimaryParamsSchema: interactiveParamsPartition.primary,
+    interactiveAdvancedParamsSchema: interactiveParamsPartition.advanced,
     interactiveParamsValue,
     handleInteractiveParamsChange,
     onVideoSamPrompt,

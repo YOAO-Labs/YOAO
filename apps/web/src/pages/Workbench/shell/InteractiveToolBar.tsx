@@ -1,6 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { CapabilityWarningsPopover } from "./CapabilityWarningsPopover";
 import { ContextToolbar, type ContextToolbarAction } from "./ContextToolbar";
@@ -14,6 +14,13 @@ import type {
 import type { AttributeField } from "@/api/projects";
 import { VariantSelector } from "@/components/ml/VariantSelector";
 import { hasSchemaProperties, SchemaForm, type JsonSchemaObject } from "../components/SchemaForm";
+import {
+  filterInteractiveParamsSchema,
+  mergeInteractiveParamPrefs,
+  partitionInteractiveParamsSchema,
+  toInteractiveUiScope,
+} from "../state/interactiveParams";
+import { promptOfTool } from "../state/useWorkbenchShellModel.helpers";
 import type { SamPolarity, Tool } from "../state/useWorkbenchState";
 import type { TextOutputMode } from "../state/useInteractiveAI";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
@@ -77,8 +84,10 @@ export interface InteractiveToolBarProps {
   variantValue?: Record<string, string>;
   onVariantChange?: (next: Record<string, unknown>) => void;
   paramsSchema?: JsonSchemaObject;
+  primaryParamsSchema?: JsonSchemaObject;
+  advancedParamsSchema?: JsonSchemaObject;
   paramsValue?: Record<string, unknown>;
-  onParamsChange?: (next: Record<string, unknown>) => void;
+  onParamsChange?: (next: Record<string, unknown>, editedSchema?: JsonSchemaObject) => void;
 }
 
 const MODEL_TASK_LABELS: Record<string, string> = {
@@ -186,11 +195,41 @@ export function InteractiveToolBar({
   variantValue,
   onVariantChange,
   paramsSchema,
+  primaryParamsSchema,
+  advancedParamsSchema,
   paramsValue,
   onParamsChange,
 }: InteractiveToolBarProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const advancedId = useId();
+  const hasExplicitPartition =
+    primaryParamsSchema !== undefined || advancedParamsSchema !== undefined;
+  const derivedParamsPartition = useMemo(
+    () =>
+      hasExplicitPartition
+        ? undefined
+        : partitionInteractiveParamsSchema(
+            filterInteractiveParamsSchema(paramsSchema, {
+              omitScoreThreshold: tool === "exemplar",
+            }),
+            toInteractiveUiScope(promptOfTool(tool)),
+          ),
+    [hasExplicitPartition, paramsSchema, tool],
+  );
+  const resolvedPrimaryParamsSchema = hasExplicitPartition
+    ? primaryParamsSchema
+    : derivedParamsPartition?.primary;
+  const resolvedAdvancedParamsSchema = hasExplicitPartition
+    ? advancedParamsSchema
+    : derivedParamsPartition?.advanced;
+  const handlePartitionParamsChange = (
+    next: Record<string, unknown>,
+    partitionSchema: JsonSchemaObject,
+  ) => {
+    if (!onParamsChange) return;
+    const merged = mergeInteractiveParamPrefs(paramsValue, partitionSchema, next);
+    onParamsChange(merged, partitionSchema);
+  };
   const meta = TOOL_REGISTRY[tool];
   const hint = TOOL_HINT[tool];
   const hasVariants = !!variantGroups && variantGroups.length > 0 && !!onVariantChange;
@@ -466,6 +505,27 @@ export function InteractiveToolBar({
             </label>
           )}
           {exemplarConfidenceControl}
+          {hasSchemaProperties(resolvedPrimaryParamsSchema) &&
+            resolvedPrimaryParamsSchema &&
+            onParamsChange && (
+              <div
+                data-testid="interactive-toolbar-primary-params"
+                className={cn(
+                  "min-w-0 [&_input]:accent-primary [&_select]:h-8 [&_select]:rounded-lg",
+                  !compact && "border-t border-border/50 pt-3",
+                )}
+              >
+                <SchemaForm
+                  schema={resolvedPrimaryParamsSchema}
+                  value={paramsValue ?? {}}
+                  onChange={(next) =>
+                    handlePartitionParamsChange(next, resolvedPrimaryParamsSchema)
+                  }
+                  disabled={isRunning || candidateActionPending}
+                  descriptionMode={compact ? "hint" : "inline"}
+                />
+              </div>
+            )}
           <div
             className={
               showSession || canCancelSession
@@ -873,17 +933,19 @@ export function InteractiveToolBar({
             </div>
 
             {!capabilityRecoveryOnly &&
-              hasSchemaProperties(paramsSchema) &&
-              paramsSchema &&
+              hasSchemaProperties(resolvedAdvancedParamsSchema) &&
+              resolvedAdvancedParamsSchema &&
               onParamsChange && (
                 <div
                   data-testid="interactive-toolbar-params"
                   className="min-w-0 border-t border-border/50 pt-3 [&_input]:accent-primary [&_select]:h-8 [&_select]:rounded-lg"
                 >
                   <SchemaForm
-                    schema={paramsSchema}
+                    schema={resolvedAdvancedParamsSchema}
                     value={paramsValue ?? {}}
-                    onChange={onParamsChange}
+                    onChange={(next) =>
+                      handlePartitionParamsChange(next, resolvedAdvancedParamsSchema)
+                    }
                     disabled={isRunning || candidateActionPending}
                   />
                 </div>

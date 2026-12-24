@@ -128,6 +128,10 @@ export interface WorkbenchStageOverlaysProps {
   interactiveProjectVariantSlice: Record<string, string>;
   handleInteractiveVariantChange: (next: Record<string, unknown>) => void;
   interactiveParamsSchema: ComponentProps<typeof InteractiveToolBar>["paramsSchema"];
+  interactivePrimaryParamsSchema?: ComponentProps<typeof InteractiveToolBar>["primaryParamsSchema"];
+  interactiveAdvancedParamsSchema?: ComponentProps<
+    typeof InteractiveToolBar
+  >["advancedParamsSchema"];
   interactiveParamsValue: ComponentProps<typeof InteractiveToolBar>["paramsValue"];
   handleInteractiveParamsChange: ComponentProps<typeof InteractiveToolBar>["onParamsChange"];
   selectedAnnotationForPanel: AnnotationResponse | null;
@@ -250,6 +254,8 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     interactiveProjectVariantSlice,
     handleInteractiveVariantChange,
     interactiveParamsSchema,
+    interactivePrimaryParamsSchema,
+    interactiveAdvancedParamsSchema,
     interactiveParamsValue,
     handleInteractiveParamsChange,
     selectedAnnotationForPanel,
@@ -481,6 +487,8 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             variantValue={interactiveProjectVariantSlice}
             onVariantChange={handleInteractiveVariantChange}
             paramsSchema={interactiveParamsSchema}
+            primaryParamsSchema={interactivePrimaryParamsSchema}
+            advancedParamsSchema={interactiveAdvancedParamsSchema}
             paramsValue={interactiveParamsValue}
             onParamsChange={handleInteractiveParamsChange}
           />
