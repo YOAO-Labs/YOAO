@@ -200,6 +200,7 @@ class ExecutorTrialFinish(ExecutorFence):
     capabilities_snapshot: dict[str, Any] | None = None
     artifact_identity: dict[str, Any] | None = None
     image_id: str | None = Field(default=None, max_length=255)
+    icon_base64: str | None = Field(default=None, max_length=92_000)
     trial_evidence: dict[str, Any] | None = None
     error_code: str | None = Field(default=None, max_length=128)
     error_message: str | None = Field(default=None, max_length=1000)

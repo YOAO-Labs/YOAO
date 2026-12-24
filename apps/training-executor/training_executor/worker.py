@@ -2604,6 +2604,64 @@ class Supervisor:
                         f"试训产物核验通过：events={evidence['events_count']}, "
                         f"weights={len(evidence['weights'])}, trial_published=False"
                     )
+                    trial_icon_base64: str | None = None
+                    if execution_mode == "container":
+                        if not isinstance(manifest.get("icon"), str):
+                            trial_icon_base64 = None
+                        else:
+                            raw_icon_label = image_info.labels.get(
+                                "io.yoao.plugin.icon"
+                            )
+                            if (
+                                isinstance(raw_icon_label, str)
+                                and 0 < len(raw_icon_label.strip()) <= 92_000
+                            ):
+                                trial_icon_base64 = raw_icon_label.strip()
+                    elif execution_mode == "local_process":
+                        declared_icon = manifest.get("icon")
+                        if (
+                            isinstance(declared_icon, str)
+                            and declared_icon.strip()
+                            and not declared_icon.startswith(("/", "~"))
+                            and ".." not in declared_icon.split("/")
+                            and "\\" not in declared_icon
+                        ):
+                            import base64 as _base64
+                            import stat as _stat
+
+                            cursor = package_dir
+                            ok_icon = True
+                            for part in declared_icon.strip().split("/"):
+                                if not part or part in {".", ".."}:
+                                    ok_icon = False
+                                    break
+                                cursor = cursor / part
+                                try:
+                                    st = cursor.lstat()
+                                except OSError:
+                                    ok_icon = False
+                                    break
+                                if _stat.S_ISLNK(st.st_mode):
+                                    ok_icon = False
+                                    break
+                            if (
+                                ok_icon
+                                and _stat.S_ISREG(st.st_mode)
+                                and 1 <= st.st_size <= 65_536
+                            ):
+                                resolved_icon = cursor.resolve()
+                                resolved_pkg = package_dir.resolve()
+                                if (
+                                    resolved_icon == resolved_pkg
+                                    or resolved_pkg in resolved_icon.parents
+                                ):
+                                    with cursor.open("rb") as icon_fh:
+                                        raw_icon_bytes = icon_fh.read(65_537)
+                                    if 1 <= len(raw_icon_bytes) <= 65_536:
+                                        trial_icon_base64 = _base64.b64encode(
+                                            raw_icon_bytes
+                                        ).decode("ascii")
+
                     finish_payload = {
                         **self.trial_fence(journal),
                         "status": "succeeded",
@@ -2612,6 +2670,11 @@ class Supervisor:
                         "manifest": manifest,
                         "capabilities_snapshot": capabilities.model_dump(mode="json"),
                         "image_id": image_id,
+                        **(
+                            {"icon_base64": trial_icon_base64}
+                            if trial_icon_base64 is not None
+                            else {}
+                        ),
                         "trial_evidence": evidence,
                         "logs": list(state_box["logs"]),
                     }

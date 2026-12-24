@@ -45,11 +45,20 @@ from app.services.mask_formats.dynamic_registry import (
     transition_builtin_family,
 )
 from app.services.plugin_catalog_sync import (
+    PluginCatalogCacheStore,
     PluginCatalogSyncError,
     RemotePluginCatalogResponse,
     RemotePluginCatalogSyncResponse,
     get_cached_official_plugin_catalog,
+    plugin_catalog_cache_directory,
     sync_official_plugin_catalog,
+)
+from app.services.plugin_icon_store import (
+    PLUGIN_ICON_CACHE_CONTROL,
+    PLUGIN_ICON_CSP,
+    PLUGIN_ICON_NOSNIFF,
+    PluginIconStore,
+    migrate_official_catalog_snapshot_icons,
 )
 from app.services.plugin_egress_settings import (
     get_inference_security_profile,
@@ -81,6 +90,7 @@ class PublicPluginCatalogStatusItem(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
+    icon_url: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     status: Literal[
         "prepared",
@@ -110,6 +120,7 @@ class ManageablePluginInstanceOut(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
+    icon_url: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     execution_mode: Literal[
         "direct", "container", "uv_venv", "local_process", "builtin", "stdio"
@@ -383,6 +394,7 @@ async def get_plugin_catalog_status(
                     display_name=manifest.display_name or manifest.plugin_id,
                     description=manifest.description,
                     homepage=manifest.homepage,
+                    icon_url=getattr(inst, "icon_url", None),
                     source_tier=inst.source_tier or "third_party",
                     status=inst.status,
                     capabilities=list(manifest.capabilities),
@@ -404,6 +416,7 @@ async def get_plugin_catalog_status(
                     display_name=trainer.display_name,
                     description=trainer.description,
                     homepage=trainer.homepage,
+                    icon_url=getattr(trainer, "icon_url", None),
                     source_tier=trainer.source_tier,
                     status=trainer.status,
                     capabilities=list(trainer.capabilities),
@@ -443,6 +456,7 @@ async def get_plugin_catalog_status(
                     display_name=adapter.display_name,
                     description=adapter.description,
                     homepage=adapter.homepage,
+                    icon_url=getattr(adapter, "icon_url", None),
                     source_tier=adapter.source_tier,
                     status=adapter.status,
                     capabilities=list(adapter.capabilities),
@@ -559,6 +573,7 @@ async def list_manageable_plugin_instances(
                     display_name=manifest.display_name or manifest.plugin_id,
                     description=manifest.description,
                     homepage=manifest.homepage,
+                    icon_url=getattr(inst, "icon_url", None),
                     source_tier=inst.source_tier or "third_party",
                     execution_mode=exec_mode,
                     status=inst.status,
@@ -614,6 +629,7 @@ async def list_manageable_plugin_instances(
                     display_name=trainer.display_name,
                     description=trainer.description,
                     homepage=trainer.homepage,
+                    icon_url=getattr(trainer, "icon_url", None),
                     source_tier=trainer.source_tier,
                     execution_mode=trainer.execution_mode,
                     status=trainer.status,
@@ -673,6 +689,7 @@ async def list_manageable_plugin_instances(
                     display_name=adapter.display_name,
                     description=adapter.description,
                     homepage=adapter.homepage,
+                    icon_url=getattr(adapter, "icon_url", None),
                     source_tier=adapter.source_tier,
                     execution_mode="stdio",
                     status=adapter.status,
@@ -1112,6 +1129,48 @@ async def start_manageable_plugin_instance(
     )
 
 
+@router.get(
+    "/icons/{sha256}.{ext}",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Published sanitized plugin icon bytes (PNG, WebP, or sanitized SVG).",
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "image/webp": {"schema": {"type": "string", "format": "binary"}},
+                "image/svg+xml": {"schema": {"type": "string", "format": "binary"}},
+            },
+        },
+        304: {"description": "If-None-Match matched immutable icon digest."},
+        404: {"description": "Icon not found."},
+    },
+)
+async def get_plugin_icon(
+    sha256: str,
+    ext: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Serve immutable sanitized plugin icons by content SHA-256."""
+    stored = await PluginIconStore.get(db, sha256, ext)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Plugin icon not found")
+    etag = f'"{stored.sha256}"'
+    headers = {
+        "Cache-Control": PLUGIN_ICON_CACHE_CONTROL,
+        "X-Content-Type-Options": PLUGIN_ICON_NOSNIFF,
+        "Content-Security-Policy": PLUGIN_ICON_CSP,
+        "ETag": etag,
+    }
+    if request.headers.get("if-none-match") in {etag, f"W/{etag}"}:
+        return Response(status_code=304, headers=headers)
+    return Response(
+        content=stored.content,
+        media_type=stored.media_type,
+        headers=headers,
+    )
+
+
 @router.post(
     "/inspect-url",
     response_model=PluginUrlInspectResponse,
@@ -1125,13 +1184,16 @@ async def inspect_third_party_plugin_url(
 ) -> PluginUrlInspectResponse:
     """Offline-safe preflight inspection of a third-party plugin repository or manifest URL."""
     _ = request
-    _ = db
-    return await inspect_plugin_url(
+    result = await inspect_plugin_url(
         payload.source_url,
         allow_internal=_user.role == UserRole.SUPER_ADMIN,
         security_profile=get_inference_security_profile(),
         trusted_internal_networks=get_trusted_internal_networks(),
+        db=db if hasattr(db, "execute") else None,
     )
+    if result.icon_url is not None and hasattr(db, "commit"):
+        await db.commit()
+    return result
 
 
 @router.get(
@@ -1139,9 +1201,13 @@ async def inspect_third_party_plugin_url(
     response_model=RemotePluginCatalogResponse,
 )
 async def get_official_plugin_catalog(
+    db: AsyncSession = Depends(get_db),
     _user: IdentityActorFacts = Depends(get_current_user),
 ) -> RemotePluginCatalogResponse:
     """Return cached official remote plugin catalog snapshot."""
+    if hasattr(db, "execute"):
+        store = PluginCatalogCacheStore(plugin_catalog_cache_directory())
+        await migrate_official_catalog_snapshot_icons(db, store.snapshot_path)
     return get_cached_official_plugin_catalog()
 
 
@@ -1172,9 +1238,18 @@ async def sync_official_plugin_catalog_endpoint(
 ) -> RemotePluginCatalogSyncResponse:
     """Synchronize official remote plugin catalog and persist atomic local snapshot."""
     try:
-        result = await sync_official_plugin_catalog(
-            ref=payload.ref if payload is not None else None
-        )
+        import inspect
+
+        sync_kwargs: dict[str, Any] = {
+            "ref": payload.ref if payload is not None else None,
+        }
+        if hasattr(db, "execute"):
+            sig = inspect.signature(sync_official_plugin_catalog)
+            if "db" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                sync_kwargs["db"] = db
+        result = await sync_official_plugin_catalog(**sync_kwargs)
     except PluginCatalogSyncError as exc:
         raise HTTPException(
             status_code=exc.status_code,

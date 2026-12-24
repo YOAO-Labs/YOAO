@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.plugin import validate_plugin_icon_path
 
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
-from app.deps import get_db, require_roles
+from app.deps import get_db, require_plugin_deployer_auth, require_roles
 from app.services.audit import AuditAction, AuditService
 from app.services.custom_plugin_catalog import (
     CustomPluginCatalogEntryOut,
@@ -18,8 +22,64 @@ from app.services.custom_plugin_catalog import (
     build_custom_catalog_upsert_payload,
 )
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.plugin_icon_store import (
+    PluginIconError,
+    PublishedPluginIconOut,
+    sanitize_and_publish_icon,
+)
 
 router = APIRouter()
+
+
+class PublishPluginIconRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path_hint: StrictStr = Field(min_length=1, max_length=128)
+    content_base64: StrictStr = Field(min_length=1, max_length=92_000)
+
+
+@router.post(
+    "/icons",
+    response_model=PublishedPluginIconOut,
+)
+@limiter.limit("60/minute")
+async def publish_plugin_icon(
+    request: Request,
+    payload: PublishPluginIconRequest,
+    db: AsyncSession = Depends(get_db),
+    _actor: IdentityActorFacts = Depends(require_plugin_deployer_auth),
+) -> PublishedPluginIconOut:
+    """Sanitize and publish bounded plugin icon bytes into the content-addressed store."""
+    _ = request
+    try:
+        canonical_path = validate_plugin_icon_path(payload.path_hint)
+        assert canonical_path is not None
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "invalid_icon_path", "message": str(exc)},
+        ) from None
+    try:
+        raw_bytes = base64.b64decode(
+            payload.content_base64.encode("ascii"), validate=True
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "invalid_icon_base64",
+                "message": "图标 Base64 编码格式无效。",
+            },
+        ) from None
+    try:
+        published = await sanitize_and_publish_icon(db, raw_bytes, canonical_path)
+    except PluginIconError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": exc.code, "message": exc.message},
+        ) from None
+    await db.commit()
+    return published
 
 
 @router.post(

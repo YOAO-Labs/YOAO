@@ -181,7 +181,7 @@ class CustomPluginCatalogEntryOut(BaseModel):
     runtime_format_id: str | None = None
     protocol_version: str | None = None
     artifact: str | None = None
-    icon_data_url: str | None = None
+    icon_url: str | None = None
     readme_markdown: str | None = None
     readme_markdown_zh_cn: str | None = None
     readme_markdown_en: str | None = None
@@ -451,12 +451,21 @@ async def build_custom_catalog_upsert_payload(
                 "empty_source_url",
                 "URL 来源必须提供有效的插件仓库或清单链接。",
             )
-        inspected: PluginUrlInspectResponse = await active_inspector(
-            raw_url,
-            allow_internal=True,
-            security_profile=get_inference_security_profile(),
-            trusted_internal_networks=get_trusted_internal_networks(),
-        )
+        if inspector is None:
+            inspected: PluginUrlInspectResponse = await inspect_plugin_url(
+                raw_url,
+                allow_internal=True,
+                security_profile=get_inference_security_profile(),
+                trusted_internal_networks=get_trusted_internal_networks(),
+                db=db,
+            )
+        else:
+            inspected = await active_inspector(
+                raw_url,
+                allow_internal=True,
+                security_profile=get_inference_security_profile(),
+                trusted_internal_networks=get_trusted_internal_networks(),
+            )
         if not inspected.ok or inspected.manifest is None:
             raise CustomPluginCatalogError(
                 422,
@@ -536,7 +545,7 @@ async def build_custom_catalog_upsert_payload(
             "runtime_format_id": runtime_format_id,
             "protocol_version": manifest.protocol_version,
             "artifact": manifest.artifact,
-            "icon_data_url": inspected.icon_data_url,
+            "icon_url": inspected.icon_url,
             "readme_markdown": inspected.readme_markdown,
             "readme_markdown_zh_cn": inspected.readme_markdown_zh_cn,
             "readme_markdown_en": inspected.readme_markdown_en,
@@ -720,7 +729,7 @@ async def build_custom_catalog_upsert_payload(
         "runtime_format_id": runtime_format_id,
         "protocol_version": protocol_version,
         "artifact": artifact,
-        "icon_data_url": None,
+        "icon_url": None,
         "readme_markdown": None,
         "readme_markdown_zh_cn": None,
         "readme_markdown_en": None,

@@ -172,6 +172,23 @@ def load_and_validate_package_manifest(
             "bundle_invalid_format_manifest",
             f"格式插件清单不符合 yoao-format-adapter/stdio-v1 规范：{exc}",
         ) from None
+    if parsed.icon is not None:
+        from app.services.plugin_icon_store import (
+            PluginIconError,
+            read_verified_package_icon,
+            sanitize_plugin_icon,
+        )
+
+        try:
+            loaded = read_verified_package_icon(source_dir, parsed.icon)
+            assert loaded is not None
+            canonical_icon, icon_bytes = loaded
+            sanitize_plugin_icon(icon_bytes, canonical_icon)
+        except (PluginIconError, ValueError) as exc:
+            raise FormatAdapterArtifactError(
+                "bundle_invalid_icon",
+                f"格式插件图标校验失败：{exc}",
+            ) from None
     return parsed, manifest_obj, raw_text
 
 

@@ -531,7 +531,7 @@ class CustomThemePluginPreference(BaseModel):
     install_markdown: str | None = Field(default=None, max_length=65536)
     install_markdown_zh_cn: str | None = Field(default=None, max_length=65536)
     install_markdown_en: str | None = Field(default=None, max_length=65536)
-    icon_data_url: str | None = Field(default=None, max_length=92_000)
+    icon_url: str | None = Field(default=None, max_length=128)
 
     @field_validator("tokens")
     @classmethod
@@ -540,21 +540,14 @@ class CustomThemePluginPreference(BaseModel):
     ) -> dict[str, dict[str, str]]:
         return validate_theme_tokens_map(value)
 
-    @field_validator("icon_data_url")
+    @field_validator("icon_url")
     @classmethod
-    def _validate_icon_data_url(cls, value: str | None) -> str | None:
+    def _validate_icon_url(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return None
-        allowed_prefixes = (
-            "data:image/png;base64,",
-            "data:image/webp;base64,",
-            "data:image/svg+xml;base64,",
-        )
-        if not value.startswith(allowed_prefixes):
-            raise ValueError(
-                "icon_data_url must be a base64 PNG, WebP, or sanitized SVG data URL"
-            )
-        return value
+        from yoao_inference_contract.plugin import validate_hosted_plugin_icon_url
+
+        return validate_hosted_plugin_icon_url(value)
 
 
 class UIPreferences(BaseModel):

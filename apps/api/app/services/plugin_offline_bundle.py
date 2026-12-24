@@ -778,6 +778,8 @@ def resolve_uv_package_metadata(
         "python_requirement": details.get("python_requirement"),
         "weights": details.get("weights") or [],
         "package_dir": validated.package_dir,
+        "icon": validated.manifest.icon,
+        "icon_path": validated.icon_path,
     }
 
 
@@ -849,6 +851,7 @@ def build_manual_install_plan(
     uv_entrypoint: Sequence[str] | None = None,
     uv_lockfile_name: str | None = None,
     uv_lockfile_sha256: str | None = None,
+    uv_icon_rel: str | None = None,
     python_requirement: str | None = None,
     plugin_version: str | None = None,
     plugin_license: str = "Apache-2.0",
@@ -1078,6 +1081,21 @@ def build_manual_install_plan(
                 "included": True,
             }
         )
+        if uv_icon_rel:
+            from yoao_inference_contract.plugin import validate_plugin_icon_path
+
+            validated_icon_rel = validate_plugin_icon_path(uv_icon_rel)
+            if validated_icon_rel:
+                planned_files.append(
+                    {
+                        "path": f"package/{validated_icon_rel}",
+                        "role": "plugin_icon",
+                        "size_bytes": None,
+                        "sha256": None,
+                        "license": normalized_license,
+                        "included": True,
+                    }
+                )
         planned_files.append(
             {
                 "path": "wheels/",
@@ -1186,6 +1204,7 @@ async def resolve_plugin_delivery_target(
     uv_entrypoint: Sequence[str] | None = None,
     uv_lockfile_name: str | None = None,
     uv_lockfile_sha256: str | None = None,
+    uv_icon_rel: str | None = None,
     python_requirement: str | None = None,
     weights: Sequence[BundleWeightSpec] = (),
     online_nodes: Sequence[Mapping[str, Any]] = (),
@@ -1433,6 +1452,7 @@ async def resolve_plugin_delivery_target(
                     if matched_pkg_path is not None:
                         break
 
+        resolved_icon_rel: str | None = None
         if matched_pkg_path is not None and allowed_build_roots:
             uv_meta = resolve_uv_package_metadata(
                 matched_pkg_path,
@@ -1445,6 +1465,9 @@ async def resolve_plugin_delivery_target(
             resolved_entrypoint = list(uv_meta["entrypoint"])
             resolved_lock_name = str(uv_meta["lockfile_name"])
             resolved_lock_sha = str(uv_meta["lockfile_sha256"])
+            resolved_icon_rel = (
+                str(uv_meta["icon"]) if isinstance(uv_meta.get("icon"), str) else None
+            )
             plugin_version = plugin_version or uv_meta.get("version")
             plugin_license = uv_meta.get("license") or plugin_license
             resolved_python_req = resolved_python_req or uv_meta.get(
@@ -1497,6 +1520,7 @@ async def resolve_plugin_delivery_target(
         uv_entrypoint=resolved_entrypoint,
         uv_lockfile_name=resolved_lock_name,
         uv_lockfile_sha256=resolved_lock_sha,
+        uv_icon_rel=resolved_icon_rel if "resolved_icon_rel" in locals() else None,
         python_requirement=resolved_python_req,
         plugin_version=plugin_version,
         plugin_license=plugin_license,

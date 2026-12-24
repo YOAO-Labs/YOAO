@@ -17,10 +17,17 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 from yoao.plugin_artifact_cache import normalize_target_arch
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
+from app.services.plugin_icon_store import (
+    PluginIconError,
+    PluginIconStore,
+    SanitizedPluginIcon,
+    sanitize_plugin_icon,
+)
 from app.services.plugin_url_inspector import (
     MAX_ICON_BYTES,
     MAX_LICENSE_BYTES,
@@ -33,7 +40,6 @@ from app.services.plugin_url_inspector import (
     contrast_ratio_hex,
     decode_plugin_docs,
     loads_strict_json,
-    sanitize_and_encode_icon,
     validate_extension_manifest_v1,
     validate_safe_relative_path,
 )
@@ -141,6 +147,8 @@ class _ReleaseMetadata(BaseModel, extra="forbid"):
 
 
 class RemoteCatalogPluginItemOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     catalog_id: str
     category: CatalogCategoryKind
     extension_point: ExtensionPointKind
@@ -157,7 +165,7 @@ class RemoteCatalogPluginItemOut(BaseModel):
     repo_path: str
     commit_sha: str
     content_hash: str
-    icon_data_url: str | None = None
+    icon_url: str | None = None
     readme_markdown: str = ""
     readme_markdown_zh_cn: str | None = None
     readme_markdown_en: str | None = None
@@ -935,61 +943,66 @@ async def _fetch_and_sanitize_icon(
     bytes_fetcher: BytesFetcher,
     files: list[DetectedPluginFileOut],
     hashed_files: dict[str, bytes],
-) -> str | None:
-    icon_candidates: list[str] = []
-    if declared_icon is not None:
-        try:
-            canonical = validate_safe_relative_path(declared_icon)
-        except ValueError:
-            files.append(
-                DetectedPluginFileOut(
-                    path=declared_icon[:120],
-                    role_label="插件品牌图标",
-                    required=False,
-                    status="invalid",
-                    size_bytes=0,
-                    detail="manifest.icon 必须为不含 .. 的规范相对路径，已回退默认图标",
-                )
+) -> SanitizedPluginIcon | None:
+    if declared_icon is None:
+        return None
+    try:
+        canonical = validate_safe_relative_path(declared_icon)
+    except ValueError:
+        files.append(
+            DetectedPluginFileOut(
+                path=declared_icon[:120],
+                role_label="插件品牌图标",
+                required=False,
+                status="invalid",
+                size_bytes=0,
+                detail="manifest.icon 必须为不含 .. 的规范相对路径，已回退默认图标",
             )
-        else:
-            if canonical in rel_files:
-                icon_candidates.append(canonical)
-    else:
-        for fallback in ("icon.svg", "icon.png", "icon.webp"):
-            if fallback in rel_files:
-                icon_candidates.append(fallback)
-                break
-
-    for icon_path in icon_candidates:
-        i_code, i_body = await _safe_fetch_bytes(
-            bytes_fetcher, f"{raw_base}/{icon_path}", MAX_ICON_BYTES + 1
         )
-        if i_code == 200 and i_body:
-            encoded, detail = sanitize_and_encode_icon(i_body, icon_path)
-            if encoded:
-                hashed_files[icon_path] = i_body
-                files.append(
-                    DetectedPluginFileOut(
-                        path=icon_path,
-                        role_label="插件品牌图标",
-                        required=False,
-                        status="valid",
-                        size_bytes=len(i_body),
-                        detail=detail,
-                    )
-                )
-                return encoded
+        return None
+    if canonical not in rel_files:
+        files.append(
+            DetectedPluginFileOut(
+                path=canonical,
+                role_label="插件品牌图标",
+                required=False,
+                status="missing",
+                size_bytes=0,
+                detail=f"仓库目录缺少清单声明的图标 {canonical}，已回退默认图标",
+            )
+        )
+        return None
+
+    i_code, i_body = await _safe_fetch_bytes(
+        bytes_fetcher, f"{raw_base}/{canonical}", MAX_ICON_BYTES + 1
+    )
+    if i_code == 200 and i_body:
+        try:
+            sanitized = sanitize_plugin_icon(i_body, canonical)
+        except PluginIconError as exc:
             files.append(
                 DetectedPluginFileOut(
-                    path=icon_path,
+                    path=canonical,
                     role_label="插件品牌图标",
                     required=False,
                     status="invalid",
                     size_bytes=len(i_body),
-                    detail=f"{detail}，已回退默认图标",
+                    detail=f"{exc.message}，已回退默认图标",
                 )
             )
             return None
+        hashed_files[canonical] = i_body
+        files.append(
+            DetectedPluginFileOut(
+                path=canonical,
+                role_label="插件品牌图标",
+                required=False,
+                status="valid",
+                size_bytes=len(i_body),
+                detail=sanitized.detail,
+            )
+        )
+        return sanitized
     return None
 
 
@@ -1004,7 +1017,7 @@ async def _sync_single_plugin(
     rel_files: set[str],
     bytes_fetcher: BytesFetcher,
     semaphore: asyncio.Semaphore,
-) -> tuple[RemoteCatalogPluginItemOut | None, str | None]:
+) -> tuple[RemoteCatalogPluginItemOut | None, str | None, SanitizedPluginIcon | None]:
     spec = _DIR_KIND_SPECS[dir_kind]
     repo_path = f"plugins/{dir_kind}/{slug}"
     raw_base = (
@@ -1015,7 +1028,7 @@ async def _sync_single_plugin(
 
     async with semaphore:
         if "manifest.json" not in rel_files:
-            return None, f"{repo_path}: 缺少 manifest.json，已跳过"
+            return None, f"{repo_path}: 缺少 manifest.json，已跳过", None
 
         files: list[DetectedPluginFileOut] = []
         hashed_files: dict[str, bytes] = {}
@@ -1042,19 +1055,20 @@ async def _sync_single_plugin(
             bytes_fetcher, f"{raw_base}/manifest.json", MAX_MANIFEST_BYTES
         )
         if m_code != 200 or not manifest_bytes:
-            return None, f"{repo_path}: 拉取 manifest.json 失败（HTTP {m_code}）"
+            return None, f"{repo_path}: 拉取 manifest.json 失败（HTTP {m_code}）", None
         try:
             parsed_manifest = loads_strict_json(
                 manifest_bytes, max_bytes=MAX_MANIFEST_BYTES, label="manifest.json"
             )
             manifest = validate_extension_manifest_v1(parsed_manifest)
         except (ValueError, UnicodeDecodeError) as exc:
-            return None, f"{repo_path}: manifest.json 校验失败（{exc}）"
+            return None, f"{repo_path}: manifest.json 校验失败（{exc}）", None
 
         if manifest.extension_point != spec.extension_point:
             return (
                 None,
                 f"{repo_path}: manifest extension_point={manifest.extension_point!r} 与目录分类 {spec.extension_point!r} 不一致",
+                None,
             )
 
         hashed_files["manifest.json"] = manifest_bytes
@@ -1121,9 +1135,9 @@ async def _sync_single_plugin(
             try:
                 tokens_file = validate_safe_relative_path(str(raw_tokens_file))
             except ValueError as exc:
-                return None, f"{repo_path}: 主题令牌路径非法（{exc}）"
+                return None, f"{repo_path}: 主题令牌路径非法（{exc}）", None
             if tokens_file not in rel_files:
-                return None, f"{repo_path}: 缺少主题令牌文件 {tokens_file}"
+                return None, f"{repo_path}: 缺少主题令牌文件 {tokens_file}", None
             t_code, tokens_bytes = await _safe_fetch_bytes(
                 bytes_fetcher, f"{raw_base}/{tokens_file}", MAX_TOKENS_BYTES
             )
@@ -1131,6 +1145,7 @@ async def _sync_single_plugin(
                 return (
                     None,
                     f"{repo_path}: 拉取主题令牌文件 {tokens_file} 失败（HTTP {t_code}）",
+                    None,
                 )
             try:
                 parsed_tokens = loads_strict_json(
@@ -1138,7 +1153,7 @@ async def _sync_single_plugin(
                 )
                 validated_tokens = validate_theme_tokens_map(parsed_tokens)
             except (ValueError, UnicodeDecodeError) as exc:
-                return None, f"{repo_path}: {tokens_file} 安全校验失败（{exc}）"
+                return None, f"{repo_path}: {tokens_file} 安全校验失败（{exc}）", None
 
             for mode_name, mode_tokens in validated_tokens.items():
                 card = mode_tokens.get("--sc-card") or mode_tokens.get(
@@ -1151,6 +1166,7 @@ async def _sync_single_plugin(
                         return (
                             None,
                             f"{repo_path}: 主题 {mode_name} 模式正文对比度 {ratio:.2f}:1 低于 WCAG 2.2 AA 4.5:1 要求",
+                            None,
                         )
             theme_tokens = validated_tokens
             hashed_files[tokens_file] = tokens_bytes
@@ -1255,7 +1271,7 @@ async def _sync_single_plugin(
                 )
             )
 
-        icon_data_url = await _fetch_and_sanitize_icon(
+        sanitized_icon = await _fetch_and_sanitize_icon(
             raw_base=raw_base,
             rel_files=rel_files,
             declared_icon=declared_icon,
@@ -1283,7 +1299,9 @@ async def _sync_single_plugin(
                 repo_path=repo_path,
                 commit_sha=commit_sha,
                 content_hash=content_hash,
-                icon_data_url=icon_data_url,
+                icon_url=sanitized_icon.icon_url
+                if sanitized_icon is not None
+                else None,
                 readme_markdown=readme_markdown,
                 readme_markdown_zh_cn=docs.readme_zh_cn,
                 readme_markdown_en=docs.readme_en,
@@ -1304,6 +1322,7 @@ async def _sync_single_plugin(
                 match_plugin_ids=match_plugin_ids,
             ),
             " ; ".join(aux_parse_warnings) if aux_parse_warnings else None,
+            sanitized_icon,
         )
 
 
@@ -1453,6 +1472,8 @@ class PluginCatalogCacheStore:
         github_token: str | None = None,
         json_fetcher: JsonFetcher | None = None,
         bytes_fetcher: BytesFetcher | None = None,
+        db: AsyncSession | None = None,
+        icon_publisher: Callable[[SanitizedPluginIcon], Awaitable[str]] | None = None,
     ) -> RemotePluginCatalogSyncResponse:
         """Synchronize the official catalog remotely, diff against cache, and persist atomically."""
         from app.config import settings
@@ -1471,7 +1492,7 @@ class PluginCatalogCacheStore:
 
         async with _SYNC_LOCK:
             previous = self.read(source_repo=canonical_repo, ref=validated_ref)
-            items, warnings, commit_sha = await _fetch_remote_catalog(
+            items, warnings, commit_sha, sanitized_icons = await _fetch_remote_catalog(
                 owner=owner,
                 repo=repo_name,
                 ref=validated_ref,
@@ -1479,6 +1500,28 @@ class PluginCatalogCacheStore:
                 json_fetcher=json_fetcher,
                 bytes_fetcher=bytes_fetcher,
             )
+
+            if icon_publisher is not None:
+                for item in items:
+                    icon = sanitized_icons.get(item.catalog_id)
+                    if icon is not None:
+                        item.icon_url = await icon_publisher(icon)
+            elif db is not None:
+                published_urls: list[str] = []
+                for item in items:
+                    icon = sanitized_icons.get(item.catalog_id)
+                    if icon is not None:
+                        published = await PluginIconStore.publish(db, icon)
+                        item.icon_url = published.icon_url
+                        published_urls.append(published.icon_url)
+                for url in published_urls:
+                    if not await PluginIconStore.exists_by_url(db, url):
+                        raise PluginCatalogSyncError(
+                            500,
+                            "catalog_icon_publish_unreadable",
+                            f"官方目录图标发布后校验不可读，已中止切换快照：{url}",
+                        )
+                await db.commit()
 
             prev_by_id = (
                 {item.catalog_id: item for item in previous.items}
@@ -1533,7 +1576,12 @@ async def _fetch_remote_catalog(
     github_token: str | None,
     json_fetcher: JsonFetcher | None,
     bytes_fetcher: BytesFetcher | None,
-) -> tuple[list[RemoteCatalogPluginItemOut], list[str], str]:
+) -> tuple[
+    list[RemoteCatalogPluginItemOut],
+    list[str],
+    str,
+    dict[str, SanitizedPluginIcon],
+]:
     api_headers = _build_github_headers(
         token=github_token,
         accept="application/vnd.github+json",
@@ -1601,7 +1649,12 @@ async def _fetch_remote_catalog_with_fetchers(
     ref: str,
     json_fetcher: JsonFetcher,
     bytes_fetcher: BytesFetcher,
-) -> tuple[list[RemoteCatalogPluginItemOut], list[str], str]:
+) -> tuple[
+    list[RemoteCatalogPluginItemOut],
+    list[str],
+    str,
+    dict[str, SanitizedPluginIcon],
+]:
     commit_sha, tree_payload = await _fetch_commit_and_tree(
         owner=owner, repo=repo, ref=ref, json_fetcher=json_fetcher
     )
@@ -1628,9 +1681,10 @@ async def _fetch_remote_catalog_with_fetchers(
     results = await asyncio.gather(*tasks)
 
     items: list[RemoteCatalogPluginItemOut] = []
+    sanitized_icons: dict[str, SanitizedPluginIcon] = {}
     seen_catalog_ids: set[str] = set()
     duplicate_ids: set[str] = set()
-    for item, warning in results:
+    for item, warning, sanitized_icon in results:
         if warning is not None:
             warnings.append(warning)
         if item is None:
@@ -1644,10 +1698,17 @@ async def _fetch_remote_catalog_with_fetchers(
             continue
         seen_catalog_ids.add(key)
         items.append(item)
+        if sanitized_icon is not None:
+            sanitized_icons[item.catalog_id] = sanitized_icon
 
     if duplicate_ids:
         items = [item for item in items if item.catalog_id.lower() not in duplicate_ids]
-    return items, warnings, commit_sha
+        sanitized_icons = {
+            cid: icon
+            for cid, icon in sanitized_icons.items()
+            if cid.lower() not in duplicate_ids
+        }
+    return items, warnings, commit_sha, sanitized_icons
 
 
 def get_cached_official_plugin_catalog(
@@ -1668,6 +1729,8 @@ async def sync_official_plugin_catalog(
     cache_dir: Path | None = None,
     json_fetcher: JsonFetcher | None = None,
     bytes_fetcher: BytesFetcher | None = None,
+    db: AsyncSession | None = None,
+    icon_publisher: Callable[[SanitizedPluginIcon], Awaitable[str]] | None = None,
 ) -> RemotePluginCatalogSyncResponse:
     """Sync the official remote plugin catalog and update the local atomic cache."""
     store = PluginCatalogCacheStore(
@@ -1679,4 +1742,6 @@ async def sync_official_plugin_catalog(
         github_token=github_token,
         json_fetcher=json_fetcher,
         bytes_fetcher=bytes_fetcher,
+        db=db,
+        icon_publisher=icon_publisher,
     )

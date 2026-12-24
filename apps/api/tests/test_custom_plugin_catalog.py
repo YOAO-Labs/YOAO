@@ -525,7 +525,7 @@ async def test_custom_catalog_restricted_login_role_blocks_direct_table_allows_f
                     "runtime_format_id": None,
                     "protocol_version": None,
                     "artifact": None,
-                    "icon_data_url": None,
+                    "icon_url": None,
                     "readme_markdown": None,
                     "readme_markdown_zh_cn": None,
                     "readme_markdown_en": None,

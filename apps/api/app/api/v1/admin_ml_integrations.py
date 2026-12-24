@@ -976,6 +976,7 @@ class GlobalBackendItem(BaseModel):
     is_interactive: bool
     auth_method: str
     extra_params: dict = Field(default_factory=dict)
+    icon_url: str | None = None
     gpu_resource_id: str | None = None
     vram_budget_mb: int | None = None
     eviction_priority: int | None = None
@@ -1036,8 +1037,27 @@ async def list_all_backends(
         }
 
     items: list[GlobalBackendItem] = []
+    from app.services.plugin_icon_store import parse_hosted_plugin_icon_url
+
     for backend in backends:
         health_meta = to_record(backend.health_meta) if backend.health_meta else None
+        extra_params_dict = to_record(backend.extra_params) or {}
+        raw_plugin_meta = (
+            extra_params_dict.get("plugin")
+            if isinstance(extra_params_dict, dict)
+            else None
+        )
+        raw_icon_url = (
+            raw_plugin_meta.get("icon_url")
+            if isinstance(raw_plugin_meta, dict)
+            else None
+        )
+        resolved_icon_url = (
+            raw_icon_url
+            if isinstance(raw_icon_url, str)
+            and parse_hosted_plugin_icon_url(raw_icon_url) is not None
+            else None
+        )
         items.append(
             GlobalBackendItem(
                 id=str(backend.id),
@@ -1046,7 +1066,8 @@ async def list_all_backends(
                 state=backend.state,
                 is_interactive=backend.is_interactive,
                 auth_method=backend.auth_method,
-                extra_params=to_record(backend.extra_params) or {},
+                extra_params=extra_params_dict,
+                icon_url=resolved_icon_url,
                 gpu_resource_id=backend.gpu_resource_id
                 if can_view_gpu_topology
                 else None,

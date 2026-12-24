@@ -12643,7 +12643,7 @@
             ],
             "title": "Homepage"
           },
-          "icon_data_url": {
+          "icon_url": {
             "anyOf": [
               {
                 "type": "string"
@@ -12652,7 +12652,7 @@
                 "type": "null"
               }
             ],
-            "title": "Icon Data Url"
+            "title": "Icon Url"
           },
           "id": {
             "title": "Id",
@@ -13128,17 +13128,17 @@
             ],
             "title": "Homepage"
           },
-          "icon_data_url": {
+          "icon_url": {
             "anyOf": [
               {
-                "maxLength": 92000,
+                "maxLength": 128,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Icon Data Url"
+            "title": "Icon Url"
           },
           "install_markdown": {
             "anyOf": [
@@ -22477,6 +22477,18 @@
             "title": "Exit Code",
             "type": "integer"
           },
+          "icon_base64": {
+            "anyOf": [
+              {
+                "maxLength": 92000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Base64"
+          },
           "image_id": {
             "anyOf": [
               {
@@ -23959,6 +23971,17 @@
               }
             ],
             "title": "Homepage"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "id": {
             "format": "uuid",
@@ -25522,6 +25545,17 @@
               }
             ],
             "title": "Health Meta"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "id": {
             "title": "Id",
@@ -28433,6 +28467,17 @@
               }
             ],
             "title": "Homepage"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "intent_revision": {
             "default": 1,
@@ -32491,6 +32536,17 @@
               }
             ],
             "title": "Homepage"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "instance_id": {
             "title": "Instance Id",
@@ -45668,6 +45724,17 @@
             "title": "Execution Mode",
             "type": "string"
           },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
           "installation_id": {
             "format": "uuid",
             "title": "Installation Id",
@@ -46356,6 +46423,17 @@
               }
             ],
             "title": "Homepage"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
           },
           "license": {
             "maxLength": 255,
@@ -47631,7 +47709,7 @@
             "title": "Grants",
             "type": "array"
           },
-          "icon_data_url": {
+          "icon_url": {
             "anyOf": [
               {
                 "type": "string"
@@ -47640,7 +47718,7 @@
                 "type": "null"
               }
             ],
-            "title": "Icon Data Url"
+            "title": "Icon Url"
           },
           "install_ineligible_reason": {
             "anyOf": [
@@ -50915,6 +50993,17 @@
             "minLength": 32,
             "title": "Auth Token",
             "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "installation_id": {
             "format": "uuid",
@@ -55893,6 +55982,17 @@
             ],
             "title": "Homepage"
           },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
           "media_types": {
             "items": {
               "type": "string"
@@ -55955,6 +56055,73 @@
           "status"
         ],
         "title": "PublicPluginCatalogStatusItem",
+        "type": "object"
+      },
+      "PublishPluginIconRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content_base64": {
+            "maxLength": 92000,
+            "minLength": 1,
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "path_hint": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Path Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path_hint",
+          "content_base64"
+        ],
+        "title": "PublishPluginIconRequest",
+        "type": "object"
+      },
+      "PublishedPluginIconOut": {
+        "additionalProperties": false,
+        "properties": {
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "ext": {
+            "enum": [
+              "png",
+              "webp",
+              "svg"
+            ],
+            "title": "Ext",
+            "type": "string"
+          },
+          "icon_url": {
+            "title": "Icon Url",
+            "type": "string"
+          },
+          "media_type": {
+            "enum": [
+              "image/png",
+              "image/webp",
+              "image/svg+xml"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "ext",
+          "media_type",
+          "byte_size",
+          "icon_url"
+        ],
+        "title": "PublishedPluginIconOut",
         "type": "object"
       },
       "QualityReviewBatchList": {
@@ -57347,7 +57514,7 @@
             "title": "Homepage",
             "type": "string"
           },
-          "icon_data_url": {
+          "icon_url": {
             "anyOf": [
               {
                 "type": "string"
@@ -57356,7 +57523,7 @@
                 "type": "null"
               }
             ],
-            "title": "Icon Data Url"
+            "title": "Icon Url"
           },
           "install_markdown": {
             "default": "",
@@ -65686,6 +65853,17 @@
               }
             ],
             "title": "Homepage"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "isolation_available": {
             "title": "Isolation Available",
@@ -74785,6 +74963,17 @@
               }
             ],
             "title": "Homepage"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "id": {
             "format": "uuid",
@@ -94450,6 +94639,53 @@
         ]
       }
     },
+    "/api/v1/admin/plugins/icons": {
+      "post": {
+        "description": "Sanitize and publish bounded plugin icon bytes into the content-addressed store.",
+        "operationId": "publish_plugin_icon_api_v1_admin_plugins_icons_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishPluginIconRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPluginIconOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Publish Plugin Icon",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/admin/preannotate-queue": {
       "get": {
         "operationId": "list_preannotate_queue_api_v1_admin_preannotate_queue_get",
@@ -112056,6 +112292,77 @@
           }
         ],
         "summary": "List Custom Plugin Catalog",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/icons/{sha256}.{ext}": {
+      "get": {
+        "description": "Serve immutable sanitized plugin icons by content SHA-256.",
+        "operationId": "get_plugin_icon_api_v1_plugins_icons__sha256___ext__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ext",
+            "required": true,
+            "schema": {
+              "title": "Ext",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/svg+xml": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Published sanitized plugin icon bytes (PNG, WebP, or sanitized SVG)."
+          },
+          "304": {
+            "description": "If-None-Match matched immutable icon digest."
+          },
+          "404": {
+            "description": "Icon not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Plugin Icon",
         "tags": [
           "plugins"
         ]

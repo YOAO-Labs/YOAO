@@ -218,6 +218,7 @@ async def test_inspect_url_backend_plugin_requires_superadmin_approval():
         "protocol_version": "yoao-format-adapter/stdio-v1",
         "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import", "export"],
+        "icon": "icon.png",
         "extension": {"format_id": "labelme-json"},
     }
 
@@ -253,7 +254,12 @@ def test_public_catalog_status_schema_has_no_sensitive_fields():
 
 @pytest.mark.asyncio
 async def test_inspect_url_extracts_safe_png_icon_and_blocks_unsafe_svg():
-    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    import io as _io
+    from PIL import Image as _Image
+
+    _buf = _io.BytesIO()
+    _Image.new("RGB", (4, 4), (34, 139, 230)).save(_buf, format="PNG")
+    valid_png = _buf.getvalue()
     manifest_bytes = json.dumps(
         {
             "manifest_schema": "yoao-extension-manifest/v1",
@@ -293,8 +299,9 @@ async def test_inspect_url_extracts_safe_png_icon_and_blocks_unsafe_svg():
         "https://github.com/acme/icon-ok", fetcher=ok_fetcher
     )
     assert res.ok is True
-    assert res.icon_data_url is not None
-    assert res.icon_data_url.startswith("data:image/png;base64,")
+    assert res.icon_url is not None
+    assert res.icon_url.startswith("/api/v1/plugins/icons/")
+    assert res.icon_url.endswith(".png")
 
     svg_manifest = json.dumps(
         {
@@ -329,7 +336,7 @@ async def test_inspect_url_extracts_safe_png_icon_and_blocks_unsafe_svg():
         "https://github.com/acme/icon-xss", fetcher=xss_fetcher
     )
     assert res_xss.ok is True
-    assert res_xss.icon_data_url is None
+    assert res_xss.icon_url is None
     assert any(f.path == "icon.svg" and f.status == "invalid" for f in res_xss.files)
 
     huge_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 70_000
@@ -347,7 +354,7 @@ async def test_inspect_url_extracts_safe_png_icon_and_blocks_unsafe_svg():
         "https://github.com/acme/icon-huge", fetcher=huge_fetcher
     )
     assert res_huge.ok is True
-    assert res_huge.icon_data_url is None
+    assert res_huge.icon_url is None
     assert any(f.path == "icon.png" and f.status == "invalid" for f in res_huge.files)
 
 
@@ -883,8 +890,9 @@ async def test_inspect_url_accepts_official_yoao_plugins_theme_capabilities():
     assert res.manifest is not None
     assert res.manifest.capabilities == ["theme.light", "theme.dark", "wcag-aa"]
     assert res.theme_tokens == tokens
-    assert res.icon_data_url is not None
-    assert res.icon_data_url.startswith("data:image/svg+xml;base64,")
+    assert res.icon_url is not None
+    assert res.icon_url.startswith("/api/v1/plugins/icons/")
+    assert res.icon_url.endswith(".svg")
 
 
 def _build_fake_remote_repo(
@@ -930,7 +938,12 @@ def _build_fake_remote_repo(
 
 
 def _sample_five_kind_blobs() -> dict[str, bytes]:
-    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    import io as _io
+    from PIL import Image as _Image
+
+    _buf = _io.BytesIO()
+    _Image.new("RGB", (4, 4), (34, 139, 230)).save(_buf, format="PNG")
+    valid_png = _buf.getvalue()
     valid_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>'
 
     theme_manifest = {
@@ -972,6 +985,7 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "protocol_version": "yoao-trainer/v1",
         "entrypoint": ["yoao-trainer-libreyolo"],
         "capabilities": ["train", "evaluate", "export_weights"],
+        "icon": "icon.png",
         "extension": {"framework_id": "libreyolo"},
     }
     format_manifest = {
@@ -986,6 +1000,7 @@ def _sample_five_kind_blobs() -> dict[str, bytes]:
         "protocol_version": "yoao-format-adapter/stdio-v1",
         "entrypoint": ["node", "src/main.mjs"],
         "capabilities": ["import", "export"],
+        "icon": "icon.png",
         "extension": {"format_id": "labelme-json"},
     }
     yolo_manifest = inference_manifest_bytes(
@@ -1078,10 +1093,9 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
     assert by_id["yoao.theme.github"].category == "ui_theme"
     assert by_id["yoao.theme.github"].scope_tier == "personal"
     assert by_id["yoao.theme.github"].theme_tokens is not None
-    assert by_id["yoao.theme.github"].icon_data_url is not None
-    assert by_id["yoao.theme.github"].icon_data_url.startswith(
-        "data:image/svg+xml;base64,"
-    )
+    assert by_id["yoao.theme.github"].icon_url is not None
+    assert by_id["yoao.theme.github"].icon_url.startswith("/api/v1/plugins/icons/")
+    assert by_id["yoao.theme.github"].icon_url.endswith(".svg")
     assert by_id["yoao.theme.github"].raw_manifest_json is not None
 
     yolo_item = by_id["yolo"]
@@ -1108,10 +1122,9 @@ async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
         "yoao.format.labelme-json",
         "labelme-json",
     ]
-    assert by_id["yoao.trainer.libreyolo"].icon_data_url is not None
-    assert by_id["yoao.trainer.libreyolo"].icon_data_url.startswith(
-        "data:image/png;base64,"
-    )
+    assert by_id["yoao.trainer.libreyolo"].icon_url is not None
+    assert by_id["yoao.trainer.libreyolo"].icon_url.startswith("/api/v1/plugins/icons/")
+    assert by_id["yoao.trainer.libreyolo"].icon_url.endswith(".png")
 
     cached_after = get_cached_official_plugin_catalog(cache_dir=cache_dir)
     assert cached_after.cached is True

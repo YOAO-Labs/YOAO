@@ -55,6 +55,10 @@ from app.services.plugin_egress_settings import (
     get_inference_security_profile,
     get_trusted_internal_networks,
 )
+from app.services.plugin_icon_store import (
+    PluginIconError,
+    publish_verified_package_icon,
+)
 
 router = APIRouter()
 
@@ -116,6 +120,7 @@ def _build_register_payload(
     artifact_sha256: str,
     artifact_path: str,
     source_origin: dict[str, Any],
+    icon_url: str | None = None,
     activate: bool = True,
     idempotency_key: str | None = None,
     idempotency_fingerprint: str | None = None,
@@ -141,6 +146,7 @@ def _build_register_payload(
         "display_name": parsed.display_name or ext.format_id,
         "description": parsed.description,
         "homepage": parsed.homepage,
+        "icon_url": icon_url,
         "source_tier": source_tier,
         "status": "active" if activate else "prepared",
         "protocol_version": FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
@@ -283,7 +289,7 @@ async def enable_official_format_adapter(
 
     installation_id = uuid.uuid4()
     try:
-        artifact_rel_path, _ = commit_immutable_artifact(
+        artifact_rel_path, artifact_dir = commit_immutable_artifact(
             source_dir,
             installation_id=str(installation_id),
             expected_digest=source_digest,
@@ -292,6 +298,20 @@ async def enable_official_format_adapter(
         raise HTTPException(
             status_code=exc.status_code, detail=exc.to_http_detail()
         ) from None
+
+    icon_url: str | None = None
+    if parsed.icon is not None:
+        try:
+            published_icon = await publish_verified_package_icon(
+                db, artifact_dir, parsed.icon
+            )
+            icon_url = published_icon.icon_url if published_icon is not None else None
+        except PluginIconError as exc:
+            remove_installed_artifact(artifact_rel_path)
+            raise HTTPException(
+                status_code=422,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from None
 
     replace_existing = existing is not None and not (
         existing.status == "retired"
@@ -305,6 +325,7 @@ async def enable_official_format_adapter(
         artifact_sha256=source_digest,
         artifact_path=artifact_rel_path,
         source_origin={"kind": "official_catalog", "plugin_id": parsed.plugin_id},
+        icon_url=icon_url,
         activate=True,
         replace_existing=replace_existing,
         expected_installation_id=existing.installation_id
@@ -348,6 +369,7 @@ async def enable_official_format_adapter(
 async def upload_format_adapter_bundle(
     file: UploadFile = File(...),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
 ) -> StagedFormatAdapterBundleOut:
     chunks: list[bytes] = []
     total = 0
@@ -366,7 +388,7 @@ async def upload_format_adapter_bundle(
             )
         chunks.append(chunk)
     try:
-        return stage_uploaded_format_adapter_bundle(
+        preview = stage_uploaded_format_adapter_bundle(
             filename=file.filename or "bundle.zip",
             archive_bytes=b"".join(chunks),
             uploaded_by_id=str(admin.id),
@@ -375,6 +397,16 @@ async def upload_format_adapter_bundle(
         raise HTTPException(
             status_code=exc.status_code, detail=exc.to_http_detail()
         ) from None
+    if preview.icon_url is not None:
+        _, staged_source_dir = load_staged_format_adapter_bundle(preview.bundle_id)
+        parsed_staged, _, _ = load_and_validate_package_manifest(staged_source_dir)
+        published_icon = await publish_verified_package_icon(
+            db, staged_source_dir, parsed_staged.icon
+        )
+        if published_icon is not None:
+            await db.commit()
+            preview = preview.model_copy(update={"icon_url": published_icon.icon_url})
+    return preview
 
 
 @router.post(
@@ -386,9 +418,8 @@ async def stage_format_adapter_bundle_from_url(
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> StagedFormatAdapterBundleOut:
-    _ = db
     try:
-        return await stage_url_format_adapter_bundle(
+        preview = await stage_url_format_adapter_bundle(
             url=body.url,
             uploaded_by_id=str(admin.id),
             allow_internal=True,
@@ -399,6 +430,16 @@ async def stage_format_adapter_bundle_from_url(
         raise HTTPException(
             status_code=exc.status_code, detail=exc.to_http_detail()
         ) from None
+    if preview.icon_url is not None:
+        _, staged_source_dir = load_staged_format_adapter_bundle(preview.bundle_id)
+        parsed_staged, _, _ = load_and_validate_package_manifest(staged_source_dir)
+        published_icon = await publish_verified_package_icon(
+            db, staged_source_dir, parsed_staged.icon
+        )
+        if published_icon is not None:
+            await db.commit()
+            preview = preview.model_copy(update={"icon_url": published_icon.icon_url})
+    return preview
 
 
 @router.post(
@@ -450,7 +491,7 @@ async def install_staged_format_adapter_bundle(
 
     installation_id = uuid.uuid4()
     try:
-        artifact_rel_path, _ = commit_immutable_artifact(
+        artifact_rel_path, artifact_dir = commit_immutable_artifact(
             source_dir,
             installation_id=str(installation_id),
             expected_digest=staged.source_digest,
@@ -459,6 +500,20 @@ async def install_staged_format_adapter_bundle(
         raise HTTPException(
             status_code=exc.status_code, detail=exc.to_http_detail()
         ) from None
+
+    icon_url: str | None = None
+    if parsed.icon is not None:
+        try:
+            published_icon = await publish_verified_package_icon(
+                db, artifact_dir, parsed.icon
+            )
+            icon_url = published_icon.icon_url if published_icon is not None else None
+        except PluginIconError as exc:
+            remove_installed_artifact(artifact_rel_path)
+            raise HTTPException(
+                status_code=422,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from None
 
     idempotency_fingerprint = (
         canonical_digest(
@@ -491,6 +546,7 @@ async def install_staged_format_adapter_bundle(
             "source_url": staged.source_url,
             "archive_sha256": staged.archive_sha256,
         },
+        icon_url=icon_url,
         activate=body.activate,
         idempotency_key=body.idempotency_key,
         idempotency_fingerprint=idempotency_fingerprint,

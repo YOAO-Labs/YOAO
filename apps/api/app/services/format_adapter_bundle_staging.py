@@ -92,6 +92,7 @@ class StagedFormatAdapterBundleOut(BaseModel):
     license: str
     description: str | None = None
     homepage: str | None = None
+    icon_url: str | None = None
     protocol_version: str
     entrypoint: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
@@ -508,6 +509,38 @@ def stage_uploaded_format_adapter_bundle(
                     )
                 )
 
+        icon_preview_url: str | None = None
+        if parsed_fa.icon is not None:
+            from app.services.plugin_icon_store import (
+                PluginIconError,
+                read_verified_package_icon,
+                sanitize_plugin_icon,
+            )
+
+            try:
+                loaded_icon = read_verified_package_icon(
+                    resolved_source, parsed_fa.icon
+                )
+                assert loaded_icon is not None
+                canonical_icon, icon_bytes = loaded_icon
+                sanitized_icon = sanitize_plugin_icon(icon_bytes, canonical_icon)
+            except (PluginIconError, ValueError) as exc:
+                raise FormatAdapterBundleError(
+                    "bundle_invalid_icon",
+                    f"格式插件图标校验失败：{exc}",
+                ) from None
+            icon_preview_url = sanitized_icon.icon_url
+            detected_files.append(
+                DetectedPluginFileOut(
+                    path=canonical_icon,
+                    role_label="插件品牌图标",
+                    required=False,
+                    status="valid",
+                    size_bytes=len(icon_bytes),
+                    detail=sanitized_icon.detail,
+                )
+            )
+
         preview = StagedFormatAdapterBundleOut(
             bundle_id=bundle_id,
             source_kind=source_kind,
@@ -526,6 +559,7 @@ def stage_uploaded_format_adapter_bundle(
             license=parsed_fa.license,
             description=parsed_fa.description,
             homepage=parsed_fa.homepage,
+            icon_url=icon_preview_url,
             protocol_version=parsed_fa.protocol_version,
             entrypoint=list(parsed_fa.entrypoint),
             capabilities=list(parsed_fa.capabilities),

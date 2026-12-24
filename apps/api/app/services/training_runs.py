@@ -2312,6 +2312,59 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                     expected_identity, verified_identity
                 ):
                     raise ValueError("执行器上报的本地制品摘要与冻结试训目标不一致")
+            resolved_icon_url: str | None = None
+            declared_icon = clean_manifest.get("icon")
+            if isinstance(declared_icon, str) and declared_icon.strip():
+                import base64 as _base64
+                from app.services.plugin_icon_store import (
+                    PluginIconError,
+                    PluginIconStore,
+                    resolve_verified_catalog_icon_for_artifact,
+                    sanitize_and_publish_icon,
+                )
+
+                raw_icon_b64 = getattr(body, "icon_base64", None)
+                if isinstance(raw_icon_b64, str) and raw_icon_b64.strip():
+                    try:
+                        decoded_icon = _base64.b64decode(
+                            raw_icon_b64.strip().encode("ascii"), validate=True
+                        )
+                        published_icon = await sanitize_and_publish_icon(
+                            db, decoded_icon, declared_icon.strip()
+                        )
+                        resolved_icon_url = published_icon.icon_url
+                    except (PluginIconError, ValueError):
+                        resolved_icon_url = None
+                elif exec_mode == "container" and existing.get("artifact"):
+                    from app.services.custom_plugin_catalog import (
+                        CustomPluginCatalogStorePostgresData,
+                    )
+                    from app.services.plugin_catalog_sync import (
+                        get_cached_official_plugin_catalog,
+                    )
+
+                    catalog_items: list[dict[str, Any]] = [
+                        item.model_dump(mode="python")
+                        for item in get_cached_official_plugin_catalog().items
+                    ]
+                    try:
+                        custom_entries = await CustomPluginCatalogStorePostgresData(
+                            db
+                        ).list_entries()
+                        catalog_items.extend(
+                            entry.model_dump(mode="python") for entry in custom_entries
+                        )
+                    except Exception:
+                        pass
+                    matched_url = resolve_verified_catalog_icon_for_artifact(
+                        artifact=existing.get("artifact"),
+                        catalog_items=catalog_items,
+                    )
+                    if matched_url and await PluginIconStore.exists_by_url(
+                        db, matched_url
+                    ):
+                        resolved_icon_url = matched_url
+
             reg_payload = validate_registration_payload(
                 RegisterTrainerPluginRequest(
                     manifest=clean_manifest,
@@ -2320,6 +2373,7 @@ async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
                     source_tier=existing["source_tier"],
                     artifact=existing.get("artifact"),
                     approved_artifact=verified_identity,
+                    icon_url=resolved_icon_url,
                 ),
                 enforce_catalog_source_tier=True,
             )

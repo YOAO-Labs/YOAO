@@ -341,6 +341,9 @@ def extract_plugin_metadata_from_labels(
         "display_name": str(display_name).strip()
         if isinstance(display_name, str) and display_name.strip()
         else None,
+        "icon": str(manifest.get("icon")).strip()
+        if isinstance(manifest.get("icon"), str) and str(manifest.get("icon")).strip()
+        else None,
         "device": str(device).strip().lower()
         if isinstance(device, str) and device.strip()
         else None,

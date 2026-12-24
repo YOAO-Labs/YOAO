@@ -551,6 +551,7 @@ class FormatAdapterManifestV1(BaseModel):
     display_name: StrictStr | None = None
     description: StrictStr | None = None
     homepage: StrictStr | None = None
+    icon: StrictStr | None = None
     publisher: StrictStr = Field(min_length=1, max_length=255)
     license: StrictStr = Field(min_length=1, max_length=255)
     protocol_version: Literal["yoao-format-adapter/stdio-v1"] = (
@@ -591,6 +592,13 @@ class FormatAdapterManifestV1(BaseModel):
     @classmethod
     def _validate_homepage(cls, value: str | None) -> str | None:
         return validate_homepage_url(value)
+
+    @field_validator("icon")
+    @classmethod
+    def _validate_icon(cls, value: str | None) -> str | None:
+        from yoao_inference_contract.plugin import validate_plugin_icon_path
+
+        return validate_plugin_icon_path(value)
 
     @field_validator("entrypoint")
     @classmethod
@@ -699,6 +707,7 @@ class FormatAdapterPluginRecord(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
+    icon_url: str | None = None
     source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     status: Literal["prepared", "active", "disabled", "retired"]
     revision: int

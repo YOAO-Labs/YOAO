@@ -6,11 +6,12 @@ from datetime import datetime
 from typing import Any, Literal
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from training_contract.trainer_plugin import (
     SHA256_PATTERN,
     TrainerCapabilitiesV1,
 )
+from yoao_inference_contract.plugin import validate_hosted_plugin_icon_url
 
 TrainerPluginStatus = Literal[
     "registered", "qualified", "enabled", "disabled", "retired"
@@ -30,6 +31,7 @@ class TrainerPluginRecord(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
+    icon_url: str | None = None
     publisher: str | None = None
     license: str | None = None
     source_tier: TrainerSourceTier
@@ -64,6 +66,12 @@ class RegisterTrainerPluginRequest(BaseModel):
     source_tier: TrainerSourceTier = "third_party"
     artifact: StrictStr | None = None
     approved_artifact: dict[str, Any] | None = None
+    icon_url: StrictStr | None = None
+
+    @field_validator("icon_url")
+    @classmethod
+    def _validate_icon_url(cls, value: str | None) -> str | None:
+        return validate_hosted_plugin_icon_url(value)
 
 
 class QualifyTrainerPluginRequest(BaseModel):

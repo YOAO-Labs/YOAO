@@ -482,6 +482,48 @@ async def prepare(
             status_code=422,
             detail={"error_code": "plugin_installation_invalid_endpoint"},
         ) from None
+    from app.services.plugin_icon_store import (
+        PluginIconStore,
+        resolve_verified_catalog_icon_for_artifact,
+    )
+
+    if data.icon_url is not None:
+        if not await PluginIconStore.exists_by_url(db, data.icon_url):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_icon_not_published",
+                    "message": "所引用的插件图标尚未通过平台清洗托管。",
+                },
+            )
+    elif data.manifest.icon is not None and data.manifest.execution_mode != "direct":
+        from app.services.custom_plugin_catalog import (
+            CustomPluginCatalogStorePostgresData,
+        )
+        from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
+
+        catalog_items: list[dict[str, Any]] = [
+            item.model_dump(mode="python")
+            for item in get_cached_official_plugin_catalog().items
+        ]
+        try:
+            custom_entries = await CustomPluginCatalogStorePostgresData(
+                db
+            ).list_entries()
+            catalog_items.extend(
+                entry.model_dump(mode="python") for entry in custom_entries
+            )
+        except Exception:
+            pass
+        matched_icon_url = resolve_verified_catalog_icon_for_artifact(
+            artifact=data.manifest.artifact,
+            lockfile_sha256=data.manifest.lockfile_sha256,
+            catalog_items=catalog_items,
+        )
+        if matched_icon_url and await PluginIconStore.exists_by_url(
+            db, matched_icon_url
+        ):
+            data = data.model_copy(update={"icon_url": matched_icon_url})
     try:
         result = await InferenceTopologyData(db).prepare_plugin_installation(data)
     except ValueError:

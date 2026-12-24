@@ -538,6 +538,15 @@ def validate_registration_payload(
         manifest.get("description"), field_name="description", max_length=280
     )
     homepage = validate_homepage_url(manifest.get("homepage"))
+    from yoao_inference_contract.plugin import (
+        validate_hosted_plugin_icon_url,
+        validate_plugin_icon_path,
+    )
+
+    icon_path = validate_plugin_icon_path(manifest.get("icon"))
+    icon_url = validate_hosted_plugin_icon_url(body.icon_url)
+    if icon_url is not None and icon_path is None:
+        raise ValueError("icon_url requires manifest.icon to be declared")
     publisher = _validate_optional_text(
         manifest.get("publisher"), field_name="publisher", max_length=128
     )
@@ -633,6 +642,7 @@ def validate_registration_payload(
         "display_name": display_name,
         "description": description,
         "homepage": homepage,
+        "icon_url": icon_url,
         "publisher": publisher,
         "license": license_name,
         "source_tier": effective_source_tier,

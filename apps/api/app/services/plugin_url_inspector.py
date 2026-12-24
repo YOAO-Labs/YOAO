@@ -16,9 +16,19 @@ from urllib.parse import parse_qsl, urlparse
 
 import httpx
 from pydantic import BaseModel, Field
-from yoao_inference_contract.plugin import InferenceExtensionManifestV1
+from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_inference_contract.plugin import (
+    InferenceExtensionManifestV1,
+    validate_plugin_icon_path,
+)
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
+from app.services.plugin_icon_store import (
+    PluginIconError,
+    PluginIconStore,
+    SanitizedPluginIcon,
+    sanitize_plugin_icon,
+)
 
 EXTENSION_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
 MAX_MANIFEST_BYTES = 65_536
@@ -27,49 +37,17 @@ MAX_README_BYTES = 262_144
 MAX_LICENSE_BYTES = 32_768
 MAX_ICON_BYTES = 65_536
 
-_UNSAFE_SVG_RE = re.compile(
-    r"(?:<\s*(?:script|foreignobject|iframe|object|embed|meta)\b"
-    r"|\bon[a-z]+\s*="
-    r"|javascript\s*:"
-    r"|(?:xlink:)?href\s*=\s*['\"]\s*(?:https?:|//|javascript:)"
-    r"|url\s*\(\s*['\"]?\s*(?:https?:|//))",
-    re.IGNORECASE,
-)
-
 
 def sanitize_and_encode_icon(
     raw_bytes: bytes, path_hint: str
 ) -> tuple[str | None, str]:
-    """Validate and base64-encode a plugin icon (PNG/WebP/sanitized SVG, <= 64 KB)."""
-    if not raw_bytes:
-        return None, "图标文件为空"
-    if len(raw_bytes) > MAX_ICON_BYTES:
-        return None, f"图标体积 {len(raw_bytes)}B 超过 64KB 上限"
-    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        b64 = base64.b64encode(raw_bytes).decode("ascii")
-        return f"data:image/png;base64,{b64}", "PNG 图标（已通过魔数与 64KB 上限校验）"
-    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
-        b64 = base64.b64encode(raw_bytes).decode("ascii")
-        return (
-            f"data:image/webp;base64,{b64}",
-            "WebP 图标（已通过魔数与 64KB 上限校验）",
-        )
-    if path_hint.lower().endswith(".svg"):
-        try:
-            text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            return None, "SVG 图标不是有效 UTF-8 文本"
-        stripped = text.lstrip()
-        if "<svg" not in stripped[:512].lower():
-            return None, "SVG 图标缺少 <svg> 根元素"
-        if _UNSAFE_SVG_RE.search(text):
-            return None, "SVG 图标包含脚本、事件处理器或外链引用，已被安全拦截"
-        b64 = base64.b64encode(raw_bytes).decode("ascii")
-        return (
-            f"data:image/svg+xml;base64,{b64}",
-            "SVG 图标（已通过静态安全清洗与 64KB 上限校验）",
-        )
-    return None, "仅允许 PNG、WebP 或安全清洗后的 SVG 图标"
+    """Validate and sanitize a plugin icon (PNG/WebP/SVG, <= 64 KiB) using XML sanitizer."""
+    try:
+        sanitized = sanitize_plugin_icon(raw_bytes, path_hint)
+    except PluginIconError as exc:
+        return None, exc.message
+    b64 = base64.b64encode(sanitized.content).decode("ascii")
+    return f"data:{sanitized.media_type};base64,{b64}", sanitized.detail
 
 
 _sanitize_and_encode_icon = sanitize_and_encode_icon
@@ -331,7 +309,7 @@ class PluginUrlInspectResponse(BaseModel):
     install_markdown_zh_cn: str | None = None
     install_markdown_en: str | None = None
     theme_tokens: dict[str, dict[str, str]] | None = None
-    icon_data_url: str | None = None
+    icon_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -555,9 +533,7 @@ def validate_extension_manifest_v1(
     if point != "theme" and point != "inference" and entrypoint is None:
         raise ValueError(f"{point} manifest requires entrypoint")
 
-    icon = parsed.get("icon")
-    if icon is not None and (not isinstance(icon, str) or len(icon.strip()) > 128):
-        raise ValueError("icon must be a relative file path string <= 128 characters")
+    icon = validate_plugin_icon_path(parsed.get("icon"))
 
     return InspectedManifestSummaryOut(
         manifest_schema=EXTENSION_MANIFEST_SCHEMA,
@@ -572,7 +548,7 @@ def validate_extension_manifest_v1(
         protocol_version=protocol_version,
         capabilities=list(capabilities),
         artifact=artifact,
-        icon=icon.strip() if isinstance(icon, str) and icon.strip() else None,
+        icon=icon,
         extension=extension,
     )
 
@@ -829,6 +805,8 @@ async def inspect_plugin_url(
     security_profile: str = "default",
     trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
     fetcher: UrlFetcher = default_http_fetcher,
+    db: AsyncSession | None = None,
+    icon_publisher: Callable[[SanitizedPluginIcon], Awaitable[str]] | None = None,
 ) -> PluginUrlInspectResponse:
     """Inspect a third-party plugin URL offline-safely without executing any remote code."""
     try:
@@ -1022,61 +1000,60 @@ async def inspect_plugin_url(
             )
         )
 
-    icon_data_url: str | None = None
-    declared_icon = parsed_manifest.get("icon")
-    icon_candidates: list[str] = []
-    if isinstance(declared_icon, str) and declared_icon.strip():
-        try:
-            icon_candidates.append(_validate_safe_relative_path(declared_icon.strip()))
-        except ValueError:
-            files.append(
-                DetectedPluginFileOut(
-                    path=declared_icon.strip()[:120],
-                    role_label="插件品牌图标",
-                    required=False,
-                    status="invalid",
-                    size_bytes=0,
-                    detail="manifest.icon 必须为不含 .. 的规范相对路径，已自动回退用途默认图标",
-                )
-            )
-    else:
-        icon_candidates.extend(["icon.png", "icon.webp", "icon.svg"])
-
-    for icon_path in icon_candidates:
+    icon_url: str | None = None
+    declared_icon = manifest.icon
+    if declared_icon is not None:
         try:
             i_code, i_body = await fetcher(
-                f"{active_base}/{icon_path}", MAX_ICON_BYTES + 1
+                f"{active_base}/{declared_icon}", MAX_ICON_BYTES + 1
             )
         except httpx.HTTPError:
             i_code, i_body = 502, b""
         if i_code == 200 and i_body:
-            encoded, detail = _sanitize_and_encode_icon(i_body, icon_path)
-            if encoded:
-                icon_data_url = encoded
-                hasher.update(icon_path.encode("utf-8") + b"\0")
-                hasher.update(i_body)
+            try:
+                sanitized = sanitize_plugin_icon(i_body, declared_icon)
+            except PluginIconError as exc:
                 files.append(
                     DetectedPluginFileOut(
-                        path=icon_path,
-                        role_label="插件品牌图标",
-                        required=False,
-                        status="valid",
-                        size_bytes=len(i_body),
-                        detail=detail,
-                    )
-                )
-            else:
-                files.append(
-                    DetectedPluginFileOut(
-                        path=icon_path,
+                        path=declared_icon,
                         role_label="插件品牌图标",
                         required=False,
                         status="invalid",
                         size_bytes=len(i_body),
-                        detail=f"{detail}，已自动回退用途默认图标",
+                        detail=f"{exc.message}，已自动回退用途默认图标",
                     )
                 )
-            break
+            else:
+                if icon_publisher is not None:
+                    icon_url = await icon_publisher(sanitized)
+                elif db is not None:
+                    published = await PluginIconStore.publish(db, sanitized)
+                    icon_url = published.icon_url
+                else:
+                    icon_url = sanitized.icon_url
+                hasher.update(declared_icon.encode("utf-8") + b"\0")
+                hasher.update(i_body)
+                files.append(
+                    DetectedPluginFileOut(
+                        path=declared_icon,
+                        role_label="插件品牌图标",
+                        required=False,
+                        status="valid",
+                        size_bytes=len(i_body),
+                        detail=sanitized.detail,
+                    )
+                )
+        else:
+            files.append(
+                DetectedPluginFileOut(
+                    path=declared_icon,
+                    role_label="插件品牌图标",
+                    required=False,
+                    status="missing",
+                    size_bytes=0,
+                    detail=f"未读取到清单声明的图标 {declared_icon}（HTTP {i_code}），已回退用途默认图标",
+                )
+            )
 
     validated_tokens: dict[str, dict[str, str]] | None = None
     if manifest.extension_point == "theme":
@@ -1272,5 +1249,5 @@ async def inspect_plugin_url(
         install_markdown_zh_cn=docs.install_zh_cn,
         install_markdown_en=docs.install_en,
         theme_tokens=validated_tokens,
-        icon_data_url=icon_data_url,
+        icon_url=icon_url,
     )
