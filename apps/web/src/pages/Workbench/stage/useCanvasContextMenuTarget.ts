@@ -2,36 +2,36 @@ import { useCallback, useState, type KeyboardEvent } from "react";
 import { openCanvasMenuFromKey, useCanvasContextMenu } from "./useCanvasContextMenu";
 
 export function useCanvasContextMenuTarget<TTarget = string | null>(initialTarget: TTarget) {
-  const menu = useCanvasContextMenu();
+  const { open, x, y, openAt, close: closeMenu } = useCanvasContextMenu();
   const [target, setTarget] = useState<TTarget>(initialTarget);
 
   const openFor = useCallback(
     (x: number, y: number, nextTarget: TTarget) => {
       setTarget(nextTarget);
-      menu.openAt(x, y);
+      openAt(x, y);
     },
-    [menu.openAt],
+    [openAt],
   );
 
   const close = useCallback(() => {
-    menu.close();
+    closeMenu();
     setTarget(initialTarget);
-  }, [initialTarget, menu.close]);
+  }, [initialTarget, closeMenu]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>, keyboardTarget: TTarget) => {
       openCanvasMenuFromKey(event, (x, y) => {
         setTarget(keyboardTarget);
-        menu.openAt(x, y);
+        openAt(x, y);
       });
     },
-    [menu.openAt],
+    [openAt],
   );
 
   return {
-    open: menu.open,
-    x: menu.x,
-    y: menu.y,
+    open,
+    x,
+    y,
     target,
     openFor,
     close,

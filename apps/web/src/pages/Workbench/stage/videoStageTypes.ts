@@ -1,14 +1,10 @@
 import type {
   AnnotationResponse,
-  VideoBboxGeometry,
   VideoPolygonGeometry,
   VideoRotatedBboxGeometry,
-  VideoKeypointGeometry,
   Keypoint,
   VideoTrackGeometry,
   VideoTrackMaskGeometry,
-  VideoTrackKeyframe,
-  VideoTrackOutsideRange,
 } from "@/types";
 
 export type VideoStageGeom = { x: number; y: number; w: number; h: number };

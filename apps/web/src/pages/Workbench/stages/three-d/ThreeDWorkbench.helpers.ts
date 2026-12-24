@@ -1,6 +1,5 @@
 import { acquireCameraImageAddress } from "./pointCloudAssetCache";
 import { originalOwnerKey } from "@/api/originals";
-import type { CSSProperties } from "react";
 import * as THREE from "three";
 import type { AnnotationResponse, Box3DGeometry, SensorCalibration } from "@/types";
 import type { Psr } from "./geometry/triview";

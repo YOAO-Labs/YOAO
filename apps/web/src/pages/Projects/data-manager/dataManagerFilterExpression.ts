@@ -1,5 +1,4 @@
 import type { TaskFilterGroup, TaskFilterOp, TaskFilterRule } from "@/api/taskViews";
-import { formatFilterDraft, parseFilterValue } from "@/lib/filters/filterValues";
 import type { FilterFieldDefinition, FilterExpression, FilterPath } from "@/lib/filters/types";
 
 export type DataManagerFilterExpression = FilterExpression | Record<string, unknown>;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { authApi, type OnboardingProjectState, type UserPreferences } from "@/api/auth";
+import { authApi, type OnboardingProjectState } from "@/api/auth";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { isGuideSeen } from "@/utils/annotationGuide";
 
@@ -12,7 +12,10 @@ export function useOnboardingProjectState(projectId: string, guideVersion: strin
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingPatch, setPendingPatch] = useState<OnboardingProjectStatePatch | null>(null);
   const requestSeq = useRef(0);
-  const scope = useMemo(() => ({}), [user?.id, projectId, guideVersion]);
+  const scope = useMemo(
+    () => ({ userId: user?.id, projectId, guideVersion }),
+    [user?.id, projectId, guideVersion],
+  );
   const currentScope = useRef(scope);
   currentScope.current = scope;
   useEffect(() => {

@@ -296,7 +296,7 @@ function ModelsContent({
   modelHref,
 }: ModelsPanelProps & { scope: string; selectedTask: ModelTask | "all" }) {
   const client = useQueryClient();
-  const { role, canAccessPage } = usePermissions();
+  const { role } = usePermissions();
   const inferenceStatusId = useId();
   const modelsTitleId = useId();
   const location = useLocation();

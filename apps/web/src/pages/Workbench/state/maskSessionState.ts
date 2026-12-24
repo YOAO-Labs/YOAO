@@ -1,4 +1,3 @@
-import type { MaskEditorPhase } from "./canEditMask";
 import type {
   MaskInstanceOperationPreview,
   MaskOperationPreview,

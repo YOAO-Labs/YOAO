@@ -217,8 +217,7 @@ function eulerXYZFromMat3(m: Mat3): [number, number, number] {
   const m11 = m[0],
     m12 = m[1],
     m13 = m[2];
-  const m21 = m[3],
-    m22 = m[4],
+  const m22 = m[4],
     m23 = m[5];
   const m32 = m[7],
     m33 = m[8];

@@ -11,15 +11,10 @@ import {
 import {
   createDiscussionDraftStore,
   createDiscussionSessionId,
-  type DiscussionDraft,
   type DiscussionDraftStore,
   type DiscussionDraftStoreSnapshot,
 } from "./useDiscussionDraftStore";
-import {
-  discussionTargetKey,
-  type DiscussionTarget,
-  type DiscussionSessionOwner,
-} from "./discussionTypes";
+import type { DiscussionSessionOwner } from "./discussionTypes";
 
 export interface DiscussionDraftProviderProps {
   userId: string | null | undefined;

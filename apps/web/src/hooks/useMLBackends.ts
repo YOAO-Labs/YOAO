@@ -1,9 +1,5 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import {
-  mlBackendsApi,
-  type MLBackendVariant,
-  type ProjectMLBackendEnablementPayload,
-} from "@/api/ml-backends";
+import { mlBackendsApi, type ProjectMLBackendEnablementPayload } from "@/api/ml-backends";
 
 function invalidateBackendQueries(qc: QueryClient, projectId: string) {
   qc.invalidateQueries({ queryKey: ["ml-backends", projectId] });

@@ -147,11 +147,22 @@ export function useThreeDNavigation({
     sceneRef.current?.setAllowPitchRollGizmo(allowPitchRollGizmo);
   }, [allowPitchRollGizmo, rendererStatus, sceneRef]);
 
+  const lockedBoxId = selectedBox?.id;
+  const lockedCenterX = selectedBox?.center[0];
+  const lockedCenterY = selectedBox?.center[1];
+  const lockedCenterZ = selectedBox?.center[2];
+
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-    if (lockCameraOnObject && selectedBox) {
-      scene.setLockedOrbitTarget(selectedBox.center);
+    if (
+      lockCameraOnObject &&
+      lockedBoxId !== undefined &&
+      lockedCenterX !== undefined &&
+      lockedCenterY !== undefined &&
+      lockedCenterZ !== undefined
+    ) {
+      scene.setLockedOrbitTarget([lockedCenterX, lockedCenterY, lockedCenterZ]);
     } else {
       scene.setLockedOrbitTarget(null);
     }
@@ -159,10 +170,10 @@ export function useThreeDNavigation({
     lockCameraOnObject,
     rendererStatus,
     sceneRef,
-    selectedBox?.center[0],
-    selectedBox?.center[1],
-    selectedBox?.center[2],
-    selectedBox?.id,
+    lockedBoxId,
+    lockedCenterX,
+    lockedCenterY,
+    lockedCenterZ,
   ]);
 
   const nudgeSessionRef = useRef<{

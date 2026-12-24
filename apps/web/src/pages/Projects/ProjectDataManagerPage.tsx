@@ -417,7 +417,10 @@ function TaskDataManagerPage({
   useEffect(() => {
     if (lastWrittenUrlRef.current === searchParams.toString()) return;
     if (pendingViewKeyRef.current === selectedKey) return;
-    const requestedKey = requestedDataManagerViewKey(currentUrl);
+    const requestedKey = requestedDataManagerViewKey({
+      lens: currentUrl.lens,
+      view: currentUrl.view,
+    });
     if (requestedKey !== selectedKey) {
       setUrlHydrated(false);
       setSelectedKey(requestedKey);

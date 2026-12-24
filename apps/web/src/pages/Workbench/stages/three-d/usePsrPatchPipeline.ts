@@ -48,6 +48,8 @@ export function usePsrPatchPipeline({
     return flushPatch;
   }, [selectedId, flushPatch]);
 
+  const commitHistory = history.commit;
+
   const schedulePatch = useCallback(
     (f: Record<PsrField, string>) => {
       if (!selectedId) return;
@@ -64,7 +66,7 @@ export function usePsrPatchPipeline({
           geometryConvention(selectedAnn?.geometry, axisConvention),
         );
         if (selectedAnn?.geometry?.type === "box_3d") {
-          void history.commit([
+          void commitHistory([
             {
               kind: "update",
               annotationId: selectedId,
@@ -84,7 +86,7 @@ export function usePsrPatchPipeline({
         commit();
       }, 250);
     },
-    [selectedId, selectedAnn?.geometry, axisConvention, history.commit, updateAnnotation],
+    [selectedId, selectedAnn?.geometry, axisConvention, commitHistory, updateAnnotation],
   );
 
   return {

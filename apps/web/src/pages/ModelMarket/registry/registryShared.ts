@@ -1,6 +1,4 @@
 import type { GlobalBackendItem } from "@/api/adminMlIntegrations";
-import type { TopologyPoolEntry, TopologyMemberInstance } from "@/api/generated/types.gen";
-import type { MemberViewModel, PoolViewModel } from "../runtimeTopology";
 
 export interface DuplicateNameOrdinal {
   index: number;

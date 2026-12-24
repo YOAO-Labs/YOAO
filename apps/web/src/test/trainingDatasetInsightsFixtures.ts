@@ -1,9 +1,4 @@
-import type {
-  TrainingDatasetSummary,
-  TrainingDatasetInsightOverview,
-  TrainingDatasetInsightComparison,
-  TrainingDatasetAnalyzedSampleOut,
-} from "@/api/trainingDatasets";
+import type { TrainingDatasetSummary } from "@/api/trainingDatasets";
 
 export const insightVersion: TrainingDatasetSummary = {
   id: "dataset-new",
@@ -31,10 +26,4 @@ export const insightVersion: TrainingDatasetSummary = {
   package_sha256: "a".repeat(64),
   snapshot_digest: "b".repeat(64),
   size_bytes: 1024,
-};
-const validation = {
-  manifest_digest: "manifest",
-  semantic_digest: "semantic",
-  evaluation_multiset_digest: "multiset",
-  ordered_classes_digest: "classes",
 };

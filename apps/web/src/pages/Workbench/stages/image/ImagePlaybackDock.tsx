@@ -187,9 +187,11 @@ export function ImagePlaybackDock({
 
   useEffect(() => () => onSceneTimelineSnapshotChange?.(null), [onSceneTimelineSnapshotChange]);
 
+  const hasReadyModel = Boolean(readyModel);
+
   useEffect(() => {
     if (!onPlaybackToggleChange) return;
-    if (!readyModel) {
+    if (!hasReadyModel) {
       onPlaybackToggleChange(null);
       return;
     }
@@ -203,7 +205,7 @@ export function ImagePlaybackDock({
       }
     });
     return () => onPlaybackToggleChange(null);
-  }, [onPlaybackToggleChange, Boolean(readyModel)]);
+  }, [onPlaybackToggleChange, hasReadyModel]);
 
   usePlaybackShortcuts({
     model: readyModel,

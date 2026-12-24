@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { failedPredictionsApi, type FailedPredictionListParams } from "@/api/failed-predictions";
 
 export function useFailedPredictions(params: FailedPredictionListParams = {}, enabled = true) {

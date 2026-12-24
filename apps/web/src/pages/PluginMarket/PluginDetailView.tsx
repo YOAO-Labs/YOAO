@@ -1,5 +1,5 @@
 import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
@@ -226,7 +226,6 @@ interface PluginDocPanelProps {
   locales: LocalizedPluginMarkdown;
   preferredLocale: PluginDocLocale;
   onLocaleChange: (locale: PluginDocLocale) => void;
-  commitSha: string;
   homepage?: string;
   hasRemoteCommit: boolean;
   resolveHref: (href: string) => string;
@@ -241,7 +240,6 @@ function PluginDocPanel({
   locales,
   preferredLocale,
   onLocaleChange,
-  commitSha,
   homepage,
   hasRemoteCommit,
   resolveHref,
@@ -916,7 +914,6 @@ export function PluginDetailView({
               locales={inspection.readmeLocales}
               preferredLocale={docLocale}
               onLocaleChange={setDocLocale}
-              commitSha={inspection.commitSha}
               homepage={item.homepage}
               hasRemoteCommit={Boolean(item.remoteCommitSha)}
               resolveHref={resolveDocHref}
@@ -937,7 +934,6 @@ export function PluginDetailView({
                     locales={inspection.installLocales}
                     preferredLocale={docLocale}
                     onLocaleChange={setDocLocale}
-                    commitSha={inspection.commitSha}
                     homepage={item.homepage}
                     hasRemoteCommit={Boolean(item.remoteCommitSha)}
                     resolveHref={resolveDocHref}

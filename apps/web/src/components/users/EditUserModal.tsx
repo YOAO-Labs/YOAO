@@ -65,14 +65,16 @@ export function EditUserModal({ open, user, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user?.id]);
 
+  const userId = user?.id;
+
   useEffect(() => {
-    if (!open || !user || !ownerId || !canEditRole) return;
+    if (!open || !userId || !ownerId || !canEditRole) return;
     let alive = true;
     setRolePreview(null);
     setRolePreviewPending(true);
     setRolePreviewError(null);
     void usersApi
-      .previewRoleChange(user.id, roleVal)
+      .previewRoleChange(userId, roleVal)
       .then((data) => {
         if (alive && isCurrentAuthOwner(ownerId)) setRolePreview(data);
       })
@@ -86,7 +88,7 @@ export function EditUserModal({ open, user, onClose }: Props) {
     return () => {
       alive = false;
     };
-  }, [open, user?.id, ownerId, roleVal, previewRevision, canEditRole]);
+  }, [open, userId, ownerId, roleVal, previewRevision, canEditRole]);
 
   if (!user || targetRole === undefined) return null;
 

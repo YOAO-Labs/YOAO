@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Download, Link2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   adminPluginBundlesApi,
@@ -121,8 +121,8 @@ export function ManualAndOfflineInstallPanel({
         setPlan(res);
         if (res.execution_mode === "uv_venv" && res.uv_command) {
           setActiveSnippet("uv");
-        } else if (!res.uv_command && activeSnippet === "uv") {
-          setActiveSnippet("docker");
+        } else if (!res.uv_command) {
+          setActiveSnippet((prev) => (prev === "uv" ? "docker" : prev));
         }
       })
       .catch((err) => {
@@ -149,30 +149,33 @@ export function ManualAndOfflineInstallPanel({
     hostPort,
   ]);
 
-  const downloadFinishedBundle = async (job: OfflineBundleExportJobOut) => {
-    const controller = new AbortController();
-    downloadAbortRef.current = controller;
-    setDownloading(true);
-    try {
-      const blob = await adminPluginBundlesApi.downloadExport(job.id, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || activeExportIdRef.current !== job.id) return;
-      triggerBrowserBlobDownload(
-        blob,
-        job.archive_filename ||
-          `yoao-offline-${pluginId}-${job.execution_mode}-${job.target_arch}.tar.gz`,
-      );
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setErrorMsg(err instanceof Error ? err.message : "流式下载离线交付包失败");
-    } finally {
-      if (downloadAbortRef.current === controller) {
-        downloadAbortRef.current = null;
+  const downloadFinishedBundle = useCallback(
+    async (job: OfflineBundleExportJobOut) => {
+      const controller = new AbortController();
+      downloadAbortRef.current = controller;
+      setDownloading(true);
+      try {
+        const blob = await adminPluginBundlesApi.downloadExport(job.id, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || activeExportIdRef.current !== job.id) return;
+        triggerBrowserBlobDownload(
+          blob,
+          job.archive_filename ||
+            `yoao-offline-${pluginId}-${job.execution_mode}-${job.target_arch}.tar.gz`,
+        );
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setErrorMsg(err instanceof Error ? err.message : "流式下载离线交付包失败");
+      } finally {
+        if (downloadAbortRef.current === controller) {
+          downloadAbortRef.current = null;
+        }
+        setDownloading(false);
       }
-      setDownloading(false);
-    }
-  };
+    },
+    [pluginId],
+  );
 
   useEffect(() => {
     if (!exportJob) return;
@@ -203,7 +206,7 @@ export function ManualAndOfflineInstallPanel({
       disposed = true;
       window.clearTimeout(timer);
     };
-  }, [exportJob]);
+  }, [downloadFinishedBundle, exportJob]);
 
   const isExportInFlight =
     exportJob?.status === "queued" || exportJob?.status === "running" || downloading;
