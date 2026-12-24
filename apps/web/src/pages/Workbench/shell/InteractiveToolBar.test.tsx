@@ -295,7 +295,9 @@ describe("InteractiveToolBar custom schema parameters", () => {
             paramsValue: saved,
             onParamsChange: (next, editedSchema) => {
               onParamsChange(next, editedSchema);
-              setSaved((prev) => mergeInteractiveParamPrefs(prev, editedSchema ?? hintedSchema, next));
+              setSaved((prev) =>
+                mergeInteractiveParamPrefs(prev, editedSchema ?? hintedSchema, next),
+              );
             },
           })}
         />

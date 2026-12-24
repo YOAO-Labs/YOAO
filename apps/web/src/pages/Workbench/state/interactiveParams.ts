@@ -34,9 +34,7 @@ export function isInteractiveUiScope(value: unknown): value is InteractiveUiScop
   return typeof value === "string" && INTERACTIVE_UI_SCOPE_SET.has(value);
 }
 
-export function toInteractiveUiScope(
-  value: string | null | undefined,
-): InteractiveUiScope | null {
+export function toInteractiveUiScope(value: string | null | undefined): InteractiveUiScope | null {
   return isInteractiveUiScope(value) ? value : null;
 }
 
