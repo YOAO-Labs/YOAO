@@ -522,3 +522,64 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
 - PostgreSQL 16：空库安装与使用原数据库身份的 `bo0573 → bo0574` 原地升级均通过，模块函数定义一致。存量 HTTP 格式适配器退役，组织通知转内置并要求重新授权，旧待投递通知结清，原节点身份可认证。重放模块、应用及推理客户端授权后，应用不能直读节点表，普通路由客户端不能调用停机恢复操作。用模板复制数据库会变更数据库 OID，路由权威按设计拒绝写入，不能用该方法模拟原地升级。
 - 配对输入：YOAO `0644a8b8651e`、Plugin-SDK `6e12eb529baa`、YOAO-Plugins `2fc790cfd7d6`。五个归档通过摘要校验。RapidOCR CPU 从目录和归档安装并再次复用，使用 Python 3.11。未发布制品。
 - 团队版浏览器实测：受管地址不能重复登记；在受监督回环上探测独立 RapidOCR（200）、无令牌连接（201）、刷新、一次确认断开（202）。原地址重连成功，两次断开作业均完成，外部进程启动身份未变。GPU 恢复只验证了合同、角色和状态转换，未做实体 GPU 主机重启。
+
+## W1–W5 收口复验与双机实测
+
+2026-12-24，Linux x86_64，当前开发工作树。四仓基线提交：`ai-annotation-platform/dev` `33adb8bfb`（叠加本轮 W1–W5 阻塞收口未提交改动）、`Plugin-SDK/main` `65db8ce`、`YOAO-plugins/main` `c410a9c`、`YOAO-Docs/main` `d00cfc8`。本轮在主仓新增单头前向迁移 `0002_plugin_w1_w5_blockers.py`（配对 `apps/api/alembic/sql/0002_plugin_w1_w5_blockers.sql`，验证 `0001 -> 0002 (head)` 单头一致），关闭全部 4 组 P0 与 10 组 P1 的剩余代码/契约阻塞，并在隔离 PostgreSQL 16、隔离个人版、真实双机团队版（本机 `172.26.1.23` → 远端 `172.26.1.17` `tyjt-Dell`）与独立命名 `agent-browser` 会话上完成实测。
+
+### 静态、契约与单测门禁
+
+- 授权与初始化脚本：`scripts/tests/test_grant_sql.py` **30/30**、`scripts/tests/test_yoao_init.py` **24 passed + 5 subtests passed**。
+- 独立推理服务与 Python SDK：`apps/inference/tests/test_routing.py` **34/34**、`packages/python-sdk` 全量 pytest **1008/1008**（79.2s）。
+- 后端与执行器关联用例：API / Ops / Remote Node Pairing / Format Stdio / Trainer Trial / Plugin Deployments / Availability & Removal 共 **207 项**（含隔离 PG16 上 `test_remote_compute_node_pairing.py` **8/8**，覆盖新增的 `manual_command` 重配对指纹漂移 `409` 防覆盖）+ `apps/training-executor` **15 项**通过。
+- Web 与契约同步：`PluginMarket` 3 个核心测试文件 **76/76** + `ProjectTemplates` **8/8**；`pnpm openapi:check`、`pnpm --filter web typecheck`、`pnpm --filter web lint:css-tokens`、`pnpm --filter web lint`（0 errors）、`node scripts/checks/check-workflow-names.mjs --strict`、`node scripts/checks/check-doc-version-prefix.mjs` 全部通过。
+
+### Phase L1：W2-K / W2-U 隔离 PG16 与离线切换实测
+
+- 在隔离 `postgres:16-alpine` 上依次执行 `alembic upgrade head`（`0001 -> 0002`）、`module-data-grants.sql`、`m2b-runtime-grants.sql` 与 `ordinary-runtime-verify.sql`，普通运行时账号权限核验通过。
+- `scripts/ops/yoao-init.py init` 原子创建 `0600` `keys/master.key`；`yoao-init.py w2-cutover` 将缺材料安装平稳标为 `needs_reauth` / `stopped`（不拖垮列表查询），重新授权后恢复为可启用状态；错误根密钥启动按设计 fail-closed（`rc=1`），不自动覆盖原密钥。
+- 真实 `pg_dump` 与制品归档经 `yoao-init.py backup` / `restore` 还原至独立空库与空目录后，既有密文与指纹一致可读。
+
+### Phase L2：W3 个人版隔离本机交接实测（Linux x86_64）
+
+- 隔离 `postgres:16-alpine`（`0002` + 全套 `module-data-grants` / `m2b-runtime-grants` / `ordinary-runtime-verify` / 17 份 `inference-grants` / `jobs-grants` / `assets-grants`）、隔离 MinIO、隔离 Redis、`YOAO_EDITION=personal`（无 Docker 依赖、无 SSH、无远端节点、`/auth/me` 返回 `edition="personal"`）、独立 `yoao_inference`（仅持分域 `YOAO_INFERENCE_KEY_FILE`）与 Celery `ml,ml.cpu,default,export`。
+- **P0-04 免绑定按需派发与冷重启**：
+  - 先建项目 A（`1d50ad91-dc53-4a70-ab0d-1d6c8144e3ee`，任务 `1f3b3687-65e3-4fd7-a89e-0fcfd0ba5594`），再接入 `Plugin-SDK` 真实推理服务（`reg=72eeddec-9762-45c0-b914-1ac44a790e9f`，`pool=fa1f9c39-107f-44ea-a38e-f1b0f098719e`），发起真实预标注作业 `a57d0122-6d98-4790-91ee-120386b1ac97` → Celery → 独立 `yoao_inference` → 数据库回读预测 `cdf81534-4686-43c3-9a49-d8a567c0875c`（`class_name="car"`, `rotated_bbox`）；确认 `project_ml_backend_pool` 绑定行数严格为 **0**。
+  - 后建项目 B（`bacce08b-265e-4cc8-b6f4-0f14145ce0ca`）直接执行批量预标注 `2860794b-fb23-4385-9314-0cf2568ad0ca` → 数据库回读预测 `dd524e5f-4b38-4511-a4db-cdc6318dbd4e`，绑定行数仍为 **0**。
+  - 项目 C（`lidar` 模态）自动排除纯图像推理插件；显式禁用项目 B 后派发返回 `HTTP 404`。
+  - W1a 官方 `labelme-json` 无 Docker 一次点击启用（`backend=official_unshare_net`, `isolated=True`）；W3b 官方 `yoao.trainer.ultralytics` 经 `apps/training-executor/.venv/bin/python` 无 Docker 发现并核验整树篡改摘要变化（`f8ae4b7a939a3344` → `5a66330ab3ccd9c3`）。
+  - 冷重启 API、独立 `yoao_inference` 与 Celery（不重输任何凭据）后，项目 A 再次派发并持久化第二条真实预测（`total_preds_on_proj_a=2`, `proj_a_pool_bindings=0`）。此外还实测触发了 W2-D 进程替换保护：直连进程更换 `boot_id` 后旧登记派发被拒（`409`）直至重连。
+
+### Phase L3：团队版 + 真实双机 `172.26.1.17` W4 与实时浏览器设计门禁
+
+- 隔离团队版环境（PG16 `:15433` `0002` + 全套生产授权、MinIO `0.0.0.0:19001` 经局域网 `172.26.1.23:19001` 可达、Redis DB 14、独立 `yoao_inference` 仅持 `YOAO_INFERENCE_KEY_FILE` 验证 **P1-05**、真实 `plugin-deployer-runner.py --transport http` 经 `deployer-runner.cap` 认证上线 `runner_id=ba3374bb-5ae1-4849-9eb9-d4610f7900d5`）。
+- 实测期间保护 `172.26.1.17` 原有 4 条 `~/.ssh/authorized_keys` 与既有生产容器 `yoao-plugin-c9305bf1-b4a6-48d6-9b27-665a7a3db8f0`（端口 `18106`），全程零干扰。
+- **一次性配对与真实 SSH 容器部署（P0-01 / P1-10）**：
+  - 探测实机指纹 `ssh-ed25519 SHA256:qqfdOdDh1D9X5E1cFreaK4GMhvvzmL+7G/wUkAP3Mi0`，完成 `node=2ca482f7-35ad-4f1a-b507-64499123f75d` `gen=1` 一次性配对（远端写入 `restrict,port-forwarding,permitlisten="127.0.0.1:*"` 受限公钥，共 5 行）。
+  - 基于固定 `Plugin-SDK`（`65db8ce`）构建 CPU 推理 OCI 候选镜像 `172.26.1.23:5050/aap/w4-sdk-det@sha256:20af93a4d791f595ed8fdaff0bddab576f79e95bfb367eeb56e854ac09daf6c9`（含 `terminal_drain_endpoint`、`YOAO_PLUGIN_TOKEN_FILE`、`yoao-extension-manifest/v1`），提交真实 `deploy_inference_ssh` 作业 `04bb5f0b-7549-4bc5-beff-d1d54758c871` 在 `172.26.1.17:18116` 启动并激活（`inst=274b7661-d79d-4ed5-80f7-07399d97eb49`, `cid=fed9709d56dd`）。
+  - **P1-10 服务端冻结范围**：仅对冻结的 `Proj A`（`d8e7a159-4da9-4832-8ad2-cc7260e44578`）生效；未入选的 `Proj B` 派发返回 `HTTP 404`。
+  - **双机真实推理回读**：`172.26.1.23` 派发至 `172.26.1.17:18116`，远端容器从 `172.26.1.23:19001` 读图并写回预测 `3ae8c475-b091-4b78-8313-7c8327b94cb6`（`shapes=1`）。
+- **P1-13 最终消费者探测与随机端口受限回程**：
+  - 在 `172.26.1.17` 目标容器命名空间内直接探测预签名对象成功（`ok=True, namespace="container", status_code=200`），建立隧道数为 **0**。
+  - 模拟不可达源时自动建立 `RestrictedSshDataChannelSession`（`remote_bind_port=0` → 系统分配随机回环端口 `43807 != 18940`），单对象授权读取返回 `200` 且 SHA-256 校验通过；同隧道越权访问 `/api/v1/admin/plugins` 被严格阻断（`HTTP_403`）。
+- **实时 `agent-browser` UI 设计门禁**：
+  - 独立命名会话登录并访问隔离 Vite `/plugins`（`1440×900`），核对 `window.sessionStorage.clear()` + 刷新后页面健康、`page_errors == ""`；人工审阅截图确认市场网格为单层卡片、无嵌套卡片、无角色徽章或门禁计数、布局与字体层级符合设计门禁。
+- **P1-14 重配对防漂移与在线解绑闭环 + P1-09 跨重启异步卸载**：
+  - `g1 -> g2` 重配对自动清除 `g1` 公钥（远端保持 4 原行 + 仅 `g2`）；实测中捕获并修复了 `manual_command` 模式重配对未先核对真实主机指纹的真实缺陷，修复后提交错误指纹返回 `HTTP 409` 且不覆盖既有 `gen=2` 节点记录。
+  - `POST /installations/{id}/remove` 返回 `202`（`job=7a6854a8-0d23-4347-8a7f-d4cb909ba5fc`），途中终止并重启 API 进程后作业自动续跑完成并移除 `172.26.1.17` 测试容器。
+  - 在线解绑 `POST /admin/remote-nodes/{id}/unpair` 返回 `status="unpaired", remote_cleanup_status="verified"`，复核 `172.26.1.17:~/.ssh/authorized_keys` 与原始 4 行逐行一致，且原 `18106` 容器持续 `Up`。
+
+### W5 开发者本地旅程复验
+
+- 基于 `Plugin-SDK/main`（`65db8ce`）执行 `yoao-plugin init --type format_adapter --example` 与 `yoao-plugin format check`，单份 `manifest.json`（`yoao-format-adapter/stdio-v1`，零 `yoao-plugin.json`）通过 `render_export` / `parse_import` 往返核验（`round_trip: true`）。
+- 基于 `yoao-plugin init --type inference --example`（`yoao-extension-manifest/v1`）验证同一份 `create_detection_app` 代码的三种模式：非回环无令牌 fail-closed（抛出 `RuntimeError`）、受监督回环免令牌（`/setup` 200）、配置 `YOAO_PLUGIN_TOKEN_FILE`（缺/错令牌 401/403，正确令牌 200）。
+
+### 清理记录、发现的遗留缺口与未验证边界
+
+- **已清理**：回收全部临时 Docker 容器（PG16、MinIO）、Redis DB 14、`agent-browser` 会话、本机及 `172.26.1.17` 上的临时 OCI 测试镜像 `w4-sdk-det`；复核 `172.26.1.17:~/.ssh/authorized_keys` 为原始 4 行，原 `18106` 容器未受影响。
+- **实测新发现的工程缺口**：`deploy_inference_ssh`（`scripts/ops/plugin-deployer-runner.py` / `plugin_ssh_deployer.py`）当前在远端 `run_remote_qualification` 之前尚未调用镜像标签声明的 `io.yoao.plugin.prepare-assets-command`（本地 `deploy_inference_container` 已支持），因此对 `rapidocr` 这类依赖预准备 `/var/lib/yoao-plugin/assets/assets.json` 的 CUDA 镜像首次部署至空状态目录时会在预检阶段触发回滚（`cancel-prepared`），后续如需支持 CUDA 资产预拉取镜像经 SSH 首次部署需补齐该步骤。
+- **诚实未验证项（不勾对应外部/跨环境验收项）**：
+  1. 远端 GitHub Actions CI、正式发布源空缓存拉取六插件全矩阵与离线交付包演练；
+  2. 生产与 LAN Docker Compose 完整镜像重建与全角色跨容器消费实测；
+  3. 真实第三方飞书 / 钉钉 / 企微供应商账号的外发投递实测；
+  4. W1a 50 图 >32 MiB 大流式导入导出压测、W3 个人版工作台浏览器试跑与完整官方训练器试训周期、W4 跨机训练产物回传与实体物理断网/休眠恢复演练。

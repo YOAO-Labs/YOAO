@@ -1,6 +1,6 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: 待评审，未实施。[W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)待复验。原记录中的模型直调不能证明个人项目可以派发并保存结果，见[验收更正](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#复审与验收更正)。本机工作不等 W4、W5 或双机回程。三端适配、进程管理、目录授权与发行包验收仍归本文，Linux 单机结果不外推到其他平台。
+> Status: 待评审，未实施。[W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)已在 Linux x86_64 隔离 `YOAO_EDITION=personal` 环境下完成复验（涵盖先建项目 A 与后建项目 B 真实预标注→独立推理→数据库回读且零批量绑定、`lidar` 项目排除、显式禁用拒绝、LabelMe stdio 一键启用、官方训练器无 Docker 发现与篡改摘要拦截及平台冷重启零重鉴权复用），见[W1–W5 收口复验与双机实测](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w1-w5-收口复验与双机实测)。三端适配、进程管理、目录授权与发行包验收仍归本文，Linux 单机结果不外推到其他平台。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
 
