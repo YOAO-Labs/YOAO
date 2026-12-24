@@ -32,9 +32,11 @@ from yoao.plugin_artifact_cache import (
 )
 from yoao_inference_contract.plugin import (
     InferenceExtensionManifestV1,
+    MAX_PLUGIN_ICON_BYTES,
     PluginManifest,
     PluginProcessLaunchReceipt,
     PluginResourceBinding,
+    validate_plugin_icon_path,
 )
 
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
@@ -77,6 +79,7 @@ class ValidatedUvPackage:
     selected_target: TargetArtifactSpec | None = None
     python_requirement: str | None = None
     declared_execution_mode: str | None = None
+    icon_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -446,6 +449,32 @@ def project_uv_manifest(
     return manifest
 
 
+def _validate_uv_package_icon_file(package_dir: Path, icon_rel: str) -> Path:
+    """Validate that a declared manifest.icon exists inside package_dir without symlink escape."""
+    canonical = validate_plugin_icon_path(icon_rel)
+    assert canonical is not None
+    resolved_root = package_dir.resolve()
+    cursor = package_dir
+    for part in canonical.split("/"):
+        cursor = cursor / part
+        try:
+            st = cursor.lstat()
+        except OSError as exc:
+            raise UvPluginError(f"插件包缺少清单声明的图标文件：{canonical}") from exc
+        if stat.S_ISLNK(st.st_mode):
+            raise UvPluginError(f"插件图标路径禁止包含符号链接：{canonical}")
+    if not stat.S_ISREG(st.st_mode):
+        raise UvPluginError(f"插件图标必须为普通文件：{canonical}")
+    resolved_icon = cursor.resolve()
+    if resolved_icon != resolved_root and resolved_root not in resolved_icon.parents:
+        raise UvPluginError(f"插件图标超出包目录边界：{canonical}")
+    if st.st_size < 1 or st.st_size > MAX_PLUGIN_ICON_BYTES:
+        raise UvPluginError(
+            f"插件图标体积 {st.st_size}B 超出 1..{MAX_PLUGIN_ICON_BYTES}B 限制：{canonical}"
+        )
+    return resolved_icon
+
+
 def validate_uv_package_source(
     package_dir: Path,
     *,
@@ -601,6 +630,9 @@ def validate_uv_package_source(
     assert manifest.entrypoint is not None
     _validate_entrypoint_argv(abs_dir, manifest.entrypoint)
     entrypoint_sha256 = _compute_entrypoint_sha256(abs_dir, manifest.entrypoint)
+    icon_path: Path | None = None
+    if manifest.icon is not None:
+        icon_path = _validate_uv_package_icon_file(abs_dir, manifest.icon)
     weights = _extract_uv_manifest_weights(raw_manifest, selected_target)
     return ValidatedUvPackage(
         package_dir=abs_dir,
@@ -612,6 +644,7 @@ def validate_uv_package_source(
         selected_target=selected_target,
         python_requirement=python_requirement,
         declared_execution_mode=extension["execution_mode"],
+        icon_path=icon_path,
     )
 
 

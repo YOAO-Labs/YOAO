@@ -33,7 +33,13 @@ from .execution import thaw_json
 from .plugin_assets import PluginWeightPlan
 
 PLUGIN_MANIFEST_OCI_LABEL = "io.yoao.plugin.manifest"
+PLUGIN_ICON_OCI_LABEL = "io.yoao.plugin.icon"
 PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL = "io.yoao.plugin.qualification-command"
+
+MAX_PLUGIN_ICON_BYTES = 65536
+PLUGIN_ICON_EXTENSIONS = (".png", ".webp", ".svg")
+PLUGIN_ICON_URL_PATTERN = r"^/api/v1/plugins/icons/[0-9a-f]{64}\.(?:png|webp|svg)$"
+_PLUGIN_ICON_URL_RE = re.compile(PLUGIN_ICON_URL_PATTERN)
 
 EXTENSION_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
 INFERENCE_PROTOCOL_VERSION = "yoao-inference/v2"
@@ -166,6 +172,60 @@ def validate_plugin_homepage(value: str | None) -> str | None:
         or _is_forbidden_public_host(parsed.hostname)
     ):
         raise ValueError("homepage must be a public https:// URL")
+    return value
+
+
+def validate_plugin_icon_path(
+    value: str | None, *, label: str = "icon", max_length: int = 128
+) -> str | None:
+    """Validate an optional package-relative canonical icon path (.png/.webp/.svg)."""
+    if value is None:
+        return None
+    if type(value) is not str:
+        raise ValueError(f"{label} must be a canonical relative path string")
+    if (
+        not value
+        or value != value.strip()
+        or len(value) > max_length
+        or _has_control_chars(value)
+    ):
+        raise ValueError(f"{label} must be 1..{max_length} printable characters")
+    if (
+        value.startswith("/")
+        or value.startswith("~")
+        or value.endswith("/")
+        or "\\" in value
+        or ":" in value
+        or "?" in value
+        or "#" in value
+        or "//" in value
+    ):
+        raise ValueError(
+            f"{label} must be a canonical package-relative path without schemes, queries, or traversal"
+        )
+    parts = value.split("/")
+    if any(not part or part in {".", ".."} for part in parts):
+        raise ValueError(f"{label} must not contain empty, '.', or '..' path segments")
+    filename = parts[-1]
+    lower_name = filename.lower()
+    matched_ext = next(
+        (ext for ext in PLUGIN_ICON_EXTENSIONS if lower_name.endswith(ext)), None
+    )
+    if matched_ext is None or len(filename) <= len(matched_ext):
+        raise ValueError(f"{label} must end with .png, .webp, or .svg")
+    return value
+
+
+def validate_hosted_plugin_icon_url(
+    value: str | None, *, label: str = "icon_url"
+) -> str | None:
+    """Validate a platform-hosted immutable plugin icon URL."""
+    if value is None:
+        return None
+    if type(value) is not str or _PLUGIN_ICON_URL_RE.fullmatch(value) is None:
+        raise ValueError(
+            f"{label} must match /api/v1/plugins/icons/<64-hex-sha256>.<png|webp|svg>"
+        )
     return value
 
 
@@ -382,6 +442,7 @@ class InferenceExtensionManifestV1(BaseModel):
     display_name: StrictStr | None = None
     description: StrictStr | None = None
     homepage: StrictStr | None = None
+    icon: StrictStr | None = None
     publisher: StrictStr = Field(min_length=1, max_length=255)
     license: StrictStr = Field(min_length=1, max_length=255)
     protocol_version: Literal["yoao-inference/v2"]
@@ -427,6 +488,11 @@ class InferenceExtensionManifestV1(BaseModel):
     @classmethod
     def _validate_homepage(cls, value: str | None) -> str | None:
         return validate_plugin_homepage(value)
+
+    @field_validator("icon")
+    @classmethod
+    def _validate_icon(cls, value: str | None) -> str | None:
+        return validate_plugin_icon_path(value)
 
     @field_validator("entrypoint")
     @classmethod
@@ -487,6 +553,7 @@ class InferenceExtensionManifestV1(BaseModel):
             "display_name": self.display_name,
             "description": self.description,
             "homepage": self.homepage,
+            **({"icon": self.icon} if self.icon is not None else {}),
             "publisher": self.publisher,
             "license": self.license,
             "protocol_version": self.protocol_version,
@@ -559,6 +626,7 @@ class PluginImageManifest(BaseModel):
     display_name: StrictStr | None = None
     description: StrictStr | None = None
     homepage: StrictStr | None = None
+    icon: StrictStr | None = None
     publisher: str = Field(min_length=1, max_length=255)
     license: str = Field(min_length=1, max_length=255)
     protocol_version: Literal["yoao-inference/v2"] | None = None
@@ -605,6 +673,11 @@ class PluginImageManifest(BaseModel):
     @classmethod
     def _validate_homepage(cls, value: str | None) -> str | None:
         return validate_plugin_homepage(value)
+
+    @field_validator("icon")
+    @classmethod
+    def _validate_icon(cls, value: str | None) -> str | None:
+        return validate_plugin_icon_path(value)
 
     @model_validator(mode="after")
     def validate_intent(self):
@@ -674,6 +747,8 @@ class PluginImageManifest(BaseModel):
         data = handler(self)
         if self.lockfile_sha256 is None:
             data.pop("lockfile_sha256", None)
+        if self.icon is None:
+            data.pop("icon", None)
         return data
 
     def bind_artifact(self, artifact: str) -> PluginManifest:
@@ -839,6 +914,14 @@ class PluginInstallation(BaseModel):
     desired_state: Literal["running", "stopped"] = "stopped"
     intent_revision: int = Field(default=1, ge=1, strict=True)
     owner_node_id: UUID | None = None
+    icon_url: StrictStr | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("icon_url")
+    @classmethod
+    def _validate_icon_url(cls, value: str | None) -> str | None:
+        return validate_hosted_plugin_icon_url(value)
 
     @model_validator(mode="before")
     @classmethod
@@ -909,6 +992,14 @@ class PreparePluginInstallation(BaseModel):
     auth_token: str = Field(min_length=32, repr=False)
     manifest: PluginManifest
     resource: PluginResourceBinding
+    icon_url: StrictStr | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("icon_url")
+    @classmethod
+    def _validate_icon_url(cls, value: str | None) -> str | None:
+        return validate_hosted_plugin_icon_url(value)
 
     @model_validator(mode="after")
     def validate_resource(self):
@@ -916,6 +1007,8 @@ class PreparePluginInstallation(BaseModel):
             raise ValueError(
                 "PreparePluginInstallation only supports container or uv_venv execution_mode"
             )
+        if self.icon_url is not None and self.manifest.icon is None:
+            raise ValueError("icon_url requires manifest.icon to be declared")
         PluginInstallation(
             installation_id=self.installation_id,
             manifest=self.manifest,
@@ -923,6 +1016,7 @@ class PreparePluginInstallation(BaseModel):
             revision=1,
             resource=self.resource,
             execution_mode=self.manifest.execution_mode,
+            icon_url=self.icon_url,
         )
         return self
 
@@ -1219,6 +1313,7 @@ class InferencePluginSummary(BaseModel):
     display_name: str | None = None
     description: str | None = None
     homepage: str | None = None
+    icon_url: str | None = None
     source_tier: PluginSourceTier
     execution_mode: InferenceExecutionMode
     status: Literal["prepared", "active", "disabled", "needs_reauth", "retired"]
@@ -1245,6 +1340,7 @@ class PluginInstallationResponse(BaseModel):
             display_name=inst.manifest.display_name,
             description=inst.manifest.description,
             homepage=inst.manifest.homepage,
+            icon_url=inst.icon_url,
             source_tier=inst.source_tier,
             execution_mode=inst.execution_mode,
             status=inst.status,

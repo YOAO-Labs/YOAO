@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 889,
+  "operation_count": 891,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -14422,6 +14422,82 @@
                 "items": {
                   "$ref": "#/components/schemas/CustomPluginCatalogEntryOut"
                 }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/plugins/icons/{sha256}.{ext}",
+      "method": "GET",
+      "path": "/api/v1/plugins/icons/{sha256}.{ext}",
+      "operation_id": "get_plugin_icon_api_v1_plugins_icons__sha256___ext__get",
+      "summary": "Get Plugin Icon",
+      "description": "Serve immutable sanitized plugin icons by content SHA-256.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "sha256",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        {
+          "name": "ext",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Ext",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Published sanitized plugin icon bytes (PNG, WebP, or sanitized SVG).",
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/svg+xml": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "304": {
+          "description": "If-None-Match matched immutable icon digest."
+        },
+        "404": {
+          "description": "Icon not found."
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
               }
             }
           }
@@ -38308,6 +38384,55 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/CustomPluginCatalogUpsertRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugins/icons",
+      "method": "POST",
+      "path": "/api/v1/admin/plugins/icons",
+      "operation_id": "publish_plugin_icon_api_v1_admin_plugins_icons_post",
+      "summary": "Publish Plugin Icon",
+      "description": "Sanitize and publish bounded plugin icon bytes into the content-addressed store.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "plugins.publish_icon"
+      ],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishedPluginIconOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PublishPluginIconRequest"
             }
           }
         }
@@ -73199,6 +73324,39 @@
       "cli_aliases": [
         "plugins.probe"
       ]
+    },
+    {
+      "name": "plugins.publish_icon",
+      "module": "yoao.plugins",
+      "class": "PluginInstallations",
+      "method": "publish_icon",
+      "parameters": [
+        {
+          "name": "path_hint",
+          "kind": "keyword_only",
+          "annotation": "str",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "content",
+          "kind": "keyword_only",
+          "annotation": "bytes",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "dict[str, Any]",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/plugins/icons"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/plugins/icons"
+      ],
+      "calls": [],
+      "external_http": false
     },
     {
       "name": "plugins.quiesce",

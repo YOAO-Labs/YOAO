@@ -6,6 +6,7 @@ mounts are accepted. Container identity is checked before every mutation.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
@@ -31,6 +32,8 @@ from yoao.container_runtime import (
 )
 from yoao.errors import SDKError
 from yoao_inference_contract.plugin import (
+    MAX_PLUGIN_ICON_BYTES,
+    PLUGIN_ICON_OCI_LABEL,
     PLUGIN_MANIFEST_OCI_LABEL,
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
     PluginManifest,
@@ -123,6 +126,7 @@ class InspectedPluginImage:
     image_id: str
     qualification_command: tuple[str, ...] | None
     prepare_assets_command: tuple[str, ...] | None
+    icon_bytes: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -468,11 +472,31 @@ class Docker:
                 raise SDKError(
                     f"Local image declares an invalid {PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL} label"
                 ) from exc
+        icon_bytes: bytes | None = None
+        raw_icon = labels.get(PLUGIN_ICON_OCI_LABEL)
+        if manifest.icon is not None and raw_icon is not None:
+            cleaned_icon = raw_icon.strip()
+            if len(cleaned_icon) > 90_000:
+                raise SDKError(
+                    f"Local image declares an oversized {PLUGIN_ICON_OCI_LABEL} label"
+                )
+            try:
+                decoded = base64.b64decode(cleaned_icon.encode("ascii"), validate=True)
+            except Exception as exc:
+                raise SDKError(
+                    f"Local image declares an invalid {PLUGIN_ICON_OCI_LABEL} label"
+                ) from exc
+            if not (1 <= len(decoded) <= MAX_PLUGIN_ICON_BYTES):
+                raise SDKError(
+                    f"Local image declares an oversized {PLUGIN_ICON_OCI_LABEL} payload"
+                )
+            icon_bytes = decoded
         return InspectedPluginImage(
             manifest=manifest,
             image_id=image_id,
             qualification_command=qualification_command,
             prepare_assets_command=prepare_assets_command,
+            icon_bytes=icon_bytes,
         )
 
     def inspect_image_manifest(

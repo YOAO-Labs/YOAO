@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+from typing import Any
 from uuid import UUID
 
 from yoao._http import HttpTransport
@@ -45,6 +47,18 @@ class PluginInstallations:
                 retry_after=exc.retry_after,
             ) from None
         return PluginInstallationResponse.model_validate(response.json())
+
+    def publish_icon(self, *, path_hint: str, content: bytes) -> dict[str, Any]:
+        """Sanitize and publish plugin icon bytes bound to a package/artifact."""
+        response = self._http.request(
+            "POST",
+            "/admin/plugins/icons",
+            json={
+                "path_hint": path_hint,
+                "content_base64": base64.b64encode(content).decode("ascii"),
+            },
+        )
+        return dict(response.json())
 
     def list(self) -> list[PluginInstallationResponse]:
         response = self._http.request(
