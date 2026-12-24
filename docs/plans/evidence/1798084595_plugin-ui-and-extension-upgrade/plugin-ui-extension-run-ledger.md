@@ -97,3 +97,57 @@
   - `GET /api/v1/plugins/catalog-status` (separate baseline, never inlined icons): **12,911 B**, live HTTP median **8.663 ms**, P95 **10.030 ms** (range 8.336–10.060 ms).
   - Single hosted icon read (`GET /api/v1/plugins/icons/{sha256}.{ext}`, 4,558 B PNG, post-restart): live HTTP median **2.367 ms**, P95 **2.553 ms** (range 2.118–3.789 ms; well within 20 ms target).
   - Approval / listability gate: 0 approval changes, 0 unlisted plugins.
+
+### PR-U2b — 市场展示与静态资源清理
+
+- **Official Release Prerequisite & Cross-repo Commits**:
+  - `YOAO-Labs/Plugin-SDK` (`main` `bbd4377`, Release `v0.1.0-rc.20261224`, run `51563424607` passed): published paired `yoao-sdk 0.20.0` (`YOAO@a1f731cec`) + `yoao-plugin-sdk 0.1.0` (`Plugin-SDK@bbd4377`), manifest SHA-256 `49025b462c64d58b38a637b1af15f6d646c6af4de412743cb8398801f3f55f0f`.
+  - `YOAO-Labs/YOAO-Plugins` (`main` `8e2d67d` → `6518cd8` via PR #15, Release `uv-2026.12.24` set Latest, `plugin-python.yml` run `51563929027` built & public-readback verified all release ZIPs):
+    - Cold-cache verification from `https://raw.githubusercontent.com/YOAO-Labs/YOAO-Plugins/6518cd8/catalog-index.json` verified **13/13** official plugin manifests (`icon` + `icon_sha256`) and sanitized icons via `sanitize_plugin_icon`.
+    - Cold-cache download from `https://github.com/YOAO-Labs/YOAO-Plugins/releases/download/uv-2026.12.24/` verified SHA-256, `validate_uv_package_source(..., source_tier="official")`, and bundled manifest icon parity for all 3 CPU release ZIPs:
+      - `rapidocr-0.1.0-linux-amd64-cpu.zip` (`6f3e23f44595...`, 1,746,450 B, `icon.png`, hosted `fc20aa4f...png`)
+      - `yolo-0.1.0-linux-amd64-cpu.zip` (`8f7a24beffb5...`, 1,222,463 B, `icon.svg`, hosted `3484f00c...svg`)
+      - `libreyolo-0.1.0-linux-amd64-cpu.zip` (`0a5531f67040...`, 1,188,234 B, `icon.png`, hosted `10a973b8...png`)
+  - Main repo (`dev`):
+    - `e616cc007` `chore(sdk): repin Plugin-SDK wheel manifest to v0.1.0-rc.20261224`
+    - `b7883d5f5` `feat(plugins): render verified hosted plugin icons via shared PluginBrandMark`
+    - `bed49fa08` `chore(plugins): remove legacy sync-official-plugins script and command`
+    - `3b483d1a9` `chore(web): remove legacy public/plugin-icons gitignore entry`
+    - Deleted individually from `apps/web/public/plugin-icons/`: all 13 verified official static files + 3 unreferenced pre-W1b byte-identical IM duplicates (`feishu-dm.png`, `dingtalk-dm.svg`, `wecom-dm.svg`); retained all 7 W1b Vite-imported notification assets under `apps/web/src/assets/plugin-icons/`.
+
+- **Unit & Static Checks**:
+  - `pnpm --filter web exec vitest run src/pages/PluginMarket/`: **18 test files / 159 tests passed** (including new `PluginIconRendering.test.tsx` with 6 behavior suites covering cold-cache official catalog & all 14 built-in notification channel IDs, `backendMatch.icon_url` fallback & remote merge, third-party custom catalog & personal theme URL preview, pure-package installs with zero catalog cards across `PluginGovernanceTable`, `ProjectAdminInstancesTab`, and `GovernanceInstanceDetailModal`, `PluginBrandMark` load failure & prop-change recovery without inline SVG/HTML, and same-`plugin_id` installed icon A vs upgraded catalog icon B isolation).
+  - `pnpm --filter web typecheck`: **PASS** (0 errors).
+  - `pnpm --filter web lint`: **PASS** (0 errors; `check-tw-tokens`, `check-filter-ownership`, `check-page-shell`, `check-async-state-antipatterns`, `check-no-legacy-pagination` all passed).
+  - `pnpm --filter web lint:css-tokens`: **PASS**.
+  - `pnpm --filter web build`: **PASS** (42.03s; `rg -n "/plugin-icons/" apps/web/dist/` returned 0 matches; all 7 W1b assets bundled cleanly).
+
+- **Live Verification** (disposable PostgreSQL `yoao_pr_u2b_live_test` at Alembic head `0003`, isolated `YOAO_DATA_DIR`/`YOAO_CACHE_DIR`/`PLUGIN_CATALOG_CACHE_DIR`/`PLUGIN_DEPLOY_OPERATIONS_DIR`, real Uvicorn `:18221` + production `vite preview` `:15121`, fresh named `agent-browser` sessions `pr-u2b-live-verify` / `pr-u2b-live-pm` / `pr-u2b-live-member`, 0 browser console/page/404/CSP errors):
+  - **Cold-cache first open (`super_admin`)**: `/plugins` rendered 25 catalog cards with `legacyRefs=0`, W1b notification drivers loaded from Vite-bundled assets, and unsynced official plugins fell back cleanly to category icons.
+  - **Real official GitHub sync (`super_admin`)**: Clicked「更新」→ synced `YOAO-Labs/YOAO-Plugins@6518cd8` (13 plugins added) → verified all 13 official icons hosted under `/api/v1/plugins/icons/<sha256>.<ext>` with `HTTP 200`, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; opened `RapidOCR` detail drawer verifying `lg` `PluginBrandMark` header and dark theme rendering.
+  - **Real release install + pure-package install + catalog upgrade isolation**:
+    - Prepared `RapidOCR` `uv_venv` installation from real downloaded `uv-2026.12.24/rapidocr-0.1.0-linux-amd64-cpu.zip` with artifact icon A (`fc20aa4f...png`).
+    - Uploaded & installed pure-package format adapter `acme-pure-pkg` (no catalog card) with manifest icon `019e7f39...svg`.
+    - Saved personal theme `acme.theme.sunset` with hosted icon `e5417613...svg` into `employee` preferences.
+    - Upgraded cached official catalog `rapidocr` entry to `0.2.0` with new icon B (`ac4a3ca2...svg`) and verified across all 3 roles after reload:
+      - `super_admin`: `/plugins` catalog card displayed upgraded icon B (`ac4a3ca2...svg`), while `/plugins?tab=governance` kept installed `RapidOCR` on artifact icon A (`fc20aa4f...png`) and displayed pure-package `Acme Pure Package Format` (`019e7f39...svg`) plus all 11 built-in notification drivers (`0` errors).
+      - `project_admin`: `/plugins?tab=instances` displayed installed `RapidOCR` on artifact icon A (`fc20aa4f...png`), pure-package `Acme Pure Package Format` (`019e7f39...svg`), and built-in org notification drivers (`hasUpgradedIconBInTable=false`, `legacyRefs=0`, `brokenImgs=[]`, `0` errors).
+      - `employee`: `/plugins` scrolled all 29 images (`brokenImgs=[]`, `legacyRefs=0`), showing all 4 official theme hosted icons, personal theme `Sunset Personal Theme` (`e5417613...svg`), upgraded RapidOCR icon B (`ac4a3ca2...svg`), and W1b notification icons (`0` errors).
+  - **Visual Design Gate (all 7 temporary screenshots inspected via `read_file`; flat surfaces, zero nested cards, clean light & dark contrast)**:
+    - `pr-u2b-01-cold-cache-light.png`
+    - `pr-u2b-02-synced-catalog-light.png`
+    - `pr-u2b-03-synced-catalog-dark.png`
+    - `pr-u2b-04-detail-drawer-light.png`
+    - `pr-u2b-05-super-admin-instances-light.png`
+    - `pr-u2b-06-project-admin-instances-light.png`
+    - `pr-u2b-07-member-catalog-light.png`
+  - **Environment retirement**: Closed all 3 `agent-browser` sessions, terminated Uvicorn & Vite preview daemons, dropped `yoao_pr_u2b_live_test` (verified 0 `yoao_pr_u2b*` DBs remain), removed temporary runtime/cache/SDK download directories.
+
+- **Comparison (`对照`, 112-core Linux host, load avg ~5.36, 3 warmups + 20 timed HTTP calls each, 0 errors, full JSON/body readback verified)**:
+  - `GET /api/v1/plugins/catalog` (13 real synced official plugins from `YOAO-Plugins@6518cd8`): **242,415 B** vs same-13 inline Base64 baseline **379,339 B** (**-136,924 B / -36.1%**, zero `icon_data_url`/`data:image/`), median **8.623 ms**, P95 **8.989 ms** (range 8.187–9.311 ms).
+  - `GET /api/v1/plugins/custom-catalog` (3 custom entries): **3,489 B** vs same-3 inline Base64 baseline **19,224 B** (**-15,735 B / -81.9%**, zero `icon_data_url`/`data:image/`), median **5.842 ms**, P95 **8.835 ms** (range 5.272–8.947 ms).
+  - `GET /api/v1/plugins/catalog-status` (separate baseline, never inlined): **12,800 B**, median **17.166 ms**, P95 **23.120 ms** (range 13.344–28.414 ms).
+  - Single hosted icon read (`GET /api/v1/plugins/icons/fc20aa4f...png`, 4,558 B PNG):
+    - Direct API (`:18221`): median **2.992 ms**, P95 **3.284 ms** (range 2.814–3.539 ms; gate `<= 20 ms`: **PASS**).
+    - Via production Vite preview proxy (`:15121`): median **3.804 ms**, P95 **4.163 ms** (range 3.466–6.096 ms; gate `<= 20 ms`: **PASS**).
+  - Limiter note: Local loopback HTTP calls are dominated by single-worker Uvicorn/Python JSON serialization & SQLAlchemy query round-trip on loopback; payload reduction matches exact Base64 icon removal arithmetic.

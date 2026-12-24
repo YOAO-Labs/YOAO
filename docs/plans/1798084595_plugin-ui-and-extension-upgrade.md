@@ -1,6 +1,6 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: in_progress（PR-U1、PR-U2a 已完成并通过 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U2b–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: in_progress（PR-U1、PR-U2a、PR-U2b 已完成并通过正式源空缓存发行校验与 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U3–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
 >
 > 当前准入：W2-D 的单一清单已落地，正式制品与空缓存发行验收仍有未勾选项。W5 联合验收尚未通过。前置计划已有 `Outcome`，不等于所有验收完成。批准后仅 U1 和 U2a 可先行，其余按下图准入。
 
@@ -84,11 +84,11 @@ flowchart TD
 
 **修改范围：** `apps/web/src/api/plugins.ts`，`PluginMarket/` 下的 `officialPluginCatalog.ts`、`remoteCatalogMerge.ts`、`pluginMarketTypes.ts`、`CatalogPluginCard.tsx`、`PluginDetailView.tsx`、`ProjectAdminInstancesTab.tsx`、`PluginMarketPage.tsx`、超管实例表和个人主题入口；`apps/web/public/plugin-icons/`、`apps/web/scripts/sync-official-plugins.mjs` 和 `apps/web/package.json`。
 
-- [ ] **消费端。** 复用 `PluginBrandMark` 的 `<img>` 与分类图标回退，不内联 SVG 或 HTML。同步生成类型和手写接口。项目管理员与超管的不同数据源都必须携带安装身份对应的图标；纯包安装不以存在市场卡片为前提。未同步时使用已核验的随包资源，确无图标或加载失败才回退分类图标。
-- [ ] **删旧入口。** 逐项核对 13 个静态 `/plugin-icons/` 映射已有替代来源，再删除相应文件、旧复制脚本和 `sync:official-plugins` 命令。保留 7 个 W1b 内置出站通知驱动及其导入资源。不按目录整批删除。
-- [ ] **Unit。** 覆盖官方与第三方合并、个人主题、无目录安装、图标加载失败、旧版本与新目录同 ID、空缓存首屏和通知驱动。
-- [ ] **Live。** 使用正式下载源和全新缓存，验证离线首次打开、同步、安装、刷新、目录升级后，普通成员、项目管理员和超管看到的图标与对应制品一致。检查托管请求 200、响应头、无意外 404 或 CSP 错误，并审阅卡片、抽屉与实例页截图。
-- [ ] **对照。** 用 U2a 迁移前同一批有内联图标的非空目录作基线，每条列表请求 20 次，记录 JSON 字节数与 P95。`/catalog` 与 `/custom-catalog` 的内联数据未移除、对应体积未下降，或本机单图标实际读取 P95 超过 20 ms，拒收。另记录 `/catalog-status`，不要求它因新增 URL 而变小。
+- [x] **消费端。** 复用 `PluginBrandMark` 的 `<img>` 与分类图标回退，不内联 SVG 或 HTML。同步生成类型和手写接口。项目管理员与超管的不同数据源都必须携带安装身份对应的图标；纯包安装不以存在市场卡片为前提。未同步时使用已核验的随包资源，确无图标或加载失败才回退分类图标。
+- [x] **删旧入口。** 逐项核对 13 个静态 `/plugin-icons/` 映射已有替代来源，再删除相应文件、旧复制脚本和 `sync:official-plugins` 命令。保留 7 个 W1b 内置出站通知驱动及其导入资源。不按目录整批删除。
+- [x] **Unit。** 覆盖官方与第三方合并、个人主题、无目录安装、图标加载失败、旧版本与新目录同 ID、空缓存首屏和通知驱动。
+- [x] **Live。** 使用正式下载源和全新缓存，验证离线首次打开、同步、安装、刷新、目录升级后，普通成员、项目管理员和超管看到的图标与对应制品一致。检查托管请求 200、响应头、无意外 404 或 CSP 错误，并审阅卡片、抽屉与实例页截图。
+- [x] **对照。** 用 U2a 迁移前同一批有内联图标的非空目录作基线，每条列表请求 20 次，记录 JSON 字节数与 P95。`/catalog` 与 `/custom-catalog` 的内联数据未移除、对应体积未下降，或本机单图标实际读取 P95 超过 20 ms，拒收。另记录 `/catalog-status`，不要求它因新增 URL 而变小。
 
 ## PR-U3：以实际执行能力约束 `ui_modes[]`
 
