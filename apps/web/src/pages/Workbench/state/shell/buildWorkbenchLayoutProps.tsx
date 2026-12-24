@@ -47,7 +47,6 @@ import type { useImageAnnotationActions } from "../../stages/image/useImageAnnot
 import type { useVideoAnnotationActions } from "../../stages/video/useVideoAnnotationActions";
 import { useActiveIssueStore } from "../useActiveIssueStore";
 import { attributeSchemaForUnit } from "../useToolBindings";
-import { buildPredictParams } from "../useWorkbenchShellModel.helpers";
 import type { useWorkbenchState } from "../useWorkbenchState";
 import type { useDiscussionDraftStore } from "../DiscussionDraftProvider";
 import type { useWorkbenchAiRequest } from "../useWorkbenchAiRequest";
@@ -952,6 +951,9 @@ export function buildWorkbenchLayoutProps(
             interactiveVariantSlice={interactiveAi.interactiveVariantSlice}
             interactiveProjectVariantSlice={interactiveAi.interactiveProjectVariantSlice}
             handleInteractiveVariantChange={interactiveAi.handleInteractiveVariantChange}
+            interactiveParamsSchema={interactiveAi.interactiveParamsSchema}
+            interactiveParamsValue={interactiveAi.interactiveParamsValue}
+            handleInteractiveParamsChange={interactiveAi.handleInteractiveParamsChange}
             selectedAnnotationForPanel={selectedAnnotationForPanel}
             canUseSecondaryInference={canUseSecondaryInference}
             projectAttributeKeys={projectAttributeKeys}
@@ -1129,29 +1131,17 @@ export function buildWorkbenchLayoutProps(
         onCommitRotatedBbox: imageActions.createRotatedBbox,
         onCommitRotateBbox: imageActions.handleCommitRotateBbox,
         onSamPrompt: (prompt) => {
-          const extra = buildPredictParams(
-            interactiveAi.interactiveBackendId === aiRouting.batchBackendId
-              ? aiExecution.preCfg.paramsValue
-              : undefined,
-            interactiveAi.interactiveVariantSlice,
-          );
           if (prompt.kind === "point")
-            return interactiveAi.sam.runPoint(prompt.pt, prompt.alt ? 0 : 1, extra);
+            return interactiveAi.sam.runPoint(prompt.pt, prompt.alt ? 0 : 1);
           if (prompt.kind === "scribble")
-            return interactiveAi.sam.runScribble(
-              prompt.points,
-              prompt.alt ? 0 : 1,
-              prompt.width,
-              extra,
-            );
+            return interactiveAi.sam.runScribble(prompt.points, prompt.alt ? 0 : 1, prompt.width);
           if (prompt.kind === "exemplar")
             return interactiveAi.sam.runExemplar(
               prompt.bbox,
               prompt.alt ? 0 : 1,
               s.exemplarOutputMode,
-              extra,
             );
-          return interactiveAi.sam.runBbox(prompt.bbox, extra);
+          return interactiveAi.sam.runBbox(prompt.bbox);
         },
         onCommitMove: imageActions.handleCommitMove,
         onCommitResize: imageActions.handleCommitResize,

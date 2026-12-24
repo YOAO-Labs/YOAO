@@ -1,0 +1,181 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { InteractiveAnnotateResponse } from "@/api/ml-backends";
+import type { JsonSchemaObject } from "../components/SchemaForm";
+import { filterInteractiveParamsSchema, resolveInteractiveParamsValue } from "./interactiveParams";
+import { useInteractiveAI, type InteractiveTransport } from "./useInteractiveAI";
+
+const MODEL_PARAMS_SCHEMA: JsonSchemaObject = {
+  type: "object",
+  properties: {
+    score_threshold: { type: "number", minimum: 0, maximum: 1, default: 0.5 },
+    simplify_tolerance: { type: "number", minimum: 0, maximum: 10, default: 1.5 },
+    refine_holes: { type: "boolean", default: false },
+  },
+};
+
+function okResponse(): InteractiveAnnotateResponse {
+  return {
+    result: [
+      {
+        type: "polygonlabels",
+        value: {
+          points: [
+            [0.1, 0.1],
+            [0.4, 0.1],
+            [0.4, 0.4],
+          ],
+          polygonlabels: ["car"],
+        },
+        score: 0.9,
+      },
+    ],
+    score: 0.9,
+    inference_time_ms: 12,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("useInteractiveAI requestContextDefaults param forwarding", () => {
+  it("forwards custom schema params and variants on point prompts and busts cache when a param changes", async () => {
+    vi.useFakeTimers();
+    const sentContexts: Record<string, unknown>[] = [];
+    const transport: InteractiveTransport = async ({ context }) => {
+      sentContexts.push(context);
+      return okResponse();
+    };
+
+    const schema = filterInteractiveParamsSchema(MODEL_PARAMS_SCHEMA, {
+      omitScoreThreshold: false,
+    });
+    const initialDefaults = {
+      ...resolveInteractiveParamsValue(schema, { simplify_tolerance: 2.5, refine_holes: true }),
+      model_variants: { size: "large" },
+      model_id: "sam-interactive",
+      output_geometry: "polygon",
+    };
+
+    const { result, rerender } = renderHook(
+      ({ defaults }: { defaults: Record<string, unknown> }) =>
+        useInteractiveAI({
+          projectId: "proj-1",
+          taskId: "task-1",
+          mlBackendId: "backend-1",
+          transport,
+          requestContextDefaults: defaults,
+        }),
+      { initialProps: { defaults: initialDefaults } },
+    );
+
+    act(() => {
+      result.current.runPoint([0.5, 0.5], 1);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(sentContexts).toHaveLength(1);
+    expect(sentContexts[0]).toMatchObject({
+      type: "point",
+      model_id: "sam-interactive",
+      model_variants: { size: "large" },
+      score_threshold: 0.5,
+      simplify_tolerance: 2.5,
+      refine_holes: true,
+      output_geometry: "polygon",
+    });
+
+    act(() => {
+      result.current.cancel();
+    });
+    rerender({
+      defaults: {
+        ...resolveInteractiveParamsValue(schema, { simplify_tolerance: 4.0, refine_holes: false }),
+        model_variants: { size: "large" },
+        model_id: "sam-interactive",
+        output_geometry: "polygon",
+      },
+    });
+
+    act(() => {
+      result.current.runPoint([0.5, 0.5], 1);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(sentContexts).toHaveLength(2);
+    expect(sentContexts[1]).toMatchObject({
+      simplify_tolerance: 4.0,
+      refine_holes: false,
+    });
+  });
+
+  it("keeps exemplar score_threshold owned by exemplarThreshold while forwarding updated custom params on reruns", async () => {
+    vi.useFakeTimers();
+    const sentContexts: Record<string, unknown>[] = [];
+    const transport: InteractiveTransport = async ({ context }) => {
+      sentContexts.push(context);
+      return okResponse();
+    };
+
+    const exemplarSchema = filterInteractiveParamsSchema(MODEL_PARAMS_SCHEMA, {
+      omitScoreThreshold: true,
+    });
+
+    const { result, rerender } = renderHook(
+      ({ saved }: { saved: Record<string, unknown> }) =>
+        useInteractiveAI({
+          projectId: "proj-1",
+          taskId: "task-1",
+          mlBackendId: "backend-1",
+          transport,
+          requestContextDefaults: {
+            ...resolveInteractiveParamsValue(exemplarSchema, saved),
+            model_id: "sam-exemplar",
+            output_geometry: "polygon",
+          },
+        }),
+      {
+        initialProps: {
+          saved: { score_threshold: 0.9, simplify_tolerance: 2.0, refine_holes: true },
+        },
+      },
+    );
+
+    await act(async () => {
+      result.current.runExemplar([0.1, 0.1, 0.3, 0.3], 1, "mask");
+    });
+
+    expect(sentContexts).toHaveLength(1);
+    expect(sentContexts[0]).toMatchObject({
+      type: "exemplar",
+      simplify_tolerance: 2.0,
+      refine_holes: true,
+    });
+    expect(sentContexts[0]).not.toHaveProperty("score_threshold");
+
+    rerender({
+      saved: { score_threshold: 0.9, simplify_tolerance: 3.5, refine_holes: false },
+    });
+
+    act(() => {
+      result.current.setExemplarThreshold(0.7);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+
+    expect(sentContexts).toHaveLength(2);
+    expect(sentContexts[1]).toMatchObject({
+      type: "exemplar",
+      score_threshold: 0.7,
+      simplify_tolerance: 3.5,
+      refine_holes: false,
+    });
+  });
+});

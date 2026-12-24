@@ -19,7 +19,14 @@ import type { useRasterResourceCoordinator } from "../../stage/shared/useRasterR
 import { isAIToolId, type ToolId } from "../../stage/tools";
 import type { VideoStageControls } from "../../stage/videoStageControls";
 import type { VideoSamPrompt } from "../../stage/videoStageTypes";
+import { toJsonSchemaObject } from "../../components/SchemaForm";
+import {
+  filterInteractiveParamsSchema,
+  mergeInteractiveParamPrefs,
+  resolveInteractiveParamsValue,
+} from "../interactiveParams";
 import { useAiToolModelPref } from "../useAiToolModelPref";
+import { useAiToolParamPrefs } from "../useAiToolParamPrefs";
 import { INTERACTIVE_PROMPTS, type useBackendRouting } from "../useBackendRouting";
 import { useCapabilityValidation } from "../useCapabilityValidation";
 import {
@@ -31,7 +38,6 @@ import {
 import type { MaskQcLocalAiCandidate } from "../useMaskQcReview";
 import { useMLCapabilities } from "../useMLCapabilities";
 import {
-  buildPredictParams,
   promptOfTool,
   samCandidateDisplayShapes,
   samCandidateGeom,
@@ -157,11 +163,52 @@ export function useWorkbenchInteractiveAi({
     : routing.resolveInteractive(activeInteractivePrompt ?? "point");
 
   const modelPref = useAiToolModelPref(interactiveBackendId);
+  const { savedParams: savedInteractiveParams, save: saveInteractiveParamPrefs } =
+    useAiToolParamPrefs(interactiveBackendId);
   const mlCapabilities = useMLCapabilities(
     projectId ?? null,
     interactiveBackendId,
     modelPref.savedModelId ?? null,
     exactMaskRequirement,
+  );
+  const interactiveParamsSchema = useMemo(
+    () =>
+      filterInteractiveParamsSchema(toJsonSchemaObject(mlCapabilities.paramsSchema), {
+        omitScoreThreshold: activeAiTool === "exemplar",
+      }),
+    [activeAiTool, mlCapabilities.paramsSchema],
+  );
+  const interactiveParamsValue = useMemo(
+    () => resolveInteractiveParamsValue(interactiveParamsSchema, savedInteractiveParams),
+    [interactiveParamsSchema, savedInteractiveParams],
+  );
+  const handleInteractiveParamsChange = useCallback(
+    (next: Record<string, unknown>) => {
+      if (!interactiveBackendId) return;
+      saveInteractiveParamPrefs(
+        mergeInteractiveParamPrefs(savedInteractiveParams, interactiveParamsSchema, next),
+      );
+    },
+    [
+      interactiveBackendId,
+      interactiveParamsSchema,
+      saveInteractiveParamPrefs,
+      savedInteractiveParams,
+    ],
+  );
+  const interactiveVariantGroups = mlCapabilities.activeModel?.supported_variants;
+  const interactiveVariantCombos = mlCapabilities.activeModel?.variant_combinations;
+  const interactiveProjectVariantSlice = useMemo<Record<string, string>>(
+    () =>
+      interactiveBackendId ? (currentProject?.default_variants?.[interactiveBackendId] ?? {}) : {},
+    [currentProject?.default_variants, interactiveBackendId],
+  );
+  const interactiveVariantSlice = useMemo<Record<string, string>>(
+    () => ({
+      ...(mlCapabilities.activeModel?.default_variants ?? {}),
+      ...interactiveProjectVariantSlice,
+    }),
+    [mlCapabilities.activeModel, interactiveProjectVariantSlice],
   );
   const capabilityError =
     [
@@ -216,6 +263,10 @@ export function useWorkbenchInteractiveAi({
       : "polygon";
   const samRequestContextDefaults = useMemo<Record<string, unknown>>(
     () => ({
+      ...interactiveParamsValue,
+      ...(Object.keys(interactiveVariantSlice).length > 0
+        ? { model_variants: interactiveVariantSlice }
+        : {}),
       ...(mlCapabilities.activeModelId ? { model_id: mlCapabilities.activeModelId } : {}),
       output_geometry: effectiveSingleFrameOutputGeometry,
       ...(canRefineSelectedMask &&
@@ -234,6 +285,8 @@ export function useWorkbenchInteractiveAi({
       activeAiTool,
       canRefineSelectedMask,
       effectiveSingleFrameOutputGeometry,
+      interactiveParamsValue,
+      interactiveVariantSlice,
       mlCapabilities.activeModelId,
       selectedMaskPromptSource,
     ],
@@ -349,20 +402,6 @@ export function useWorkbenchInteractiveAi({
     enabledToolUnits,
     toolBindings: currentProject?.tool_bindings,
   });
-  const interactiveVariantGroups = mlCapabilities.activeModel?.supported_variants;
-  const interactiveVariantCombos = mlCapabilities.activeModel?.variant_combinations;
-  const interactiveProjectVariantSlice = useMemo<Record<string, string>>(
-    () =>
-      interactiveBackendId ? (currentProject?.default_variants?.[interactiveBackendId] ?? {}) : {},
-    [currentProject?.default_variants, interactiveBackendId],
-  );
-  const interactiveVariantSlice = useMemo<Record<string, string>>(
-    () => ({
-      ...(mlCapabilities.activeModel?.default_variants ?? {}),
-      ...interactiveProjectVariantSlice,
-    }),
-    [mlCapabilities.activeModel, interactiveProjectVariantSlice],
-  );
   const onVideoSamPrompt = useCallback(
     (prompt: VideoSamPrompt) => {
       if (seedCollecting && prompt.mode === "point") {
@@ -373,22 +412,13 @@ export function useWorkbenchInteractiveAi({
         collectBox(prompt.bbox, videoFrameIndex);
         return;
       }
-      const extra = buildPredictParams(undefined, interactiveVariantSlice);
-      if (prompt.mode === "point") return sam.runPoint(prompt.pt, prompt.alt ? 0 : 1, extra);
+      if (prompt.mode === "point") return sam.runPoint(prompt.pt, prompt.alt ? 0 : 1);
       if (prompt.mode === "exemplar") {
-        return sam.runExemplar(prompt.bbox, prompt.alt ? 0 : 1, exemplarOutputMode, extra);
+        return sam.runExemplar(prompt.bbox, prompt.alt ? 0 : 1, exemplarOutputMode);
       }
-      sam.runBbox(prompt.bbox, extra);
+      sam.runBbox(prompt.bbox);
     },
-    [
-      collectBox,
-      collectPoint,
-      sam,
-      exemplarOutputMode,
-      seedCollecting,
-      videoFrameIndex,
-      interactiveVariantSlice,
-    ],
+    [collectBox, collectPoint, sam, exemplarOutputMode, seedCollecting, videoFrameIndex],
   );
   const handleInteractiveVariantChange = useCallback(
     (next: Record<string, unknown>) => {
@@ -502,6 +532,9 @@ export function useWorkbenchInteractiveAi({
     interactiveVariantCombos,
     interactiveProjectVariantSlice,
     interactiveVariantSlice,
+    interactiveParamsSchema,
+    interactiveParamsValue,
+    handleInteractiveParamsChange,
     onVideoSamPrompt,
     handleInteractiveVariantChange,
   };

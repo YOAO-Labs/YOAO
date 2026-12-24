@@ -2,6 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 
 import { useEffect, useId, useState } from "react";
 
+import { CapabilityWarningsPopover } from "./CapabilityWarningsPopover";
 import { ContextToolbar, type ContextToolbarAction } from "./ContextToolbar";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -12,6 +13,7 @@ import type {
 } from "@/api/ml-backends";
 import type { AttributeField } from "@/api/projects";
 import { VariantSelector } from "@/components/ml/VariantSelector";
+import { hasSchemaProperties, SchemaForm, type JsonSchemaObject } from "../components/SchemaForm";
 import type { SamPolarity, Tool } from "../state/useWorkbenchState";
 import type { TextOutputMode } from "../state/useInteractiveAI";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
@@ -74,6 +76,9 @@ export interface InteractiveToolBarProps {
   variantDefaults?: Record<string, string>;
   variantValue?: Record<string, string>;
   onVariantChange?: (next: Record<string, unknown>) => void;
+  paramsSchema?: JsonSchemaObject;
+  paramsValue?: Record<string, unknown>;
+  onParamsChange?: (next: Record<string, unknown>) => void;
 }
 
 const MODEL_TASK_LABELS: Record<string, string> = {
@@ -180,6 +185,9 @@ export function InteractiveToolBar({
   variantDefaults,
   variantValue,
   onVariantChange,
+  paramsSchema,
+  paramsValue,
+  onParamsChange,
 }: InteractiveToolBarProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const advancedId = useId();
@@ -752,26 +760,33 @@ export function InteractiveToolBar({
             onClose={close}
           />
           {renderPrimary(false)}
-          <button
-            type="button"
-            data-testid="interactive-toolbar-advanced-toggle"
-            aria-expanded={advancedOpen}
-            aria-controls={advancedId}
-            onClick={() => setAdvancedOpen((value) => !value)}
-            className="flex w-full items-center gap-2 border-t border-border/60 pt-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <Icon name="settings" size={13} />
-            <span className="font-medium">
-              模型与参数{warnings.length > 0 ? ` · ${warnings.length}` : ""}
-            </span>
-            <span
-              className="ml-auto max-w-36 truncate text-xs text-muted-foreground"
-              title={backendName}
+          <div className="flex w-full items-center gap-1 border-t border-border/60 pt-3">
+            <button
+              type="button"
+              data-testid="interactive-toolbar-advanced-toggle"
+              aria-expanded={advancedOpen}
+              aria-controls={advancedId}
+              onClick={() => setAdvancedOpen((value) => !value)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
-              {backendName ?? "未连接"}
-            </span>
-            <Icon name={advancedOpen ? "chevUp" : "chevDown"} size={12} />
-          </button>
+              <Icon name="settings" size={13} />
+              <span className="font-medium">模型与参数</span>
+              <span
+                className="ml-auto max-w-36 truncate text-xs text-muted-foreground"
+                title={backendName}
+              >
+                {backendName ?? "未连接"}
+              </span>
+              <Icon name={advancedOpen ? "chevUp" : "chevDown"} size={12} />
+            </button>
+            <CapabilityWarningsPopover
+              warnings={warnings}
+              onFillAttribute={onFillAttribute}
+              testId="ai-tool-capability-warnings"
+              side="bottom"
+              align="end"
+            />
+          </div>
           <section
             id={advancedId}
             data-testid="interactive-toolbar-advanced"
@@ -857,6 +872,23 @@ export function InteractiveToolBar({
               </div>
             </div>
 
+            {!capabilityRecoveryOnly &&
+              hasSchemaProperties(paramsSchema) &&
+              paramsSchema &&
+              onParamsChange && (
+                <div
+                  data-testid="interactive-toolbar-params"
+                  className="min-w-0 border-t border-border/50 pt-3 [&_input]:accent-primary [&_select]:h-8 [&_select]:rounded-lg"
+                >
+                  <SchemaForm
+                    schema={paramsSchema}
+                    value={paramsValue ?? {}}
+                    onChange={onParamsChange}
+                    disabled={isRunning || candidateActionPending}
+                  />
+                </div>
+              )}
+
             <p
               className="m-0 border-t border-border/50 pt-2 text-xs text-muted-foreground"
               data-testid="interactive-capability-diagnostics"
@@ -865,34 +897,6 @@ export function InteractiveToolBar({
                 ? `能力：${capability.name}${capability.version ? ` · ${capability.version}` : ""}${capability.protocol_version ? ` · 协议 ${capability.protocol_version}` : ""}`
                 : "尚无后端能力信息"}
             </p>
-
-            {warnings.length > 0 && (
-              <div
-                className="flex flex-wrap items-center gap-2"
-                data-testid="ai-tool-capability-warnings"
-              >
-                {warnings.map((warning) => (
-                  <div
-                    key={warning.key}
-                    className="flex min-w-0 flex-wrap items-start gap-1 rounded-sm bg-status-caution-soft px-1.5 py-0.5 text-sm text-status-caution"
-                  >
-                    <Icon name="warning" size={11} />
-                    <span className="min-w-0 break-words">{warning.message}</span>
-                    {warning.fillable && onFillAttribute && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => onFillAttribute(warning.fillable!)}
-                        title="把该属性字段补进项目所有启用工具单位"
-                      >
-                        一键补全
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
           </section>
         </div>
       )}

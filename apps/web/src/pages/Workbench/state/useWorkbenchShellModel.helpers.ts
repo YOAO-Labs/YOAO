@@ -1,4 +1,3 @@
-import { VARIANT_FIELD_KEYS } from "../components/SchemaForm";
 import { polygonBounds } from "./transforms";
 import { TOOL_REGISTRY, type ToolId } from "../stage/tools";
 import type { InteractivePrompt } from "./useBackendRouting";
@@ -37,8 +36,6 @@ export function resolveVideoTimelineRangePurpose(
 ): TimelineRangePurpose {
   return chapterDraftArmed ? "chapter-draft" : propagationOpen ? "propagate-range" : "loop";
 }
-
-export const VARIANT_FIELD_SET = new Set<string>(VARIANT_FIELD_KEYS);
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
@@ -96,26 +93,6 @@ export function shouldShowInManualAnnotationSection(
   }
   if (isSceneTask && annotation.track_id) return false;
   return true;
-}
-
-function omitVariantFields(value: Record<string, unknown> | undefined): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  if (!value) return out;
-  for (const [key, v] of Object.entries(value)) {
-    if (!VARIANT_FIELD_SET.has(key)) out[key] = v;
-  }
-  return out;
-}
-
-export function buildPredictParams(
-  params: Record<string, unknown> | undefined,
-  modelVariants: Record<string, string>,
-): Record<string, unknown> | undefined {
-  const out = omitVariantFields(params);
-  if (Object.keys(modelVariants).length > 0) {
-    out.model_variants = modelVariants;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function resolveFloatingSelectionRect(

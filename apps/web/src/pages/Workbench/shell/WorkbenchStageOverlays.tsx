@@ -127,6 +127,9 @@ export interface WorkbenchStageOverlaysProps {
   interactiveVariantSlice: Record<string, string>;
   interactiveProjectVariantSlice: Record<string, string>;
   handleInteractiveVariantChange: (next: Record<string, unknown>) => void;
+  interactiveParamsSchema: ComponentProps<typeof InteractiveToolBar>["paramsSchema"];
+  interactiveParamsValue: ComponentProps<typeof InteractiveToolBar>["paramsValue"];
+  handleInteractiveParamsChange: ComponentProps<typeof InteractiveToolBar>["onParamsChange"];
   selectedAnnotationForPanel: AnnotationResponse | null;
   canUseSecondaryInference: boolean;
   projectAttributeKeys: Set<string>;
@@ -246,6 +249,9 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     interactiveVariantSlice,
     interactiveProjectVariantSlice,
     handleInteractiveVariantChange,
+    interactiveParamsSchema,
+    interactiveParamsValue,
+    handleInteractiveParamsChange,
     selectedAnnotationForPanel,
     canUseSecondaryInference,
     projectAttributeKeys,
@@ -474,6 +480,9 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             variantDefaults={interactiveVariantSlice}
             variantValue={interactiveProjectVariantSlice}
             onVariantChange={handleInteractiveVariantChange}
+            paramsSchema={interactiveParamsSchema}
+            paramsValue={interactiveParamsValue}
+            onParamsChange={handleInteractiveParamsChange}
           />
         )}
         {selectedAnnotationForPanel && canUseSecondaryInference && (

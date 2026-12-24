@@ -64,6 +64,7 @@ import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { RasterMaskRecordStatus } from "../stage/shared/useRasterMaskRecords";
 import { displayClassName } from "../stage/colors";
 import { AttributeForm, getMissingRequired } from "./AttributeForm";
+import { CapabilityWarningsPopover } from "./CapabilityWarningsPopover";
 import { workbenchAiScopeLabel } from "../layout/workbenchPanelRegistry";
 import { type PreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
 
@@ -402,35 +403,10 @@ export function AIInspectorPanel({
         </div>
       )}
 
-      {capabilityWarnings && capabilityWarnings.length > 0 && (
-        <div
-          className="flex shrink-0 flex-col border-b border-border bg-status-caution-soft px-3"
-          data-testid="ai-inspector-capability-warnings"
-        >
-          {capabilityWarnings.map((w) => (
-            <div
-              key={w.key}
-              className="flex min-h-(--sc-ctrl-h-sm) items-center gap-1.5 text-sm leading-[1.4] text-status-caution"
-            >
-              <Icon name="warning" size={11} />
-              <span>{w.message}</span>
-              {w.fillable && onFillAttribute && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => onFillAttribute(w.fillable!)}
-                  title="把该属性字段补进项目所有启用工具单位"
-                >
-                  一键补全
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
       <BoxesList
         aiBoxes={aiBoxes}
+        capabilityWarnings={capabilityWarnings}
+        onFillAttribute={onFillAttribute}
         predictionSourceFilter={predictionSourceFilter}
         userBoxes={manualBoxes}
         orphanUserBoxIds={orphanUserBoxIds}
@@ -1358,6 +1334,8 @@ interface BoxesListProps {
   aiAttrMissing: string[];
   isVideoTask?: boolean;
   multimodal?: MultimodalInspectorConfig | null;
+  capabilityWarnings?: CapabilityWarning[];
+  onFillAttribute?: (field: AttributeField) => void;
 }
 
 function BoxesList({
@@ -1409,6 +1387,8 @@ function BoxesList({
   aiAttrMissing,
   isVideoTask,
   multimodal = null,
+  capabilityWarnings,
+  onFillAttribute,
 }: BoxesListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
@@ -1781,6 +1761,15 @@ function BoxesList({
               <ScanEye className="size-3.5 shrink-0" aria-hidden="true" />
               {!showTopFrameBar && <span>视野内</span>}
             </button>
+          )}
+          {capabilityWarnings && capabilityWarnings.length > 0 && (
+            <CapabilityWarningsPopover
+              warnings={capabilityWarnings}
+              onFillAttribute={onFillAttribute}
+              testId="ai-inspector-capability-warnings"
+              side="bottom"
+              align="end"
+            />
           )}
         </div>
 

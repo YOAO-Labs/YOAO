@@ -40,6 +40,7 @@
 
 ### Changed
 
+- 工作台交互工具栏支持按模型 `/setup` 的 `params` schema 渲染并持久化插件自定义参数（如轮廓简化容差、置信度阈值及自定义开关），并在图片交互、视频单帧交互与 exemplar 实时重算中统一透传（`exemplar` 工具自动隐藏重复的 `score_threshold` 项）；同时将交互工具栏与右侧标注详情面板中的模型能力警示条收拢为紧凑警告图标，点击后以浮层展示详情与「一键补全」操作。
 - 统一全平台运行数据与缓存存放路径：无论容器部署、裸机 Host 还是 SSH 远端计算节点，均收敛到单一数据根 `YOAO_DATA_DIR`（源码开发默认 `./data`，容器内固定 `/var/lib/yoao`，直连宿主/SSH 节点默认 `$XDG_DATA_HOME/yoao` 即 `~/.local/share/yoao`）下的固定子目录（`keys/`、`capabilities/`、`control/{plugin-deployer,backend-manager}/`、`plugins/{state,instances,packages,weights}/`、`training/{slots,state}/`、`analytics/`、`host/`）与可丢弃缓存根 `YOAO_CACHE_DIR`（默认 `$XDG_CACHE_HOME/yoao` 即 `~/.cache/yoao`），取代原先分散的 `plugin-keys/`、`derived-capabilities/`、`/var/lib/yoao-plugin-control`、`/run/aap-*`、`~/.local/state/yoao-plugin-deployer`、`~/.local/state/yoao-remote-plugins`、`~/.config/yoao-training-slots`、`/var/lib/yoao-training-executor` 与 `~/.cache/ai-annotation-platform`。
 - 数据库迁移合并为单个 [`0001` 基线](./DEV.md#数据库迁移基线)，包含插件市场、格式导入、通知、训练和远端节点的初始化。旧开发库不支持原地升级，即使版本号同为 `0001` 也须先备份，再使用独立空库安装。不要用 `stamp` 跳过建库。
 - 远端计算节点一次配对、按执行位置自动选路与随机端口受限反向通道（同步更新 Python SDK 与 `YOAO-Docs`）：
