@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -114,6 +115,9 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
         validate_uv_package_source(shell_pkg, source_tier="official")
 
 
+@pytest.mark.skipif(
+    not shutil.which("bwrap"), reason="requires Linux bubblewrap (bwrap) sandbox"
+)
 @pytest.mark.parametrize("auth_token", ["", "test"])
 def test_spawn_uses_selected_package_relative_lockfile(
     tmp_path, monkeypatch, auth_token
@@ -284,6 +288,9 @@ def test_entrypoint_drift_detected(tmp_path):
         )
 
 
+@pytest.mark.skipif(
+    not Path("/proc").is_dir(), reason="requires Linux /proc process table"
+)
 def test_pid_reuse_protection_and_process_group_cleanup(tmp_path, monkeypatch):
     proc = subprocess.Popen(
         [
@@ -553,6 +560,9 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
     assert create[create.index("--python") + 1] == sys.executable
 
 
+@pytest.mark.skipif(
+    not Path("/proc").is_dir(), reason="requires Linux /proc process table"
+)
 def test_p2b_stale_generation_guard_and_zero_orphan_descendant_reap(tmp_path):
     child_pid_file = tmp_path / "escaped-child.pid"
     proc = subprocess.Popen(
