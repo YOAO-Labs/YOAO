@@ -582,4 +582,50 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
   1. 远端 GitHub Actions CI、正式发布源空缓存拉取六插件全矩阵与离线交付包演练；
   2. 生产与 LAN Docker Compose 完整镜像重建与全角色跨容器消费实测；
   3. 真实第三方飞书 / 钉钉 / 企微供应商账号的外发投递实测；
-  4. W1a 50 图 >32 MiB 大流式导入导出压测、W3 个人版工作台浏览器试跑与完整官方训练器试训周期、W4 跨机训练产物回传与实体物理断网/休眠恢复演练。
+  4. W1a 50 图 >32 MiB 大流式导入导出压测、W4 跨机训练产物回传与实体物理断网/休眠恢复演练（W3 个人版工作台浏览器试跑、LabelMe 导入导出往返、官方训练器完整试训周期与断外网冷重启复用已于下文补齐闭环）。
+
+## W3 个人版本机交接补齐（Linux x86_64，零 Docker 断网复验）
+
+2026-12-25，Linux x86_64，同步至 `origin/dev`（`8f71cbfd6`）后的本地 `dev` 基线 `5dc984eb5`（单头迁移 `0004_plugin_icon_owner_boundaries.py`）。针对上轮台账留存的三项 W3 个人版本机实测缺口（工作台浏览器试跑、LabelMe 导入导出往返、官方训练器完整试训周期及断外网冷重启缓存复用），在 100% 无 Docker 的隔离原生个人版环境完成端到端闭环验证，并在工作树修复了实测暴露的 5 处阻塞缺陷。
+
+### 实测发现并修复的阻塞缺陷与单测
+
+1. **受控试训基础权重与 schema-3 固定试训契约**（`packages/python-sdk/src/yoao/_trainer_trial.py`、`apps/training-executor/training_executor/worker.py`）：
+   - `build_trial_train_spec` 原硬编码 `base_weights_path=None`，且 `execute_trial` 未从 `TRAINING_MODELS_DIR` 解析 `TrainerArchitectureV1.base_asset_filename/base_asset_sha256`，导致默认 `pretrained=True` 的官方 `yoao.trainer.ultralytics` 无法在离线受控权重下完成试训。已改为按可用受控权重选择架构并校验 SHA-256；缺失时显式失败并给出可操作提示，不隐式下载也不静默降级为从零训练。
+   - `write_fixed_trial_fixture` 的 schema-3 清单原缺少 `media_type`、`format`、`geometry`、`bridge` 字段且使用 1×1 PNG（被 Ultralytics `<10px` 规则拒收），且 `worker.py` 盲取 `supported_dataset_contracts[0]`（`ultralytics-yolo-1`）而非按任务匹配 `ultralytics-bbox-1` / `ultralytics-simple-polygon-1`。已补齐 schema-3 契约字段、使用确定性 32×32 PNG（100 B），并按任务选择规范契约。
+2. **本地训练节点槽位环境变量透传**（`apps/api/app/services/training_node_provisioner.py`）：`provision_local_training_node` 补齐透传 `YOAO_DATA_DIR`、`TRAINING_LOCAL_PLUGIN_ROOTS`、`TRAINING_MODELS_DIR` 与可选 `TRAINING_CONTAINER_RUNTIME`，无需手工配置环境变量。
+3. **本地训练器 `.venv` 入口解析**（`apps/training-executor/training_executor/plugin_runner.py`）：`launch_local_process` 支持解析制品自身 `.venv/bin`（Windows 为 `.venv/Scripts`）中的入口命令并绑定 `VIRTUAL_ENV` / `PATH`，使官方 `["yoao-trainer-ultralytics"]` 无需写入宿主 `PATH`。
+4. **受限角色 `mask_format_imports` 列级授权缺口**（`infra/docker/pg-module-owners-grants.sql`）：为 `labeling_owner` 补齐 `public.mask_format_imports` 上新增的 `adapter_installation_id`、`adapter_revision`、`adapter_artifact_sha256` 的 `INSERT` / `SELECT` 授权，消除受限角色下格式导入预检 `500 InsufficientPrivilegeError`。
+5. **关联单测**：`packages/python-sdk/tests/contracts/training_contract/test_trainer_trial.py` **5/5**、`apps/training-executor/tests/{test_trainer_trial_execution,test_local_trainer_discovery_and_trust}.py` **17/17**（含受控基础权重解析/缺失拦截与 `.venv` 控制台入口新增用例）、`scripts/tests/test_grant_sql.py` **30/30**、非 DB `apps/api/tests/test_training_node_provisioning.py` **4/4** 全部通过。
+
+### 隔离原生环境（零 Docker / 零 SSH / 零远端节点）
+
+- 全部运行在一次性隔离目录 `/tmp/yoao-w3-personal` 与独立端口（PG16 `:15449`、Redis `:16389`、RustFS 1.1.0 `:19019/:19029`、独立 `yoao_inference` `:18029` 仅持 `YOAO_INFERENCE_KEY_FILE`、API `:18019` `YOAO_EDITION=personal`、Celery Worker 含 `yoao_export_execution` 受限角色、本机 `plugin-deployer-runner.py --allow-no-docker` `docker_available=False` / `execution_modes=["uv_venv"]`、隔离 Vite `:13019`），`DOCKER_HOST` 指向不可达路径，未触碰主开发栈或默认端口。
+- 数据库执行 `alembic upgrade head`（`0001 -> 0004`）并完整重放 `pg-module-owners-grants.sql`、`pg-lan-production-grants.sql`、`pg-platform-grants.sql`（`grant_module_execution=1`）及全部 18 份 `pg-inference-grants.sql` 能力授权；`GET /api/v1/auth/me` 返回 `edition="personal"`。
+
+### 四项实测结果
+
+1. **个人版工作台浏览器试跑、新旧项目与免绑定验证（`agent-browser --session w3-personal-verify`）**：
+   - 先建数据集 A（`f5ffaedc-04e2-4683-9305-96ef4c5301f9`，含 `"YOAO 2026"` / `"PERSONAL OCR"` 双行 PNG）与项目 A（`c0a07591-27dc-490b-9283-32f247d1d388`，任务 `a6dd5bc3-4017-465f-89e7-481548288d8a`），此时工作台「单图」置灰不可用。
+   - 经真实浏览器在插件市场点击「部署与启动：RapidOCR」→「安装推理服务」，弹窗自动选定 `独立 uv 环境（无 Docker）` + `官方自动取包`（`linux/amd64/cpu`），展示个人版免绑定提示且无项目手绑表单；部署作业 `fd9f10dc-ea1b-491f-bd3e-2cd553c95150` 成功拉取并校验 `rapidocr-0.1.0-linux-amd64-cpu.zip`（`sha256=6f3e23f445950c6bba95a7f0dae8e56d50106f92757fc72fb4bfcbc688ec3071`），在 `bwrap` 沙箱启动 `rapidocr-w3`（`installation_id=9ea09853-53c0-44b5-85c0-b436260beff5`，`127.0.0.1:18241`）；随后经浏览器批准 `v6 tiny` 权重（作业 `afdc5756-2544-4c85-a9d7-6b8a303a3f45`，下载 3 份 ONNX）。
+   - 返回项目 A 工作台：「单图」自动可用，无需任何绑定操作（`project_ml_backend_pool` 行数为 **0**）；在浏览器执行 `ocr-e2e`（`v6 / tiny / universal`）落库预测 `4a7646c3-0173-4896-82c3-01f3e8185d7d`（检出 `"YOAO 2026"` 95% 与 `"PERSONAL OCR"` 100% 两段多边形）；整页刷新回读一致，控制台与页面报错均为 **0**。
+   - 后建项目 B（`a0cfa8b4-c30b-4dbf-a134-5c9a5b04007d`，任务 `487d9e8e-d8c4-4754-b44b-4960e6595aba`）发起批量预标注 `7ac02d1d-6eb1-40ef-a8ed-02a845992610`，落库预测 `1aa01e4b-fe66-4f6b-a7a6-3520c2d815b8`（`['YOAO 2026', 'PERSONAL OCR']`），浏览器打开并刷新回读一致，控制台零报错，`project_ml_backend_pool` 行数仍为 **0**。
+   - 新建 `lidar` 项目 C（`8c7e4e54-9dfd-41b7-b0a9-ec704bf9cdd9`）自动排除 `rapidocr-w3`（列表 `[]`）；对项目 B 显式禁用（`PUT .../enablement {"enabled": false}`）后列表不再返回且派发返回 `HTTP 404`，项目 A 仍可用，绑定表仅留该 1 条显式禁用记录（`enabled=f`）。
+2. **官方 `yoao.format.labelme-json`（`stdio-v1`）零 Docker 导入导出完整往返**：
+   - 浏览器市场一次点击启用官方 `labelme-json`（`installation_id=5ba161e6-0422-467f-838d-bdd655fb54b7`，`artifact_sha256=sha256:cff5af1483c79fa8ec5ab01d72b1aa9a645bdcaef7c5dc4703ff2101ab32bfbd`，`official_unshare_net`，`official_network_isolated=true`）。
+   - 上传含 `banner`（`rectangle`）与 `subtitle`（`polygon`）的 LabelMe JSON 完成 `upload-init` → `preflight`（`import_id=e4a64fe5-aa5f-4cac-a1cb-82d7c1a393d9`）→ Celery 异步导入（`async_job_id=0a906284-f68e-40d7-89bb-53b44dfb29d0`，提交 2 条标注）。
+   - 触发 Celery 导出（`targets=labelme-json`，`job_id=4e82e164-c41f-41f7-a31f-7fc12ca17b97`），解包导出 ZIP 中 `ocr_sample.json` 逐点比对 `banner`（`[[40, 60], [540, 170]]`）、`subtitle`（`[[45, 180], [700, 180], [700, 275], [45, 275]]`）与图像尺寸 `800×320` 完全一致，任务结束后零残留 `labelme-json` 进程。
+3. **官方 `yoao.trainer.ultralytics`（非演示脚本）完整无 Docker 试训周期**：
+   - 经 `POST /api/v1/admin/training/nodes/provision` 配设本机节点 `w3-personal-local`（`TRAINING_CONTAINER_RUNTIME=none`，`execution_modes=["local_process"]`，槽位 `w3-personal-local/GPU-58863733-f399-e302-3980-de3a0ead6df1` / NVIDIA RTX 4060 Laptop GPU），自动发现未修改的官方 `YOAO-Plugins@6518cd8` `yoao.trainer.ultralytics` `1.0.0`（`package_digest=b2eddee36c3338757b25cc9d7e807cae5641a5adecbc3c0fe1286579d78960ee`）。
+   - **缺权重拦截对照**（`trial_id=aa82bde7-8170-44c9-a276-6b6cc67f2634`）：移走基础权重后入队试训，按设计 fail-closed（`trial_input_mismatch`，提示缺失 `yolov8n.pt` 及预期 SHA-256，零隐式联网下载）。
+   - **完整试训闭环**（`trial_id=7a4e00b4-10d3-4dc7-b9dd-fd80c65494ea`）：放入经 SHA-256 校验的 `yolov8n.pt`（`f59b3d833e2ff32e...`），8 秒内跑完真实 `describe` → `validate-config` → 固定样本 `train` → `succeeded`（`exit_code=0`，`trial_published=false`，`qualification_report_sha256=a0880827...`，`best.pt` 6,449,322 B、`checkpoint-0001.pt` 31,650,883 B、`metrics.json` 1,914 B、`input_readonly=true`）；插件自动启用并冻结 `approved_artifact.package_digest`，项目 A 正式模型数为 **0**（试训产物未混入）。
+4. **断外网冷重启与缓存制品复用**：
+   - 停止 `rapidocr-w3`、本机训练槽位与整套应用进程（`api`、`inference`、`celery_worker`、`plugin_deployer`、`web`），确认 `:18241` 已关闭；在阻断外网代理（`HTTP_PROXY/HTTPS_PROXY/ALL_PROXY=http://127.0.0.1:9`、`NO_PROXY=127.0.0.1,localhost,::1`、`UV_OFFLINE=1`）下冷重启整套应用。
+   - 核对 `master.key` 指纹不变（`b26555f26e87c1b2...`）、`/auth/me` 仍为 `edition="personal"`、零重新鉴权；经平台作业 `ed1ab5dd-9e65-4ad4-adc2-0076d509a98e` 离线拉起 `rapidocr-w3`（`launch_generation=2`，`rebuilt_venv=false`，`boot_id` 由 `0b2d7bc0...` 变为 `54dd5135...`），复核 venv 与 3 份 ONNX 权重的 inode、mtime 与 SHA-256 均未变化（重复下载为 **0**）。
+   - 在断外网状态下：项目 A 工作台浏览器运行第二轮预测（`5e0539ba-da18-45d7-9204-f234e9cf9fb2`，检出 `"YOAO 2026"` 95% 与 `"PERSONAL OCR"` 100%，与 LabelMe 导入标注同框渲染、零控制台报错、项目 A 绑定行数仍为 **0**）；项目 A 执行第二次非缓存 LabelMe 导出（`c8bcd8cf-78e2-448f-b0ac-d8ef286c3b1b`，`cache_hit=false`，2 个图形完整）；本机训练槽位离线重连后 `yoao.trainer.ultralytics` 保持 `enabled` 且 `approved_artifact.package_digest` 一致，无需重训。
+
+### 对照门禁、清理与交付边界
+
+- **W3 对照门禁（全部通过）**：个人用户打开管理员设置 **0** 次、使用终端 **0** 次、手工绑定项目 **0** 次、配置插件密钥 **0** 次、重复下载已缓存制品 **0** 次、依赖 Docker/SSH/远端节点 **0** 次。
+- **清理核实**：已关闭 `agent-browser --session w3-personal-verify`、回收全部隔离进程与 `/tmp/yoao-w3-personal` 目录，确认 `:15449/:16389/:19019/:19029/:18019/:18029/:13019/:18240-18248` 全部空闲且零残留进程；脱敏截图与状态摘要留存于会话 scratch 目录。
+- **平台边界**：本交接仅覆盖 **Linux x86_64**（RapidOCR CPU 与 Ultralytics RTX 4060 CUDA 无 Docker 路径）；Windows x64、macOS Apple Silicon (MPS)、桌面封装以及未验证的外部 CI / Compose / 第三方 IM / W4 跨机训练回传仍按各自计划独立验收，不以本次结果替代。

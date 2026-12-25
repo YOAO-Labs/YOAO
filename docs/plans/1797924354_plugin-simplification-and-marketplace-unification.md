@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一实施计划
 
-> Status: **全部 4 组 P0 与 10 组 P1 阻塞项已在代码、单头迁移 `0002_plugin_w1_w5_blockers.py`、单测、隔离本机个人版与真实双机团队版（`172.26.1.23` → `172.26.1.17`）实测闭环。** 剩余未勾选项为外部发行/远端 CI 空缓存拉取、完整生产/LAN Compose 镜像重建、真实第三方 IM 供应商凭据投递、大流量/跨机训练回传演练以及实测发现的 `deploy_inference_ssh` 预检前 `prepare-assets-command` 缺口。详见[W1–W5 收口复验与双机实测](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w1-w5-收口复验与双机实测)及文末 `## Outcome`。
+> Status: **全部 4 组 P0、10 组 P1 阻塞项与 W3 个人版本机交接（Linux x86_64 零 Docker 断网复验）已在代码、迁移、单测、隔离本机个人版与真实双机团队版（`172.26.1.23` → `172.26.1.17`）实测闭环。** 剩余未勾选项为外部发行/远端 CI 空缓存拉取、完整生产/LAN Compose 镜像重建、真实第三方 IM 供应商凭据投递、W1a 大流式/W4 跨机训练回传与物理断网休眠演练，以及实测发现的 `deploy_inference_ssh` 预检前 `prepare-assets-command` 缺口。详见[W1–W5 收口复验与双机实测](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w1-w5-收口复验与双机实测)、[W3 个人版本机交接补齐](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)及文末 `## Outcome`。
 
 **团队部署不用配置插件密钥或白名单。个人用户不用安装 Docker、配置 SSH 或进入管理员设置。插件开发者不用编写 YOAO 鉴权代码。** 从项目发起操作，回到该项目，看到真实任务的结果才算成功。安装完成、卡片可用、探活成功或直接调用模型都不能证明项目可用。
 
@@ -134,8 +134,8 @@ flowchart TD
 ### W3 个人版本机交接
 
 - [x] **依赖与 Unit。** 只要求 W2-K、W2-D、W3a、W1a、W3b 的本机路径通过。P0-01 取本机结果，P0-04 必须通过。覆盖先建项目和先装插件、显式禁用、无绑定、重启与缓存命中。团队授权、远端安装与回程、真实通知供应商、W4、W5 和桌面打包不是本机前置。
-- [ ] **Live。** 全新隔离 `YOAO_EDITION=personal` 工作区，无 Docker、SSH、远端节点或预配的团队管理员环境。先建 A，从 A 安装官方插件并在工作台试跑，再建 B 做批量预标注。两者都核对项目、实际模型、派发、结果写入和刷新后回读。确认未批量插入绑定，明确禁用后不能再派发。完成 LabelMe 往返、官方训练器试训。缓存齐备后断网冷重启，复用同一制品再做真实任务。
-- [ ] **对照与交接。** 记录首个有效结果、冷启动与重启操作。用户打开管理员设置、使用终端、手工绑定、配置密钥、重复下载已缓存制品或依赖远端的次数必须为 0。将证据链接回[个人桌面版计划](1797590641_yoao-personal-desktop.md)，只交接已验证的平台与设备。直接 `/predict`、本地子进程或演示训练器不能替代这次交接。
+- [x] **Live（Linux x86_64）。** 全新隔离 `YOAO_EDITION=personal` 工作区，无 Docker、SSH、远端节点或预配的团队管理员环境。先建 A，从 A 安装官方插件并在工作台试跑，再建 B 做批量预标注。两者都核对项目、实际模型、派发、结果写入和刷新后回读。确认未批量插入绑定，明确禁用后不能再派发。完成 LabelMe 往返、官方训练器试训。缓存齐备后断网冷重启，复用同一制品再做真实任务。见[W3 个人版本机交接补齐](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)。
+- [x] **对照与交接（Linux x86_64）。** 记录首个有效结果、冷启动与重启操作。用户打开管理员设置、使用终端、手工绑定、配置密钥、重复下载已缓存制品或依赖远端的次数必须为 0。将证据链接回[个人桌面版计划](1797590641_yoao-personal-desktop.md)，只交接已验证的平台与设备（Linux x86_64 RapidOCR CPU + Ultralytics CUDA 无 Docker 路径）。直接 `/predict`、本地子进程或演示训练器不能替代这次交接。
 
 ## W4 远端节点只配对一次
 
@@ -171,5 +171,5 @@ flowchart TD
   1. 远端 GitHub CI 与正式发布源空缓存拉取六插件全矩阵及离线交付包演练；
   2. 生产与 LAN Docker Compose 完整镜像重建与跨容器消费实测；
   3. 真实第三方飞书 / 钉钉 / 企微供应商账号的外发投递实测；
-  4. W1a 50 图 >32 MiB 大流式导入导出、W3 个人版工作台浏览器试跑与官方训练器完整试训周期、W4 跨机训练产物回传与物理断网/休眠演练；
+  4. W1a 50 图 >32 MiB 大流式导入导出压测、W4 跨机训练产物回传与物理断网/休眠演练（W3 个人版工作台浏览器试跑、LabelMe 导入导出往返、官方训练器完整试训周期与断外网冷重启缓存复用已于基线 `5dc984eb5` 在 Linux x86_64 零 Docker 隔离环境补齐闭环）；
   5. 为 `deploy_inference_ssh` 补齐预检前执行 `io.yoao.plugin.prepare-assets-command` 的步骤，使依赖预准备资产清单的 CUDA 镜像（如 `rapidocr`）可首次直接经 SSH 部署至空状态目录。
