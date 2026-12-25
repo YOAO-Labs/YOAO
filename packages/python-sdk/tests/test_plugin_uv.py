@@ -115,8 +115,23 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
         validate_uv_package_source(shell_pkg, source_tier="official")
 
 
+def _uv_sandbox_available() -> bool:
+    if shutil.which("bwrap"):
+        return True
+    if sys.platform == "darwin":
+        from yoao_inference_contract.macos_sandbox import probe_macos_sandbox
+
+        return probe_macos_sandbox()
+    return False
+
+
+def _process_table_available() -> bool:
+    return Path("/proc").is_dir() or sys.platform == "darwin"
+
+
 @pytest.mark.skipif(
-    not shutil.which("bwrap"), reason="requires Linux bubblewrap (bwrap) sandbox"
+    not _uv_sandbox_available(),
+    reason="requires Linux bubblewrap (bwrap) or macOS Seatbelt sandbox",
 )
 @pytest.mark.parametrize("auth_token", ["", "test"])
 def test_spawn_uses_selected_package_relative_lockfile(
@@ -143,13 +158,28 @@ def test_spawn_uses_selected_package_relative_lockfile(
     monkeypatch.setenv("YOAO_DEPLOYER_CAP_FILE", str(private))
     (pkg / "server.py").write_text(
         "from pathlib import Path\n"
-        "import os, sys\n"
+        "import os, socket, sys\n"
         "assert sys.argv[1:] == ['--host', '127.0.0.1', '--port=18105']\n"
         "assert os.environ['YOAO_PLUGIN_EXECUTION_MODE'] == 'uv_venv'\n"
         "assert os.environ['YOAO_PLUGIN_HOST'] == '127.0.0.1'\n"
         "assert os.environ['YOAO_PLUGIN_INSTALLATION_ID']\n"
         "assert 'YOAO_DEPLOYER_CAP_FILE' not in os.environ\n"
-        f"assert not Path({str(private)!r}).exists()\n"
+        f"priv = Path({str(private)!r})\n"
+        "if sys.platform == 'darwin':\n"
+        "    try:\n"
+        "        priv.read_text()\n"
+        "        raise AssertionError('private cap leaked on macOS')\n"
+        "    except PermissionError:\n"
+        "        pass\n"
+        "    try:\n"
+        "        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+        "        s.settimeout(0.5)\n"
+        "        s.connect(('1.1.1.1', 80))\n"
+        "        raise AssertionError('external network allowed on macOS')\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "else:\n"
+        "    assert not priv.exists()\n"
         "assert not Path('/run/docker.sock').exists()\n"
         "Path(os.environ['YOAO_PLUGIN_DATA_DIR'], 'started').write_text('ready')\n"
         "key = os.environ.get('YOAO_PLUGIN_TOKEN_FILE')\n"
@@ -259,7 +289,10 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
         validated.lockfile_sha256
     )
 
+    from yoao import _plugin_uv as plugin_uv_mod
+
     monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(plugin_uv_mod, "is_unix_root", lambda: True)
     with pytest.raises(UvPluginError, match="非 root"):
         ensure_isolated_venv(
             tmp_path / "state" / "venv-root",
@@ -289,7 +322,8 @@ def test_entrypoint_drift_detected(tmp_path):
 
 
 @pytest.mark.skipif(
-    not Path("/proc").is_dir(), reason="requires Linux /proc process table"
+    not _process_table_available(),
+    reason="requires Linux /proc or macOS libproc process table",
 )
 def test_pid_reuse_protection_and_process_group_cleanup(tmp_path, monkeypatch):
     proc = subprocess.Popen(
@@ -494,18 +528,21 @@ def test_p2b_controlled_allowed_roots_never_allows_empty_or_outside(tmp_path):
 def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
     tmp_path, monkeypatch
 ):
-    orig_is_file = Path.is_file
+    from yoao import _plugin_uv as plugin_uv_mod
 
-    def fake_no_proc_stat(self: Path) -> bool:
-        if str(self).startswith("/proc/"):
-            return False
-        return orig_is_file(self)
-
-    monkeypatch.setattr(Path, "is_file", fake_no_proc_stat)
-    assert read_proc_start_ticks(os.getpid()) is None
     monkeypatch.setattr(
-        Path, "is_dir", lambda self: False if str(self) == "/proc" else True
+        plugin_uv_mod,
+        "_os_process_identity",
+        lambda pid: {
+            "pid": pid,
+            "pgid": None,
+            "start_ticks": None,
+            "exe_path": None,
+            "launch_id": None,
+            "alive": True,
+        },
     )
+    assert read_proc_start_ticks(os.getpid()) is None
     assert is_pid_alive(os.getpid()) is True
     monkeypatch.undo()
 
@@ -561,7 +598,8 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
 
 
 @pytest.mark.skipif(
-    not Path("/proc").is_dir(), reason="requires Linux /proc process table"
+    not _process_table_available(),
+    reason="requires Linux /proc or macOS libproc process table",
 )
 def test_p2b_stale_generation_guard_and_zero_orphan_descendant_reap(tmp_path):
     child_pid_file = tmp_path / "escaped-child.pid"
@@ -850,3 +888,69 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
     assert shared_sha in report.retained_digests
     assert cache.blob_path(shared_sha).is_file()
     assert cache.ref_count(shared_sha) == 1
+
+
+def test_verify_process_identity_accepts_framework_python_via_virtual_env(
+    tmp_path, monkeypatch
+):
+    from yoao import _plugin_uv as plugin_uv_mod
+
+    venv = tmp_path / "plugin-venv"
+    venv.mkdir()
+    monkeypatch.setattr(plugin_uv_mod, "read_host_boot_id", lambda: None)
+    monkeypatch.setattr(plugin_uv_mod, "read_proc_start_ticks", lambda _pid: "12345678")
+    monkeypatch.setattr(plugin_uv_mod, "is_pid_alive", lambda _pid: True)
+    monkeypatch.setattr(
+        plugin_uv_mod,
+        "read_proc_cmdline",
+        lambda _pid: [
+            "/opt/homebrew/Cellar/python@3.12/3.12.9/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python",
+            "-m",
+            "plugin_entry",
+        ],
+    )
+    monkeypatch.setattr(
+        plugin_uv_mod,
+        "_os_process_env_var",
+        lambda _pid, key: str(venv) if key == "VIRTUAL_ENV" else None,
+    )
+    ok, reason = verify_process_identity(
+        pid=os.getpid(),
+        pgid=None,
+        expected_start_ticks="12345678",
+        expected_venv_path=str(venv),
+    )
+    assert (ok, reason) == (True, "running")
+
+    monkeypatch.setattr(
+        plugin_uv_mod,
+        "_os_process_env_var",
+        lambda _pid, key: (
+            str(tmp_path / "other-venv") if key == "VIRTUAL_ENV" else None
+        ),
+    )
+    ok_bad, reason_bad = verify_process_identity(
+        pid=os.getpid(),
+        pgid=None,
+        expected_start_ticks="12345678",
+        expected_venv_path=str(venv),
+    )
+    assert (ok_bad, reason_bad) == (False, "cmdline_mismatch")
+
+
+def test_safe_macos_runtime_ro_paths_excludes_home_local_and_homebrew_var(tmp_path):
+    from yoao_inference_contract.macos_sandbox import safe_macos_runtime_ro_paths
+
+    fake_home_bin = Path.home() / "bin" / "custom-tool"
+    ro_home = [str(p) for p in safe_macos_runtime_ro_paths(fake_home_bin)]
+    assert str(Path.home().resolve()) not in ro_home
+
+    fake_local_bin = Path.home() / ".local" / "bin" / "custom-tool"
+    ro_local = [str(p) for p in safe_macos_runtime_ro_paths(fake_local_bin)]
+    assert str((Path.home() / ".local").resolve()) not in ro_local
+
+    brew_py = Path("/opt/homebrew/opt/python@3.12/bin/python3.12")
+    ro_brew = [str(p) for p in safe_macos_runtime_ro_paths(brew_py)]
+    assert "/opt/homebrew" not in ro_brew
+    assert "/opt/homebrew/var" not in ro_brew
+    assert "/opt/homebrew/etc" not in ro_brew

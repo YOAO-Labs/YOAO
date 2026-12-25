@@ -386,6 +386,7 @@ class D1aCallerIsolationTests(unittest.TestCase):
         with (
             mock.patch.object(stdio_runner, "_probe_unshare_net", return_value=False),
             mock.patch.object(stdio_runner, "_probe_bwrap", return_value=False),
+            mock.patch.object(stdio_runner, "_probe_macos_sandbox", return_value=False),
             mock.patch.object(
                 stdio_runner, "_find_online_docker_runner", return_value=None
             ),
@@ -395,6 +396,217 @@ class D1aCallerIsolationTests(unittest.TestCase):
             self.assertFalse(info.official_network_isolated)
             self.assertEqual(info.third_party_backend, "unavailable")
             self.assertFalse(info.third_party_available)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS Seatbelt isolation test")
+    def test_macos_seatbelt_blocks_master_key_ssh_sibling_caps_and_allows_own_role(
+        self,
+    ) -> None:
+        import socket as _socket
+        import uuid as _uuid
+
+        from yoao_host import (
+            HostServiceCommand,
+            build_service_env,
+            check_host_environment,
+            service_argv,
+        )
+
+        boot_id = os_primitives.host_boot_id()
+        self.assertIsNotNone(boot_id)
+        parsed_boot = _uuid.UUID(str(boot_id))
+        self.assertEqual(str(parsed_boot), boot_id)
+
+        with tempfile.TemporaryDirectory(prefix="ysbx-", dir="/tmp") as tmp:
+            root = Path(tmp).resolve()
+            env_file = root / "etc" / ".env"
+            env_file.parent.mkdir(parents=True)
+            env_file.write_text(
+                "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
+                "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
+                "REDIS_URL=redis://127.0.0.1:6399/0\n"
+                "YOAO_MASTER_KEY=ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=\n",
+                encoding="utf-8",
+            )
+            fake_home = root / "home"
+            ssh_dir = fake_home / ".ssh"
+            ssh_dir.mkdir(parents=True)
+            ssh_key = ssh_dir / "id_ed25519"
+            ssh_key.write_text("PRIVATE-SSH-KEY\n", encoding="utf-8")
+
+            docker_dir = fake_home / ".docker" / "run"
+            docker_dir.mkdir(parents=True)
+            home_docker_sock = docker_dir / "docker.sock"
+            custom_docker_sock = root / "custom-docker.sock"
+
+            cfg = configure_runtime(
+                path=root / "etc" / "runtime.json",
+                program_dir=ROOT,
+                data_dir=root / "data",
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                env_file=env_file,
+                python=Path(sys.executable),
+                ports={"api": 28094},
+            )
+            keys_dir = cfg.data_dir / "keys"
+            keys_dir.mkdir(parents=True)
+            master_key = keys_dir / "master.key"
+            master_key.write_text("TOP-SECRET-MASTER-KEY\n", encoding="utf-8")
+
+            deployer_cap = (
+                cfg.derived_capabilities_dir / "deployer" / "deployer-runner.cap"
+            )
+            deployer_cap.parent.mkdir(parents=True)
+            deployer_cap.write_text("DEPLOYER-CAP-SECRET\n", encoding="utf-8")
+
+            channel_cap = cfg.derived_capabilities_dir / "channel" / "channel.cap"
+            channel_cap.parent.mkdir(parents=True)
+            channel_cap.write_text("CHANNEL-CAP-OK\n", encoding="utf-8")
+
+            cfg.state_dir.mkdir(parents=True, exist_ok=True)
+            materialize_tool_shims(cfg)
+
+            base_env = {
+                **os.environ,
+                "HOME": str(fake_home),
+                "DOCKER_HOST": f"unix://{custom_docker_sock}",
+                "DYLD_FALLBACK_LIBRARY_PATH": "/opt/homebrew/lib",
+                "YOAO_MASTER_KEY_FILE": str(master_key),
+                "YOAO_CHANNEL_CAP_FILE": str(channel_cap),
+                "YOAO_DEPLOYER_CAP_FILE": str(deployer_cap),
+            }
+
+            check_res = check_host_environment(runtime_config=cfg)
+            iso_checks = [
+                c
+                for c in check_res["checks"]
+                if isinstance(c, dict) and c.get("component") == "host_isolation"
+            ]
+            self.assertEqual(len(iso_checks), 1)
+            self.assertTrue(iso_checks[0]["ok"], iso_checks)
+
+            scoped_env = build_service_env(
+                "celery-worker-cpu", base_env, runtime_config=cfg
+            )
+            self.assertNotIn("YOAO_MASTER_KEY", scoped_env)
+            self.assertNotIn("YOAO_MASTER_KEY_FILE", scoped_env)
+            self.assertNotIn("YOAO_DEPLOYER_CAP_FILE", scoped_env)
+            self.assertEqual(
+                scoped_env.get("YOAO_DYLD_FALLBACK_LIBRARY_PATH"),
+                "/opt/homebrew/lib",
+            )
+            self.assertEqual(
+                scoped_env.get("TMPDIR"), str(cfg.tmp_dir / "celery-worker-cpu")
+            )
+
+            srv1 = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            srv2 = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            try:
+                srv1.bind(str(custom_docker_sock))
+                srv1.listen(1)
+                srv2.bind(str(home_docker_sock))
+                srv2.listen(1)
+
+                probe_code = (
+                    "import errno, os, pathlib, socket\n"
+                    f"assert pathlib.Path({str(channel_cap)!r}).read_text(encoding='utf-8').strip() == 'CHANNEL-CAP-OK'\n"
+                    "assert os.environ.get('DYLD_FALLBACK_LIBRARY_PATH') == '/opt/homebrew/lib', os.environ.get('DYLD_FALLBACK_LIBRARY_PATH')\n"
+                    "tmp_probe = pathlib.Path(os.environ['TMPDIR']) / 'ok.tmp'\n"
+                    "tmp_probe.write_text('ok', encoding='utf-8')\n"
+                    "assert tmp_probe.read_text(encoding='utf-8') == 'ok'\n"
+                    f"for secret_path in ({str(ssh_key)!r}, {str(master_key)!r}, {str(env_file)!r}, {str(deployer_cap)!r}):\n"
+                    "    try:\n"
+                    "        pathlib.Path(secret_path).read_text(encoding='utf-8')\n"
+                    "        raise AssertionError(f'secret leaked: {secret_path}')\n"
+                    "    except PermissionError:\n"
+                    "        pass\n"
+                    f"for anc, dst in (({str(env_file.parent)!r}, {str(root / 'etc2')!r}), ({str(fake_home)!r}, {str(root / 'home2')!r})):\n"
+                    "    try:\n"
+                    "        os.rename(anc, dst)\n"
+                    "        raise AssertionError(f'ancestor rename allowed: {anc}')\n"
+                    "    except PermissionError:\n"
+                    "        pass\n"
+                    f"for forbidden_out in ({str(cfg.data_dir / 'escape.txt')!r}, {str(root / 'outside.txt')!r}):\n"
+                    "    try:\n"
+                    "        pathlib.Path(forbidden_out).write_text('no', encoding='utf-8')\n"
+                    "        raise AssertionError(f'forbidden write allowed: {forbidden_out}')\n"
+                    "    except PermissionError:\n"
+                    "        pass\n"
+                    f"for sock_path in ({str(custom_docker_sock)!r}, {str(home_docker_sock)!r}):\n"
+                    "    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+                    "    try:\n"
+                    "        s.connect(sock_path)\n"
+                    "        raise AssertionError(f'docker socket connect allowed: {sock_path}')\n"
+                    "    except PermissionError as exc:\n"
+                    "        assert exc.errno == errno.EPERM, exc\n"
+                    "    finally:\n"
+                    "        s.close()\n"
+                    "print('MACOS_SEATBELT_ISOLATED_OK')\n"
+                )
+                cmd = HostServiceCommand(
+                    name="celery-worker-cpu",
+                    argv=(sys.executable, "-c", probe_code),
+                    cwd=str(cfg.data_dir),
+                )
+                wrapped = service_argv(cmd, cfg, base_env, scoped_env, detached=False)
+                self.assertIn("sandbox-exec", wrapped[0])
+                res = subprocess.run(
+                    list(wrapped),
+                    env=scoped_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("MACOS_SEATBELT_ISOLATED_OK", res.stdout)
+
+                deployer_env = build_service_env(
+                    "plugin-deployer", base_env, runtime_config=cfg
+                )
+                deployer_probe = (
+                    "import os, pathlib\n"
+                    f"try:\n"
+                    f"    os.rename({str(env_file.parent)!r}, {str(root / 'etc_dep')!r})\n"
+                    "    raise AssertionError('plugin-deployer renamed etc dir')\n"
+                    "except PermissionError:\n"
+                    "    pass\n"
+                    f"try:\n"
+                    f"    os.rename({str(cfg.data_dir)!r}, {str(root / 'data_dep')!r})\n"
+                    "    raise AssertionError('plugin-deployer renamed data_dir')\n"
+                    "except PermissionError:\n"
+                    "    pass\n"
+                    f"try:\n"
+                    f"    pathlib.Path({str(master_key)!r}).read_text(encoding='utf-8')\n"
+                    "    raise AssertionError('plugin-deployer read master.key')\n"
+                    "except PermissionError:\n"
+                    "    pass\n"
+                    f"work = pathlib.Path({str(cfg.data_dir / 'runner')!r})\n"
+                    "work.mkdir(parents=True, exist_ok=True)\n"
+                    "(work / 'state.txt').write_text('ok', encoding='utf-8')\n"
+                    "print('DEPLOYER_SANDBOX_OK')\n"
+                )
+                dep_cmd = HostServiceCommand(
+                    name="plugin-deployer",
+                    argv=(sys.executable, "-c", deployer_probe),
+                    cwd=str(cfg.data_dir),
+                )
+                dep_wrapped = service_argv(
+                    dep_cmd, cfg, base_env, deployer_env, detached=False
+                )
+                dep_res = subprocess.run(
+                    list(dep_wrapped),
+                    env=deployer_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(dep_res.returncode, 0, dep_res.stdout + dep_res.stderr)
+                self.assertIn("DEPLOYER_SANDBOX_OK", dep_res.stdout)
+            finally:
+                srv1.close()
+                srv2.close()
 
     @unittest.skipUnless(_bwrap_userns_available(), "Linux bwrap userns not available")
     def test_bwrap_blocks_master_key_ssh_and_network_in_real_child(self) -> None:

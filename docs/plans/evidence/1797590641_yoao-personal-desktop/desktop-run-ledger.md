@@ -74,11 +74,11 @@
 - `apps/api/app/workers/celery_app.py` 守卫仅限 `prefork` 的 `worker_max_memory_per_child=512_000`（不静默改 `threads` 或同步执行），`test_celery_app.py`（22）+ `test_worker_signals.py`（19）共 **41/41 passed**。
 - Linux x86_64 隔离实测通过：PostgreSQL 16.16（`initdb`/`pgcrypto`/`btree_gist`/6 受限角色/迁移/`pg_dump`+`pg_restore`/`SIGKILL` 恢复 0 丢失）、RustFS 1.1.0（精确 `VersionId`/条件写/预签名/Range/分片/生命周期/`SIGKILL` 恢复及 `apps/storage-gateway/tests/test_storage.py` **9/9 passed**）、Redis 8.12.2 AOF + 真实 Celery Worker/Beat、FFmpeg/libvips+ICC/pycocotools/DuckDB 与离线非 editable wheel 导入。
 
-### 剩余未闭环项与平台边界
+### 剩余未闭环项与平台边界（Linux 首轮结束时）
 
 - **Windows x64（阻断/未验证）**：Redis/Valkey 缺少官方原生 Windows 发行版且禁止用 WSL/容器替代；Celery Windows 缺少原生 `prefork` 硬超时/内存回收等价执行池；D1a Windows Job Object / 受限令牌 / AppContainer 需在实机 Windows 验证。
-- **macOS arm64（未验证）**：D1a `proc_pidinfo`/签名隔离助手与 D3a 全量运行库需在 Apple Silicon 实机验证。
-- **分发许可待替换项**：安装包分发不可打包 RSALv2/SSPLv1/AGPLv3 的 Redis 7.4+/8.x（Linux/macOS 需切换至 BSD-3-Clause 的 Valkey 实测），FFmpeg 需锁定 LGPL 构建。
+- **macOS arm64（详见下方两轮实机复验与修复记录）**：已完成 Apple M4 Pro 首轮验证与全部已暴露 D1a/D3a 运行时缺陷修复闭环；安装包 `@rpath` 重写、LGPL FFmpeg、CC0 ICC 与 Developer ID 签名公证留待发行打包阶段。
+- **分发许可待替换项**：安装包分发不可打包 RSALv2/SSPLv1/AGPLv3 的 Redis 7.4+/8.x（macOS 已完成 Valkey 9.2.2 替代实测，Linux 待补测 Valkey），FFmpeg 需锁定 LGPL 构建。
 - **D2a 实机浏览器复验（Linux x86_64，2026-12-25，已完成闭环）**：
   - 在独立一次性环境（PostgreSQL 16 `:15462` `yoao_d2a_personal`、Redis `:16392`、RustFS 1.1.0 `:19012`、FastAPI `:18062` `YOAO_EDITION=personal YOAO_RUNTIME=host YOAO_DISABLE_DOTENV=1`、Vite `:15162`）下，使用全新命名 `agent-browser` 会话完成实机复验：
     - **冷启动免密进入（手输密码 = 0 次）**：`bootstrap_personal_local.py` 初始化唯一本地 `super_admin`（`local@yoao.personal`，`users` 计数 = `1`）并写出 `0600` 单次启动凭据；授权会话 `d2a-auth` 通过宿主预加载桥接 `window.__YOAO_LOCAL_SESSION_BOOTSTRAP__` 自动调用 `POST /api/v1/auth/local-session/exchange`（`200`）直入 `/overview`，零密码输入。
@@ -86,3 +86,59 @@
     - **K2a 快捷键模式偏好 + 刷新 + 续期 + 重启回读（重启新增用户 = 0）**：快捷键面板默认 `字符模式`；停用 `image.tool.select` 并切换至 `物理键位模式`，验证偏好持久化为 `{"schemaVersion":1,"matchMode":"physical","common":{},"image":{"image.tool.select":[]},"video":{}}`；带 Bearer 调用 `POST /api/v1/auth/refresh` 返回 `200` 且签发新令牌（匿名刷新返回 `401`）；页面 `reload` 不再触发 `local-session/exchange` 且停留在同一任务、原图 `304`；随后重启 FastAPI 并重跑 `bootstrap_personal_local.py`，确认 `users` 表仍为 `1` 条；新会话 `d2a-auth-restarted` 用新单次凭据免密进入同一项目与任务，原图与标注完好、快捷键面板回读 `物理键位模式` 选中，切回 `字符模式` 后 `image.tool.select: []` 停用项保持不变。
     - **无授权浏览器直访拒绝（匿名请求获准 = 0）**：独立无预加载会话 `d2a-unauth` 直访任务页被重定向至 `/login`，`GET /api/v1/auth/me`、`/api/v1/projects/...`、`/api/v1/files/tasks/.../original-image` 均返回 `401`，浏览器 `ws://127.0.0.1:15162/ws/notifications` 连接被拒（`opened: false, code: 1006`）；直连 API 端口 `:18062` 跨源 `Origin: http://evil.example` 与错误 `Host: evil.example` 对 HTTP 及 WebSocket 均返回 `403`；重放已消费启动凭据返回 `401 bootstrap_token_replayed`。
   - 复验结束后已关闭全部浏览器会话、停止隔离进程并删除 `/tmp/yoao-d2a-live-verify`，确认零残留进程。
+
+## macOS arm64（Apple M4 Pro）D1a / D2a / D3a 首轮实机复验
+
+2026-12-25，macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro 14 核 / 48 GiB），本地 `dev` 基线 `a208e22fc`（Alembic 单头 `0004`）。所有验证均在零 Docker 隔离临时目录与独立回环端口（`15461–15464`、`16391–16394`、`19011–19014`、`18088`、`13088`）执行，不触碰日常开发库与运行中的 8000 端口服务；结束后全部临时进程、数据库、对象目录与浏览器会话均已清理。
+
+### 首轮 D1a macOS arm64 发现的缺陷与隔离阻断
+
+- **首轮通过项**：`cargo test -p yoao-os`（6/6）、`yoao_native-0.1.0-cp312-cp312-macosx_11_0_arm64.whl` 离线安装与导入、`yoao-host` 直接 `--plan` 托管 Python 进程基本生命周期、`D1aOsPrimitivesTests`（4/4）、`apps/training-executor`（5/5）及 18 个可达模块导入。
+- **首轮暴露的 5 项缺陷与阻断（均在下方修复轮次闭环）**：
+  1. **`BUG-MAC-D1a-1`（`yoao-host` 尾 `exec` 竞态）**：`supervisor.rs::up` 在启动宽限期前抓取 `exe_path`，macOS `/bin/sh -c "...; sleep 30"` 原地尾 `exec` 为 `/bin/sleep` 导致 `verify_owned_process` 误判 `PidReused`，`cargo test -p yoao-host` 失败（1 passed, 1 failed）。
+  2. **`BUG-MAC-D1a-2`（macOS `setsid` 孙进程泄漏与缺父退出监视）**：`yoao-os/src/process.rs` 的 `find_launch_descendants()` 非 Linux 返回空，受管子进程 `setsid` 孙进程在 `yoao-host down` 后仍存活，且缺少 `kqueue`（`EVFILT_PROC`/`NOTE_EXIT`）父退出监视。
+  3. **`BUG-MAC-D1a-3`（`yoao_host.py` 硬读 `/proc`）**：`_process_start_ticks` 仅读 `/proc/{pid}/stat`，导致 macOS `start_ticks` 恒空、`sup.up()` 失败并遗留孤儿进程（`test_yoao_host.py` 首轮 8 passed, 1 failed, 1 error, 2 skipped）。
+  4. **`BLOCKER-MAC-D1a-4`（缺失 macOS 隔离助手）**：`yoao_host.py` 与 `stdio_runner.py` 仅实现 Linux `bwrap`/`unshare`，macOS 无可用沙箱后端（fail-closed 阻断）。
+  5. **`BLOCKER-MAC-D1a-5`（SDK `_plugin_uv.py` 依赖 Linux `/proc` 与 `bwrap`）**：`test_plugin_uv.py` 5 个沙箱/PID 复用/进程树用例在 macOS 跳过。
+
+### D2a + K2a macOS arm64 自动化与 `agent-browser` 实机浏览器端到端复验
+
+- **自动化套件**：在一次性 macOS PostgreSQL 16.16 `annotation_test` 上运行 `apps/api/tests/{test_personal_local_session,test_auth_refresh,test_auth_and_audit_integrity,test_shortcut_preferences}.py` **43/43 passed**；Web `RequireAuth.test.tsx` + `localSession.test.tsx` **8/8 passed**。
+- **实机浏览器端到端验证（`agent-browser` 独立会话，隔离 PG16 `:15464` + Valkey 9.2.2 `:16394` + RustFS 1.1.0 `:19014` + `YOAO_EDITION=personal` / `YOAO_RUNTIME=desktop` API `:18088` + Vite `:13088`）**：
+  - **无授权回环访问拒绝（会话 `mac-d2a-unauth`）**：无 preload 浏览器访问 `http://127.0.0.1:13088/` 被重定向至 `/login`；浏览器内 `fetch /api/v1/auth/me` 与 `/api/v1/projects` 均 `401`，`ws://127.0.0.1:13088/ws` 被拒（`opened: false, code: 1006`）；直连 API 复核未认证 `401`、跨源 `Origin: https://evil.example` `403`、非法 `Host: evil.example:18088` `403`、URL 查询参数传 `bootstrap_token` `422`、以及 3 组未授权/跨源/非法 Host WebSocket 握手全部 `HTTP 403` 拒绝。
+  - **授权冷启动与凭据卫生（会话 `mac-d2a-auth` + `--init-script` 内存单次 preload）**：零次手输密码完成 `POST /api/v1/auth/local-session/exchange`（`200 OK`），自动进入 `/overview`（`local@yoao.personal`、`super_admin`、`edition: "personal"`）；URL、`localStorage`、`sessionStorage` 与 `api.log` 均零 `yoao_lbt` 凭据残留；第二次调用 preload 返回 `null`；重放已消费启动凭据返回 `401 bootstrap_token_replayed`。
+  - **业务主链路与实时通知**：真实界面新建项目 `Mac D2a Verify Project`、新建数据集并经 RustFS 1.1.0 上传 `sample-mac.png`、关联项目进入工作台；`GET /api/v1/files/tasks/.../original-image` 返回 `200 OK`，真实画布拖拽绘制 `car` 矩形框并持久化（`annotations=1`），4 条认证 WebSocket 均正常 `[accepted]`。
+  - **K2a 快捷键模式与重启持久化（会话 `mac-d2a-auth` / `mac-d2a-auth2`）**：默认 `字符模式`；停用 `image.tool.mask` 并将 `image.tool.select` 改绑为 `Alt + Shift + Y`，切至 `物理键位模式`（服务端持久化 `workbench.shortcuts.matchMode="physical"`）。两次重启 API 并重跑 `bootstrap_personal_local.py` 后，数据库 `users=1`（零新增用户、`annotations=1`）；刷新原浏览器及全新冷启动浏览器 `mac-d2a-auth2` 均免密直入同一任务并完整回读 `物理键位模式`、改绑与停用项；切回 `字符模式` 后改绑与停用项完整保留。
+  - **令牌轮换**：经认证 `POST /api/v1/auth/refresh` 返回 `200 OK` 与新 JWT，新令牌可用，旧令牌立即返回 `401`。全流程零页面错误。
+- **D2a + K2a 结论**：**macOS arm64 自动化与 `agent-browser` 实机浏览器端到端全部通过。**
+
+### 首轮 D3a macOS arm64 实测
+
+- 实测报告与三端矩阵已回填 [d3a-runtime-matrix.md](d3a-runtime-matrix.md)（§1、§2.3、§3.3、§4）：PostgreSQL 16.16、官方 RustFS 1.1.0（SHA256 核验、零第三方 dylib）、Valkey 9.2.2（BSD-3-Clause）、Celery 5.6.3 `prefork`/Beat（含 `soft_time_limit`、硬超时 `SIGKILL`、`revoke(terminate=True)` 与 `worker_max_memory_per_child` 回收，0 ObjC `fork()` 崩溃）、FFmpeg 9.1（含 VideoToolbox 硬编硬解）、libvips 8.19.0 + ICC、pycocotools 2.0.11、DuckDB 1.5.2 与离线非 editable wheel 全部运行通过（`test_celery_app.py` + `test_worker_signals.py` **41/41 passed**，`test_storage.py` **9/9 passed**）；同时暴露 `scripts/dev-bootstrap.py` 未设置 `DYLD_FALLBACK_LIBRARY_PATH` 导致 `pyvips` 默认加载失败。
+
+## macOS arm64 D1a 与 D3a 缺陷修复、安全复核与全量复验
+
+2026-12-25，同步最新 `dev`（`2a4243983`）后完成上述 5 项 macOS D1a 缺陷/阻断与 D3a `DYLD_FALLBACK_LIBRARY_PATH` 引导缺陷的完整修复，并通过一轮独立对抗性安全与正确性复核（首轮暴露 11 项安全/正确性加固点并逐项修复实证，复审结论 `APPROVED`）。
+
+### 修复与安全加固清单
+
+1. **Rust 原生原语与监督器（`native/crates/yoao-os/src/process.rs`、`yoao-native-py/src/lib.rs`、`yoao-host/src/{supervisor,main}.rs`）**：
+   - macOS `host_boot_id()` 改读内核 `kern.bootsessionuuid` 返回规范小写 RFC 4122 UUID（兼容下游 `UUID` 强类型插件退出回执），异常时以确定性 v8 UUID 从 `kern.boottime` 派生；`start_ticks` 统一为纯整数微秒以匹配 `^[0-9]+$` 契约。
+   - 新增 macOS `libproc` + `sysctl(KERN_PROCARGS2)` 的 `process_cmdline`、`process_env_var`、`list_processes`、`collect_process_tree_descendants`、`find_launch_descendants` 与 `kqueue`（`EVFILT_PROC`/`NOTE_EXIT`）`wait_for_pid_exit` + `yoao-host watch-parent`。
+   - `supervisor.rs::up` 在持有 `Child` 句柄期间改用 `inspect_process_no_reap`（避免 `waitpid` 抢收导致 `ECHILD`），在启动宽限期后核验 `try_wait()` 与 `start_ticks` 不变并仅刷新 `exe_path`/`pgid`（根治尾 `exec` 竞态且阻断 PID 复用 TOCTOU）；`down()` 先抓传递进程树再终止父进程以回收 `setsid` 孙进程，且对无法验证 `start_ticks` 的孙进程 fail-closed 锁定回执而不误杀。
+2. **共享 macOS Seatbelt 沙箱模块与跨平台外观（`packages/python-sdk/src/yoao_inference_contract/{macos_sandbox,os_primitives}.py`）**：
+   - 新建单一权威模块 `macos_sandbox.py`：仅接受受 SIP 保护的 `/usr/bin/sandbox-exec`（移除 `PATH` 回退）；离线探针验证文件拒读与回环 `bind`/`connect` 的 `errno.EPERM`；`strict_allowlist` 模式强制 `(deny default)`、`(signal (target same-sandbox))`、移除 `/dev` 宽读（阻断 `/dev/ttys*`）、GPU 改用 Apple 内置 `(system-graphics)` 替代通配 `iokit-open`、`safe_macos_runtime_ro_paths` 仅放行 `/opt/homebrew`/`/usr/local` 运行库子目录并拒绝 `var`/`etc`/`~`/`~/.local`；`deny_secrets` 模式支持 `read_only_root=True`（匹配 Linux `--ro-bind / /`）、在 `deny_read_write_paths`/`hard_deny_paths` 同时阻断 `network-outbound`（阻断 `AF_UNIX` `connect(2)` 到 Docker 套接字）并在末尾锁定全部祖先目录 `file-write*`（阻断 `os.rename(ancestor, ...)` 逃逸）。
+   - `os_primitives.py` 补齐 macOS `ctypes` 显式 `.argtypes`/`.restype`（修复 arm64 `size_t` 传参 ABI）、`kern.bootsessionuuid`、`process_cmdline`、`process_env_var`、`list_processes`、`find_launch_descendants`。
+3. **调用方接入与 `DYLD_FALLBACK_LIBRARY_PATH` SIP 桥接（`apps/api/app/assembly/runtime_manifest.py`、`scripts/ops/yoao_host.py`、`apps/api/app/services/mask_formats/stdio_runner.py`、`packages/python-sdk/src/yoao/_plugin_uv.py`、`scripts/dev-bootstrap.py`）**：
+   - `yoao_host.py` 委托 `os_primitives` 核对 `start_ticks`/`launch_id`、`check_host_environment()` 在 macOS 走 `probe_macos_sandbox()`、`_macos_service_argv()` 对非 `plugin-deployer` Worker 启用 `read_only_root=True` 并屏蔽 `/var/run/docker.sock`/`~/.orbstack`/`~/.colima`/`~/.rd`/`DOCKER_HOST`；`runtime_manifest.py` 在 macOS 为各 Worker 分配独立 `TMPDIR`/`XDG_CACHE_HOME`/`YOAO_CACHE_DIR`/`PYTHONPYCACHEPREFIX` 并镜像 `YOAO_DYLD_FALLBACK_LIBRARY_PATH`，由沙箱内非 SIP `cfg.python -S` `execvp` 恢复 `DYLD_FALLBACK_LIBRARY_PATH` 以跨越 `/usr/bin/sandbox-exec` SIP 剥离（实测沙箱化 `celery-worker-image-pyramid` 内 `import pyvips` 成功）。
+   - `stdio_runner.py` 接入 `official_macos_sandbox`/`third_party_macos_sandbox`（`network="none"`，按 Python 入口最小放行运行库，缺沙箱 fail-closed 503）；`_plugin_uv.py` 接入 `strict_allowlist`（`network="loopback"`、`allow_gpu`、私有 `TMPDIR`）并补充 `VIRTUAL_ENV`/`__PYVENV_LAUNCHER__` 回退以兼容 macOS Framework Python `argv[0]` 重写。
+   - `scripts/dev-bootstrap.py` 补齐 Homebrew `postgresql@16`/`valkey`/`lib` 探测与 macOS `DYLD_FALLBACK_LIBRARY_PATH` 写入及 `detect_libvips` 查找。
+
+### 修复后全量复验结果（macOS arm64）
+
+- **Rust workspace**：`cargo test --workspace --exclude yoao-native-py` **10/10 passed**（`yoao-os` 7 + `yoao-host` 3，含尾 `exec`、`setsid` 孙进程回收与 `kqueue` 父退出实测）；`cargo clippy -p yoao-host --all-targets -- -D warnings` 0 警告；重新编译 `yoao-host` release 与 `yoao_native-0.1.0-cp312-cp312-macosx_11_0_arm64.whl` 并安装验证 `NATIVE_AVAILABLE=True`。
+- **宿主与原生测试**：`scripts/tests/test_d1a_native_and_host.py` **7/7 passed**（native wheel 与纯 Python `ctypes` 回退双跑均通过，1 项 Linux `bwrap` 跳过；实证阻断密钥读取、祖先目录重命名、Docker `AF_UNIX` `connect`、非授权写入并验证 `check_host_environment` 与 `DYLD_FALLBACK_LIBRARY_PATH` 透传）；`scripts/tests/test_yoao_host.py` **10/10 passed**（0 error，0 孤儿进程，2 项 Linux `bwrap` 跳过）；`scripts/tests/test_dev_bootstrap.py` **10/10 passed**。
+- **SDK 与执行器**：`packages/python-sdk/tests/{test_plugin_uv,test_plugin_artifact_cache}.py` **24/24 passed，0 skipped**（native wheel 与纯 Python 回退双跑均通过，原先 5 项 macOS 跳过用例全部转实跑通过）；`apps/training-executor/tests/{test_host_supervisor_guards,test_assignment_state}.py` **5/5 passed**。
+- **格式适配器与沙箱内 `pyvips`**：在一次性隔离 PG16（`:15466`）上运行 `apps/api/tests/test_format_adapter_stdio.py` **10/10 passed，0 skipped**（实证文件拒读、离线回环 `EPERM`、禁止信号杀宿主进程、禁读 `/dev/ttys000` 与 `/opt/homebrew/var`）；沙箱化 `celery-worker-image-pyramid` 实跑 `import pyvips` 返回 `PYVIPS_IN_SANDBOX_OK 8 16`。
+- **静态检查**：`uvx ruff==0.15.22 check` 与 `format --check` 全量修改 Python 文件 0 错误。
+- **仍未闭环边界**：Windows x64 实机验证与队列/Celery 阻断项未变；macOS 发行包仍需在 D3b/D4c 阶段完成 `@rpath` 可重定位构建、LGPL+VideoToolbox FFmpeg、CC0 sRGB ICC、RustFS strip 体积评估及全部 Mach-O 制品 Developer ID 签名与 Apple 公证。

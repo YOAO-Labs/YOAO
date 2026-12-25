@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
 from yoao_inference_contract.paths import YoaoPaths
@@ -335,17 +336,31 @@ def build_manifest_service_env(
         env["PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS"] = str(
             runtime_config.runner_package_root
         )
-        env["XDG_CACHE_HOME"] = str(runtime_config.cache_dir)
-        env["YOAO_CACHE_DIR"] = str(runtime_config.cache_dir)
-        env.setdefault("PYTHONPYCACHEPREFIX", str(runtime_config.cache_dir / "pycache"))
-        env.setdefault(
-            "PLUGIN_CATALOG_CACHE_DIR",
-            str(runtime_config.cache_dir / "plugin-catalog"),
-        )
-        env["UV_CACHE_DIR"] = str(runtime_config.cache_dir / "uv")
-        env["TMPDIR"] = str(runtime_config.tmp_dir)
-        env["TEMP"] = str(runtime_config.tmp_dir)
-        env["TMP"] = str(runtime_config.tmp_dir)
+        if sys.platform == "darwin" and service_name not in {"api", "plugin-deployer"}:
+            worker_cache = runtime_config.cache_dir / service_name
+            worker_tmp = runtime_config.tmp_dir / service_name
+            env["XDG_CACHE_HOME"] = str(worker_cache)
+            env["YOAO_CACHE_DIR"] = str(worker_cache)
+            env["PYTHONPYCACHEPREFIX"] = str(worker_cache / "pycache")
+            env["PLUGIN_CATALOG_CACHE_DIR"] = str(worker_cache / "plugin-catalog")
+            env["UV_CACHE_DIR"] = str(worker_cache / "uv")
+            env["TMPDIR"] = str(worker_tmp)
+            env["TEMP"] = str(worker_tmp)
+            env["TMP"] = str(worker_tmp)
+        else:
+            env["XDG_CACHE_HOME"] = str(runtime_config.cache_dir)
+            env["YOAO_CACHE_DIR"] = str(runtime_config.cache_dir)
+            env.setdefault(
+                "PYTHONPYCACHEPREFIX", str(runtime_config.cache_dir / "pycache")
+            )
+            env.setdefault(
+                "PLUGIN_CATALOG_CACHE_DIR",
+                str(runtime_config.cache_dir / "plugin-catalog"),
+            )
+            env["UV_CACHE_DIR"] = str(runtime_config.cache_dir / "uv")
+            env["TMPDIR"] = str(runtime_config.tmp_dir)
+            env["TEMP"] = str(runtime_config.tmp_dir)
+            env["TMP"] = str(runtime_config.tmp_dir)
 
         deps = runtime_config.dependencies
         if deps.database_url:
@@ -415,6 +430,10 @@ def build_manifest_service_env(
         env["ALEMBIC_AUTO_UPGRADE"] = "false"
     env["YOAO_DISABLE_DOTENV"] = "1"
     env.pop("E2E_SEED_ENABLED", None)
+    if sys.platform == "darwin":
+        dyld_fallback = env.get("DYLD_FALLBACK_LIBRARY_PATH", "").strip()
+        if dyld_fallback:
+            env["YOAO_DYLD_FALLBACK_LIBRARY_PATH"] = dyld_fallback
     env["YOAO_SUPERVISOR_SERVICE"] = service_name
     if launch_id:
         env["YOAO_SUPERVISOR_LAUNCH_ID"] = launch_id

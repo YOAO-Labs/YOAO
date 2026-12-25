@@ -13,7 +13,9 @@ use yoao_os::fs::{
 use yoao_os::lock::{FileLock, LockMode, LockOptions};
 use yoao_os::process::{
     find_launch_descendants as os_find_launch_descendants, host_boot_id as os_host_boot_id,
-    inspect_process as os_inspect_process, terminate_process_tree as os_terminate_process_tree,
+    inspect_process as os_inspect_process, list_processes as os_list_processes,
+    process_cmdline as os_process_cmdline, process_env_var as os_process_env_var,
+    terminate_process_tree as os_terminate_process_tree,
     verify_owned_process as os_verify_owned_process, IdentityCheck,
 };
 use yoao_os::OsError;
@@ -226,6 +228,21 @@ fn find_launch_descendants(launch_id: String, min_start_ticks: Option<u64>) -> V
 }
 
 #[pyfunction]
+fn process_cmdline(pid: u32) -> Vec<String> {
+    os_process_cmdline(pid)
+}
+
+#[pyfunction]
+fn process_env_var(pid: u32, key: String) -> Option<String> {
+    os_process_env_var(pid, &key)
+}
+
+#[pyfunction]
+fn list_processes() -> Vec<(u32, u32, u32)> {
+    os_list_processes()
+}
+
+#[pyfunction]
 #[pyo3(signature = (pid, pgid = None, timeout_ms = 5000))]
 fn terminate_process_tree(pid: u32, pgid: Option<u32>, timeout_ms: u64) -> PyResult<bool> {
     os_terminate_process_tree(pid, pgid, timeout_ms).map_err(map_os_err)
@@ -249,6 +266,9 @@ fn yoao_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(process_identity, m)?)?;
     m.add_function(wrap_pyfunction!(verify_owned_process, m)?)?;
     m.add_function(wrap_pyfunction!(find_launch_descendants, m)?)?;
+    m.add_function(wrap_pyfunction!(process_cmdline, m)?)?;
+    m.add_function(wrap_pyfunction!(process_env_var, m)?)?;
+    m.add_function(wrap_pyfunction!(list_processes, m)?)?;
     m.add_function(wrap_pyfunction!(terminate_process_tree, m)?)?;
     Ok(())
 }

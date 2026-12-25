@@ -52,6 +52,15 @@ def extra_infra_paths(
         DEFAULT_INFRA_DIR / ".pixi" / "envs" / "default" / "bin",
         Path.home() / ".local" / "bin",
     ]
+    if sys.platform == "darwin":
+        candidates.extend(
+            [
+                Path("/opt/homebrew/opt/postgresql@16/bin"),
+                Path("/opt/homebrew/opt/valkey/bin"),
+                Path("/opt/homebrew/bin"),
+                Path("/usr/local/bin"),
+            ]
+        )
     for candidate in candidates:
         if candidate is None:
             continue
@@ -61,6 +70,10 @@ def extra_infra_paths(
             sibling_lib = resolved.parent / "lib"
             if sibling_lib.is_dir() and sibling_lib not in lib_dirs:
                 lib_dirs.append(sibling_lib)
+    if sys.platform == "darwin":
+        for mac_lib in (Path("/opt/homebrew/lib"), Path("/usr/local/lib")):
+            if mac_lib.is_dir() and mac_lib not in lib_dirs:
+                lib_dirs.append(mac_lib)
     return bin_dirs, lib_dirs
 
 
@@ -82,6 +95,12 @@ def build_tool_env(
             if part and part not in ld_parts:
                 ld_parts.append(part)
         env["LD_LIBRARY_PATH"] = os.pathsep.join(ld_parts)
+        if sys.platform == "darwin":
+            dyld_parts = [str(p) for p in lib_dirs]
+            for part in env.get("DYLD_FALLBACK_LIBRARY_PATH", "").split(os.pathsep):
+                if part and part not in dyld_parts:
+                    dyld_parts.append(part)
+            env["DYLD_FALLBACK_LIBRARY_PATH"] = os.pathsep.join(dyld_parts)
     env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
     return env
 
@@ -91,9 +110,12 @@ def _which(name: str, env: Mapping[str, str]) -> str | None:
 
 
 def detect_libvips(env: Mapping[str, str]) -> tuple[bool, str]:
-    for lib_dir in env.get("LD_LIBRARY_PATH", "").split(os.pathsep):
-        if not lib_dir:
-            continue
+    lib_search_dirs: list[str] = []
+    for var_name in ("DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
+        for lib_dir in env.get(var_name, "").split(os.pathsep):
+            if lib_dir and lib_dir not in lib_search_dirs:
+                lib_search_dirs.append(lib_dir)
+    for lib_dir in lib_search_dirs:
         for soname in ("libvips.so.42", "libvips.42.dylib"):
             candidate = Path(lib_dir) / soname
             if candidate.is_file():
@@ -932,6 +954,8 @@ def build_bootstrap_env_updates(
         updates["S3_PROXY_TARGET"] = f"http://127.0.0.1:{s3_port}"
         if env.get("LD_LIBRARY_PATH"):
             updates["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH"]
+        if env.get("DYLD_FALLBACK_LIBRARY_PATH"):
+            updates["DYLD_FALLBACK_LIBRARY_PATH"] = env["DYLD_FALLBACK_LIBRARY_PATH"]
     return updates
 
 

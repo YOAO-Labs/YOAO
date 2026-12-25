@@ -30,9 +30,18 @@ from yoao.plugin_artifact_cache import (
     python_version_satisfies,
     select_target_artifact,
 )
+from yoao_inference_contract.macos_sandbox import (
+    safe_macos_runtime_ro_paths,
+    wrap_macos_strict_allowlist,
+)
 from yoao_inference_contract.os_primitives import (
     host_boot_id as _native_host_boot_id,
     is_unix_root,
+    is_valid_start_ticks as _is_valid_start_ticks,
+    list_processes as _os_list_processes,
+    process_cmdline as _os_process_cmdline,
+    process_env_var as _os_process_env_var,
+    process_identity as _os_process_identity,
     terminate_process_group,
 )
 from yoao_inference_contract.plugin import (
@@ -112,26 +121,15 @@ def _reap_zombie_child(pid: int) -> None:
 
 
 def read_proc_start_ticks(pid: int) -> str | None:
-    """Read Linux /proc/<pid>/stat starttime clock ticks; return None when unavailable."""
+    """Read process creation timestamp/start ticks cross-platform; return None when unavailable."""
     if pid < 1:
         return None
     _reap_zombie_child(pid)
-    stat_path = Path(f"/proc/{pid}/stat")
-    if not stat_path.is_file():
+    ident = _os_process_identity(pid)
+    if not ident.get("alive"):
         return None
-    try:
-        content = stat_path.read_text(encoding="utf-8")
-        rparen = content.rfind(")")
-        if rparen == -1:
-            return None
-        fields = content[rparen + 2 :].split()
-        if not fields or fields[0] == "Z":
-            return None
-        if len(fields) > 19 and fields[19].isascii() and fields[19].isdigit():
-            return fields[19]
-    except OSError:
-        return None
-    return None
+    ticks = ident.get("start_ticks")
+    return str(ticks) if ticks is not None and str(ticks) else None
 
 
 def is_pid_alive(pid: int) -> bool:
@@ -139,68 +137,18 @@ def is_pid_alive(pid: int) -> bool:
     if pid < 1:
         return False
     _reap_zombie_child(pid)
-    proc_root = Path("/proc")
-    if proc_root.is_dir():
-        stat_path = proc_root / str(pid) / "stat"
-        if not stat_path.is_file():
-            return False
-        try:
-            content = stat_path.read_text(encoding="utf-8")
-            rparen = content.rfind(")")
-            if rparen == -1:
-                return False
-            fields = content[rparen + 2 :].split()
-            return bool(fields and fields[0] != "Z")
-        except OSError:
-            return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    return bool(_os_process_identity(pid).get("alive"))
 
 
 def read_proc_cmdline(pid: int) -> list[str]:
-    cmdline_path = Path(f"/proc/{pid}/cmdline")
-    if not cmdline_path.is_file():
+    if pid < 1:
         return []
-    try:
-        raw = cmdline_path.read_bytes()
-        return [
-            part.decode("utf-8", errors="replace")
-            for part in raw.split(b"\x00")
-            if part
-        ]
-    except OSError:
-        return []
+    return _os_process_cmdline(pid)
 
 
 def _scan_proc_table() -> list[tuple[int, int, int]]:
-    """Return active (pid, ppid, pgrp) tuples from /proc excluding zombies."""
-    proc_root = Path("/proc")
-    if not proc_root.is_dir():
-        return []
-    rows: list[tuple[int, int, int]] = []
-    for entry in proc_root.iterdir():
-        if not entry.name.isdigit():
-            continue
-        pid = int(entry.name)
-        _reap_zombie_child(pid)
-        try:
-            content = (entry / "stat").read_text(encoding="utf-8")
-            rparen = content.rfind(")")
-            if rparen == -1:
-                continue
-            fields = content[rparen + 2 :].split()
-            if len(fields) > 2 and fields[0] != "Z":
-                ppid = int(fields[1])
-                pgrp = int(fields[2])
-                rows.append((pid, ppid, pgrp))
-        except (OSError, ValueError):
-            continue
-    return rows
+    """Return active (pid, ppid, pgrp) tuples cross-platform excluding zombies."""
+    return _os_list_processes()
 
 
 def find_process_group_members(pgid: int) -> list[int]:
@@ -915,6 +863,43 @@ def _build_command_for_venv(
 def _sandbox_uv_command(
     argv: list[str], package: Path, venv: Path, data: Path, *, gpu: bool
 ) -> list[str]:
+    for directory in (package, venv, data):
+        if (
+            directory.is_symlink()
+            or not directory.is_absolute()
+            or directory == Path("/")
+        ):
+            raise UvPluginError("uv 插件需要独立的绝对路径目录")
+
+    executable = venv_python_path(venv)
+    python = executable.resolve(strict=True)
+    if not python.is_relative_to("/usr") and not python.is_relative_to(venv):
+        if python.parent.name != "bin" or python.parent.parent == Path("/"):
+            raise UvPluginError("uv 插件解释器缺少独立的运行目录")
+    if executable.is_symlink():
+        target = executable.readlink()
+        if target.is_absolute() and target.parent != python.parent:
+            alias = target.parent.parent
+            if alias.resolve(strict=True) != python.parent.parent:
+                raise UvPluginError("uv 插件解释器链接不属于其 Python 安装目录")
+
+    if sys.platform == "darwin":
+        ro_paths: list[Path] = [package, venv]
+        if not python.is_relative_to(venv):
+            ro_paths.extend(safe_macos_runtime_ro_paths(python))
+        try:
+            return wrap_macos_strict_allowlist(
+                argv,
+                read_only_paths=ro_paths,
+                read_write_paths=[data],
+                network="loopback",
+                allow_gpu=gpu,
+            )
+        except RuntimeError as exc:
+            raise UvPluginError(
+                f"本机 uv 插件需要 macOS Seatbelt 沙箱隔离部署凭据：{exc}"
+            ) from None
+
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise UvPluginError("本机 uv 插件需要 bubblewrap 隔离部署凭据，未找到 bwrap")
@@ -949,27 +934,15 @@ def _sandbox_uv_command(
         command.extend(["--ro-bind", "/sys", "/sys"])
         for device in Path("/dev").glob("nvidia*"):
             command.extend(["--dev-bind", str(device), str(device)])
-    executable = venv_python_path(venv)
-    python = executable.resolve(strict=True)
     if not python.is_relative_to("/usr") and not python.is_relative_to(venv):
-        if python.parent.name != "bin" or python.parent.parent == Path("/"):
-            raise UvPluginError("uv 插件解释器缺少独立的运行目录")
         prefix = str(python.parent.parent)
         command.extend(["--ro-bind", prefix, prefix])
     if executable.is_symlink():
         target = executable.readlink()
         if target.is_absolute() and target.parent != python.parent:
             alias = target.parent.parent
-            if alias.resolve(strict=True) != python.parent.parent:
-                raise UvPluginError("uv 插件解释器链接不属于其 Python 安装目录")
             command.extend(["--symlink", str(python.parent.parent), str(alias)])
     for directory in (package, venv, data):
-        if (
-            directory.is_symlink()
-            or not directory.is_absolute()
-            or directory == Path("/")
-        ):
-            raise UvPluginError("uv 插件需要独立的绝对路径目录")
         command.extend(
             [
                 "--bind" if directory == data else "--ro-bind",
@@ -1017,6 +990,7 @@ def spawn_uv_plugin_process(
     env: dict[str, str] = {
         "PATH": f"{venv_dir / 'bin'}:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(data_dir),
+        "TMPDIR": str(data_dir),
         "VIRTUAL_ENV": str(venv_dir),
         "PYTHONNOUSERSITE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -1100,7 +1074,7 @@ def spawn_uv_plugin_process(
         pgid = None
 
     start_ticks = read_proc_start_ticks(pid)
-    if Path("/proc").is_dir():
+    if Path("/proc").is_dir() or sys.platform == "darwin":
         if start_ticks is None:
             raise UvPluginError("uv_venv 插件进程启动后立即退出，无法记录进程身份")
     elif not is_pid_alive(pid):
@@ -1142,12 +1116,8 @@ def verify_process_identity(
     current_boot = read_host_boot_id()
     if expected_host_boot_id and current_boot and expected_host_boot_id != current_boot:
         return False, "host_rebooted"
-    if Path("/proc").is_dir():
-        if (
-            not expected_start_ticks
-            or not expected_start_ticks.isascii()
-            or not expected_start_ticks.isdigit()
-        ):
+    if Path("/proc").is_dir() or sys.platform == "darwin":
+        if not _is_valid_start_ticks(expected_start_ticks):
             return False, "missing_start_ticks"
         actual_ticks = read_proc_start_ticks(pid)
         if actual_ticks is None:
@@ -1155,8 +1125,8 @@ def verify_process_identity(
         if actual_ticks != expected_start_ticks:
             return False, "pid_reused"
     else:
-        if expected_start_ticks is not None and (
-            not expected_start_ticks.isascii() or not expected_start_ticks.isdigit()
+        if expected_start_ticks is not None and not _is_valid_start_ticks(
+            expected_start_ticks
         ):
             return False, "invalid_start_ticks"
         if not is_pid_alive(pid):
@@ -1174,8 +1144,34 @@ def verify_process_identity(
     if cmdline and expected_venv_path:
         joined = " ".join(cmdline)
         if expected_venv_path not in joined:
-            return False, "cmdline_mismatch"
+            if not _process_env_matches_venv(pid, expected_venv_path):
+                return False, "cmdline_mismatch"
     return True, "running"
+
+
+def _process_env_matches_venv(pid: int, expected_venv_path: str) -> bool:
+    """Fallback for macOS Framework Python launchers that rewrite argv[0] on re-exec."""
+    try:
+        expected_real = Path(os.path.realpath(expected_venv_path))
+    except OSError:
+        expected_real = Path(expected_venv_path)
+    venv_env = _os_process_env_var(pid, "VIRTUAL_ENV")
+    if venv_env:
+        try:
+            if Path(os.path.realpath(venv_env)) == expected_real:
+                return True
+        except OSError:
+            if venv_env == expected_venv_path:
+                return True
+    launcher_env = _os_process_env_var(pid, "__PYVENV_LAUNCHER__")
+    if launcher_env:
+        try:
+            if Path(os.path.realpath(launcher_env)).is_relative_to(expected_real):
+                return True
+        except (OSError, ValueError):
+            if launcher_env.startswith(expected_venv_path):
+                return True
+    return False
 
 
 def uv_process_group_exited(
@@ -1206,7 +1202,7 @@ def uv_process_group_exited(
 
 
 def _leader_matches_expected(pid: int, expected_start_ticks: str | None) -> bool:
-    if Path("/proc").is_dir():
+    if Path("/proc").is_dir() or sys.platform == "darwin":
         return (
             expected_start_ticks is not None
             and read_proc_start_ticks(pid) == expected_start_ticks

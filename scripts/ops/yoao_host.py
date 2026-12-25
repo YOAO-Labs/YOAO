@@ -24,17 +24,25 @@ if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
     sys.path.insert(0, str(_SDK_SRC))
 
 try:
+    from yoao_inference_contract.macos_sandbox import (  # noqa: E402
+        probe_macos_sandbox,
+        wrap_macos_deny_secrets,
+    )
     from yoao_inference_contract.os_primitives import (  # noqa: E402
         FileLockHandle,
         acquire_file_lock,
         atomic_write_text,
         check_owner_matches_current_user,
         current_uid,
+        find_launch_descendants,
         is_unix_root,
+        parse_start_ticks_int,
         process_identity,
         terminate_process_group,
     )
 except ImportError:
+    probe_macos_sandbox = None  # type: ignore[assignment]
+    wrap_macos_deny_secrets = None  # type: ignore[assignment]
 
     class FileLockHandle:  # type: ignore[no-redef]
         def __init__(self, fd: int) -> None:
@@ -95,6 +103,14 @@ except ImportError:
 
     def process_identity(pid: int) -> dict[str, object]:  # type: ignore[misc]
         return {"pid": pid, "alive": False, "start_ticks": None}
+
+    def parse_start_ticks_int(raw: str | None) -> int | None:  # type: ignore[misc]
+        return int(raw) if raw and raw.isdigit() else None
+
+    def find_launch_descendants(
+        launch_id: str, min_start_ticks: int | None = None
+    ) -> list[int]:  # type: ignore[misc]
+        return []
 
     def terminate_process_group(
         pid: int, *, pgid: int | None = None, sig: int | None = None
@@ -186,19 +202,25 @@ def _process_start_ticks(pid: int) -> str | None:
     except (ChildProcessError, PermissionError, OSError):
         pass
     stat_path = Path(f"/proc/{pid}/stat")
-    if not stat_path.is_file():
+    if stat_path.is_file():
+        try:
+            content = stat_path.read_text(encoding="utf-8")
+            rparen = content.rfind(")")
+            if rparen != -1:
+                fields = content[rparen + 2 :].split()
+                if fields and fields[0] == "Z":
+                    return None
+                if len(fields) > 19 and fields[19].isascii() and fields[19].isdigit():
+                    return fields[19]
+        except OSError:
+            return None
         return None
-    try:
-        content = stat_path.read_text(encoding="utf-8")
-        rparen = content.rfind(")")
-        if rparen != -1:
-            fields = content[rparen + 2 :].split()
-            if fields and fields[0] == "Z":
-                return None
-            if len(fields) > 19 and fields[19].isascii() and fields[19].isdigit():
-                return fields[19]
-    except OSError:
-        return None
+    if not Path("/proc").is_dir():
+        info = process_identity(pid)
+        if not info.get("alive"):
+            return None
+        ticks = info.get("start_ticks")
+        return str(ticks) if ticks is not None and str(ticks) else None
     return None
 
 
@@ -241,9 +263,14 @@ def is_owned_process_alive(
         info = process_identity(record.pid)
         if not info.get("alive"):
             return False
-        if record.start_ticks and info.get("start_ticks"):
-            return str(info["start_ticks"]) == record.start_ticks
-        return False
+        if not record.start_ticks or not info.get("start_ticks"):
+            return False
+        if str(info["start_ticks"]) != record.start_ticks:
+            return False
+        if record.launch_id and info.get("launch_id"):
+            if str(info["launch_id"]) != record.launch_id:
+                return False
+        return True
 
 
 def _owned_launch_descendant_pids(
@@ -251,21 +278,26 @@ def _owned_launch_descendant_pids(
     *,
     expected_launch_id: str | None = None,
 ) -> list[int]:
-    proc_root = Path("/proc")
-    if not proc_root.is_dir():
-        return []
     min_ticks_by_launch: dict[str, int] = {}
     for rec in records:
-        if not rec.launch_id or not rec.start_ticks.isdigit():
+        if not rec.launch_id:
             continue
         if expected_launch_id is not None and rec.launch_id != expected_launch_id:
             continue
-        ticks_val = int(rec.start_ticks)
+        ticks_val = parse_start_ticks_int(rec.start_ticks)
+        if ticks_val is None:
+            continue
         prev = min_ticks_by_launch.get(rec.launch_id)
         if prev is None or ticks_val < prev:
             min_ticks_by_launch[rec.launch_id] = ticks_val
     if not min_ticks_by_launch:
         return []
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        found_set: set[int] = set()
+        for lid, min_t in min_ticks_by_launch.items():
+            found_set.update(find_launch_descendants(lid, min_start_ticks=min_t))
+        return sorted(found_set)
     self_pid = os.getpid()
     found: list[int] = []
     try:
@@ -338,7 +370,12 @@ def build_service_env(
 
 def _private_home_dirs(env: Mapping[str, str]) -> set[Path]:
     homes = {Path.home(), Path(env.get("HOME") or Path.home())}
-    return {home / name for home in homes for name in (".ssh", ".docker")}
+    names = (
+        (".ssh", ".docker", ".orbstack", ".colima", ".rd")
+        if sys.platform == "darwin"
+        else (".ssh", ".docker")
+    )
+    return {home / name for home in homes for name in names}
 
 
 def _needs_private_mounts(cfg: RuntimeConfig, env: Mapping[str, str]) -> bool:
@@ -363,6 +400,7 @@ def _needs_private_mounts(cfg: RuntimeConfig, env: Mapping[str, str]) -> bool:
             cfg.secrets_dir,
             *_private_home_dirs(env),
             Path("/run/docker.sock"),
+            Path("/var/run/docker.sock"),
         )
     )
 
@@ -420,6 +458,154 @@ def _worker_mounts(
             args.extend(("--ro-bind", str(path), str(path)))
 
 
+def _macos_service_argv(
+    command: HostServiceCommand,
+    cfg: RuntimeConfig,
+    base_env: Mapping[str, str],
+    scoped_env: Mapping[str, str],
+) -> tuple[str, ...]:
+    if wrap_macos_deny_secrets is None:
+        raise HostSupervisorError(
+            "host_isolation",
+            "Shared Host credentials on macOS require yoao_inference_contract.macos_sandbox.",
+        )
+
+    hidden: set[Path] = {
+        cfg.env_file,
+        cfg.data_dir / "keys" / "master.key",
+        cfg.program_dir / ".env",
+        cfg.program_dir / ".env.local",
+    }
+    if selected := base_env.get("YOAO_MASTER_KEY_FILE", "").strip():
+        hidden.add(Path(command.cwd) / selected)
+
+    manifest = load_runtime_manifest(cfg)
+    allow_read: list[Path] = []
+    allow_write: list[Path] = []
+    deny_rw: list[Path] = [*hidden]
+    deny_write: list[Path] = []
+    hard_deny: list[Path] = [cfg.data_dir / "keys", *hidden]
+
+    for key in manifest.ROLE_CREDENTIALS.keys() & scoped_env.keys():
+        path = Path(scoped_env[key])
+        if (
+            cfg.derived_capabilities_dir.is_symlink()
+            or path.parent.is_symlink()
+            or path.is_symlink()
+        ):
+            raise HostSupervisorError(command.name, f"Invalid role credential: {path}")
+        allow_read.append(path.parent)
+
+    is_deployer = command.name == "plugin-deployer"
+    if is_deployer:
+        deny_rw.append(cfg.derived_capabilities_dir)
+        for private in ("keys", "training", "infra", "host/celery"):
+            deny_rw.append(cfg.data_dir / private)
+    else:
+        private_homes = list(_private_home_dirs(base_env))
+        docker_sockets = [
+            Path("/run/docker.sock"),
+            Path("/var/run/docker.sock"),
+        ]
+        deny_rw.extend(private_homes)
+        hard_deny.extend(private_homes)
+        deny_rw.extend(docker_sockets)
+        hard_deny.extend(docker_sockets)
+        deny_rw.extend(
+            (
+                cfg.path,
+                cfg.data_dir / "keys",
+                cfg.data_dir / "control" / "plugin-deployer",
+                cfg.derived_capabilities_dir,
+                cfg.secrets_dir,
+            )
+        )
+        docker_host = base_env.get("DOCKER_HOST", "")
+        if docker_host.startswith("unix:///"):
+            sock = Path(docker_host.removeprefix("unix://"))
+            deny_rw.append(sock)
+            hard_deny.append(sock)
+        for key in ("YOAO_DEPLOYER_CAP_FILE", "PLUGIN_DEPLOYER_NODE_CREDENTIAL_FILE"):
+            if selected := base_env.get(key, "").strip():
+                p = Path(command.cwd) / selected
+                deny_rw.append(p)
+                hard_deny.append(p)
+
+        deny_write.extend((cfg.data_dir, cfg.derived_capabilities_dir, cfg.secrets_dir))
+        allow_read.append(cfg.tool_shim_dir)
+
+        for parent in (cfg.cache_dir, cfg.tmp_dir):
+            private_dir = parent / command.name
+            private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            allow_write.append(private_dir)
+
+        if command.name == "celery-beat":
+            schedule_dir = cfg.beat_schedule.parent
+            if schedule_dir.is_symlink() or cfg.state_dir.is_symlink():
+                raise HostSupervisorError(
+                    command.name, "Invalid Beat schedule directory"
+                )
+            schedule_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            allow_write.append(schedule_dir)
+
+        for name in ("analytics", "control/backend-manager", "media"):
+            path = cfg.data_dir / name
+            if path.parent.is_symlink() or path.is_symlink():
+                raise HostSupervisorError(
+                    command.name, f"Invalid worker directory: {path}"
+                )
+            if name == "media" and not path.is_dir():
+                continue
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            allow_write.append(path)
+
+        for key, value in scoped_env.items():
+            if not key.endswith("_FILE") or not value:
+                continue
+            path = Path(value)
+            if (
+                path.parent == cfg.secrets_dir
+                and path.is_file()
+                and not path.is_symlink()
+            ):
+                allow_read.append(path)
+
+    inner_argv = list(command.argv)
+    if (
+        scoped_env.get("YOAO_DYLD_FALLBACK_LIBRARY_PATH", "").strip()
+        and cfg.python.is_file()
+    ):
+        inner_argv = [
+            str(cfg.python),
+            "-S",
+            "-c",
+            (
+                "import os, sys; "
+                "v = os.environ.pop('YOAO_DYLD_FALLBACK_LIBRARY_PATH', '').strip(); "
+                "v and os.environ.setdefault('DYLD_FALLBACK_LIBRARY_PATH', v); "
+                "os.execvp(sys.argv[1], sys.argv[1:])"
+            ),
+            *inner_argv,
+        ]
+
+    try:
+        wrapped = wrap_macos_deny_secrets(
+            inner_argv,
+            deny_read_write_paths=deny_rw,
+            deny_write_paths=deny_write,
+            allow_read_paths=allow_read,
+            allow_write_paths=allow_write,
+            hard_deny_paths=hard_deny,
+            network="allow",
+            read_only_root=not is_deployer,
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HostSupervisorError(
+            "host_isolation", f"macOS Seatbelt isolation failed: {exc}"
+        ) from None
+    return tuple(wrapped)
+
+
 def service_argv(
     command: HostServiceCommand,
     cfg: RuntimeConfig | None,
@@ -430,6 +616,8 @@ def service_argv(
 ) -> tuple[str, ...]:
     if cfg is None or command.name == "api" or not _needs_private_mounts(cfg, base_env):
         return command.argv
+    if sys.platform == "darwin":
+        return _macos_service_argv(command, cfg, base_env, scoped_env)
 
     args = _bubblewrap()
     if not detached:
@@ -1018,32 +1206,42 @@ def check_host_environment(
             f"program={cfg.program_dir} data={cfg.data_dir} cache={cfg.cache_dir} tmp={cfg.tmp_dir}",
         )
         if _needs_private_mounts(cfg, env_map):
-            try:
-                sandbox = subprocess.run(
-                    [
-                        *_bubblewrap(),
-                        "--unshare-pid",
-                        "--ro-bind",
-                        "/",
-                        "/",
-                        "--proc",
-                        "/proc",
-                        "--",
-                        "/bin/true",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=False,
-                )
+            if sys.platform == "darwin":
+                macos_ok = probe_macos_sandbox is not None and probe_macos_sandbox()
                 record(
                     "host_isolation",
-                    sandbox.returncode == 0,
-                    sandbox.stderr.strip()
-                    or "bubblewrap user, PID and mount namespaces",
+                    macos_ok,
+                    "macOS Seatbelt (/usr/bin/sandbox-exec) role-scoped sandbox"
+                    if macos_ok
+                    else "macOS Seatbelt sandbox (/usr/bin/sandbox-exec) unavailable or failed enforcement probe",
                 )
-            except (HostSupervisorError, OSError, subprocess.TimeoutExpired) as exc:
-                record("host_isolation", False, str(exc))
+            else:
+                try:
+                    sandbox = subprocess.run(
+                        [
+                            *_bubblewrap(),
+                            "--unshare-pid",
+                            "--ro-bind",
+                            "/",
+                            "/",
+                            "--proc",
+                            "/proc",
+                            "--",
+                            "/bin/true",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    record(
+                        "host_isolation",
+                        sandbox.returncode == 0,
+                        sandbox.stderr.strip()
+                        or "bubblewrap user, PID and mount namespaces",
+                    )
+                except (HostSupervisorError, OSError, subprocess.TimeoutExpired) as exc:
+                    record("host_isolation", False, str(exc))
         py_ok = cfg.python.is_file() and os.access(cfg.python, os.X_OK)
         record("python_bin", py_ok, str(cfg.python))
         uv_ok = cfg.uv is not None and cfg.uv.is_file() and os.access(cfg.uv, os.X_OK)

@@ -366,6 +366,7 @@ async def test_stdio_runner_isolation_fails_closed_without_sandbox(
         "app.services.mask_formats.stdio_runner._probe_unshare_net", lambda: False
     )
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_BWRAP", "1")
+    monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_MACOS_SANDBOX", "1")
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", "1")
     reset_isolation_probe_cache()
     try:
@@ -393,6 +394,7 @@ async def test_stdio_runner_isolation_fails_closed_without_sandbox(
         assert exc_iso.value.status_code == 503
     finally:
         monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_BWRAP", raising=False)
+        monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_MACOS_SANDBOX", raising=False)
         monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", raising=False)
         reset_isolation_probe_cache()
 
@@ -404,9 +406,12 @@ async def test_stdio_runner_third_party_executes_inside_bwrap_when_available(
     info_live = probe_isolation_environment()
     if not (
         info_live.third_party_available
-        and info_live.third_party_backend == "third_party_bwrap"
+        and info_live.third_party_backend
+        in {"third_party_bwrap", "third_party_macos_sandbox"}
     ):
-        pytest.skip("host does not provide working bubblewrap (bwrap) sandbox")
+        pytest.skip(
+            "host does not provide working local sandbox (bwrap or macOS Seatbelt)"
+        )
 
     artifacts_dir = tmp_path / "artifacts"
     artifacts_dir.mkdir()
@@ -770,3 +775,94 @@ async def test_host_runner_delegation_stages_files_in_shared_operations_dir(
     assert stdout_path.is_file()
     assert (output_dir / "exported.json").read_text(encoding="utf-8") == "{}"
     assert not (ops_dir / str(observed_payload["run_dir"])).exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt enforcement test")
+@pytest.mark.asyncio
+async def test_stdio_runner_macos_seatbelt_blocks_secrets_and_network(
+    tmp_path: Path, monkeypatch
+):
+    artifacts_dir = tmp_path / "artifacts"
+    artifacts_dir.mkdir()
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
+    secret_file = tmp_path / "host_master.key"
+    secret_file.write_text("TOP-SECRET-HOST-KEY", encoding="utf-8")
+
+    probe_adapter = f"""\
+import errno, json, os, pathlib, socket, sys
+
+meta = json.loads(sys.stdin.readline())
+for line in sys.stdin:
+    if line.strip() and json.loads(line)["type"] == "end":
+        break
+
+try:
+    pathlib.Path({str(secret_file.resolve())!r}).read_text(encoding="utf-8")
+    raise SystemExit("SECRET_LEAKED")
+except PermissionError:
+    pass
+
+# Offline EPERM check on loopback bind & connect (network="none")
+for fn in (
+    lambda s: s.bind(("127.0.0.1", 0)),
+    lambda s: s.connect(("127.0.0.1", 1)),
+):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        fn(s)
+        raise SystemExit("NETWORK_LEAKED")
+    except PermissionError as exc:
+        if exc.errno != errno.EPERM:
+            raise SystemExit(f"UNEXPECTED_ERRNO:{{exc.errno}}")
+    finally:
+        s.close()
+
+# External host process signaling must be blocked
+try:
+    os.kill(os.getppid(), 0)
+    raise SystemExit("SIGNAL_LEAKED")
+except PermissionError as exc:
+    if exc.errno != errno.EPERM:
+        raise SystemExit(f"SIGNAL_ERRNO:{{exc.errno}}")
+
+# /dev/ttys000 must not be readable
+if os.path.exists("/dev/ttys000"):
+    try:
+        fd = os.open("/dev/ttys000", os.O_RDONLY | os.O_NONBLOCK)
+        os.close(fd)
+        raise SystemExit("TTYS_LEAKED")
+    except PermissionError:
+        pass
+
+# /opt/homebrew/var (databases) must not be readable
+if os.path.isdir("/opt/homebrew/var"):
+    try:
+        os.listdir("/opt/homebrew/var")
+        raise SystemExit("HOMEBREW_VAR_LEAKED")
+    except PermissionError:
+        pass
+
+sys.stdout.write(json.dumps({{"type": "end", "summary": {{"item_count": 0}}}}) + "\\n")
+"""
+    inst_id, rel, digest = _commit_test_adapter(
+        tmp_path, artifacts_dir, probe_adapter, "macos_sbx_adversarial"
+    )
+    sample_in = tmp_path / "in.json"
+    sample_in.write_text("[]", encoding="utf-8")
+
+    reset_isolation_probe_cache()
+    items = await run_stdio_parse_import(
+        source_tier="third_party",
+        installation_id=inst_id,
+        artifact_path=rel,
+        artifact_sha256=digest,
+        entrypoint=["python3", "adapter.py"],
+        format_id="macos-sbx-fmt",
+        media_type="image",
+        staged_local_path=sample_in,
+        staged_sha256=hashlib.sha256(sample_in.read_bytes()).hexdigest(),
+        mapping={},
+        options={},
+        artifacts_base_dir=artifacts_dir,
+    )
+    assert items == []

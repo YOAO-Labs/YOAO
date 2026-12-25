@@ -104,6 +104,15 @@ enum Commands {
         #[arg(long, default_value_t = 10000)]
         timeout_ms: u64,
     },
+    /// Watch a parent process via kernel exit events and stop all owned services when it exits
+    WatchParent {
+        #[arg(long)]
+        parent_pid: u32,
+        #[arg(long)]
+        parent_start_ticks: Option<String>,
+        #[arg(long, default_value_t = 10000)]
+        timeout_ms: u64,
+    },
 }
 
 fn load_plan(cli: &Cli, compact: bool) -> Result<LaunchPlan, SupervisorError> {
@@ -177,6 +186,18 @@ fn run(cli: Cli) -> Result<i32, SupervisorError> {
             let (state_dir, slot) = resolve_state_dir(&cli, None)?;
             let sup = NativeSupervisor::new(state_dir, slot)?;
             let report = sup.down(timeout_ms)?;
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            Ok(if report.ok { 0 } else { 1 })
+        }
+        Commands::WatchParent {
+            parent_pid,
+            ref parent_start_ticks,
+            timeout_ms,
+        } => {
+            let (state_dir, slot) = resolve_state_dir(&cli, None)?;
+            let sup = NativeSupervisor::new(state_dir, slot)?;
+            let report =
+                sup.watch_parent(parent_pid, parent_start_ticks.as_deref(), timeout_ms)?;
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
             Ok(if report.ok { 0 } else { 1 })
         }

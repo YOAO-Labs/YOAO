@@ -237,6 +237,42 @@ class DevBootstrapTests(unittest.TestCase):
             self.assertNotIn("S3_PROXY_TARGET", compose_updates)
             self.assertEqual(compose_updates["SSH_KNOWN_HOSTS_FILE"], str(known_hosts))
 
+    def test_macos_dyld_fallback_library_path_propagates_and_detects_libvips(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            lib_dir = root / "lib"
+            bin_dir.mkdir()
+            lib_dir.mkdir()
+            fake_dylib = lib_dir / "libvips.42.dylib"
+            fake_dylib.write_bytes(b"")
+
+            with patch.object(BOOTSTRAP.sys, "platform", "darwin"):
+                tool_env = BOOTSTRAP.build_tool_env(
+                    {"PATH": "/usr/bin"},
+                    infra_bin_dir=bin_dir,
+                )
+            self.assertIn(str(lib_dir), tool_env["DYLD_FALLBACK_LIBRARY_PATH"])
+            ok, detail = BOOTSTRAP.detect_libvips(
+                {"DYLD_FALLBACK_LIBRARY_PATH": str(lib_dir)}
+            )
+            self.assertTrue(ok)
+            self.assertEqual(detail, str(fake_dylib))
+
+            updates = BOOTSTRAP.build_bootstrap_env_updates(
+                mode="host",
+                data_dir=root / "data",
+                pg_port=15432,
+                redis_port=16379,
+                s3_port=19000,
+                api_port=18000,
+                env={"DYLD_FALLBACK_LIBRARY_PATH": str(lib_dir)},
+                host_known_hosts=root / "missing",
+            )
+            self.assertEqual(updates["DYLD_FALLBACK_LIBRARY_PATH"], str(lib_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use yoao_os::fs::ensure_private_dir;
 use yoao_os::lock::FileLock;
 use yoao_os::process::{
-    find_launch_descendants, host_boot_id, inspect_process, terminate_process_tree,
+    collect_process_tree_descendants, find_launch_descendants, host_boot_id, inspect_process,
+    inspect_process_no_reap, parse_start_ticks_u64, terminate_process_tree, wait_for_pid_exit,
 };
 
 use crate::plan::{LaunchPlan, ServicePlanEntry};
@@ -243,7 +244,7 @@ impl NativeSupervisor {
                 let log_path = self.logs_dir.join(format!("{}.log", svc.name));
                 let spawned = spawn_managed_service(svc, &log_path, &launch_id)?;
                 let pid = spawned.child.id();
-                let ident = inspect_process(pid);
+                let ident = inspect_process_no_reap(pid);
                 started.insert(
                     svc.name.clone(),
                     ManagedProcessReceipt {
@@ -267,20 +268,69 @@ impl NativeSupervisor {
             let deadline = Instant::now() + grace;
             loop {
                 for (name, spawned) in &mut children {
-                    if let Ok(Some(status)) = spawned.child.try_wait() {
-                        let log_path = started
-                            .get(name)
-                            .map(|r| r.log_path.as_str())
-                            .unwrap_or("");
-                        return Err(SupervisorError::StartupFailed(format!(
-                            "service {name:?} exited immediately during startup (status={status}, log={log_path})"
-                        )));
+                    let log_path = started
+                        .get(name)
+                        .map(|r| r.log_path.as_str())
+                        .unwrap_or("");
+                    match spawned.child.try_wait() {
+                        Ok(Some(status)) => {
+                            return Err(SupervisorError::StartupFailed(format!(
+                                "service {name:?} exited immediately during startup (status={status}, log={log_path})"
+                            )));
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            return Err(SupervisorError::StartupFailed(format!(
+                                "service {name:?} wait status lost during startup ({err}, log={log_path})"
+                            )));
+                        }
                     }
                 }
                 if Instant::now() >= deadline {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(25));
+            }
+            // Re-snapshot settled identity after startup grace while `Child` handles are
+            // still un-reaped so PID reuse is impossible. Require unchanged `start_ticks`
+            // and refresh only `exe_path` and `pgid` (handles tail-exec launchers like
+            // macOS `/bin/sh -c "...; sleep 30"` exec'ing `/bin/sleep`).
+            for (name, rec) in &mut started {
+                if let Some(spawned) = children.get_mut(name) {
+                    match spawned.child.try_wait() {
+                        Ok(Some(status)) => {
+                            return Err(SupervisorError::StartupFailed(format!(
+                                "service {name:?} exited before receipt snapshot (status={status}, log={})",
+                                rec.log_path
+                            )));
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            return Err(SupervisorError::StartupFailed(format!(
+                                "service {name:?} wait status lost before receipt snapshot ({err}, log={})",
+                                rec.log_path
+                            )));
+                        }
+                    }
+                }
+                let settled = inspect_process_no_reap(rec.pid);
+                if !settled.alive {
+                    return Err(SupervisorError::StartupFailed(format!(
+                        "service {name:?} exited before receipt snapshot (log={})",
+                        rec.log_path
+                    )));
+                }
+                match (rec.start_ticks.as_deref(), settled.start_ticks.as_deref()) {
+                    (Some(initial), Some(current_ticks)) if initial == current_ticks => {}
+                    (initial, current_ticks) => {
+                        return Err(SupervisorError::StartupFailed(format!(
+                            "service {name:?} process identity changed during startup grace (initial={initial:?}, settled={current_ticks:?}, log={})",
+                            rec.log_path
+                        )));
+                    }
+                }
+                rec.pgid = settled.pgid.or(rec.pgid);
+                rec.exe_path = settled.exe_path.or(rec.exe_path.take());
             }
             Ok(())
         })();
@@ -407,20 +457,15 @@ impl NativeSupervisor {
         let mut unverifiable = Vec::new();
         let mut leftover_owned = Vec::new();
         let mut min_ticks: Option<u64> = None;
+        let mut owned_alive: Vec<(String, &ManagedProcessReceipt)> = Vec::new();
 
         for (name, rec) in &receipt.processes {
-            if let Some(t) = rec.start_ticks.as_deref().and_then(|s| s.parse::<u64>().ok()) {
+            if let Some(t) = rec.start_ticks.as_deref().and_then(parse_start_ticks_u64) {
                 min_ticks = Some(min_ticks.map_or(t, |cur| cur.min(t)));
             }
             match reconcile_process(&receipt, rec, cur_boot.as_deref()) {
                 ProcessReconcileState::AliveOwned => {
-                    let gone = terminate_process_tree(rec.pid, rec.pgid, timeout_ms)
-                        .map_err(SupervisorError::Os)?;
-                    if gone {
-                        stopped.push(name.clone());
-                    } else {
-                        leftover_owned.push(name.clone());
-                    }
+                    owned_alive.push((name.clone(), rec));
                 }
                 ProcessReconcileState::PidReused => {
                     // Never kill an unrelated process whose PID was reused!
@@ -433,13 +478,63 @@ impl NativeSupervisor {
             }
         }
 
-        let mut leftover_descendants = Vec::new();
+        // Snapshot transitive descendants BEFORE killing parents while ppid links are intact.
+        // Captures detached `setsid` grandchildren even if the OS strips env vars from system binaries.
+        let owned_pids: Vec<u32> = owned_alive.iter().map(|(_, rec)| rec.pid).collect();
+        let owned_pgids: Vec<u32> = owned_alive
+            .iter()
+            .filter_map(|(_, rec)| rec.pgid)
+            .collect();
+        let mut pre_descendants: BTreeMap<u32, Option<String>> = BTreeMap::new();
+        for dpid in collect_process_tree_descendants(&owned_pids, &owned_pgids) {
+            let ident = inspect_process(dpid);
+            if ident.alive {
+                pre_descendants.insert(dpid, ident.start_ticks);
+            }
+        }
+
+        for (name, rec) in owned_alive {
+            let gone = terminate_process_tree(rec.pid, rec.pgid, timeout_ms)
+                .map_err(SupervisorError::Os)?;
+            if gone {
+                stopped.push(name);
+            } else {
+                leftover_owned.push(name);
+            }
+        }
+
+        let mut descendant_targets: BTreeMap<u32, Option<String>> = pre_descendants;
         if let Some(ref launch_id) = receipt.launch_id {
-            let desc = find_launch_descendants(launch_id, min_ticks);
-            for pid in desc {
-                let gone = terminate_process_tree(pid, None, 2000).unwrap_or(false);
-                if !gone {
-                    leftover_descendants.push(pid);
+            for pid in find_launch_descendants(launch_id, min_ticks) {
+                descendant_targets
+                    .entry(pid)
+                    .or_insert_with(|| inspect_process(pid).start_ticks);
+            }
+        }
+
+        let mut leftover_descendants = Vec::new();
+        for (pid, expected_ticks) in descendant_targets {
+            let cur = inspect_process(pid);
+            if !cur.alive {
+                continue;
+            }
+            match (expected_ticks.as_deref(), cur.start_ticks.as_deref()) {
+                (Some(exp), Some(obs)) if exp == obs => {
+                    let gone = terminate_process_tree(pid, cur.pgid, 2000).unwrap_or(false);
+                    if !gone {
+                        leftover_descendants.push(pid);
+                    }
+                }
+                (Some(_), Some(_)) => {
+                    // PID was reused by an unrelated process; never signal it.
+                    continue;
+                }
+                _ => {
+                    // Fail closed when descendant creation identity cannot be proven.
+                    unverifiable.push(format!(
+                        "descendant pid {pid}: start_ticks unverifiable before termination"
+                    ));
+                    continue;
                 }
             }
         }
@@ -469,6 +564,19 @@ impl NativeSupervisor {
             leftover_owned_processes: leftover_owned,
             leftover_descendant_pids: leftover_descendants,
         })
+    }
+
+    /// Watch `parent_pid` using kernel exit events (`kqueue` on macOS, `pidfd` on Linux,
+    /// `WaitForSingleObject` on Windows) and tear down managed services + descendants
+    /// as soon as the parent exits or dies.
+    pub fn watch_parent(
+        &self,
+        parent_pid: u32,
+        parent_start_ticks: Option<&str>,
+        timeout_ms: u64,
+    ) -> Result<DownReport, SupervisorError> {
+        wait_for_pid_exit(parent_pid, parent_start_ticks).map_err(SupervisorError::Os)?;
+        self.down(timeout_ms)
     }
 }
 
@@ -757,6 +865,90 @@ mod tests {
         unverified.save(&state_dir.join("receipt.json")).unwrap();
         let blocked_up = sup.up(&plan, 100);
         assert!(matches!(blocked_up, Err(SupervisorError::IdentityLocked(_))));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reaps_detached_setsid_grandchild_and_cleans_up_on_parent_exit() {
+        let tmp = std::env::temp_dir().join(format!("yoao-host-watch-{}", uuid::Uuid::new_v4()));
+        let state_dir = tmp.join("host");
+        let cwd = tmp.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let gc_pid_file = tmp.join("grandchild.pid");
+        let mut env = BTreeMap::new();
+        env.insert("PATH".into(), "/usr/bin:/bin".into());
+
+        // Spawn a Python child that creates a detached `setsid` grandchild and records its PID.
+        let python = "/usr/bin/python3";
+        if !Path::new(python).is_file() {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return;
+        }
+        let child_script = format!(
+            "import subprocess, time; p = subprocess.Popen(['/bin/sleep', '45'], start_new_session=True); open({:?}, 'w').write(str(p.pid)); time.sleep(45)",
+            gc_pid_file.to_string_lossy()
+        );
+
+        let plan = LaunchPlan {
+            schema_version: 1,
+            service_slot: "watch-slot".to_string(),
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            bind_host: "127.0.0.1".to_string(),
+            config_path: None,
+            allow_custom_service_names: false,
+            services: vec![ServicePlanEntry {
+                name: "api".to_string(),
+                argv: vec![python.to_string(), "-c".to_string(), child_script],
+                cwd: cwd.to_string_lossy().into_owned(),
+                port: None,
+                singleton: true,
+                env,
+            }],
+        };
+
+        let sup = NativeSupervisor::new(state_dir.clone(), "watch-slot".to_string()).unwrap();
+        let up = sup.up(&plan, 250).unwrap();
+        assert!(up.ok);
+
+        let mut gc_pid = 0u32;
+        for _ in 0..40 {
+            if let Ok(raw) = std::fs::read_to_string(&gc_pid_file) {
+                if let Ok(parsed) = raw.trim().parse::<u32>() {
+                    gc_pid = parsed;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(gc_pid > 0, "grandchild PID was not written");
+        assert!(inspect_process(gc_pid).alive, "detached grandchild should be alive");
+
+        // Spawn a dummy parent process and watch its exit in another thread.
+        let mut parent = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let parent_pid = parent.id();
+        let parent_ticks = inspect_process(parent_pid).start_ticks;
+
+        let watch_state_dir = state_dir.clone();
+        let watcher = std::thread::spawn(move || {
+            let wsup = NativeSupervisor::new(watch_state_dir, "watch-slot".to_string()).unwrap();
+            wsup.watch_parent(parent_pid, parent_ticks.as_deref(), 3000)
+                .unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(80));
+
+        // Force-kill the watched parent (SIGKILL) and ensure watcher reaps service + detached grandchild.
+        let _ = parent.kill();
+        let _ = parent.wait();
+        let report = watcher.join().unwrap();
+        assert!(report.ok, "watch_parent down report not ok: {:?}", report);
+        assert_eq!(report.stopped, vec!["api".to_string()]);
+        assert!(
+            !inspect_process(gc_pid).alive,
+            "detached setsid grandchild pid {gc_pid} leaked after parent death"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

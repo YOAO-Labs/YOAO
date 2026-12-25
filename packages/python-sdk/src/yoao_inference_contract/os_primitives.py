@@ -11,13 +11,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+import ctypes
+import ctypes.util
 import os
 from pathlib import Path
 import shutil
 import signal
 import stat
+import struct
+import sys
 import tempfile
 from typing import Any
+import uuid
 
 try:
     import yoao_native as _native  # type: ignore[import-not-found]
@@ -357,6 +362,248 @@ def find_tool(
     return Path(found_path) if found_path else None
 
 
+def is_valid_start_ticks(raw: str | None) -> bool:
+    """Return True if raw is a valid integer or macOS `sec.usec` creation timestamp."""
+    if not raw or not isinstance(raw, str) or not raw.isascii():
+        return False
+    if "." in raw:
+        parts = raw.split(".")
+        return (
+            len(parts) == 2
+            and parts[0].isdigit()
+            and parts[1].isdigit()
+            and int(parts[1]) < 1_000_000
+        )
+    return raw.isdigit()
+
+
+def parse_start_ticks_int(raw: str | None) -> int | None:
+    """Convert platform start_ticks string to a comparable integer within one boot."""
+    if not is_valid_start_ticks(raw):
+        return None
+    assert raw is not None
+    if "." in raw:
+        sec_s, usec_s = raw.split(".", 1)
+        return int(sec_s) * 1_000_000 + int(usec_s)
+    return int(raw)
+
+
+_MACOS_LIBC: ctypes.CDLL | None = None
+_MACOS_LIBPROC: ctypes.CDLL | None = None
+
+
+def _macos_libc() -> ctypes.CDLL | None:
+    global _MACOS_LIBC
+    if sys.platform != "darwin":
+        return None
+    if _MACOS_LIBC is None:
+        lib = ctypes.util.find_library("c")
+        if lib:
+            libc = ctypes.CDLL(lib, use_errno=True)
+            libc.sysctl.argtypes = [
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.c_uint,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+            ]
+            libc.sysctl.restype = ctypes.c_int
+            libc.sysctlbyname.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+            ]
+            libc.sysctlbyname.restype = ctypes.c_int
+            libc.proc_pidinfo.argtypes = [
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_uint64,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            libc.proc_pidinfo.restype = ctypes.c_int
+            libc.proc_pidpath.argtypes = [
+                ctypes.c_int,
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+            ]
+            libc.proc_pidpath.restype = ctypes.c_int
+            libc.proc_listpids.argtypes = [
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            libc.proc_listpids.restype = ctypes.c_int
+            _MACOS_LIBC = libc
+    return _MACOS_LIBC
+
+
+_MACOS_PROC_PIDTBSDINFO = 3
+_MACOS_SZOMB = 5
+_MACOS_CTL_KERN = 1
+_MACOS_KERN_PROCARGS2 = 49
+
+
+def _macos_libproc() -> ctypes.CDLL | None:
+    global _MACOS_LIBPROC
+    if sys.platform != "darwin":
+        return None
+    if _MACOS_LIBPROC is None:
+        _MACOS_LIBPROC = _macos_libc()
+    return _MACOS_LIBPROC
+
+
+class _MacOsProcBsdInfo(ctypes.Structure):
+    _fields_ = [
+        ("pbi_flags", ctypes.c_uint32),
+        ("pbi_status", ctypes.c_uint32),
+        ("pbi_xstatus", ctypes.c_uint32),
+        ("pbi_pid", ctypes.c_uint32),
+        ("pbi_ppid", ctypes.c_uint32),
+        ("pbi_uid", ctypes.c_uint32),
+        ("pbi_gid", ctypes.c_uint32),
+        ("pbi_ruid", ctypes.c_uint32),
+        ("pbi_rgid", ctypes.c_uint32),
+        ("pbi_svuid", ctypes.c_uint32),
+        ("pbi_svgid", ctypes.c_uint32),
+        ("rfu_1", ctypes.c_uint32),
+        ("pbi_comm", ctypes.c_char * 16),
+        ("pbi_name", ctypes.c_char * 32),
+        ("pbi_nfiles", ctypes.c_uint32),
+        ("pbi_pgid", ctypes.c_uint32),
+        ("pbi_pjobc", ctypes.c_uint32),
+        ("e_tdev", ctypes.c_uint32),
+        ("e_tpgid", ctypes.c_uint32),
+        ("pbi_nice", ctypes.c_int32),
+        ("pbi_start_tvsec", ctypes.c_uint64),
+        ("pbi_start_tvusec", ctypes.c_uint64),
+    ]
+
+
+def _macos_read_bsdinfo(pid: int) -> _MacOsProcBsdInfo | None:
+    lib = _macos_libproc()
+    if lib is None:
+        return None
+    info = _MacOsProcBsdInfo()
+    ret = lib.proc_pidinfo(
+        ctypes.c_int(pid),
+        ctypes.c_int(_MACOS_PROC_PIDTBSDINFO),
+        ctypes.c_uint64(0),
+        ctypes.byref(info),
+        ctypes.c_int(ctypes.sizeof(info)),
+    )
+    if ret <= 0 or info.pbi_status == _MACOS_SZOMB:
+        return None
+    return info
+
+
+def _macos_read_pidpath(pid: int) -> str | None:
+    lib = _macos_libproc()
+    if lib is None:
+        return None
+    buf = ctypes.create_string_buffer(4096)
+    ret = lib.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf)))
+    if ret <= 0:
+        return None
+    return buf.raw[:ret].decode("utf-8", errors="replace")
+
+
+def _macos_list_pids() -> list[int]:
+    lib = _macos_libproc()
+    if lib is None:
+        return []
+    bytes_needed = lib.proc_listpids(
+        ctypes.c_uint32(1), ctypes.c_uint32(0), None, ctypes.c_int(0)
+    )
+    if bytes_needed <= 0:
+        return []
+    cap = (bytes_needed // ctypes.sizeof(ctypes.c_int32)) + 64
+    arr = (ctypes.c_int32 * cap)()
+    written = lib.proc_listpids(
+        ctypes.c_uint32(1),
+        ctypes.c_uint32(0),
+        arr,
+        ctypes.c_int(ctypes.sizeof(arr)),
+    )
+    if written <= 0:
+        return []
+    count = written // ctypes.sizeof(ctypes.c_int32)
+    return [int(arr[i]) for i in range(count) if arr[i] > 0]
+
+
+def _macos_read_procargs2(
+    pid: int, *, env_key: str = "YOAO_SUPERVISOR_LAUNCH_ID"
+) -> tuple[list[str], str | None] | None:
+    libc = _macos_libc()
+    if libc is None:
+        return None
+    mib = (ctypes.c_int * 3)(_MACOS_CTL_KERN, _MACOS_KERN_PROCARGS2, pid)
+    size = ctypes.c_size_t(0)
+    if (
+        libc.sysctl(mib, 3, None, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0
+        or size.value < 4
+    ):
+        return None
+    buf = ctypes.create_string_buffer(size.value + 256)
+    out_size = ctypes.c_size_t(len(buf))
+    if (
+        libc.sysctl(mib, 3, buf, ctypes.byref(out_size), None, ctypes.c_size_t(0)) != 0
+        or out_size.value < 4
+    ):
+        return None
+    raw = buf.raw[: out_size.value]
+    (argc,) = struct.unpack_from("=i", raw, 0)
+    if argc < 0 or argc > 65_536:
+        return None
+    pos = 4
+    n = len(raw)
+    while pos < n and raw[pos] != 0:
+        pos += 1
+    while pos < n and raw[pos] == 0:
+        pos += 1
+    argv: list[str] = []
+    for _ in range(argc):
+        if pos >= n:
+            break
+        end = raw.find(b"\x00", pos)
+        if end == -1:
+            end = n
+        argv.append(raw[pos:end].decode("utf-8", errors="replace"))
+        pos = end + 1
+    prefix = f"{env_key}=".encode("utf-8")
+    env_val: str | None = None
+    while pos < n:
+        if raw[pos] == 0:
+            pos += 1
+            continue
+        end = raw.find(b"\x00", pos)
+        if end == -1:
+            end = n
+        entry = raw[pos:end]
+        if entry.startswith(prefix):
+            env_val = entry[len(prefix) :].decode("utf-8", errors="replace")
+            break
+        pos = end + 1
+    return argv, env_val
+
+
+def _macos_boottime_fallback_uuid(tv_sec: int, tv_usec: int) -> str:
+    sec_bytes = max(tv_sec, 0).to_bytes(8, "big")
+    usec = max(tv_usec, 0)
+    raw = bytearray(16)
+    raw[0:6] = sec_bytes[2:8]
+    raw[6] = 0x80 | ((usec >> 16) & 0x0F)
+    raw[7] = (usec >> 8) & 0xFF
+    raw[8] = 0x80 | ((usec >> 2) & 0x3F)
+    raw[9] = (usec & 0x03) | 0x50
+    raw[10:16] = b"yoaobt"
+    return str(uuid.UUID(bytes=bytes(raw)))
+
+
 def host_boot_id() -> str | None:
     if _native is not None:
         return _native.host_boot_id()
@@ -367,6 +614,49 @@ def host_boot_id() -> str | None:
             return text or None
         except OSError:
             return None
+    if sys.platform == "darwin":
+        libc = _macos_libc()
+        if libc is not None:
+            uuid_buf = ctypes.create_string_buffer(64)
+            uuid_size = ctypes.c_size_t(len(uuid_buf))
+            if (
+                libc.sysctlbyname(
+                    b"kern.bootsessionuuid",
+                    uuid_buf,
+                    ctypes.byref(uuid_size),
+                    None,
+                    ctypes.c_size_t(0),
+                )
+                == 0
+                and uuid_size.value > 0
+            ):
+                raw_uuid = (
+                    uuid_buf.raw[: uuid_size.value]
+                    .split(b"\x00", 1)[0]
+                    .decode("utf-8", errors="ignore")
+                    .strip()
+                )
+                if raw_uuid:
+                    try:
+                        return str(uuid.UUID(raw_uuid))
+                    except ValueError:
+                        pass
+            buf = ctypes.create_string_buffer(16)
+            size = ctypes.c_size_t(len(buf))
+            if (
+                libc.sysctlbyname(
+                    b"kern.boottime",
+                    buf,
+                    ctypes.byref(size),
+                    None,
+                    ctypes.c_size_t(0),
+                )
+                == 0
+                and size.value >= 12
+            ):
+                tv_sec, tv_usec = struct.unpack_from("=qi", buf.raw, 0)
+                if tv_sec > 0:
+                    return _macos_boottime_fallback_uuid(tv_sec, tv_usec)
     return None
 
 
@@ -382,8 +672,15 @@ def process_identity(pid: int) -> dict[str, Any]:
             "launch_id": None,
             "alive": False,
         }
+    if os.name == "posix":
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except (ChildProcessError, PermissionError, OSError):
+            pass
     start_ticks: str | None = None
     pgid: int | None = None
+    exe_path: str | None = None
+    launch_id: str | None = None
     alive = False
     stat_path = Path(f"/proc/{pid}/stat")
     if stat_path.is_file():
@@ -400,6 +697,32 @@ def process_identity(pid: int) -> dict[str, Any]:
                         start_ticks = fields[19]
         except (OSError, ValueError):
             pass
+        if alive:
+            try:
+                exe_path = os.readlink(f"/proc/{pid}/exe")
+            except OSError:
+                exe_path = None
+            try:
+                raw_env = Path(f"/proc/{pid}/environ").read_bytes()
+                prefix = b"YOAO_SUPERVISOR_LAUNCH_ID="
+                for entry in raw_env.split(b"\x00"):
+                    if entry.startswith(prefix):
+                        launch_id = entry[len(prefix) :].decode(
+                            "utf-8", errors="replace"
+                        )
+                        break
+            except OSError:
+                pass
+    elif sys.platform == "darwin":
+        info = _macos_read_bsdinfo(pid)
+        if info is not None:
+            alive = True
+            pgid = int(info.pbi_pgid)
+            start_ticks = str(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+            exe_path = _macos_read_pidpath(pid)
+            parsed = _macos_read_procargs2(pid)
+            if parsed is not None:
+                launch_id = parsed[1]
     else:
         try:
             os.kill(pid, 0)
@@ -414,10 +737,125 @@ def process_identity(pid: int) -> dict[str, Any]:
         "pid": pid,
         "pgid": pgid,
         "start_ticks": start_ticks,
-        "exe_path": None,
-        "launch_id": None,
+        "exe_path": exe_path,
+        "launch_id": launch_id,
         "alive": alive,
     }
+
+
+def process_cmdline(pid: int) -> list[str]:
+    """Return argv for `pid` cross-platform (Linux /proc, macOS KERN_PROCARGS2)."""
+    if pid < 1:
+        return []
+    if _native is not None and hasattr(_native, "process_cmdline"):
+        return list(_native.process_cmdline(int(pid)))
+    cmdline_path = Path(f"/proc/{pid}/cmdline")
+    if cmdline_path.is_file():
+        try:
+            raw = cmdline_path.read_bytes()
+            return [
+                part.decode("utf-8", errors="replace")
+                for part in raw.split(b"\x00")
+                if part
+            ]
+        except OSError:
+            return []
+    if sys.platform == "darwin":
+        parsed = _macos_read_procargs2(pid)
+        return parsed[0] if parsed is not None else []
+    return []
+
+
+def process_env_var(pid: int, key: str) -> str | None:
+    """Return a single environment variable from `pid` cross-platform."""
+    if pid < 1 or not key:
+        return None
+    if _native is not None and hasattr(_native, "process_env_var"):
+        return _native.process_env_var(int(pid), key)
+    env_path = Path(f"/proc/{pid}/environ")
+    if env_path.is_file():
+        try:
+            raw = env_path.read_bytes()
+            prefix = f"{key}=".encode("utf-8")
+            for entry in raw.split(b"\x00"):
+                if entry.startswith(prefix):
+                    return entry[len(prefix) :].decode("utf-8", errors="replace")
+        except OSError:
+            return None
+        return None
+    if sys.platform == "darwin":
+        parsed = _macos_read_procargs2(pid, env_key=key)
+        return parsed[1] if parsed is not None else None
+    return None
+
+
+def list_processes() -> list[tuple[int, int, int]]:
+    """Return active non-zombie `(pid, ppid, pgid)` rows cross-platform."""
+    if _native is not None and hasattr(_native, "list_processes"):
+        return [(int(a), int(b), int(c)) for a, b, c in _native.list_processes()]
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        rows: list[tuple[int, int, int]] = []
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except (ChildProcessError, PermissionError, OSError):
+                pass
+            try:
+                content = (entry / "stat").read_text(encoding="utf-8")
+                rparen = content.rfind(")")
+                if rparen == -1:
+                    continue
+                fields = content[rparen + 2 :].split()
+                if len(fields) > 2 and fields[0] != "Z":
+                    rows.append((pid, int(fields[1]), int(fields[2])))
+            except (OSError, ValueError):
+                continue
+        rows.sort()
+        return rows
+    if sys.platform == "darwin":
+        rows = []
+        for pid in _macos_list_pids():
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except (ChildProcessError, PermissionError, OSError):
+                pass
+            info = _macos_read_bsdinfo(pid)
+            if info is not None:
+                rows.append((pid, int(info.pbi_ppid), int(info.pbi_pgid)))
+        rows.sort()
+        return rows
+    return []
+
+
+def find_launch_descendants(
+    launch_id: str, min_start_ticks: int | None = None
+) -> list[int]:
+    """Find live processes carrying `YOAO_SUPERVISOR_LAUNCH_ID=<launch_id>`."""
+    if not launch_id:
+        return []
+    if _native is not None and hasattr(_native, "find_launch_descendants"):
+        return [
+            int(p) for p in _native.find_launch_descendants(launch_id, min_start_ticks)
+        ]
+    self_pid = os.getpid()
+    found: list[int] = []
+    for pid, _ppid, _pgid in list_processes():
+        if pid == self_pid:
+            continue
+        ident = process_identity(pid)
+        if not ident.get("alive") or ident.get("launch_id") != launch_id:
+            continue
+        if min_start_ticks is not None:
+            t = parse_start_ticks_int(ident.get("start_ticks"))
+            if t is not None and t < min_start_ticks:
+                continue
+        found.append(pid)
+    found.sort()
+    return found
 
 
 def terminate_process_group(

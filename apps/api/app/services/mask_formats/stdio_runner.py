@@ -20,6 +20,12 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from yoao_inference_contract.macos_sandbox import (
+    probe_macos_sandbox as _probe_shared_macos_sandbox,
+    reset_macos_sandbox_probe_cache as _reset_shared_macos_sandbox_cache,
+    safe_macos_runtime_ro_paths,
+    wrap_macos_strict_allowlist,
+)
 from yoao_inference_contract.os_primitives import (
     apply_posix_rlimit,
     start_new_session_in_child,
@@ -48,8 +54,10 @@ from app.services.format_adapter_artifacts import (
 
 IsolationBackendKind = Literal[
     "official_unshare_net",
+    "official_macos_sandbox",
     "official_restricted_subprocess",
     "third_party_bwrap",
+    "third_party_macos_sandbox",
     "third_party_runner_container",
     "unavailable",
 ]
@@ -107,12 +115,15 @@ class IsolationEnvironmentInfo:
 
 _PROBED_UNSHARE_NET: bool | None = None
 _PROBED_BWRAP: bool | None = None
+_PROBED_MACOS_SANDBOX: bool | None = None
 
 
 def reset_isolation_probe_cache() -> None:
-    global _PROBED_UNSHARE_NET, _PROBED_BWRAP
+    global _PROBED_UNSHARE_NET, _PROBED_BWRAP, _PROBED_MACOS_SANDBOX
     _PROBED_UNSHARE_NET = None
     _PROBED_BWRAP = None
+    _PROBED_MACOS_SANDBOX = None
+    _reset_shared_macos_sandbox_cache()
 
 
 def _probe_unshare_net() -> bool:
@@ -240,6 +251,54 @@ def _probe_bwrap() -> bool:
     return _PROBED_BWRAP
 
 
+def _probe_macos_sandbox() -> bool:
+    global _PROBED_MACOS_SANDBOX
+    if _PROBED_MACOS_SANDBOX is not None:
+        return _PROBED_MACOS_SANDBOX
+    if sys.platform != "darwin":
+        _PROBED_MACOS_SANDBOX = False
+        return False
+    if os.environ.get(
+        "YOAO_FORMAT_ADAPTER_DISABLE_MACOS_SANDBOX", ""
+    ).strip().lower() in {"1", "true", "yes"}:
+        _PROBED_MACOS_SANDBOX = False
+        return False
+    _PROBED_MACOS_SANDBOX = _probe_shared_macos_sandbox()
+    return _PROBED_MACOS_SANDBOX
+
+
+def _macos_sandbox_args(
+    *,
+    package_dir: Path,
+    input_dir: Path,
+    output_dir: Path,
+    resolved_exe: Path,
+    argv: list[str],
+) -> list[str]:
+    exe_name = resolved_exe.name.lower()
+    is_python = exe_name.startswith("python") or resolved_exe == Path(
+        os.path.realpath(sys.executable)
+    )
+    ro_paths: list[Path] = [
+        package_dir,
+        input_dir,
+        *safe_macos_runtime_ro_paths(resolved_exe, include_sys_prefix=is_python),
+    ]
+    try:
+        return wrap_macos_strict_allowlist(
+            argv,
+            read_only_paths=ro_paths,
+            read_write_paths=[output_dir],
+            network="none",
+        )
+    except RuntimeError as exc:
+        raise StdioFormatAdapterError(
+            "format_adapter_isolation_unavailable",
+            f"macOS 沙箱隔离不可用：{exc}",
+            status_code=503,
+        ) from None
+
+
 def _find_online_docker_runner() -> tuple[str, str] | None:
     if os.environ.get("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", "").strip().lower() in {
         "1",
@@ -269,12 +328,16 @@ def _find_online_docker_runner() -> tuple[str, str] | None:
 def probe_isolation_environment() -> IsolationEnvironmentInfo:
     unshare_ok = _probe_unshare_net()
     bwrap_ok = _probe_bwrap()
+    macos_sbx_ok = _probe_macos_sandbox()
     runner = _find_online_docker_runner()
     if unshare_ok:
         official_backend: IsolationBackendKind = "official_unshare_net"
         official_network_isolated = True
     elif bwrap_ok:
         official_backend = "third_party_bwrap"
+        official_network_isolated = True
+    elif macos_sbx_ok:
+        official_backend = "official_macos_sandbox"
         official_network_isolated = True
     elif runner is not None:
         official_backend = "third_party_runner_container"
@@ -298,13 +361,20 @@ def probe_isolation_environment() -> IsolationEnvironmentInfo:
             third_party_backend="third_party_bwrap",
             third_party_available=True,
         )
+    if macos_sbx_ok:
+        return IsolationEnvironmentInfo(
+            official_backend=official_backend,
+            official_network_isolated=official_network_isolated,
+            third_party_backend="third_party_macos_sandbox",
+            third_party_available=True,
+        )
     return IsolationEnvironmentInfo(
         official_backend=official_backend,
         official_network_isolated=official_network_isolated,
         third_party_backend="unavailable",
         third_party_available=False,
         third_party_unavailable_reason=(
-            "格式插件需要受控无网隔离环境（unshare/bwrap 沙箱或在线宿主 Runner 容器均不可用），"
+            "格式插件需要受控无网隔离环境（unshare/bwrap/macOS 沙箱或在线宿主 Runner 容器均不可用），"
             "宿主已拒绝降级为裸进程执行。"
         ),
     )
@@ -343,13 +413,14 @@ def _build_clean_env(
     input_dir: str,
     output_dir: str,
     resolved_exe: Path,
+    tmp_dir: str = "/tmp",
 ) -> dict[str, str]:
     path_parts = [str(resolved_exe.parent), "/usr/local/bin", "/usr/bin", "/bin"]
     dedup_path = ":".join(dict.fromkeys(path_parts))
     return {
         "PATH": dedup_path,
-        "HOME": "/tmp",
-        "TMPDIR": "/tmp",
+        "HOME": tmp_dir,
+        "TMPDIR": tmp_dir,
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -513,9 +584,28 @@ def _prepare_command_and_env(
                 resolved_exe=resolved_exe,
             ) + [str(resolved_exe), *validated[1:]]
             return bwrap_cmd, env, package_dir, is_node
+        if env_info.official_backend == "official_macos_sandbox":
+            real_pkg = package_dir.resolve()
+            real_in = input_dir.resolve()
+            real_out = output_dir.resolve()
+            env = _build_clean_env(
+                package_dir=str(real_pkg),
+                input_dir=str(real_in),
+                output_dir=str(real_out),
+                resolved_exe=resolved_exe,
+                tmp_dir=str(real_out),
+            )
+            sbx_cmd = _macos_sandbox_args(
+                package_dir=real_pkg,
+                input_dir=real_in,
+                output_dir=real_out,
+                resolved_exe=resolved_exe,
+                argv=[str(resolved_exe), *validated[1:]],
+            )
+            return sbx_cmd, env, real_pkg, is_node
         raise StdioFormatAdapterError(
             "format_adapter_isolation_unavailable",
-            "官方格式插件需要无网隔离环境（unshare/bwrap 或宿主 Runner 均不可用），拒绝裸进程执行。",
+            "官方格式插件需要无网隔离环境（unshare/bwrap/macOS 沙箱或宿主 Runner 均不可用），拒绝裸进程执行。",
             status_code=503,
         )
 
@@ -540,6 +630,25 @@ def _prepare_command_and_env(
             resolved_exe=resolved_exe,
         ) + [str(resolved_exe), *validated[1:]]
         return bwrap_cmd, env, package_dir, is_node
+    if env_info.third_party_backend == "third_party_macos_sandbox":
+        real_pkg = package_dir.resolve()
+        real_in = input_dir.resolve()
+        real_out = output_dir.resolve()
+        env = _build_clean_env(
+            package_dir=str(real_pkg),
+            input_dir=str(real_in),
+            output_dir=str(real_out),
+            resolved_exe=resolved_exe,
+            tmp_dir=str(real_out),
+        )
+        sbx_cmd = _macos_sandbox_args(
+            package_dir=real_pkg,
+            input_dir=real_in,
+            output_dir=real_out,
+            resolved_exe=resolved_exe,
+            argv=[str(resolved_exe), *validated[1:]],
+        )
+        return sbx_cmd, env, real_pkg, is_node
 
     raise StdioFormatAdapterError(
         "format_adapter_isolation_unavailable",
