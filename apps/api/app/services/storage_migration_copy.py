@@ -8,7 +8,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import tempfile
 from dataclasses import asdict, dataclass
-import fcntl
+from yoao_inference_contract.os_primitives import (
+    check_owner_matches_current_user,
+    lock_fd,
+)
 import hashlib
 import json
 import math
@@ -339,13 +342,13 @@ class Checkpoint:
             info = os.fstat(self.fd)
             if (
                 not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_nlink != 1
+                or not check_owner_matches_current_user(info)
+                or (os.name == "posix" and stat.S_IMODE(info.st_mode) != 0o600)
+                or (os.name == "posix" and info.st_nlink != 1)
             ):
                 raise CopyError("private_checkpoint_required")
             try:
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_fd(self.fd, exclusive=True, blocking=False)
             except BlockingIOError:
                 raise CopyError("checkpoint_busy") from None
             self.db = sqlite3.connect(self.path, timeout=0)

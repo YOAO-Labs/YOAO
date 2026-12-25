@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import fcntl
+from yoao_inference_contract.os_primitives import lock_fd
 import hashlib
 import json
 import os
@@ -959,7 +959,7 @@ class PreviewSupervisor:
         with lock_path.open("a+") as self.lock:
             while not self.shutdown.is_set():
                 try:
-                    fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock_fd(self.lock.fileno(), exclusive=True, blocking=False)
                     break
                 except BlockingIOError:
                     self.shutdown.wait(2)

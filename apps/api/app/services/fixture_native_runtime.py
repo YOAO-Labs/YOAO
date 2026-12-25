@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
+from yoao_inference_contract.os_primitives import (
+    check_owner_matches_current_user,
+    lock_fd,
+    unlock_fd,
+)
 import hashlib
 import hmac
 import ipaddress
@@ -213,13 +217,13 @@ def _reserve_proxy(resources, identity, run_id, existing=None):
         info, current = os.fstat(descriptor), lock_path.lstat()
         _require(
             stat.S_ISREG(info.st_mode)
-            and info.st_uid == os.geteuid()
-            and stat.S_IMODE(info.st_mode) == 0o600
+            and check_owner_matches_current_user(info)
+            and (os.name != "posix" or stat.S_IMODE(info.st_mode) == 0o600)
             and info.st_nlink == 1
             and (info.st_dev, info.st_ino) == (current.st_dev, current.st_ino),
             "fixture_native_lock_invalid",
         )
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        lock_fd(descriptor, exclusive=True, blocking=True)
         current = lock_path.lstat()
         _require(
             (info.st_dev, info.st_ino, info.st_nlink)
@@ -261,7 +265,7 @@ def _reserve_proxy(resources, identity, run_id, existing=None):
             listener.close()
             raise
     finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        unlock_fd(descriptor)
         os.close(descriptor)
 
 

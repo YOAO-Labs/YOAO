@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -19,6 +18,100 @@ import uuid
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+_SDK_SRC = Path(__file__).resolve().parents[2] / "packages" / "python-sdk" / "src"
+if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(_SDK_SRC))
+
+try:
+    from yoao_inference_contract.os_primitives import (  # noqa: E402
+        FileLockHandle,
+        acquire_file_lock,
+        atomic_write_text,
+        check_owner_matches_current_user,
+        current_uid,
+        is_unix_root,
+        process_identity,
+        terminate_process_group,
+    )
+except ImportError:
+
+    class FileLockHandle:  # type: ignore[no-redef]
+        def __init__(self, fd: int) -> None:
+            self._fd = fd
+
+        def close(self) -> None:
+            import fcntl as _fcntl
+
+            try:
+                _fcntl.flock(self._fd, _fcntl.LOCK_UN)
+            finally:
+                os.close(self._fd)
+
+    def acquire_file_lock(
+        path: Path | str,
+        *,
+        exclusive: bool = True,
+        blocking: bool = True,
+        inheritable: bool = False,
+    ) -> FileLockHandle:  # type: ignore[misc]
+        import fcntl as _fcntl
+
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            op = (_fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH) | (
+                0 if blocking else _fcntl.LOCK_NB
+            )
+            _fcntl.flock(fd, op)
+        except BaseException:
+            os.close(fd)
+            raise
+        return FileLockHandle(fd)
+
+    def atomic_write_text(path: Path | str, text: str, *, private: bool = True) -> None:  # type: ignore[misc]
+        target = Path(path)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(tmp, 0o600 if private else 0o644)
+        os.replace(tmp, target)
+
+    def current_uid() -> int | None:  # type: ignore[misc]
+        geteuid = getattr(os, "geteuid", None)
+        return int(geteuid()) if geteuid is not None else None
+
+    def is_unix_root() -> bool:  # type: ignore[misc]
+        return current_uid() == 0
+
+    def check_owner_matches_current_user(
+        st: os.stat_result, *, allow_root: bool = False
+    ) -> bool:  # type: ignore[misc]
+        uid = current_uid()
+        if uid is None:
+            return True
+        return (allow_root and uid == 0) or st.st_uid == uid
+
+    def process_identity(pid: int) -> dict[str, object]:  # type: ignore[misc]
+        return {"pid": pid, "alive": False, "start_ticks": None}
+
+    def terminate_process_group(
+        pid: int, *, pgid: int | None = None, sig: int | None = None
+    ) -> None:  # type: ignore[misc]
+        target_sig = sig if sig is not None else signal.SIGTERM
+        killpg = getattr(os, "killpg", None)
+        if killpg is not None:
+            try:
+                killpg(pgid if (pgid is not None and pgid > 0) else pid, target_sig)
+                return
+            except ProcessLookupError:
+                return
+        try:
+            os.kill(pid, target_sig)
+        except ProcessLookupError:
+            pass
+
 
 from yoao_credentials import (  # noqa: E402
     check_secret_file_permissions,
@@ -144,17 +237,13 @@ def is_owned_process_alive(
             if readable and proc_launch != record.launch_id:
                 return False
         return True
-    try:
-        os.waitpid(record.pid, os.WNOHANG)
-    except (ChildProcessError, PermissionError, OSError):
-        pass
-    try:
-        os.kill(record.pid, 0)
-        return True
-    except ProcessLookupError:
+    if not Path("/proc").is_dir():
+        info = process_identity(record.pid)
+        if not info.get("alive"):
+            return False
+        if record.start_ticks and info.get("start_ticks"):
+            return str(info["start_ticks"]) == record.start_ticks
         return False
-    except PermissionError:
-        return True
 
 
 def _owned_launch_descendant_pids(
@@ -442,7 +531,7 @@ def read_paired_deployer_node(
     path = path.expanduser().absolute()
     if error := check_secret_file_permissions(path):
         raise ValueError(error)
-    if path.stat().st_uid != os.geteuid():
+    if not check_owner_matches_current_user(path.stat()):
         raise ValueError("Node credential must be owned by the current user")
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -502,13 +591,16 @@ def verify_plugin_deployer_preflight(
             check=False,
         )
 
-    effective_uid = os.geteuid() if euid is None else euid
+    effective_uid = current_uid() if euid is None else euid
     if require_non_root:
+        is_root_user = (
+            (effective_uid == 0) if effective_uid is not None else is_unix_root()
+        )
         record(
             "runner_non_root",
-            effective_uid != 0,
+            not is_root_user,
             f"euid={effective_uid}"
-            if effective_uid != 0
+            if not is_root_user
             else "Plugin deployer runner must run as a non-root host user (euid=0 rejected)",
         )
 
@@ -1237,17 +1329,14 @@ class HostSupervisor:
             supervisor_kind=supervisor_kind,
         )
 
-    def _acquire_exclusive_lock(self):
-        handle = self._lock_file.open("a+")
+    def _acquire_exclusive_lock(self) -> FileLockHandle:
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return acquire_file_lock(self._lock_file, exclusive=True, blocking=False)
         except BlockingIOError:
-            handle.close()
             raise HostSupervisorError(
                 "supervisor",
                 f"Another supervisor already holds {self._lock_file}; only one supervisor may run at a time.",
             ) from None
-        return handle
 
     def _read_state(self) -> dict[str, object]:
         if not self._state_file.is_file():
@@ -1255,12 +1344,11 @@ class HostSupervisor:
         return json.loads(self._state_file.read_text(encoding="utf-8"))
 
     def _write_state(self, state: dict[str, object]) -> None:
-        tmp = self._state_file.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        atomic_write_text(
+            self._state_file,
+            json.dumps(state, indent=2, sort_keys=True) + "\n",
+            private=True,
         )
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self._state_file)
 
     @staticmethod
     def _expected_launch_id(state: Mapping[str, object]) -> str | None:
@@ -1465,7 +1553,6 @@ class HostSupervisor:
                 "runner_count": runner_count,
             }
         finally:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
             lock_handle.close()
 
     def restart(
@@ -1577,16 +1664,13 @@ class HostSupervisor:
             if is_owned_process_alive(rec, expected_launch_id=expected_launch_id)
         ]
         for rec in target_records:
-            try:
-                os.killpg(rec.pgid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            terminate_process_group(rec.pid, pgid=rec.pgid, sig=signal.SIGTERM)
         for pid in _owned_launch_descendant_pids(
             eligible, expected_launch_id=expected_launch_id
         ):
             try:
                 os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except (ProcessLookupError, OSError):
                 pass
 
         deadline = time.monotonic() + timeout_seconds
@@ -1602,23 +1686,23 @@ class HostSupervisor:
                 break
             time.sleep(0.05)
 
+        kill_sig = getattr(signal, "SIGKILL", signal.SIGTERM)
         for rec in target_records:
             if is_owned_process_alive(rec, expected_launch_id=expected_launch_id):
-                try:
-                    os.killpg(rec.pgid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                terminate_process_group(rec.pid, pgid=rec.pgid, sig=kill_sig)
         for pid in _owned_launch_descendant_pids(
             eligible, expected_launch_id=expected_launch_id
         ):
             try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
+                os.kill(pid, kill_sig)
+            except (ProcessLookupError, OSError):
                 pass
-            try:
-                os.waitpid(pid, os.WNOHANG)
-            except (ChildProcessError, PermissionError, OSError):
-                pass
+            waitpid = getattr(os, "waitpid", None)
+            if waitpid is not None:
+                try:
+                    waitpid(pid, os.WNOHANG)
+                except (ChildProcessError, PermissionError, OSError):
+                    pass
         if _owned_launch_descendant_pids(
             eligible, expected_launch_id=expected_launch_id
         ):
@@ -1655,5 +1739,4 @@ class HostSupervisor:
                 "docker_invocations": 0,
             }
         finally:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
             lock_handle.close()

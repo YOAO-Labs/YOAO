@@ -72,19 +72,26 @@ def _find_in_tree(
 ) -> Path | None:
     if not root.is_dir():
         return None
-    direct = root.joinpath(*suffix)
-    if direct.is_file():
-        return direct
-    bin_candidate = root.joinpath("bin", *suffix)
-    if bin_candidate.is_file():
-        return bin_candidate
+    suffix_candidates: list[tuple[str, ...]] = [suffix]
+    if os.name == "nt" and suffix and "." not in suffix[-1]:
+        for ext in (".exe", ".cmd", ".bat"):
+            suffix_candidates.append((*suffix[:-1], f"{suffix[-1]}{ext}"))
+    for cand_suffix in suffix_candidates:
+        direct = root.joinpath(*cand_suffix)
+        if direct.is_file():
+            return direct
+        for subdir in ("bin", "Scripts"):
+            sub_candidate = root.joinpath(subdir, *cand_suffix)
+            if sub_candidate.is_file():
+                return sub_candidate
 
     def _walk(current: Path, depth: int) -> Path | None:
         if depth > max_depth:
             return None
-        candidate = current.joinpath(*suffix)
-        if candidate.is_file():
-            return candidate
+        for cand_suffix in suffix_candidates:
+            candidate = current.joinpath(*cand_suffix)
+            if candidate.is_file():
+                return candidate
         try:
             entries = sorted(current.iterdir(), key=lambda p: p.name)
         except OSError:
@@ -513,9 +520,31 @@ def write_runtime_config(config: RuntimeConfig) -> Path:
     return validated.path
 
 
-def materialize_tool_shims(config: RuntimeConfig) -> Path:
+def _write_executable_shim(shim_path: Path, target: Path, *, windows: bool) -> None:
+    tmp = shim_path.with_name(f".{shim_path.name}.{os.getpid()}.tmp")
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    if windows:
+        escaped = str(target).replace('"', '""')
+        content = f'@echo off\r\n"{escaped}" %*\r\n'
+        tmp.write_text(content, encoding="utf-8")
+    else:
+        escaped = str(target).replace("'", "'\"'\"'")
+        content = f"#!/bin/sh\nexec '{escaped}' \"$@\"\n"
+        tmp.write_text(content, encoding="utf-8")
+        os.chmod(tmp, 0o700)
+    os.replace(tmp, shim_path)
+
+
+def materialize_tool_shims(
+    config: RuntimeConfig,
+    *,
+    allow_symlinks: bool | None = None,
+) -> Path:
     shim_dir = config.tool_shim_dir
     shim_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    use_symlinks = (os.name != "nt") if allow_symlinks is None else allow_symlinks
+    is_windows = os.name == "nt"
     mapping: dict[str, Path | None] = {
         "python": config.python,
         "python3": config.python,
@@ -524,17 +553,92 @@ def materialize_tool_shims(config: RuntimeConfig) -> Path:
         "ffprobe": config.ffprobe,
     }
     for name, target in mapping.items():
-        link = shim_dir / name
+        shim_name = f"{name}.cmd" if is_windows else name
+        link = shim_dir / shim_name
         if target is None:
-            if link.is_symlink() or link.exists():
-                link.unlink()
+            for candidate in (shim_dir / name, shim_dir / f"{name}.cmd"):
+                if candidate.is_symlink() or candidate.exists():
+                    candidate.unlink()
             continue
-        tmp_link = shim_dir / f".{name}.{os.getpid()}.tmp"
-        if tmp_link.is_symlink() or tmp_link.exists():
-            tmp_link.unlink()
-        tmp_link.symlink_to(target)
-        os.replace(tmp_link, link)
+        if use_symlinks and not is_windows:
+            tmp_link = shim_dir / f".{name}.{os.getpid()}.tmp"
+            if tmp_link.is_symlink() or tmp_link.exists():
+                tmp_link.unlink()
+            try:
+                tmp_link.symlink_to(target)
+                os.replace(tmp_link, link)
+                continue
+            except OSError:
+                if tmp_link.is_symlink() or tmp_link.exists():
+                    tmp_link.unlink()
+        _write_executable_shim(link, target, windows=is_windows)
     return shim_dir
+
+
+_WINDOWS_ESSENTIAL_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "SYSTEMROOT",
+        "WINDIR",
+        "USERPROFILE",
+        "TEMP",
+        "TMP",
+        "COMSPEC",
+        "PATHEXT",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "SYSTEMDRIVE",
+        "PROGRAMDATA",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+        "NO_PROXY",
+        "no_proxy",
+    }
+)
+_UNIX_ESSENTIAL_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "TMPDIR",
+        "XDG_RUNTIME_DIR",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "NO_PROXY",
+        "no_proxy",
+    }
+)
+
+
+def build_minimal_role_env(
+    base_env: Mapping[str, str],
+    role_env: Mapping[str, str] | None = None,
+    allow_keys: Sequence[str] = (),
+    *,
+    platform_name: str | None = None,
+) -> dict[str, str]:
+    """Build a minimal role-scoped environment cross-platform.
+
+    Preserves OS-required runtime variables (including Windows SYSTEMROOT,
+    USERPROFILE, TEMP) while stripping arbitrary ambient credentials.
+    """
+    is_win = (platform_name or os.name) in {"nt", "windows", "win32"}
+    essentials = _WINDOWS_ESSENTIAL_ENV_KEYS if is_win else _UNIX_ESSENTIAL_ENV_KEYS
+    allowed = set(essentials) | set(allow_keys)
+    allowed_upper = {k.upper() for k in allowed} if is_win else set()
+    out: dict[str, str] = {}
+    for k, v in base_env.items():
+        if k in allowed or (is_win and k.upper() in allowed_upper):
+            out[k] = v
+    if role_env:
+        out.update(role_env)
+    return out
 
 
 def ensure_runtime_dirs(config: RuntimeConfig) -> None:

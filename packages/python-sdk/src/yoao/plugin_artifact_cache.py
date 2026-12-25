@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import errno
-import fcntl
+from yoao_inference_contract.os_primitives import exclusive_file_lock
 import hashlib
 import ipaddress
 import json
@@ -862,15 +862,8 @@ class PluginArtifactCache:
         inproc = _get_inproc_digest_lock(self._root_key, digest)
         lock_file = self.locks_dir / f"{digest}.lock"
         with inproc:
-            fd = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
+            with exclusive_file_lock(lock_file, blocking=True):
+                yield
 
     @contextmanager
     def _lock_index(self) -> Iterator[None]:
@@ -878,15 +871,8 @@ class PluginArtifactCache:
         inproc = _get_inproc_index_lock(self._root_key)
         lock_file = self.locks_dir / "index.lock"
         with inproc:
-            fd = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
+            with exclusive_file_lock(lock_file, blocking=True):
+                yield
 
     def _read_index_unlocked(self) -> dict[str, Any]:
         if not self.index_path.is_file():

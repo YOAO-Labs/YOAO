@@ -2,20 +2,28 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, field
-import fcntl
-import grp
+import getpass
 import hashlib
 import hmac
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import secrets
 import stat
 import sys
 import tempfile
-from typing import Literal, Mapping
+from typing import Any, Literal, Mapping
+
+try:
+    import grp
+except ImportError:
+    grp = None  # type: ignore[assignment]
+
+try:
+    import pwd
+except ImportError:
+    pwd = None  # type: ignore[assignment]
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +40,50 @@ from yoao_inference_contract.master_key import (  # noqa: E402
     materialize_role_credentials,
     resolve_master_key_bytes,
 )
+
+try:
+    from yoao_inference_contract.os_primitives import (  # noqa: E402
+        acquire_file_lock,
+        current_uid,
+        is_unix_root,
+    )
+except ImportError:
+
+    def current_uid() -> int | None:
+        geteuid = getattr(os, "geteuid", None)
+        return int(geteuid()) if geteuid is not None else None
+
+    def is_unix_root() -> bool:
+        uid = current_uid()
+        return uid == 0
+
+    def acquire_file_lock(
+        path: Path | str,
+        *,
+        exclusive: bool = True,
+        blocking: bool = True,
+        inheritable: bool = False,
+    ):  # type: ignore[misc]
+        import fcntl as _fcntl
+
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+        op = (_fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH) | (
+            0 if blocking else _fcntl.LOCK_NB
+        )
+        _fcntl.flock(fd, op)
+
+        class _FallbackLock:
+            def close(self) -> None:
+                try:
+                    _fcntl.flock(fd, _fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+
+        return _FallbackLock()
+
+
 from yoao_inference_contract.paths import YoaoPaths  # noqa: E402
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
@@ -674,12 +726,16 @@ def resolve_non_root_runner_identity(
     docker_group: str = "docker",
 ) -> dict[str, str]:
     user = (runner_user or "").strip()
+    uid = current_uid()
     if not user:
-        if os.geteuid() != 0:
-            try:
-                user = pwd.getpwuid(os.geteuid()).pw_name
-            except KeyError:
-                user = "yoao"
+        if not is_unix_root():
+            if pwd is not None and uid is not None:
+                try:
+                    user = pwd.getpwuid(uid).pw_name
+                except KeyError:
+                    user = "yoao"
+            else:
+                user = getpass.getuser() or "yoao"
         else:
             sudo_user = os.environ.get("SUDO_USER", "").strip()
             user = sudo_user if sudo_user and sudo_user != "root" else "yoao"
@@ -687,17 +743,19 @@ def resolve_non_root_runner_identity(
         raise CredentialInitError(
             f"Plugin deployer runner must use a valid non-root host user, got {user!r}."
         )
-    try:
-        pw_entry = pwd.getpwnam(user)
-    except KeyError:
-        pw_entry = None
+    pw_entry = None
+    if pwd is not None:
+        try:
+            pw_entry = pwd.getpwnam(user)
+        except KeyError:
+            pw_entry = None
     if pw_entry is not None and pw_entry.pw_uid == 0:
         raise CredentialInitError(
             f"Plugin deployer runner user {user!r} has UID 0; use an authorized non-root account."
         )
     group = (runner_group or "").strip()
     if not group:
-        if pw_entry is not None:
+        if pw_entry is not None and grp is not None:
             try:
                 group = grp.getgrgid(pw_entry.pw_gid).gr_name
             except KeyError:
@@ -1282,25 +1340,26 @@ def _has_existing_data(
     ) or (paths.keys_dir.exists() and any(paths.keys_dir.iterdir()))
 
 
-def _runner_owner(runner_user: str | None) -> pwd.struct_passwd | None:
+def _runner_owner(runner_user: str | None) -> Any | None:
+    if pwd is None:
+        return None
+    uid = current_uid()
     if not runner_user:
-        if os.geteuid() != 0:
+        if not is_unix_root():
             return None
         runner_user = resolve_non_root_runner_identity()["runner_user"]
     try:
         owner = pwd.getpwnam(runner_user)
     except KeyError:
         raise CredentialInitError(f"Unknown runner account {runner_user}") from None
-    if owner.pw_uid == 0 or os.geteuid() not in (0, owner.pw_uid):
+    if owner.pw_uid == 0 or (uid is not None and uid not in (0, owner.pw_uid)):
         raise CredentialInitError(
             "Use the non-root runner account or run init as root with --runner-user"
         )
     return owner
 
 
-def _issue_credentials(
-    root: _MasterRoot, master: bytes, owner: pwd.struct_passwd | None
-) -> None:
+def _issue_credentials(root: _MasterRoot, master: bytes, owner: Any | None) -> None:
     if not root.fingerprint_file.exists():
         _atomic_write_bytes(
             root.fingerprint_file,
@@ -1308,7 +1367,7 @@ def _issue_credentials(
             replace=False,
         )
     deployer_dir = root.deployer_cap_file.parent
-    if owner is not None and os.geteuid() == 0:
+    if owner is not None and is_unix_root():
         deployer_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         deployer_dir.chmod(0o700)
         os.chown(deployer_dir, owner.pw_uid, owner.pw_gid)
@@ -1602,10 +1661,11 @@ def initialize_credentials(
     lock = None
     if not dry_run:
         root.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = os.open(root.data_dir, os.O_RDONLY | os.O_DIRECTORY)
+        lock = acquire_file_lock(
+            root.data_dir.parent / f".{root.data_dir.name}.yoao-init.lock",
+            blocking=True,
+        )
     try:
-        if lock is not None:
-            fcntl.flock(lock, fcntl.LOCK_EX)
         env_map = parse_env_file(env_file)
         if _master_root(env_file, secrets_dir, env_map, cfg, mode) != root:
             raise CredentialInitError(
@@ -1629,7 +1689,7 @@ def initialize_credentials(
         )
     finally:
         if lock is not None:
-            os.close(lock)
+            lock.close()
 
 
 def _initialize(

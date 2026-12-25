@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import fcntl
+from yoao_inference_contract.os_primitives import (
+    FileLockHandle,
+    acquire_file_lock,
+    check_owner_matches_current_user,
+    check_private_mode,
+    lock_fd,
+)
 import hashlib
 import json
 import math
@@ -508,11 +514,12 @@ class Supervisor:
             self.state = state_root / _slot_state_dirname(self.resource)
         self.state.mkdir(parents=True, exist_ok=True)
         self.state.chmod(0o700)
-        self._state_lock_file = (self.state / ".slot.lock").open("a+", encoding="utf-8")
+        self._state_lock_file: FileLockHandle | None = None
         try:
-            fcntl.flock(self._state_lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._state_lock_file = acquire_file_lock(
+                self.state / ".slot.lock", exclusive=True, blocking=False
+            )
         except BlockingIOError as exc:
-            self._state_lock_file.close()
             self._state_lock_file = None
             raise RuntimeError(
                 f"Training state directory {self.state} is already locked by another live supervisor"
@@ -572,10 +579,6 @@ class Supervisor:
         lock_file = getattr(self, "_state_lock_file", None)
         if lock_file is not None:
             try:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
-            try:
                 lock_file.close()
             except OSError:
                 pass
@@ -596,8 +599,8 @@ class Supervisor:
             info = os.fstat(fd)
             if (
                 not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o077
+                or not check_owner_matches_current_user(info)
+                or not check_private_mode(info)
             ):
                 raise ValueError("Unsafe training slot environment file")
             urls = [
@@ -3147,7 +3150,7 @@ class Supervisor:
         self.lock = lock_path.open("a+")
         while not self.shutdown.is_set():
             try:
-                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_fd(self.lock.fileno(), exclusive=True, blocking=False)
                 break
             except BlockingIOError:
                 self.shutdown.wait(2)

@@ -30,6 +30,11 @@ from yoao.plugin_artifact_cache import (
     python_version_satisfies,
     select_target_artifact,
 )
+from yoao_inference_contract.os_primitives import (
+    host_boot_id as _native_host_boot_id,
+    is_unix_root,
+    terminate_process_group,
+)
 from yoao_inference_contract.plugin import (
     InferenceExtensionManifestV1,
     MAX_PLUGIN_ICON_BYTES,
@@ -94,14 +99,7 @@ class UvProcessIdentity:
 
 
 def read_host_boot_id() -> str | None:
-    boot_id_path = Path("/proc/sys/kernel/random/boot_id")
-    if not boot_id_path.is_file():
-        return None
-    try:
-        text = boot_id_path.read_text(encoding="utf-8").strip()
-        return text or None
-    except OSError:
-        return None
+    return _native_host_boot_id()
 
 
 def _reap_zombie_child(pid: int) -> None:
@@ -245,7 +243,7 @@ def find_process_tree_members(root_pid: int, pgid: int | None = None) -> list[in
 
 
 def _check_non_root_runtime() -> None:
-    if os.geteuid() == 0:
+    if is_unix_root():
         raise UvPluginError("uv_venv 插件必须以非 root 受限用户身份运行")
 
 
@@ -1192,7 +1190,11 @@ def uv_process_group_exited(
     ):
         return False
     _reap_zombie_child(launch.pid)
-    for probe in (os.kill, os.killpg):
+    probes = [os.kill]
+    killpg = getattr(os, "killpg", None)
+    if killpg is not None:
+        probes.append(killpg)
+    for probe in probes:
         try:
             probe(launch.pid, 0)
         except ProcessLookupError:
@@ -1249,9 +1251,10 @@ def stop_uv_plugin_process(
             )
 
     tracked_pids = set(find_process_tree_members(pid, pgid))
-    if pgid is not None and pgid >= 1:
+    killpg = getattr(os, "killpg", None)
+    if pgid is not None and pgid >= 1 and killpg is not None:
         try:
-            os.killpg(pgid, signal.SIGTERM)
+            killpg(pgid, signal.SIGTERM)
         except ProcessLookupError:
             pass
         except PermissionError as exc:
@@ -1293,19 +1296,22 @@ def stop_uv_plugin_process(
         time.sleep(0.05)
 
     tracked_pids.update(find_process_tree_members(pid, pgid))
-    if pgid is not None and pgid >= 1:
+    kill_sig = getattr(signal, "SIGKILL", signal.SIGTERM)
+    if pgid is not None and pgid >= 1 and killpg is not None:
         try:
-            os.killpg(pgid, signal.SIGKILL)
+            killpg(pgid, kill_sig)
         except ProcessLookupError:
             pass
         except PermissionError as exc:
             raise UvPluginError(
                 f"权限不足，无法强制结束残留进程组 PGID={pgid}"
             ) from exc
+    elif pgid is not None and pgid >= 1:
+        terminate_process_group(pid, pgid=pgid, sig=kill_sig)
     for member_pid in list(tracked_pids):
         if is_pid_alive(member_pid):
             try:
-                os.kill(member_pid, signal.SIGKILL)
+                os.kill(member_pid, kill_sig)
             except ProcessLookupError:
                 pass
             except PermissionError as exc:

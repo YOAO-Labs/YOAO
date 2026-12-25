@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import errno
-import fcntl
+from yoao_inference_contract.os_primitives import FileLockHandle, acquire_file_lock
 import hashlib
 import json
 import os
@@ -288,50 +288,40 @@ class TrainingRemoteChannelStore:
     class _LockContext:
         def __init__(self, path: Path) -> None:
             self._path = path
-            self._fd: int | None = None
+            self._handle: FileLockHandle | None = None
 
         def __enter__(self):
-            self._fd = os.open(
-                self._path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600
-            )
-            fcntl.flock(self._fd, fcntl.LOCK_EX)
+            self._handle = acquire_file_lock(self._path, exclusive=True, blocking=True)
             return self
 
         def __exit__(self, *_exc) -> None:
-            if self._fd is not None:
-                try:
-                    fcntl.flock(self._fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(self._fd)
-                    self._fd = None
+            if self._handle is not None:
+                self._handle.close()
+                self._handle = None
 
     class _AsyncLockContext:
         def __init__(self, path: Path) -> None:
             self._path = path
-            self._fd: int | None = None
+            self._handle: FileLockHandle | None = None
 
         async def __aenter__(self):
-            self._fd = os.open(
-                self._path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600
-            )
             while True:
                 try:
-                    fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._handle = acquire_file_lock(
+                        self._path, exclusive=True, blocking=False
+                    )
                     return self
+                except BlockingIOError:
+                    await asyncio.sleep(0.01)
                 except OSError as exc:
                     if exc.errno not in {errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK}:
-                        os.close(self._fd)
-                        self._fd = None
                         raise
                     await asyncio.sleep(0.01)
 
         async def __aexit__(self, *_exc) -> None:
-            if self._fd is not None:
-                try:
-                    fcntl.flock(self._fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(self._fd)
-                    self._fd = None
+            if self._handle is not None:
+                self._handle.close()
+                self._handle = None
 
     def lock(self) -> _LockContext:
         self.prepare()

@@ -9,7 +9,6 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path, PurePosixPath
-import resource
 import shutil
 import signal
 import subprocess
@@ -20,6 +19,12 @@ import uuid
 from typing import Any, Literal
 
 from pydantic import ValidationError
+
+from yoao_inference_contract.os_primitives import (
+    apply_posix_rlimit,
+    start_new_session_in_child,
+    terminate_process_group,
+)
 
 from app.modules.labeling.format_adapter_contract import (
     DEFAULT_STDIO_TIMEOUT_SECONDS,
@@ -320,26 +325,14 @@ def _resolve_entrypoint_executable(head: str) -> Path:
 
 def _make_preexec_limits(*, cpu_seconds: int, memory_bytes: int):
     def _apply() -> None:
-        os.setsid()
-        try:
-            resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 5))
-        except Exception:
-            pass
-        try:
-            resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
-        except Exception:
-            pass
-        try:
-            resource.setrlimit(
-                resource.RLIMIT_FSIZE, (MAX_EXPORT_TOTAL_BYTES, MAX_EXPORT_TOTAL_BYTES)
-            )
-        except Exception:
-            pass
+        start_new_session_in_child()
+        apply_posix_rlimit("RLIMIT_CPU", cpu_seconds, cpu_seconds + 5)
+        apply_posix_rlimit("RLIMIT_NOFILE", 256, 256)
+        apply_posix_rlimit(
+            "RLIMIT_FSIZE", MAX_EXPORT_TOTAL_BYTES, MAX_EXPORT_TOTAL_BYTES
+        )
         if memory_bytes > 0:
-            try:
-                resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
-            except Exception:
-                pass
+            apply_posix_rlimit("RLIMIT_AS", memory_bytes, memory_bytes)
 
     return _apply
 
@@ -373,9 +366,9 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is not None:
         return
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+        terminate_process_group(
+            proc.pid, pgid=proc.pid, sig=getattr(signal, "SIGKILL", signal.SIGTERM)
+        )
     except Exception:
         try:
             proc.kill()

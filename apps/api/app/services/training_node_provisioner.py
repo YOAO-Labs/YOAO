@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-import fcntl
+from yoao_inference_contract.os_primitives import (
+    acquire_file_lock,
+    terminate_process_group,
+)
 import importlib.util
 import json
 import os
@@ -157,16 +160,13 @@ def _is_slot_state_dir_locked(state_dir: Path) -> bool:
     if not lock_file.is_file():
         return False
     try:
-        with lock_file.open("a+", encoding="utf-8") as handle:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                return False
+        handle = acquire_file_lock(lock_file, exclusive=True, blocking=False)
+    except BlockingIOError:
+        return True
     except OSError:
         return False
+    handle.close()
+    return False
 
 
 def _resolve_local_executor_python() -> tuple[str, str]:
@@ -232,26 +232,18 @@ def _terminate_process_record(
 ) -> None:
     if not _is_process_record_alive(record):
         return
-    try:
-        os.killpg(record.pgid, signal.SIGTERM)
-    except OSError:
-        try:
-            os.kill(record.pid, signal.SIGTERM)
-        except OSError:
-            return
+    terminate_process_group(record.pid, pgid=record.pgid, sig=signal.SIGTERM)
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         if not _is_process_record_alive(record):
             return
         time.sleep(0.05)
     if _is_process_record_alive(record):
-        try:
-            os.killpg(record.pgid, signal.SIGKILL)
-        except OSError:
-            try:
-                os.kill(record.pid, signal.SIGKILL)
-            except OSError:
-                pass
+        terminate_process_group(
+            record.pid,
+            pgid=record.pgid,
+            sig=getattr(signal, "SIGKILL", signal.SIGTERM),
+        )
 
 
 def stop_local_training_supervisors(

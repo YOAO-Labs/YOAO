@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-import fcntl
+from yoao_inference_contract.os_primitives import acquire_file_lock
 import json
 import os
 from pathlib import Path
@@ -502,24 +502,7 @@ class PluginUpdateStateStore:
     def _lock(self):
         self.directory.mkdir(parents=True, exist_ok=True)
         lock_path = self.directory / ".update-state.lock"
-
-        class _Guard:
-            def __enter__(self_inner):
-                self_inner._fd = os.open(
-                    lock_path,
-                    os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
-                    0o600,
-                )
-                fcntl.flock(self_inner._fd, fcntl.LOCK_EX)
-                return self_inner
-
-            def __exit__(self_inner, *_exc):
-                try:
-                    fcntl.flock(self_inner._fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(self_inner._fd)
-
-        return _Guard()
+        return acquire_file_lock(lock_path, exclusive=True, blocking=True)
 
     def _write_unlocked(
         self, installation_id: str, data: Mapping[str, Any]

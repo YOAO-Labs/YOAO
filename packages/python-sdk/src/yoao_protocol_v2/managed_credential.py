@@ -8,6 +8,13 @@ import secrets
 import stat
 from pathlib import Path
 
+from yoao_inference_contract.os_primitives import (
+    check_owner_matches_current_user,
+    check_private_mode,
+    is_unix_root,
+)
+
+
 TOKEN_FILENAME = "token"
 
 
@@ -24,11 +31,11 @@ def _open_directory(directory: Path, *, create: bool) -> int:
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
-        if create and os.geteuid() not in {0, info.st_uid}:
+        if create and not check_owner_matches_current_user(info, allow_root=True):
             raise CredentialFileError("Credential directory must be private and owned")
-        if create:
+        if create and hasattr(os, "fchmod"):
             os.fchmod(fd, 0o700)
-        elif info.st_mode & 0o077:
+        elif not check_private_mode(info):
             raise CredentialFileError("Credential directory must be private and owned")
     except BaseException:
         os.close(fd)
@@ -79,7 +86,7 @@ def ensure_credential(directory: Path) -> str:
             dir_fd=fd,
         )
         with os.fdopen(token_fd, "wb") as stream:
-            if os.geteuid() == 0:
+            if is_unix_root() and hasattr(os, "fchown"):
                 owner = os.fstat(fd)
                 os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
             stream.write((secrets.token_hex(32) + "\n").encode("ascii"))

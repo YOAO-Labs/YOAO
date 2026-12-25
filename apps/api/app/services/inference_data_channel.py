@@ -15,7 +15,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-import fcntl
+from yoao_inference_contract.os_primitives import FileLockHandle, acquire_file_lock
 import hashlib
 import ipaddress
 import json
@@ -252,22 +252,16 @@ class InferenceDataChannelStore:
     class _LockContext:
         def __init__(self, path: Path) -> None:
             self._path = path
-            self._fd: int | None = None
+            self._handle: FileLockHandle | None = None
 
         def __enter__(self):
-            self._fd = os.open(
-                self._path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600
-            )
-            fcntl.flock(self._fd, fcntl.LOCK_EX)
+            self._handle = acquire_file_lock(self._path, exclusive=True, blocking=True)
             return self
 
         def __exit__(self, *_exc) -> None:
-            if self._fd is not None:
-                try:
-                    fcntl.flock(self._fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(self._fd)
-                    self._fd = None
+            if self._handle is not None:
+                self._handle.close()
+                self._handle = None
 
     def lock(self) -> _LockContext:
         self.prepare()

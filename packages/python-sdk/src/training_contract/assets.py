@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-import fcntl
+from yoao_inference_contract.os_primitives import exclusive_file_lock
 import hashlib
 import json
 import os
@@ -158,13 +158,15 @@ def available_asset_digests(cache_dir: Path | str) -> list[str]:
 
 @contextmanager
 def _lock(path: Path):
-    with path.open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive_file_lock(path, blocking=True):
         yield
 
 
 def _sync_directory(path: Path):
-    descriptor = os.open(path, os.O_DIRECTORY)
+    o_directory = getattr(os, "O_DIRECTORY", None)
+    if o_directory is None:
+        return
+    descriptor = os.open(path, os.O_RDONLY | o_directory)
     try:
         os.fsync(descriptor)
     finally:

@@ -10,7 +10,11 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
+from yoao_inference_contract.os_primitives import (
+    apply_posix_rlimit,
+    current_uid_gid_spec,
+    terminate_process_group,
+)
 import signal
 import subprocess
 import tempfile
@@ -695,21 +699,29 @@ def _live_pgid_members(pgid: int) -> list[int]:
             except (OSError, ValueError):
                 continue
         return alive
+    killpg = getattr(os, "killpg", None)
+    if killpg is not None:
+        try:
+            killpg(pgid, 0)
+            return [pgid]
+        except ProcessLookupError:
+            return []
+        except PermissionError:
+            return [pgid]
     try:
-        os.killpg(pgid, 0)
+        os.kill(pgid, 0)
         return [pgid]
-    except ProcessLookupError:
+    except OSError:
         return []
-    except PermissionError:
-        return [pgid]
 
 
 def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
     pgid = proc.pid
+    kill_sig = getattr(signal, "SIGKILL", signal.SIGTERM)
     for sig, grace in (
         (signal.SIGINT, 1.0),
         (signal.SIGTERM, 2.0),
-        (signal.SIGKILL, 2.0),
+        (kill_sig, 2.0),
     ):
         if not _live_pgid_members(pgid):
             try:
@@ -717,10 +729,7 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
             except subprocess.TimeoutExpired:
                 pass
             return
-        try:
-            os.killpg(pgid, sig)
-        except ProcessLookupError:
-            pass
+        terminate_process_group(pgid, pgid=pgid, sig=sig)
         deadline = time.monotonic() + grace
         while time.monotonic() < deadline:
             proc.poll()
@@ -747,10 +756,12 @@ def _run_local_isolated_command(
         if memory_mb is not None and memory_mb >= 64:
             limit_bytes = max(int(memory_mb) * 8, 2048) * 1024 * 1024
             try:
-                _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-                if hard == resource.RLIM_INFINITY or limit_bytes <= hard:
-                    resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, hard))
-            except (OSError, ValueError):
+                import resource as _resource
+
+                _soft, hard = _resource.getrlimit(_resource.RLIMIT_AS)
+                if hard == _resource.RLIM_INFINITY or limit_bytes <= hard:
+                    apply_posix_rlimit("RLIMIT_AS", limit_bytes, hard)
+            except (ImportError, OSError, ValueError):
                 pass
 
     proc = subprocess.Popen(
@@ -784,10 +795,9 @@ def _run_local_isolated_command(
         return int(proc.returncode or 0), out, err
     finally:
         if proc.poll() is None or _live_pgid_members(pgid):
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            terminate_process_group(
+                pgid, pgid=pgid, sig=getattr(signal, "SIGKILL", signal.SIGTERM)
+            )
 
 
 def run_trainer_trial_qualification(
@@ -866,7 +876,7 @@ def run_trainer_trial_qualification(
                         readonly=False,
                     ),
                 )
-                container_user = f"{os.getuid()}:{os.getgid()}"
+                container_user = current_uid_gid_spec() or "1000:1000"
                 validate_spec = OneShotContainerSpec(
                     image=image,
                     command=(

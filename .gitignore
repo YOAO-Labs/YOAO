@@ -55,3 +55,7 @@ outputs/
 # >>> orca-dag planning artifacts (managed)
 .orca-dag/
 # <<< orca-dag planning artifacts (managed)
+
+native/target/
+native/**/target/
+*.whl

@@ -7,11 +7,9 @@ a versioned discriminated union (schema_version = 2) with smooth v1 compatibilit
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import stat
-import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +18,12 @@ from typing import Annotated, Any, Iterator, Literal, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from yoao.errors import SDKError
+from yoao_inference_contract.os_primitives import (
+    atomic_write_text,
+    check_owner_matches_current_user,
+    check_private_mode,
+    lock_fd,
+)
 
 RECEIPT_SCHEMA_VERSION = 2
 
@@ -108,28 +112,19 @@ def normalize_receipt(value: dict[str, Any]) -> dict[str, Any]:
 def _check_private(path: Path, *, directory: bool) -> None:
     st = path.lstat()
     expected = stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)
-    if not expected or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+    if (
+        not expected
+        or not check_owner_matches_current_user(st)
+        or not check_private_mode(st)
+    ):
         raise SDKError(
             f"Installation state must be private and owned by this user: {path}"
         )
 
 
 def atomic_write_private(path: Path, content: str, *, prefix: str = ".tmp-") -> None:
-    fd, temporary = tempfile.mkstemp(prefix=prefix, dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    _ = prefix
+    atomic_write_text(path, content, private=True)
 
 
 class ReceiptStore:
@@ -153,13 +148,13 @@ class ReceiptStore:
             st = os.fstat(fd)
             if (
                 not stat.S_ISREG(st.st_mode)
-                or st.st_uid != os.geteuid()
-                or st.st_mode & 0o077
+                or not check_owner_matches_current_user(st)
+                or not check_private_mode(st)
             ):
                 raise SDKError(
                     "Installation lock must be private and owned by this user"
                 )
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            lock_fd(fd, exclusive=True, blocking=True)
             yield self
         finally:
             os.close(fd)

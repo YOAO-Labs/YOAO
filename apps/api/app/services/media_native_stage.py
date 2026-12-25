@@ -70,7 +70,13 @@ class NativeStage:
         try:
             os.mkdir(self.path, 0o700)
             observed = os.lstat(self.path)
-            if not stat.S_ISDIR(observed.st_mode) or observed.st_uid != os.geteuid():
+            from yoao_inference_contract.os_primitives import (
+                check_owner_matches_current_user,
+            )
+
+            if not stat.S_ISDIR(
+                observed.st_mode
+            ) or not check_owner_matches_current_user(observed):
                 raise RuntimeError("media_native_stage_owner_changed")
             self.receipt.update(
                 state="opened", device=str(observed.st_dev), inode=str(observed.st_ino)

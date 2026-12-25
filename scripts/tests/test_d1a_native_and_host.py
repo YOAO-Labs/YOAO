@@ -1,0 +1,480 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+OPS_DIR = ROOT / "scripts" / "ops"
+SDK_SRC = ROOT / "packages" / "python-sdk" / "src"
+API_DIR = ROOT / "apps" / "api"
+
+for p in (OPS_DIR, SDK_SRC, API_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from yoao_inference_contract import os_primitives  # noqa: E402
+from yoao_runtime_config import (  # noqa: E402
+    _find_in_tree,
+    build_minimal_role_env,
+    configure_runtime,
+    materialize_tool_shims,
+)
+
+
+def _yoao_host_bin() -> Path | None:
+    for profile in ("release", "debug"):
+        cand = ROOT / "native" / "target" / profile / "yoao-host"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _bwrap_userns_available() -> bool:
+    if sys.platform != "linux":
+        return False
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return False
+    proc = subprocess.run(
+        [bwrap, "--unshare-user", "--ro-bind", "/", "/", "--", "/bin/true"],
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+class D1aOsPrimitivesTests(unittest.TestCase):
+    def test_exclusive_lock_nonblocking_conflict_and_unicode_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="yoao-d1a-测试 目录-") as tmp:
+            base = Path(tmp)
+            priv = base / "私有 状态"
+            os_primitives.ensure_private_dir(priv)
+            os_primitives.check_private_path(priv, expect_dir=True)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(priv.stat().st_mode), 0o700)
+
+            lock_path = priv / "中文 锁.lock"
+            lock1 = os_primitives.acquire_file_lock(
+                lock_path, exclusive=True, blocking=True
+            )
+            try:
+                with self.assertRaises(BlockingIOError):
+                    os_primitives.acquire_file_lock(
+                        lock_path, exclusive=True, blocking=False
+                    )
+            finally:
+                lock1.close()
+
+            lock2 = os_primitives.acquire_file_lock(
+                lock_path, exclusive=True, blocking=False
+            )
+            lock2.close()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX fd inheritance test")
+    def test_child_process_lock_inheritance_control(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="yoao-d1a-inherit-") as tmp:
+            lock_path = Path(tmp) / "inherit.lock"
+
+            lock_no_inh = os_primitives.acquire_file_lock(
+                lock_path, exclusive=True, blocking=True, inheritable=False
+            )
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(0.5)"]
+            )
+            lock_no_inh.close()
+            try:
+                reacquired = os_primitives.acquire_file_lock(
+                    lock_path, exclusive=True, blocking=False
+                )
+                reacquired.close()
+            finally:
+                child.wait(timeout=5)
+
+            lock_inh = os_primitives.acquire_file_lock(
+                lock_path, exclusive=True, blocking=True, inheritable=True
+            )
+            fd = lock_inh.fileno()
+            assert fd is not None
+            child2 = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(0.4)"],
+                pass_fds=(fd,),
+            )
+            try:
+                probe_script = (
+                    f"import sys\n"
+                    f"sys.path.insert(0, {str(SDK_SRC)!r})\n"
+                    f"from yoao_inference_contract import os_primitives\n"
+                    f"try:\n"
+                    f"    h = os_primitives.acquire_file_lock({str(lock_path)!r}, exclusive=True, blocking=False)\n"
+                    f"    h.close()\n"
+                    f"    sys.exit(0)\n"
+                    f"except BlockingIOError:\n"
+                    f"    sys.exit(42)\n"
+                )
+                probe = subprocess.run(
+                    [sys.executable, "-c", probe_script], check=False
+                )
+                self.assertEqual(probe.returncode, 42)
+            finally:
+                child2.wait(timeout=5)
+                lock_inh.close()
+
+    def test_atomic_replace_fsync_busy_log_and_interrupted_write(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="yoao-d1a-atomic-") as tmp:
+            root = Path(tmp)
+            target = root / "中文 配置.json"
+            os_primitives.atomic_write_text(target, '{"step": 1}\n', private=True)
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"step": 1}\n')
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+            log_file = root / "service.log"
+            with log_file.open("a+", encoding="utf-8") as reader:
+                reader.write("line1\n")
+                reader.flush()
+                with log_file.open("a", encoding="utf-8") as writer:
+                    writer.write("line2\n")
+                    writer.flush()
+                reader.seek(0)
+                self.assertIn("line2", reader.read())
+
+            os_primitives.atomic_write_text(target, '{"step": 2}\n', private=True)
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"step": 2}\n')
+            leftovers = [p.name for p in root.iterdir() if p.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+    def test_runtime_config_no_symlink_shims_scripts_discovery_and_windows_env(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="yoao-d1a-cfg-") as tmp:
+            root = Path(tmp)
+            prog = root / "prog"
+            (prog / "Scripts").mkdir(parents=True)
+            dummy_tool = prog / "Scripts" / "custom-tool"
+            dummy_tool.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            dummy_tool.chmod(0o755)
+            self.assertEqual(_find_in_tree(prog, ("custom-tool",)), dummy_tool)
+
+            cfg = configure_runtime(
+                path=root / "etc" / "runtime.json",
+                program_dir=ROOT,
+                data_dir=root / "data",
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                env_file=root / "etc" / ".env",
+                python=Path(sys.executable),
+                ports={"api": 28091},
+            )
+            shim_dir = materialize_tool_shims(cfg, allow_symlinks=False)
+            py_shim = shim_dir / ("python.cmd" if os.name == "nt" else "python")
+            self.assertTrue(py_shim.is_file())
+            self.assertFalse(py_shim.is_symlink())
+            if os.name == "posix":
+                out = subprocess.check_output(
+                    [str(py_shim), "-c", "print('shim-ok')"], text=True
+                )
+                self.assertEqual(out.strip(), "shim-ok")
+
+            win_env = build_minimal_role_env(
+                {
+                    "SYSTEMROOT": r"C:\Windows",
+                    "USERPROFILE": r"C:\Users\alice",
+                    "TEMP": r"C:\Users\alice\AppData\Local\Temp",
+                    "YOAO_MASTER_KEY": "must-be-stripped",
+                    "SECRET_KEY": "must-be-stripped",
+                },
+                role_env={"ROLE_ONLY": "1"},
+                platform_name="windows",
+            )
+            self.assertEqual(win_env["SYSTEMROOT"], r"C:\Windows")
+            self.assertEqual(win_env["USERPROFILE"], r"C:\Users\alice")
+            self.assertEqual(win_env["TEMP"], r"C:\Users\alice\AppData\Local\Temp")
+            self.assertEqual(win_env["ROLE_ONLY"], "1")
+            self.assertNotIn("YOAO_MASTER_KEY", win_env)
+            self.assertNotIn("SECRET_KEY", win_env)
+
+
+class D1aNativeSupervisorTests(unittest.TestCase):
+    def test_native_yoao_host_binary_check_up_status_logs_down_and_export_plan(
+        self,
+    ) -> None:
+        host_bin = _yoao_host_bin()
+        if host_bin is None:
+            self.skipTest("native yoao-host binary not built")
+
+        with tempfile.TemporaryDirectory(prefix="yoao-d1a-native-host-") as tmp:
+            root = Path(tmp)
+            env_file = root / "etc" / ".env"
+            env_file.parent.mkdir(parents=True, exist_ok=True)
+            env_file.write_text(
+                "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
+                "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
+                "REDIS_URL=redis://127.0.0.1:6399/0\n",
+                encoding="utf-8",
+            )
+            cfg = configure_runtime(
+                path=root / "etc" / "runtime.json",
+                program_dir=ROOT,
+                data_dir=root / "data",
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                env_file=env_file,
+                python=Path(sys.executable),
+                ports={"api": 28092},
+                services=(),
+            )
+            exp = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "ops" / "yoao-host.py"),
+                    "--config",
+                    str(cfg.path),
+                    "export-plan",
+                    "--services",
+                    "api",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            exported_plan = json.loads(exp.stdout)
+            self.assertEqual(exported_plan["schema_version"], 1)
+            self.assertEqual([s["name"] for s in exported_plan["services"]], ["api"])
+
+            chk_via_cfg = subprocess.run(
+                [
+                    str(host_bin),
+                    "--config",
+                    str(cfg.path),
+                    "--python",
+                    sys.executable,
+                    "--host-script",
+                    str(ROOT / "scripts" / "ops" / "yoao-host.py"),
+                    "check",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                chk_via_cfg.returncode, 0, chk_via_cfg.stdout + chk_via_cfg.stderr
+            )
+            self.assertTrue(json.loads(chk_via_cfg.stdout)["ok"])
+
+            plan_path = root / "plan.json"
+            work_dir = root / "work"
+            work_dir.mkdir()
+            plan = {
+                "schema_version": 1,
+                "service_slot": "d1a-live",
+                "state_dir": str(root / "native-state"),
+                "bind_host": "127.0.0.1",
+                "config_path": str(cfg.path),
+                "allow_custom_service_names": False,
+                "services": [
+                    {
+                        "name": "api",
+                        "argv": [
+                            sys.executable,
+                            "-c",
+                            "import sys, time; print('Bearer live_secret_token_abcdef123', flush=True); time.sleep(30)",
+                        ],
+                        "cwd": str(work_dir),
+                        "port": None,
+                        "singleton": True,
+                        "env": {"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+                    }
+                ],
+            }
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+            up_proc = subprocess.run(
+                [
+                    str(host_bin),
+                    "--plan",
+                    str(plan_path),
+                    "up",
+                    "--startup-grace-ms",
+                    "150",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            up_data = json.loads(up_proc.stdout)
+            self.assertTrue(up_data["ok"])
+            self.assertEqual(up_data["launch_generation"], 1)
+            self.assertEqual(up_data["started"], ["api"])
+
+            dup_proc = subprocess.run(
+                [str(host_bin), "--plan", str(plan_path), "up"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(dup_proc.returncode, 0)
+
+            st_proc = subprocess.run(
+                [str(host_bin), "--plan", str(plan_path), "status"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            st_data = json.loads(st_proc.stdout)
+            self.assertEqual(st_data["alive_count"], 1)
+            self.assertEqual(
+                st_data["services"]["api"]["identity_state"], "alive_owned"
+            )
+
+            time.sleep(0.1)
+            logs_proc = subprocess.run(
+                [str(host_bin), "--plan", str(plan_path), "logs", "api"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Bearer [REDACTED]", logs_proc.stdout)
+            self.assertNotIn("live_secret_token_abcdef123", logs_proc.stdout)
+
+            down_proc = subprocess.run(
+                [str(host_bin), "--plan", str(plan_path), "down"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            down_data = json.loads(down_proc.stdout)
+            self.assertTrue(down_data["ok"])
+            self.assertEqual(down_data["stopped"], ["api"])
+
+            bad_plan = dict(plan)
+            bad_plan["services"] = [
+                {
+                    "name": "celery-worker",
+                    "argv": [sys.executable, "-c", "import time; time.sleep(5)"],
+                    "cwd": str(work_dir),
+                    "port": None,
+                    "singleton": False,
+                    "env": {"YOAO_MASTER_KEY": "leaked"},
+                }
+            ]
+            bad_plan_path = root / "bad_plan.json"
+            bad_plan_path.write_text(json.dumps(bad_plan), encoding="utf-8")
+            bad_proc = subprocess.run(
+                [str(host_bin), "--plan", str(bad_plan_path), "check"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_proc.returncode, 0)
+
+
+class D1aCallerIsolationTests(unittest.TestCase):
+    def test_stdio_runner_fails_closed_when_isolation_unavailable(self) -> None:
+        from app.services.mask_formats import stdio_runner
+
+        stdio_runner.reset_isolation_probe_cache()
+        with (
+            mock.patch.object(stdio_runner, "_probe_unshare_net", return_value=False),
+            mock.patch.object(stdio_runner, "_probe_bwrap", return_value=False),
+            mock.patch.object(
+                stdio_runner, "_find_online_docker_runner", return_value=None
+            ),
+        ):
+            info = stdio_runner.probe_isolation_environment()
+            self.assertEqual(info.official_backend, "unavailable")
+            self.assertFalse(info.official_network_isolated)
+            self.assertEqual(info.third_party_backend, "unavailable")
+            self.assertFalse(info.third_party_available)
+
+    @unittest.skipUnless(_bwrap_userns_available(), "Linux bwrap userns not available")
+    def test_bwrap_blocks_master_key_ssh_and_network_in_real_child(self) -> None:
+        from yoao_host import HostServiceCommand, build_service_env, service_argv
+
+        with tempfile.TemporaryDirectory(prefix="yoao-d1a-bwrap-") as tmp:
+            root = Path(tmp)
+            env_file = root / "etc" / ".env"
+            env_file.parent.mkdir(parents=True)
+            env_file.write_text(
+                "SECRET_KEY=host_test_secret_key_0123456789abcdef0123456789\n"
+                "DATABASE_URL=postgresql+asyncpg://app:pw@127.0.0.1:5432/app\n"
+                "REDIS_URL=redis://127.0.0.1:6399/0\n"
+                "YOAO_MASTER_KEY=ZmFrZS1rZXktMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=\n",
+                encoding="utf-8",
+            )
+            fake_home = root / "home"
+            ssh_dir = fake_home / ".ssh"
+            ssh_dir.mkdir(parents=True)
+            ssh_key = ssh_dir / "id_ed25519"
+            ssh_key.write_text("PRIVATE-SSH-KEY\n", encoding="utf-8")
+
+            cfg = configure_runtime(
+                path=root / "etc" / "runtime.json",
+                program_dir=ROOT,
+                data_dir=root / "data",
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                env_file=env_file,
+                python=Path(sys.executable),
+                ports={"api": 28093},
+            )
+            keys_dir = cfg.data_dir / "keys"
+            keys_dir.mkdir(parents=True)
+            master_key = keys_dir / "master.key"
+            master_key.write_text("TOP-SECRET-MASTER-KEY\n", encoding="utf-8")
+            cfg.state_dir.mkdir(parents=True, exist_ok=True)
+            materialize_tool_shims(cfg)
+
+            base_env = {
+                **os.environ,
+                "HOME": str(fake_home),
+                "YOAO_MASTER_KEY_FILE": str(master_key),
+            }
+            scoped_env = build_service_env(
+                "celery-worker-cpu", base_env, runtime_config=cfg
+            )
+            self.assertNotIn("YOAO_MASTER_KEY", scoped_env)
+            self.assertNotIn("YOAO_MASTER_KEY_FILE", scoped_env)
+
+            probe_code = (
+                "import pathlib\n"
+                f"assert not pathlib.Path({str(ssh_key)!r}).exists(), 'ssh key leaked'\n"
+                f"for secret_path in ({str(master_key)!r}, {str(env_file)!r}):\n"
+                "    p = pathlib.Path(secret_path)\n"
+                "    if p.exists():\n"
+                "        try:\n"
+                "            data = p.read_text(encoding='utf-8')\n"
+                "        except PermissionError:\n"
+                "            continue\n"
+                "        assert 'TOP-SECRET-MASTER-KEY' not in data and 'YOAO_MASTER_KEY' not in data, f'secret leaked: {secret_path}'\n"
+                "print('ISOLATED_OK')\n"
+            )
+            cmd = HostServiceCommand(
+                name="celery-worker-cpu",
+                argv=(sys.executable, "-c", probe_code),
+                cwd=str(cfg.data_dir),
+            )
+            wrapped = service_argv(cmd, cfg, base_env, scoped_env, detached=False)
+            res = subprocess.run(
+                list(wrapped),
+                env=scoped_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("ISOLATED_OK", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

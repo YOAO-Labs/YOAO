@@ -316,9 +316,16 @@ def write_derived_credential_file(
         flags |= os.O_NOFOLLOW
     fd = os.open(tmp_path, flags, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as stream:
-            if owner_uid is not None and owner_uid != os.geteuid():
+            geteuid = getattr(os, "geteuid", None)
+            if (
+                owner_uid is not None
+                and geteuid is not None
+                and owner_uid != geteuid()
+                and hasattr(os, "fchown")
+            ):
                 os.fchown(stream.fileno(), owner_uid, -1)
             stream.write(f"{value.strip()}\n".encode("ascii"))
             stream.flush()

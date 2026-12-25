@@ -9,7 +9,11 @@ import math
 import os
 from pathlib import Path
 import re
-import resource
+from yoao_inference_contract.os_primitives import (
+    apply_posix_rlimit,
+    current_uid_gid_spec,
+    terminate_process_group,
+)
 import shutil
 import signal
 import stat
@@ -142,17 +146,16 @@ def stop_process_group(
     grace_seconds: tuple[float, float, float] = (10.0, 10.0, 10.0),
 ) -> None:
     pgid = process.pid
-    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGKILL)
+    signals = (
+        signal.SIGINT,
+        signal.SIGTERM,
+        getattr(signal, "SIGKILL", signal.SIGTERM),
+    )
     for sig, grace in zip(signals, grace_seconds, strict=True):
         if not live_group(pgid):
             process.wait()
             return
-        try:
-            os.killpg(pgid, sig)
-        except ProcessLookupError:
-            if not live_group(pgid):
-                process.wait()
-                return
+        terminate_process_group(pgid, pgid=pgid, sig=sig)
         deadline = time.monotonic() + grace
         while time.monotonic() < deadline:
             process.poll()
@@ -1181,7 +1184,7 @@ def _bounded_positive_int(
 
 
 def _current_uid_gid() -> str:
-    return f"{os.getuid()}:{os.getgid()}"
+    return current_uid_gid_spec() or "1000:1000"
 
 
 def build_train_container_spec(
@@ -1618,27 +1621,34 @@ def launch_local_process(
         requires_gpu=requires_gpu, gpu_uuid=gpu_uuid, extra=env_overrides
     )
     exec_entrypoint = _resolve_package_venv_command(verified_dir, entrypoint, env)
-    pass_fds = (lock_fd,) if lock_fd is not None else ()
+    pass_fds = (lock_fd,) if (lock_fd is not None and os.name == "posix") else ()
 
     def _preexec() -> None:
         if memory_mb is not None and memory_mb >= MIN_MEMORY_MB:
             limit_bytes = max(int(memory_mb) * 8, 2048) * 1024 * 1024
             try:
-                _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-                if hard == resource.RLIM_INFINITY or limit_bytes <= hard:
-                    resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, hard))
-            except (OSError, ValueError):
+                import resource as _resource
+
+                _soft, hard = _resource.getrlimit(_resource.RLIMIT_AS)
+                if hard == _resource.RLIM_INFINITY or limit_bytes <= hard:
+                    apply_posix_rlimit("RLIMIT_AS", limit_bytes, hard)
+            except (ImportError, OSError, ValueError):
                 pass
 
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(resolved_cwd),
+        "stdout": stdout,
+        "stderr": subprocess.STDOUT,
+        "start_new_session": True,
+        "env": env,
+    }
+    if os.name == "posix":
+        popen_kwargs["pass_fds"] = pass_fds
+        if memory_mb is not None:
+            popen_kwargs["preexec_fn"] = _preexec
     process = subprocess.Popen(
         [*exec_entrypoint, *args],
-        cwd=str(resolved_cwd),
-        stdout=stdout,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-        pass_fds=pass_fds,
-        preexec_fn=_preexec if (os.name == "posix" and memory_mb is not None) else None,
-        env=env,
+        **popen_kwargs,
     )
     return LocalProcessJobHandle(process, grace_seconds=grace_seconds)
 

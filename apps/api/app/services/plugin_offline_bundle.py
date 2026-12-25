@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-import fcntl
+from yoao_inference_contract.os_primitives import lock_fd
 import hashlib
 import json
 import os
@@ -2491,7 +2491,7 @@ class OfflineBundleExportStore:
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise PermissionError("Export lock must be a regular file")
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            lock_fd(fd, exclusive=True, blocking=True)
             yield
         finally:
             os.close(fd)

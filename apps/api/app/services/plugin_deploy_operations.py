@@ -6,7 +6,11 @@ from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 import copy
 from datetime import UTC, datetime
-import fcntl
+from yoao_inference_contract.os_primitives import (
+    check_owner_matches_current_user,
+    is_unix_root,
+    lock_fd,
+)
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -1097,9 +1101,10 @@ class PluginDeployJobStore:
         fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)
-            if os.geteuid() not in {0, info.st_uid}:
+            if not check_owner_matches_current_user(info, allow_root=True):
                 raise PermissionError("Private queue owner mismatch")
-            os.fchmod(fd, 0o700)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o700)
         finally:
             os.close(fd)
 
@@ -1118,10 +1123,10 @@ class PluginDeployJobStore:
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise PermissionError("Queue lock must be a regular file")
-            if os.geteuid() == 0:
+            if is_unix_root() and hasattr(os, "fchown"):
                 info = self.directory.stat()
                 os.fchown(fd, info.st_uid, info.st_gid)
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            lock_fd(fd, exclusive=True, blocking=blocking)
             yield
         finally:
             os.close(fd)
@@ -1150,7 +1155,7 @@ class PluginDeployJobStore:
         fd, path = tempfile.mkstemp(prefix=".write-", dir=parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                if os.geteuid() == 0:
+                if is_unix_root() and hasattr(os, "fchown"):
                     info = self.directory.stat()
                     os.fchown(stream.fileno(), info.st_uid, info.st_gid)
                 json.dump(value, stream, ensure_ascii=False)

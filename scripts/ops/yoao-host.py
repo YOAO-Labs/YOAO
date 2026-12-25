@@ -160,6 +160,19 @@ def build_parser() -> argparse.ArgumentParser:
     sysd.add_argument("--output-dir", type=Path, default=None)
     sysd.add_argument("--runner-user", default=None)
 
+    ep = sub.add_parser(
+        "export-plan",
+        help="Export a constrained JSON launch plan for the native yoao-host supervisor",
+    )
+    ep.add_argument("--compact", action="store_true", default=None)
+    ep.add_argument("--standalone", default=None)
+    ep.add_argument("--service-slot", default="default")
+    ep.add_argument(
+        "--services",
+        default=None,
+        help="Optional comma-separated subset of planned service names to include",
+    )
+
     return parser
 
 
@@ -381,6 +394,56 @@ def main(argv: list[str] | None = None) -> int:
                 runner_user=args.runner_user,
             )
             print(json.dumps(rendered, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "export-plan":
+            if cfg is None:
+                raise HostSupervisorError(
+                    "export-plan", "--config (or YOAO_RUNTIME_CONFIG) is required"
+                )
+            ensure_runtime_dirs(cfg)
+            env_map = {**os.environ, **parse_env_file(args.env_file or cfg.env_file)}
+            standalone = (
+                tuple(s.strip() for s in args.standalone.split(",") if s.strip())
+                if args.standalone is not None
+                else None
+            )
+            plan = build_host_service_plan(
+                cfg,
+                compact=args.compact,
+                standalone_services=standalone,
+            )
+            selected_names = (
+                {s.strip() for s in args.services.split(",") if s.strip()}
+                if args.services
+                else None
+            )
+            entries: list[dict[str, object]] = []
+            for cmd in plan:
+                if selected_names is not None and cmd.name not in selected_names:
+                    continue
+                scoped_env = build_service_env(cmd.name, env_map, runtime_config=cfg)
+                argv = service_argv(cmd, cfg, env_map, scoped_env, detached=True)
+                entries.append(
+                    {
+                        "name": cmd.name,
+                        "argv": list(argv),
+                        "cwd": cmd.cwd,
+                        "port": cmd.port,
+                        "singleton": cmd.singleton,
+                        "env": scoped_env,
+                    }
+                )
+            payload = {
+                "schema_version": 1,
+                "service_slot": args.service_slot,
+                "state_dir": str(cfg.state_dir),
+                "bind_host": args.api_host or cfg.bind_host,
+                "config_path": str(cfg.path),
+                "allow_custom_service_names": False,
+                "services": entries,
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0
 
         resolved_state_dir = args.state_dir or (

@@ -24,13 +24,9 @@ _BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
 
 def read_os_boot_id() -> str | None:
-    try:
-        if _BOOT_ID_PATH.is_file():
-            val = _BOOT_ID_PATH.read_text(encoding="ascii").strip()
-            return val or None
-    except OSError:
-        return None
-    return None
+    from yoao_inference_contract.os_primitives import host_boot_id
+
+    return host_boot_id()
 
 
 def read_proc_stat(pid: int) -> tuple[str, int, int] | None:

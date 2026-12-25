@@ -12,7 +12,6 @@ from dataclasses import dataclass
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import re
 import socket
@@ -310,11 +309,19 @@ class Docker:
 
     @staticmethod
     def _user() -> str:
-        if os.geteuid() == 0:
+        from yoao_inference_contract.os_primitives import (
+            current_uid_gid_spec,
+            is_unix_root,
+        )
+
+        if is_unix_root():
             raise SDKError(
                 "Run plugin deployment as a non-root container administrator"
             )
-        return f"{os.geteuid()}:{os.getegid()}"
+        spec = current_uid_gid_spec()
+        if spec is None:
+            return "1000:1000"
+        return spec
 
     @staticmethod
     def _verify_clean_state(state: ContainerStateInfo) -> ContainerStateInfo:
