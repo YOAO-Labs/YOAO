@@ -73,7 +73,11 @@ def configured_probe_client() -> MediaProbeClient | None:
 
 
 def _run_verified_ffprobe(
-    args: list[str], pass_fds: tuple[int, ...], error_message: str
+    args: list[str],
+    pass_fds: tuple[int, ...],
+    error_message: str,
+    *,
+    verified_input=None,
 ):
     from app.services.media_process import run_process
 
@@ -84,16 +88,19 @@ def _run_verified_ffprobe(
         text=True,
         timeout=FFPROBE_TIMEOUT_SECONDS,
         pass_fds=pass_fds,
+        verified_input=verified_input,
     )
     if proc.returncode != 0:
         raise FFProbeError(proc.stderr.strip() or error_message)
     return json.loads(proc.stdout or "{}")
 
 
-def probe_video_file(path: str | Path, *, pass_fds: tuple[int, ...] = ()) -> dict:
+def probe_video_file(
+    path: str | Path, *, pass_fds: tuple[int, ...] = (), verified_input=None
+) -> dict:
     client = _remote_client()
     if client is None:
-        if pass_fds:
+        if pass_fds or verified_input is not None:
             payload = _run_verified_ffprobe(
                 [
                     "ffprobe",
@@ -111,6 +118,7 @@ def probe_video_file(path: str | Path, *, pass_fds: tuple[int, ...] = ()) -> dic
                 ],
                 pass_fds,
                 "ffprobe failed",
+                verified_input=verified_input,
             )
             return parse_ffprobe_video_metadata(payload)
         return local_probe.probe_video_file(path, pass_fds=pass_fds)
@@ -118,11 +126,11 @@ def probe_video_file(path: str | Path, *, pass_fds: tuple[int, ...] = ()) -> dic
 
 
 def probe_video_frame_timetable(
-    path: str | Path, *, pass_fds: tuple[int, ...] = ()
+    path: str | Path, *, pass_fds: tuple[int, ...] = (), verified_input=None
 ) -> list[dict]:
     client = _remote_client()
     if client is None:
-        if pass_fds:
+        if pass_fds or verified_input is not None:
             payload = _run_verified_ffprobe(
                 [
                     "ffprobe",
@@ -139,6 +147,7 @@ def probe_video_frame_timetable(
                 ],
                 pass_fds,
                 "ffprobe frame timetable failed",
+                verified_input=verified_input,
             )
             return parse_ffprobe_frame_timetable(payload)
         return local_probe.probe_video_frame_timetable(path, pass_fds=pass_fds)
@@ -146,11 +155,15 @@ def probe_video_frame_timetable(
 
 
 def probe_chunk_samples(
-    path: str | Path, start_frame: int, *, pass_fds: tuple[int, ...] = ()
+    path: str | Path,
+    start_frame: int,
+    *,
+    pass_fds: tuple[int, ...] = (),
+    verified_input=None,
 ) -> list[dict]:
     client = _remote_client()
     if client is None:
-        if pass_fds:
+        if pass_fds or verified_input is not None:
             payload = _run_verified_ffprobe(
                 [
                     "ffprobe",
@@ -167,6 +180,7 @@ def probe_chunk_samples(
                 ],
                 pass_fds,
                 "ffprobe packet probe failed",
+                verified_input=verified_input,
             )
             return parse_ffprobe_packet_samples(payload, start_frame)
         return local_probe.probe_chunk_samples(path, start_frame, pass_fds=pass_fds)

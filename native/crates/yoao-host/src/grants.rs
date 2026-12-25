@@ -6,7 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use yoao_os::fs::{atomic_write_bytes, check_private_path, ensure_private_dir};
 use yoao_os::lock::{FileLock, LockMode, LockOptions};
-use yoao_os::safe_root::{capture_anchor, validate_root_handle, Anchor, RootSpec};
+use yoao_os::safe_root::{
+    canonicalize_macos_sip_root, capture_anchor, validate_root_handle, Anchor, RootSpec,
+};
 
 use crate::SupervisorError;
 
@@ -200,7 +202,8 @@ impl FolderGrantStore {
             .map(|existing| existing.grant_revision.saturating_add(1))
             .unwrap_or(1);
 
-        let spec = RootSpec::new(&root_handle, absolute_root, "", next_rev)
+        let normalized_root = canonicalize_macos_sip_root(absolute_root);
+        let spec = RootSpec::new(&root_handle, &normalized_root, "", next_rev)
             .map_err(|e| SupervisorError::PlanValidation(e.to_string()))?;
         let anchor =
             capture_anchor(&spec).map_err(|e| SupervisorError::PlanValidation(e.to_string()))?;
@@ -258,7 +261,8 @@ impl FolderGrantStore {
             SupervisorError::PlanValidation(format!("root_not_configured: {handle}"))
         })?;
         let next_rev = existing.grant_revision.saturating_add(1);
-        let spec = RootSpec::new(handle, new_absolute_root, "", next_rev)
+        let normalized_root = canonicalize_macos_sip_root(new_absolute_root);
+        let spec = RootSpec::new(handle, &normalized_root, "", next_rev)
             .map_err(|e| SupervisorError::PlanValidation(e.to_string()))?;
         let anchor =
             capture_anchor(&spec).map_err(|e| SupervisorError::PlanValidation(e.to_string()))?;

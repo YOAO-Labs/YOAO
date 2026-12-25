@@ -24,8 +24,15 @@ def extract_video_chunk(
     frame_count: int,
     *,
     pass_fds: tuple[int, ...] = (),
+    verified_input=None,
 ) -> None:
-    runner = run_process if pass_fds else subprocess.run
+    use_verified = bool(pass_fds) or verified_input is not None
+    runner = run_process if use_verified else subprocess.run
+    extra: dict[str, object] = {}
+    if pass_fds:
+        extra["pass_fds"] = pass_fds
+    if verified_input is not None:
+        extra["verified_input"] = verified_input
     proc = runner(
         [
             "ffmpeg",
@@ -63,7 +70,7 @@ def extract_video_chunk(
         capture_output=True,
         text=True,
         timeout=FFMPEG_CHUNK_TIMEOUT_SECONDS,
-        **({"pass_fds": pass_fds} if pass_fds else {}),
+        **extra,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "ffmpeg chunk extraction failed")
@@ -76,8 +83,15 @@ def extract_video_chunk_smart_copy(
     duration_ms: int,
     *,
     pass_fds: tuple[int, ...] = (),
+    verified_input=None,
 ) -> None:
-    runner = run_process if pass_fds else subprocess.run
+    use_verified = bool(pass_fds) or verified_input is not None
+    runner = run_process if use_verified else subprocess.run
+    extra: dict[str, object] = {}
+    if pass_fds:
+        extra["pass_fds"] = pass_fds
+    if verified_input is not None:
+        extra["verified_input"] = verified_input
     proc = runner(
         [
             "ffmpeg",
@@ -101,7 +115,7 @@ def extract_video_chunk_smart_copy(
         capture_output=True,
         text=True,
         timeout=FFMPEG_CHUNK_TIMEOUT_SECONDS,
-        **({"pass_fds": pass_fds} if pass_fds else {}),
+        **extra,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "ffmpeg chunk smart-copy failed")

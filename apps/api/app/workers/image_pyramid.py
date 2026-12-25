@@ -196,6 +196,7 @@ def _resolve_srgb_profile() -> str:
         Path("/usr/share/color/icc/colord/sRGB.icc"),
         Path("/usr/share/color/icc/sRGB.icc"),
         Path("/usr/share/color/icc/ghostscript/srgb.icc"),
+        Path("/System/Library/ColorSync/Profiles/sRGB Profile.icc"),
     )
     for candidate in candidates:
         if candidate.is_file():

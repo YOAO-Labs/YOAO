@@ -385,3 +385,166 @@ def test_image_pyramid_build_generation_uses_verified_media_input_and_cleans_up(
         assert not seen_source_paths[0].exists()
     finally:
         stage.file.close()
+
+
+def test_video_derivatives_and_export_probe_use_verified_staging_without_proc_fd(
+    monkeypatch, tmp_path
+):
+    from app.services.exporting import video_probe
+    from app.workers import media_derivatives
+    from app.workers.media_frames import extract_video_frame_image
+
+    payload = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256
+    video_file = tmp_path / "clip.mp4"
+    video_file.write_bytes(payload)
+    stage_dir = tmp_path / "video-stage"
+    monkeypatch.setattr(media_process, "_proc_fd_usable", lambda _fd: False)
+    monkeypatch.setattr(media_process, "_default_stage_root", lambda: stage_dir)
+
+    seen_commands: list[list[str]] = []
+    seen_stage_paths: list[Path] = []
+
+    class FakeProc:
+        def __init__(self, stdout_bytes: bytes):
+            self.returncode = 0
+            self.stdout = io.BytesIO(stdout_bytes)
+            self.stderr = io.BytesIO(b"")
+            self.stdin = None
+            self._stdout_bytes = stdout_bytes
+
+        def communicate(self, _input=None, timeout=None):
+            return self._stdout_bytes.decode("utf-8"), ""
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            pass
+
+    def fake_popen(cmd, **kwargs):
+        assert "pass_fds" not in kwargs
+        seen_commands.append(list(cmd))
+        assert "-protocol_whitelist" in cmd
+        assert cmd[cmd.index("-protocol_whitelist") + 1] == "file"
+        assert "-format_whitelist" in cmd
+        assert "-f" in cmd and cmd[cmd.index("-f") + 1] == "mov"
+        if "-i" in cmd:
+            staged = Path(cmd[cmd.index("-i") + 1])
+        else:
+            staged = Path(cmd[-1])
+        assert not str(staged).startswith("/proc/self/fd/")
+        assert staged.is_file()
+        assert staged.parent == stage_dir
+        seen_stage_paths.append(staged)
+        if "-show_packets" in cmd:
+            out = json.dumps(
+                {
+                    "packets": [
+                        {
+                            "pts_time": "0.000",
+                            "dts_time": "0.000",
+                            "duration_time": "0.100",
+                            "size": "120",
+                            "pos": "0",
+                            "flags": "K_",
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+        else:
+            out = json.dumps(
+                {
+                    "streams": [
+                        {
+                            "codec_type": "video",
+                            "codec_name": "h264",
+                            "width": 320,
+                            "height": 240,
+                            "avg_frame_rate": "10/1",
+                            "r_frame_rate": "10/1",
+                            "nb_read_frames": "1",
+                            "duration": "0.100000",
+                        }
+                    ],
+                    "format": {"duration": "0.100000"},
+                }
+            ).encode("utf-8")
+        return FakeProc(out)
+
+    monkeypatch.setattr(media_process.subprocess, "Popen", fake_popen)
+
+    samples = media_derivatives._samples(video_file, 0)
+    assert len(samples) == 1
+    assert samples[0]["frame_index"] == 0
+    assert not seen_stage_paths[-1].exists()
+
+    with video_file.open("rb") as f:
+        stage = SimpleNamespace(file=f, size=len(payload), sha256=None)
+        with media_process.verified_media_input(stage, temp_dir=stage_dir) as mi:
+            assert mi.is_staged_copy is True
+            assert mi.pass_fds == ()
+            extract_video_frame_image(
+                mi.path, tmp_path / "frame.webp", 0, 160, verified_input=mi
+            )
+            assert any("-vf" in cmd for cmd in seen_commands)
+
+    def fake_capture(command, descriptors, *, verified_input=None):
+        assert descriptors == ()
+        assert verified_input is not None
+        assert verified_input.is_staged_copy is True
+        resolved = media_process._decoder_args(
+            command, descriptors, verified_input=verified_input
+        )
+        assert "-protocol_whitelist" in resolved
+        assert not resolved[-1].startswith("/proc/self/fd/")
+        assert Path(resolved[-1]).is_file()
+        return json.dumps(
+            {
+                "streams": [
+                    {
+                        "codec_type": "video",
+                        "codec_name": "h264",
+                        "width": 320,
+                        "height": 240,
+                        "avg_frame_rate": "10/1",
+                        "r_frame_rate": "10/1",
+                        "nb_read_frames": "5",
+                        "duration": "0.500000",
+                    }
+                ],
+                "format": {"duration": "0.500000"},
+            }
+        ).encode("utf-8")
+
+    monkeypatch.setattr(video_probe, "_capture", fake_capture)
+    with video_file.open("rb") as f:
+        res = video_probe.inspect(f)
+    assert res["video"]["frame_count"] == 5
+    assert res["video"]["codec"] == "h264"
+    assert list(stage_dir.iterdir()) == []
+    assert media_process._media_stage_quota.used_bytes == 0
+
+
+def test_image_pyramid_resolve_srgb_profile_includes_macos_colorsync(monkeypatch):
+    import platform
+    from app.workers import image_pyramid
+
+    if platform.system() == "Darwin":
+        resolved = image_pyramid._resolve_srgb_profile()
+        assert Path(resolved).is_file()
+    else:
+        seen: list[str] = []
+
+        def fake_is_file(self):
+            seen.append(str(self))
+            return str(self) == "/System/Library/ColorSync/Profiles/sRGB Profile.icc"
+
+        monkeypatch.setattr(Path, "is_file", fake_is_file)
+        assert (
+            image_pyramid._resolve_srgb_profile()
+            == "/System/Library/ColorSync/Profiles/sRGB Profile.icc"
+        )
+        assert "/System/Library/ColorSync/Profiles/sRGB Profile.icc" in seen

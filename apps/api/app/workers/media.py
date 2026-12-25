@@ -165,7 +165,11 @@ def _thumbnail_from_path(source_path: Path) -> tuple[bytes, str]:
 
 
 def extract_video_poster(
-    input_path: str | Path, output_path: str | Path, *, pass_fds=()
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    pass_fds=(),
+    verified_input=None,
 ) -> None:
     from app.services.media_process import run_process
 
@@ -186,13 +190,18 @@ def extract_video_poster(
         text=True,
         timeout=FFMPEG_POSTER_TIMEOUT_SECONDS,
         pass_fds=pass_fds,
+        verified_input=verified_input,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "ffmpeg poster extraction failed")
 
 
 def transcode_video_for_browser(
-    input_path: str | Path, output_path: str | Path, *, pass_fds=()
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    pass_fds=(),
+    verified_input=None,
 ) -> None:
     from app.services.media_process import run_process
 
@@ -222,6 +231,7 @@ def transcode_video_for_browser(
         text=True,
         timeout=FFMPEG_TRANSCODE_TIMEOUT_SECONDS,
         pass_fds=pass_fds,
+        verified_input=verified_input,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "ffmpeg browser transcode failed")

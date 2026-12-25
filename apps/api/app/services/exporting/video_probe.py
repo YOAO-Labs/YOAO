@@ -24,24 +24,33 @@ def reject(code="invalid", status=422):
     raise ContentError("video_export_probe_" + code, status)
 
 
-def _capture(command, descriptors):
-    """Bound stdout while retaining the inherited file until real process death.
+def _capture(command, descriptors, *, verified_input=None):
+    """Bound stdout while retaining the verified input until real process death.
 
     The existing decoder policy and settlement own the same native boundary as F.
     A streaming reader is necessary here: communicate(capture_output=True) does
     not impose an output budget, even when a later JSON parser rejects the data.
     """
-    command = media_process._decoder_args(command, descriptors)
+    effective_pass_fds = (
+        verified_input.pass_fds if verified_input is not None else descriptors
+    )
+    if verified_input is not None:
+        command = media_process._decoder_args(
+            command, effective_pass_fds, verified_input=verified_input
+        )
+    else:
+        command = media_process._decoder_args(command, effective_pass_fds)
     process, failure, result = None, None, None
     try:
         try:
-            process = subprocess.Popen(
-                command,
-                pass_fds=descriptors,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                bufsize=0,
-            )
+            popen_kwargs = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.DEVNULL,
+                "bufsize": 0,
+            }
+            if effective_pass_fds:
+                popen_kwargs["pass_fds"] = effective_pass_fds
+            process = subprocess.Popen(command, **popen_kwargs)
         except BaseException as exc:
             raise media_process._unsettled(exc)
         captured = bytearray()
@@ -143,31 +152,32 @@ def inspect(file):
         ):
             reject("source_budget")
         position = file.tell()
-        path, descriptors = media_process.decoder_input(
+        with media_process.verified_media_input(
             SimpleNamespace(file=file, size=before.st_size)
-        )
-        try:
-            file.seek(0)
-            raw = _capture(
-                [
-                    "ffprobe",
-                    "-v",
-                    "error",
-                    "-select_streams",
-                    "v:0",
-                    "-count_frames",
-                    "-show_entries",
-                    "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_read_frames,duration",
-                    "-show_entries",
-                    "format=duration",
-                    "-of",
-                    "json",
-                    str(path),
-                ],
-                descriptors,
-            )
-        finally:
-            file.seek(position)
+        ) as media_input:
+            try:
+                file.seek(0)
+                raw = _capture(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-count_frames",
+                        "-show_entries",
+                        "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_read_frames,duration",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "json",
+                        str(media_input.path),
+                    ],
+                    media_input.pass_fds,
+                    verified_input=media_input,
+                )
+            finally:
+                file.seek(position)
         after = os.fstat(file.fileno())
         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
             after.st_size,

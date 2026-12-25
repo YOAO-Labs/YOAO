@@ -52,29 +52,48 @@ def _decoder_config(path):
 
 
 def _samples(path, start_frame):
-    """The derived-file probe owns a descriptor and the strict native runner."""
+    """The derived-file probe owns a verified input and the strict native runner."""
     from app.services.media_probe import probe_chunk_samples
-    from app.services.media_process import decoder_input
+    from app.services.media_process import verified_media_input
 
     with storage_access.closing_registered(path.open("rb")) as stream:
         stage = type(
             "DerivedStage", (), {"file": stream, "size": path.stat().st_size}
         )()
-        input_path, descriptors = decoder_input(stage)
-        return probe_chunk_samples(input_path, start_frame, pass_fds=descriptors)
+        with verified_media_input(stage) as media_input:
+            return probe_chunk_samples(
+                media_input.path,
+                start_frame,
+                pass_fds=media_input.pass_fds,
+                verified_input=media_input,
+            )
 
 
-def _metadata(output, input_path, fds, directory):
+def _metadata(output, input_path, fds, directory, *, verified_input=None):
     from app.services.media_process import is_imkh_video
     from app.workers import media
 
-    info = media.probe_video_file(input_path, pass_fds=fds)
-    recorder = is_imkh_video(fds[0])
+    verified_kwargs = (
+        {"verified_input": verified_input} if verified_input is not None else {}
+    )
+    info = media.probe_video_file(input_path, pass_fds=fds, **verified_kwargs)
+    probe_source = (
+        fds[0]
+        if fds
+        else (
+            verified_input.fd
+            if verified_input is not None and verified_input.fd is not None
+            else input_path
+        )
+    )
+    recorder = is_imkh_video(probe_source)
     if recorder:
         info["container"] = "imkh"
     frames = []
     try:
-        frames = media.probe_video_frame_timetable(input_path, pass_fds=fds)
+        frames = media.probe_video_frame_timetable(
+            input_path, pass_fds=fds, **verified_kwargs
+        )
         if recorder and frames:
             origin = frames[0]["pts_ms"]
             for frame in frames:
@@ -90,7 +109,9 @@ def _metadata(output, input_path, fds, directory):
     ):
         playback = directory / "playback.mp4"
         try:
-            media.transcode_video_for_browser(input_path, playback, pass_fds=fds)
+            media.transcode_video_for_browser(
+                input_path, playback, pass_fds=fds, **verified_kwargs
+            )
         except Exception as exc:
             _known_decoder_failure(exc)
             playback.unlink(missing_ok=True)
@@ -103,7 +124,7 @@ def _metadata(output, input_path, fds, directory):
             paths.append((playback, "playback.mp4", "video/mp4"))
     poster = directory / "poster.webp"
     try:
-        media.extract_video_poster(input_path, poster, pass_fds=fds)
+        media.extract_video_poster(input_path, poster, pass_fds=fds, **verified_kwargs)
     except Exception as exc:
         _known_decoder_failure(exc)
         poster.unlink(missing_ok=True)
@@ -120,10 +141,13 @@ def _metadata(output, input_path, fds, directory):
     return result, paths
 
 
-def _chunk(output, metadata, input_path, fds, directory):
+def _chunk(output, metadata, input_path, fds, directory, *, verified_input=None):
     from app.workers import media
     from app.workers.media_codec import _webcodecs_codec_string
 
+    verified_kwargs = (
+        {"verified_input": verified_input} if verified_input is not None else {}
+    )
     info, frames = contract.metadata_result(metadata)
     spec = output.spec
     by_index = {frame["frame_index"]: frame for frame in frames}
@@ -151,7 +175,12 @@ def _chunk(output, metadata, input_path, fds, directory):
         )
         try:
             media.extract_video_chunk_smart_copy(
-                input_path, path, spec["start_pts_ms"], duration, pass_fds=fds
+                input_path,
+                path,
+                spec["start_pts_ms"],
+                duration,
+                pass_fds=fds,
+                **verified_kwargs,
             )
             copied_samples = _samples(path, spec["start_frame"])
             expected = set(range(spec["start_frame"], spec["end_frame"] + 1))
@@ -173,6 +202,7 @@ def _chunk(output, metadata, input_path, fds, directory):
             spec["start_pts_ms"],
             spec["end_frame"] - spec["start_frame"] + 1,
             pass_fds=fds,
+            **verified_kwargs,
         )
         diagnostics["output_codec"] = "h264"
     try:
@@ -203,75 +233,93 @@ def _chunk(output, metadata, input_path, fds, directory):
 
 def build(storage, output, stage, metadata=None, *, accounting=None, native_stage):
     """No ORM or remote-original I/O; the caller retains both durable permits."""
-    from app.services.media_process import decoder_input
+    from app.services.media_process import verified_media_input
     import time
 
     from app.services import saved_media_io
     from app.workers.media_frames import extract_video_frame_image
 
-    input_path, fds = decoder_input(stage)
-    with native_stage as temporary:
-        if output.kind == "metadata":
-            result, paths = _metadata(output, input_path, fds, temporary)
-        elif output.kind == "chunk":
-            result, paths = _chunk(output, metadata, input_path, fds, temporary)
-        elif output.kind == "frame":
-            spec = output.spec
-            relative = f"frame.{spec['format']}"
-            path = temporary / relative
-            extract_video_frame_image(
-                input_path, path, spec["pts_ms"], spec["width"], pass_fds=fds
-            )
-            result = {
-                "schema": 1,
-                "kind": "frame",
-                "metadata_output_id": str(metadata.id),
-                "spec": deepcopy(spec),
-            }
-            paths = [
-                (
+    with verified_media_input(stage) as media_input:
+        input_path = media_input.path
+        fds = media_input.pass_fds
+        with native_stage as temporary:
+            if output.kind == "metadata":
+                result, paths = _metadata(
+                    output, input_path, fds, temporary, verified_input=media_input
+                )
+            elif output.kind == "chunk":
+                result, paths = _chunk(
+                    output,
+                    metadata,
+                    input_path,
+                    fds,
+                    temporary,
+                    verified_input=media_input,
+                )
+            elif output.kind == "frame":
+                spec = output.spec
+                relative = f"frame.{spec['format']}"
+                path = temporary / relative
+                extract_video_frame_image(
+                    input_path,
+                    path,
+                    spec["pts_ms"],
+                    spec["width"],
+                    pass_fds=fds,
+                    verified_input=media_input,
+                )
+                result = {
+                    "schema": 1,
+                    "kind": "frame",
+                    "metadata_output_id": str(metadata.id),
+                    "spec": deepcopy(spec),
+                }
+                paths = [
+                    (
+                        path,
+                        relative,
+                        "image/webp" if spec["format"] == "webp" else "image/jpeg",
+                    )
+                ]
+            else:
+                contract.reject("video_derivative_result_invalid")
+            owner = physical.resolve(output)
+            if isinstance(storage, saved_media_io.Derivative):
+                members = {
+                    relative: physical._file(path) for path, relative, _ in paths
+                }
+                members["metadata.json"] = physical._json_result(result)
+                try:
+                    _, inventory = storage.build(
+                        owner,
+                        members,
+                        maximum=physical.MAX_OUTPUT_BYTES,
+                        deadline=time.monotonic() + originals.JOB_SECONDS,
+                        accounting=accounting,
+                    )
+                except Exception as exc:
+                    raise physical._translate(exc) from None
+                contract.validate_result(output, result, inventory)
+                return result, inventory
+            inventory = {"schema": 1, "objects": {}}
+            for path, relative, content_type in paths:
+                inventory["objects"][owner.key(relative)] = physical.upload_file(
+                    storage,
+                    output,
                     path,
                     relative,
-                    "image/webp" if spec["format"] == "webp" else "image/jpeg",
+                    content_type,
+                    **({"accounting": accounting} if accounting is not None else {}),
                 )
-            ]
-        else:
-            contract.reject("video_derivative_result_invalid")
-        owner = physical.resolve(output)
-        if isinstance(storage, saved_media_io.Derivative):
-            members = {relative: physical._file(path) for path, relative, _ in paths}
-            members["metadata.json"] = physical._json_result(result)
-            try:
-                _, inventory = storage.build(
-                    owner,
-                    members,
-                    maximum=physical.MAX_OUTPUT_BYTES,
-                    deadline=time.monotonic() + originals.JOB_SECONDS,
-                    accounting=accounting,
-                )
-            except Exception as exc:
-                raise physical._translate(exc) from None
-            contract.validate_result(output, result, inventory)
-            return result, inventory
-        inventory = {"schema": 1, "objects": {}}
-        for path, relative, content_type in paths:
-            inventory["objects"][owner.key(relative)] = physical.upload_file(
+            inventory["objects"][owner.key("metadata.json")] = physical.write_result(
                 storage,
                 output,
-                path,
-                relative,
-                content_type,
+                result,
                 **({"accounting": accounting} if accounting is not None else {}),
             )
-        inventory["objects"][owner.key("metadata.json")] = physical.write_result(
-            storage,
-            output,
-            result,
-            **({"accounting": accounting} if accounting is not None else {}),
-        )
-        physical.verify_inventory(storage, output, inventory)
-        contract.validate_result(output, result, inventory)
-        return result, inventory
+            physical.verify_inventory(storage, output, inventory)
+            contract.validate_result(output, result, inventory)
+            return result, inventory
 
 
 @dataclass(frozen=True)

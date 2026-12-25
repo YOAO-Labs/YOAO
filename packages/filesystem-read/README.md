@@ -4,7 +4,7 @@
 
 来源根通过不可变 `RootSpec(root_handle, absolute_root, relative_base="", binding_revision=1)` 显式传入，不从环境变量读取映射。根路径不能是 `/`，必须是规范化绝对路径；根内路径只能是 UTF-8 相对路径。调用方负责授权、绑定修订核验和已确认进度，本包不决定业务权限。
 
-安全打开只支持 Linux x86_64/aarch64 的 `openat2`；不支持时返回 `safe_open_unsupported`，不会回退到普通路径打开。根内拒绝符号链接、路径越界及跨子挂载访问。受控根的配置路径允许到达挂载点。原有 anchor、目录 manifest 和文件 observation 字段保持不变，设备/inode 和 boot identity 仅用于本机观察，内容身份使用完整 SHA-256。
+安全打开优先调用共享 Rust 原语 `yoao_native`：Linux x86_64/aarch64 使用 `openat2`（`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`），macOS 使用固定目录句柄逐段 `openat` + `O_NOFOLLOW` + `st_dev` 挂载边界核验（仅放行内核根级 SIP 链接 `/tmp`、`/var`、`/etc` 到 `/private/*`），Windows 使用相对父句柄逐段 `NtCreateFile` 拒绝重解析点、设备路径与备用数据流并核对卷与 File ID；不支持的平台返回 `safe_open_unsupported`，绝不回退到字符串拼接或普通路径 `open()`。根内拒绝符号链接、路径越界及跨子挂载访问。受控根的配置路径允许到达挂载点。原有 anchor、目录 manifest 和文件 observation 字段保持不变，设备/inode 和 boot identity 仅用于本机观察，内容身份使用完整 SHA-256。
 
 `capture_anchor`、`scan_directory`、`browse_directory`、`probe_directory` 和 `content_file` 均接收 `RootSpec`。单目录扫描最多 5000 项、2 秒；目录结果是完整快照，调用方必须整批原子确认。`content_file` 在读取前后复核文件以及来源目录身份，拒绝已替换或改变的来源。探测中的 `range=verified` 只证明本机 `pread` 能力，不代表平台已开放 HTTP Range。
 

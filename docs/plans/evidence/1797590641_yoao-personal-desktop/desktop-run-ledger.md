@@ -178,7 +178,63 @@
   - **D2c 个人版默认模型可用与禁用**：在已有老项目后注册推理服务并新建项目，`project_ml_backend_pool` 绑定行数为 `0`，新老项目在 `GET /projects/:id/ml-backends`、`/admin/preannotate-summary` 与设置页均自动显示 `1 / 1` 在线；对新项目显式禁用后，新项目列表清空、预标注摘要移除、试跑返回 `404`，浏览器设置页刷新保持 `0 / 1` 并展示个人版弹窗说明，而老项目不受影响。
   - 复验结束后已关闭 `agent-browser`、停止全部隔离进程、清理 `/tmp/yoao-d1d-d2bc-live` 并回收 3 个并行 subagent worktree，确认零残留端口与进程。
 
-### 本轮剩余平台与集成边界
+### 本轮剩余平台与集成边界（Linux 第二批结束时）
 
-- **Windows x64 / macOS arm64 第二批实机未覆盖**：macOS arm64 已完成第一批 D1a/D2a/D3a 实机复验与修复闭环（见上文）；第二批 D1d macOS `openat+O_NOFOLLOW`/跨卷及安全作用域书签与 D2b/D2c macOS 实机复验、以及 Windows x64（`NtCreateFile` 卷/junction/盘符变化与 D1a/D3a 跨端运行库）仍需在目标平台实机验证。
-- **独立推理路由服务联合试跑**：本轮最小实机栈未拉起独立 `apps/inference` 路由 sidecar 与 Celery 扫描/金字塔 Worker，D1d 端到端扫描->金字塔/视频播放与 D2c 完整路由 sidecar/批量预标注实机链路将在 D3b 完整运行时整合时联合验收。
+- **Windows x64 / macOS arm64 第二批实机未覆盖**：macOS arm64 第二批实机验证与修复见下方记录；Windows x64（`NtCreateFile` 卷/junction/盘符变化与 D1a/D3a 跨端运行库）仍需在目标平台实机验证。
+- **独立推理路由服务联合试跑**：最小实机栈未拉起独立 `apps/inference` 路由 sidecar，D2c 完整路由 sidecar 与批量预标注实机链路将在 D3b 完整运行时整合时联合验收。
+
+## macOS arm64（Apple M4 Pro）D1d / D2b / D2c 实机验证、缺陷修复与浏览器复验
+
+2026-12-25，macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro 14 核 / 48 GiB），本地 `dev` 基线 `f6eda643c`（已合并第一批 macOS 修复 `9160feea7` 与第二批 Linux 交付 `aa401b433`、`44bbee4cb`、`796180d95`、`197c6362d`，Alembic 单头 `0004`）。所有数据库与端到端复验均在零 Docker 隔离目录与独立回环端口（`15481`、`15482`、`16398`、`19028`、`18082`、`15182`、`18099`）执行，不触碰日常开发库与运行中的 8000 端口服务；结束后全部临时进程、端口、数据库与浏览器会话均已清理。
+
+### 基线暴露的 5 项 macOS 缺陷与修复清单
+
+1. **D1d-1 / D1d-2 macOS SIP 顶层符号链接拒收（`native/crates/yoao-os/src/safe_root.rs`、`native/crates/yoao-host/src/grants.rs`、`packages/filesystem-read/src/yoao_filesystem_read/roots.py`、`apps/api/app/services/folder_grants.py`）**：
+   - 基线 `cargo test --workspace --exclude yoao-native-py` 在 macOS 失败 2 项（`grants::tests::grant_relocate_revoke_and_reverify_lifecycle` 与 `safe_root::tests::open_rejects_escape_and_symlinks`）：Darwin 将 `/tmp`、`/var`、`/etc` 作为 SIP 根属符号链接指向 `private/{tmp,var,etc}`，`std::env::temp_dir()` 返回 `/var/folders/...`，从 `/` 逐段 `openat(..., O_NOFOLLOW)` 直接报 `symlink_rejected`。
+   - 修复：在 `/` 到 `root_fd` 的顶层段解析中新增仅限 macOS 的 SIP 校验路径（仅当 `fstatat(slash_fd, comp, AT_SYMLINK_NOFOLLOW)` 为 `st_uid == 0` 符号链接且 `readlinkat` 精确命中 `private/{tmp,var,etc}` 时改走 `private/<comp>`）；`root_fd` 下方及一切用户符号链接仍严格拒绝。`yoao-host grants grant/relocate` 与 `folder_grants.py` 同步规范化 `canonical_root` 为 `/private/...` 以对齐 `realpath` 与 Seatbelt 规则；规范化前先执行 `validate_absolute_root` 并使用单前缀去斜杠与保留尾斜杠，确保 `/tmp/`、`///tmp/foo`、`//var/foo` 与 `/tmp/foo/` 仍由 `RootSpec` 拒绝（独立复审发现并收口）。补充 Rust 与 Python 测试覆盖悬空符号链接、根内同名 `var` 符号链接及非法斜杠输入拒收。
+2. **D1d-1 纯 Python 回退缺少 Darwin `host_identity()`（`packages/filesystem-read/src/yoao_filesystem_read/roots.py`、`packages/filesystem-read/README.md`）**：
+   - 基线在未安装 `yoao_native` wheel 时，`roots.py::host_identity()` 在 macOS 返回 `None`，与 Rust `yoao-os` 的 `kern.bootsessionuuid` 不一致。
+   - 修复：新增带显式 `.argtypes`/`.restype` 的 Darwin `ctypes` `sysctlbyname("kern.bootsessionuuid")` 实现，与 `yoao_native` wheel 输出逐字节一致的 64 位十六进制 SHA-256 `host_id`；同步更新 `packages/filesystem-read/README.md` 过期 Linux-only 描述，补充 `test_macos_sip_root_prefix_and_host_identity_parity`。
+3. **D1d-3 视频派生与导出探针残留 `/proc/self/fd` 硬编码（`apps/api/app/workers/media_derivatives.py`、`apps/api/app/services/exporting/video_probe.py`、`apps/api/app/services/media_probe.py`、`apps/api/app/workers/{media,media_frames,media_chunks}.py`）**：
+   - 基线在 macOS 实跑真实 H.264 MP4 时，`media_derivatives._samples` 报 `FFProbeError: /proc/self/fd/3: No such file or directory`，`exporting/video_probe.inspect` 报 `video_export_probe_failed`，且非 Linux 下 `pass_fds == ()` 会跳过 `run_process` 策略参数校验、`is_imkh_video` 存在空 `fds[0]` 越界。
+   - 修复：统一改为 `with verified_media_input(stage) as media_input:`，将可选 `verified_input` 透传至 `media_probe`、`media`、`media_frames`、`media_chunks` 与 `video_probe._capture` 保持统一解码策略与单测调用兼容，并修复 `is_imkh_video` 空 `fds` 保护。补充 `test_video_derivatives_and_export_probe_use_verified_staging_without_proc_fd`。
+4. **D1d-3 macOS ColorSync sRGB ICC 路径缺失（`apps/api/app/workers/image_pyramid.py`）**：
+   - 基线 `_resolve_srgb_profile()` 仅检查 Linux `/usr/share/color/icc/...`，对含内嵌 ICC 的图片在 macOS 抛出 `ImagePyramidError("color_profile_unavailable")`。
+   - 修复：增加 `/System/Library/ColorSync/Profiles/sRGB Profile.icc` 候选并实测通过带空格路径的 `pyvips` `icc_transform` 转换，补充 `test_image_pyramid_resolve_srgb_profile_includes_macos_colorsync`。
+5. **OpenAPI 快照同步（`apps/api/openapi.snapshot.json`）**：
+   - 第一批 macOS 修复提交 `9160feea7` 为格式适配器新增 `official_macos_sandbox` 与 `third_party_macos_sandbox` 枚举后快照未同步，导致 `export_openapi.py --check` 失败；已重新导出并校验通过。
+
+### 修复后自动化测试与原生内核挂载验证（macOS arm64）
+
+- **Rust workspace 与原生 wheel**：`cargo test --workspace --exclude yoao-native-py --no-fail-fast` **16/16 passed**（`yoao-os` 12 + `yoao-host` 4，1 ignored 辅助休眠用例）；`cargo clippy -p yoao-host --no-deps --all-targets -- -D warnings` 0 警告（注：`yoao-os` 在 Rust 1.100 下存在 11 项既有 `div_ceil`/`unnecessary_cast`/`unnecessary_sort_by` clippy 提示，均非本轮引入）；重新编译 `native/target/release/yoao-host` 与 `yoao_native-0.1.0-cp312-cp312-macosx_11_0_arm64.whl` 并实装验证。
+- **真实 macOS `hdiutil` 内核镜像跨卷与拔盘实测**：挂载两张真实 HFS+ 磁盘镜像（独立 `st_dev`），验证授权卷内符号链接/跨卷路径均触发 `path_boundary_rejected`（native wheel 与纯 Python 回退一致）；验证 `yoao-host grants grant` -> `hdiutil detach` -> `reverify` 转入 `paused_offline` -> 重新挂载 -> `reverify` 恢复 `active`。
+- **真实 H.264 MP4 与内嵌 ICC PNG 媒体复现**：验证 `image_pyramid._resolve_srgb_profile()` 命中 ColorSync 并完成 `pyvips` ICC 转换、`content_snapshot._inspect_video`、`exporting/video_probe.inspect`、`media_derivatives.{_samples,_metadata,_chunk}` 与 `extract_video_frame_image` 在 macOS 无 `/proc/self/fd` 下全部通过，且结束后暂存配额 `quota.used_bytes == 0`。
+- **非数据库 Python（native wheel 与纯 Python 回退双跑）**：`packages/filesystem-read/tests/test_stage.py`（7/7）、`apps/api/tests/{test_media_input_staging,test_video_probe,test_video_recorder_playback}.py`（24/24）、`apps/inference/tests/test_routing.py`（39/39）。
+- **OpenAPI 与 Python SDK 契约**：`scripts/ops/export_openapi.py --check` 通过，`packages/python-sdk/tests/test_openapi_contract.py` **15/15 passed**；全量改动 Python 文件 `uvx ruff==0.15.22 check` 与 `format --check` 零错误。
+- **隔离原生 PostgreSQL 16.16 数据库套件（24 文件，含 `yoao_native` wheel）**：18 个第二批核心 DB 套件（同 Linux 台账口径以 `-k "not test_real_storage_materialization_retry_preserves_originals"` 排除 1 项需常驻 S3 的既有测试）+ `test_video_probe`、`test_video_recorder_playback`、`test_video_export_authority`、`test_video_derivative_task_fence`、`test_native_pyramid_read_permits`、`test_original_playback_response` 共 **224/224 passed**（0 failed，0 errors）。
+- **Web 质量与全量单测（本轮未改动 `apps/web`，于基线验证）**：`pnpm --filter web typecheck`、`pnpm --filter web lint`（含 5 项设计/样式守卫）与全量 Vitest（**519 文件，3,898 tests passed**）全部通过。
+
+### 隔离零 Docker 实机端到端与 `agent-browser` 复验（macOS arm64）
+
+独立环境：PostgreSQL 16.16 `:15482`（`yoao_mac_b2_personal`，Alembic `0004`）+ Valkey 9.2.2 `:16398` + 官方 macOS arm64 RustFS 1.1.0 `:19028`（版本化桶 `yoao-mac-b2`）+ 本地 Protocol v2.2 模拟推理 HTTP 服务 `:18099` + FastAPI `:18082`（`YOAO_EDITION=personal YOAO_RUNTIME=host`）+ Celery `prefork` Worker（`mac-b2-worker@local`，队列 `default,media,image-pyramid,cleanup`，心跳间隔 2s）+ Vite `:15182` + `yoao-host` + `agent-browser --session mac-b2-personal`：
+
+- **D1d 免重启授权、真实 Celery 扫描/视频派生与撤权/重授**：
+  - `yoao-host grants grant --handle mac_photos --path /tmp/yoao-mac-b2-live/user_photos_中文` 自动规范化为 `/private/tmp/...`；未重启 FastAPI/Celery 即在 `GET /storage-locations/roots` 返回 `['mac_photos']`，Valkey `celery:hb-meta:mac-b2-worker@local` 上报 `filesystem_roots: ["mac_photos"]`、`filesystem_root_revisions: {"mac_photos": 1}` 且零宿主绝对路径泄漏。
+  - 经真实 Celery Worker 完成目录探测（`list/read/range=verified`）、扫描与 `reference` 模式登记（`icc_photo_中文.png` `640×480`、`large_pyramid_中文.png` `4096×4096`、`clip_中文.mp4` `320×240` 12 帧）；验证原图直读 `200`（SHA-256 精确一致）、目录预览缩略图 `200`（WebP）、真实 Celery `media_derivatives` 生成视频清单（`10.0 fps / 12 frames / 1200 ms`）与分片二进制（`11,140 B`），RustFS 对象桶零原图副本且零 `yoao-media-stage-*` 泄漏。
+  - 未重启服务执行 `yoao-host grants revoke --handle mac_photos`：API `roots` 立即清空、原图直读立即返回 `409 root_grant_revoked`、Valkey 心跳 3.5s 内移除 `mac_photos`；随后重授同一句柄升至 `grant_revision=3`，旧位置（绑定 `root_revision=1`）读取仍返回 `409 root_revision_changed`，心跳更新为 `{"mac_photos": 3}`。
+- **D2b 个人工作流、浏览器工作台与训练选样**：
+  - 免密冷启动（`users=1`）；`AccountMenu` 显示「个人版」，侧栏隐藏成员/审核/审计/绩效入口，直访 `/users`、`/audit`、`/review`、`/projects/:id/review` 重定向 `/unauthorized`，对应团队 API 返回 `404`。
+  - 真实走通 5 步建项向导（无成员步骤，第 4 步显示个人版默认模型提示）；在标注工作台打开引用原图（3 canvases）与引用视频（`video` + 4 canvases，零控制台错误）；经 `agent-browser network route --abort` 模拟保存失败时界面提示「保存失败，任务未完成 — 当前仍有未保存草稿，请先保存后再完成」且数据库保持 `pending`；恢复网络保存 `car` 矩形框并点击「完成」后数据库写入 `status='completed'` 且 `reviewer_id/reviewed_at/review_outcome` 均为 `NULL`；完成态展示「已完成 · 任务已锁定」（无审核横幅），点击「继续编辑」重开并再次完成，重复 `POST /tasks/{id}/submit` 幂等 `200`。
+  - 浏览器打开「训练数据」->「准备新版本」：标注纳入方式锁定为「个人确认（仅已完成任务）」（禁用 `reviewed`，API 传入 `mode="reviewed"` 返回 `422 personal_confirmation_required`）；勾选含框正样本与无标注图片时，未勾「确认为无目标」触发排除（正样本 1 / 负样本 0 / 排除 1），勾选「确认为无目标」后预检即时通过（正样本 1 / 负样本 1 / 排除 0，零页面错误）。
+- **D2c 个人版默认可用、模态过滤、显式禁用与漂移守卫**：
+  - `POST /api/v1/admin/ml-integrations/connect/inspect` 实连本地 Protocol v2.2 服务（含 `X-YOAO-GPU-Health-Challenge` 响应头回显）返回 `200 ready`；经 `InferenceTopologyData` 登记兼容图像服务 `Mac Local YOLO11s` 与不兼容点云服务 `Mac PointCloud 3D` 后新建 `Mac New Project`（注：该最小实机栈未拉起独立 `apps/inference` 路由 sidecar，与 Linux 第二批同口径）。
+  - 数据库 `project_ml_backend_pool` 初始绑定为 `0` 行；建于注册之前的 `Mac Old Project` 与之后的 `Mac New Project` 均自动仅见 `Mac Local YOLO11s`（自动排除点云服务，对点云服务调用 `predict-test` 返回 `404`），`/admin/preannotate-summary` 同步覆盖新老项目。
+  - 浏览器打开 `Mac New Project` 设置页「模型服务」显示 `1 / 2`（注：因最小实机栈未拉起独立 `apps/inference` `backend_control` sidecar，详情探测请求 `GET .../setup` 在禁用前返回 `502`，禁用后即时变为 `404`），点开「管理模型服务」弹窗展示个人版说明并取消勾选 `Mac Local YOLO11s`，刷新页面保持 `0 / 2`；此时新项目 `GET /ml-backends` 为空、`predict-test` 返回 `404`、摘要移除、绑定表仅记一条 `enabled=false`，而 `Mac Old Project` 保持 `1 / 1` 不受影响。
+  - 将 `Mac Local YOLO11s` 的能力漂移为 `point_cloud` 后，`Mac Old Project` 立即停止列出该服务、`predict-test` 返回 `404` 且从预标注摘要移除。
+- **附记（本次范围外观察）**：个人版界面个别文案仍残留非阻塞团队字样（全局搜索占位符含「成员」、项目列表筛选与项目基本信息状态下拉仍含「待审核」、基本信息页右上角仍显示「审计追溯」链接但路由本身已拦截），以及 `apps/storage-agent/tests/test_pairing.py` 的 6 项失败系文档明确的 Linux-only `renameat2(RENAME_NOREPLACE)` 站点 Agent 边界；上述均保持不扩 scope，留待后续清理。
+- 复验结束后已停止全部隔离进程与 Vite 后台任务、关闭 `agent-browser` 并删除临时目录，核查全部测试端口、进程与会话均零残留。
+
+### 剩余平台与阶段边界
+
+- **macOS 阶段边界**：D1d 安全作用域书签（security-scoped bookmarks）真实持久化将在 D4a Electron 壳层闭环；独立 `apps/inference` 路由 sidecar 的端到端在线推理与批量预标注联调将在 D3b 完整运行时整合时联合验收；发行包 `@rpath`、LGPL FFmpeg、CC0 ICC 与签名公证留待 D3b/D4c。
+- **Windows x64（尚未实机验证）**：`NtCreateFile` 卷/junction/盘符变化、以及 D1a/D3a 原生队列与 Celery `prefork` 阻断项仍需在实机 Windows 验证。

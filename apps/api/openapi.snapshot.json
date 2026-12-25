@@ -23756,8 +23756,10 @@
           "official_backend": {
             "enum": [
               "official_unshare_net",
+              "official_macos_sandbox",
               "official_restricted_subprocess",
               "third_party_bwrap",
+              "third_party_macos_sandbox",
               "third_party_runner_container",
               "unavailable"
             ],
@@ -23792,8 +23794,10 @@
           "third_party_backend": {
             "enum": [
               "official_unshare_net",
+              "official_macos_sandbox",
               "official_restricted_subprocess",
               "third_party_bwrap",
+              "third_party_macos_sandbox",
               "third_party_runner_container",
               "unavailable"
             ],
@@ -66082,8 +66086,10 @@
           "isolation_backend": {
             "enum": [
               "official_unshare_net",
+              "official_macos_sandbox",
               "official_restricted_subprocess",
               "third_party_bwrap",
+              "third_party_macos_sandbox",
               "third_party_runner_container",
               "unavailable"
             ],

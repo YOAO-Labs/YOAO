@@ -273,3 +273,69 @@ def test_unsupported_platform_never_falls_back_to_plain_open(monkeypatch, tmp_pa
     with pytest.raises(FilesystemStorageError) as exc:
         capture_anchor(spec)
     assert exc.value.code == "safe_open_unsupported"
+
+
+def test_macos_sip_root_prefix_and_host_identity_parity(monkeypatch, tmp_path):
+    import os
+    import platform
+    import tempfile
+
+    if platform.system() != "Darwin":
+        pytest.skip("macOS SIP root prefix and bootsessionuuid check")
+
+    from yoao_filesystem_read import (
+        RootSpec,
+        canonicalize_macos_sip_root,
+        capture_anchor,
+        host_identity,
+        location_directory,
+    )
+    from yoao_filesystem_read import roots as roots_mod
+
+    native_id = host_identity()
+    assert native_id is not None and len(native_id) == 64
+
+    saved_native = roots_mod._native
+    monkeypatch.setattr(roots_mod, "_native", None)
+    py_id = host_identity()
+    assert py_id == native_id
+
+    with tempfile.TemporaryDirectory() as raw_td:
+        real_td = os.path.realpath(raw_td)
+        assert canonicalize_macos_sip_root(raw_td) == real_td
+        assert canonicalize_macos_sip_root("/tmp") == "/private/tmp"
+        assert canonicalize_macos_sip_root("/var") == "/private/var"
+        assert canonicalize_macos_sip_root("/etc") == "/private/etc"
+        for invalid in (
+            "/tmp/",
+            "/var/",
+            "/etc/",
+            "///tmp/foo",
+            "//var/foo",
+            "/tmp/foo/",
+            "/tmp/../etc",
+        ):
+            normalized = canonicalize_macos_sip_root(invalid)
+            assert normalized == invalid
+            with pytest.raises(FilesystemStorageError) as exc:
+                RootSpec("invalid_sip", normalized)
+            assert exc.value.code == "invalid_root_spec"
+        user_symlink = os.path.join(raw_td, "user_link")
+        os.symlink(real_td, user_symlink)
+        inner_var = os.path.join(raw_td, "var")
+        os.symlink(real_td, inner_var)
+
+        for mode_native in (saved_native, None):
+            monkeypatch.setattr(roots_mod, "_native", mode_native)
+            a_raw = capture_anchor(RootSpec("sip_raw", raw_td))
+            a_real = capture_anchor(RootSpec("sip_real", real_td))
+            assert a_raw["root"] == a_real["root"]
+
+            with pytest.raises(FilesystemStorageError) as exc:
+                capture_anchor(RootSpec("bad_link", user_symlink))
+            assert exc.value.code == "symlink_rejected"
+
+            with pytest.raises(FilesystemStorageError) as exc:
+                with location_directory(RootSpec("sip_raw", raw_td), "var"):
+                    pass
+            assert exc.value.code == "symlink_rejected"

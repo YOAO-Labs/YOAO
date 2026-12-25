@@ -722,6 +722,78 @@ mod imp {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn resolve_macos_sip_root_rel(slash_fd: RawFd, root_rel: &str) -> String {
+        let (first, rest) = match root_rel.split_once('/') {
+            Some((head, tail)) => (head, Some(tail)),
+            None => (root_rel, None),
+        };
+        let expected_target = match first {
+            "tmp" => "private/tmp",
+            "var" => "private/var",
+            "etc" => "private/etc",
+            _ => return root_rel.to_string(),
+        };
+        let Ok(c_first) = CString::new(first) else {
+            return root_rel.to_string();
+        };
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstatat(slash_fd, c_first.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }
+            != 0
+        {
+            return root_rel.to_string();
+        }
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFLNK || st.st_uid != 0 {
+            return root_rel.to_string();
+        }
+        let mut buf = [0u8; 64];
+        let n = unsafe {
+            libc::readlinkat(
+                slash_fd,
+                c_first.as_ptr(),
+                buf.as_mut_ptr() as *mut libc::c_char,
+                buf.len(),
+            )
+        };
+        if n <= 0 || (n as usize) >= buf.len() {
+            return root_rel.to_string();
+        }
+        if &buf[..n as usize] != expected_target.as_bytes() {
+            return root_rel.to_string();
+        }
+        match rest {
+            Some(tail) => format!("{expected_target}/{tail}"),
+            None => expected_target.to_string(),
+        }
+    }
+
+    /// Normalize only macOS's root-owned SIP symlinks (`/tmp`, `/var`, `/etc` -> `/private/...`).
+    /// Never resolves or follows user symlinks, and never sanitizes invalid root specs
+    /// (such as trailing slashes or duplicate slashes) so `RootSpec::validate` still rejects them.
+    pub fn canonicalize_macos_sip_root(absolute_root: &str) -> String {
+        #[cfg(target_os = "macos")]
+        {
+            if super::validate_absolute_root_posix(absolute_root).is_err() {
+                return absolute_root.to_string();
+            }
+            if let Some(root_rel) = absolute_root.strip_prefix('/') {
+                let c_slash = CString::new("/").unwrap();
+                let slash_raw = unsafe {
+                    libc::open(
+                        c_slash.as_ptr(),
+                        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                    )
+                };
+                if slash_raw >= 0 {
+                    let slash_fd = unsafe { OwnedFd::from_raw_fd(slash_raw) };
+                    let resolved = resolve_macos_sip_root_rel(slash_fd.as_raw_fd(), root_rel);
+                    return format!("/{resolved}");
+                }
+            }
+        }
+        absolute_root.to_string()
+    }
+
     pub fn open_location_directory(
         spec: &RootSpec,
         rel_path: &str,
@@ -743,7 +815,12 @@ mod imp {
         let slash_fd = unsafe { OwnedFd::from_raw_fd(slash_raw) };
 
         let root_rel = spec.absolute_root.trim_start_matches('/');
-        let root_fd = open_beneath(slash_fd.as_raw_fd(), root_rel, true, false).map_err(|err| {
+        #[cfg(target_os = "macos")]
+        let effective_root_rel = resolve_macos_sip_root_rel(slash_fd.as_raw_fd(), root_rel);
+        #[cfg(not(target_os = "macos"))]
+        let effective_root_rel = root_rel.to_string();
+        let root_fd =
+            open_beneath(slash_fd.as_raw_fd(), &effective_root_rel, true, false).map_err(|err| {
             if err.code == "path_unavailable" || err.code == "not_a_directory" {
                 err.with_fault_category("root_unavailable")
             } else {
@@ -1415,6 +1492,10 @@ mod imp {
         }
     }
 
+    pub fn canonicalize_macos_sip_root(absolute_root: &str) -> String {
+        absolute_root.to_string()
+    }
+
     pub fn open_location_directory(
         spec: &RootSpec,
         rel_path: &str,
@@ -1847,8 +1928,8 @@ mod imp {
 }
 
 pub use imp::{
-    browse_directory, open_location_directory, probe_directory, scan_directory, PinnedContentFile,
-    SafeDirHandle,
+    browse_directory, canonicalize_macos_sip_root, open_location_directory, probe_directory,
+    scan_directory, PinnedContentFile, SafeDirHandle,
 };
 
 pub fn capture_anchor(spec: &RootSpec) -> Result<Anchor, SafeRootError> {
@@ -1956,9 +2037,13 @@ mod tests {
             .iter()
             .any(|(n, k)| n.as_str() == "escape_file.bin" && k.as_str() == "symlink"));
 
-        // Reject symlink escape on file and mid-path directory
+        // Reject symlink escape on file, dangling symlink, mid-path dir, and symlink named `var` inside root
         #[cfg(unix)]
         {
+            std::os::unix::fs::symlink(base.join("does_not_exist"), deep.join("dangling.bin"))
+                .unwrap();
+            std::os::unix::fs::symlink(&base, root.join("var")).unwrap();
+
             let err = PinnedContentFile::open(
                 &spec,
                 "批次_一/子目录_超长名称_测试中文路径_0123456789/相机_前视",
@@ -1970,10 +2055,26 @@ mod tests {
             .unwrap();
             assert_eq!(err.code, "symlink_rejected");
 
+            let dangling_err = PinnedContentFile::open(
+                &spec,
+                "批次_一/子目录_超长名称_测试中文路径_0123456789/相机_前视",
+                "dangling.bin",
+                &anchor,
+                None,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(dangling_err.code, "symlink_rejected");
+
             let err = open_location_directory(&spec, "escape_dir", Some(&anchor))
                 .err()
                 .unwrap();
             assert_eq!(err.code, "symlink_rejected");
+
+            let inner_var_err = open_location_directory(&spec, "var", Some(&anchor))
+                .err()
+                .unwrap();
+            assert_eq!(inner_var_err.code, "symlink_rejected");
         }
 
         // Mid-path directory replacement during read is caught by verify_and_close!
@@ -2051,5 +2152,37 @@ mod tests {
         assert_eq!(trav_err.code, "invalid_relative_path");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_sip_canonicalization_preserves_invalid_root_rejection() {
+        assert_eq!(canonicalize_macos_sip_root("/tmp"), "/private/tmp");
+        assert_eq!(canonicalize_macos_sip_root("/var"), "/private/var");
+        assert_eq!(canonicalize_macos_sip_root("/etc"), "/private/etc");
+        assert_eq!(
+            canonicalize_macos_sip_root("/tmp/example"),
+            "/private/tmp/example"
+        );
+
+        for invalid in [
+            "/tmp/",
+            "/var/",
+            "/etc/",
+            "///tmp/foo",
+            "//var/foo",
+            "/tmp/foo/",
+            "/tmp/../etc",
+        ] {
+            let normalized = canonicalize_macos_sip_root(invalid);
+            assert_eq!(normalized, invalid);
+            let spec = RootSpec {
+                root_handle: "h".into(),
+                absolute_root: normalized,
+                relative_base: String::new(),
+                binding_revision: 1,
+            };
+            assert_eq!(spec.validate().unwrap_err().code, "invalid_root_spec");
+        }
     }
 }

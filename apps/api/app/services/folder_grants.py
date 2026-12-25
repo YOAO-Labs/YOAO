@@ -26,6 +26,7 @@ import uuid
 from yoao_filesystem_read import (
     FilesystemStorageError,
     RootSpec,
+    canonicalize_macos_sip_root,
     capture_anchor,
 )
 from yoao_inference_contract import os_primitives
@@ -370,7 +371,8 @@ def grant_folder(
         grants = data.setdefault("grants", {})
         existing = grants.get(handle)
         next_rev = int(existing["grant_revision"]) + 1 if existing else 1
-        spec = RootSpec(handle, absolute_root, "", next_rev)
+        normalized_root = canonicalize_macos_sip_root(absolute_root)
+        spec = RootSpec(handle, normalized_root, "", next_rev)
         anchor = capture_anchor(spec)
         now = _now_unix_ms()
         history = list(existing.get("history", [])) if existing else []
@@ -424,7 +426,8 @@ def relocate_folder(
             raise FilesystemStorageError("root_not_configured")
         old_rev = int(existing["grant_revision"])
         next_rev = old_rev + 1
-        spec = RootSpec(root_handle, new_absolute_root, "", next_rev)
+        normalized_root = canonicalize_macos_sip_root(new_absolute_root)
+        spec = RootSpec(root_handle, normalized_root, "", next_rev)
         anchor = capture_anchor(spec)
         now = _now_unix_ms()
         history = list(existing.get("history", []))

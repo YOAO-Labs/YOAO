@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import stat
 import time
+import uuid
 
 try:
     import yoao_native as _native  # type: ignore[import-not-found]
@@ -358,10 +359,102 @@ def _identity(fd):
     return [info.st_dev, info.st_ino]
 
 
+def _resolve_macos_sip_root_rel(slash_fd: int, root_rel: str) -> str:
+    if platform.system() != "Darwin":
+        return root_rel
+    first, sep, rest = root_rel.partition("/")
+    expected_map = {
+        "tmp": "private/tmp",
+        "var": "private/var",
+        "etc": "private/etc",
+    }
+    expected = expected_map.get(first)
+    if expected is None:
+        return root_rel
+    try:
+        st = os.stat(first, dir_fd=slash_fd, follow_symlinks=False)
+        if not stat.S_ISLNK(st.st_mode) or st.st_uid != 0:
+            return root_rel
+        target = os.readlink(first, dir_fd=slash_fd)
+    except OSError:
+        return root_rel
+    if target != expected:
+        return root_rel
+    return f"{expected}/{rest}" if sep else expected
+
+
+def canonicalize_macos_sip_root(absolute_root: str) -> str:
+    """Normalize only macOS's root-owned SIP symlinks (/tmp, /var, /etc -> /private/...)."""
+    if platform.system() != "Darwin" or not isinstance(absolute_root, str):
+        return absolute_root
+    try:
+        validate_absolute_root(absolute_root, platform_name="Darwin")
+    except FilesystemStorageError:
+        return absolute_root
+    slash_fd = None
+    try:
+        slash_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        resolved = _resolve_macos_sip_root_rel(
+            slash_fd, absolute_root.removeprefix("/")
+        )
+        return f"/{resolved}"
+    except OSError:
+        return absolute_root
+    finally:
+        if slash_fd is not None:
+            try:
+                os.close(slash_fd)
+            except OSError:
+                pass
+
+
+def _darwin_boot_session_uuid() -> str | None:
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        sysctlbyname = libc.sysctlbyname
+        sysctlbyname.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+        ]
+        sysctlbyname.restype = ctypes.c_int
+        buf = ctypes.create_string_buffer(64)
+        size = ctypes.c_size_t(len(buf))
+        if (
+            sysctlbyname(
+                b"kern.bootsessionuuid",
+                buf,
+                ctypes.byref(size),
+                None,
+                ctypes.c_size_t(0),
+            )
+            == 0
+            and size.value > 0
+        ):
+            raw = (
+                buf.raw[: size.value]
+                .split(b"\x00", 1)[0]
+                .decode("utf-8", errors="ignore")
+                .strip()
+            )
+            if raw:
+                return str(uuid.UUID(raw))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
+
+
 def host_identity():
     native = _native_safe_root()
     if native is not None:
         return native.safe_root_host_identity()
+    if platform.system() == "Darwin":
+        boot_uuid = _darwin_boot_session_uuid()
+        if boot_uuid is not None:
+            return hashlib.sha256(boot_uuid.encode("ascii")).hexdigest()
+        return None
     try:
         return hashlib.sha256(
             Path("/proc/sys/kernel/random/boot_id").read_bytes()
@@ -428,9 +521,12 @@ def location_directory(spec, path="", *, expected_anchor=None):
     handles = []
     try:
         handles.append(os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        effective_root_rel = _resolve_macos_sip_root_rel(
+            handles[0], root.removeprefix("/")
+        )
         try:
             root_fd = _open_beneath(
-                handles[0], root.lstrip("/"), directory=True, no_xdev=False
+                handles[0], effective_root_rel, directory=True, no_xdev=False
             )
         except FilesystemStorageError as exc:
             if exc.code in {"path_unavailable", "not_a_directory"}:
