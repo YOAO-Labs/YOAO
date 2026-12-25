@@ -74,14 +74,26 @@ async def bind_install_source(
     payload: dict[str, Any], *, mode: str, ssh: bool, node: Mapping[str, Any]
 ) -> None:
     catalog_id = str(payload.get("catalog_id") or "").strip()
-    device = (
-        "cuda"
-        if any(
-            payload.get(key)
-            for key in ("gpu_resource_id", "physical_gpu_uuid", "gpu_uuid")
-        )
-        else "cpu"
+    has_cuda_binding = any(
+        payload.get(key) for key in ("gpu_resource_id", "physical_gpu_uuid", "gpu_uuid")
     )
+    raw_device = str(payload.get("device") or "").strip().lower()
+    if raw_device == "mps":
+        if has_cuda_binding:
+            raise ImageResolveError("MPS 部署不能绑定 CUDA GPU 资源或物理 UUID。")
+        if mode == "container":
+            raise ImageResolveError(
+                "容器模式不支持 Apple Silicon MPS，请使用 uv_venv 模式。"
+            )
+        device = "mps"
+    elif raw_device == "cpu":
+        if has_cuda_binding:
+            raise ImageResolveError("CPU 部署不能绑定 CUDA GPU 资源或物理 UUID。")
+        device = "cpu"
+    elif raw_device == "cuda" or has_cuda_binding:
+        device = "cuda"
+    else:
+        device = "cpu"
     payload["catalog_verified_official"] = False
     payload["source_tier"] = "third_party"
     image = str(payload.get("image") or "").strip()

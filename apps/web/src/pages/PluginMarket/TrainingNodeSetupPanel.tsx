@@ -309,6 +309,18 @@ export function TrainingNodeSetupPanel({
                               className="inline-flex flex-wrap items-center gap-1"
                             >
                               <span className="font-mono text-foreground">{slot.resource_id}</span>
+                              <Badge variant="outline">
+                                {slot.device_kind === "mps"
+                                  ? "MPS"
+                                  : slot.device_kind === "gpu" || slot.device_kind === "cuda"
+                                    ? "CUDA"
+                                    : "CPU"}
+                              </Badge>
+                              {slot.device_kind === "mps" && slot.unified_memory_mb != null && (
+                                <span className="font-sans tabular-nums">
+                                  统一内存 {Math.round(slot.unified_memory_mb / 1024)} GB
+                                </span>
+                              )}
                               <span>({slotState.label})</span>
                               {modes.map((mode) => (
                                 <Badge key={mode} variant="outline">

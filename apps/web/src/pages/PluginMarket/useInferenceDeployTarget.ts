@@ -22,10 +22,42 @@ export function isTargetUnsupportedError(err: unknown): boolean {
   );
 }
 
+export function extractUnsupportedTargetDetail(err: unknown): {
+  availableDevices: string[];
+  requiresExplicitFallbackConsent: boolean;
+} {
+  if (!err || typeof err !== "object") {
+    return { availableDevices: [], requiresExplicitFallbackConsent: false };
+  }
+  const detail = "detailRaw" in err ? err.detailRaw : null;
+  if (!detail || typeof detail !== "object") {
+    return { availableDevices: [], requiresExplicitFallbackConsent: false };
+  }
+  const rawDevices =
+    "available_devices" in detail && Array.isArray(detail.available_devices)
+      ? detail.available_devices.filter(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        )
+      : [];
+  const requiresConsent =
+    "requires_explicit_fallback_consent" in detail &&
+    detail.requires_explicit_fallback_consent === true;
+  return {
+    availableDevices: rawDevices,
+    requiresExplicitFallbackConsent: requiresConsent,
+  };
+}
+
 type Resolution =
   | { status: "pending" }
   | { status: "resolved"; artifact: ResolvePluginTargetOut }
-  | { status: "failed"; unsupported: boolean; message: string };
+  | {
+      status: "failed";
+      unsupported: boolean;
+      message: string;
+      availableDevices: string[];
+      requiresExplicitFallbackConsent: boolean;
+    };
 
 interface TargetInputs {
   node: PluginDeployerNodeOut | null;
@@ -33,6 +65,7 @@ interface TargetInputs {
   mode: "container" | "uv_venv";
   location: "local" | "ssh";
   deviceId: string | null;
+  deviceOverride?: "cpu" | "cuda" | "mps" | null;
   image: string;
   remoteNodeId?: string | null;
   sshTargetPort?: string;
@@ -44,6 +77,7 @@ export function useInferenceDeployTarget({
   mode,
   location,
   deviceId,
+  deviceOverride,
   image,
   remoteNodeId,
   sshTargetPort,
@@ -52,11 +86,12 @@ export function useInferenceDeployTarget({
   const target = useMemo(() => {
     if (!deployment || !catalogId) return null;
     if (location === "ssh" ? !remoteNodeId : !host_os || !host_arch) return null;
+    const requestedDevice = deviceOverride ?? (deviceId ? "cuda" : "cpu");
     const request: ResolvePluginTargetIn = {
       deployment,
       plugin_id: catalogId,
       execution_mode: mode,
-      device: deviceId ? "cuda" : "cpu",
+      device: requestedDevice,
       ...(location === "ssh"
         ? { remote_node_id: remoteNodeId }
         : {
@@ -66,7 +101,10 @@ export function useInferenceDeployTarget({
             image_ref: mode === "container" ? image || null : null,
           }),
     };
-    return { request, identity: { runner_id, deviceId, remoteNodeId, sshTargetPort } };
+    return {
+      request,
+      identity: { runner_id, deviceId, deviceOverride, remoteNodeId, sshTargetPort },
+    };
   }, [
     deployment,
     runner_id,
@@ -74,6 +112,7 @@ export function useInferenceDeployTarget({
     mode,
     location,
     deviceId,
+    deviceOverride,
     remoteNodeId,
     sshTargetPort,
     host_os,
@@ -93,10 +132,16 @@ export function useInferenceDeployTarget({
       const artifact = await adminPluginDeploymentsApi.resolveTarget(request);
       next = { status: "resolved", artifact };
     } catch (err) {
+      const unsupported = isTargetUnsupportedError(err);
+      const { availableDevices, requiresExplicitFallbackConsent } = unsupported
+        ? extractUnsupportedTargetDetail(err)
+        : { availableDevices: [], requiresExplicitFallbackConsent: false };
       next = {
         status: "failed",
-        unsupported: isTargetUnsupportedError(err),
+        unsupported,
         message: err instanceof Error ? err.message : "无法解析目标机的插件包，请重试。",
+        availableDevices,
+        requiresExplicitFallbackConsent,
       };
     }
     setResult((current) => (current === pending ? { ...next, identity } : current));
@@ -132,7 +177,7 @@ export function selectUvPackage({
   choice: UvChoice;
   catalogId: string;
   roots: readonly string[] | undefined;
-  device: "cpu" | "cuda";
+  device: "cpu" | "cuda" | "mps";
   resolution: Resolution | null;
 }): UvSelection {
   const disabled = (error: string | null): UvSelection => ({ ...choice, payload: null, error });

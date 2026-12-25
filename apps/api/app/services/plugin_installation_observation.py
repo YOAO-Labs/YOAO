@@ -100,11 +100,20 @@ def validate_manifest_capabilities(manifest: PluginManifest) -> None:
             raise PluginObservationRejected("unknown model capability")
 
 
+def _expected_profile_device(device: str) -> str:
+    if device == "cuda":
+        return "gpu"
+    if device == "mps":
+        return "mps"
+    return "cpu"
+
+
 def _model_capabilities_match(manifest: PluginManifest, models: object) -> bool:
     if type(models) is not list or len(models) != len(manifest.models):
         return False
     expected = {model.id: model for model in manifest.models}
     observed = {}
+    expected_profile = _expected_profile_device(manifest.resource.device)
     try:
         for model in models:
             if type(model) is not dict:
@@ -115,9 +124,7 @@ def _model_capabilities_match(manifest: PluginManifest, models: object) -> bool:
             if capability.id in observed:
                 return False
             profile = model.get("resource_profile")
-            if type(profile) is not dict or profile.get("device") != (
-                "gpu" if manifest.resource.device == "cuda" else "cpu"
-            ):
+            if type(profile) is not dict or profile.get("device") != expected_profile:
                 return False
             observed[capability.id] = capability
     except (KeyError, TypeError, ValueError):
@@ -262,7 +269,7 @@ def verify_endpoint_observation(
         type(compute) is not dict
         or compute.get("configured_device") != resource.logical_device
         or (
-            manifest.resource.device == "cuda"
+            manifest.resource.device in {"cuda", "mps"}
             and compute.get("cpu_fallback_supported") is not False
         )
         or type(compute.get("cpu_fallback_supported")) is not bool
@@ -304,10 +311,14 @@ def verify_endpoint_observation(
             raise PluginObservationRejected(
                 "live pool topology differs from approved intent"
             )
-    if manifest.resource.device == "cpu" and setup.get("terminal_lifecycle") != {
+    if manifest.resource.device in {"cpu", "mps"} and setup.get(
+        "terminal_lifecycle"
+    ) != {
         "terminal_drain_endpoint": "/lifecycle/terminal-drain",
     }:
-        raise PluginObservationRejected("CPU terminal lifecycle capability unavailable")
+        raise PluginObservationRejected(
+            f"{manifest.resource.device.upper()} terminal lifecycle capability unavailable"
+        )
     if manifest.resource.device == "cuda" and setup.get("terminal_lifecycle") != {
         "terminal_drain_signed_endpoint": "/lifecycle/terminal-drain-signed",
     }:
@@ -326,13 +337,15 @@ def verify_endpoint_observation(
         raise PluginObservationRejected(
             "runtime pool state differs from approved intent"
         )
-    if manifest.resource.device == "cpu" and (
+    if manifest.resource.device in {"cpu", "mps"} and (
         residency.gpu_loaded is not False
         or residency.identity is not None
         or residency.generation is not None
         or residency.control_epoch is not None
     ):
-        raise PluginObservationRejected("CPU runtime has GPU lifecycle state")
+        raise PluginObservationRejected(
+            f"{manifest.resource.device.upper()} runtime has CUDA GPU lifecycle state"
+        )
     if residency.identity is not None and (
         residency.identity.backend_registry_id != str(installation.registry_id)
         or residency.identity.gpu_resource_id != resource.gpu_resource_id
@@ -722,13 +735,17 @@ def _check_direct_gpu_boundary(
     gpu_config: GPUAuthoritySettings,
 ) -> None:
     gpu_info = health.get("gpu_info")
-    if device == "cpu":
+    if device in {"cpu", "mps"}:
         if gpu_info is not None and (
             type(gpu_info) is not dict or bool(observed_gpu_device_uuids(health))
         ):
-            raise PluginObservationRejected("CPU direct plugin reported GPU identity")
+            raise PluginObservationRejected(
+                f"{device.upper()} direct plugin reported CUDA GPU identity"
+            )
         if residency.gpu_loaded is True:
-            raise PluginObservationRejected("CPU direct plugin reported GPU residency")
+            raise PluginObservationRejected(
+                f"{device.upper()} direct plugin reported CUDA GPU residency"
+            )
         return
     if gpu_config.gpu_arbiter_resources:
         if direct_remote_gpu_collides_with_local(health, config=gpu_config):
@@ -829,7 +846,7 @@ def derive_direct_plugin_observation(
     compute = health.get("compute")
     if (
         type(runtime) is not dict
-        or runtime.get("device") not in {"cpu", "cuda"}
+        or runtime.get("device") not in {"cpu", "cuda", "mps"}
         or type(compute) is not dict
         or type(compute.get("configured_device")) is not str
         or type(compute.get("cpu_fallback_supported")) is not bool
@@ -843,6 +860,12 @@ def derive_direct_plugin_observation(
         configured_device == "cuda" or configured_device.startswith("cuda:")
     ):
         raise PluginObservationRejected("CUDA runtime device mismatch")
+    if device == "mps" and configured_device not in {"mps", "mps:0"}:
+        raise PluginObservationRejected("MPS runtime device mismatch")
+    if device == "mps" and compute["cpu_fallback_supported"] is not False:
+        raise PluginObservationRejected(
+            "MPS runtime requires cpu_fallback_supported=false"
+        )
     if compute.get("effective_device") not in (None, configured_device, device):
         raise PluginObservationRejected("effective compute device mismatch")
     if (
@@ -854,7 +877,7 @@ def derive_direct_plugin_observation(
         )
     models = _parse_observed_models(
         setup.get("models"),
-        expected_profile_device="gpu" if device == "cuda" else "cpu",
+        expected_profile_device=_expected_profile_device(device),
     )
     setup_pools = _parse_observed_pools(setup.get("pool_topology"))
     health_pools = _parse_observed_pools(health.get("pool_topology"))
@@ -1459,10 +1482,39 @@ async def probe_plugin_installation(
             mismatch_reason="endpoint health or setup observation unavailable",
         )
     runtime = setup.get("runtime_info")
+    compute = health.get("compute")
     device = (
         runtime.get("device")
-        if type(runtime) is dict and runtime.get("device") in {"cpu", "cuda"}
+        if type(runtime) is dict and runtime.get("device") in {"cpu", "cuda", "mps"}
         else None
+    )
+    configured_device = (
+        compute.get("configured_device")
+        if type(compute) is dict and type(compute.get("configured_device")) is str
+        else item.resource.logical_device
+    )
+    effective_device = (
+        compute.get("effective_device")
+        if type(compute) is dict and type(compute.get("effective_device")) is str
+        else device
+    )
+    raw_available = (
+        compute.get("available_devices")
+        if type(compute) is dict and type(compute.get("available_devices")) is list
+        else runtime.get("available_devices")
+        if type(runtime) is dict and type(runtime.get("available_devices")) is list
+        else None
+    )
+    available_devices = (
+        [str(d) for d in raw_available if isinstance(d, str) and d.strip()]
+        if raw_available is not None
+        else (
+            [device, "cpu"]
+            if device in {"cuda", "mps"}
+            else ["cpu"]
+            if device == "cpu"
+            else []
+        )
     )
     boot_id = None
     try:
@@ -1474,7 +1526,7 @@ async def probe_plugin_installation(
         try:
             observed_models = _parse_observed_models(
                 setup.get("models"),
-                expected_profile_device="gpu" if device == "cuda" else "cpu",
+                expected_profile_device=_expected_profile_device(device),
             )
         except PluginObservationRejected:
             observed_models = []
@@ -1550,6 +1602,9 @@ async def probe_plugin_installation(
         else None,
         boot_id=boot_id,
         device=device,
+        configured_device=configured_device,
+        effective_device=effective_device,
+        available_devices=available_devices,
         observed_models=observed_models,
         observed_pools=observed_pools,
         observed_managed_model_compatibility=observed_compat,

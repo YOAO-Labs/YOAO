@@ -12,13 +12,11 @@ describe("isCpuFallback", () => {
       true,
     ],
     [{ configured_device: " CUDA:1 ", effective_device: " CPU " }, true],
-    [
-      {
-        configured_device: "CUDA",
-        effective_provider: " cpuexecutionprovider ",
-      },
-      true,
-    ],
+    [{ configured_device: "CUDA", effective_provider: " cpuexecutionprovider " }, true],
+    [{ configured_device: "mps", effective_device: "cpu" }, true],
+    [{ configured_device: "mps:0", effective_device: "CPU" }, true],
+    [{ configured_device: "mps", effective_device: "mps" }, false],
+    [{ configured_device: "mps", effective_device: "cpu", cpu_fallback_supported: false }, false],
     [{ configured_device: "cpu", effective_device: "cpu" }, false],
     [{ configured_device: "unknown", effective_device: "cpu" }, false],
     [{ configured_device: null, effective_device: "cpu" }, false],

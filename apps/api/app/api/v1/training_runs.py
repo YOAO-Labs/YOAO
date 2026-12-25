@@ -963,6 +963,7 @@ class TrainingNodeProvisionIn(BaseModel):
     api_base_url: StrictStr = Field(min_length=1, max_length=512)
     gpus: list[TrainingNodeGpuIn] = Field(default_factory=list, max_length=64)
     cpu_slots: StrictInt = Field(default=1, ge=1, le=32)
+    mps_slots: StrictInt = Field(default=0, ge=0, le=1)
     state_root: StrictStr = Field(
         default=DEFAULT_TRAINING_STATE_ROOT, min_length=1, max_length=255
     )
@@ -993,7 +994,11 @@ class TrainingNodeSlotOut(BaseModel):
     slot_id: str
     purpose: Literal["training", "preview"]
     resource_id: str
-    device_kind: Literal["gpu", "cuda", "cpu"]
+    device_kind: Literal["gpu", "cuda", "mps", "cpu"]
+    configured_device: str | None = None
+    effective_device: str | None = None
+    available_devices: list[str] = Field(default_factory=list)
+    unified_memory_mb: int | None = None
     physical_gpu_uuid: str | None = None
     cpu_slot: int | None = None
     state_dir: str
@@ -1095,6 +1100,7 @@ async def provision_training_node(
             api_base_url=body.api_base_url,
             gpus=[g.model_dump(mode="json") for g in body.gpus],
             cpu_slots=body.cpu_slots,
+            mps_slots=body.mps_slots,
             state_root=body.state_root,
             re_pair=body.re_pair,
             remote_node_id=body.remote_node_id,

@@ -1079,17 +1079,26 @@ def scrubbed_local_env(
     *,
     requires_gpu: bool,
     gpu_uuid: str | None = None,
+    device_kind: str | None = None,
     extra: Mapping[str, str] | None = None,
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     source = os.environ if base_env is None else base_env
     env = {key: source[key] for key in _SAFE_LOCAL_ENV_KEYS if key in source}
-    if requires_gpu:
+    normalized_kind = (device_kind or "").strip().lower()
+    if normalized_kind == "mps":
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        env["NVIDIA_VISIBLE_DEVICES"] = "void"
+        env["YOAO_TRAINING_DEVICE"] = "mps"
+        env["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+    elif requires_gpu:
         if gpu_uuid:
             env["CUDA_VISIBLE_DEVICES"] = gpu_uuid
+        env["YOAO_TRAINING_DEVICE"] = "cuda"
     else:
         env["CUDA_VISIBLE_DEVICES"] = ""
         env["NVIDIA_VISIBLE_DEVICES"] = "void"
+        env["YOAO_TRAINING_DEVICE"] = "cpu"
     if extra:
         for key, value in extra.items():
             upper = key.upper()
@@ -1201,7 +1210,12 @@ def build_train_container_spec(
     resource: Mapping[str, Any] | None = None,
     requires_gpu: bool = True,
     slot_gpu_uuid: str | None = None,
+    device_kind: str | None = None,
 ) -> DetachedContainerSpec:
+    if (device_kind or "").strip().lower() == "mps":
+        raise InputMismatchError(
+            "Apple Silicon MPS is only supported in local_process mode, not container mode"
+        )
     try:
         validate_oci_digest_reference(image)
     except ValueError as exc:
@@ -1279,7 +1293,12 @@ def build_oneshot_trainer_container_spec(
     resource: Mapping[str, Any] | None = None,
     requires_gpu: bool = False,
     slot_gpu_uuid: str | None = None,
+    device_kind: str | None = None,
 ) -> OneShotContainerSpec:
+    if (device_kind or "").strip().lower() == "mps":
+        raise InputMismatchError(
+            "Apple Silicon MPS is only supported in local_process mode, not container mode"
+        )
     try:
         validate_oci_digest_reference(image)
     except ValueError as exc:
@@ -1584,6 +1603,7 @@ def launch_local_process(
     requested_entrypoint: Sequence[str] | None = None,
     requires_gpu: bool = False,
     gpu_uuid: str | None = None,
+    device_kind: str | None = None,
     lock_fd: int | None = None,
     cwd: Path | None = None,
     memory_mb: int | None = None,
@@ -1613,12 +1633,19 @@ def launch_local_process(
                 f"Local plugin {plugin_id!r} working directory differs from verified package_dir"
             )
     resolved_cwd = verified_dir
-    if requires_gpu and not gpu_uuid:
+    normalized_kind = (device_kind or "").strip().lower()
+    if normalized_kind == "mps":
+        if gpu_uuid is not None:
+            raise InputMismatchError("MPS execution must not bind a CUDA GPU UUID")
+    elif requires_gpu and not gpu_uuid:
         raise InputMismatchError(
             "Plugin requires a GPU slot but executor has no physical GPU"
         )
     env = scrubbed_local_env(
-        requires_gpu=requires_gpu, gpu_uuid=gpu_uuid, extra=env_overrides
+        requires_gpu=requires_gpu,
+        gpu_uuid=gpu_uuid,
+        device_kind=normalized_kind or None,
+        extra=env_overrides,
     )
     exec_entrypoint = _resolve_package_venv_command(verified_dir, entrypoint, env)
     pass_fds = (lock_fd,) if (lock_fd is not None and os.name == "posix") else ()

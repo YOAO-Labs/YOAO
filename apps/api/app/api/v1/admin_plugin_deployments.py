@@ -298,6 +298,7 @@ class DeployInferenceUvPayload(BaseModel):
     physical_gpu_uuid: StrictStr | None = Field(
         default=None, min_length=1, max_length=128
     )
+    device: Literal["cpu", "cuda", "mps"] | None = None
     source_tier: Literal["official", "third_party"] = "official"
 
 
@@ -676,6 +677,8 @@ class ResolvePluginTargetOut(BaseModel):
     repo_path: str | None = None
     target: dict[str, Any]
     execution_mode: Literal["container", "uv_venv"]
+    configured_device: str | None = None
+    available_devices: list[str] = Field(default_factory=list)
     supported_targets: list[dict[str, Any]] = Field(default_factory=list)
     resolved_image: str | None = None
     digest: str | None = None
@@ -1232,6 +1235,18 @@ async def resolve_plugin_target(
             if isinstance(p, int) and p not in occupied_ports:
                 suggested_host_port = p
                 break
+    resolved["configured_device"] = (
+        resolved.get("target", {}).get("device")
+        if isinstance(resolved.get("target"), Mapping)
+        else data.device
+    )
+    resolved["available_devices"] = sorted(
+        {
+            str(item["device"]).strip().lower()
+            for item in (resolved.get("supported_targets") or [])
+            if isinstance(item, Mapping) and item.get("device")
+        }
+    )
     resolved["suggested_host_port"] = suggested_host_port
     resolved["selected_deployment"] = (
         str(target_node["deployment"])

@@ -165,14 +165,23 @@ def training_executor_configured(*, include_draining: bool = False) -> bool:
     )
 
 
-def select_resource_slot(*, requires_gpu: bool) -> dict[str, Any] | None:
+def select_resource_slot(
+    *, requires_gpu: bool, target_device: str | None = None
+) -> dict[str, Any] | None:
     slots = configured_resource_slots()
+    normalized = (target_device or "").strip().lower()
+    if normalized == "mps":
+        return next((slot for slot in slots if slot["device_kind"] == "mps"), None)
+    if normalized in {"gpu", "cuda"}:
+        return next((slot for slot in slots if slot["device_kind"] == "gpu"), None)
+    if normalized == "cpu":
+        return next((slot for slot in slots if slot["device_kind"] == "cpu"), None)
     if requires_gpu:
         return next((slot for slot in slots if slot["device_kind"] == "gpu"), None)
     cpu_slot = next((slot for slot in slots if slot["device_kind"] == "cpu"), None)
     if cpu_slot is not None:
         return cpu_slot
-    return next((slot for slot in slots if slot["device_kind"] == "gpu"), None)
+    return next((slot for slot in slots if slot["device_kind"] in {"gpu", "mps"}), None)
 
 
 def resource_id():

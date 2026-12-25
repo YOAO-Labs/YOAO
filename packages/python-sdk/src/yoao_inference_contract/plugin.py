@@ -73,6 +73,7 @@ INFERENCE_CAPABILITIES = (
 )
 
 InferenceExecutionMode = Literal["container", "direct", "uv_venv"]
+InferenceComputeDevice = Literal["cpu", "cuda", "mps"]
 PluginSourceTier = Literal["official", "third_party"]
 InferenceCapability = Literal[
     "inference",
@@ -307,20 +308,24 @@ class ExtensionResourceV1(BaseModel):
 class InferenceComputeV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    device: Literal["cpu", "cuda"]
+    device: InferenceComputeDevice
     gpu_memory_mb: StrictInt = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _validate_compute(self) -> InferenceComputeV1:
         if self.device == "cpu" and self.gpu_memory_mb != 0:
             raise ValueError("CPU compute must have gpu_memory_mb == 0")
+        if self.device == "mps" and self.gpu_memory_mb != 0:
+            raise ValueError(
+                "MPS compute uses unified memory and must have gpu_memory_mb == 0"
+            )
         return self
 
 
 class PluginResourceRequirements(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    device: Literal["cpu", "cuda"]
+    device: InferenceComputeDevice
     memory_mb: int | None = Field(default=None, gt=0, strict=True)
     gpu_memory_mb: int = Field(default=0, ge=0, strict=True)
 
@@ -328,6 +333,8 @@ class PluginResourceRequirements(BaseModel):
     def validate_device(self):
         if self.device == "cpu" and self.gpu_memory_mb != 0:
             raise ValueError("CPU must not have a GPU memory budget")
+        if self.device == "mps" and self.gpu_memory_mb != 0:
+            raise ValueError("MPS must not declare a CUDA GPU memory budget")
         return self
 
 
@@ -340,7 +347,7 @@ class ManagedModelCompatibility(BaseModel):
         max_length=64,
         description="Null identifies a native checkpoint without a separate export format.",
     )
-    runtime_device: Literal["cpu", "cuda"]
+    runtime_device: InferenceComputeDevice
 
     @model_validator(mode="after")
     def validate_canonical(self):
@@ -524,6 +531,10 @@ class InferenceExtensionManifestV1(BaseModel):
                 "managed_evaluation capability requires managed_models capability"
             )
         if self.extension.execution_mode == "container":
+            if self.extension.compute.device == "mps":
+                raise ValueError(
+                    "container inference manifest does not support Apple Silicon MPS"
+                )
             if not self.entrypoint:
                 raise ValueError("container inference manifest requires entrypoint")
             if self.resource is None:
@@ -684,6 +695,10 @@ class PluginImageManifest(BaseModel):
         if self.sdk_compatibility is not None and not self.sdk_compatibility.strip():
             raise ValueError("sdk_compatibility must not be blank")
         if self.execution_mode == "container":
+            if self.resource.device == "mps":
+                raise ValueError(
+                    "container manifest does not support Apple Silicon MPS"
+                )
             if not self.entrypoint:
                 raise ValueError("container manifest requires entrypoint")
             if self.resource.memory_mb is None:
@@ -973,6 +988,16 @@ class PluginInstallation(BaseModel):
                     raise ValueError(
                         "Unarbitrated direct CUDA must not declare a local GPU memory budget"
                     )
+        elif self.manifest.resource.device == "mps":
+            if (
+                resource.gpu_resource_id is not None
+                or resource.physical_gpu_uuid is not None
+                or resource.logical_device not in {"mps", "mps:0"}
+                or self.manifest.resource.gpu_memory_mb != 0
+            ):
+                raise ValueError(
+                    "MPS installation must use logical_device 'mps' or 'mps:0' without a CUDA GPU binding"
+                )
         elif (
             resource.gpu_resource_id is not None
             or resource.physical_gpu_uuid is not None
@@ -1319,7 +1344,10 @@ class InferencePluginSummary(BaseModel):
     status: Literal["prepared", "active", "disabled", "needs_reauth", "retired"]
     desired_state: Literal["running", "stopped"] = "stopped"
     intent_revision: int = Field(default=1, ge=1, strict=True)
-    device: Literal["cpu", "cuda"]
+    device: InferenceComputeDevice
+    configured_device: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     locally_arbitrated_gpu: bool
 
 
@@ -1347,6 +1375,7 @@ class PluginInstallationResponse(BaseModel):
             desired_state=inst.desired_state,
             intent_revision=inst.intent_revision,
             device=inst.manifest.resource.device,
+            configured_device=inst.resource.logical_device,
             locally_arbitrated_gpu=(
                 inst.resource.gpu_resource_id is not None
                 or (
@@ -1380,7 +1409,10 @@ class DirectPluginProbeResponse(BaseModel):
     healthy: bool
     protocol_version: str | None = None
     boot_id: str | None = None
-    device: Literal["cpu", "cuda"] | None = None
+    device: InferenceComputeDevice | None = None
+    configured_device: str | None = None
+    effective_device: str | None = None
+    available_devices: list[str] = Field(default_factory=list)
     observed_models: list[PluginModelCapability] = Field(default_factory=list)
     observed_pools: dict[str, PluginPoolTopology] = Field(default_factory=dict)
     observed_managed_model_compatibility: list[ManagedModelCompatibility] = Field(

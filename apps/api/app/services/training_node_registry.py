@@ -113,6 +113,10 @@ def training_gpu_resource_id(node_id: str, physical_gpu_uuid: str) -> str:
     return f"{node_id}/{physical_gpu_uuid}"
 
 
+def training_mps_resource_id(node_id: str, mps_slot: int = 0) -> str:
+    return f"{node_id}/mps-{int(mps_slot)}"
+
+
 def training_cpu_resource_id(node_id: str, cpu_slot: int = 0) -> str:
     return f"{node_id}/cpu-{int(cpu_slot)}"
 
@@ -123,6 +127,10 @@ def preview_cpu_resource_id(node_id: str) -> str:
 
 def gpu_slot_id(physical_gpu_uuid: str) -> str:
     return physical_gpu_uuid.strip().lower()
+
+
+def mps_slot_id(mps_slot: int = 0) -> str:
+    return f"mps-{int(mps_slot)}"
 
 
 def cpu_slot_id(cpu_slot: int = 0) -> str:
@@ -171,10 +179,14 @@ def training_nodes_registry_path(base_dir: Path | None = None) -> Path:
 
 def _normalize_device_kind(
     raw: Any, *, physical_gpu_uuid: str | None
-) -> Literal["gpu", "cpu"]:
+) -> Literal["gpu", "mps", "cpu"]:
+    val = str(raw or "").strip().lower()
+    if val == "mps":
+        if physical_gpu_uuid:
+            raise TrainingNodeError("MPS 训练槽禁止绑定 CUDA 物理 GPU UUID")
+        return "mps"
     if physical_gpu_uuid:
         return "gpu"
-    val = str(raw or "").strip().lower()
     if val in {"gpu", "cuda"}:
         return "gpu"
     return "cpu"
@@ -260,6 +272,9 @@ def build_slot_supervisor_env_lines(
             if not gpu_uuid or not _GPU_UUID_RE.fullmatch(gpu_uuid):
                 raise TrainingNodeError(f"GPU 训练槽缺少合法物理卡 UUID：{gpu_uuid!r}")
             lines.append(f"TRAINING_GPU_UUID={gpu_uuid}")
+        elif device_kind == "mps":
+            if gpu_uuid:
+                raise TrainingNodeError("MPS 训练槽禁止绑定 CUDA 物理卡 UUID")
         else:
             raw_cpu_slot = slot.get("cpu_slot")
             if raw_cpu_slot is None:
@@ -511,6 +526,14 @@ class TrainingNodeRegistry:
             active_subject_id: str | None = None
             execution_modes: list[str] = []
             discovered_local_plugins: list[dict[str, Any]] = []
+            configured_device = (
+                "cuda"
+                if device_kind == "gpu"
+                else ("mps" if device_kind == "mps" else "cpu")
+            )
+            effective_device: str | None = None
+            available_devices: list[str] = []
+            unified_memory_mb: int | None = None
 
             if purpose == "training":
                 lease = t_leases.get(res_id)
@@ -536,6 +559,18 @@ class TrainingNodeRegistry:
                                 for item in (rt.get("discovered_local_plugins") or [])
                                 if isinstance(item, dict)
                             ]
+                            if isinstance(rt.get("configured_device"), str):
+                                configured_device = rt["configured_device"]
+                            if isinstance(rt.get("effective_device"), str):
+                                effective_device = rt["effective_device"]
+                            if isinstance(rt.get("available_devices"), list):
+                                available_devices = [
+                                    str(d)
+                                    for d in rt["available_devices"]
+                                    if isinstance(d, str) and d.strip()
+                                ]
+                            if type(rt.get("unified_memory_mb")) is int:
+                                unified_memory_mb = rt["unified_memory_mb"]
             else:
                 lease = p_leases.get(res_id)
                 if lease is not None:
@@ -585,6 +620,10 @@ class TrainingNodeRegistry:
                     "purpose": purpose,
                     "resource_id": res_id,
                     "device_kind": device_kind,
+                    "configured_device": configured_device,
+                    "effective_device": effective_device,
+                    "available_devices": available_devices,
+                    "unified_memory_mb": unified_memory_mb,
                     "physical_gpu_uuid": gpu_uuid,
                     "cpu_slot": s.get("cpu_slot"),
                     "state_dir": str(s["state_dir"]),
@@ -764,8 +803,13 @@ class TrainingNodeRegistry:
         state_root: str,
         gpus: Sequence[Mapping[str, Any]],
         cpu_slots: int = 1,
+        mps_slots: int = 0,
     ) -> list[dict[str, Any]]:
         specs: list[dict[str, Any]] = []
+        if gpus and mps_slots > 0:
+            raise TrainingNodeError(
+                "同一节点不能同时配置 CUDA GPU 与 Apple Silicon MPS 训练槽"
+            )
         if gpus:
             seen_uuids: set[str] = set()
             for gpu in gpus:
@@ -787,6 +831,19 @@ class TrainingNodeRegistry:
                         "state_dir": f"{state_root}/{node_id}/{uuid_val}",
                     }
                 )
+        elif mps_slots > 0:
+            s_id = mps_slot_id(0)
+            specs.append(
+                {
+                    "slot_id": s_id,
+                    "purpose": "training",
+                    "resource_id": training_mps_resource_id(node_id, 0),
+                    "device_kind": "mps",
+                    "physical_gpu_uuid": None,
+                    "cpu_slot": None,
+                    "state_dir": f"{state_root}/{node_id}/{s_id}",
+                }
+            )
         else:
             count = max(1, min(32, int(cpu_slots)))
             for idx in range(count):
@@ -825,6 +882,7 @@ class TrainingNodeRegistry:
         api_base_url: str,
         gpus: Sequence[Mapping[str, Any]] = (),
         cpu_slots: int = 1,
+        mps_slots: int = 0,
         state_root: str = DEFAULT_TRAINING_STATE_ROOT,
         re_pair: bool = False,
         inflight_by_resource: Mapping[str, Sequence[str]] | None = None,
@@ -858,6 +916,7 @@ class TrainingNodeRegistry:
             state_root=cleaned_state_root,
             gpus=gpus,
             cpu_slots=cpu_slots,
+            mps_slots=mps_slots,
         )
         desired_by_slot_id = {spec["slot_id"]: spec for spec in desired_specs}
 

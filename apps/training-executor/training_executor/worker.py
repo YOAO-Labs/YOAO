@@ -15,6 +15,7 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
 import signal
 import stat
@@ -181,6 +182,55 @@ def _probe_nvidia_gpu(configured_gpu_uuid: str) -> tuple[str | None, str | None]
     return matches[0]
 
 
+def _probe_apple_mps() -> dict[str, Any]:
+    if platform.system() != "Darwin" or platform.machine().lower() not in {
+        "arm64",
+        "aarch64",
+    }:
+        raise RuntimeError("Apple Silicon MPS requires macOS arm64")
+    chip_name: str | None = None
+    unified_memory_mb: int | None = None
+    try:
+        raw_brand = subprocess.check_output(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            text=True,
+            timeout=2,
+        ).strip()
+        if raw_brand:
+            chip_name = raw_brand
+    except (OSError, subprocess.SubprocessError):
+        chip_name = None
+    try:
+        raw_mem = subprocess.check_output(
+            ["sysctl", "-n", "hw.memsize"],
+            text=True,
+            timeout=2,
+        ).strip()
+        mem_bytes = int(raw_mem)
+        if mem_bytes > 0:
+            unified_memory_mb = mem_bytes // (1024 * 1024)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        unified_memory_mb = None
+    torch_verified = False
+    try:
+        import torch  # type: ignore[import-not-found]
+    except ImportError:
+        torch = None
+    if torch is not None:
+        mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
+        is_built = bool(mps_backend and mps_backend.is_built())
+        is_available = bool(mps_backend and mps_backend.is_available())
+        if not (is_built and is_available):
+            raise RuntimeError("PyTorch MPS backend is not available on this host")
+        torch_verified = True
+    return {
+        "mps_device_id": "mps:0",
+        "mps_chip_name": chip_name,
+        "unified_memory_mb": unified_memory_mb,
+        "mps_torch_verified": torch_verified,
+    }
+
+
 def _cpu_slot() -> str:
     raw = os.environ.get("TRAINING_CPU_SLOT", "0").strip()
     if _CPU_SLOT_RE.fullmatch(raw) is None:
@@ -201,20 +251,45 @@ def runtime_identity(
     from training_contract.preview import POLICY_DIGEST
 
     device_env = os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower()
-    if device_env not in {"", "gpu", "cpu"}:
+    if device_env not in {"", "gpu", "cuda", "mps", "cpu"}:
         raise ValueError(f"Unsupported TRAINING_DEVICE_KIND: {device_env}")
-    if force_cpu and device_env == "gpu":
+    if force_cpu and device_env in {"gpu", "cuda", "mps"}:
         raise ValueError("Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu")
     models_dir = os.environ.get("TRAINING_MODELS_DIR", "/models")
-    device_kind = "cpu" if (force_cpu or device_env == "cpu") else "gpu"
+    if force_cpu or device_env == "cpu":
+        device_kind = "cpu"
+    elif device_env == "mps":
+        device_kind = "mps"
+    else:
+        device_kind = "gpu"
+    mps_info: dict[str, Any] = {
+        "mps_device_id": None,
+        "mps_chip_name": None,
+        "unified_memory_mb": None,
+        "mps_torch_verified": None,
+    }
     if device_kind == "gpu":
         gpu_uuid: str | None = os.environ["TRAINING_GPU_UUID"]
         gpu_name, driver_version = _probe_nvidia_gpu(gpu_uuid)
+        configured_device = "cuda"
+        effective_device = "cuda"
+        available_devices = ["cuda", "cpu"]
+    elif device_kind == "mps":
+        mps_info = _probe_apple_mps()
+        gpu_uuid = None
+        gpu_name = None
+        driver_version = None
+        configured_device = "mps"
+        effective_device = "mps"
+        available_devices = ["mps", "cpu"]
     else:
         _cpu_slot()
         gpu_uuid = None
         gpu_name = None
         driver_version = None
+        configured_device = "cpu"
+        effective_device = "cpu"
+        available_devices = ["cpu"]
     image_digest = _parse_image_reference(
         os.environ.get("TRAINING_IMAGE_REFERENCE", ""), required=False
     )
@@ -229,7 +304,7 @@ def runtime_identity(
         else bool(container_runtime_available)
     )
     execution_modes: list[str] = []
-    if has_container:
+    if has_container and device_kind != "mps":
         execution_modes.append("container")
     execution_modes.append("local_process")
     return {
@@ -238,9 +313,13 @@ def runtime_identity(
         "execution_modes": execution_modes,
         "discovered_local_plugins": discovered,
         "device_kind": device_kind,
+        "configured_device": configured_device,
+        "effective_device": effective_device,
+        "available_devices": available_devices,
         "gpu_uuid": gpu_uuid,
         "gpu_name": gpu_name,
         "driver_version": driver_version,
+        **mps_info,
         "image_digest": image_digest,
         "training_saved_prefix_schema": 2,
         "preview_protocol": 1,
@@ -464,10 +543,9 @@ class Supervisor:
         cleaned_role = raw_role.strip().lower() or "training"
         if cleaned_role not in {"training", "preview"}:
             raise ValueError(f"Unsupported TRAINING_EXECUTOR_ROLE: {cleaned_role}")
-        if (
-            cleaned_role == "preview"
-            and os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower() == "gpu"
-        ):
+        if cleaned_role == "preview" and os.environ.get(
+            "TRAINING_DEVICE_KIND", ""
+        ).strip().lower() in {"gpu", "cuda", "mps"}:
             raise ValueError(
                 "Preview-only supervisor requires TRAINING_DEVICE_KIND=cpu"
             )
@@ -503,6 +581,8 @@ class Supervisor:
             self.resource = f"{node_id}/augmentation-preview/cpu-0"
         elif self.runtime.get("device_kind") == "cpu":
             self.resource = f"{node_id}/cpu-{_cpu_slot()}"
+        elif self.runtime.get("device_kind") == "mps":
+            self.resource = f"{node_id}/mps-0"
         else:
             self.resource = f"{node_id}/{self.runtime['gpu_uuid']}"
         self.refresh_local_plugins()
@@ -1750,6 +1830,7 @@ class Supervisor:
             )
         atomic_write_json(input_dir / "spec.json", train_spec)
         slot_gpu_uuid = getattr(self, "runtime", {}).get("gpu_uuid")
+        slot_device_kind = getattr(self, "runtime", {}).get("device_kind")
         container_spec = None
         if execution_mode == "container":
             if not plugin["image"]:
@@ -1771,6 +1852,7 @@ class Supervisor:
                 resource=plugin["resource"],
                 requires_gpu=plugin["requires_gpu"],
                 slot_gpu_uuid=slot_gpu_uuid,
+                device_kind=slot_device_kind,
             )
         if self.stop_training.is_set() or self.shutdown.is_set():
             raise StopTraining()
@@ -1828,6 +1910,7 @@ class Supervisor:
                 ],
                 requires_gpu=plugin["requires_gpu"],
                 gpu_uuid=slot_gpu_uuid,
+                device_kind=slot_device_kind,
                 lock_fd=lock_fd,
             )
 
@@ -2481,13 +2564,15 @@ class Supervisor:
                         set_tree_readonly(input_dir, readonly=True)
 
                     slot_gpu_uuid = getattr(self, "runtime", {}).get("gpu_uuid")
+                    slot_device_kind = getattr(self, "runtime", {}).get("device_kind")
                     ext_cfg = (
                         manifest.get("extension")
                         if isinstance(manifest.get("extension"), Mapping)
                         else {}
                     )
                     requires_gpu = bool(
-                        ext_cfg.get("requires_gpu", False) and slot_gpu_uuid
+                        ext_cfg.get("requires_gpu", False)
+                        and (slot_gpu_uuid or slot_device_kind == "mps")
                     )
 
                     journal["phase"] = "training"
@@ -2510,6 +2595,7 @@ class Supervisor:
                             resource=resource_cfg,
                             requires_gpu=requires_gpu,
                             slot_gpu_uuid=slot_gpu_uuid,
+                            device_kind=slot_device_kind,
                         )
                         journal["container_name"] = container_spec.name
                         journal["container_labels"] = dict(container_spec.labels)
@@ -2551,6 +2637,7 @@ class Supervisor:
                             ],
                             requires_gpu=requires_gpu,
                             gpu_uuid=slot_gpu_uuid,
+                            device_kind=slot_device_kind,
                             lock_fd=lock_fd,
                             cwd=package_dir,
                             memory_mb=mem_mb,
