@@ -278,8 +278,14 @@
   - **D1b 真实 MPS/CPU 探测与小训**：`_probe_apple_mps()` 实测返回 `{'mps_device_id': 'mps:0', 'mps_chip_name': 'Apple M4 Pro', 'unified_memory_mb': 49152, 'mps_torch_verified': False}`（无 `torch` 的执行器 venv）；`apps/yolo-backend/.venv`（PyTorch 2.12.0，`mps_built=True, mps_available=True`）实跑 CPU 与 `mps:0` 小型线性回归训练均收敛（CPU loss `5.3669 -> 0.0062`，MPS loss `3.5494 -> 0.0144`）。
   - **D3b-1 真实 `yoao-host` 零 Docker 全生命周期**：在空临时目录 `/private/tmp/yoao-d3b1-live-smoke` 下经单条 `yoao-host up` 依次拉起真实 PostgreSQL 16.16（PG SSLRequest 探针）、Valkey 9.2.2（RESP `AUTH+PING` 探针），执行 `create-db` + `alembic upgrade head`（`0001 -> 0004`），再拉起 FastAPI（`/health/db` `200 / 2.0ms`、`/health/redis` `200 / 1.9ms`、统一回环网关 SPA `/` `200`）；`yoao-host down` 按精确逆序 `["api", "queue", "postgres"]` 回收，`leftover_owned_processes=[]` 且全部端口零残留；并实证了启动失败时的自动逆序回滚（PG16 收到 smart shutdown 完成 checkpoint 退出）。
 
+- **Linux x86_64 + NVIDIA CUDA 实机对照（`dell`，Ubuntu 22.04，NVIDIA GeForce RTX 4060 Laptop GPU `GPU-58863733-f399-e302-3980-de3a0ead6df1` / 8188 MiB / Driver 580.196.07，基线 `23eca3307`，零触碰日常 5432/6379/9000/8000 服务）**：
+  - **Rust workspace**：`cargo test --workspace --exclude yoao-native-py -- --test-threads=1` **21/21 passed**（`yoao-host` 10 + `yoao-os` 11，1 ignored）；`cargo clippy -p yoao-host --no-deps --all-targets -- -D warnings` 0 警告；`cargo build --release -p yoao-host` 编译通过。
+  - **Python 与隔离 PG16 套件**：SDK 6 文件 **42/42 passed**；训练执行器全部 8 文件（含 Linux `/proc` 身份与设备探测）**42/42 passed**；API 非 DB **9/9 passed**；宿主与 D3b-1 5 文件（含 Linux `bwrap` 隔离用例）**61 passed, 1 skipped, 25 subtests passed**；隔离原生 PG16（`:15485`）8 文件 **139/139 passed**。
+  - **D1b 真实 NVIDIA CUDA 探测与离线小训**：`_probe_nvidia_gpu("GPU-58863733-...")` 精确命中 `NVIDIA GeForce RTX 4060 Laptop GPU` / `580.196.07`，错误 UUID 拒收，Linux 下 `_probe_apple_mps()` 按预期 fail-closed（`Apple Silicon MPS requires macOS arm64`）；离线缓存 PyTorch `2.10.0+cu128`（CUDA 12.8）实跑 CPU（loss `5.3669 -> 0.0062`）与 `cuda`（loss `2.6456 -> 0.0360`）小型训练均收敛。
+  - **D3b-1 真实 Linux `yoao-host` 全栈启停（PG16 + RustFS 1.1.0 + Redis + Alembic + FastAPI/SPA）**：在空临时目录 `/tmp/yoao-linux-d3b1-live` 下经单条 `yoao-host up` 依次拉起 PostgreSQL 16（SSLRequest 探针）、RustFS 1.1.0（HTTP 探针）、Redis（RESP `AUTH+PING` 探针），执行 `create-db` + `alembic upgrade head`，拉起 FastAPI（`/health/db` `200 / 2.1ms`、`/health/redis` `200 / 1.1ms`、统一回环网关 SPA `/` `200`）；`yoao-host down` 按精确逆序 `["api", "queue", "object-storage", "postgres"]` 回收，`leftover_owned_processes=[]` 且全部隔离端口与临时目录零残留。
+
 ### 剩余平台与阶段边界
 
-- **D3b 后续**：D3b-1 尚待在 Linux x86_64 与 Windows x64 补齐含 RustFS 1.1.0 + 完整 8 组 Celery Worker/Beat/Runner/独立 `apps/inference` sidecar 的无源码空目录导入->标注->金字塔->导出->冷重启对照；D3b-2（`export`/`image-pyramid` 按需启停对照）尚未实施。
-- **D1b 后续**：Linux CUDA 实机对照、`YOAO-Plugins` 外部仓库 `.github/actions/stage-inference-wheels/manifest.json` 跨仓同步与真实官方插件 MPS/CUDA/CPU 逐组合公布矩阵待补齐。
+- **D3b 后续**：D3b-1 尚待补齐含 8 组 Celery Worker/Beat/Runner/独立 `apps/inference` sidecar 的无源码空目录导入->标注->金字塔->导出->冷重启对照及 Windows x64 实测；D3b-2（`export`/`image-pyramid` 按需启停对照）尚未实施。
+- **D1b 后续**：`YOAO-Plugins` 外部仓库 `.github/actions/stage-inference-wheels/manifest.json` 跨仓同步与真实官方插件 MPS/CUDA/CPU 逐组合公布矩阵待补齐。
 - **后续阶段**：D1c（单卡交接）、D1e（同机冻结复用）、D4a–D4c（Electron 壳、U4b 直读、远端 GPU 与签名公证打包）及 Windows x64 原生实机验证均尚未实施。
