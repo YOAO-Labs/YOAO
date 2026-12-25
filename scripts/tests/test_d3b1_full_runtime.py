@@ -804,10 +804,13 @@ while True:
     c.close()
 """,
             )
-            crash_worker = _write_fake_bin(
-                root / "bin" / "worker-crash",
-                "import sys; print('Bearer crash_secret_token_000111222', flush=True); sys.exit(1)",
+            crash_worker = root / "bin" / "worker-crash"
+            crash_worker.parent.mkdir(parents=True, exist_ok=True)
+            crash_worker.write_text(
+                "#!/bin/sh\necho 'Bearer crash_secret_token_000111222'\nexit 1\n",
+                encoding="utf-8",
             )
+            crash_worker.chmod(0o755)
             crash_plan = {
                 "schema_version": 2,
                 "service_slot": "d3b1-crash",

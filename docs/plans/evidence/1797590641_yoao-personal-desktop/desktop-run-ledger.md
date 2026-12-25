@@ -234,7 +234,52 @@
 - **附记（本次范围外观察）**：个人版界面个别文案仍残留非阻塞团队字样（全局搜索占位符含「成员」、项目列表筛选与项目基本信息状态下拉仍含「待审核」、基本信息页右上角仍显示「审计追溯」链接但路由本身已拦截），以及 `apps/storage-agent/tests/test_pairing.py` 的 6 项失败系文档明确的 Linux-only `renameat2(RENAME_NOREPLACE)` 站点 Agent 边界；上述均保持不扩 scope，留待后续清理。
 - 复验结束后已停止全部隔离进程与 Vite 后台任务、关闭 `agent-browser` 并删除临时目录，核查全部测试端口、进程与会话均零残留。
 
+### 剩余平台与阶段边界（第二批结束时）
+
+- **macOS 阶段边界**：D1d 安全作用域书签（security-scoped bookmarks）真实持久化将在 D4a Electron 壳层闭环；发行包 `@rpath`、LGPL FFmpeg、CC0 ICC 与签名公证留待 D3b/D4c。
+- **Windows x64（尚未实机验证）**：`NtCreateFile` 卷/junction/盘符变化、以及 D1a/D3a 原生队列与 Celery `prefork` 阻断项仍需在实机 Windows 验证。
+
+## D3b-1 与 D1b 并行实施、集成修复与 macOS arm64 复验
+
+2026-12-25，macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro 14 核 / 48 GiB），基于本地 `dev` 基线 `79e23063d`，在两个隔离 worktree（`worktree-agent-d3b1` 与 `worktree-agent-d1b`，写域完全正交、零 Alembic 迁移）并行完成 **D3b-1**（`c47364c8e`）与 **D1b**（`c615336d7`）并无冲突合入 `dev`，随后完成 OpenAPI/SDK/前端类型同步、实机发现的 3 处集成缺陷修复与全量复验，并回收临时工作树与分支。
+
+### D3b-1 一条命令启动并回收完整运行时（`c47364c8e` + 集成修复）
+
+- **原生协议探针、有序启停与回滚**（`native/crates/yoao-host/src/{probe,plan,receipt,supervisor,main}.rs`）：
+  - 新增 `probe.rs` 实现真实协议就绪探针（PostgreSQL v3 SSLRequest `'S'/'N'`、Redis/Valkey RESP `AUTH`+`PING` -> `+PONG`、HTTP 状态码、TCP 与进程存活）及子进程早退快速失败；
+  - `LaunchPlan` schema v2 支持 `infra_services` -> `init_steps` -> `services` 依赖拓扑、`loopback_only`、`data_ownership`（拒绝接管团队库与开发默认密钥/`dev-bootstrap.py`）与数据驱动的 `PrivilegeManifest`（Rust 直接校验 Python 导出的权限清单，不维护第二张权限表）；
+  - 启动任一步骤失败均按精确逆序排空回滚，保留用户数据并写出脱敏 `last-failure.json`；`yoao-host down` 按精确逆序停止并报告 `stopped_order` 与零残留进程。
+- **单一事实源导出与统一回环网关**（`apps/api/app/assembly/runtime_manifest.py`、`apps/api/app/core/loopback_gateway.py`、`apps/api/app/main.py`、`scripts/ops/{yoao_runtime_config,yoao_host,yoao-host}.py`）：
+  - `export_subscription_and_privilege_plan()` 从 `runtime_manifest.py`、`queue_routes.json` 与版本化 Beat 计划统一导出队列覆盖、角色凭据与最小权限，并将 `LOCAL_SESSION_BOOTSTRAP_SECRET` 严格限定在 `api`；
+  - `loopback_gateway.py` 在 `YOAO_RUNTIME in {"host", "desktop"}` 下统一托管 SPA 静态资源与 S3/媒体反向代理（保留原始 percent-encoded 路径、查询串与预签名 `Host` 头，拒绝双重解码路径穿越且不劫持 `/api`/`/ws`/`/health`/`/metrics`）。
+- **实机联调捕获并修复的缺陷**：
+  1. `scripts/ops/yoao_host.py` 原为 `api` 配置 `/health` 就绪探针，但 `/health` 会等待尚未启动的 Celery Worker（`celery-worker` 依赖 `api`），在真实栈上形成启动死锁；已改为 `/health/db`（实测 FastAPI + PostgreSQL 连接池就绪且不依赖 Worker）。
+  2. `native/crates/yoao-host/src/probe.rs` 原固定单次 `io_timeout = 500ms`，冷启动 HTTP 探针易触发 `EAGAIN (os error 35)`；已调整为受总 `deadline` 约束的 `min(remaining, 2000ms)`。
+  3. `scripts/tests/test_d3b1_full_runtime.py` 中 `worker-crash` 桩脚本原用 Python 解释器启动，负载高时可能晚于 400ms 宽限期退出导致偶发抖动；已改为确定性 `#!/bin/sh` 快速退出脚本。
+
+### D1b 按真实设备安装和运行模型（`c615336d7` + 集成修复）
+
+- **CPU / CUDA / MPS 契约与防伪造边界**（`packages/python-sdk/src/yoao_inference_contract/plugin.py`、`apps/api/app/schemas/training_hub.py`、`apps/api/app/services/{plugin_installation_observation,training_runs,training_node_registry,training_node_provisioner,training_adapters}.py`、`apps/api/app/api/v1/{admin_plugin_deployments,training_runs}.py`）：
+  - 统一 `InferenceComputeDevice = Literal["cpu", "cuda", "mps"]`，在探测、目录解析、节点槽位与插件摘要中同时上报 `configured_device`、`available_devices` 与 `effective_device`；
+  - 强约束 MPS 禁止伪造 `GPU-*` CUDA UUID、CUDA 显存预算与容器执行模式，拒绝 CUDA/MPS 静默降级至 CPU（`cpu_fallback_supported=True` 或 `effective_device="cpu"` 均拒收）；冻结训练任务按设备类型严格隔离领取且不篡改已冻结设备身份。
+- **macOS Apple Silicon 实机硬件探测与执行器隔离**（`apps/training-executor/training_executor/{worker,plugin_runner,observability}.py`）：
+  - `TRAINING_DEVICE_KIND` 扩展支持 `mps`/`cuda`/`cpu`，`_probe_apple_mps()` 通过真实 macOS `sysctl` 探测芯片型号与统一内存并校验 `torch.backends.mps`（非 Darwin/arm64 fail-closed）；`ProcessSampler` 在 MPS/CPU 下不调用 `nvidia-smi`；`plugin_runner.py` 为 MPS 注入 `PYTORCH_ENABLE_MPS_FALLBACK=0` 与 `YOAO_TRAINING_DEVICE=mps`。
+- **安装前兼容提示与轮子清单核查**（`packages/python-sdk/src/yoao/plugin_artifact_cache.py`、`apps/api/app/services/{plugin_image_resolver,plugin_deployment_candidates}.py`、`apps/web/src/{api/adminTrainingNodes.ts,api/adminMlIntegrations.ts,pages/PluginMarket/*,utils/mlBackendCompute.ts}`）：
+  - 不支持目标错误结构化返回 `requested_device`、`available_devices` 与 `requires_explicit_fallback_consent`；同步 `openapi.snapshot.json` 与 `pnpm --filter web codegen` 后补齐 `adminMlIntegrations.ts` 的 `mps` 枚举与 `FormatAdapterInstallModal.tsx` 的 macOS Seatbelt 隔离后端标签。
+  - 核查结论：`.github/actions/stage-inference-wheels/manifest.json` 位于外部 `YOAO-Plugins` 仓库；本仓内 `packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock` 均锁定同一 `yoao-plugin-sdk==0.1.0` SHA-256（`c9dc5fc71b05...`），无漂移。
+
+### 集成测试与 macOS arm64 实机验证结果
+
+- **Rust workspace**：`cargo test -p yoao-host -- --test-threads=1`（**10/10 passed**）与 `cargo test -p yoao-os`（**12/12 passed**，1 ignored）；`cargo clippy -p yoao-host --no-deps --all-targets -- -D warnings` 0 警告；已编译 `native/target/release/yoao-host`。注：`yoao-host` 多线程并发运行测试时偶发 `yoao-os/src/process.rs` 跨线程 `reap_zombie_child` 抢收子进程 `ECHILD`，单线程测试稳定 10/10，后续可单独收敛 `find_launch_descendants` 不回收非目标子进程。
+- **OpenAPI / SDK / 前端**：`scripts/ops/export_openapi.py --check` 通过；`packages/python-sdk/tests/{test_plugin_device_contract,test_plugin_artifact_cache,test_plugin_receipt,test_plugin_runtime_evidence,test_trainer_plugins,test_openapi_contract}.py` **42/42 passed**；`pnpm --filter web codegen`、`typecheck`、`lint` 与 PluginMarket Vitest（4 文件 **51/51 passed**）全部通过。
+- **训练执行器、API 与宿主测试**：`apps/training-executor/tests/`（7 核心文件 **34/34 passed**；另有既有 `test_remote_sync_and_reconnect.py` 1 项 Linux `/proc` 用例在 macOS 失败，属既有范围外）、`apps/api/tests/{test_plugin_device_models,test_plugin_protocol_identity}.py`（**9/9 passed**）、`scripts/tests/{test_d3b1_full_runtime,test_d1a_native_and_host,test_yoao_host,test_yoao_init,test_dev_bootstrap}.py`（**59 passed, 3 skipped, 20 subtests passed**）。
+- **隔离原生 PostgreSQL 16.16 数据库套件（8 文件）**：`test_plugin_device_models`、`test_plugin_target_artifacts`、`test_plugin_deployments`、`test_plugin_availability_and_removal`、`test_training_node_provisioning`、`test_training_runs`、`test_inference_address_connect`、`test_trained_models` 共 **139/139 passed**。
+- **Apple M4 Pro 实机验证**：
+  - **D1b 真实 MPS/CPU 探测与小训**：`_probe_apple_mps()` 实测返回 `{'mps_device_id': 'mps:0', 'mps_chip_name': 'Apple M4 Pro', 'unified_memory_mb': 49152, 'mps_torch_verified': False}`（无 `torch` 的执行器 venv）；`apps/yolo-backend/.venv`（PyTorch 2.12.0，`mps_built=True, mps_available=True`）实跑 CPU 与 `mps:0` 小型线性回归训练均收敛（CPU loss `5.3669 -> 0.0062`，MPS loss `3.5494 -> 0.0144`）。
+  - **D3b-1 真实 `yoao-host` 零 Docker 全生命周期**：在空临时目录 `/private/tmp/yoao-d3b1-live-smoke` 下经单条 `yoao-host up` 依次拉起真实 PostgreSQL 16.16（PG SSLRequest 探针）、Valkey 9.2.2（RESP `AUTH+PING` 探针），执行 `create-db` + `alembic upgrade head`（`0001 -> 0004`），再拉起 FastAPI（`/health/db` `200 / 2.0ms`、`/health/redis` `200 / 1.9ms`、统一回环网关 SPA `/` `200`）；`yoao-host down` 按精确逆序 `["api", "queue", "postgres"]` 回收，`leftover_owned_processes=[]` 且全部端口零残留；并实证了启动失败时的自动逆序回滚（PG16 收到 smart shutdown 完成 checkpoint 退出）。
+
 ### 剩余平台与阶段边界
 
-- **macOS 阶段边界**：D1d 安全作用域书签（security-scoped bookmarks）真实持久化将在 D4a Electron 壳层闭环；独立 `apps/inference` 路由 sidecar 的端到端在线推理与批量预标注联调将在 D3b 完整运行时整合时联合验收；发行包 `@rpath`、LGPL FFmpeg、CC0 ICC 与签名公证留待 D3b/D4c。
-- **Windows x64（尚未实机验证）**：`NtCreateFile` 卷/junction/盘符变化、以及 D1a/D3a 原生队列与 Celery `prefork` 阻断项仍需在实机 Windows 验证。
+- **D3b 后续**：D3b-1 尚待在 Linux x86_64 与 Windows x64 补齐含 RustFS 1.1.0 + 完整 8 组 Celery Worker/Beat/Runner/独立 `apps/inference` sidecar 的无源码空目录导入->标注->金字塔->导出->冷重启对照；D3b-2（`export`/`image-pyramid` 按需启停对照）尚未实施。
+- **D1b 后续**：Linux CUDA 实机对照、`YOAO-Plugins` 外部仓库 `.github/actions/stage-inference-wheels/manifest.json` 跨仓同步与真实官方插件 MPS/CUDA/CPU 逐组合公布矩阵待补齐。
+- **后续阶段**：D1c（单卡交接）、D1e（同机冻结复用）、D4a–D4c（Electron 壳、U4b 直读、远端 GPU 与签名公证打包）及 Windows x64 原生实机验证均尚未实施。

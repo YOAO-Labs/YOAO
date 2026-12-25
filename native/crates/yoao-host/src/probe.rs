@@ -194,7 +194,6 @@ pub fn wait_for_readiness(
     }
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(100));
     let poll = Duration::from_millis(poll_interval_ms.max(25));
-    let io_timeout = Duration::from_millis(500);
 
     loop {
         match child.try_wait() {
@@ -210,6 +209,10 @@ pub fn wait_for_readiness(
                 ));
             }
         }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let io_timeout = remaining
+            .min(Duration::from_millis(2000))
+            .max(Duration::from_millis(100));
         let last_err = match probe_once(probe, io_timeout) {
             Ok(()) => return Ok(()),
             Err(err) => err,

@@ -343,7 +343,7 @@ export interface InferenceConnectInspectResponse {
   managed_model_compatibility: Array<{
     framework: string;
     format?: string | null;
-    runtime_device: "cpu" | "cuda";
+    runtime_device: "cpu" | "cuda" | "mps";
   }>;
   managed_evaluation_supported: boolean;
   asset_manifest_sha256?: string | null;
@@ -371,7 +371,7 @@ export interface InferenceConnectRequest {
   approved_managed_model_compatibility?: Array<{
     framework: string;
     format?: string | null;
-    runtime_device: "cpu" | "cuda";
+    runtime_device: "cpu" | "cuda" | "mps";
   }>;
   approved_managed_evaluation?: boolean;
   gpu_resource_id?: string | null;

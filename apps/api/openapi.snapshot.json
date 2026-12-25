@@ -19721,6 +19721,22 @@
             ],
             "title": "Catalog Id"
           },
+          "device": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cpu",
+                  "cuda",
+                  "mps"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
           "gpu_resource_id": {
             "anyOf": [
               {
@@ -20150,6 +20166,13 @@
         "additionalProperties": false,
         "description": "Read-only probe snapshot for an installed inference plugin.",
         "properties": {
+          "available_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Devices",
+            "type": "array"
+          },
           "boot_id": {
             "anyOf": [
               {
@@ -20161,12 +20184,24 @@
             ],
             "title": "Boot Id"
           },
+          "configured_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configured Device"
+          },
           "device": {
             "anyOf": [
               {
                 "enum": [
                   "cpu",
-                  "cuda"
+                  "cuda",
+                  "mps"
                 ],
                 "type": "string"
               },
@@ -20175,6 +20210,17 @@
               }
             ],
             "title": "Device"
+          },
+          "effective_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Device"
           },
           "execution_mode": {
             "enum": [
@@ -28456,6 +28502,17 @@
         "additionalProperties": false,
         "description": "Unified read-only projection shared across container and direct inference plugins.",
         "properties": {
+          "configured_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configured Device"
+          },
           "description": {
             "anyOf": [
               {
@@ -28479,7 +28536,8 @@
           "device": {
             "enum": [
               "cpu",
-              "cuda"
+              "cuda",
+              "mps"
             ],
             "title": "Device",
             "type": "string"
@@ -32976,7 +33034,8 @@
           "runtime_device": {
             "enum": [
               "cpu",
-              "cuda"
+              "cuda",
+              "mps"
             ],
             "title": "Runtime Device",
             "type": "string"
@@ -47184,7 +47243,8 @@
           "device": {
             "enum": [
               "cpu",
-              "cuda"
+              "cuda",
+              "mps"
             ],
             "title": "Device",
             "type": "string"
@@ -58941,6 +59001,24 @@
       },
       "ResolvePluginTargetOut": {
         "properties": {
+          "available_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Devices",
+            "type": "array"
+          },
+          "configured_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configured Device"
+          },
           "digest": {
             "anyOf": [
               {
@@ -79828,6 +79906,13 @@
             "title": "Install Mode",
             "type": "string"
           },
+          "mps_slots": {
+            "default": 0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Mps Slots",
+            "type": "integer"
+          },
           "node_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -79950,6 +80035,13 @@
             ],
             "title": "Active Subject Id"
           },
+          "available_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Devices",
+            "type": "array"
+          },
           "busy": {
             "default": false,
             "title": "Busy",
@@ -79959,6 +80051,17 @@
             "default": false,
             "title": "Claimable",
             "type": "boolean"
+          },
+          "configured_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configured Device"
           },
           "cpu_slot": {
             "anyOf": [
@@ -79979,6 +80082,7 @@
             "enum": [
               "gpu",
               "cuda",
+              "mps",
               "cpu"
             ],
             "title": "Device Kind",
@@ -79995,6 +80099,17 @@
             "default": false,
             "title": "Draining",
             "type": "boolean"
+          },
+          "effective_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Device"
           },
           "execution_modes": {
             "items": {
@@ -80113,6 +80228,17 @@
           "token_id": {
             "title": "Token Id",
             "type": "string"
+          },
+          "unified_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unified Memory Mb"
           }
         },
         "required": [
@@ -81517,18 +81643,48 @@
       },
       "TrainingResourceSlot": {
         "properties": {
+          "available_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Devices",
+            "type": "array"
+          },
           "busy": {
             "default": false,
             "title": "Busy",
             "type": "boolean"
           },
+          "configured_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configured Device"
+          },
           "device_kind": {
             "enum": [
               "gpu",
+              "mps",
               "cpu"
             ],
             "title": "Device Kind",
             "type": "string"
+          },
+          "effective_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Device"
           },
           "executor_id": {
             "anyOf": [
@@ -81572,6 +81728,17 @@
           "resource_id": {
             "title": "Resource Id",
             "type": "string"
+          },
+          "unified_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unified Memory Mb"
           }
         },
         "required": [

@@ -38,8 +38,10 @@ const ISOLATION_BACKEND_LABELS: Readonly<
   Record<StagedFormatAdapterBundleOut["isolation_backend"], string>
 > = {
   official_unshare_net: "官方无网命名空间子进程 (unshare)",
+  official_macos_sandbox: "官方 macOS Seatbelt 沙箱 (sandbox-exec)",
   official_restricted_subprocess: "官方受限子进程 (stdio)",
   third_party_bwrap: "第三方 Bubblewrap 沙箱 (bwrap)",
+  third_party_macos_sandbox: "第三方 macOS Seatbelt 沙箱 (sandbox-exec)",
   third_party_runner_container: "第三方隔离执行容器",
   unavailable: "当前环境无可用隔离后端",
 };

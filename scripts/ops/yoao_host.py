@@ -564,7 +564,7 @@ def build_native_launch_plan(
                     "kind": "http",
                     "host": connect_host,
                     "port": cmd.port,
-                    "path": "/health",
+                    "path": "/health/db",
                     "expected_statuses": [200],
                 }
         else:
