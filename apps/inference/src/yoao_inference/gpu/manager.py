@@ -72,6 +72,13 @@ from yoao_inference.gpu.rollout_state import (
 )
 from yoao_inference.gpu.settings import GPUAuthoritySettings, GPUArbiterMode
 from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
+from yoao_inference.gpu.training_handoff import (
+    DeviceHandoffRecord,
+    GPUTrainingHandoffCoordinator,
+    TrainingExitProof,
+    TrainingHandoffPreemptResult,
+    TrainingHandoffReleaseResult,
+)
 from yoao_inference.gpu.transport import GPUBackendControlTransport
 from yoao_inference_contract.plugin import PluginInstallation
 from yoao_inference_contract.routing import RoutingUnavailable
@@ -199,6 +206,7 @@ class GPUAuthorityManager:
         readiness_demoter: GPUReadinessDemoter,
         clock: GPUClock,
         max_dispatch_duration_seconds: float,
+        training_handoff: GPUTrainingHandoffCoordinator | None = None,
     ) -> None:
         if (
             isinstance(max_dispatch_duration_seconds, bool)
@@ -220,6 +228,7 @@ class GPUAuthorityManager:
         self._readiness_demoter = readiness_demoter
         self._clock = clock
         self._max_dispatch_duration_seconds = float(max_dispatch_duration_seconds)
+        self._training_handoff = training_handoff or GPUTrainingHandoffCoordinator()
         self._sessions: dict[str, _DispatchSession] = {}
         self._expiry_tasks: set[asyncio.Task[None]] = set()
         self._sessions_lock = asyncio.Lock()
@@ -256,6 +265,7 @@ class GPUAuthorityManager:
     ) -> GPUDispatchAcquireReply:
         if self._closed:
             raise RuntimeError("GPU authority manager is closed")
+        self._training_handoff.assert_inference_admissible(request.gpu_resource_id)
         dispatch_request = GPUDispatchRequest(
             request_id=request.request_id,
             backend_id=request.backend_id,
@@ -305,6 +315,60 @@ class GPUAuthorityManager:
         self._report_outcome(session.grant, request)
         await session.context.__aexit__(None, None, None)
         return GPUDispatchSettleReply(settled=True)
+
+    async def preempt_for_training(
+        self,
+        resource_id: str,
+        *,
+        training_attempt_id: str,
+        lease_token: str | None = None,
+        lease_ttl_seconds: int = 45,
+        drain_timeout_seconds: float = 30.0,
+        mps_required_headroom_mb: int = 2048,
+        mps_min_free_ratio: float = 0.15,
+        mps_block_on_warn: bool = False,
+    ) -> TrainingHandoffPreemptResult:
+        return await self._training_handoff.preempt_for_training(
+            resource_id,
+            training_attempt_id=training_attempt_id,
+            lease_token=lease_token,
+            lease_ttl_seconds=lease_ttl_seconds,
+            drain_timeout_seconds=drain_timeout_seconds,
+            mps_required_headroom_mb=mps_required_headroom_mb,
+            mps_min_free_ratio=mps_min_free_ratio,
+            mps_block_on_warn=mps_block_on_warn,
+        )
+
+    async def release_training_handoff(
+        self,
+        resource_id: str,
+        *,
+        training_attempt_id: str,
+        handoff_generation: int,
+        exit_proof: TrainingExitProof | None = None,
+    ) -> TrainingHandoffReleaseResult:
+        return await self._training_handoff.release_training_handoff(
+            resource_id,
+            training_attempt_id=training_attempt_id,
+            handoff_generation=handoff_generation,
+            exit_proof=exit_proof,
+        )
+
+    async def recover_training_handoff(
+        self,
+        resource_id: str,
+        *,
+        exit_proof: TrainingExitProof | None = None,
+        force_on_lease_expiry: bool = True,
+    ) -> TrainingHandoffReleaseResult:
+        return await self._training_handoff.recover_training_handoff(
+            resource_id,
+            exit_proof=exit_proof,
+            force_on_lease_expiry=force_on_lease_expiry,
+        )
+
+    def training_handoff_state(self, resource_id: str) -> DeviceHandoffRecord:
+        return self._training_handoff.get_state(resource_id)
 
     async def activate_installation(
         self, request: GPUInstallationControlRequest
@@ -898,6 +962,7 @@ def build_gpu_authority_manager(
     readiness_demoter: GPUReadinessDemoter,
     clock: GPUClock,
     max_dispatch_duration_seconds: float,
+    training_handoff: GPUTrainingHandoffCoordinator | None = None,
 ) -> GPUAuthorityManager:
     """Compose the private owner with explicit Native, Redis, signer and transport ports."""
 
@@ -913,6 +978,7 @@ def build_gpu_authority_manager(
         readiness_demoter=readiness_demoter,
         clock=clock,
         max_dispatch_duration_seconds=max_dispatch_duration_seconds,
+        training_handoff=training_handoff,
     )
 
 

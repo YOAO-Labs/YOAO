@@ -27,6 +27,44 @@ from training_contract.observability import (
 from .files import atomic_json
 
 
+def sample_mps_unified_memory_pressure(
+    *,
+    warn_free_ratio: float = 0.20,
+    critical_free_ratio: float = 0.10,
+    warn_swap_mb: int = 2048,
+    critical_swap_mb: int = 6144,
+) -> dict[str, object]:
+    """Sample Apple Silicon unified memory pressure separately from CUDA VRAM."""
+    vm = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    total_mb = max(0, int(vm.total // (1024 * 1024)))
+    available_mb = max(0, int(vm.available // (1024 * 1024)))
+    used_mb = max(0, int(vm.used // (1024 * 1024)))
+    swap_used_mb = max(0, int(swap.used // (1024 * 1024)))
+    wired_mb = max(0, int(getattr(vm, "wired", 0) // (1024 * 1024)))
+    free_ratio = (available_mb / total_mb) if total_mb > 0 else 0.0
+    if (
+        total_mb <= 0
+        or free_ratio < critical_free_ratio
+        or swap_used_mb >= critical_swap_mb
+    ):
+        pressure_level = "critical"
+    elif free_ratio < warn_free_ratio or swap_used_mb >= warn_swap_mb:
+        pressure_level = "warn"
+    else:
+        pressure_level = "normal"
+    return {
+        "device_kind": "mps",
+        "total_mb": total_mb,
+        "available_mb": available_mb,
+        "used_mb": used_mb,
+        "wired_mb": wired_mb,
+        "swap_used_mb": swap_used_mb,
+        "free_ratio": free_ratio,
+        "pressure_level": pressure_level,
+    }
+
+
 class ObservationSpool:
     """One serialized SQLite connection and durable, immutable pending requests."""
 

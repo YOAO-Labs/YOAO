@@ -238,6 +238,87 @@ def _cpu_slot() -> str:
     return str(int(raw))
 
 
+def evaluate_mps_unified_memory_guard(
+    sample: Mapping[str, Any],
+    *,
+    required_headroom_mb: int = 2048,
+    min_free_ratio: float = 0.15,
+    block_on_warn: bool = False,
+) -> tuple[bool, str]:
+    """Enforce Apple Silicon MPS unified-memory pressure without CUDA VRAM thresholds."""
+    total_mb = int(sample.get("total_mb") or 0)
+    available_mb = int(sample.get("available_mb") or 0)
+    pressure = str(sample.get("pressure_level") or "normal").strip().lower()
+    if total_mb <= 0 or available_mb < 0:
+        return False, "mps_unified_memory_snapshot_invalid"
+    free_ratio = available_mb / total_mb
+    if pressure == "critical":
+        return False, "mps_unified_memory_pressure_critical"
+    if block_on_warn and pressure == "warn":
+        return False, "mps_unified_memory_pressure_warn"
+    if available_mb < required_headroom_mb:
+        return False, "mps_unified_memory_headroom_insufficient"
+    if free_ratio < min_free_ratio:
+        return False, "mps_unified_memory_free_ratio_below_floor"
+    return True, "mps_unified_memory_ok"
+
+
+def verify_training_exit_proof(
+    journal: Mapping[str, Any],
+    *,
+    expected_attempt_id: str | None = None,
+    container_runtime: ContainerRuntimePort | None = None,
+) -> dict[str, Any]:
+    """Prove physical training process/container exit before releasing device occupancy."""
+    attempt_id = expected_attempt_id or str(
+        (journal.get("assignment") or {}).get("attempt_id") or ""
+    )
+    container_id = journal.get("container_id")
+    container_name = journal.get("container_name")
+    if container_id or container_name:
+        if container_runtime is None:
+            return {
+                "proven": False,
+                "verification_state": "container_runtime_unavailable",
+                "attempt_id": attempt_id,
+                "reason": "container_runtime_unavailable",
+            }
+        try:
+            inspection = container_runtime.inspect(container_id or container_name)
+        except Exception:
+            return {
+                "proven": False,
+                "verification_state": "container_inspect_failed",
+                "attempt_id": attempt_id,
+                "reason": "container_inspect_failed",
+            }
+        if inspection is not None and inspection.running:
+            return {
+                "proven": False,
+                "verification_state": "container_running",
+                "attempt_id": attempt_id,
+                "reason": "container_still_running",
+            }
+        return {
+            "proven": True,
+            "verification_state": "container_exited",
+            "attempt_id": attempt_id,
+            "reason": "container_exit_verified",
+        }
+    recorded = journal.get("process")
+    state = verify_physical_process(
+        recorded if isinstance(recorded, Mapping) else None,
+        expected_attempt_id=attempt_id or None,
+    )
+    proven = state in {"exited_or_reused", "rebooted", "unrecorded"}
+    return {
+        "proven": proven,
+        "verification_state": state,
+        "attempt_id": attempt_id,
+        "reason": "process_exit_verified" if proven else state,
+    }
+
+
 def runtime_identity(
     *,
     container_runtime_available: bool | None = None,
@@ -1512,15 +1593,25 @@ class Supervisor:
         self.save(journal)
 
     def _ensure_process_exited_before_publish(self, journal: Mapping[str, Any]) -> None:
+        attempt_id = str(journal["assignment"]["attempt_id"])
         proc_state = self._verify_reconnect_identity(journal)
         if proc_state == "alive_same_process":
             if not terminate_verified_process(
                 journal.get("process"),
-                expected_attempt_id=str(journal["assignment"]["attempt_id"]),
+                expected_attempt_id=attempt_id,
             ):
                 raise LeaseRetainedError(
                     "Physical training process is still alive before publication; retaining lease"
                 )
+        proof = verify_training_exit_proof(
+            journal,
+            expected_attempt_id=attempt_id,
+            container_runtime=getattr(self, "container_runtime", None),
+        )
+        if not proof["proven"]:
+            raise LeaseRetainedError(
+                f"Training exit cannot be proven ({proof['reason']}); retaining lease"
+            )
 
     def upload_and_finish(self, journal, directory):
         token = getattr(self, "executor_token", None)

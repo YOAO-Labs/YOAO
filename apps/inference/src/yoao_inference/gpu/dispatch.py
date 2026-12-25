@@ -73,6 +73,7 @@ from yoao_inference.gpu.ledger import (
     GPUQueueResult,
 )
 from yoao_inference.gpu.policy import _HEALTH_EVIDENCE_MAX_AGE
+from yoao_inference.gpu.training_handoff import GPUTrainingHandoffCoordinator
 
 
 logger = structlog.get_logger(__name__)
@@ -3104,6 +3105,7 @@ def build_gpu_dispatch_context_factory(
     admission_timeout_seconds: float | None = None,
     residency_cooldown_seconds: float | None = None,
     queue_poll_interval_seconds: float = _GPU_RUNTIME_QUEUE_POLL_INTERVAL_SECONDS,
+    training_handoff: GPUTrainingHandoffCoordinator | None = None,
 ) -> GPUDispatchContextFactory:
     """Build a lazy per-dispatch authority without opening DB, Redis, or secrets."""
 
@@ -3147,6 +3149,19 @@ def build_gpu_dispatch_context_factory(
     @asynccontextmanager
     async def dispatch(request: GPUDispatchRequest):
         _validate_runtime_request(request)
+        if training_handoff is not None:
+            async with training_handoff.track_inference_execution(
+                request.gpu_resource_id,
+                str(request.request_id),
+            ):
+                async with _dispatch_inner(request) as grant:
+                    yield grant
+            return
+        async with _dispatch_inner(request) as grant:
+            yield grant
+
+    @asynccontextmanager
+    async def _dispatch_inner(request: GPUDispatchRequest):
         admission_timeout_ms = _admission_timeout_ms(
             config,
             override_seconds=admission_timeout_seconds,

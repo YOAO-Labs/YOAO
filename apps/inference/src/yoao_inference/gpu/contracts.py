@@ -31,6 +31,9 @@ class GPUArbiterErrorCode(str, Enum):
     UNAVAILABLE = "gpu_arbiter_unavailable"
     CONFIG_INVALID = "gpu_config_invalid"
     BACKEND_RETIREMENT_REQUIRED = "gpu_backend_retirement_required"
+    TRAINING_PREEMPTED = "gpu_training_preempted"
+    EXTERNAL_CONFLICT = "gpu_external_device_conflict"
+    TRAINING_EXIT_UNVERIFIED = "gpu_training_exit_unverified"
 
 
 _GPU_ARBITER_DISPATCH_ERROR_STATUS = {
@@ -41,6 +44,9 @@ _GPU_ARBITER_DISPATCH_ERROR_STATUS = {
     GPUArbiterErrorCode.UNAVAILABLE: 503,
     GPUArbiterErrorCode.CONFIG_INVALID: 503,
     GPUArbiterErrorCode.BACKEND_RETIREMENT_REQUIRED: 409,
+    GPUArbiterErrorCode.TRAINING_PREEMPTED: 503,
+    GPUArbiterErrorCode.EXTERNAL_CONFLICT: 409,
+    GPUArbiterErrorCode.TRAINING_EXIT_UNVERIFIED: 409,
 }
 
 
@@ -48,6 +54,7 @@ _GPU_ARBITER_RETRY_AFTER_REQUIRED = frozenset(
     {
         GPUArbiterErrorCode.BACKEND_CONCURRENCY_SATURATED,
         GPUArbiterErrorCode.DRAIN_TIMEOUT,
+        GPUArbiterErrorCode.TRAINING_PREEMPTED,
     }
 )
 

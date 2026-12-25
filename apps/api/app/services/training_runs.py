@@ -88,6 +88,129 @@ def now():
     return datetime.now(timezone.utc)
 
 
+_gpu_training_handoff_coordinator: Any = None
+
+
+def get_gpu_training_handoff_coordinator() -> Any:
+    return _gpu_training_handoff_coordinator
+
+
+def set_gpu_training_handoff_coordinator(coordinator: Any) -> None:
+    global _gpu_training_handoff_coordinator
+    _gpu_training_handoff_coordinator = coordinator
+
+
+def _is_accelerator_resource_id(res_id: str | None) -> bool:
+    if not isinstance(res_id, str) or "/" not in res_id:
+        return False
+    token = res_id.partition("/")[2]
+    return token.startswith(("GPU-", "MIG-", "mps:", "mps-", "index:"))
+
+
+async def _preempt_inference_for_training(
+    db,
+    *,
+    resource_id: str,
+    device_kind: str,
+    attempt_id: uuid.UUID,
+    lease_token: str,
+) -> int | None:
+    coordinator = _gpu_training_handoff_coordinator
+    if coordinator is None or device_kind not in {"gpu", "mps"}:
+        return None
+    lease_ttl = await _lease_ttl_seconds(db)
+    outcome = await coordinator.preempt_for_training(
+        resource_id,
+        training_attempt_id=str(attempt_id),
+        lease_token=lease_token,
+        lease_ttl_seconds=lease_ttl,
+    )
+    if outcome.status in {"granted", "already_granted"}:
+        return outcome.handoff_generation
+    if outcome.status == "external_conflict":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "external_device_conflict",
+                "message": outcome.message,
+                "resource_id": outcome.resource_id,
+                "operator_action_required": True,
+                "conflicts": [
+                    {
+                        "kind": conflict.conflict_kind,
+                        "subject": conflict.subject,
+                        "message": conflict.message,
+                        "pid": conflict.pid,
+                    }
+                    for conflict in outcome.external_conflicts
+                ],
+            },
+        )
+    if outcome.status == "exit_unverified":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "training_exit_unverified",
+                "message": outcome.message,
+                "resource_id": outcome.resource_id,
+                "operator_action_required": True,
+            },
+        )
+    if outcome.status in {
+        "unload_failed",
+        "drain_timeout",
+        "reclaim_unverified",
+        "mps_pressure_blocked",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": f"gpu_handoff_{outcome.status}",
+                "message": outcome.message,
+                "resource_id": outcome.resource_id,
+                "failed_backend_ids": list(outcome.failed_backend_ids),
+            },
+        )
+    return None
+
+
+async def _release_inference_after_training(
+    *,
+    resource_id: str | None,
+    attempt_id: uuid.UUID,
+    process_exited: bool,
+    reason: str,
+    handoff_generation: int | None = None,
+) -> Any:
+    coordinator = _gpu_training_handoff_coordinator
+    if coordinator is None or not _is_accelerator_resource_id(resource_id):
+        return None
+    assert resource_id is not None
+    from yoao_inference.gpu.training_handoff import TrainingExitProof
+
+    state = coordinator.get_state(resource_id)
+    generation = (
+        handoff_generation
+        if handoff_generation is not None
+        else state.handoff_generation
+    )
+    if generation <= 0:
+        return None
+    proof = TrainingExitProof(
+        proven=bool(process_exited),
+        reason=reason,
+        attempt_id=str(attempt_id),
+        handoff_generation=generation,
+        verification_state="exited_or_reused" if process_exited else "unverified",
+    )
+    return await coordinator.release_training_handoff(
+        resource_id,
+        training_attempt_id=str(attempt_id),
+        handoff_generation=generation,
+        exit_proof=proof,
+    )
+
+
 async def stage_run_deletion(db, run: data.RunFacts) -> None:
     await data.delete_run(db, run.project_id, run.id)
 
@@ -1394,6 +1517,19 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             resource_id=body.resource_id,
             fence_epoch=next_fence_epoch,
         )
+        if _gpu_training_handoff_coordinator is not None and slot["device_kind"] in {
+            "gpu",
+            "mps",
+        }:
+            handoff_gen = await _preempt_inference_for_training(
+                db,
+                resource_id=body.resource_id,
+                device_kind=slot["device_kind"],
+                attempt_id=attempt.id,
+                lease_token=token,
+            )
+            if handoff_gen is None:
+                return None
         attempt.executor_id = body.executor_id
         attempt.boot_id = body.boot_id
         at = now()
@@ -1883,6 +2019,12 @@ async def finish(db, attempt_id, body, *, training_authority: TrainingAuthorityP
     elif failure is not None:
         attempt.failure = failure
     await _terminal_job(db, run, attempt, status, at, error)
+    await _release_inference_after_training(
+        resource_id=attempt.resource_id,
+        attempt_id=attempt.id,
+        process_exited=bool(getattr(body, "process_exited", False)),
+        reason=f"training_{status}",
+    )
     return attempt
 
 
@@ -2142,6 +2284,26 @@ async def force_release_lease(
     if outcome["async_job_id"] is not None:
         await jobs.mark_failed(db, outcome["async_job_id"], error=error)
         await notify_job_terminal(db, job_id=outcome["async_job_id"])
+    if _gpu_training_handoff_coordinator is not None and _is_accelerator_resource_id(
+        resource_id
+    ):
+        from yoao_inference.gpu.training_handoff import TrainingExitProof
+
+        state = _gpu_training_handoff_coordinator.get_state(resource_id)
+        if state.handoff_generation > 0:
+            await _gpu_training_handoff_coordinator.recover_training_handoff(
+                resource_id,
+                exit_proof=TrainingExitProof(
+                    proven=True,
+                    reason="admin_lease_force_released",
+                    attempt_id=str(
+                        outcome["attempt_id"] or state.training_attempt_id or ""
+                    ),
+                    handoff_generation=state.handoff_generation,
+                    verification_state="operator_verified",
+                ),
+                force_on_lease_expiry=True,
+            )
     return {
         "resource_id": resource_id,
         "fence_epoch": outcome["fence_epoch"],
@@ -2224,6 +2386,12 @@ async def recover(db, attempt_id, body: ExecutorRecovery) -> None:
     if recovered_artifacts is not None:
         attempt.artifacts = recovered_artifacts
     await _terminal_job(db, run, attempt, status, at, error)
+    await _release_inference_after_training(
+        resource_id=attempt.resource_id,
+        attempt_id=attempt.id,
+        process_exited=True,
+        reason="executor_recovery_lock_verified",
+    )
 
 
 def trial_lease_token(resource_id: str, boot_id: uuid.UUID, claim_id: uuid.UUID) -> str:

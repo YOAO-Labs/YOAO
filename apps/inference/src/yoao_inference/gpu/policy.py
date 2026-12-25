@@ -279,11 +279,22 @@ def _requires_gpu_claim(health_meta: Mapping[str, Any]) -> bool:
     infra = infra.strip().lower() if isinstance(infra, str) else None
     residency = _as_mapping(health_meta.get("residency"))
     return bool(
-        configured == "gpu"
-        or (configured and configured.startswith("cuda"))
-        or (effective and effective.startswith("cuda"))
-        or (provider and ("cuda" in provider or "tensorrt" in provider))
-        or infra == "gpu"
+        configured in {"gpu", "mps"}
+        or (
+            configured
+            and (configured.startswith("cuda") or configured.startswith("mps"))
+        )
+        or (effective and (effective.startswith("cuda") or effective.startswith("mps")))
+        or (
+            provider
+            and (
+                "cuda" in provider
+                or "tensorrt" in provider
+                or "mps" in provider
+                or "coreml" in provider
+            )
+        )
+        or infra in {"gpu", "mps"}
         or residency.get("gpu_loaded") is True
     )
 
@@ -700,4 +711,103 @@ def evaluate_gpu_shadow_decision(
         reason="capacity_or_trusted_candidate_unavailable",
         candidates=candidate_tuple,
         **base,
+    )
+
+
+MPSPressureLevel = Literal["normal", "warn", "critical"]
+
+
+@dataclass(frozen=True)
+class MPSUnifiedMemorySnapshot:
+    """Apple Silicon unified-memory pressure reading (never discrete CUDA VRAM)."""
+
+    total_mb: int
+    available_mb: int
+    pressure_level: MPSPressureLevel = "normal"
+    wired_mb: int = 0
+    compressed_mb: int = 0
+    swap_used_mb: int = 0
+
+
+@dataclass(frozen=True)
+class MPSMemoryPressureDecision:
+    """Admission verdict for Apple Silicon MPS unified-memory pressure."""
+
+    admitted: bool
+    pressure_level: MPSPressureLevel
+    reason: str
+    available_mb: int
+    total_mb: int
+    required_headroom_mb: int
+    free_ratio: float
+
+
+def evaluate_mps_memory_pressure(
+    snapshot: MPSUnifiedMemorySnapshot,
+    *,
+    required_headroom_mb: int = 2048,
+    min_free_ratio: float = 0.15,
+    block_on_warn: bool = False,
+) -> MPSMemoryPressureDecision:
+    """Evaluate Apple Silicon unified memory pressure separately from CUDA VRAM."""
+
+    if snapshot.total_mb <= 0 or snapshot.available_mb < 0:
+        return MPSMemoryPressureDecision(
+            admitted=False,
+            pressure_level=snapshot.pressure_level,
+            reason="mps_unified_memory_snapshot_invalid",
+            available_mb=snapshot.available_mb,
+            total_mb=snapshot.total_mb,
+            required_headroom_mb=required_headroom_mb,
+            free_ratio=0.0,
+        )
+    free_ratio = snapshot.available_mb / snapshot.total_mb
+    if snapshot.pressure_level == "critical":
+        return MPSMemoryPressureDecision(
+            admitted=False,
+            pressure_level="critical",
+            reason="mps_unified_memory_pressure_critical",
+            available_mb=snapshot.available_mb,
+            total_mb=snapshot.total_mb,
+            required_headroom_mb=required_headroom_mb,
+            free_ratio=free_ratio,
+        )
+    if block_on_warn and snapshot.pressure_level == "warn":
+        return MPSMemoryPressureDecision(
+            admitted=False,
+            pressure_level="warn",
+            reason="mps_unified_memory_pressure_warn",
+            available_mb=snapshot.available_mb,
+            total_mb=snapshot.total_mb,
+            required_headroom_mb=required_headroom_mb,
+            free_ratio=free_ratio,
+        )
+    if snapshot.available_mb < required_headroom_mb:
+        return MPSMemoryPressureDecision(
+            admitted=False,
+            pressure_level=snapshot.pressure_level,
+            reason="mps_unified_memory_headroom_insufficient",
+            available_mb=snapshot.available_mb,
+            total_mb=snapshot.total_mb,
+            required_headroom_mb=required_headroom_mb,
+            free_ratio=free_ratio,
+        )
+    if free_ratio < min_free_ratio:
+        return MPSMemoryPressureDecision(
+            admitted=False,
+            pressure_level=snapshot.pressure_level,
+            reason="mps_unified_memory_free_ratio_below_floor",
+            available_mb=snapshot.available_mb,
+            total_mb=snapshot.total_mb,
+            required_headroom_mb=required_headroom_mb,
+            free_ratio=free_ratio,
+        )
+    return MPSMemoryPressureDecision(
+        admitted=True,
+        pressure_level=snapshot.pressure_level,
+        reason="mps_unified_memory_ok",
+        available_mb=snapshot.available_mb,
+        total_mb=snapshot.total_mb,
+        required_headroom_mb=required_headroom_mb,
+        free_ratio=free_ratio,
     )
