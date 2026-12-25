@@ -107,6 +107,19 @@ async def reference_binding_state(db, item_id, *, task=None, link_id=None):
         or location.kind not in {"filesystem", "s3", "sftp", "agent"}
     ):
         raise snapshots.ContentError("location_unavailable")
+    if location.kind == "filesystem":
+        from app.services import folder_grants
+
+        cfg = location.config or {}
+        handle = cfg.get("root_handle")
+        if handle is not None and (
+            cfg.get("grant_revision") is not None
+            or handle in folder_grants.load_grants()
+        ):
+            try:
+                fs.assert_grant_active(cfg)
+            except fs.FilesystemStorageError as exc:
+                raise snapshots.ContentError(exc.code, 409) from None
     if not facts.run_matches or not facts.content_receipt:
         raise snapshots.ContentError("content_unverified")
     receipt = facts.content_receipt

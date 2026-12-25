@@ -392,22 +392,52 @@ def _build_generation(
     accounting=None,
 ) -> GeneratedPyramid:
     deadline = time.monotonic() + settings.image_pyramid_job_timeout_seconds
+    from app.services.media_process import verified_media_input
+
     with native_stage as temp_dir:
-        source_path = Path(f"/proc/self/fd/{stage.file.fileno()}")
         output_dir = temp_dir / "generated"
         output_dir.mkdir(mode=0o700)
         if stage.sha256 != owner.source.sha256 or stage.size != expected_source_size:
             raise ImagePyramidError("source_changed")
         fingerprint = "sha256:" + stage.sha256
-        with _PhaseTimer("generate"):
-            (
-                dzi_root,
-                overview_path,
-                width,
-                height,
-                overview_width,
-                overview_height,
-            ) = _generate_local(source_path, output_dir, owner=owner, deadline=deadline)
+        try:
+            with verified_media_input(
+                stage,
+                temp_dir=temp_dir / "input",
+                max_bytes=settings.image_pyramid_max_temp_bytes,
+            ) as media_input:
+                source_size_bytes = media_input.size
+                with _PhaseTimer("generate"):
+                    try:
+                        (
+                            dzi_root,
+                            overview_path,
+                            width,
+                            height,
+                            overview_width,
+                            overview_height,
+                        ) = _generate_local(
+                            media_input.path,
+                            output_dir,
+                            owner=owner,
+                            deadline=deadline,
+                        )
+                    finally:
+                        if media_input.is_staged_copy:
+                            _clear_vips_cache()
+        except ValueError as exc:
+            code = str(exc)
+            if code in {
+                "media_input_stage_too_large",
+                "media_input_stage_quota_exceeded",
+            }:
+                raise ImagePyramidError("resource_limit") from None
+            if code in {
+                "media_input_source_changed",
+                "media_input_content_mismatch",
+            }:
+                raise ImagePyramidError("source_changed") from None
+            raise ImagePyramidError("decode_failed") from None
         with _PhaseTimer("verify"):
             tiles = _verify_local_tiles(
                 dzi_root, width=width, height=height, deadline=deadline
@@ -415,7 +445,7 @@ def _build_generation(
             generated_bytes = _directory_size(
                 output_dir, limit=settings.image_pyramid_max_derived_bytes
             )
-            temp_bytes = source_path.stat().st_size + generated_bytes
+            temp_bytes = source_size_bytes + generated_bytes
             if temp_bytes > settings.image_pyramid_max_temp_bytes:
                 raise ImagePyramidError("resource_limit")
             overview_digest = _hash_file(overview_path)

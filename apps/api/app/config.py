@@ -215,6 +215,7 @@ class Settings(BaseSettings):
     connector_deployment_sftp_host: str = ""
     storage_maintenance_protocol_enabled: bool = False
     storage_filesystem_roots: dict[str, str] = Field(default_factory=dict)
+    storage_dynamic_grants_file: str = ""
     storage_sftp_roots: dict[str, SftpReferenceRoot] = Field(default_factory=dict)
 
     @field_validator("storage_sftp_roots")
@@ -227,15 +228,15 @@ class Settings(BaseSettings):
     def _validate_filesystem_roots(cls, value):
         import re
 
+        from yoao_filesystem_read import FilesystemStorageError, validate_absolute_root
+
         for handle, path in value.items():
-            if (
-                not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", handle)
-                or not path.startswith("/")
-                or path == "/"
-                or "\x00" in path
-                or any(part in {".", "..", ""} for part in path[1:].split("/"))
-            ):
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", handle):
                 raise ValueError("Invalid controlled storage root")
+            try:
+                validate_absolute_root(path)
+            except FilesystemStorageError:
+                raise ValueError("Invalid controlled storage root") from None
         return value
 
     @field_validator(

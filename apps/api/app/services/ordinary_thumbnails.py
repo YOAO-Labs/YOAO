@@ -1,7 +1,6 @@
 """Ordinary image previews use canonical originals and independent output owners."""
 
 import sys
-from pathlib import Path
 
 from app.config import settings
 from app.services import image_pyramid_originals as originals
@@ -34,16 +33,22 @@ async def _current(db, kind, identifier, expected, lifecycle_revision):
 
 
 def _encode(stage, encode, *, inspect_dimensions):
-    path = Path(f"/proc/self/fd/{stage.file.fileno()}")
+    from app.services.media_process import verified_media_input
+
     if inspect_dimensions:
         from PIL import Image
         from app.services.storage import StorageService
 
-        with Image.open(path) as image:
-            dimensions = StorageService._logical_image_dimensions(image)
+        stage.file.seek(0)
+        try:
+            with Image.open(stage.file) as image:
+                dimensions = StorageService._logical_image_dimensions(image)
+        finally:
+            stage.file.seek(0)
         if pyramid_eligible(*dimensions):
             return None
-    return encode(path)
+    with verified_media_input(stage) as media_input:
+        return encode(media_input.path)
 
 
 async def _error(db, kind, identifier, source, revision, exc):

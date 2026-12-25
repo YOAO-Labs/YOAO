@@ -125,6 +125,8 @@ class _PlaybackReadGrant:
     location_id: uuid.UUID
     maintenance_revision: int
     expires_at: float
+    root_handle: str | None = None
+    grant_revision: int | None = None
 
 
 _GRANT_TTL_SECONDS = 30.0
@@ -132,6 +134,33 @@ _GRANT_MAX_ENTRIES = 2048
 _GRANT_MAX_BYTES = 4 * 1024 * 1024
 _grants_lock = threading.Lock()
 _grants: OrderedDict[tuple, _PlaybackReadGrant] = OrderedDict()
+
+
+def invalidate_read_grants_for_root(
+    root_handle: str, previous_revision: int | None = None
+) -> int:
+    """Immediately evict cached playback read grants bound to a revoked dynamic root."""
+    removed = 0
+    with _grants_lock:
+        for key in list(_grants.keys()):
+            grant = _grants[key]
+            if grant.root_handle == root_handle and (
+                previous_revision is None
+                or grant.grant_revision is None
+                or grant.grant_revision <= previous_revision
+            ):
+                _grants.pop(key, None)
+                removed += 1
+    return removed
+
+
+def _register_grant_invalidation_hook() -> None:
+    from app.services import folder_grants
+
+    folder_grants.register_revocation_listener(invalidate_read_grants_for_root)
+
+
+_register_grant_invalidation_hook()
 
 
 def _grant_key(actor_id, resource: Resource, content_id, sha256) -> tuple:
@@ -186,7 +215,21 @@ def _lookup_read_grant(
             _grants.pop(key, None)
             return None
         _grants.move_to_end(key)
-        return grant
+    if grant.root_handle is not None:
+        from app.services import folder_grants
+        from yoao_filesystem_read import FilesystemStorageError
+
+        try:
+            active = folder_grants.resolve_active_grant(
+                grant.root_handle, expected_revision=grant.grant_revision
+            )
+            if active is None:
+                _evict_read_grant(actor_id, resource, content_id, sha256)
+                return None
+        except FilesystemStorageError:
+            _evict_read_grant(actor_id, resource, content_id, sha256)
+            return None
+    return grant
 
 
 def _evict_read_grant(actor_id, resource: Resource, content_id, sha256) -> None:

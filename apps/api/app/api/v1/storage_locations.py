@@ -12,7 +12,6 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.core.cursor import (
     CursorSortField,
     InvalidCursorError,
@@ -127,7 +126,9 @@ async def lock_current_admin(db, actor, request):
 
 @router.get("/roots", response_model=list[str])
 async def roots(_: User = Depends(super_admin)):
-    return sorted(settings.storage_filesystem_roots)
+    from app.services import filesystem_storage as fs
+
+    return fs.configured_root_handles()
 
 
 @router.get("/bindings", response_model=list[StorageBindingOut])

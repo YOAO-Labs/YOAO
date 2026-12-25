@@ -141,6 +141,18 @@ async def validate_context(
         ),
         lock=True,
     )
+    if location.kind == "filesystem":
+        if (location.config or {}).get("grant_revision") is not None or (
+            location.config or {}
+        ).get("root_handle") is not None:
+            from app.services import folder_grants
+
+            handle = (location.config or {}).get("root_handle")
+            if handle is not None and (
+                (location.config or {}).get("grant_revision") is not None
+                or handle in folder_grants.load_grants()
+            ):
+                fs.assert_grant_active(location.config)
     if location.kind in {"s3", "sftp", "agent"}:
         configured = await reference_storage.configuration(db, location)
         if (

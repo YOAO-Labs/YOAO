@@ -247,6 +247,9 @@ async def create_filesystem(db, payload):
         "original_cache_ttl_seconds": payload.original_cache_ttl_seconds,
     }
     validate_cache_config(config)
+    grant_revision = fs.assert_grant_active(config)
+    if grant_revision is not None:
+        config["grant_revision"] = grant_revision
     anchor = await run_in_threadpool(fs.capture_anchor, config)
     config.update(registration_node=api_node_id(), registration_anchor=anchor)
     return await registry.create_location(
@@ -909,12 +912,16 @@ async def scan_nodes(
         probe.node_id: probe for probe in await registry.probes(db, location.id)
     }
     root_handle = (location.config or {}).get("root_handle")
+    grant_revision = (location.config or {}).get("grant_revision")
     eligible_workers = (
         [
             record
             for record in discovery.workers
             if is_scan_eligible_worker(
-                record, location_kind=location.kind, root_handle=root_handle
+                record,
+                location_kind=location.kind,
+                root_handle=root_handle,
+                grant_revision=grant_revision,
             )
         ]
         if discovery.status == "ok"

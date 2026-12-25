@@ -14,7 +14,7 @@ key = celery:hb:{worker_name}，SETEX TTL = 间隔 × 3（死 worker 的 key 不
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
@@ -25,6 +25,7 @@ from celery import bootsteps
 from celery.utils.nodenames import worker_direct
 
 from app.config import settings
+from app.services import filesystem_storage as fs
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class WorkerHeartbeatRecord:
     tasks: frozenset[str]
     filesystem_roots: frozenset[str]
     last_seen_at: datetime
+    filesystem_root_revisions: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,12 +94,14 @@ def extract_worker_metadata(worker) -> dict:
     app = getattr(worker, "app", None)
     conf = getattr(app, "conf", None)
     registered = getattr(app, "tasks", {}) or {}
+    root_revisions = fs.configured_root_revisions()
     return {
         "hostname": hostname,
         "queues": queues,
         "direct_queue": bool(getattr(conf, "worker_direct", False)),
         "tasks": [task for task in SCAN_REQUIRED_TASKS if task in registered],
-        "filesystem_roots": sorted(settings.storage_filesystem_roots.keys()),
+        "filesystem_roots": sorted(root_revisions.keys()),
+        "filesystem_root_revisions": root_revisions,
     }
 
 
@@ -106,8 +110,9 @@ def is_scan_eligible_worker(
     *,
     location_kind: str,
     root_handle: str | None = None,
+    grant_revision: int | None = None,
 ) -> bool:
-    """按直达队列、任务注册、通用扫描队列及本地根句柄约束筛选可执行扫描的 Worker。"""
+    """按直达队列、任务注册、通用扫描队列及本地根句柄与动态授权修订约束筛选可执行扫描的 Worker。"""
     if (
         not record.node_id
         or record.node_id == "api"
@@ -121,7 +126,15 @@ def is_scan_eligible_worker(
     if not SCAN_ELIGIBLE_QUEUES.intersection(record.queues):
         return False
     if location_kind == "filesystem":
-        return bool(root_handle and root_handle in record.filesystem_roots)
+        if not (root_handle and root_handle in record.filesystem_roots):
+            return False
+        if (
+            grant_revision is not None
+            and root_handle in record.filesystem_root_revisions
+            and record.filesystem_root_revisions[root_handle] != grant_revision
+        ):
+            return False
+        return True
     return location_kind in {"s3", "sftp", "agent"}
 
 
@@ -155,6 +168,12 @@ def _parse_worker_meta(
         return None
     if now_ts - float(ts) > max_age_seconds:
         return None
+    raw_revisions = data.get("filesystem_root_revisions")
+    parsed_revisions: dict[str, int] = {}
+    if isinstance(raw_revisions, dict):
+        for k, v in raw_revisions.items():
+            if isinstance(k, str) and type(v) is int and v >= 1:
+                parsed_revisions[k] = v
     return WorkerHeartbeatRecord(
         node_id=hostname,
         queues=frozenset(str(q) for q in queues if isinstance(q, str)),
@@ -162,6 +181,7 @@ def _parse_worker_meta(
         tasks=frozenset(str(t) for t in tasks if isinstance(t, str)),
         filesystem_roots=frozenset(str(r) for r in roots if isinstance(r, str)),
         last_seen_at=datetime.fromtimestamp(float(ts), tz=timezone.utc),
+        filesystem_root_revisions=parsed_revisions,
     )
 
 
