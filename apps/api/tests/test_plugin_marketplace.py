@@ -1965,3 +1965,227 @@ async def test_list_user_notification_channels_includes_enabled_event_counts(
     assert out.items[0].channel_id == "feishu_dm"
     assert out.items[0].enabled_event_count == 2
     assert out.items[0].total_event_count == 3
+
+
+def _build_git_smart_http_payload(lines: list[str]) -> bytes:
+    parts: list[bytes] = []
+    header = b"# service=git-upload-pack\n"
+    parts.append(f"{len(header) + 4:04x}".encode("ascii") + header)
+    parts.append(b"0000")
+    for line in lines:
+        raw = (line + "\n").encode("utf-8")
+        parts.append(f"{len(raw) + 4:04x}".encode("ascii") + raw)
+    parts.append(b"0000")
+    return b"".join(parts)
+
+
+def _build_plugin_tarball(
+    prefix: str,
+    files: dict[str, bytes],
+    *,
+    symlinks: dict[str, str] | None = None,
+) -> bytes:
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for rel_path, content in files.items():
+            info = tarfile.TarInfo(name=f"{prefix}/{rel_path}")
+            info.size = len(content)
+            tf.addfile(info, io.BytesIO(content))
+        for rel_path, target in (symlinks or {}).items():
+            info = tarfile.TarInfo(name=f"{prefix}/{rel_path}")
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tf.addfile(info)
+    return buf.getvalue()
+
+
+def test_parse_git_smart_http_refs_resolves_branches_and_peeled_tags():
+    from app.services.plugin_catalog_sync import (
+        _parse_git_smart_http_refs,
+        _select_commit_sha_from_refs,
+    )
+
+    main_sha = "a" * 40
+    tag_obj_sha = "b" * 40
+    tag_commit_sha = "c" * 40
+    light_tag_sha = "d" * 40
+    payload = _build_git_smart_http_payload(
+        [
+            f"{main_sha} HEAD\x00multi_ack symref=HEAD:refs/heads/main",
+            f"{main_sha} refs/heads/main",
+            f"{tag_obj_sha} refs/tags/v1.0.0",
+            f"{tag_commit_sha} refs/tags/v1.0.0^{{}}",
+            f"{light_tag_sha} refs/tags/v0.9.0",
+        ]
+    )
+
+    refs = _parse_git_smart_http_refs(payload)
+    assert _select_commit_sha_from_refs(refs, "main") == main_sha
+    assert _select_commit_sha_from_refs(refs, "refs/heads/main") == main_sha
+    assert _select_commit_sha_from_refs(refs, "v1.0.0") == tag_commit_sha
+    assert _select_commit_sha_from_refs(refs, "v0.9.0") == light_tag_sha
+    assert _select_commit_sha_from_refs(refs, "nonexistent") is None
+
+
+def test_extract_plugin_blobs_from_tarball_filters_symlinks_and_unsafe_paths():
+    from app.services.plugin_catalog_sync import (
+        MAX_ARCHIVE_MEMBER_BYTES,
+        PluginCatalogSyncError,
+        _extract_plugin_blobs_from_tarball,
+    )
+
+    tarball = _build_plugin_tarball(
+        "YOAO-Plugins-" + "1" * 40,
+        {
+            "README.md": b"# root readme",
+            "plugins/inference/yolo/manifest.json": b'{"ok":true}',
+            "plugins/inference/yolo/../evil.txt": b"escape",
+            "plugins/inference/yolo/huge.bin": b"x" * (MAX_ARCHIVE_MEMBER_BYTES + 10),
+        },
+        symlinks={"plugins/inference/yolo/link.json": "/etc/passwd"},
+    )
+    blobs = _extract_plugin_blobs_from_tarball(tarball)
+    assert blobs == {
+        "plugins/inference/yolo/manifest.json": b'{"ok":true}',
+        "plugins/inference/yolo/huge.bin": None,
+    }
+
+    with pytest.raises(PluginCatalogSyncError) as exc_info:
+        _extract_plugin_blobs_from_tarball(b"not-a-gzip-stream")
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.error_code == "catalog_upstream_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_unauthenticated_uses_git_archive_without_github_api(
+    monkeypatch, tmp_path
+):
+    import httpx
+
+    from app.services import plugin_catalog_sync as sync_mod
+
+    commit_sha = "e" * 40
+    tarball = _build_plugin_tarball(
+        f"YOAO-Plugins-{commit_sha}", _sample_five_kind_blobs()
+    )
+    info_refs_payload = _build_git_smart_http_payload(
+        [
+            f"{commit_sha} HEAD\x00symref=HEAD:refs/heads/main",
+            f"{commit_sha} refs/heads/main",
+        ]
+    )
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested_urls.append(url)
+        if url.startswith("https://api.github.com/"):
+            raise AssertionError(
+                f"Unauthenticated sync must not call api.github.com: {url}"
+            )
+        if (
+            url
+            == "https://github.com/YOAO-Labs/YOAO-Plugins.git/info/refs?service=git-upload-pack"
+        ):
+            return httpx.Response(200, content=info_refs_payload)
+        if (
+            url
+            == f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}"
+        ):
+            return httpx.Response(200, content=tarball)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        sync_mod.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(*args, transport=transport, **kwargs),
+    )
+
+    res = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        github_token="",
+        cache_dir=tmp_path / "archive-sync",
+    )
+    assert res.commit_sha == commit_sha
+    assert len(res.items) == 4
+    assert requested_urls == [
+        "https://github.com/YOAO-Labs/YOAO-Plugins.git/info/refs?service=git-upload-pack",
+        f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}",
+    ]
+
+    requested_urls.clear()
+    res_sha = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref=commit_sha,
+        github_token="",
+        cache_dir=tmp_path / "archive-sync-sha",
+    )
+    assert res_sha.commit_sha == commit_sha
+    assert requested_urls == [
+        f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_falls_back_to_archive_when_token_rate_limited(
+    monkeypatch, tmp_path
+):
+    import httpx
+
+    from app.services import plugin_catalog_sync as sync_mod
+
+    commit_sha = "f" * 40
+    tarball = _build_plugin_tarball(
+        f"YOAO-Plugins-{commit_sha}", _sample_five_kind_blobs()
+    )
+    info_refs_payload = _build_git_smart_http_payload([f"{commit_sha} refs/heads/main"])
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested_urls.append(url)
+        if url.startswith("https://api.github.com/"):
+            return httpx.Response(
+                403,
+                headers={"X-RateLimit-Remaining": "0"},
+                json={"message": "API rate limit exceeded"},
+            )
+        if (
+            url
+            == "https://github.com/YOAO-Labs/YOAO-Plugins.git/info/refs?service=git-upload-pack"
+        ):
+            return httpx.Response(200, content=info_refs_payload)
+        if (
+            url
+            == f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}"
+        ):
+            return httpx.Response(200, content=tarball)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        sync_mod.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(*args, transport=transport, **kwargs),
+    )
+
+    res = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        github_token="ghp_test_token",
+        cache_dir=tmp_path / "fallback-sync",
+    )
+    assert res.commit_sha == commit_sha
+    assert len(res.items) == 4
+    assert requested_urls[0].startswith("https://api.github.com/")
+    assert (
+        f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}"
+        in requested_urls
+    )

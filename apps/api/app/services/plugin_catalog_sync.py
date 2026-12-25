@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import os
 import re
 import stat
+import tarfile
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -47,8 +49,13 @@ from app.services.plugin_url_inspector import (
 CACHE_FILENAME = "official-catalog.json"
 MAX_CONCURRENT_PLUGIN_FETCHES = 8
 MAX_GITHUB_API_JSON_BYTES = 16 * 1024 * 1024
+MAX_GIT_REFS_BYTES = 4 * 1024 * 1024
+MAX_CATALOG_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_ARCHIVE_MEMBER_BYTES = 1 * 1024 * 1024
+MAX_ARCHIVE_PLUGIN_TOTAL_BYTES = 32 * 1024 * 1024
 
 _CATALOG_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,64}$")
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _REPO_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
 
@@ -1571,6 +1578,233 @@ class PluginCatalogCacheStore:
             )
 
 
+def _parse_git_smart_http_refs(payload: bytes) -> dict[str, str]:
+    """Parse advertised refs from a Git Smart HTTP git-upload-pack response."""
+    refs: dict[str, str] = {}
+    offset = 0
+    total = len(payload)
+    while offset + 4 <= total:
+        length_hex = payload[offset : offset + 4]
+        try:
+            pkt_len = int(length_hex, 16)
+        except ValueError:
+            break
+        if pkt_len == 0:
+            offset += 4
+            continue
+        if pkt_len < 4 or offset + pkt_len > total:
+            break
+        line = payload[offset + 4 : offset + pkt_len].decode("utf-8", errors="replace")
+        offset += pkt_len
+        line = line.rstrip("\r\n")
+        if not line or line.startswith("#"):
+            continue
+        head = line.split("\0", 1)[0]
+        sha, sep, ref_name = head.partition(" ")
+        if sep and _COMMIT_SHA_RE.fullmatch(sha) and ref_name:
+            refs[ref_name] = sha
+    return refs
+
+
+def _select_commit_sha_from_refs(refs: dict[str, str], ref: str) -> str | None:
+    """Resolve a branch, tag, or full ref name from advertised Git refs."""
+    for candidate in (
+        ref,
+        f"refs/heads/{ref}",
+        f"refs/tags/{ref}^{{}}",
+        f"refs/tags/{ref}",
+    ):
+        sha = refs.get(candidate)
+        if sha and _COMMIT_SHA_RE.fullmatch(sha):
+            return sha
+    return None
+
+
+def _extract_plugin_blobs_from_tarball(
+    archive_bytes: bytes,
+) -> dict[str, bytes | None]:
+    """Safely index regular files under plugins/<kind>/<slug>/ from a .tar.gz archive in memory."""
+    blobs: dict[str, bytes | None] = {}
+    total_retained = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
+            for member in tf:
+                if not member.isfile():
+                    continue
+                raw_name = member.name.lstrip("./")
+                _, sep, rel_repo_path = raw_name.partition("/")
+                if not sep:
+                    continue
+                parts = rel_repo_path.split("/")
+                if len(parts) < 4 or parts[0] != "plugins":
+                    continue
+                dir_kind, slug = parts[1], parts[2]
+                if dir_kind not in _DIR_KIND_SPECS or not _SLUG_RE.fullmatch(slug):
+                    continue
+                try:
+                    canonical_rel = validate_safe_relative_path("/".join(parts[3:]))
+                except ValueError:
+                    continue
+                canonical_repo_path = f"plugins/{dir_kind}/{slug}/{canonical_rel}"
+                if member.size > MAX_ARCHIVE_MEMBER_BYTES:
+                    blobs[canonical_repo_path] = None
+                    continue
+                extracted = tf.extractfile(member)
+                if extracted is None:
+                    continue
+                data = extracted.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
+                if len(data) > MAX_ARCHIVE_MEMBER_BYTES:
+                    blobs[canonical_repo_path] = None
+                    continue
+                total_retained += len(data)
+                if total_retained > MAX_ARCHIVE_PLUGIN_TOTAL_BYTES:
+                    raise PluginCatalogSyncError(
+                        502,
+                        "catalog_upstream_unavailable",
+                        "官方插件目录压缩包体积超出安全上限。",
+                    )
+                blobs[canonical_repo_path] = data
+    except PluginCatalogSyncError:
+        raise
+    except (tarfile.TarError, EOFError, OSError):
+        raise PluginCatalogSyncError(
+            502,
+            "catalog_upstream_unavailable",
+            "解析官方插件目录压缩包失败。",
+        ) from None
+    return blobs
+
+
+async def _stream_bounded_bytes(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    headers: dict[str, str],
+    max_bytes: int,
+    timeout_message: str,
+    network_message: str,
+    oversize_message: str,
+) -> tuple[int, bytes]:
+    try:
+        async with client.stream("GET", url, headers=headers) as resp:
+            if resp.status_code != 200:
+                return resp.status_code, b""
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in resp.aiter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    raise PluginCatalogSyncError(
+                        502,
+                        "catalog_upstream_unavailable",
+                        oversize_message,
+                    )
+                chunks.append(chunk)
+            return 200, b"".join(chunks)
+    except PluginCatalogSyncError:
+        raise
+    except httpx.TimeoutException:
+        raise PluginCatalogSyncError(
+            504,
+            "catalog_upstream_timeout",
+            timeout_message,
+        ) from None
+    except httpx.HTTPError:
+        raise PluginCatalogSyncError(
+            502,
+            "catalog_upstream_unavailable",
+            network_message,
+        ) from None
+
+
+async def _resolve_commit_sha_via_git_smart_http(
+    *,
+    client: httpx.AsyncClient,
+    owner: str,
+    repo: str,
+    ref: str,
+) -> str:
+    if _COMMIT_SHA_RE.fullmatch(ref):
+        return ref
+    url = f"https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack"
+    status_code, payload = await _stream_bounded_bytes(
+        client,
+        url,
+        headers={"User-Agent": "YOAO-Plugin-Catalog-Sync/1.0"},
+        max_bytes=MAX_GIT_REFS_BYTES,
+        timeout_message="连接 GitHub 解析官方插件目录版本超时，请稍后重试。",
+        network_message="无法连接 GitHub 解析官方插件目录版本，请检查网络连通性。",
+        oversize_message="官方插件目录引用列表超出安全上限。",
+    )
+    if status_code != 200:
+        raise _map_github_api_error(status_code, None, ref=ref)
+    refs = _parse_git_smart_http_refs(payload)
+    commit_sha = _select_commit_sha_from_refs(refs, ref)
+    if not commit_sha:
+        raise PluginCatalogSyncError(
+            404,
+            "catalog_ref_not_found",
+            f"未在官方插件仓库中找到指定引用 {ref!r}。",
+        )
+    return commit_sha
+
+
+async def _fetch_remote_catalog_via_archive(
+    *,
+    client: httpx.AsyncClient,
+    owner: str,
+    repo: str,
+    ref: str,
+) -> tuple[
+    list[RemoteCatalogPluginItemOut],
+    list[str],
+    str,
+    dict[str, SanitizedPluginIcon],
+]:
+    commit_sha = await _resolve_commit_sha_via_git_smart_http(
+        client=client, owner=owner, repo=repo, ref=ref
+    )
+    archive_url = f"https://codeload.github.com/{owner}/{repo}/tar.gz/{commit_sha}"
+    status_code, archive_bytes = await _stream_bounded_bytes(
+        client,
+        archive_url,
+        headers={"User-Agent": "YOAO-Plugin-Catalog-Sync/1.0"},
+        max_bytes=MAX_CATALOG_ARCHIVE_BYTES,
+        timeout_message="下载官方插件目录压缩包超时，请稍后重试。",
+        network_message="无法连接 GitHub 下载官方插件目录压缩包，请检查网络连通性。",
+        oversize_message="官方插件目录压缩包体积超出安全上限。",
+    )
+    if status_code != 200:
+        raise _map_github_api_error(status_code, None, ref=ref)
+
+    blobs = await asyncio.to_thread(_extract_plugin_blobs_from_tarball, archive_bytes)
+    tree_payload: dict[str, Any] = {
+        "tree": [{"type": "blob", "path": path} for path in sorted(blobs)],
+        "truncated": False,
+    }
+    raw_prefix = f"https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/"
+
+    async def _archive_bytes_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
+        if not url.startswith(raw_prefix):
+            return 404, b""
+        rel_path = url[len(raw_prefix) :]
+        if rel_path not in blobs:
+            return 404, b""
+        data = blobs[rel_path]
+        if data is None or len(data) > max_bytes:
+            return 413, b""
+        return 200, data
+
+    return await _build_catalog_from_tree(
+        owner=owner,
+        repo=repo,
+        ref=ref,
+        commit_sha=commit_sha,
+        tree_payload=tree_payload,
+        bytes_fetcher=_archive_bytes_fetcher,
+    )
+
+
 async def _fetch_remote_catalog(
     *,
     owner: str,
@@ -1585,17 +1819,6 @@ async def _fetch_remote_catalog(
     str,
     dict[str, SanitizedPluginIcon],
 ]:
-    api_headers = _build_github_headers(
-        token=github_token,
-        accept="application/vnd.github+json",
-        api_version=True,
-    )
-    raw_headers = _build_github_headers(
-        token=github_token,
-        accept="application/json, text/plain, text/markdown, image/png, image/webp, image/svg+xml;q=0.9, */*;q=0.5",
-        api_version=False,
-    )
-
     if json_fetcher is not None and bytes_fetcher is not None:
         return await _fetch_remote_catalog_with_fetchers(
             owner=owner,
@@ -1605,8 +1828,27 @@ async def _fetch_remote_catalog(
             bytes_fetcher=bytes_fetcher,
         )
 
-    timeout = httpx.Timeout(15.0, connect=5.0)
+    cleaned_token = (github_token or "").strip()
+    timeout = httpx.Timeout(30.0, connect=5.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        if json_fetcher is None and bytes_fetcher is None and not cleaned_token:
+            return await _fetch_remote_catalog_via_archive(
+                client=client,
+                owner=owner,
+                repo=repo,
+                ref=ref,
+            )
+
+        api_headers = _build_github_headers(
+            token=cleaned_token or None,
+            accept="application/vnd.github+json",
+            api_version=True,
+        )
+        raw_headers = _build_github_headers(
+            token=cleaned_token or None,
+            accept="application/json, text/plain, text/markdown, image/png, image/webp, image/svg+xml;q=0.9, */*;q=0.5",
+            api_version=False,
+        )
 
         async def _default_json_fetcher(url: str) -> tuple[int, Any]:
             resp = await client.get(url, headers=api_headers)
@@ -1636,13 +1878,27 @@ async def _fetch_remote_catalog(
                     chunks.append(chunk)
                 return 200, b"".join(chunks)
 
-        return await _fetch_remote_catalog_with_fetchers(
-            owner=owner,
-            repo=repo,
-            ref=ref,
-            json_fetcher=json_fetcher or _default_json_fetcher,
-            bytes_fetcher=bytes_fetcher or _default_bytes_fetcher,
-        )
+        try:
+            return await _fetch_remote_catalog_with_fetchers(
+                owner=owner,
+                repo=repo,
+                ref=ref,
+                json_fetcher=json_fetcher or _default_json_fetcher,
+                bytes_fetcher=bytes_fetcher or _default_bytes_fetcher,
+            )
+        except PluginCatalogSyncError as exc:
+            if (
+                json_fetcher is None
+                and bytes_fetcher is None
+                and exc.error_code == "github_rate_limited"
+            ):
+                return await _fetch_remote_catalog_via_archive(
+                    client=client,
+                    owner=owner,
+                    repo=repo,
+                    ref=ref,
+                )
+            raise
 
 
 async def _fetch_remote_catalog_with_fetchers(
@@ -1661,6 +1917,30 @@ async def _fetch_remote_catalog_with_fetchers(
     commit_sha, tree_payload = await _fetch_commit_and_tree(
         owner=owner, repo=repo, ref=ref, json_fetcher=json_fetcher
     )
+    return await _build_catalog_from_tree(
+        owner=owner,
+        repo=repo,
+        ref=ref,
+        commit_sha=commit_sha,
+        tree_payload=tree_payload,
+        bytes_fetcher=bytes_fetcher,
+    )
+
+
+async def _build_catalog_from_tree(
+    *,
+    owner: str,
+    repo: str,
+    ref: str,
+    commit_sha: str,
+    tree_payload: dict[str, Any],
+    bytes_fetcher: BytesFetcher,
+) -> tuple[
+    list[RemoteCatalogPluginItemOut],
+    list[str],
+    str,
+    dict[str, SanitizedPluginIcon],
+]:
     warnings: list[str] = []
     if tree_payload.get("truncated") is True:
         warnings.append("GitHub 仓库文件树返回已截断，部分插件目录可能未被发现。")
