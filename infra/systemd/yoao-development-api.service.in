@@ -1,6 +1,6 @@
 [Unit]
 Description=Primary checkout development API on port 8000
-After=aap-development-assets-source.service
+After=yoao-development-assets-source.service
 StartLimitIntervalSec=120
 StartLimitBurst=5
 

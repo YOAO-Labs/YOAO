@@ -64,7 +64,7 @@ class CommentTokensTests(unittest.TestCase):
             "apps/training-executor/Dockerfile.dockerignore": "dockerignore",
             "infra/docker/Caddyfile.lan-prod": "caddyfile",
             "infra/docker/nginx.conf": "nginx",
-            "infra/systemd/aap-development-api.service.in": "systemd",
+            "infra/systemd/yoao-development-api.service.in": "systemd",
             "config/ssh/known_hosts.example": "known_hosts",
             "apps/api/alembic.ini": "ini",
             "apps/api/pyproject.toml": "toml",

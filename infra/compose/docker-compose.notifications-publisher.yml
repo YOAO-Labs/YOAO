@@ -60,7 +60,7 @@ services:
       NOTIFICATION_PUBLICATION_URL: http://notifications-publisher:8181
 
   notifications-publisher:
-    image: aap-production-api:${AAP_IMAGE_TAG:?Set AAP_IMAGE_TAG to the deployed revision}
+    image: yoao-production-api:${YOAO_IMAGE_TAG:?Set YOAO_IMAGE_TAG to the deployed revision}
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.api

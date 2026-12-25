@@ -1,4 +1,4 @@
-name: aap-production
+name: yoao-production
 
 x-logging: &logging
   driver: json-file
@@ -283,7 +283,7 @@ x-export-execution-secret: &export-execution-secret
     create_host_path: false
 
 x-process: &process
-  image: aap-production-api:${AAP_IMAGE_TAG:?Set AAP_IMAGE_TAG to the deployed revision}
+  image: yoao-production-api:${YOAO_IMAGE_TAG:?Set YOAO_IMAGE_TAG to the deployed revision}
   restart: unless-stopped
   init: true
   logging: *logging
@@ -395,7 +395,7 @@ services:
       - plugin_notification:/var/lib/yoao/capabilities/notification
       - plugin_inference:/var/lib/yoao/capabilities/inference
       - type: bind
-        source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
+        source: ${YOAO_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
         read_only: true
         bind:
@@ -423,7 +423,7 @@ services:
     secrets: [migration_database_url]
 
   web:
-    image: aap-production-web:${AAP_IMAGE_TAG:?Set AAP_IMAGE_TAG to the deployed revision}
+    image: yoao-production-web:${YOAO_IMAGE_TAG:?Set YOAO_IMAGE_TAG to the deployed revision}
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.web
@@ -522,7 +522,7 @@ services:
       - plugin_schedule:/run/yoao/schedule:ro
       - plugin_notification:/run/yoao/notification:ro
       - type: bind
-        source: ${AAP_PRODUCTION_STATE_DIR}/known_hosts
+        source: ${YOAO_PRODUCTION_STATE_DIR}/known_hosts
         target: /root/.ssh/known_hosts
         read_only: true
         bind:
@@ -684,7 +684,7 @@ networks:
   production:
   shared:
     external: true
-    name: ${AAP_SHARED_NETWORK:?Set the existing infrastructure network name}
+    name: ${YOAO_SHARED_NETWORK:?Set the existing infrastructure network name}
 
 volumes:
   redis_data:
@@ -700,4 +700,4 @@ volumes:
 
 secrets:
   migration_database_url:
-    file: ${AAP_PRODUCTION_STATE_DIR:?Set the local production state directory}/migration-database-url
+    file: ${YOAO_PRODUCTION_STATE_DIR:?Set the local production state directory}/migration-database-url

@@ -87,7 +87,7 @@ class DevelopmentRestartTests(unittest.TestCase):
 
     def test_production_worker_refused(self):
         self.containers[0]["Config"]["Labels"]["com.docker.compose.project"] = (
-            "aap-production"
+            "yoao-production"
         )
         with self.assertRaises(RuntimeError):
             m.validate(self.containers, self.root)

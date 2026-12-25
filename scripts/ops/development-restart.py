@@ -254,11 +254,11 @@ def _restart_host_services_in_order(
     """Restart systemd host services in strict dependency order: assets-source -> api -> web."""
     order = [
         (
-            "aap-development-assets-source.service",
+            "yoao-development-assets-source.service",
             f"{manifest.assets_source_base_url}/health",
         ),
-        ("aap-development-api.service", f"{manifest.api_base_url}/health/db"),
-        ("aap-development-web.service", f"{manifest.web_base_url}/"),
+        ("yoao-development-api.service", f"{manifest.api_base_url}/health/db"),
+        ("yoao-development-web.service", f"{manifest.web_base_url}/"),
     ]
     for unit, health_url in order:
         if unit not in manifest.managed_units:
@@ -493,10 +493,10 @@ def _install_host_guard(args) -> int:
 
     updated_sockets = guard.install_bridge_socket_units(manifest)
     restart_unit_src = (
-        project_dir / "infra" / "systemd" / "aap-development-restart.service"
+        project_dir / "infra" / "systemd" / "yoao-development-restart.service"
     )
     if restart_unit_src.is_file():
-        restart_unit_dst = systemd_user_dir / "aap-development-restart.service"
+        restart_unit_dst = systemd_user_dir / "yoao-development-restart.service"
         new_restart_unit = restart_unit_src.read_text(encoding="utf-8")
         if (
             not restart_unit_dst.is_file()
@@ -939,8 +939,8 @@ def run(args):
                 "systemctl",
                 "--user",
                 "restart",
-                "aap-development-api.service",
-                "aap-development-web.service",
+                "yoao-development-api.service",
+                "yoao-development-web.service",
                 timeout=100,
             )
 

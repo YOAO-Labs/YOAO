@@ -1,5 +1,3 @@
-# Managed drop-in template installed as zz-storage-guard.conf under
-# aap-development-{api,assets-source,web}.service.d/
 [Unit]
 StartLimitIntervalSec=0
 

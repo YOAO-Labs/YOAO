@@ -108,9 +108,9 @@ class _FixtureEnv:
             self.state_dir,
             self.runtime_dir / "assets-source",
             self.runtime_dir / "inference",
-            self.systemd_dir / "aap-development-api.service.d",
-            self.systemd_dir / "aap-development-web.service.d",
-            self.systemd_dir / "aap-development-assets-source.service.d",
+            self.systemd_dir / "yoao-development-api.service.d",
+            self.systemd_dir / "yoao-development-web.service.d",
+            self.systemd_dir / "yoao-development-assets-source.service.d",
             self.home_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)
@@ -162,32 +162,32 @@ class _FixtureEnv:
             "ASSETS_SOURCE_S3_PUBLIC_ENDPOINT=http://172.17.0.1:9000\n"
         )
 
-        (self.systemd_dir / "aap-development-api.service").write_text(
+        (self.systemd_dir / "yoao-development-api.service").write_text(
             "[Service]\n"
             f"WorkingDirectory={self.project_dir}/apps/api\n"
             "ExecStart=/usr/bin/python3 -m uvicorn app.main:app --reload\n"
         )
         (
-            self.systemd_dir / "aap-development-api.service.d" / "zz-daily.conf"
+            self.systemd_dir / "yoao-development-api.service.d" / "zz-daily.conf"
         ).write_text(f"[Service]\nEnvironmentFile={self.runtime_dir}/api.env\n")
-        (self.systemd_dir / "aap-development-assets-source.service").write_text(
+        (self.systemd_dir / "yoao-development-assets-source.service").write_text(
             "[Service]\n"
             f"WorkingDirectory={self.project_dir}/apps/storage-gateway\n"
             "ExecStart=/usr/bin/python3 -m yoao_storage_gateway_runtime\n"
             f"EnvironmentFile={self.runtime_dir}/assets-source/server.env\n"
         )
-        (self.systemd_dir / "aap-development-web.service").write_text(
+        (self.systemd_dir / "yoao-development-web.service").write_text(
             "[Service]\n"
             f"WorkingDirectory={self.project_dir}/apps/web\n"
             "ExecStart=/usr/bin/node vite.js preview --port 3000\n"
         )
         (
-            self.systemd_dir / "aap-development-web.service.d" / "zz-daily.conf"
+            self.systemd_dir / "yoao-development-web.service.d" / "zz-daily.conf"
         ).write_text(
             "[Service]\nEnvironment=MINIO_PROXY_TARGET=http://172.17.0.1:9000\n"
         )
         (
-            self.systemd_dir / "aap-development-web.service.d" / "zzzz-vite-hmr.conf"
+            self.systemd_dir / "yoao-development-web.service.d" / "zzzz-vite-hmr.conf"
         ).write_text(
             "[Service]\n"
             "ExecStart=\n"
@@ -324,9 +324,9 @@ class _FixtureEnv:
 
     def systemd_show(self, unit: str) -> dict[str, str]:
         pids = {
-            "aap-development-api.service": "101",
-            "aap-development-assets-source.service": "102",
-            "aap-development-web.service": "103",
+            "yoao-development-api.service": "101",
+            "yoao-development-assets-source.service": "102",
+            "yoao-development-web.service": "103",
         }
         return {
             "LoadState": "loaded",
@@ -374,7 +374,7 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
             report = fx.run_diag()
             self.assertTrue(report.ok, [f.to_dict() for f in report.findings])
             self.assertEqual(
-                report.consumers["systemd"]["aap-development-web.service"]["mode"],
+                report.consumers["systemd"]["yoao-development-web.service"]["mode"],
                 "vite-hmr",
             )
             after = {
@@ -400,7 +400,7 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
                 "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000\n"
             )
             (
-                fx.systemd_dir / "aap-development-web.service.d" / "zz-daily.conf"
+                fx.systemd_dir / "yoao-development-web.service.d" / "zz-daily.conf"
             ).write_text(
                 "[Service]\nEnvironment=MINIO_PROXY_TARGET=http://127.0.0.1:9000\n"
             )
@@ -426,17 +426,22 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
             keys = {(f.service, f.field, f.category) for f in report.findings}
             self.assertIn(
                 (
-                    "aap-development-assets-source.service",
+                    "yoao-development-assets-source.service",
                     "ASSETS_SOURCE_S3_ENDPOINT",
                     "identity_drift",
                 ),
                 keys,
             )
             self.assertIn(
-                ("aap-development-api.service", "MINIO_USE_SSL", "identity_drift"), keys
+                ("yoao-development-api.service", "MINIO_USE_SSL", "identity_drift"),
+                keys,
             )
             self.assertIn(
-                ("aap-development-web.service", "MINIO_PROXY_TARGET", "identity_drift"),
+                (
+                    "yoao-development-web.service",
+                    "MINIO_PROXY_TARGET",
+                    "identity_drift",
+                ),
                 keys,
             )
             self.assertIn(
@@ -449,7 +454,7 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
             gw_finding = next(
                 f
                 for f in report.findings
-                if f.service == "aap-development-assets-source.service"
+                if f.service == "yoao-development-assets-source.service"
                 and f.field == "ASSETS_SOURCE_S3_ENDPOINT"
             )
             self.assertTrue(gw_finding.source_file.endswith("assets-source/server.env"))
@@ -475,7 +480,7 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
             drift = [
                 f
                 for f in report.findings
-                if f.service == "aap-development-api.service"
+                if f.service == "yoao-development-api.service"
                 and f.field == "ML_BACKEND_STORAGE_HOST"
             ]
             self.assertEqual(len(drift), 1)
@@ -651,10 +656,10 @@ class GateBProtectionRepairAndIdempotencyTests(unittest.TestCase):
             fx = _FixtureEnv(Path(td))
             repo_dotenv_before = (fx.project_dir / ".env").read_text()
             (
-                fx.systemd_dir / "aap-development-api.service.d" / "storage.conf"
+                fx.systemd_dir / "yoao-development-api.service.d" / "storage.conf"
             ).write_text("[Service]\nEnvironment=MINIO_ENDPOINT=127.0.0.1:9000\n")
             (
-                fx.systemd_dir / "aap-development-web.service.d" / "storage.conf"
+                fx.systemd_dir / "yoao-development-web.service.d" / "storage.conf"
             ).write_text(
                 "[Service]\nEnvironment=MINIO_PROXY_TARGET=http://127.0.0.1:9000\n"
             )
@@ -698,12 +703,12 @@ class GateBProtectionRepairAndIdempotencyTests(unittest.TestCase):
             )
             self.assertFalse(
                 (
-                    fx.systemd_dir / "aap-development-api.service.d" / "storage.conf"
+                    fx.systemd_dir / "yoao-development-api.service.d" / "storage.conf"
                 ).exists()
             )
             self.assertFalse(
                 (
-                    fx.systemd_dir / "aap-development-web.service.d" / "storage.conf"
+                    fx.systemd_dir / "yoao-development-web.service.d" / "storage.conf"
                 ).exists()
             )
             for unit in fx.manifest.managed_units:
@@ -714,7 +719,7 @@ class GateBProtectionRepairAndIdempotencyTests(unittest.TestCase):
                 self.assertIn("EnvironmentFile=", content)
             gw_cand = guard.parse_systemd_unit_candidate(
                 fx.systemd_dir,
-                "aap-development-assets-source.service",
+                "yoao-development-assets-source.service",
                 project_dir=fx.project_dir,
             )
             self.assertEqual(

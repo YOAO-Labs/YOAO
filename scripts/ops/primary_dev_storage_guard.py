@@ -87,9 +87,9 @@ ALL_NON_SECRET_STORAGE_KEYS = frozenset(
 )
 
 MANAGED_SYSTEMD_UNITS = (
-    "aap-development-assets-source.service",
-    "aap-development-api.service",
-    "aap-development-web.service",
+    "yoao-development-assets-source.service",
+    "yoao-development-api.service",
+    "yoao-development-web.service",
 )
 STORAGE_GUARD_DROPIN_NAME = "zz-storage-guard.conf"
 
@@ -925,7 +925,7 @@ def derive_expected_storage_config(
             findings.append(
                 DiagnosticFinding(
                     category="identity_drift",
-                    service="aap-development-assets-source.service",
+                    service="yoao-development-assets-source.service",
                     field="ASSETS_SOURCE_S3_PUBLIC_ENDPOINT",
                     expected=endpoint_url,
                     candidate=assets_public,
@@ -937,7 +937,7 @@ def derive_expected_storage_config(
         findings.append(
             DiagnosticFinding(
                 category="identity_drift",
-                service="aap-development-assets-source.service",
+                service="yoao-development-assets-source.service",
                 field="ASSETS_SOURCE_S3_PUBLIC_ENDPOINT",
                 candidate=assets_public,
                 message="Invalid ASSETS_SOURCE_S3_PUBLIC_ENDPOINT in deployment manifest",
@@ -1078,7 +1078,7 @@ def parse_systemd_unit_candidate(
                     key = token.split("=", 1)[0]
                     env_values.pop(key, None)
 
-    if unit_name == "aap-development-api.service":
+    if unit_name == "yoao-development-api.service":
         dotenv_fallback: dict[str, EnvAssignment] = {}
         for rel in (".env", ".env.local"):
             dotenv_path = project_dir / rel
@@ -1092,7 +1092,7 @@ def parse_systemd_unit_candidate(
                 env_values[k] = assignment
 
     mode: str | None = None
-    if unit_name == "aap-development-web.service":
+    if unit_name == "yoao-development-web.service":
         if exec_start and "vite" in exec_start and "preview" in exec_start:
             mode = "vite-preview"
         elif exec_start and ("run dev" in exec_start or "vite" in exec_start):
@@ -1196,7 +1196,7 @@ def find_leaf_pid_for_unit(
 
     if not pids:
         return None
-    if unit_name == "aap-development-api.service":
+    if unit_name == "yoao-development-api.service":
         python_children = [
             p
             for p in pids
@@ -1205,7 +1205,7 @@ def find_leaf_pid_for_unit(
         if python_children:
             return python_children[-1]
         return main_pid if main_pid in pids else pids[-1]
-    if unit_name == "aap-development-web.service":
+    if unit_name == "yoao-development-web.service":
         node_procs = [
             p
             for p in pids
@@ -1220,7 +1220,7 @@ def find_leaf_pid_for_unit(
         if any_node:
             return any_node[-1]
         return main_pid if main_pid in pids else pids[-1]
-    if unit_name == "aap-development-assets-source.service":
+    if unit_name == "yoao-development-assets-source.service":
         gw = [
             p
             for p in pids
@@ -1378,9 +1378,9 @@ def evaluate_systemd_consumers(
     leaf_finder = leaf_pid_finder or find_leaf_pid_for_unit
 
     unit_expected_maps: dict[str, dict[str, str]] = {
-        "aap-development-api.service": expected.api_env(),
-        "aap-development-assets-source.service": expected.assets_source_env(),
-        "aap-development-web.service": expected.web_env(),
+        "yoao-development-api.service": expected.api_env(),
+        "yoao-development-assets-source.service": expected.assets_source_env(),
+        "yoao-development-web.service": expected.web_env(),
     }
 
     for unit in manifest.managed_units:
@@ -1477,9 +1477,9 @@ def evaluate_systemd_consumers(
                 run_val = None
             elif key in running_env:
                 run_val = running_env[key]
-            elif unit == "aap-development-web.service" and key == "MINIO_PROXY_TARGET":
+            elif unit == "yoao-development-web.service" and key == "MINIO_PROXY_TARGET":
                 run_val = "http://localhost:9000"
-            elif unit == "aap-development-api.service" and key == "MINIO_USE_SSL":
+            elif unit == "yoao-development-api.service" and key == "MINIO_USE_SSL":
                 run_val = None
             else:
                 run_val = None
@@ -2534,12 +2534,12 @@ def publish_storage_config_generation(
     )
 
     unit_env_file_map = {
-        "aap-development-api.service": manifest.current_generation_link
+        "yoao-development-api.service": manifest.current_generation_link
         / "api.storage.env",
-        "aap-development-assets-source.service": (
+        "yoao-development-assets-source.service": (
             manifest.current_generation_link / "assets-source.storage.env"
         ),
-        "aap-development-web.service": manifest.current_generation_link
+        "yoao-development-web.service": manifest.current_generation_link
         / "web.storage.env",
     }
     for unit, env_path in unit_env_file_map.items():
@@ -2570,9 +2570,9 @@ def publish_storage_config_generation(
         cleaned.append(str(manifest.runtime_dir / "assets-source" / "server.env"))
 
     for unit, keys in (
-        ("aap-development-api.service", set(API_STORAGE_KEYS)),
-        ("aap-development-web.service", set(WEB_STORAGE_KEYS)),
-        ("aap-development-assets-source.service", set(ASSETS_SOURCE_STORAGE_KEYS)),
+        ("yoao-development-api.service", set(API_STORAGE_KEYS)),
+        ("yoao-development-web.service", set(WEB_STORAGE_KEYS)),
+        ("yoao-development-assets-source.service", set(ASSETS_SOURCE_STORAGE_KEYS)),
     ):
         dropin_dir = manifest.systemd_user_dir / f"{unit}.d"
         if not dropin_dir.is_dir():
@@ -2851,12 +2851,12 @@ def verify_stock_data_readback(
             findings.append(
                 DiagnosticFinding(
                     category="dependency_unavailable",
-                    service="aap-development-assets-source.service",
+                    service="yoao-development-assets-source.service",
                     field="health",
                     expected="200",
                     running=str(gw_status),
                     message="Storage gateway health check did not return 200",
-                    next_step="Inspect aap-development-assets-source.service logs",
+                    next_step="Inspect yoao-development-assets-source.service logs",
                 )
             )
     except OSError as exc:
@@ -2864,12 +2864,12 @@ def verify_stock_data_readback(
         findings.append(
             DiagnosticFinding(
                 category="dependency_unavailable",
-                service="aap-development-assets-source.service",
+                service="yoao-development-assets-source.service",
                 field="health",
                 expected="200",
                 running=type(exc).__name__,
                 message="Storage gateway is unreachable",
-                next_step="Check aap-development-assets-source.service status",
+                next_step="Check yoao-development-assets-source.service status",
             )
         )
 
@@ -2905,7 +2905,7 @@ def verify_stock_data_readback(
                 findings.append(
                     DiagnosticFinding(
                         category="dependency_unavailable",
-                        service="aap-development-api.service",
+                        service="yoao-development-api.service",
                         field=f"sample:{sample.name}:original-identity",
                         message=f"Failed to reach original-identity endpoint ({type(exc).__name__})",
                         next_step="Ensure API service is running and reachable",
@@ -2982,7 +2982,7 @@ def verify_stock_data_readback(
                 findings.append(
                     DiagnosticFinding(
                         category=cat,
-                        service="aap-development-api.service",
+                        service="yoao-development-api.service",
                         field=f"sample:{sample.name}:original-identity",
                         message=f"Original identity check rejected with HTTP 409 ({code or 'conflict'})",
                         next_step="Run --check to inspect storage identity drift across API, assets-source, and workers",
@@ -2994,7 +2994,7 @@ def verify_stock_data_readback(
                 findings.append(
                     DiagnosticFinding(
                         category="dependency_unavailable",
-                        service="aap-development-api.service",
+                        service="yoao-development-api.service",
                         field=f"sample:{sample.name}:original-identity",
                         running=str(status),
                         message=f"Unexpected HTTP {status} from original-identity",
@@ -3010,7 +3010,7 @@ def verify_stock_data_readback(
                 findings.append(
                     DiagnosticFinding(
                         category="unverified",
-                        service="aap-development-api.service",
+                        service="yoao-development-api.service",
                         field=f"sample:{sample.name}:original-identity",
                         message="Invalid JSON from original-identity",
                         next_step="Inspect API response",
@@ -3055,7 +3055,7 @@ def verify_stock_data_readback(
                 findings.append(
                     DiagnosticFinding(
                         category="dependency_unavailable",
-                        service="aap-development-api.service",
+                        service="yoao-development-api.service",
                         field=f"sample:{sample.name}:original",
                         message=f"Original download failed ({type(exc).__name__})",
                         next_step="Verify MinIO bridge and API connectivity",
@@ -3140,7 +3140,7 @@ def verify_stock_data_readback(
                     findings.append(
                         DiagnosticFinding(
                             category="dependency_unavailable",
-                            service="aap-development-api.service",
+                            service="yoao-development-api.service",
                             field=f"sample:{sample.name}:browser_proxy_lookup",
                             message=f"Failed to query task metadata for browser proxy check ({type(exc).__name__})",
                             next_step="Check API reachability",
@@ -3160,7 +3160,7 @@ def verify_stock_data_readback(
                         findings.append(
                             DiagnosticFinding(
                                 category="unverified",
-                                service="aap-development-web.service",
+                                service="yoao-development-web.service",
                                 field=f"sample:{sample.name}:browser_proxy_url",
                                 message=f"Task did not expose a {sample.browser_proxy_mode} presigned URL",
                                 next_step="Select a stock sample with an existing browser-presigned derivative or update manifest",
@@ -3174,7 +3174,7 @@ def verify_stock_data_readback(
                         findings.append(
                             DiagnosticFinding(
                                 category="identity_drift",
-                                service="aap-development-api.service",
+                                service="yoao-development-api.service",
                                 field="MINIO_PUBLIC_URL",
                                 expected=f"{expected.minio_public_url.rstrip('/')}/...",
                                 running=signed_url.split("?", 1)[0],
@@ -3194,10 +3194,10 @@ def verify_stock_data_readback(
                             findings.append(
                                 DiagnosticFinding(
                                     category="dependency_unavailable",
-                                    service="aap-development-web.service",
+                                    service="yoao-development-web.service",
                                     field=f"sample:{sample.name}:browser_proxy",
                                     message=f"Web /minio proxy request failed ({type(exc).__name__})",
-                                    next_step="Verify aap-development-web.service and MinIO bridge",
+                                    next_step="Verify yoao-development-web.service and MinIO bridge",
                                 )
                             )
                             p_status, p_body = 0, b""
@@ -3214,7 +3214,7 @@ def verify_stock_data_readback(
                                 findings.append(
                                     DiagnosticFinding(
                                         category="content_mismatch",
-                                        service="aap-development-web.service",
+                                        service="yoao-development-web.service",
                                         field=f"sample:{sample.name}:browser_proxy_bytes",
                                         expected=(
                                             f"size={sample.browser_expected_size_bytes}, "
@@ -3233,7 +3233,7 @@ def verify_stock_data_readback(
                                 findings.append(
                                     DiagnosticFinding(
                                         category="identity_drift",
-                                        service="aap-development-web.service",
+                                        service="yoao-development-web.service",
                                         field="MINIO_PROXY_TARGET",
                                         expected=expected.minio_proxy_target,
                                         message=(
@@ -3247,7 +3247,7 @@ def verify_stock_data_readback(
                                 findings.append(
                                     DiagnosticFinding(
                                         category="access_denied",
-                                        service="aap-development-web.service",
+                                        service="yoao-development-web.service",
                                         field=f"sample:{sample.name}:browser_proxy",
                                         message=f"Web /minio proxy returned HTTP 403 ({code or 'AccessDenied'})",
                                         next_step="Check S3 bucket read policy and presign clock/credentials",
@@ -3257,7 +3257,7 @@ def verify_stock_data_readback(
                             findings.append(
                                 DiagnosticFinding(
                                     category="dependency_unavailable",
-                                    service="aap-development-web.service",
+                                    service="yoao-development-web.service",
                                     field=f"sample:{sample.name}:browser_proxy",
                                     running=str(p_status),
                                     message=f"Web /minio proxy returned HTTP {p_status}",

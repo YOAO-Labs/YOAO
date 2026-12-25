@@ -113,9 +113,9 @@ class ComposeMailTests(unittest.TestCase):
         values = {**(production or {}), **(variables or {})}
         if lan:
             values = {
-                "AAP_IMAGE_TAG": "fixture",
-                "AAP_SHARED_NETWORK": "fixture-shared",
-                "AAP_PRODUCTION_STATE_DIR": str(self.root),
+                "YOAO_IMAGE_TAG": "fixture",
+                "YOAO_SHARED_NETWORK": "fixture-shared",
+                "YOAO_PRODUCTION_STATE_DIR": str(self.root),
                 "LAN_BIND_IP": "127.0.0.1",
                 "MINIO_TRAINING_BUCKET": "fixture-training",
                 "MINIO_INPUTS_BUCKET": "fixture-inputs",
@@ -619,7 +619,7 @@ class ComposeMailTests(unittest.TestCase):
                 self.assert_read_only_bind(recovery, JOBS_DISPATCH_FILE, "/dev/null")
                 self.assert_read_only_bind(recovery, JOBS_PUBLICATION_FILE, "/dev/null")
                 if lan:
-                    self.assertEqual(recovery["image"], "aap-production-api:fixture")
+                    self.assertEqual(recovery["image"], "yoao-production-api:fixture")
                     self.assertEqual(
                         set(recovery["networks"]), {"production", "shared"}
                     )

@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-PROJECT = "aap-production"
+PROJECT = "yoao-production"
 RECOVERY_WORKER = "celery-worker-jobs-recovery"
 RECOVERY_COMMAND = [
     "/bin/sh",

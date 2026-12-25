@@ -1,6 +1,6 @@
 [Unit]
 Description=YOAO development storage gateway
-Before=aap-development-api.service
+Before=yoao-development-api.service
 
 [Service]
 Type=exec
