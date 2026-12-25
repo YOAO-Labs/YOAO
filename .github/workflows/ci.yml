@@ -48,7 +48,7 @@ jobs:
       run-web: ${{ steps.ci.outputs.run-web }}
       run-vitest: ${{ steps.ci.outputs.run-vitest }}
       run-plugin-sdk: ${{ steps.ci.outputs.run-plugin-sdk }}
-      run-test-minio: ${{ steps.ci.outputs.run-test-minio }}
+      run-test-s3: ${{ steps.ci.outputs.run-test-s3 }}
       run-pytest: ${{ steps.ci.outputs.run-pytest }}
       pytest-shard-count: ${{ steps.ci.outputs.pytest-shard-count }}
       pytest-mode: ${{ steps.ci.outputs.pytest-mode }}
@@ -313,10 +313,10 @@ jobs:
           path: ${{ runner.temp }}/plugin-sdk/
           if-no-files-found: error
 
-  test-minio:
-    name: MinIO
+  test-s3:
+    name: S3
     needs: plan
-    if: needs.plan.outputs.run-test-minio == 'true'
+    if: needs.plan.outputs.run-test-s3 == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -325,23 +325,23 @@ jobs:
       - uses: actions/cache@v4
         id: image-cache
         with:
-          path: ${{ runner.temp }}/test-minio-image
-          key: test-minio-linux-amd64-${{ hashFiles('scripts/ci_minio_image.py') }}
-      - name: Fetch and archive the pinned MinIO image
+          path: ${{ runner.temp }}/test-s3-image
+          key: test-s3-linux-amd64-${{ hashFiles('scripts/ci_s3_image.py') }}
+      - name: Fetch and archive the pinned RustFS image
         if: steps.image-cache.outputs.cache-hit != 'true'
-        run: python3 scripts/ci_minio_image.py prepare "$RUNNER_TEMP/test-minio-image"
+        run: python3 scripts/ci_s3_image.py prepare "$RUNNER_TEMP/test-s3-image"
       - name: Verify the archive's source manifests
-        run: python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/test-minio-image"
+        run: python3 scripts/ci_s3_image.py verify "$RUNNER_TEMP/test-s3-image"
       - uses: actions/upload-artifact@v4
         with:
-          name: test-minio-image-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/test-minio-image/
+          name: test-s3-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-s3-image/
           if-no-files-found: error
           retention-days: 1
 
   pytest:
     name: Pytest ${{ matrix.shard }}
-    needs: [plan, test-minio]
+    needs: [plan, test-s3]
     if: needs.plan.outputs.run-pytest == 'true'
     runs-on: ubuntu-24.04
     strategy:
@@ -380,7 +380,7 @@ jobs:
       E2E_SEED_ENABLED: "true"
       REDIS_URL: redis://localhost:6379/0
       S3_BUCKET: annotations
-      BACKEND_MINIO_PROJECT: backend-minio-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.index }}
+      BACKEND_S3_PROJECT: backend-s3-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.index }}
       PYTEST_CHANGED_TESTS: ${{ needs.plan.outputs.pytest-changed-tests }}
     steps:
       - uses: actions/checkout@v4
@@ -410,10 +410,10 @@ jobs:
           "$pg_bin/pg_dump" --version
           "$pg_bin/pg_restore" --version
       - uses: ./.github/actions/setup-backend-test-python
-      - uses: ./.github/actions/start-test-minio
+      - uses: ./.github/actions/start-test-s3
         with:
-          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
-      - name: Initialize MinIO buckets
+          project-name: ${{ env.BACKEND_S3_PROJECT }}
+      - name: Initialize S3 buckets
         working-directory: apps/api
         run: uv run python -c "from app.services.storage import storage_service; storage_service.ensure_all_buckets()"
       - name: alembic upgrade head
@@ -447,7 +447,7 @@ jobs:
           retention-days: 7
       - name: Retire backend object store
         if: always()
-        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+        run: docker compose --project-name "$BACKEND_S3_PROJECT" --file .github/e2e-s3.yml down --volumes
 
   backend-migration-checks:
     name: API schema
@@ -543,7 +543,7 @@ jobs:
 
   worktree-tests:
     name: Worktree
-    needs: [plan, test-minio]
+    needs: [plan, test-s3]
     if: needs.plan.outputs.run-worktree-tests == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -568,25 +568,26 @@ jobs:
       S3_ENDPOINT: localhost:9000
       S3_ACCESS_KEY: minioadmin
       S3_SECRET_KEY: minioadmin
-      BACKEND_MINIO_PROJECT: worktree-minio-${{ github.run_id }}-${{ github.run_attempt }}
+      BACKEND_S3_PROJECT: worktree-s3-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: ./.github/actions/setup-backend-test-python
         id: python
-      - uses: ./.github/actions/start-test-minio
-        id: minio
+      - uses: ./.github/actions/start-test-s3
+        id: s3
         with:
-          project-name: ${{ env.BACKEND_MINIO_PROJECT }}
-      - name: Prepare pinned MinIO client
-        id: mc
+          project-name: ${{ env.BACKEND_S3_PROJECT }}
+      - name: Prepare pinned RustFS client
+        id: s3cli
         run: |
-          mkdir -p "$RUNNER_TEMP/minio-client"
-          docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml \
-            cp minio:/usr/bin/mc "$RUNNER_TEMP/minio-client/mc"
-          chmod 700 "$RUNNER_TEMP/minio-client/mc"
-          echo "$RUNNER_TEMP/minio-client" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/s3-client"
+          docker compose --project-name "$BACKEND_S3_PROJECT" --file .github/e2e-s3.yml \
+            cp s3:/usr/bin/rc "$RUNNER_TEMP/s3-client/rc"
+          chmod 700 "$RUNNER_TEMP/s3-client/rc"
+          "$RUNNER_TEMP/s3-client/rc" --version
+          echo "$RUNNER_TEMP/s3-client" >> "$GITHUB_PATH"
       - name: Local service maintenance tests
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         working-directory: apps/api
@@ -599,12 +600,12 @@ jobs:
         working-directory: apps/api
         run: uv run python ../../scripts/tests/test-orca-worktree-setup.py
       - name: Worktree resource isolation acceptance
-        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.mc.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.s3cli.outcome == 'success' }}
         working-directory: apps/api
         run: uv run python -m pytest -q --tb=short ../../scripts/verify_worktree_isolation.py --junitxml=worktree-isolation-results.xml
       - uses: actions/setup-node@v4
         id: node
-        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.mc.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.s3cli.outcome == 'success' }}
         with:
           node-version: "22"
       - name: Verify task and dataset item playback cleanup over HTTP
@@ -660,8 +661,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Retire worktree object store
-        if: ${{ always() && steps.minio.outcome != 'skipped' && (steps.playback.outcome == 'skipped' || steps.retire-playback.outcome == 'success') }}
-        run: docker compose --project-name "$BACKEND_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+        if: ${{ always() && steps.s3.outcome != 'skipped' && (steps.playback.outcome == 'skipped' || steps.retire-playback.outcome == 'success') }}
+        run: docker compose --project-name "$BACKEND_S3_PROJECT" --file .github/e2e-s3.yml down --volumes
 
   examples-pytest:
     name: ML examples
@@ -909,7 +910,7 @@ jobs:
     name: E2E ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    needs: [plan, test-minio, e2e-build]
+    needs: [plan, test-s3, e2e-build]
     if: needs.plan.outputs.run-e2e-suites == 'true'
     strategy:
       fail-fast: false
@@ -939,7 +940,7 @@ jobs:
       UV_FROZEN: "1"
       PLAYWRIGHT_CHROMIUM_CHANNEL: ${{ (matrix.chromiumSubset || startsWith(matrix.suite, 'default-') || startsWith(matrix.suite, 'video-pipeline-') || matrix.suite == 'mask-toolbar-native' || matrix.suite == 'ai-request-worker') && 'chrome' || '' }}
       PLAYWRIGHT_DEDICATED_VIDEO: ${{ matrix.dedicatedVideo && '1' || '0' }}
-      E2E_MINIO_PROJECT: e2e-minio-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+      E2E_S3_PROJECT: e2e-s3-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
     steps:
       - name: Record prep start
         run: echo "E2E_PREP_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -976,19 +977,19 @@ jobs:
         run: pip install uv
       - name: Sync API deps
         run: uv sync --project apps/api --frozen --no-dev --python 3.11
-      - name: Start MinIO
-        id: minio
-        uses: ./.github/actions/start-test-minio
+      - name: Start RustFS S3
+        id: s3
+        uses: ./.github/actions/start-test-s3
         with:
-          project-name: ${{ env.E2E_MINIO_PROJECT }}
-      - name: Prepare pinned MinIO client
+          project-name: ${{ env.E2E_S3_PROJECT }}
+      - name: Prepare pinned RustFS client
         run: |
-          mkdir -p "$RUNNER_TEMP/minio-client"
-          docker compose --project-name "$E2E_MINIO_PROJECT" --file .github/e2e-minio.yml \
-            cp minio:/usr/bin/mc "$RUNNER_TEMP/minio-client/mc"
-          chmod 700 "$RUNNER_TEMP/minio-client/mc"
-          "$RUNNER_TEMP/minio-client/mc" --version
-          echo "$RUNNER_TEMP/minio-client" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/s3-client"
+          docker compose --project-name "$E2E_S3_PROJECT" --file .github/e2e-s3.yml \
+            cp s3:/usr/bin/rc "$RUNNER_TEMP/s3-client/rc"
+          chmod 700 "$RUNNER_TEMP/s3-client/rc"
+          "$RUNNER_TEMP/s3-client/rc" --version
+          echo "$RUNNER_TEMP/s3-client" >> "$GITHUB_PATH"
       - name: Cache native raster PostgreSQL image
         if: matrix.suite == 'mask-native' || matrix.suite == 'mask-native-editor'
         run: |
@@ -1046,9 +1047,9 @@ jobs:
       - name: Record execution seconds
         if: always() && steps.e2e.outcome != 'skipped'
         run: echo "E2E_RUN_SECONDS=$(( $(date +%s) - E2E_RUN_START ))" >> "$GITHUB_ENV"
-      - name: Retire E2E MinIO
-        if: always() && steps.minio.outcome != 'skipped'
-        run: docker compose --project-name "$E2E_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes
+      - name: Retire E2E object store
+        if: always() && steps.s3.outcome != 'skipped'
+        run: docker compose --project-name "$E2E_S3_PROJECT" --file .github/e2e-s3.yml down --volumes
       - name: Summarize E2E results
         if: always()
         env:
@@ -1089,7 +1090,7 @@ jobs:
       - web
       - vitest
       - plugin-sdk
-      - test-minio
+      - test-s3
       - pytest
       - backend-migration-checks
       - backend-script-tests

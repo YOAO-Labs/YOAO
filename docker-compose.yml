@@ -2,7 +2,7 @@ x-celery-env: &celery-env
   YOAO_SUPERVISOR_SERVICE: worker
   YOAO_DISABLE_DOTENV: "1"
   CELERY_BROKER_URL: ${CELERY_BROKER_URL:-}
-  S3_ENDPOINT: ${S3_ENDPOINT_DOCKER:-minio:9000}
+  S3_ENDPOINT: ${S3_ENDPOINT_DOCKER:-rustfs:9000}
   S3_USE_SSL: ${S3_USE_SSL:-false}
   S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
   ML_BACKEND_STORAGE_HOST: ${ML_BACKEND_STORAGE_HOST:-}
@@ -160,19 +160,19 @@ services:
       timeout: 5s
       retries: 5
 
-  minio:
-    image: icr.io/fusion-open/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+  rustfs:
+    image: docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     ports:
       - "9000:9000"
       - "9001:9001"
-    command: server /data --console-address ":9001"
+    command: ["/data", "--address", ":9000", "--console-enable", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
     volumes:
-      - ${MINIO_DATA_DIR:-miniodata}:/data
+      - ${S3_DATA_DIR:-rustfsdata}:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -229,7 +229,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
 
   celery-worker:
@@ -319,7 +319,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
 
   celery-worker-image-pyramid:
@@ -369,7 +369,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
 
   celery-worker-gpu-control:
@@ -479,7 +479,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
 
   celery-worker-cpu:
@@ -531,7 +531,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
 
   celery-worker-export:
@@ -581,7 +581,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
 
   celery-worker-jobs-recovery:
@@ -690,7 +690,7 @@ services:
 
 volumes:
   pgdata:
-  miniodata:
+  rustfsdata:
   prometheus_data:
   grafana_data:
   alertmanager_data:

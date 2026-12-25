@@ -929,7 +929,7 @@ async def _settled_database(owner_url, resources, owner):
 
 async def _verify_partial_provisioning(owner_url, resources, owner):
     """Validate a durable pre-publication creation intent before exact recovery."""
-    from fixture_store import MINIO_IMAGE
+    from fixture_store import S3_IMAGE
     from storage_s3_contract import CHECKOUT_LABEL, OWNER_LABEL
     from verify_storage_candidates import command
 
@@ -977,8 +977,8 @@ async def _verify_partial_provisioning(owner_url, resources, owner):
         )
         if item["kind"] == "container":
             _refuse_unless(
-                item.get("image") == MINIO_IMAGE
-                and observed.get("Config", {}).get("Image") == MINIO_IMAGE,
+                item.get("image") == S3_IMAGE
+                and observed.get("Config", {}).get("Image") == S3_IMAGE,
                 "fixture_partial_resource_unknown",
             )
             container_ids.add(actual_id)

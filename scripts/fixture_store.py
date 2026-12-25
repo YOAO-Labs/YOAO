@@ -18,21 +18,21 @@ import secrets
 import shutil
 import subprocess
 import stat
-import urllib.parse
 import uuid
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from ci_minio_image import REGISTRY_IMAGE, archived_image_id
+from ci_s3_image import REGISTRY_IMAGE, archived_image_id
+import s3_admin_cli
 from verify_storage_candidates import Owner, command, host_port, private_write
 from verify_storage_source_fence import until_ready
 from storage_s3_contract import ContractError, require
 
 
-_ARCHIVE = os.environ.get("YOAO_TEST_MINIO_ARCHIVE")
-MINIO_IMAGE = archived_image_id(Path(_ARCHIVE)) if _ARCHIVE else REGISTRY_IMAGE
+_ARCHIVE = os.environ.get("YOAO_TEST_S3_ARCHIVE")
+S3_IMAGE = archived_image_id(Path(_ARCHIVE)) if _ARCHIVE else REGISTRY_IMAGE
 
 
 def _client(endpoint, access, secret):
@@ -69,10 +69,10 @@ def _empty_inventory(client, bucket):
 
 
 def verify_prerequisites():
-    require(shutil.which("mc") is not None, "fixture_mc_unavailable")
+    require(s3_admin_cli.find_cli() is not None, "fixture_mc_unavailable")
     require(shutil.which("docker") is not None, "fixture_docker_unavailable")
     result = subprocess.run(
-        ["docker", "image", "inspect", MINIO_IMAGE], capture_output=True, timeout=60
+        ["docker", "image", "inspect", S3_IMAGE], capture_output=True, timeout=60
     )
     if result.returncode:
         if b"no such" in result.stderr.lower():
@@ -84,9 +84,9 @@ def verify_prerequisites():
         and image[0].get("Os") == "linux"
         and image[0].get("Architecture") == "amd64"
         and (
-            image[0].get("Id") == MINIO_IMAGE
+            image[0].get("Id") == S3_IMAGE
             if _ARCHIVE
-            else MINIO_IMAGE in image[0].get("RepoDigests", [])
+            else S3_IMAGE in image[0].get("RepoDigests", [])
         ),
         "fixture_image_not_cached",
     )
@@ -117,7 +117,7 @@ def provision(owner: Owner, database_identity: dict):
     env_file = owner.private / "minio.env"
     private_write(
         env_file,
-        f"MINIO_ROOT_USER={root_access}\nMINIO_ROOT_PASSWORD={root_secret}\n".encode(),
+        f"RUSTFS_ACCESS_KEY={root_access}\nRUSTFS_SECRET_KEY={root_secret}\n".encode(),
     )
     volume_name = f"aap-e07-{owner.data['nonce']}-{owner.counter + 1}"
     require(
@@ -132,7 +132,7 @@ def provision(owner: Owner, database_identity: dict):
     )
     network = owner.create("network")
     container = owner.container(
-        MINIO_IMAGE,
+        S3_IMAGE,
         args=(
             "--pull=never",
             "--network",
@@ -144,7 +144,14 @@ def provision(owner: Owner, database_identity: dict):
             "--volume",
             volume["id"] + ":/data",
         ),
-        cmd=("server", "/data", "--console-address", ":9001"),
+        cmd=(
+            "/data",
+            "--address",
+            ":9000",
+            "--console-enable",
+            "--console-address",
+            ":9001",
+        ),
     )
     owner.start(container)
     started = owner.verified(container)
@@ -182,18 +189,13 @@ def provision(owner: Owner, database_identity: dict):
     )
     endpoint = f"http://{address}:9000"
     policy_name = "fixture-original-" + owner.data["nonce"]
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_fixture": (
-            "http://"
-            + urllib.parse.quote(root_access, safe="")
-            + ":"
-            + urllib.parse.quote(root_secret, safe="")
-            + "@"
-            + urllib.parse.urlsplit(admin_endpoint).netloc
-        ),
-    }
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="fixture",
+        endpoint=admin_endpoint,
+        access_key=root_access,
+        secret_key=root_secret,
+    )
     policy_file = owner.private / "policy.json"
     policy = {
         "Version": "2012-10-17",
@@ -257,64 +259,34 @@ def provision(owner: Owner, database_identity: dict):
             Bucket=bucket, VersioningConfiguration={"Status": "Enabled"}
         )
         root.create_bucket(Bucket=canary)
+        add_cmd, add_input = s3_admin_cli.user_add_args(
+            mc_env, "fixture", access, secret
+        )
+        command(add_cmd, input_data=add_input, env=mc_env)
         command(
-            ["mc", "admin", "user", "add", "fixture"],
-            input_data=f"{access}\n{secret}\n".encode(),
+            s3_admin_cli.policy_create_args(
+                mc_env, "fixture", policy_name, policy_file
+            ),
             env=mc_env,
         )
         command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "create",
-                "fixture",
-                policy_name,
-                str(policy_file),
-            ],
+            s3_admin_cli.policy_attach_args(mc_env, "fixture", policy_name, access),
+            env=mc_env,
+        )
+        r_add_cmd, r_add_input = s3_admin_cli.user_add_args(
+            mc_env, "fixture", reader_access, reader_secret
+        )
+        command(r_add_cmd, input_data=r_add_input, env=mc_env)
+        command(
+            s3_admin_cli.policy_create_args(
+                mc_env, "fixture", reader_policy_name, reader_policy_file
+            ),
             env=mc_env,
         )
         command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "attach",
-                "fixture",
-                policy_name,
-                "--user",
-                access,
-            ],
-            env=mc_env,
-        )
-        command(
-            ["mc", "admin", "user", "add", "fixture"],
-            input_data=f"{reader_access}\n{reader_secret}\n".encode(),
-            env=mc_env,
-        )
-        command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "create",
-                "fixture",
-                reader_policy_name,
-                str(reader_policy_file),
-            ],
-            env=mc_env,
-        )
-        command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "attach",
-                "fixture",
-                reader_policy_name,
-                "--user",
-                reader_access,
-            ],
+            s3_admin_cli.policy_attach_args(
+                mc_env, "fixture", reader_policy_name, reader_access
+            ),
             env=mc_env,
         )
         with closing(_client(admin_endpoint, access, secret)) as limited:
@@ -456,18 +428,14 @@ def account_fingerprints(owner, store):
 
 def verify_accounts(owner, store):
     root_access, root_secret = _root_credentials(owner)
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_fixture": (
-            "http://"
-            + urllib.parse.quote(root_access, safe="")
-            + ":"
-            + urllib.parse.quote(root_secret, safe="")
-            + "@"
-            + urllib.parse.urlsplit(store["admin_endpoint"]).netloc
-        ),
-    }
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="fixture",
+        endpoint=store["admin_endpoint"],
+        access_key=root_access,
+        secret_key=root_secret,
+    )
+    cli_bin = s3_admin_cli.cli_binary(mc_env)
     for account, policy_name, filename in (
         (
             credentials(owner, store),
@@ -480,10 +448,10 @@ def verify_accounts(owner, store):
             "reader-policy.json",
         ),
     ):
-        info = json.loads(
+        raw_info = json.loads(
             command(
                 [
-                    "mc",
+                    cli_bin,
                     "--json",
                     "admin",
                     "user",
@@ -494,20 +462,22 @@ def verify_accounts(owner, store):
                 env=mc_env,
             )
         )
-        policy = json.loads(
+        info = s3_admin_cli.normalize_user_info(raw_info)
+        raw_policy = json.loads(
             command(
-                ["mc", "--json", "admin", "policy", "info", "fixture", policy_name],
+                [cli_bin, "--json", "admin", "policy", "info", "fixture", policy_name],
                 env=mc_env,
             )
         )
+        policy_doc = s3_admin_cli.unwrap_policy_document(raw_policy)
         require(
-            info.get("status") == "success"
+            info is not None
             and info.get("accessKey") == account["access_key"]
             and info.get("userStatus") == "enabled"
             and info.get("policyName") == policy_name
             and not info.get("memberOf")
-            and policy.get("status") == "success"
-            and _canonical_policy(policy["policyInfo"]["Policy"])
+            and policy_doc is not None
+            and _canonical_policy(policy_doc)
             == _canonical_policy(json.loads(_private_bytes(owner.private / filename))),
             "fixture_account_policy_changed",
         )
@@ -537,7 +507,7 @@ def _physical(owner, store):
     observed_volume = owner.verified(volume)
     observed_network = owner.verified(network)
     require(
-        observed_container.get("Config", {}).get("Image") == MINIO_IMAGE
+        observed_container.get("Config", {}).get("Image") == S3_IMAGE
         and observed_container.get("State", {}).get("Running") is True
         and observed_volume.get("Name") == store["volume_id"]
         and any(
@@ -606,7 +576,7 @@ def verified_store(owner: Owner, database_identity: dict):
                 "volume_id",
             )
         )
-        and observation["image"] == MINIO_IMAGE
+        and observation["image"] == S3_IMAGE
         and observation["image_id"] == physical["Image"]
         and observation["network_ipam"] == network["IPAM"]
         and observation["accounts"] == account_fingerprints(owner, store)
@@ -833,8 +803,9 @@ def _native_output_paths(owner, run_id):
 
 
 def _native_output_iam(mc_env, operation, *args):
+    cli_bin = s3_admin_cli.cli_binary(mc_env)
     argv = [
-        "mc",
+        cli_bin,
         "--json",
         "admin",
         *_NATIVE_OUTPUT_IAM_COMMANDS[operation],
@@ -928,18 +899,13 @@ def _native_output_accounts(owner, store, entry, paths):
         == 6,
         "fixture_native_accounts_not_distinct",
     )
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_fixture": (
-            "http://"
-            + urllib.parse.quote(root_access, safe="")
-            + ":"
-            + urllib.parse.quote(root_secret, safe="")
-            + "@"
-            + urllib.parse.urlsplit(store["admin_endpoint"]).netloc
-        ),
-    }
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="fixture",
+        endpoint=store["admin_endpoint"],
+        access_key=root_access,
+        secret_key=root_secret,
+    )
     evidence = {}
     for role in ("writer", "reader", "cleanup"):
         account = accounts[role]
@@ -950,18 +916,19 @@ def _native_output_accounts(owner, store, entry, paths):
             json.loads(_private_bytes(paths[role + "_policy"]))
         )
         name = entry[role + "_policy"]
-        info = _native_output_iam(mc_env, "user_info", account["access_key"])
-        observed = _native_output_iam(mc_env, "policy_info", name)
+        raw_info = _native_output_iam(mc_env, "user_info", account["access_key"])
+        info = s3_admin_cli.normalize_user_info(raw_info)
+        raw_observed = _native_output_iam(mc_env, "policy_info", name)
+        observed_doc = s3_admin_cli.unwrap_policy_document(raw_observed)
         require(
             policy == expected
-            and info.get("status") == "success"
+            and info is not None
             and info.get("accessKey") == account["access_key"]
             and info.get("userStatus") == "enabled"
             and info.get("policyName") == name
             and not info.get("memberOf")
-            and observed.get("status") == "success"
-            and _canonical_native_output_policy(observed["policyInfo"]["Policy"])
-            == expected,
+            and observed_doc is not None
+            and _canonical_native_output_policy(observed_doc) == expected,
             "fixture_native_account_policy_changed",
         )
         evidence[role] = {
@@ -1205,18 +1172,13 @@ def provision_native_output(
             paths[role + "_policy"],
             json.dumps(_native_output_policy(bucket, role=role)).encode(),
         )
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_fixture": (
-            "http://"
-            + urllib.parse.quote(root_access, safe="")
-            + ":"
-            + urllib.parse.quote(root_secret, safe="")
-            + "@"
-            + urllib.parse.urlsplit(store["admin_endpoint"]).netloc
-        ),
-    }
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="fixture",
+        endpoint=store["admin_endpoint"],
+        access_key=root_access,
+        secret_key=root_secret,
+    )
     with closing(_client(store["admin_endpoint"], root_access, root_secret)) as root:
         require(
             bucket
@@ -1240,21 +1202,14 @@ def provision_native_output(
     _native_output_bucket(owner, store, entry, require_empty=True)
     for role in ("writer", "reader", "cleanup"):
         account = accounts[role]
-        command(
-            ["mc", "admin", "user", "add", "fixture"],
-            input_data=f"{account['access_key']}\n{account['secret_key']}\n".encode(),
-            env=mc_env,
+        add_cmd, add_input = s3_admin_cli.user_add_args(
+            mc_env, "fixture", account["access_key"], account["secret_key"]
         )
+        command(add_cmd, input_data=add_input, env=mc_env)
         command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "create",
-                "fixture",
-                entry[role + "_policy"],
-                str(paths[role + "_policy"]),
-            ],
+            s3_admin_cli.policy_create_args(
+                mc_env, "fixture", entry[role + "_policy"], paths[role + "_policy"]
+            ),
             env=mc_env,
         )
         _native_output_iam(
@@ -1336,31 +1291,30 @@ def _native_retirement_receipt(entry, run_id, receipt):
 
 
 def _native_iam_info(mc_env, kind, name):
+    cli_bin = s3_admin_cli.cli_binary(mc_env)
     result = subprocess.run(
-        ["mc", "--json", "admin", kind, "info", "fixture", name],
+        [cli_bin, "--json", "admin", kind, "info", "fixture", name],
         env=mc_env,
         capture_output=True,
         timeout=30,
     )
+    if s3_admin_cli.is_not_found_result(
+        mc_env, kind, result.returncode, result.stdout, result.stderr
+    ):
+        return None
     try:
         value = json.loads(result.stdout)
     except (ValueError, UnicodeError):
         raise ContractError("fixture_native_iam_response_invalid") from None
     require(isinstance(value, dict), "fixture_native_iam_response_invalid")
-    if result.returncode == 0 and value.get("status") == "success":
-        return value
-    error = value.get("error")
-    cause = error.get("cause") if isinstance(error, dict) else None
-    detail = cause.get("error") if isinstance(cause, dict) else None
-    require(
-        result.returncode == 1
-        and value.get("status") == "error"
-        and isinstance(detail, dict)
-        and detail.get("Code")
-        == ("XMinioAdminNoSuchUser" if kind == "user" else "XMinioAdminNoSuchPolicy"),
-        "fixture_native_iam_absence_unproven",
-    )
-    return None
+    require(result.returncode == 0, "fixture_native_iam_absence_unproven")
+    if kind == "user":
+        normalized = s3_admin_cli.normalize_user_info(value)
+        require(normalized is not None, "fixture_native_iam_response_invalid")
+        return normalized
+    doc = s3_admin_cli.unwrap_policy_document(value)
+    require(doc is not None, "fixture_native_iam_response_invalid")
+    return {"status": "success", "policyInfo": {"Policy": doc}}
 
 
 def _native_physical_retirement_receipt(owner, run_id, proof):
@@ -1442,18 +1396,13 @@ def _retire_native_output_physical(owner, database_identity, run_id, proof):
     )
     accounts = json.loads(_private_bytes(paths["seed"]))
     root_access, root_secret = _root_credentials(owner)
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_fixture": (
-            "http://"
-            + urllib.parse.quote(root_access, safe="")
-            + ":"
-            + urllib.parse.quote(root_secret, safe="")
-            + "@"
-            + urllib.parse.urlsplit(store["admin_endpoint"]).netloc
-        ),
-    }
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="fixture",
+        endpoint=store["admin_endpoint"],
+        access_key=root_access,
+        secret_key=root_secret,
+    )
     for role in ("writer", "reader", "cleanup"):
         policy_name = entry[role + "_policy"]
         for kind, name in (
@@ -1491,7 +1440,7 @@ def _retire_native_output_physical(owner, database_identity, run_id, proof):
                 retirement["iam"][key] = "removing"
                 owner.save()
                 command(
-                    ["mc", "--json", "admin", kind, "remove", "fixture", name],
+                    s3_admin_cli.remove_args(mc_env, kind, "fixture", name),
                     env=mc_env,
                 )
                 require(
@@ -1700,33 +1649,15 @@ def probe_reader(owner, store):
             response = client.get_object(**params)
             with closing(response["Body"]) as body:
                 require(body.read() == payload, "fixture_reader_probe_changed")
-        mc_env = {
-            "PATH": os.environ["PATH"],
-            "MC_CONFIG_DIR": str(owner.private / "mc-reader"),
-            "MC_HOST_fixture": (
-                "http://"
-                + urllib.parse.quote(reader["access_key"], safe="")
-                + ":"
-                + urllib.parse.quote(reader["secret_key"], safe="")
-                + "@"
-                + urllib.parse.urlsplit(store["admin_endpoint"]).netloc
-            ),
-        }
-        result = subprocess.run(
-            ["mc", "--json", "admin", "info", "fixture"],
-            env=mc_env,
-            capture_output=True,
-            timeout=30,
+        reader_env = s3_admin_cli.make_env(
+            config_dir=owner.private / "mc-reader",
+            alias="fixture",
+            endpoint=store["admin_endpoint"],
+            access_key=reader["access_key"],
+            secret_key=reader["secret_key"],
         )
-        try:
-            denial = json.loads(result.stdout)
-        except (ValueError, UnicodeError):
-            denial = None
         require(
-            isinstance(denial, dict)
-            and denial.get("status") == "error"
-            and isinstance(denial.get("error"), str)
-            and denial["error"].lower().replace(" ", "").rstrip(".") == "accessdenied",
+            s3_admin_cli.admin_info_denied(reader_env, "fixture"),
             "fixture_reader_admin_denial_unproven",
         )
         deleted = source.delete_object(
@@ -1809,7 +1740,7 @@ def observe_empty(owner: Owner, database_identity: dict, *, probe):
         "bridge_address": store["bridge_address"],
         "admin_endpoint": store["admin_endpoint"],
         "volume_id": store["volume_id"],
-        "image": MINIO_IMAGE,
+        "image": S3_IMAGE,
         "image_id": observed_container["Image"],
         "required_publication_order": [
             "fresh_owned_volume",
@@ -1848,10 +1779,10 @@ def _root_credentials(owner):
         )
         values[key] = value
     require(
-        set(values) == {"MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"},
+        set(values) == {"RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY"},
         "fixture_root_credentials_invalid",
     )
-    return values["MINIO_ROOT_USER"], values["MINIO_ROOT_PASSWORD"]
+    return values["RUSTFS_ACCESS_KEY"], values["RUSTFS_SECRET_KEY"]
 
 
 def verify_empty_for_destroy(owner, database_identity):
@@ -1951,21 +1882,17 @@ def fence_account_for_destroy(owner):
         teardown["state"] in {"fencing", "fenced", "ready"}, "fixture_teardown_state"
     )
     owner.save()
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_fixture": (
-            "http://"
-            + urllib.parse.quote(root_access, safe="")
-            + ":"
-            + urllib.parse.quote(root_secret, safe="")
-            + "@"
-            + urllib.parse.urlsplit(store["admin_endpoint"]).netloc
-        ),
-    }
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="fixture",
+        endpoint=store["admin_endpoint"],
+        access_key=root_access,
+        secret_key=root_secret,
+    )
+    cli_bin = s3_admin_cli.cli_binary(mc_env)
     for account in accounts:
         arguments = [
-            "mc",
+            cli_bin,
             "--json",
             "admin",
             "user",
@@ -1973,14 +1900,22 @@ def fence_account_for_destroy(owner):
             "fixture",
             account["access_key"],
         ]
-        status = json.loads(command(arguments, env=mc_env)).get("userStatus")
+        info = s3_admin_cli.normalize_user_info(
+            json.loads(command(arguments, env=mc_env))
+        )
+        status = info.get("userStatus") if info else None
         if status == "enabled":
             require(teardown["state"] == "fencing", "fixture_account_reenabled")
             command(
-                ["mc", "admin", "user", "disable", "fixture", account["access_key"]],
+                s3_admin_cli.user_disable_args(
+                    mc_env, "fixture", account["access_key"]
+                ),
                 env=mc_env,
             )
-            status = json.loads(command(arguments, env=mc_env)).get("userStatus")
+            info = s3_admin_cli.normalize_user_info(
+                json.loads(command(arguments, env=mc_env))
+            )
+            status = info.get("userStatus") if info else None
         require(status == "disabled", "fixture_account_fence_unproven")
     if teardown["state"] != "ready":
         teardown["state"] = "fenced"
@@ -2114,7 +2049,14 @@ def _raster_stop_for_destroy(owner, resources):
         == "no"
         and container.get("HostConfig", {}).get("AutoRemove") is False
         and container.get("Config", {}).get("Cmd")
-        == ["server", "/data", "--console-address", ":9001"]
+        == [
+            "/data",
+            "--address",
+            ":9000",
+            "--console-enable",
+            "--console-address",
+            ":9001",
+        ]
         and len(mounts) == 1
         and mounts[0].get("Type") == "volume"
         and mounts[0].get("Name") == items["volume"]["id"]
@@ -2229,7 +2171,7 @@ def _raster_require_stopped_for_destroy(owner, resources):
         and state.get("StartedAt") == receipt["started_at"]
         and state.get("FinishedAt") == receipt["finished_at"]
         and container.get("RestartCount") == 0
-        and container.get("Config", {}).get("Image") == MINIO_IMAGE
+        and container.get("Config", {}).get("Image") == S3_IMAGE
         and len(mounts) == 1
         and mounts[0].get("Type") == "volume"
         and mounts[0].get("Name") == items["volume"]["id"]

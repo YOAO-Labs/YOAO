@@ -1086,12 +1086,12 @@ def main(argv: list[str] | None = None) -> int:
                     "--wait",
                     "postgres",
                     "redis",
-                    "minio",
+                    "rustfs",
                     "mailpit",
                 ],
                 env=env,
             )
-            s3_backend = "docker-minio"
+            s3_backend = "docker-rustfs"
             secret_dir = DEFAULT_SECRETS_DIR
 
         _run(

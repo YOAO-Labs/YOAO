@@ -34,7 +34,7 @@ _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish
 PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL = "io.yoao.plugin.prepare-assets-command"
 _ALLOWED_REMOTE_OPERATIONS = frozenset({"logs", "restart", "stop", "uninstall"})
 _CONTAINER_LOCAL_HOSTNAME_MARKERS = frozenset(
-    {"localhost", "minio", "api", "redis", "postgres", "host.docker.internal"}
+    {"localhost", "rustfs", "minio", "api", "redis", "postgres", "host.docker.internal"}
 )
 
 RemoteManageOperation = Literal["logs", "restart", "stop", "uninstall"]

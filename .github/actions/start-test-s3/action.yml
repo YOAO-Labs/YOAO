@@ -1,0 +1,30 @@
+name: Start test S3
+description: Start the pinned RustFS S3 service in this job's Compose project.
+inputs:
+  project-name:
+    description: Compose project to start and retire on this runner.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: test-s3-image-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/test-s3-image
+    - name: Verify, load and start RustFS S3
+      shell: bash
+      env:
+        S3_PROJECT: ${{ inputs.project-name }}
+        YOAO_TEST_S3_ARCHIVE: ${{ runner.temp }}/test-s3-image
+      run: |
+        image_id=$(python3 scripts/ci_s3_image.py verify "$YOAO_TEST_S3_ARCHIVE")
+        docker load --input "$YOAO_TEST_S3_ARCHIVE/image.tar"
+        test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_id")" = "$image_id linux/amd64"
+        export YOAO_TEST_S3_IMAGE_ID="$image_id"
+        s3=(docker compose --project-name "$S3_PROJECT" --file .github/e2e-s3.yml)
+        if ! "${s3[@]}" up --detach --pull never --wait --wait-timeout 30 s3; then
+          "${s3[@]}" logs s3
+          exit 1
+        fi
+        echo "YOAO_TEST_S3_ARCHIVE=$YOAO_TEST_S3_ARCHIVE" >> "$GITHUB_ENV"
+        echo "YOAO_TEST_S3_IMAGE_ID=$image_id" >> "$GITHUB_ENV"

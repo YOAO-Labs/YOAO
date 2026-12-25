@@ -178,7 +178,7 @@ def test_selective_pr_verdict_passes_with_complete_receipts(tmp_path: Path):
             "lint",
             "web",
             "vitest",
-            "test_minio",
+            "test_s3",
             "pytest",
             "e2e_build",
             "e2e_suites",
@@ -211,7 +211,7 @@ def test_selective_pr_verdict_passes_with_complete_receipts(tmp_path: Path):
 
 def test_missing_reports_fail_closed(tmp_path: Path):
     plan = _make_plan(
-        enabled={"lint", "vitest", "test_minio", "pytest", "e2e_build", "e2e_suites"},
+        enabled={"lint", "vitest", "test_s3", "pytest", "e2e_build", "e2e_suites"},
         vitest_shards=[1, 2, 3],
         pytest_shards=[0, 1, 2],
     )
@@ -241,7 +241,7 @@ def test_missing_reports_fail_closed(tmp_path: Path):
 
 def test_zero_cases_and_all_skipped_fail_closed(tmp_path: Path):
     plan = _make_plan(
-        enabled={"lint", "vitest", "test_minio", "pytest", "e2e_build", "e2e_suites"},
+        enabled={"lint", "vitest", "test_s3", "pytest", "e2e_build", "e2e_suites"},
         vitest_shards=[1],
         pytest_shards=[0, 1],
     )
@@ -272,7 +272,7 @@ def test_zero_cases_and_all_skipped_fail_closed(tmp_path: Path):
 
 def test_injected_regressions_fail_closed(tmp_path: Path):
     plan = _make_plan(
-        enabled={"lint", "vitest", "test_minio", "pytest", "e2e_build", "e2e_suites"},
+        enabled={"lint", "vitest", "test_s3", "pytest", "e2e_build", "e2e_suites"},
         vitest_shards=[1],
         pytest_shards=[0],
     )
@@ -303,7 +303,7 @@ def test_duplicate_shard_modules_omitted_changed_test_and_stale_receipt_fail(
     tmp_path: Path,
 ):
     plan = _make_plan(
-        enabled={"lint", "test_minio", "pytest"},
+        enabled={"lint", "test_s3", "pytest"},
         pytest_shards=[0, 1],
         pytest_changed=["tests/test_must_run.py"],
     )

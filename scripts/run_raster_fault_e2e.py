@@ -29,7 +29,6 @@ import tempfile
 import time
 import threading
 import sys
-import urllib.parse
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +36,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "apps/api"))
 
 from fixture_store import (  # noqa: E402
-    MINIO_IMAGE,
+    S3_IMAGE,
     _client,
     _empty_inventory,
     until_ready,
@@ -482,7 +481,7 @@ def provision(resources, owner):
     env_file = owner.private / "minio.env"
     private_write(
         env_file,
-        f"MINIO_ROOT_USER={root_access}\nMINIO_ROOT_PASSWORD={root_secret}\n".encode(),
+        f"RUSTFS_ACCESS_KEY={root_access}\nRUSTFS_SECRET_KEY={root_secret}\n".encode(),
     )
     private_write(
         owner.private / "runtime.json",
@@ -500,7 +499,7 @@ def provision(resources, owner):
     volume = owner.create("volume")
     network = owner.create("network")
     container = owner.container(
-        MINIO_IMAGE,
+        S3_IMAGE,
         args=(
             "--pull=never",
             "--network",
@@ -512,7 +511,14 @@ def provision(resources, owner):
             "--volume",
             volume["id"] + ":/data",
         ),
-        cmd=("server", "/data", "--console-address", ":9001"),
+        cmd=(
+            "/data",
+            "--address",
+            ":9000",
+            "--console-enable",
+            "--console-address",
+            ":9001",
+        ),
     )
     owner.start(container)
     started = owner.verified(container)
@@ -574,16 +580,15 @@ def provision(resources, owner):
     }
     policy_file = owner.private / "runtime-policy.json"
     private_write(policy_file, json.dumps(policy).encode())
-    mc_env = {
-        "PATH": os.environ["PATH"],
-        "MC_CONFIG_DIR": str(owner.private / "mc"),
-        "MC_HOST_raster": "http://"
-        + urllib.parse.quote(root_access, safe="")
-        + ":"
-        + urllib.parse.quote(root_secret, safe="")
-        + "@"
-        + endpoint,
-    }
+    import s3_admin_cli
+
+    mc_env = s3_admin_cli.make_env(
+        config_dir=owner.private / "mc",
+        alias="raster",
+        endpoint="http://" + endpoint,
+        access_key=root_access,
+        secret_key=root_secret,
+    )
     with closing(_client("http://" + endpoint, root_access, root_secret)) as client:
         until_ready(client)
         require(
@@ -617,35 +622,17 @@ def provision(resources, owner):
             "raster_versioning_missing",
         )
         _empty_inventory(client, bucket)
-        command(
-            ["mc", "admin", "user", "add", "raster"],
-            input_data=f"{access}\n{secret}\n".encode(),
-            env=mc_env,
+        add_cmd, add_input = s3_admin_cli.user_add_args(
+            mc_env, "raster", access, secret
         )
+        command(add_cmd, input_data=add_input, env=mc_env)
         policy_name = "raster-runtime-" + owner.data["nonce"]
         command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "create",
-                "raster",
-                policy_name,
-                str(policy_file),
-            ],
+            s3_admin_cli.policy_create_args(mc_env, "raster", policy_name, policy_file),
             env=mc_env,
         )
         command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "attach",
-                "raster",
-                policy_name,
-                "--user",
-                access,
-            ],
+            s3_admin_cli.policy_attach_args(mc_env, "raster", policy_name, access),
             env=mc_env,
         )
         from storage_policy_helpers import _image_worker_storage_policy
@@ -663,34 +650,26 @@ def provision(resources, owner):
         private_write(image_policy_file, json.dumps(image_policy).encode())
         owner.data["raster"]["images"]["state"] = "s3_creation_intent"
         owner.save()
+        img_add_cmd, img_add_input = s3_admin_cli.user_add_args(
+            mc_env, "raster", images["access_key"], images["secret_key"]
+        )
+        command(img_add_cmd, input_data=img_add_input, env=mc_env)
         command(
-            ["mc", "admin", "user", "add", "raster"],
-            input_data=f"{images['access_key']}\n{images['secret_key']}\n".encode(),
+            s3_admin_cli.policy_create_args(
+                mc_env,
+                "raster",
+                owner.data["raster"]["images"]["s3_policy"],
+                image_policy_file,
+            ),
             env=mc_env,
         )
         command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "create",
+            s3_admin_cli.policy_attach_args(
+                mc_env,
                 "raster",
                 owner.data["raster"]["images"]["s3_policy"],
-                str(image_policy_file),
-            ],
-            env=mc_env,
-        )
-        command(
-            [
-                "mc",
-                "admin",
-                "policy",
-                "attach",
-                "raster",
-                owner.data["raster"]["images"]["s3_policy"],
-                "--user",
                 images["access_key"],
-            ],
+            ),
             env=mc_env,
         )
         owner.data["raster"]["images"]["state"] = "s3_ready"
@@ -1065,7 +1044,7 @@ def verify_store_physical(owner):
     observed_network = owner.verified(network)
     owner.verified(volume)
     require(
-        observed.get("Config", {}).get("Image") == MINIO_IMAGE
+        observed.get("Config", {}).get("Image") == S3_IMAGE
         and observed.get("State", {}).get("Running") is True
         and any(
             mount.get("Type") == "volume"
@@ -1534,6 +1513,8 @@ def inside_with_inference(path, product, inference):
         not in {
             "S3_ACCESS_KEY",
             "S3_SECRET_KEY",
+            "RUSTFS_ACCESS_KEY",
+            "RUSTFS_SECRET_KEY",
             "MINIO_ROOT_USER",
             "MINIO_ROOT_PASSWORD",
             "AWS_ACCESS_KEY_ID",

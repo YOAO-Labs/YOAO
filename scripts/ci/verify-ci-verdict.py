@@ -17,7 +17,7 @@ JOB_KEY_MAP: dict[str, str] = {
     "web": "web",
     "vitest": "vitest",
     "plugin_sdk": "plugin-sdk",
-    "test_minio": "test-minio",
+    "test_s3": "test-s3",
     "pytest": "pytest",
     "backend_migration_checks": "backend-migration-checks",
     "backend_script_tests": "backend-script-tests",

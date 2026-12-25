@@ -50,7 +50,7 @@
 | 部署器与受管插件   | `<YOAO_DATA_DIR>/plugins/state/`（`inst-*`、`uv-*`、`ssh-targets/`、`artifact-cache/`，可通过 `--state-root` / `PLUGIN_DEPLOYER_STATE_ROOT` 覆盖）与 `<YOAO_DATA_DIR>/plugins/packages/`。                                                                         |
 | SSH 远端推理节点   | 登录账号 `~/.local/share/yoao/plugins/` 下：`instances/<安装 ID>/` 存实例与 `data/`、`packages/` 存安装包、`weights/` 存共享权重缓存；容器镜像由目标机 Docker 管理。                                                                                               |
 | 训练节点与执行器   | 本机槽位配置与令牌在 `<YOAO_DATA_DIR>/training/slots/<节点>/`，状态默认在 `<YOAO_DATA_DIR>/training/state/`。SSH 槽位在 `~/.local/share/yoao/training/slots/<节点>/`，状态默认在 `/var/lib/yoao/training/state`，无权时改用 `~/.local/share/yoao/training/state`。 |
-| 分析库与基础卷     | DuckDB 位于 `<YOAO_DATA_DIR>/analytics/analytics.duckdb`（容器内 `/var/lib/yoao/analytics`）；Compose 托管卷为 `pgdata`、`miniodata`（可选 `hostvols` 挂至 `${DATA_ROOT}/infra/{postgres,minio,prometheus,grafana}`）。                                            |
+| 分析库与基础卷     | DuckDB 位于 `<YOAO_DATA_DIR>/analytics/analytics.duckdb`（容器内 `/var/lib/yoao/analytics`）；Compose 托管卷为 `pgdata`、`rustfsdata`（可选 `hostvols` 挂至 `${DATA_ROOT}/infra/{postgres,rustfs,prometheus,grafana}`）。                                          |
 | 裸机 Host 辅助目录 | `<YOAO_DATA_DIR>/host/`（`logs/`、`tool-bin/`、`celery/beat-schedule`）与 `<YOAO_DATA_DIR>/secrets/`；缓存统一在 `<YOAO_CACHE_DIR>/`（`plugin-catalog/`、`seed-assets/`、`nuscenes-mini/`、`uv/`）。                                                               |
 
 卷名不是宿主机路径。用 `docker inspect --format '{{json .Mounts}}' <容器名>` 核对实际挂载，不要输出容器完整环境。升级保留队列、收据、配对信息和在用包目录。通过卸载流程释放共享权重，不能按目录名批量删除。详见[安装目录与备份边界](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#artifact-paths)。
@@ -97,7 +97,7 @@ CI 安装 Ubuntu 原生依赖和 Playwright 时，使用 runner 对应发行版�
 
 需要 Chrome 的 E2E 使用 runner 自带的 Google Chrome Stable，并安装 Playwright 所需的系统库和 FFmpeg。runner 缺少该浏览器时由 Playwright 安装。运行日志会记录实际 Chrome 版本。
 
-`CI / MinIO` 准备固定摘要的 `linux/amd64` 镜像，供同一次运行的后端和 E2E 作业共用。首次从 IBM 全球 Registry 下载并保存镜像索引和平台清单，后续运行可复用 Actions 缓存。各 runner 离线启动前会核验平台清单和镜像 ID。
+`CI / S3` 准备固定摘要的 `linux/amd64` RustFS 镜像（`docker.io/rustfs/rustfs`），供同一次运行的后端、Worktree 和 E2E 作业共用。首次从 Docker Hub 下载并保存镜像索引和平台清单，后续运行可复用 Actions 缓存。各 runner 离线启动前会核验平台清单和镜像 ID，并从容器提取随附的 `/usr/bin/rc` 客户端。
 
 分片依据完整 CI 的四份 JUnit 报告通过 `apps/api/tests/plan_shards.py` 同时生成 4 片全量分配与 3 片 PR 子集计划，其余按模块路径哈希分配。复现时，在隔离测试环境的 `apps/api` 中使用对应 Pytest 作业的命令，包括全部 `--ignore` 参数及 `--shard-tier`。界面分片编号从 1 开始，pytest 的 `--shard-index` 从 0 开始。pytest 和 Vitest 默认不采集覆盖率。
 

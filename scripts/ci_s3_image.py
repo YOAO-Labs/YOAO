@@ -1,4 +1,4 @@
-"""Prove a saved test image's Docker ID from the pinned MinIO index."""
+"""Prove a saved test S3 image's Docker ID from the pinned RustFS index."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import subprocess
 import sys
 import tarfile
 
-REPOSITORY = "fusion-open/minio/minio"
-INDEX_DIGEST = "sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
-REGISTRY_IMAGE = f"icr.io/{REPOSITORY}@{INDEX_DIGEST}"
+REPOSITORY = "rustfs/rustfs"
+INDEX_DIGEST = "sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620"
+REGISTRY_IMAGE = f"{REPOSITORY}@{INDEX_DIGEST}"
 
 
 def verified_manifest(path: Path, digest: str) -> dict:
@@ -62,23 +62,13 @@ def fetch_manifest(path: Path, image: str) -> None:
 
 def prepare(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
-    for registry in ("icr.io", "registry.bluemix.net"):
-        repository = f"{registry}/{REPOSITORY}"
-        image = f"{repository}@{INDEX_DIGEST}"
-        try:
-            subprocess.run(
-                ["docker", "pull", "--platform", "linux/amd64", image], check=True
-            )
-            fetch_manifest(directory / "index.json", image)
-            fetch_manifest(
-                directory / "amd64.json",
-                f"{repository}@{amd64_manifest_digest(directory)}",
-            )
-        except subprocess.CalledProcessError:
-            if registry == "icr.io":
-                continue
-            raise
-        break
+    image = REGISTRY_IMAGE
+    subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True)
+    fetch_manifest(directory / "index.json", image)
+    fetch_manifest(
+        directory / "amd64.json",
+        f"docker.io/{REPOSITORY}@{amd64_manifest_digest(directory)}",
+    )
     image_id = archived_image_id(directory)
     actual = subprocess.check_output(
         ["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True

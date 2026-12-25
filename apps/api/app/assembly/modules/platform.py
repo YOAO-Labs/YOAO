@@ -81,10 +81,10 @@ MANIFEST = BuiltinModuleManifest(
                 "celery-worker-maintenance",
                 "grafana",
                 "mailpit",
-                "minio",
                 "postgres",
                 "prometheus",
                 "redis",
+                "rustfs",
             ),
         ),
         ComposeOverlaySpec(
@@ -106,9 +106,9 @@ MANIFEST = BuiltinModuleManifest(
                 "celery-worker-jobs-recovery",
                 "celery-worker-maintenance",
                 "mailpit",
-                "minio",
                 "postgres",
                 "redis",
+                "rustfs",
             ),
         ),
         ComposeOverlaySpec(

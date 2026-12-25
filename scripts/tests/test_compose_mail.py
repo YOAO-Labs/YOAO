@@ -462,7 +462,7 @@ class ComposeMailTests(unittest.TestCase):
         self.assertNotIn("alertmanager", services)
         self.assertNotIn("SMTP_HOST", services["api"]["environment"])
         self.assertFalse(services["api"]["environment"]["SMTP_PASSWORD_FILE"])
-        for name in ("postgres", "redis", "minio"):
+        for name in ("postgres", "redis", "rustfs"):
             with self.subTest(service=name):
                 self.assertFalse(services[name].get("ports"))
         for name, port in (("api", "8080"), ("web", "8088")):

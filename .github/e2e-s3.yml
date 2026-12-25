@@ -1,0 +1,20 @@
+services:
+  s3:
+    image: ${YOAO_TEST_S3_IMAGE_ID:-docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620}
+    platform: linux/amd64
+    command: ["/data", "--address", ":9000", "--console-enable", "--console-address", ":9001"]
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY}
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+
+volumes:
+  data:

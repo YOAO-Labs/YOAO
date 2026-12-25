@@ -201,7 +201,7 @@ jobs:
       S3_ENDPOINT: 127.0.0.1:9000
       S3_ACCESS_KEY: minioadmin
       S3_SECRET_KEY: minioadmin
-      RC_MINIO_PROJECT: rc-minio-${{ github.run_id }}-${{ github.run_attempt }}
+      RC_S3_PROJECT: rc-s3-${{ github.run_id }}-${{ github.run_attempt }}
       RC_API_CONTAINER: rc-api-${{ github.run_id }}-${{ github.run_attempt }}
       RC_WEB_CONTAINER: rc-web-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -225,13 +225,13 @@ jobs:
         run: |
           gunzip -c rc-images/rc-images/api-image.tar.gz | docker load
           gunzip -c rc-images/rc-images/web-image.tar.gz | docker load
-      - name: Start pinned MinIO for RC verification
+      - name: Start pinned RustFS S3 for RC verification
         run: |
-          python3 scripts/ci_minio_image.py prepare "$RUNNER_TEMP/rc-minio"
-          image_id=$(python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/rc-minio")
-          docker load --input "$RUNNER_TEMP/rc-minio/image.tar"
-          export YOAO_TEST_MINIO_IMAGE_ID="$image_id"
-          docker compose --project-name "$RC_MINIO_PROJECT" --file .github/e2e-minio.yml up --detach --pull never --wait --wait-timeout 30 minio
+          python3 scripts/ci_s3_image.py prepare "$RUNNER_TEMP/rc-s3"
+          image_id=$(python3 scripts/ci_s3_image.py verify "$RUNNER_TEMP/rc-s3")
+          docker load --input "$RUNNER_TEMP/rc-s3/image.tar"
+          export YOAO_TEST_S3_IMAGE_ID="$image_id"
+          docker compose --project-name "$RC_S3_PROJECT" --file .github/e2e-s3.yml up --detach --pull never --wait --wait-timeout 30 s3
       - name: Fresh install inside built API image
         run: |
           mkdir -p "$RUNNER_TEMP/rc-checks"
@@ -298,7 +298,7 @@ jobs:
         if: always()
         run: |
           docker rm -f "$RC_API_CONTAINER" "$RC_WEB_CONTAINER" 2>/dev/null || true
-          docker compose --project-name "$RC_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes 2>/dev/null || true
+          docker compose --project-name "$RC_S3_PROJECT" --file .github/e2e-s3.yml down --volumes 2>/dev/null || true
       - name: Upload RC runtime checks
         if: always()
         uses: actions/upload-artifact@v4

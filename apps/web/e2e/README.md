@@ -1,6 +1,6 @@
 # E2E 测试（Playwright）
 
-完整跨服务的端到端测试，验证「前端 + FastAPI + Postgres + Redis + MinIO」整条链路。
+完整跨服务的端到端测试，验证「前端 + FastAPI + Postgres + Redis + RustFS (S3)」整条链路。
 
 ## 何时写 E2E
 
@@ -13,8 +13,8 @@
 ## 本地运行
 
 ```bash
-# 只需先起共享 PostgreSQL 和 MinIO
-docker compose up -d postgres minio
+# 只需先起共享 PostgreSQL 和 RustFS (S3)
+docker compose up -d postgres rustfs
 
 # 从仓库根目录使用归属核验的 e2e 环境
 pnpm dev:worktree -- exec --mode e2e -- pnpm --filter web test:e2e

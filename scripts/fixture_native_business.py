@@ -69,7 +69,7 @@ def _mc_output(scope, arguments, *, absent_code=None, payload=None):
             and (observed.get("Config", {}).get("Labels") or {}).get(
                 "com.docker.compose.service"
             )
-            == "minio",
+            in {"rustfs", "s3", "minio"},
             "fixture_native_business_minio_changed",
         )
         private = Path(scope["private_dir"])
@@ -86,20 +86,43 @@ def _mc_output(scope, arguments, *, absent_code=None, payload=None):
         and stat.S_IMODE(info.st_mode) == 0o700,
         "fixture_native_business_mc_directory_invalid",
     )
+    import urllib.parse
+    import s3_admin_cli
+
+    parsed_host = urllib.parse.urlsplit(scope["host"])
+    endpoint = f"{parsed_host.scheme}://{parsed_host.hostname}:{parsed_host.port}"
+    cli_env = s3_admin_cli.make_env(
+        config_dir=config,
+        alias="scoped",
+        endpoint=endpoint,
+        access_key=urllib.parse.unquote(parsed_host.username or ""),
+        secret_key=urllib.parse.unquote(parsed_host.password or ""),
+    )
+    cli_bin = s3_admin_cli.cli_binary(cli_env)
+    cmd_args = list(arguments)
+    stdin_payload = payload
+    if s3_admin_cli.cli_kind(cli_env) == "rc":
+        if cmd_args[:3] == ["admin", "user", "add"] and stdin_payload:
+            ak, sk = stdin_payload.strip().splitlines()[:2]
+            cmd_args = [*cmd_args, ak, sk]
+            stdin_payload = None
+        elif len(cmd_args) >= 3 and cmd_args[0] == "admin" and cmd_args[2] == "remove":
+            cmd_args[2] = "rm"
     result = subprocess.run(
-        ["mc", "--json", *arguments],
-        env={
-            "PATH": os.environ["PATH"],
-            "MC_HOST_scoped": scope["host"],
-            "MC_CONFIG_DIR": scope["config"],
-        },
-        input=payload,
+        [cli_bin, "--json", *cmd_args],
+        env=cli_env,
+        input=stdin_payload,
         text=True,
         capture_output=True,
         timeout=30,
         check=False,
     )
     if absent_code is not None and result.returncode != 0:
+        kind = "user" if "user" in arguments else "policy"
+        if s3_admin_cli.is_not_found_result(
+            cli_env, kind, result.returncode, result.stdout, result.stderr
+        ):
+            return None
         _require(result.returncode == 1, "fixture_native_business_iam_unavailable")
         try:
             reply = json.loads(result.stdout)
@@ -111,7 +134,7 @@ def _mc_output(scope, arguments, *, absent_code=None, payload=None):
         _require(
             isinstance(reply, dict)
             and reply.get("status") == "error"
-            and code == absent_code,
+            and code in {absent_code, "NoSuchResource"},
             "fixture_native_business_iam_absence_unproven",
         )
         return None
@@ -342,21 +365,29 @@ def _raster_identity(path, resources, expected=None):
         and bool(birth["started_at"])
         and birth.get("pid") == state.get("Pid")
         and birth.get("started_at") == state.get("StartedAt")
-        and config.get("Cmd") == ["server", "/data", "--console-address", ":9001"]
+        and config.get("Cmd")
+        == [
+            "/data",
+            "--address",
+            ":9000",
+            "--console-enable",
+            "--console-address",
+            ":9001",
+        ]
         and state.get("Running") is True
         and observed.get("RestartCount") == 0
         and [
             item
             for item in config.get("Env", [])
-            if item.startswith("MINIO_ROOT_USER=")
+            if item.startswith("RUSTFS_ACCESS_KEY=")
         ]
-        == ["MINIO_ROOT_USER=" + access]
+        == ["RUSTFS_ACCESS_KEY=" + access]
         and [
             item
             for item in config.get("Env", [])
-            if item.startswith("MINIO_ROOT_PASSWORD=")
+            if item.startswith("RUSTFS_SECRET_KEY=")
         ]
-        == ["MINIO_ROOT_PASSWORD=" + secret],
+        == ["RUSTFS_SECRET_KEY=" + secret],
         "fixture_native_business_raster_birth_changed",
     )
     identity = {

@@ -121,7 +121,7 @@ function isCiRulePath(path) {
   return (
     path.startsWith(".github/workflows/") ||
     path.startsWith(".github/actions/") ||
-    path === ".github/e2e-minio.yml" ||
+    path === ".github/e2e-s3.yml" ||
     path === ".github/docs-impact-map.json" ||
     path.startsWith("scripts/ci/") ||
     path === "scripts/checks/check-workflow-names.mjs" ||
@@ -240,7 +240,7 @@ export function planCi({
         web: true,
         vitest: true,
         plugin_sdk: true,
-        test_minio: true,
+        test_s3: true,
         pytest: true,
         pytest_shard_count: 4,
         pytest_mode: "full",
@@ -634,7 +634,7 @@ export function planCi({
 
   const runE2eSuites = e2e.matrix.include.length > 0;
   const runE2eBuild = runE2eSuites;
-  const runTestMinio = needsPytest || needsWorktree || runE2eSuites;
+  const runTestS3 = needsPytest || needsWorktree || runE2eSuites;
   const runPluginSdk = needsSdk;
 
   const ownerMatrix = buildOwnerMatrix(registry, allOwners ? null : selectedOwners);
@@ -671,7 +671,7 @@ export function planCi({
       web: needsWeb,
       vitest: needsVitest,
       plugin_sdk: runPluginSdk,
-      test_minio: runTestMinio,
+      test_s3: runTestS3,
       pytest: needsPytest,
       pytest_shard_count: needsPytest ? 3 : 0,
       pytest_mode: needsPytest ? "pr" : "none",
@@ -790,7 +790,7 @@ export function formatGithubOutputs(plan, planPath) {
     ["run-web", String(j.web)],
     ["run-vitest", String(j.vitest)],
     ["run-plugin-sdk", String(j.plugin_sdk)],
-    ["run-test-minio", String(j.test_minio)],
+    ["run-test-s3", String(j.test_s3)],
     ["run-pytest", String(j.pytest)],
     ["pytest-shard-count", String(j.pytest_shard_count)],
     ["pytest-mode", j.pytest_mode],

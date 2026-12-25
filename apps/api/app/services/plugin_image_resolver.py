@@ -1653,7 +1653,7 @@ async def inspect_node_readiness(
     elif (
         not storage_host
         or _is_loopback_host(storage_host)
-        or _host_without_port(storage_host) in {"172.17.0.1", "minio"}
+        or _host_without_port(storage_host) in {"172.17.0.1", "rustfs", "minio"}
     ):
         checks.append(
             {

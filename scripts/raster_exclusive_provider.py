@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from fixture_store import MINIO_IMAGE, _root_credentials
+from fixture_store import S3_IMAGE, _root_credentials
 from storage_s3_contract import require
 from verify_storage_candidates import Owner, command, host_port
 from worktree_env import state_path
@@ -178,8 +178,16 @@ def verify_exclusive_provider(owner, backend):
     attached = (container.get("NetworkSettings") or {}).get("Networks") or {}
     birth = store.get("provider_birth") or {}
     require(
-        config.get("Image") == MINIO_IMAGE
-        and config.get("Cmd") == ["server", "/data", "--console-address", ":9001"]
+        config.get("Image") == S3_IMAGE
+        and config.get("Cmd")
+        == [
+            "/data",
+            "--address",
+            ":9000",
+            "--console-enable",
+            "--console-address",
+            ":9001",
+        ]
         and state.get("Running") is True
         and state.get("Status") == "running"
         and isinstance(state.get("Pid"), int)
@@ -205,10 +213,10 @@ def verify_exclusive_provider(owner, backend):
     )
     environment = config.get("Env") or []
     require(
-        [value for value in environment if value.startswith("MINIO_ROOT_USER=")]
-        == ["MINIO_ROOT_USER=" + access]
-        and [value for value in environment if value.startswith("MINIO_ROOT_PASSWORD=")]
-        == ["MINIO_ROOT_PASSWORD=" + secret],
+        [value for value in environment if value.startswith("RUSTFS_ACCESS_KEY=")]
+        == ["RUSTFS_ACCESS_KEY=" + access]
+        and [value for value in environment if value.startswith("RUSTFS_SECRET_KEY=")]
+        == ["RUSTFS_SECRET_KEY=" + secret],
         "raster_provider_credentials_changed",
     )
     users = command(

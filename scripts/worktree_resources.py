@@ -147,7 +147,7 @@ def _verified_shared_bootstrap_minio(
     if not selector:
         return None
 
-    from fixture_store import MINIO_IMAGE
+    from fixture_store import S3_IMAGE
     from verify_storage_candidates import Owner
 
     path = Path(selector)
@@ -187,7 +187,7 @@ def _verified_shared_bootstrap_minio(
     containers = [
         item
         for item in owner.data["resources"]
-        if item.get("kind") == "container" and item.get("image") == MINIO_IMAGE
+        if item.get("kind") == "container" and item.get("image") == S3_IMAGE
     ]
     networks = [
         item for item in owner.data["resources"] if item.get("kind") == "network"
@@ -236,7 +236,7 @@ def _verified_shared_bootstrap_minio(
         or (container.get("Config", {}).get("Labels") or {}).get(
             "com.docker.compose.service"
         )
-        != "minio"
+        not in {"rustfs", "s3", "minio"}
         or len(bindings) != 1
         or bindings[0].get("HostIp") != str(gateways[0])
         or bindings[0].get("HostPort") != str(endpoint.port)

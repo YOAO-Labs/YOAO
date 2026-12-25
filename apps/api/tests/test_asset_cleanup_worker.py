@@ -93,22 +93,23 @@ async def cleanup_login(grant_engine):
 @pytest.fixture
 async def cleanup_storage(cleanup_login):
     image = (
-        os.environ.get("YOAO_TEST_MINIO_IMAGE_ID")
-        or run_path(str(ROOT / "scripts/ci_minio_image.py"))["REGISTRY_IMAGE"]
+        os.environ.get("YOAO_TEST_S3_IMAGE_ID")
+        or run_path(str(ROOT / "scripts/ci_s3_image.py"))["REGISTRY_IMAGE"]
     )
     access, secret = secrets.token_hex(8), secrets.token_hex(24)
     with disposable_service(
         image,
         9000,
-        {"MINIO_ROOT_USER": access, "MINIO_ROOT_PASSWORD": secret},
-        "server",
+        {"RUSTFS_ACCESS_KEY": access, "RUSTFS_SECRET_KEY": secret},
         "/data",
+        "--address",
+        ":9000",
     ) as port:
         endpoint = f"http://127.0.0.1:{port}"
         async with httpx.AsyncClient(trust_env=False) as client, asyncio.timeout(20):
             while True:
                 try:
-                    ready = await client.get(f"{endpoint}/minio/health/ready")
+                    ready = await client.get(f"{endpoint}/health")
                     if ready.status_code == 200:
                         break
                 except httpx.TransportError:

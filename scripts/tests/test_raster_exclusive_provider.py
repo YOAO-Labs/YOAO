@@ -62,9 +62,16 @@ class FakeOwner:
         self.present = {self.container, self.network, self.volume}
         self.container_info = {
             "Config": {
-                "Image": provider.MINIO_IMAGE,
-                "Cmd": ["server", "/data", "--console-address", ":9001"],
-                "Env": ["MINIO_ROOT_USER=access", "MINIO_ROOT_PASSWORD=secret"],
+                "Image": provider.S3_IMAGE,
+                "Cmd": [
+                    "/data",
+                    "--address",
+                    ":9000",
+                    "--console-enable",
+                    "--console-address",
+                    ":9001",
+                ],
+                "Env": ["RUSTFS_ACCESS_KEY=access", "RUSTFS_SECRET_KEY=secret"],
             },
             "State": {
                 "Running": True,

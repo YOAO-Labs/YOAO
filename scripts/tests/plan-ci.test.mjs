@@ -31,7 +31,7 @@ test("docs-only PR and dev push run only Docs and docs-scoped Lint", () => {
     assert.equal(plan.jobs.web, false, eventName);
     assert.equal(plan.jobs.vitest, false, eventName);
     assert.equal(plan.jobs.pytest, false, eventName);
-    assert.equal(plan.jobs.test_minio, false, eventName);
+    assert.equal(plan.jobs.test_s3, false, eventName);
     assert.equal(plan.jobs.e2e_build, false, eventName);
     assert.equal(plan.jobs.e2e_suites, false, eventName);
     assert.equal(plan.e2e_required.classification, "docs-only", eventName);

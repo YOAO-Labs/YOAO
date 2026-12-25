@@ -140,7 +140,7 @@ def test_native_iam_accounts_require_exact_enabled_roles(tmp_path, monkeypatch, 
     store = {"admin_endpoint": "http://localhost:9000"}
     private_write(
         owner.private / "minio.env",
-        b"MINIO_ROOT_USER=test-root\nMINIO_ROOT_PASSWORD=test-root-secret\n",
+        b"RUSTFS_ACCESS_KEY=test-root\nRUSTFS_SECRET_KEY=test-root-secret\n",
     )
     for role, key, filename in (
         ("original", "credentials_file", "data-plane.json"),

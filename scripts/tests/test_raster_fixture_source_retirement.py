@@ -72,8 +72,15 @@ class SourceOwner:
         }
         self.container_info = {
             "Config": {
-                "Image": fixture_store.MINIO_IMAGE,
-                "Cmd": ["server", "/data", "--console-address", ":9001"],
+                "Image": fixture_store.S3_IMAGE,
+                "Cmd": [
+                    "/data",
+                    "--address",
+                    ":9000",
+                    "--console-enable",
+                    "--console-address",
+                    ":9001",
+                ],
             },
             "HostConfig": {"RestartPolicy": {"Name": "no"}, "AutoRemove": False},
             "State": {

@@ -4,11 +4,11 @@ volumes:
       type: none
       o: bind
       device: ${DATA_ROOT}/infra/postgres
-  miniodata:
+  rustfsdata:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_ROOT}/infra/minio
+      device: ${DATA_ROOT}/infra/rustfs
   prometheus_data:
     driver_opts:
       type: none
