@@ -322,6 +322,21 @@
     - 外部冲突链路：启动未受管外部 CUDA 进程（64 MiB）后发起抢占，直接返回 `status='external_conflict'` 且外部进程保持存活（`external_pid_alive=True`，零误杀）。
   - **D1e Linux ext4 非 CoW 回退与复用实机演练**：首次冻结自动回退 `dedup_copy=3`（`allocated_bytes=331776, zip_builds=0`）；相同内容二次冻结命中 `reused_immutable=3`（`allocated_bytes=0, zip_builds=0`）；改写并删除用户原图后执行器以 `mode='local_readonly_view'` 加载（`zip_downloads=0, zip_extracts=0, verified_members=3`），3 份冻结图像 SHA-256 与原图逐字节一致；持 pin 期间 `collect_garbage()` 保留全部 3 个在用 blob（`deleted_blobs=(), freed_bytes=0`）。
 
+## D4a-1 桌面壳与会话（`apps/desktop`，macOS arm64 实机冒烟复验）
+
+2026-12-26，macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro），基于本地 `dev` 基线 `7d6ee3da5`，新增 Electron 35 桌面壳工作区 `apps/desktop`（`@yoao/desktop`，复用 `apps/web` 与 D3b-1 `yoao-host`，不另起 Python `HostSupervisor`）：
+
+- **安全边界与会话握手**（`apps/desktop/src/main/{security,hostBridge,index}.ts`、`apps/desktop/src/preload/index.ts`、`apps/desktop/src/shared/ipc.ts`）：
+  - 强制 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`webSecurity: true`、`webviewTag: false`；`will-navigate` 与 `setWindowOpenHandler` 阻断跨源/非受信任导航（仅放行校验过的 `https://` 至 `shell.openExternal`）；全部 IPC 校验 `senderFrame.url` 仅接受授权回环 origin。
+  - Preload 仅通过 `contextBridge` 暴露最小 API：`window.__YOAO_LOCAL_SESSION_BOOTSTRAP__.consumeBootstrapToken()`（对齐 `apps/web/src/api/localSession.ts`，由 `OneTimeBootstrapVault` 保证严格单次消费）与 `window.__YOAO_DESKTOP__`；零 `ipcRenderer`/Node 全局泄漏。
+  - 启动页通过 `HostRuntimeController` 驱动 `yoao-host check -> up`，结构化展示阶段进度与故障组件归因、脱敏日志诊断与重试，中途退出自动 `abortStartup()` 触发 `yoao-host down`。
+- **D1d 目录选择器与 K5/K6 生命周期**（`apps/desktop/src/main/{folderGrants,lifecycle,menu}.ts`）：
+  - `FolderGrantBridge` 通过原生目录选择器委派 `yoao-host grants {grant,relocate,revoke,list}`，向渲染器仅返回不透明 `{ rootHandle, grantRevision, status, label }`（彻底剥离 `canonical_root` 与磁盘路径），取消操作无副作用；原生对话框开关同步广播焦点状态。
+  - 单实例锁（二次启动恢复并聚焦现有窗口、零后台画布命令）、平台原生菜单（保留 macOS `Command+Q`/编辑/窗口系统角色，白名单命令仅在主窗口聚焦、可见、就绪且非原生对话框/休眠时派发，零 `globalShortcut`）、未保存更改退出守卫、托盘最小化与彻底退出（调用 `yoao-host down` 并在无法证实干净退出时保留可恢复回执并向用户提示）以及通知点击安全相对路由校验。
+- **验证与实机结果**：
+  - `pnpm --filter @yoao/desktop typecheck`、`pnpm --filter @yoao/desktop build`（esbuild 输出 `dist/main/index.cjs` 与 `dist/preload/index.cjs`）、`pnpm --filter @yoao/desktop test`（**18/18 passed**）与 `pnpm --filter web typecheck` 全部通过。
+  - **真实 macOS arm64 Electron 35 二进制实机冒烟**：以本地临时回环 HTTP 服务拉起编译后的 `apps/desktop`（`--smoke-check`），在真实沙箱渲染进程内实测返回 `hasRequire=false, hasProcess=false, hasBuffer=false, platform="darwin", token1="yoao_lbt_smoke_mac_arm64", token2=null, popupBlocked=true`（`window.open("file:///etc/passwd")` 被拦截），进程以退出码 `0` 干净退出且零残留。
+
 ### 剩余平台与阶段边界
 
-- **后续阶段**：D3b-2（`export`/`image-pyramid` 按需启停对照）、D4a–D4c（Electron 壳、U4b 原生资源直读、远端 GPU 休眠恢复与三端签名公证打包）以及 Windows x64 实机验证均尚未实施。
+- **后续阶段**：D3b-2（`export`/`image-pyramid` 按需启停对照）、D4a-2/D4a-3（U4b 原生资源直读与图形整体验收）、D4b（远端 GPU 休眠恢复）、D4c（三端签名公证打包与更新）以及 Windows x64 / Linux Electron 实机验证均尚未实施。

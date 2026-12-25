@@ -1,0 +1,94 @@
+import { contextBridge, ipcRenderer } from "electron";
+import {
+  IPC_CHANNELS,
+  type DesktopCommandId,
+  type DesktopDiagnosticsSnapshot,
+  type DesktopFocusStateEvent,
+  type DesktopNotificationRequest,
+  type FolderGrantActionResult,
+  type OpaqueFolderGrant,
+  type StartupState,
+  type YoaoDesktopBridge,
+} from "../shared/ipc.js";
+
+const unsavedGuards = new Set<() => Promise<boolean> | boolean>();
+
+ipcRenderer.on(IPC_CHANNELS.eventCheckUnsaved, async (_event, payload: { requestId?: string }) => {
+  const requestId = typeof payload?.requestId === "string" ? payload.requestId : "";
+  let dirty = false;
+  for (const guard of unsavedGuards) {
+    try {
+      if (await guard()) {
+        dirty = true;
+        break;
+      }
+    } catch {
+      dirty = true;
+      break;
+    }
+  }
+  ipcRenderer.send(IPC_CHANNELS.checkUnsavedResponse, { requestId, dirty });
+});
+
+const localSessionBootstrap = {
+  consumeBootstrapToken: (): Promise<string | null> =>
+    ipcRenderer.invoke(IPC_CHANNELS.consumeBootstrapToken),
+};
+
+const desktopBridge: YoaoDesktopBridge = {
+  platform: process.platform,
+  getStartupState: (): Promise<StartupState> => ipcRenderer.invoke(IPC_CHANNELS.getStartupState),
+  retryStartup: (): Promise<StartupState> => ipcRenderer.invoke(IPC_CHANNELS.retryStartup),
+  openRedactedDiagnostics: (): Promise<DesktopDiagnosticsSnapshot> =>
+    ipcRenderer.invoke(IPC_CHANNELS.openDiagnostics),
+  pickAndGrantFolder: (options?: {
+    handle?: string;
+    label?: string;
+  }): Promise<FolderGrantActionResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.pickAndGrantFolder, options ?? {}),
+  relocateFolder: (rootHandle: string): Promise<FolderGrantActionResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.relocateFolder, { rootHandle }),
+  revokeFolder: (rootHandle: string): Promise<FolderGrantActionResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.revokeFolder, { rootHandle }),
+  listFolderGrants: (): Promise<OpaqueFolderGrant[]> =>
+    ipcRenderer.invoke(IPC_CHANNELS.listFolderGrants),
+  showNotification: (payload: DesktopNotificationRequest): Promise<boolean> =>
+    ipcRenderer.invoke(IPC_CHANNELS.showNotification, payload),
+  onStartupProgress: (listener: (state: StartupState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: StartupState) => {
+      listener(state);
+    };
+    ipcRenderer.on(IPC_CHANNELS.eventStartupProgress, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.eventStartupProgress, handler);
+  },
+  onCommand: (listener: (commandId: DesktopCommandId) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, commandId: DesktopCommandId) => {
+      listener(commandId);
+    };
+    ipcRenderer.on(IPC_CHANNELS.eventCommand, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.eventCommand, handler);
+  },
+  onFocusState: (listener: (event: DesktopFocusStateEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: DesktopFocusStateEvent) => {
+      listener(event);
+    };
+    ipcRenderer.on(IPC_CHANNELS.eventFocusState, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.eventFocusState, handler);
+  },
+  onNavigate: (listener: (route: string) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, route: string) => {
+      listener(route);
+    };
+    ipcRenderer.on(IPC_CHANNELS.eventNavigate, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.eventNavigate, handler);
+  },
+  registerUnsavedGuard: (checkDirty: () => Promise<boolean> | boolean): (() => void) => {
+    unsavedGuards.add(checkDirty);
+    return () => {
+      unsavedGuards.delete(checkDirty);
+    };
+  },
+};
+
+contextBridge.exposeInMainWorld("__YOAO_LOCAL_SESSION_BOOTSTRAP__", localSessionBootstrap);
+contextBridge.exposeInMainWorld("__YOAO_DESKTOP__", desktopBridge);
