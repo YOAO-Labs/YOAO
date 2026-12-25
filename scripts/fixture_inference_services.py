@@ -34,6 +34,7 @@ from worktree_env import (
     WorktreeError,
     atomic_json,
     load_identity,
+    mode_logs_dir,
     read_state,
     state_path,
     topology,
@@ -582,14 +583,26 @@ class FixtureInferenceServices:
                 Path(yoao_data_dir) / "capabilities" / "inference" / "inference.key"
             )
         script = self.code_root / "scripts/fixture_inference_services.py"
-        self.process = subprocess.Popen(
-            [sys.executable, str(script), "--serve"],
-            cwd=self.code_root / "apps/api",
-            env=environment,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            start_new_session=True,
+        logs_dir = mode_logs_dir(self.resources)
+        logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stderr_fd = os.open(
+            logs_dir / "inference-owner.log",
+            os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW,
+            0o600,
         )
+        try:
+            os.fchmod(stderr_fd, 0o600)
+            self.process = subprocess.Popen(
+                [sys.executable, str(script), "--serve"],
+                cwd=self.code_root / "apps/api",
+                env=environment,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr_fd,
+                start_new_session=True,
+            )
+        finally:
+            os.close(stderr_fd)
         handle = process_handle(self.process.pid, str(script))
         if not handle:
             self.poisoned = True

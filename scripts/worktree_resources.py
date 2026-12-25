@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
 import ipaddress
@@ -11,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import secrets
 import shutil
@@ -31,17 +33,23 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from grant_sql import read_psql_grant_script, read_runtime_grant_statements
+from linux_pidfd import open_pidfd, pidfd_send_signal
 from worktree_env import (
     WorktreeError,
     _validate_environment_sources,
+    append_private_log,
     atomic_json,
     isolated_environment,
     load_identity,
+    mode_logs_dir,
     read_state,
+    redact_text,
     state_path,
     topology,
 )
 from worktree_runtime import (
+    process_handle,
+    process_matches,
     require_owner,
     validate_destruction,
     validate_inventory,
@@ -59,6 +67,13 @@ _OWNED_ROLE_SUFFIXES = {
 }
 _JOBS_ROLE_PURPOSES = ("jobs-dispatch", "jobs-publication")
 ASSETS_EXECUTION_LANES = ("video", "image")
+_ALL_OWNED_ROLE_PURPOSES = (
+    "runtime",
+    *_JOBS_ROLE_PURPOSES,
+    *(f"assets-{lane}" for lane in ASSETS_EXECUTION_LANES),
+)
+_VALID_REDIS_BACKENDS = ("auto", "native", "docker")
+_NATIVE_REDIS_PROCESSES: dict[int, subprocess.Popen] = {}
 
 
 def _without_buckets(manifest: dict, *names: str) -> dict:
@@ -69,12 +84,46 @@ def _without_buckets(manifest: dict, *names: str) -> dict:
     return result
 
 
-def docker(*arguments: str) -> str:
-    result = subprocess.run(
-        ["docker", *arguments], capture_output=True, text=True, timeout=90
+def _find_native_redis_binary() -> str | None:
+    """Locate a host redis-server binary across PATH and local dev-infra dirs."""
+    search_dirs = [
+        str(Path.home() / ".local" / "share" / "yoao-dev-infra" / "bin"),
+        str(
+            Path.home()
+            / ".local"
+            / "share"
+            / "yoao-dev-infra"
+            / ".pixi"
+            / "envs"
+            / "default"
+            / "bin"
+        ),
+    ]
+    existing_path = os.environ.get("PATH", "")
+    path_value = os.pathsep.join(
+        [*search_dirs, *([existing_path] if existing_path else [])]
     )
+    found = shutil.which("redis-server", path=path_value)
+    return str(Path(found).resolve()) if found else None
+
+
+def docker(*arguments: str) -> str:
+    try:
+        result = subprocess.run(
+            ["docker", *arguments], capture_output=True, text=True, timeout=90
+        )
+    except FileNotFoundError as exc:
+        raise WorktreeError(
+            "未找到 docker 命令；请安装 Docker 或改用 --redis-backend native",
+            code="docker_unavailable",
+        ) from exc
     if result.returncode:
-        raise WorktreeError(f"Docker {arguments[0]} 失败；请检查本机 Docker 是否可用")
+        stderr = redact_text((result.stderr or "").strip())
+        summary = stderr.splitlines()[-1][:240] if stderr else None
+        message = f"Docker {arguments[0]} 失败；请检查本机 Docker 是否可用"
+        if summary:
+            message = f"{message}：{summary}"
+        raise WorktreeError(message, code="docker_failed", detail=summary)
     return result.stdout.strip()
 
 
@@ -264,11 +313,23 @@ class LocalResources:
         *,
         code_root: Path,
         retire_finished_bootstrap=False,
+        redis_backend: str | None = None,
     ):
         self.root = Path(resources["root"])
         expected = topology(self.root, load_identity(self.root), resources["mode"])
         if resources != expected:
             raise WorktreeError("资源拓扑与本工作树 identity 不一致")
+        selected_redis_backend = (
+            redis_backend
+            if redis_backend is not None
+            else os.environ.get("YOAO_WORKTREE_REDIS_BACKEND", "auto")
+        ).strip() or "auto"
+        if selected_redis_backend not in _VALID_REDIS_BACKENDS:
+            raise WorktreeError(
+                f"无效的 redis_backend：{selected_redis_backend}（可选 auto/native/docker）",
+                code="invalid_redis_backend",
+            )
+        self.redis_backend = selected_redis_backend
         self.resources = resources
         self.settings = settings
         self._fixture_overrides = {}
@@ -314,13 +375,18 @@ class LocalResources:
             for name in (
                 "run.json",
                 "services.json",
-                "runtime-credentials.json",
-                "assets-image-credentials.json",
-                "assets-video-credentials.json",
+                "redis-process.json",
+                *(
+                    f"{purpose}-credentials.json"
+                    for purpose in _ALL_OWNED_ROLE_PURPOSES
+                ),
                 "fixture-store-owner.json",
             )
         ):
-            raise WorktreeError("资源清单缺失但仍有归属状态；拒绝重新分配或接管")
+            raise WorktreeError(
+                "资源清单缺失但仍有归属状态；拒绝重新分配或接管",
+                code="orphaned_mode_state",
+            )
         if path.exists():
             saved = read_state(path)
             if (
@@ -1078,15 +1144,44 @@ class LocalResources:
         }
 
     def inputs_bucket_versioning(self) -> dict:
-        """Read versioning only for an input bucket recorded in this mode manifest."""
+        """Read versioning status for the mode-owned input bucket without HTTP headers."""
         bucket = self.resources["buckets"].get("MINIO_INPUTS_BUCKET")
         if bucket is None:
             raise WorktreeError("旧资源清单没有输入 bucket")
         if not require_owner(bucket, self.bucket_info(bucket), self.resources["owner"]):
             raise WorktreeError(f"输入 bucket {bucket} 尚未归属于本环境")
-        return self.s3.get_bucket_versioning(Bucket=bucket)
+        state = self.s3.get_bucket_versioning(Bucket=bucket)
+        return {"Status": state.get("Status")}
 
-    def redis_info(self) -> dict | None:
+    def _redis_process_path(self) -> Path:
+        return state_path(self.root, self.resources["mode"], "redis-process.json")
+
+    def _native_redis_info(self) -> dict | None:
+        path = self._redis_process_path()
+        if not path.exists():
+            return None
+        record = read_state(path)
+        binary = record.get("binary")
+        port = record.get("port")
+        if (
+            record.get("schema") != 1
+            or record.get("backend") != "native"
+            or not isinstance(binary, str)
+            or not binary
+            or type(port) is not int
+            or not 1 <= port <= 65535
+        ):
+            raise WorktreeError("原生 Redis 进程记录损坏；保留记录以便排查")
+        alive = process_matches(record, binary)
+        return {
+            "owner": record.get("owner"),
+            "running": alive,
+            "port": port if alive else None,
+            "backend": "native",
+            "pid": record.get("pid") if alive else None,
+        }
+
+    def _docker_redis_info(self) -> dict | None:
         name = self.resources["redis_name"]
         identifier = docker(
             "container",
@@ -1111,17 +1206,351 @@ class LocalResources:
             "owner": (info["Config"].get("Labels") or {}).get(OWNER_LABEL),
             "running": info["State"]["Running"],
             "port": int(bindings[0]["HostPort"]) if bindings else None,
+            "backend": "docker",
         }
 
-    def inspect(self) -> dict:
-        return {
-            "database": asyncio.run(self.database()),
-            "runtime_role": asyncio.run(self.owned_runtime_role()),
-            "redis": self.redis_info(),
-            "buckets": {
-                name: self.bucket_info(name)
-                for name in self.resources["buckets"].values()
+    def _resolve_redis_backend(self, *, observed: dict | None) -> str:
+        if getattr(self, "_raster_redis_birth_owner", None) is not None:
+            return "docker"
+        if observed is not None:
+            return observed.get("backend", "docker")
+        configured = getattr(self, "redis_backend", "auto")
+        if configured == "docker":
+            return "docker"
+        if configured == "native":
+            if _find_native_redis_binary() is None:
+                raise WorktreeError(
+                    "未找到 redis-server；请安装 redis-server 或改用 --redis-backend docker",
+                    code="redis_binary_missing",
+                )
+            return "native"
+        if (
+            self.resources["mode"] in {"dev", "test"}
+            and _find_native_redis_binary() is not None
+        ):
+            return "native"
+        return "docker"
+
+    def redis_info(self) -> dict | None:
+        native = self._native_redis_info()
+        if native is not None:
+            return native
+        configured = getattr(self, "redis_backend", "auto")
+        if (
+            getattr(self, "_raster_redis_birth_owner", None) is None
+            and configured in {"native", "auto"}
+            and shutil.which("docker") is None
+            and _find_native_redis_binary() is not None
+        ):
+            return None
+        return self._docker_redis_info()
+
+    def inspect_buckets(self) -> dict[str, dict | None]:
+        """Inspect all mode-owned buckets concurrently."""
+        names = list(self.resources["buckets"].values())
+        if not names:
+            return {}
+        with ThreadPoolExecutor(max_workers=min(10, len(names))) as executor:
+            futures = {name: executor.submit(self.bucket_info, name) for name in names}
+            return {name: future.result() for name, future in futures.items()}
+
+    def _role_purposes_for_check(self) -> list[str]:
+        shared_owner = (
+            make_url(self.settings.database_url).username == self.url.username
+        )
+        purposes = []
+        for purpose in _ALL_OWNED_ROLE_PURPOSES:
+            if (
+                purpose == "runtime"
+                and not shared_owner
+                and self._runtime_credentials(purpose="runtime") is None
+            ):
+                continue
+            purposes.append(purpose)
+        return purposes
+
+    async def _inspect_postgres_batch(self) -> dict:
+        """Read database and all owned roles in one admin connection and server proof."""
+        shared_owner = (
+            make_url(self.settings.database_url).username == self.url.username
+        )
+        purposes = self._role_purposes_for_check()
+        engine = create_async_engine(
+            self.url.set(database="postgres"),
+            isolation_level="AUTOCOMMIT",
+            poolclass=NullPool,
+            hide_parameters=True,
+            connect_args={"timeout": 5, "command_timeout": 10},
+        )
+        try:
+            async with engine.connect() as connection:
+                await self.verify_database_server(connection)
+                operator = (
+                    (
+                        await connection.execute(
+                            text(
+                                "SELECT oid,rolsuper,rolcreaterole FROM pg_roles WHERE rolname=current_user"
+                            )
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                db_row = (
+                    (
+                        await connection.execute(
+                            text(
+                                "SELECT oid, shobj_description(oid, 'pg_database') AS owner, "
+                                "(SELECT count(*) FROM pg_stat_activity WHERE datname = :name "
+                                "AND backend_type IS DISTINCT FROM 'autovacuum worker') AS sessions "
+                                "FROM pg_database WHERE datname = :name"
+                            ),
+                            {"name": self.resources["database"]},
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                database = (
+                    {key: db_row[key] for key in ("owner", "sessions")}
+                    if db_row
+                    else None
+                )
+                roles: dict[str, dict | None] = {}
+                for purpose in purposes:
+                    credentials = self._runtime_credentials(purpose=purpose)
+                    identity = self._runtime_credential_identity(purpose)
+                    observed = await self._runtime_role_record(
+                        connection, operator["oid"], role=identity["role"]
+                    )
+                    if observed is not None:
+                        self._validate_runtime_role(observed, credentials)
+                        observed.pop("oid")
+                        observed.pop("operator_admin")
+                    roles[purpose] = observed
+                return {
+                    "database": database,
+                    "database_oid": db_row["oid"] if db_row else None,
+                    "runtime_role": roles.get("runtime"),
+                    "worker_roles": {
+                        purpose: roles.get(purpose)
+                        for purpose in _ALL_OWNED_ROLE_PURPOSES
+                        if purpose != "runtime"
+                    },
+                    "roles": roles,
+                    "operator": dict(operator),
+                    "shared_owner": shared_owner,
+                }
+        finally:
+            await engine.dispose()
+
+    def _validate_roles_for_create(self, pg_state: dict) -> None:
+        operator = pg_state["operator"]
+        shared_owner = pg_state["shared_owner"]
+        for purpose, observed in pg_state["roles"].items():
+            if purpose == "runtime" and not shared_owner:
+                raise WorktreeError(
+                    "此环境已有自有运行账号；先用原配置销毁，再更换账号配置"
+                )
+            if observed is None and not (
+                operator["rolsuper"] or operator["rolcreaterole"]
+            ):
+                if purpose != "runtime":
+                    raise WorktreeError(
+                        f"迁移账号需要 CREATEROLE 创建隔离的 {purpose} 账号"
+                    )
+                raise WorktreeError(
+                    "同账号配置需要迁移账号具备 CREATEROLE；请由管理员预配置普通运行账号，"
+                    "并分开 DATABASE_URL 与 MIGRATION_DATABASE_URL；不会回退 owner"
+                )
+
+    async def _prepare_postgres_batch(self, pg_state: dict) -> dict | None:
+        """Create missing owned roles and the owned database with one server proof."""
+        self._require_preparation_allowed()
+        self._validate_roles_for_create(pg_state)
+        missing_roles = [
+            purpose
+            for purpose, observed in pg_state["roles"].items()
+            if observed is None
+        ]
+        name = self.resources["database"]
+        path = state_path(self.root, self.resources["mode"], "resources.json")
+        engine = create_async_engine(
+            self.url.set(database="postgres"),
+            isolation_level="AUTOCOMMIT",
+            poolclass=NullPool,
+            hide_parameters=True,
+            connect_args={
+                "timeout": 5,
+                "command_timeout": 10,
+                "server_settings": {"lock_timeout": "10s"},
             },
+        )
+        try:
+            async with engine.connect() as connection:
+                await self.verify_database_server(connection)
+                operator_oid = await connection.scalar(
+                    text("SELECT oid FROM pg_roles WHERE rolname=current_user")
+                )
+                if missing_roles:
+                    await connection.exec_driver_sql("BEGIN")
+                    try:
+                        for purpose in missing_roles:
+                            identity = self._runtime_credential_identity(purpose)
+                            role = identity["role"]
+                            await connection.execute(
+                                text("SELECT pg_advisory_xact_lock(hashtext(:role))"),
+                                {"role": role},
+                            )
+                            credentials = self._runtime_credentials(purpose=purpose)
+                            observed = await self._runtime_role_record(
+                                connection, operator_oid, role=role
+                            )
+                            if observed is not None:
+                                self._validate_runtime_role(observed, credentials)
+                                continue
+                            if credentials is None:
+                                credentials = {
+                                    **identity,
+                                    "password": secrets.token_urlsafe(32),
+                                }
+                                atomic_json(
+                                    self._owned_role_path(purpose),
+                                    credentials,
+                                    exclusive=True,
+                                )
+                                credentials = self._runtime_credentials(
+                                    required=True, purpose=purpose
+                                )
+                            await connection.execute(
+                                text(
+                                    "SELECT set_config('yoao.worktree_runtime_role',:role,true),"
+                                    "set_config('yoao.worktree_runtime_password',:password,true),"
+                                    "set_config('yoao.worktree_runtime_owner',:owner,true)"
+                                ),
+                                {
+                                    "role": role,
+                                    "password": credentials["password"],
+                                    "owner": self.resources["owner"],
+                                },
+                            )
+                            await connection.exec_driver_sql("""DO $create_runtime$
+                            BEGIN
+                                EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
+                                    current_setting('yoao.worktree_runtime_role'),current_setting('yoao.worktree_runtime_password'));
+                                EXECUTE format('COMMENT ON ROLE %I IS %L',
+                                    current_setting('yoao.worktree_runtime_role'),current_setting('yoao.worktree_runtime_owner'));
+                            END;
+                            $create_runtime$;""")
+                            verified_role = await self._runtime_role_record(
+                                connection, operator_oid, role=role
+                            )
+                            if (
+                                not verified_role
+                                or not verified_role["safe"]
+                                or verified_role["foreign_membership"]
+                                or verified_role["external_dependencies"]
+                                or verified_role["owner"] != self.resources["owner"]
+                            ):
+                                raise WorktreeError(
+                                    "自有运行账号创建后未能验证；保留凭据以便恢复"
+                                )
+                        await connection.exec_driver_sql("COMMIT")
+                    except BaseException:
+                        if not connection.invalidated:
+                            await connection.exec_driver_sql("ROLLBACK")
+                        raise
+                await connection.execute(
+                    text("SELECT pg_advisory_lock(hashtext(:name))"), {"name": name}
+                )
+                try:
+                    observed = (
+                        (
+                            await connection.execute(
+                                text(
+                                    "SELECT oid, shobj_description(oid, 'pg_database') AS owner, "
+                                    "(SELECT count(*) FROM pg_stat_activity WHERE datname = :name "
+                                    "AND backend_type IS DISTINCT FROM 'autovacuum worker') AS sessions "
+                                    "FROM pg_database WHERE datname = :name"
+                                ),
+                                {"name": name},
+                            )
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    observed = dict(observed) if observed else None
+                    present = require_owner(name, observed, self.resources["owner"])
+                    quoted = engine.dialect.identifier_preparer.quote_identifier(name)
+                    if not path.exists():
+                        atomic_json(path, self.manifest, exclusive=True)
+                    if read_state(path) != self.manifest:
+                        raise WorktreeError("资源清单在数据库创建期间变化；保留资源")
+                    birth_oid = self.manifest["postgres"].get("database_oid")
+                    if birth_oid is not None and (
+                        not present or observed["oid"] != birth_oid
+                    ):
+                        raise WorktreeError("数据库出生身份已变化；保留资源")
+                    if (
+                        present
+                        and birth_oid is None
+                        and self.resources["mode"] in {"test", "e2e"}
+                    ):
+                        raise WorktreeError("数据库缺少出生身份；拒绝接管")
+                    if not present:
+                        await connection.exec_driver_sql(f"CREATE DATABASE {quoted}")
+                        owner = self.resources["owner"].replace("'", "''")
+                        await connection.exec_driver_sql(
+                            f"COMMENT ON DATABASE {quoted} IS '{owner}'"
+                        )
+                    verified = (
+                        (
+                            await connection.execute(
+                                text(
+                                    "SELECT oid, shobj_description(oid, 'pg_database') AS owner, "
+                                    "(SELECT count(*) FROM pg_stat_activity WHERE datname = :name "
+                                    "AND backend_type IS DISTINCT FROM 'autovacuum worker') AS sessions "
+                                    "FROM pg_database WHERE datname = :name"
+                                ),
+                                {"name": name},
+                            )
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    verified = dict(verified) if verified else None
+                    if not require_owner(name, verified, self.resources["owner"]):
+                        raise WorktreeError("数据库创建未能验证")
+                    if not present:
+                        if type(verified["oid"]) is not int or verified["oid"] <= 0:
+                            raise WorktreeError("数据库出生身份未能验证；保留资源")
+                        if read_state(path) != self.manifest:
+                            raise WorktreeError(
+                                "资源清单在数据库创建期间变化；保留资源"
+                            )
+                        self.manifest["postgres"]["database_oid"] = verified["oid"]
+                        self.target_manifest["postgres"]["database_oid"] = verified[
+                            "oid"
+                        ]
+                        atomic_json(path, self.manifest)
+                    return {key: verified[key] for key in ("owner", "sessions")}
+                finally:
+                    if not connection.invalidated:
+                        await connection.execute(
+                            text("SELECT pg_advisory_unlock(hashtext(:name))"),
+                            {"name": name},
+                        )
+        finally:
+            await engine.dispose()
+
+    def inspect(self) -> dict:
+        pg_state = asyncio.run(self._inspect_postgres_batch())
+        return {
+            "database": pg_state["database"],
+            "runtime_role": pg_state["runtime_role"],
+            "worker_roles": pg_state["worker_roles"],
+            "redis": self.redis_info(),
+            "buckets": self.inspect_buckets(),
         }
 
     def _arm_raster_redis_birth(self, owner):
@@ -1134,6 +1563,122 @@ class LocalResources:
             raise WorktreeError("Raster Redis 出生身份无效；拒绝接管")
         self._raster_redis_birth_owner = owner
 
+    def _start_native_redis(self, observed: dict | None) -> None:
+        import redis
+
+        if observed and observed["running"] and observed["port"]:
+            with redis.Redis(
+                host="127.0.0.1",
+                port=observed["port"],
+                socket_timeout=1,
+                socket_connect_timeout=1,
+            ) as client:
+                if client.ping():
+                    return
+        binary = _find_native_redis_binary()
+        if binary is None:
+            raise WorktreeError(
+                "未找到 redis-server；请安装 redis-server 或改用 --redis-backend docker",
+                code="redis_binary_missing",
+            )
+        port = unused_loopback_port()
+        data = state_path(self.root, self.resources["mode"], "redis")
+        data.mkdir(mode=0o700, parents=True, exist_ok=True)
+        logs_dir = mode_logs_dir(self.resources)
+        logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        log_path = logs_dir / "redis.log"
+        log_fd = os.open(
+            log_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            os.fchmod(log_fd, 0o600)
+            process = subprocess.Popen(
+                [
+                    binary,
+                    "--bind",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--dir",
+                    str(data),
+                    "--save",
+                    "",
+                    "--appendonly",
+                    "yes",
+                    "--daemonize",
+                    "no",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=log_fd,
+                stderr=log_fd,
+                start_new_session=True,
+            )
+        finally:
+            os.close(log_fd)
+        _NATIVE_REDIS_PROCESSES[process.pid] = process
+        handle = process_handle(process.pid, binary)
+        if not handle:
+            raise WorktreeError(
+                "原生 Redis 启动后无法验证进程身份",
+                code="redis_start_failed",
+                log_path=str(log_path),
+            )
+        record = {
+            "schema": 1,
+            "backend": "native",
+            "owner": self.resources["owner"],
+            "binary": binary,
+            "port": port,
+            **handle,
+        }
+        atomic_json(self._redis_process_path(), record)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                _NATIVE_REDIS_PROCESSES.pop(process.pid, None)
+                raise WorktreeError(
+                    f"原生 Redis 启动失败（退出码 {process.returncode}）",
+                    code="redis_start_failed",
+                    log_path=str(log_path),
+                )
+            client = redis.Redis(
+                host="127.0.0.1",
+                port=port,
+                socket_timeout=1,
+                socket_connect_timeout=1,
+            )
+            try:
+                if client.ping():
+                    settled_handle = process_handle(process.pid, binary)
+                    if not settled_handle:
+                        raise WorktreeError(
+                            "原生 Redis 就绪后无法验证进程身份",
+                            code="redis_start_failed",
+                            log_path=str(log_path),
+                        )
+                    atomic_json(
+                        self._redis_process_path(),
+                        {
+                            "schema": 1,
+                            "backend": "native",
+                            "owner": self.resources["owner"],
+                            "binary": binary,
+                            "port": port,
+                            **settled_handle,
+                        },
+                    )
+                    return
+            except redis.RedisError:
+                pass
+            finally:
+                client.close()
+            time.sleep(0.05)
+        raise WorktreeError(
+            "原生 Redis 未能在 20 秒内就绪",
+            code="redis_timeout",
+            log_path=str(log_path),
+        )
+
     def start_redis(self) -> None:
         self._require_preparation_allowed()
         import redis
@@ -1141,6 +1686,9 @@ class LocalResources:
         name = self.resources["redis_name"]
         observed = self.redis_info()
         present = require_owner(name, observed, self.resources["owner"])
+        if self._resolve_redis_backend(observed=observed) == "native":
+            self._start_native_redis(observed if present else None)
+            return
         birth_owner = getattr(self, "_raster_redis_birth_owner", None)
         if birth_owner is not None and present:
             raise WorktreeError("Raster Redis 已存在；拒绝接管")
@@ -1196,24 +1744,28 @@ class LocalResources:
         elif not observed["running"]:
             docker("start", name)
         deadline = time.monotonic() + 20
+        info = self.redis_info()
+        require_owner(name, info, self.resources["owner"])
         while time.monotonic() < deadline:
-            info = self.redis_info()
-            require_owner(name, info, self.resources["owner"])
-            if info and info["running"] and info["port"]:
-                client = redis.Redis(
-                    host="127.0.0.1",
-                    port=info["port"],
-                    socket_timeout=1,
-                    socket_connect_timeout=1,
-                )
-                try:
-                    if client.ping():
-                        return
-                except redis.RedisError:
-                    pass
-                finally:
-                    client.close()
-            time.sleep(0.1)
+            if not info or not info["running"] or not info["port"]:
+                time.sleep(0.1)
+                info = self.redis_info()
+                require_owner(name, info, self.resources["owner"])
+                continue
+            client = redis.Redis(
+                host="127.0.0.1",
+                port=info["port"],
+                socket_timeout=1,
+                socket_connect_timeout=1,
+            )
+            try:
+                if client.ping():
+                    return
+            except redis.RedisError:
+                pass
+            finally:
+                client.close()
+            time.sleep(0.05)
         raise WorktreeError("独立 Redis 未能在 20 秒内就绪")
 
     async def revisions(self) -> list[str]:
@@ -1572,32 +2124,67 @@ class LocalResources:
         finally:
             os.close(descriptor)
 
-    def prepare(self, *, skip_migrations: bool = False) -> None:
+    def _should_prepare_fixture_store(self, with_fixture_store: bool | None) -> bool:
+        if self.resources["mode"] == "e2e":
+            return True
+        if self.resources["mode"] != "test":
+            return False
+        if with_fixture_store is not None:
+            return with_fixture_store
+        if os.environ.get("YOAO_WORKTREE_FIXTURE_STORE") == "1":
+            return True
+        return state_path(self.root, "test", "fixture-store-owner.json").exists()
+
+    def _create_missing_bucket(self, name: str) -> None:
+        self.s3.create_bucket(Bucket=name)
+        self.s3.put_bucket_tagging(
+            Bucket=name,
+            Tagging={"TagSet": [{"Key": OWNER_TAG, "Value": self.resources["owner"]}]},
+        )
+        require_owner(name, self.bucket_info(name), self.resources["owner"])
+
+    async def _finalize_database_grants(self) -> None:
+        await self.grant_runtime()
+        await self.grant_jobs_recovery()
+        await self.verify_runtime_login()
+        await self.prepare_assets_worker_roles()
+
+    def prepare(
+        self,
+        *,
+        skip_migrations: bool = False,
+        with_fixture_store: bool | None = None,
+    ) -> None:
         self._require_preparation_allowed()
         self._prepared = False
         self._fixture_inference_prepared = False
         revisions, heads = migration_graph(self.code_root)
-        inventory = self.inspect()
+        pg_state = asyncio.run(self._inspect_postgres_batch())
+        buckets = self.inspect_buckets()
+        inventory = {
+            "database": pg_state["database"],
+            "runtime_role": pg_state["runtime_role"],
+            "worker_roles": pg_state["worker_roles"],
+            "redis": self.redis_info(),
+            "buckets": buckets,
+        }
         validate_inventory(self.resources, inventory)
         current = asyncio.run(self.revisions()) if inventory["database"] else []
         validate_revisions(revisions, heads, current, skip=skip_migrations)
-        asyncio.run(self.owned_runtime_role("check_create"))
-        self.manage_worker_roles("check_create")
+        self._validate_roles_for_create(pg_state)
         self.touched = True
         path = state_path(self.root, self.resources["mode"], "resources.json")
         if not path.exists():
             atomic_json(path, self.manifest)
+        previous_manifest = json.dumps(self.manifest, sort_keys=True)
         self.upgrade_training_bucket()
         self.upgrade_inputs_bucket()
-        inventory = self.inspect()
-        validate_inventory(self.resources, inventory)
-        atomic_json(
-            state_path(self.root, self.resources["mode"], "resources.json"),
-            self.manifest,
-        )
-        asyncio.run(self.owned_runtime_role("create"))
-        self.manage_worker_roles("create")
-        asyncio.run(self.database("create"))
+        if json.dumps(self.manifest, sort_keys=True) != previous_manifest:
+            buckets = self.inspect_buckets()
+            inventory["buckets"] = buckets
+            validate_inventory(self.resources, inventory)
+        atomic_json(path, self.manifest)
+        asyncio.run(self._prepare_postgres_batch(pg_state))
         raster_owner = getattr(self, "_raster_redis_birth_owner", None)
         if raster_owner is not None and "postgres" in raster_owner.data["raster"]:
             postgres = raster_owner.data["raster"]["postgres"]
@@ -1612,23 +2199,26 @@ class LocalResources:
                 raise WorktreeError("Raster PostgreSQL 数据库出生身份不明确；保留资源")
             postgres["database_oid"] = oid
             raster_owner.save()
-        for name, observed in inventory["buckets"].items():
-            if observed is None:
-                self.s3.create_bucket(Bucket=name)
-                self.s3.put_bucket_tagging(
-                    Bucket=name,
-                    Tagging={
-                        "TagSet": [{"Key": OWNER_TAG, "Value": self.resources["owner"]}]
-                    },
-                )
-            require_owner(name, self.bucket_info(name), self.resources["owner"])
+        missing_buckets = [
+            name for name, observed in buckets.items() if observed is None
+        ]
+        present_buckets = [
+            name for name, observed in buckets.items() if observed is not None
+        ]
+        for name in present_buckets:
+            require_owner(name, buckets[name], self.resources["owner"])
+        if missing_buckets:
+            with ThreadPoolExecutor(
+                max_workers=min(10, len(missing_buckets))
+            ) as executor:
+                list(executor.map(self._create_missing_bucket, missing_buckets))
         self.ensure_inputs_bucket_versioning()
         if self.resources["mode"] in {"test", "e2e"}:
             self._ensure_owned_bucket_versioning(
                 self.resources["buckets"]["MINIO_IMPORT_BUCKET"]
             )
         self.start_redis()
-        for part in ("data", "tmp"):
+        for part in ("data", "tmp", "cache", "logs"):
             state_path(self.root, self.resources["mode"], part).mkdir(
                 mode=0o700, parents=True, exist_ok=True
             )
@@ -1646,17 +2236,33 @@ class LocalResources:
                 timeout=180,
             )
             if result.returncode:
+                combined = "\n".join(
+                    part for part in (result.stdout, result.stderr) if part
+                )
+                log_path = append_private_log(
+                    self.resources,
+                    "alembic",
+                    combined or f"alembic exited with code {result.returncode}",
+                )
+                redacted = redact_text(combined).strip()
+                detail = redacted.splitlines()[-1][:240] if redacted else None
+                message = f"独立数据库迁移失败，退出码 {result.returncode}；共享数据库未被迁移"
+                if detail:
+                    message = f"{message}：{detail}"
                 raise WorktreeError(
-                    f"独立数据库迁移失败，退出码 {result.returncode}；共享数据库未被迁移"
+                    message,
+                    code="migration_failed",
+                    detail=detail,
+                    log_path=str(log_path),
+                    next_actions=[
+                        f"pnpm dev:worktree -- logs --mode {self.resources['mode']} --service alembic"
+                    ],
                 )
         validate_revisions(revisions, heads, asyncio.run(self.revisions()), skip=True)
         if os.environ.get("AAP_PRIVATE_FIXTURE_RASTER_OWNER"):
             asyncio.run(_verified_database(self.environment()))
-        asyncio.run(self.grant_runtime())
-        asyncio.run(self.grant_jobs_recovery())
-        asyncio.run(self.verify_runtime_login())
-        asyncio.run(self.prepare_assets_worker_roles())
-        if self.resources["mode"] in {"test", "e2e"}:
+        asyncio.run(self._finalize_database_grants())
+        if self._should_prepare_fixture_store(with_fixture_store):
             from fixture_suite_coordinator import prepare_worktree_store
 
             self._fixture_overrides = asyncio.run(
@@ -1832,15 +2438,45 @@ class LocalResources:
     def stop_redis(self) -> None:
         observed = self.redis_info()
         if (
-            require_owner(
+            not require_owner(
                 self.resources["redis_name"], observed, self.resources["owner"]
             )
-            and observed["running"]
+            or not observed["running"]
         ):
-            docker("stop", self.resources["redis_name"])
-            verified = self.redis_info()
-            if verified and verified["running"]:
-                raise WorktreeError("独立 Redis 停止未能验证")
+            return
+        if observed.get("backend") == "native":
+            record = read_state(self._redis_process_path())
+            descriptor = open_pidfd(record["pid"])
+            try:
+                if process_matches(record, record["binary"]):
+                    try:
+                        pidfd_send_signal(descriptor, signal.SIGTERM)
+                    except ProcessLookupError:
+                        return
+            finally:
+                os.close(descriptor)
+            proc = _NATIVE_REDIS_PROCESSES.pop(record["pid"], None)
+            if proc is not None:
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+            deadline = time.monotonic() + 10
+            while (
+                process_matches(record, record["binary"])
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.05)
+            if process_matches(record, record["binary"]):
+                raise WorktreeError(
+                    "原生 Redis 未在 10 秒内停止；保留进程记录",
+                    code="redis_stop_timeout",
+                )
+            return
+        docker("stop", self.resources["redis_name"])
+        verified = self.redis_info()
+        if verified and verified["running"]:
+            raise WorktreeError("独立 Redis 停止未能验证")
 
     def _fixture_native_supervisor_closed(self, directory):
         evidence = {
@@ -2548,11 +3184,17 @@ class LocalResources:
             inference.finish_destroy()
         asyncio.run(self.owned_runtime_role("drop"))
         self.manage_worker_roles("drop")
+        redis_observed = (
+            self.redis_info() if prepared.storage != "raster_provider_retired" else None
+        )
         if prepared.storage != "raster_provider_retired" and require_owner(
-            self.resources["redis_name"], self.redis_info(), self.resources["owner"]
+            self.resources["redis_name"], redis_observed, self.resources["owner"]
         ):
             self.stop_redis()
-            docker("rm", self.resources["redis_name"])
+            if redis_observed.get("backend") == "native":
+                self._redis_process_path().unlink(missing_ok=True)
+            else:
+                docker("rm", self.resources["redis_name"])
             if self.redis_info() is not None:
                 raise WorktreeError("Redis 删除未能验证")
         prepared.phase = "services_removed"
@@ -2600,12 +3242,13 @@ class LocalResources:
             and self.redis_info() is not None
         ):
             raise WorktreeError("Raster Redis 退休身份发生变化；保留本地状态")
-        for part in ("data", "tmp", "redis"):
+        for part in ("data", "tmp", "redis", "cache", "logs"):
             directory = state_path(self.root, self.resources["mode"], part)
             if directory.exists():
                 shutil.rmtree(directory)
-        for purpose in ("runtime", *_JOBS_ROLE_PURPOSES):
+        for purpose in _ALL_OWNED_ROLE_PURPOSES:
             self._owned_role_path(purpose).unlink(missing_ok=True)
+        self._redis_process_path().unlink(missing_ok=True)
         state_path(self.root, self.resources["mode"], "resources.json").unlink(
             missing_ok=True
         )

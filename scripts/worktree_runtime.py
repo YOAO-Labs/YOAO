@@ -22,24 +22,43 @@ from urllib.request import urlopen
 from linux_pidfd import open_pidfd, pidfd_send_signal, process_children, waitid_pidfd
 
 from worktree_env import (
+    MODES,
     WorktreeError,
     application_environment,
     atomic_json,
     isolated_module_environment,
     frontend_environment,
     load_identity,
+    mode_logs_dir,
     read_state,
+    redact_text,
     state_path,
     topology,
     validate_launch_mode,
 )
 
+CLI_SCHEMA = "yoao-worktree-cli/v1"
 _WORKER_ROLES = (
     "worker",
     "maintenance_worker",
     "jobs_recovery_worker",
     "jobs_recovery_beat",
 )
+_DEV_SEED_EMAILS = ("admin", "pm", "qa", "anno", "viewer", "anno2", "anno3")
+_SERVICE_LOG_FILES = {
+    "api": "api.log",
+    "web": "web.log",
+    "worker": "worker.log",
+    "maintenance_worker": "maintenance_worker.log",
+    "jobs_recovery_worker": "jobs_recovery_worker.log",
+    "jobs_recovery_beat": "jobs_recovery_beat.log",
+    "supervisor": "supervisor.log",
+    "inference": "inference-owner.log",
+    "alembic": "alembic.log",
+    "runtime": "runtime.log",
+    "redis": "redis.log",
+}
+_LOG_SERVICES = ("all", *_SERVICE_LOG_FILES)
 
 
 def _recovery_broker_environment(environment: dict) -> dict:
@@ -160,14 +179,17 @@ def parse_arguments(argv: list[str]):
             "up",
             "init",
             "doctor",
+            "status",
+            "logs",
             "stop",
             "reset",
             "destroy",
             "exec",
+            "cleanup-scenario",
             "recover-inference",
         ),
     )
-    parser.add_argument("--mode", choices=("dev", "test", "e2e"))
+    parser.add_argument("--mode", choices=MODES)
     parser.add_argument(
         "--scenario",
         choices=("filtering",),
@@ -176,7 +198,18 @@ def parse_arguments(argv: list[str]):
     parser.add_argument(
         "--with-worker",
         action="store_true",
-        help="启动当前 checkout 的普通及数据库维护 worker，不启动 GPU 或 beat",
+        help="启动普通、维护及 Jobs 恢复 worker 与精简 Beat（不含 GPU 或完整定时任务）",
+    )
+    parser.add_argument(
+        "--with-fixture-store",
+        action="store_true",
+        help="在 test 模式显式拉起隔离 fixture-store Docker MinIO",
+    )
+    parser.add_argument(
+        "--redis-backend",
+        choices=("auto", "native", "docker"),
+        default=None,
+        help="独立 Redis 后端（默认 auto：dev/test 优先宿主机 redis-server，否则 Docker）",
     )
     parser.add_argument(
         "--skip-migrations",
@@ -194,13 +227,61 @@ def parse_arguments(argv: list[str]):
     parser.add_argument("--api-port", type=int, default=8100)
     parser.add_argument("--web-port", type=int, default=3100)
     parser.add_argument(
+        "-d",
+        "--detach",
+        action="store_true",
+        help="后台启动 up 并等待服务就绪后返回（日志写入 .worktree/<mode>/logs/）",
+    )
+    parser.add_argument(
+        "--ready-timeout",
+        type=int,
+        default=90,
+        help="up --detach 等待服务就绪的超时秒数（默认 90）",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="以稳定 JSON 结构输出结果与错误（适合 Agent/自动化脚本）",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="在 status/doctor 中同时查看 dev、test 与 e2e 模式",
+    )
+    parser.add_argument(
+        "--service",
+        choices=_LOG_SERVICES,
+        default="all",
+        help="logs 命令选择的服务（默认 all）",
+    )
+    parser.add_argument(
+        "--lines",
+        type=int,
+        default=80,
+        help="logs 命令每个服务返回的末尾行数（默认 80）",
+    )
+    parser.add_argument(
+        "--follow",
+        action="store_true",
+        help="logs 命令持续跟踪新增日志（不支持与 --json 同用）",
+    )
+    parser.add_argument(
         "--finish-drain",
         action="store_true",
         help="仅在原推理 owner 已完成排空且责任已结算时结束该 owner",
     )
+    parser.add_argument(
+        "--_detached-child",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     options = parser.parse_args(argv)
     if not all(1 <= port <= 65535 for port in (options.api_port, options.web_port)):
         parser.error("端口必须在 1–65535 范围内")
+    if options.ready_timeout < 5:
+        parser.error("--ready-timeout 必须 >= 5")
+    if options.lines < 1:
+        parser.error("--lines 必须 >= 1")
     if options.command == "exec" and not execute:
         parser.error("exec 必须使用 -- <command>")
     if options.command == "recover-inference":
@@ -212,17 +293,34 @@ def parse_arguments(argv: list[str]):
         parser.error("--finish-drain 只用于 recover-inference")
     if options.with_worker and options.command not in {"up", "exec"}:
         parser.error("--with-worker 只用于 up/exec")
+    if options.with_fixture_store and options.command not in {
+        "up",
+        "init",
+        "exec",
+        "reset",
+    }:
+        parser.error("--with-fixture-store 只用于 up/init/exec/reset")
     if options.skip_migrations and options.command not in {"up", "init", "exec"}:
         parser.error("--skip-migrations 只用于 up/init/exec")
+    if options.detach and options.command != "up":
+        parser.error("--detach 只用于 up")
+    if options.all and options.command not in {"status", "doctor"}:
+        parser.error("--all 只用于 status/doctor")
+    if options.follow and options.command != "logs":
+        parser.error("--follow 只用于 logs")
+    if options.follow and options.json:
+        parser.error("logs --follow 不能与 --json 同时使用")
     options.mode = options.mode or (
         "e2e"
-        if options.command == "recover-inference"
+        if options.command in {"recover-inference", "cleanup-scenario"}
         else "test"
         if options.command == "exec"
         else "dev"
     )
-    if options.command == "recover-inference" and options.mode != "e2e":
-        parser.error("recover-inference 只用于 e2e")
+    if options.command in {"recover-inference", "cleanup-scenario"} and (
+        options.mode != "e2e"
+    ):
+        parser.error(f"{options.command} 只用于 e2e")
     if options.retire_finished_bootstrap and (
         options.command not in {"doctor", "destroy"} or options.mode != "test"
     ):
@@ -527,11 +625,53 @@ def safe_error(exc: BaseException) -> str:
         return f"{exc.message}: " + "；".join(
             safe_error(item) for item in exc.exceptions
         )
-    return (
-        str(exc)
-        if isinstance(exc, WorktreeError)
-        else f"{type(exc).__name__}（请检查本机依赖/权限；连接凭据不输出）"
+    if isinstance(exc, WorktreeError):
+        return redact_text(str(exc))
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"子进程超时（{exc.timeout}s）"
+    if isinstance(exc, OSError):
+        return f"{type(exc).__name__}（errno={exc.errno}：{redact_text(exc.strerror or '')}）"
+    reason = getattr(exc, "reason", None)
+    if type(exc).__name__ == "FixtureSetupRefused" and isinstance(reason, str):
+        return f"FixtureSetupRefused（{redact_text(reason)}）"
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict) and isinstance(response.get("Error"), dict):
+        code = response["Error"].get("Code", "unknown")
+        operation = getattr(exc, "operation_name", "S3")
+        return f"{type(exc).__name__}（{operation}: {code}）"
+    return f"{type(exc).__name__}（请检查本机依赖/权限；连接凭据不输出）"
+
+
+def error_envelope(
+    exc: BaseException,
+    *,
+    command: str | None = None,
+    mode: str | None = None,
+) -> dict:
+    """Build a structured, credential-free CLI error object for --json callers."""
+    code = getattr(exc, "code", None) if isinstance(exc, WorktreeError) else None
+    detail = getattr(exc, "detail", None) if isinstance(exc, WorktreeError) else None
+    log_path = (
+        getattr(exc, "log_path", None) if isinstance(exc, WorktreeError) else None
     )
+    next_actions = (
+        list(getattr(exc, "next_actions", [])) if isinstance(exc, WorktreeError) else []
+    )
+    if not code:
+        code = type(exc).__name__
+    return {
+        "schema": CLI_SCHEMA,
+        "ok": False,
+        "command": command,
+        "mode": mode,
+        "error": {
+            "code": code,
+            "message": safe_error(exc),
+            "detail": redact_text(detail) if isinstance(detail, str) else None,
+            "log_path": log_path,
+            "next_actions": next_actions,
+        },
+    }
 
 
 def http_ready(port: int, path: str = "/") -> bool:
@@ -544,11 +684,207 @@ def http_ready(port: int, path: str = "/") -> bool:
         return False
 
 
+def _urls_for_services(services: dict, *, api_host: str = "127.0.0.1") -> dict:
+    api_port = services.get("apiPort")
+    web_port = services.get("webPort")
+    return {
+        "web": f"http://{api_host}:{web_port}" if web_port else None,
+        "api": f"http://{api_host}:{api_port}" if api_port else None,
+        "api_docs": f"http://{api_host}:{api_port}/docs" if api_port else None,
+        "login": f"http://{api_host}:{web_port}/login" if web_port else None,
+    }
+
+
+def _tail_lines(path: Path, lines: int) -> list[str]:
+    if not path.is_file() or path.is_symlink():
+        return []
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    return [redact_text(line) for line in raw.splitlines()[-lines:]]
+
+
+def _filtering_child_environment(environment: dict) -> dict:
+    return {
+        **application_environment(environment),
+        "PLAYWRIGHT_E2E_DATABASE_URL": environment["PLAYWRIGHT_E2E_DATABASE_URL"],
+    }
+
+
+async def _dev_seed_users_present(database_url: str) -> bool:
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(
+        database_url,
+        poolclass=NullPool,
+        hide_parameters=True,
+        connect_args={"timeout": 5, "command_timeout": 5},
+    )
+    try:
+        async with engine.connect() as connection:
+            count = await connection.scalar(
+                text(
+                    "SELECT count(DISTINCT email) FROM public.users WHERE email = ANY(:emails)"
+                ),
+                {"emails": list(_DEV_SEED_EMAILS)},
+            )
+            return count == len(_DEV_SEED_EMAILS)
+    except Exception:
+        return False
+    finally:
+        await engine.dispose()
+
+
+def _scenario_summary(resources: dict) -> dict | None:
+    manifest = state_path(
+        Path(resources["root"]), resources["mode"], "data", "filtering.json"
+    )
+    if not manifest.exists():
+        return None
+    try:
+        document = read_state(manifest)
+    except WorktreeError:
+        return {
+            "name": "filtering",
+            "state": "corrupted",
+            "manifest_path": str(manifest),
+        }
+    return {
+        "name": "filtering",
+        "state": document.get("state"),
+        "manifest_path": str(manifest),
+        "guide": document.get("guide"),
+    }
+
+
+def status_report(root: Path, identity: dict, mode: str) -> dict:
+    """Fast local-only mode status without S3, Postgres, or Alembic graph probes."""
+    resources = topology(root, identity, mode)
+    directory = Path(resources["directory"])
+    manifest_exists = state_path(root, mode, "resources.json").exists()
+    logs_dir = mode_logs_dir(resources)
+    record = None
+    record_error = None
+    try:
+        record = session_record(resources)
+    except WorktreeError as exc:
+        record_error = safe_error(exc)
+    script = str(root / "scripts/worktree_runtime.py")
+    running = bool(record and process_matches(record, script))
+    processes = []
+    services = None
+    api_http = False
+    web_http = False
+    if running and record is not None:
+        processes = [
+            {**child, "alive": process_matches(child, str(root))}
+            for child in record.get("children", [])
+        ]
+        service_path = state_path(root, mode, "services.json")
+        if service_path.exists():
+            try:
+                candidate = read_state(service_path)
+            except WorktreeError:
+                candidate = {}
+            if candidate.get("supervisorPid") in [
+                child["pid"] for child in processes if child["alive"]
+            ]:
+                services = candidate
+                api_http = http_ready(services.get("apiPort"), "/health/db")
+                web_http = http_ready(services.get("webPort"))
+    redis_status = None
+    redis_path = state_path(root, mode, "redis-process.json")
+    if redis_path.exists():
+        try:
+            redis_record = read_state(redis_path)
+            alive = process_matches(redis_record, redis_record.get("binary", ""))
+            redis_status = {
+                "backend": "native",
+                "running": alive,
+                "port": redis_record.get("port") if alive else None,
+            }
+        except WorktreeError:
+            redis_status = {
+                "backend": "native",
+                "running": False,
+                "error": "invalid_record",
+            }
+    scenario = _scenario_summary(resources)
+    state = "uninitialized" if not manifest_exists else "stopped"
+    if running:
+        state = (
+            "running"
+            if (services and api_http and web_http) or record.get("command") == "exec"
+            else "starting"
+        )
+    workers = {
+        role: (
+            record.get(role, "not requested") if running and record else "not requested"
+        )
+        for role in _WORKER_ROLES
+    }
+    next_actions = []
+    if not manifest_exists:
+        next_actions.append(f"pnpm dev:worktree -- init --mode {mode}")
+    elif not running:
+        next_actions.append(f"pnpm dev:worktree -- up --mode {mode} --detach --json")
+    else:
+        next_actions.append(f"pnpm dev:worktree -- stop --mode {mode}")
+    healthy = bool(
+        manifest_exists and not record_error and (not running or state == "running")
+    )
+    return {
+        "schema": CLI_SCHEMA,
+        "ok": True,
+        "initialized": True,
+        "provisioned": manifest_exists,
+        "mode": mode,
+        "id": resources["id"],
+        "confirmation": resources["confirmation"],
+        "directory": str(directory),
+        "state": state,
+        "running": running,
+        "healthy": healthy,
+        "command": record.get("command") if running and record else None,
+        "worker_requested": bool(record.get("worker_requested"))
+        if running and record
+        else False,
+        "workers": workers,
+        "redis": redis_status,
+        "services": services,
+        "urls": _urls_for_services(services) if services else None,
+        "api_http": api_http if services else None,
+        "web_http": web_http if services else None,
+        "scenario": (
+            {
+                "name": scenario["name"],
+                "state": scenario["state"],
+                "manifest_path": scenario["manifest_path"],
+            }
+            if scenario
+            else None
+        ),
+        "logs": {"dir": str(logs_dir), "exists": logs_dir.is_dir()},
+        "processes": processes,
+        "error": record_error,
+        "next_actions": next_actions,
+    }
+
+
 def diagnose(backend) -> dict:
     from worktree_resources import migration_graph
 
     resources = backend.resources
-    report = {"initialized": True, "resources": resources, "checks": {}, "errors": []}
+    logs_dir = mode_logs_dir(resources)
+    report = {
+        "schema": CLI_SCHEMA,
+        "initialized": True,
+        "resources": resources,
+        "checks": {},
+        "errors": [],
+        "logs": {"dir": str(logs_dir), "exists": logs_dir.is_dir()},
+        "next_actions": [],
+    }
     checks = report["checks"]
 
     def check(name, operation):
@@ -558,15 +894,19 @@ def diagnose(backend) -> dict:
             checks[name] = None
             report["errors"].append(f"{name}: {safe_error(exc)}")
 
-    check("database", lambda: asyncio.run(backend.database()))
-    check("runtime_role", lambda: asyncio.run(backend.owned_runtime_role()))
+    pg_state = None
+    try:
+        pg_state = asyncio.run(backend._inspect_postgres_batch())
+        checks["database"] = pg_state["database"]
+        checks["runtime_role"] = pg_state["runtime_role"]
+        checks["worker_roles"] = pg_state["worker_roles"]
+    except Exception as exc:
+        checks["database"] = None
+        checks["runtime_role"] = None
+        checks["worker_roles"] = None
+        report["errors"].append(f"database: {safe_error(exc)}")
     check("redis", backend.redis_info)
-    check(
-        "buckets",
-        lambda: {
-            name: backend.bucket_info(name) for name in resources["buckets"].values()
-        },
-    )
+    check("buckets", backend.inspect_buckets)
     if (
         backend.code_root / "apps/api/app/vendor/TrackEval/trackeval_metrics/metrics.py"
     ).is_file():
@@ -619,6 +959,21 @@ def diagnose(backend) -> dict:
         check("redis_ping", ping)
     else:
         report["errors"].append("独立 Redis 未运行；init/up 会启动它")
+    scenario = _scenario_summary(resources)
+    if scenario is not None:
+        checks["scenario"] = {
+            "name": scenario["name"],
+            "state": scenario["state"],
+            "manifest_path": scenario["manifest_path"],
+        }
+    if resources["mode"] in {"test", "e2e"}:
+        store_manifest = state_path(
+            Path(resources["root"]), resources["mode"], "fixture-store-owner.json"
+        )
+        checks["fixture_store"] = {
+            "present": store_manifest.exists(),
+            "manifest_path": str(store_manifest),
+        }
     check("session", lambda: session_record(resources))
     record = checks["session"]
     script = str(backend.code_root / "scripts/worktree_runtime.py")
@@ -665,6 +1020,7 @@ def diagnose(backend) -> dict:
                 child["pid"] for child in report["processes"] if child["alive"]
             ]:
                 report["services"] = services
+                report["urls"] = _urls_for_services(services)
                 checks["api_http"] = http_ready(services.get("apiPort"), "/health/db")
                 checks["web_http"] = http_ready(services.get("webPort"))
                 if not checks["api_http"] or not checks["web_http"]:
@@ -679,14 +1035,36 @@ def diagnose(backend) -> dict:
                 report["errors"].append(f"{role} 尚未确认注册")
         if any(not child["alive"] for child in report["processes"]):
             report["errors"].append("部分子进程已经退出")
+    if isinstance(checks.get("session"), dict) and "children" in checks["session"]:
+        checks["session"] = {
+            key: value for key, value in checks["session"].items() if key != "children"
+        }
     graph = checks.get("migration_graph")
     if graph:
         checks["migration_graph"] = {"revision_count": len(graph[0]), "heads": graph[1]}
     report["healthy"] = not report["errors"]
+    report["ok"] = report["healthy"]
+    if not report["healthy"]:
+        if (
+            checks.get("database") is None
+            or not redis_info
+            or not redis_info.get("running")
+        ):
+            report["next_actions"].append(
+                f"pnpm dev:worktree -- init --mode {resources['mode']}"
+            )
+        if report["running"]:
+            report["next_actions"].append(
+                f"pnpm dev:worktree -- logs --mode {resources['mode']}"
+            )
+    elif not report["running"]:
+        report["next_actions"].append(
+            f"pnpm dev:worktree -- up --mode {resources['mode']} --detach --json"
+        )
     return report
 
 
-def stop_environment(backend) -> None:
+def stop_environment(backend, *, quiet: bool = False) -> None:
     resources = backend.resources
     record = session_record(resources)
     script = str(backend.code_root / "scripts/worktree_runtime.py")
@@ -716,7 +1094,8 @@ def stop_environment(backend) -> None:
                 backend, code_root=backend.code_root
             ).assert_stopped()
         backend.stop_redis()
-    print("[dev:worktree] 本环境已停止，数据库和对象数据保留")
+    if not quiet:
+        print("[dev:worktree] 本环境已停止，数据库和对象数据保留")
 
 
 def reject_orphans(backend, *, allow_inference=False) -> None:
@@ -981,7 +1360,10 @@ def run_processes(
     }
     try:
         if fixture_inference is None:
-            backend.prepare(skip_migrations=options.skip_migrations)
+            backend.prepare(
+                skip_migrations=options.skip_migrations,
+                with_fixture_store=True if options.with_fixture_store else None,
+            )
             if needs_fixture_inference:
                 asyncio.run(backend.prepare_fixture_inference_database())
         else:
@@ -1057,6 +1439,14 @@ def run_processes(
             }
             environment["DEBUG"] = "false"
 
+        log_dir = (
+            mode_logs_dir(resources)
+            if options._detached_child and options.command == "up"
+            else None
+        )
+        if log_dir is not None:
+            log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
         def launch(
             command,
             label,
@@ -1065,18 +1455,35 @@ def run_processes(
             child_environment=None,
             private_environment=None,
             pass_fds=(),
+            log_name=None,
         ):
             if canonical_e2e:
                 record["phase"] = "admitting"
                 atomic_json(record_path, record)
-            child = subprocess.Popen(
-                command,
-                cwd=cwd,
-                env=environment if child_environment is None else child_environment,
-                stdin=subprocess.PIPE if private_environment is not None else None,
-                start_new_session=True,
-                pass_fds=pass_fds,
-            )
+            log_fd = None
+            try:
+                if log_dir is not None and log_name:
+                    log_fd = os.open(
+                        log_dir / f"{log_name}.log",
+                        os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW,
+                        0o600,
+                    )
+                    os.fchmod(log_fd, 0o600)
+                child = subprocess.Popen(
+                    command,
+                    cwd=cwd,
+                    env=environment if child_environment is None else child_environment,
+                    stdin=subprocess.PIPE
+                    if private_environment is not None
+                    else (subprocess.DEVNULL if log_fd is not None else None),
+                    stdout=log_fd,
+                    stderr=log_fd,
+                    start_new_session=True,
+                    pass_fds=pass_fds,
+                )
+            finally:
+                if log_fd is not None:
+                    os.close(log_fd)
             children.append(child)
             if canonical_e2e and stopping:
                 retain_consumers(f"signal_{stop_signal}")
@@ -1143,12 +1550,8 @@ def run_processes(
                 [sys.executable, str(root / "scripts/worktree_filtering.py")],
                 "scenario",
                 root / "apps/api",
-                child_environment={
-                    **application_environment(environment),
-                    "PLAYWRIGHT_E2E_DATABASE_URL": environment[
-                        "PLAYWRIGHT_E2E_DATABASE_URL"
-                    ],
-                },
+                child_environment=_filtering_child_environment(environment),
+                log_name="runtime",
             )
             while seed.poll() is None and not stopping:
                 time.sleep(0.1)
@@ -1165,7 +1568,11 @@ def run_processes(
             acceptance_path = str(state_path(root, "e2e", "data", "filtering.json"))
             record["scenario"] = options.scenario
             atomic_json(record_path, record)
-        elif options.mode == "dev" and options.command == "up":
+        elif (
+            options.mode == "dev"
+            and options.command == "up"
+            and not asyncio.run(_dev_seed_users_present(environment["DATABASE_URL"]))
+        ):
             seed = launch(
                 [
                     sys.executable,
@@ -1176,6 +1583,7 @@ def run_processes(
                 "dev-seed",
                 root / "apps/api",
                 child_environment=application_environment(environment),
+                log_name="runtime",
             )
             while seed.poll() is None and not stopping:
                 time.sleep(0.1)
@@ -1198,122 +1606,141 @@ def run_processes(
             recovery_database = dispatch_url.replace(
                 "postgresql://", "postgresql+asyncpg://", 1
             )
+            worker_specs = (
+                (
+                    "worker",
+                    "",
+                    "default,media,cleanup,audit,export,image-pyramid,ml.cpu",
+                    environment["DATABASE_URL"],
+                    (
+                        "app.workers.audit.persist_audit_entry",
+                        "app.workers.tasks.batch_predict",
+                    ),
+                ),
+                (
+                    "maintenance_worker",
+                    "-maintenance",
+                    "maintenance",
+                    environment["MIGRATION_DATABASE_URL"],
+                    ("app.workers.audit_partition.ensure_future_audit_partitions",),
+                ),
+                (
+                    "jobs_recovery_worker",
+                    "-jobs-recovery",
+                    "jobs.recovery",
+                    recovery_database,
+                    ("app.workers.jobs_dispatch.recover_job_dispatches",),
+                ),
+            )
+            pending: dict[str, dict] = {}
+            for role, suffix, queues, database_url, required_tasks in worker_specs:
+                worker_name = (
+                    f"worktree-{resources['id']}-{resources['mode']}{suffix}@local"
+                )
+                if role == "jobs_recovery_worker":
+                    worker_environment = {
+                        **broker_env,
+                        "JOBS_DISPATCH_DATABASE_URL": dispatch_url,
+                        "JOBS_PUBLICATION_DATABASE_URL": environment[
+                            "JOBS_PUBLICATION_DATABASE_URL"
+                        ],
+                    }
+                else:
+                    worker_environment = application_environment(environment)
+                    if role == "worker":
+                        worker_environment.update(backend.assets_worker_environment())
+                        roles = Path(environment["YOAO_DATA_DIR"]) / "capabilities"
+                        worker_environment.update(
+                            YOAO_SCHEDULE_CAP_FILE=str(roles / "schedule/schedule.cap"),
+                            YOAO_CHANNEL_CAP_FILE=str(roles / "channel/channel.cap"),
+                            YOAO_NOTIFICATION_KEY_FILE=str(
+                                roles / "notification/notification.key"
+                            ),
+                        )
+                    if role == "maintenance_worker" or ai_request_worker:
+                        worker_environment["JOBS_PUBLICATION_DATABASE_URL"] = ""
+                worker = launch(
+                    [
+                        sys.executable,
+                        "-m",
+                        "celery",
+                        "-A",
+                        "app.workers.celery_app",
+                        "worker",
+                        "--pool=solo",
+                        "--concurrency=1",
+                        "--loglevel=WARNING",
+                        f"--hostname={worker_name}",
+                        f"--queues={queues}",
+                    ],
+                    role,
+                    root / "apps/api",
+                    child_environment={
+                        **worker_environment,
+                        "YOAO_SUPERVISOR_SERVICE": role,
+                        "DATABASE_URL": database_url,
+                    },
+                    log_name=role,
+                )
+                pending[worker_name] = {
+                    "role": role,
+                    "queues": queues,
+                    "required_tasks": required_tasks,
+                    "process": worker,
+                }
             client = Celery(
                 "worktree_readiness", broker=broker_env["CELERY_BROKER_URL"]
             )
             try:
-                for role, suffix, queues, database_url, required_tasks in (
-                    (
-                        "worker",
-                        "",
-                        "default,media,cleanup,audit,export,image-pyramid,ml.cpu",
-                        environment["DATABASE_URL"],
-                        (
-                            "app.workers.audit.persist_audit_entry",
-                            "app.workers.tasks.batch_predict",
-                        ),
-                    ),
-                    (
-                        "maintenance_worker",
-                        "-maintenance",
-                        "maintenance",
-                        environment["MIGRATION_DATABASE_URL"],
-                        ("app.workers.audit_partition.ensure_future_audit_partitions",),
-                    ),
-                    (
-                        "jobs_recovery_worker",
-                        "-jobs-recovery",
-                        "jobs.recovery",
-                        recovery_database,
-                        ("app.workers.jobs_dispatch.recover_job_dispatches",),
-                    ),
-                ):
-                    worker_name = (
-                        f"worktree-{resources['id']}-{resources['mode']}{suffix}@local"
-                    )
-                    if role == "jobs_recovery_worker":
-                        worker_environment = {
-                            **broker_env,
-                            "JOBS_DISPATCH_DATABASE_URL": dispatch_url,
-                            "JOBS_PUBLICATION_DATABASE_URL": environment[
-                                "JOBS_PUBLICATION_DATABASE_URL"
-                            ],
-                        }
-                    else:
-                        worker_environment = application_environment(environment)
-                        if role == "worker":
-                            worker_environment.update(
-                                backend.assets_worker_environment()
+                deadline = time.monotonic() + 60
+                while pending and not stopping and time.monotonic() < deadline:
+                    for worker_name, spec in list(pending.items()):
+                        if child_status(spec["process"]) is not None:
+                            raise WorktreeError(
+                                f"本工作树 {spec['role']} 在注册前退出",
+                                code="worker_exit",
+                                log_path=str(log_dir / f"{spec['role']}.log")
+                                if log_dir
+                                else None,
+                                next_actions=[
+                                    f"pnpm dev:worktree -- logs --mode {resources['mode']} --service {spec['role']}"
+                                ],
                             )
-                            roles = Path(environment["YOAO_DATA_DIR"]) / "capabilities"
-                            worker_environment.update(
-                                YOAO_SCHEDULE_CAP_FILE=str(
-                                    roles / "schedule/schedule.cap"
-                                ),
-                                YOAO_CHANNEL_CAP_FILE=str(
-                                    roles / "channel/channel.cap"
-                                ),
-                                YOAO_NOTIFICATION_KEY_FILE=str(
-                                    roles / "notification/notification.key"
-                                ),
-                            )
-                        if role == "maintenance_worker" or ai_request_worker:
-                            worker_environment["JOBS_PUBLICATION_DATABASE_URL"] = ""
-                    worker = launch(
-                        [
-                            sys.executable,
-                            "-m",
-                            "celery",
-                            "-A",
-                            "app.workers.celery_app",
-                            "worker",
-                            "--pool=solo",
-                            "--concurrency=1",
-                            "--loglevel=WARNING",
-                            f"--hostname={worker_name}",
-                            f"--queues={queues}",
-                        ],
-                        role,
-                        root / "apps/api",
-                        child_environment={
-                            **worker_environment,
-                            "YOAO_SUPERVISOR_SERVICE": role,
-                            "DATABASE_URL": database_url,
-                        },
+                    inspector = client.control.inspect(
+                        destination=list(pending), timeout=0.5
                     )
-                    deadline = time.monotonic() + 60
-                    ready = False
-                    while (
-                        child_status(worker) is None
-                        and not stopping
-                        and time.monotonic() < deadline
-                    ):
-                        inspector = client.control.inspect(
-                            destination=[worker_name], timeout=1
-                        )
-                        registered = inspector.registered() or {}
-                        active = inspector.active_queues() or {}
-                        if set(required_tasks).issubset(
+                    registered = inspector.registered() or {}
+                    active = inspector.active_queues() or {}
+                    for worker_name in list(pending):
+                        spec = pending[worker_name]
+                        if set(spec["required_tasks"]).issubset(
                             registered.get(worker_name, [])
                         ) and worker_queues_match(
-                            worker_name, queues, active.get(worker_name, [])
+                            worker_name, spec["queues"], active.get(worker_name, [])
                         ):
-                            ready = True
-                            break
-                    if not ready:
-                        raise WorktreeError(
-                            f"本工作树 {role} 未就绪；请检查注册任务与队列，不会复用共享 worker"
-                        )
-                    record[role] = worker_name
-                    handle = process_handle(worker.pid, str(root))
-                    if not handle:
-                        raise WorktreeError(f"{role} 在注册后退出")
-                    register_child(record, handle, role)
-                    atomic_json(record_path, record)
-                    print(
-                        f"[dev:worktree] {role} 已注册：{worker_name}（PID {worker.pid}；"
-                        f"队列 {queues}；任务 {', '.join(required_tasks)}）",
-                        flush=True,
+                            record[spec["role"]] = worker_name
+                            handle = process_handle(spec["process"].pid, str(root))
+                            if not handle:
+                                raise WorktreeError(f"{spec['role']} 在注册后退出")
+                            register_child(record, handle, spec["role"])
+                            atomic_json(record_path, record)
+                            print(
+                                f"[dev:worktree] {spec['role']} 已注册：{worker_name}"
+                                f"（PID {spec['process'].pid}；队列 {spec['queues']}；"
+                                f"任务 {', '.join(spec['required_tasks'])}）",
+                                flush=True,
+                            )
+                            del pending[worker_name]
+                    if pending and not stopping:
+                        time.sleep(0.1)
+                if pending and not stopping:
+                    missing = ", ".join(spec["role"] for spec in pending.values())
+                    raise WorktreeError(
+                        f"本工作树 worker 未就绪：{missing}；请检查注册任务与队列，不会复用共享 worker",
+                        code="worker_timeout",
+                        next_actions=[
+                            f"pnpm dev:worktree -- logs --mode {resources['mode']} --service worker"
+                        ],
                     )
             finally:
                 client.close()
@@ -1333,7 +1760,20 @@ def run_processes(
                 "jobs_recovery_beat",
                 root / "apps/api",
                 child_environment=broker_env,
+                log_name="jobs_recovery_beat",
             )
+            time.sleep(0.5)
+            if not stopping and child_status(beat) is not None:
+                raise WorktreeError(
+                    "jobs_recovery_beat 启动后立即退出",
+                    code="beat_exit",
+                    log_path=str(log_dir / "jobs_recovery_beat.log")
+                    if log_dir
+                    else None,
+                    next_actions=[
+                        f"pnpm dev:worktree -- logs --mode {resources['mode']} --service jobs_recovery_beat"
+                    ],
+                )
             record["jobs_recovery_beat"] = beat.pid
             atomic_json(record_path, record)
         if stopping:
@@ -1359,7 +1799,20 @@ def run_processes(
                 "--web-port",
                 str(options.web_port),
             ]
-            expression = f"import {{readFileSync}} from 'node:fs'; import {{runDevWorktree}} from {json.dumps(module)}; const apiEnvironment = JSON.parse(readFileSync(0, 'utf8')); await runDevWorktree({json.dumps(args)}, {{statePath: {json.dumps(state)}, acceptancePath: {json.dumps(acceptance_path)}, apiEnvironment}});"
+            supervisor_options = {
+                "statePath": state,
+                "acceptancePath": acceptance_path,
+                "logDir": str(log_dir) if log_dir is not None else None,
+                "quiet": bool(options._detached_child),
+                "mode": resources["mode"],
+                "minioProxyTarget": environment.get("MINIO_PROXY_TARGET"),
+            }
+            expression = (
+                "import {readFileSync} from 'node:fs'; "
+                f"import {{runDevWorktree}} from {json.dumps(module)}; "
+                "const apiEnvironment = JSON.parse(readFileSync(0, 'utf8')); "
+                f"await runDevWorktree({json.dumps(args)}, {{...{json.dumps(supervisor_options)}, apiEnvironment}});"
+            )
             supervisor_environment = frontend_environment(environment)
             private_environment = application_environment(environment)
         supervisor = launch(
@@ -1373,6 +1826,7 @@ def run_processes(
                 if supervisor_receipt_writer is None
                 else (supervisor_receipt_writer,)
             ),
+            log_name="supervisor",
         )
         while child_status(supervisor) is None and not stopping:
             if (
@@ -1456,16 +1910,25 @@ def run_processes(
                 record["phase"] = "completed"
                 record["supervisor_reaped"] = True
                 atomic_json(record_path, record)
-            if (
-                inference is not None
-                and not record.get("unsettled_consumers")
-                and (
+            children_exited = all(child.returncode is not None for child in children)
+            if inference is not None and not record.get("unsettled_consumers"):
+                if options.scenario and not canonical_e2e and children_exited:
+                    filtering_manifest = state_path(
+                        Path(resources["root"]),
+                        resources["mode"],
+                        "data",
+                        "filtering.json",
+                    )
+                    if filtering_manifest.exists():
+                        inference.pause()
+                    else:
+                        inference.close()
+                elif (
                     boundary_proven
                     or (not canonical_e2e and not children)
                     or (not children and record.get("phase") == "prelaunch")
-                )
-            ):
-                inference.close()
+                ):
+                    inference.close()
         except BaseException as error:
             cleanup_error = error
         finally:
@@ -1512,11 +1975,355 @@ def run_processes(
             raise cleanup_error
 
 
+def _cleanup_manual_scenario(backend, root: Path) -> bool:
+    """Clean a preserved manual filtering scenario using its owned fixture authority."""
+    filtering_path = state_path(root, "e2e", "data", "filtering.json")
+    if not filtering_path.exists():
+        return False
+    from fixture_inference_services import FixtureInferenceServices
+
+    backend.start_redis()
+    base_env = backend.environment()
+    store_env = asyncio.run(backend.reattach_fixture_store(base_env))
+    backend._fixture_overrides = store_env
+    inference = FixtureInferenceServices(backend, code_root=root)
+    inference.start()
+    cleaned = False
+    try:
+        environment = {
+            **backend.environment(),
+            **inference.verified_selection(backend.resources, code_root=root),
+            "DEBUG": "false",
+        }
+        result = subprocess.run(
+            [sys.executable, str(root / "scripts/worktree_filtering.py"), "--cleanup"],
+            cwd=root / "apps/api",
+            env=_filtering_child_environment(environment),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            detail = redact_text((result.stderr or result.stdout or "").strip())
+            summary = detail.splitlines()[-1][:240] if detail else None
+            message = "筛选验收数据清理失败"
+            if summary:
+                message = f"{message}：{summary}"
+            raise WorktreeError(message, code="scenario_cleanup_failed", detail=summary)
+        cleaned = True
+    finally:
+        if cleaned:
+            inference.close()
+        else:
+            inference.pause()
+    return True
+
+
+def _read_mode_logs(resources: dict, *, service: str, lines: int, follow: bool) -> dict:
+    logs_dir = mode_logs_dir(resources)
+    selected = list(_SERVICE_LOG_FILES) if service == "all" else [service]
+    if follow:
+        paths = [
+            (name, logs_dir / _SERVICE_LOG_FILES[name])
+            for name in selected
+            if (logs_dir / _SERVICE_LOG_FILES[name]).is_file()
+        ]
+        if not paths:
+            raise WorktreeError(
+                "未找到可跟踪的日志文件；先使用 up --detach 启动服务",
+                code="logs_missing",
+                next_actions=[
+                    f"pnpm dev:worktree -- up --mode {resources['mode']} --detach --json"
+                ],
+            )
+        positions: dict[str, int] = {}
+        for name, path in paths:
+            tail = _tail_lines(path, lines)
+            for line in tail:
+                print(f"[{name}] {line}", flush=True)
+            positions[name] = path.stat().st_size
+        try:
+            while True:
+                for name, path in paths:
+                    if not path.is_file():
+                        continue
+                    size = path.stat().st_size
+                    previous = positions.get(name, 0)
+                    if size < previous:
+                        previous = 0
+                    if size > previous:
+                        with path.open(
+                            "r", encoding="utf-8", errors="replace"
+                        ) as stream:
+                            stream.seek(previous)
+                            chunk = stream.read()
+                        for line in chunk.splitlines():
+                            print(f"[{name}] {redact_text(line)}", flush=True)
+                        positions[name] = size
+                time.sleep(0.25)
+        except KeyboardInterrupt:
+            return {"schema": CLI_SCHEMA, "ok": True}
+    entries = {}
+    for name in selected:
+        path = logs_dir / _SERVICE_LOG_FILES[name]
+        entries[name] = {
+            "path": str(path),
+            "exists": path.is_file(),
+            "lines": _tail_lines(path, lines) if path.is_file() else [],
+        }
+    return {
+        "schema": CLI_SCHEMA,
+        "ok": True,
+        "command": "logs",
+        "mode": resources["mode"],
+        "service": service,
+        "dir": str(logs_dir),
+        "logs": entries,
+    }
+
+
+def _collect_log_tail(
+    resources: dict, offset_supervisor: int = 0
+) -> tuple[str | None, str | None]:
+    logs_dir = mode_logs_dir(resources)
+    supervisor_log = logs_dir / "supervisor.log"
+    if supervisor_log.is_file():
+        with supervisor_log.open("r", encoding="utf-8", errors="replace") as stream:
+            stream.seek(offset_supervisor)
+            raw = redact_text(stream.read()).strip()
+        if raw:
+            return str(supervisor_log), raw.splitlines()[-1][:240]
+    for name in (
+        "api",
+        "web",
+        "worker",
+        "maintenance_worker",
+        "jobs_recovery_worker",
+        "jobs_recovery_beat",
+        "alembic",
+    ):
+        path = logs_dir / _SERVICE_LOG_FILES[name]
+        if path.is_file():
+            tail = _tail_lines(path, 5)
+            if tail:
+                return str(path), tail[-1][:240]
+    return (str(supervisor_log) if supervisor_log.exists() else None), None
+
+
+def _launch_detached_up(root: Path, resources: dict, options) -> dict:
+    with environment_lock(resources):
+        pass
+    logs_dir = mode_logs_dir(resources)
+    logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    supervisor_log = logs_dir / "supervisor.log"
+    offset = supervisor_log.stat().st_size if supervisor_log.is_file() else 0
+    command = [
+        sys.executable,
+        str(root / "scripts/worktree_runtime.py"),
+        "up",
+        "--mode",
+        options.mode,
+        "--api-port",
+        str(options.api_port),
+        "--web-port",
+        str(options.web_port),
+        "--_detached-child",
+    ]
+    if options.scenario:
+        command.extend(["--scenario", options.scenario])
+    if options.with_worker:
+        command.append("--with-worker")
+    if options.with_fixture_store:
+        command.append("--with-fixture-store")
+    if options.skip_migrations:
+        command.append("--skip-migrations")
+    if options.redis_backend:
+        command.extend(["--redis-backend", options.redis_backend])
+    log_fd = os.open(
+        supervisor_log,
+        os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        os.fchmod(log_fd, 0o600)
+        process = subprocess.Popen(
+            command,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fd,
+            stderr=log_fd,
+            start_new_session=True,
+        )
+    finally:
+        os.close(log_fd)
+    deadline = time.monotonic() + options.ready_timeout
+    record_path = state_path(root, resources["mode"], "run.json")
+    service_path = state_path(root, resources["mode"], "services.json")
+    while time.monotonic() < deadline:
+        exit_code = process.poll()
+        if exit_code is not None:
+            log_path, detail = _collect_log_tail(resources, offset)
+            message = f"后台启动失败（退出码 {exit_code}）"
+            if detail:
+                message = f"{message}：{detail}"
+            raise WorktreeError(
+                message,
+                code="up_failed",
+                detail=detail,
+                log_path=log_path,
+                next_actions=[
+                    f"pnpm dev:worktree -- logs --mode {options.mode}",
+                    f"pnpm dev:worktree -- doctor --mode {options.mode} --json",
+                ],
+            )
+        if record_path.exists() and service_path.exists():
+            try:
+                record = read_state(record_path)
+                services = read_state(service_path)
+            except WorktreeError:
+                time.sleep(0.2)
+                continue
+            workers_ready = not options.with_worker or all(
+                record.get(role) for role in _WORKER_ROLES
+            )
+            if (
+                record.get("pid") == process.pid
+                and workers_ready
+                and http_ready(services.get("apiPort"), "/health/db")
+                and http_ready(services.get("webPort"))
+            ):
+                urls = _urls_for_services(services)
+                scenario = _scenario_summary(resources)
+                accounts = (
+                    scenario["guide"]["accounts"]
+                    if scenario and isinstance(scenario.get("guide"), dict)
+                    else (
+                        [
+                            {"email": email, "password": "123456"}
+                            for email in _DEV_SEED_EMAILS
+                        ]
+                        if options.mode == "dev"
+                        else []
+                    )
+                )
+                return {
+                    "schema": CLI_SCHEMA,
+                    "ok": True,
+                    "command": "up",
+                    "detached": True,
+                    "mode": options.mode,
+                    "state": "running",
+                    "pid": process.pid,
+                    "resources": resources,
+                    "confirmation": resources["confirmation"],
+                    "urls": urls,
+                    "ports": {
+                        "api": services.get("apiPort"),
+                        "web": services.get("webPort"),
+                    },
+                    "proxies": {
+                        "api": urls["api"],
+                        "ws": urls["api"].replace("http://", "ws://", 1)
+                        if urls["api"]
+                        else None,
+                        "minio": services.get("minioProxyTarget"),
+                    },
+                    "workers": {
+                        role: record.get(role, "not requested")
+                        for role in _WORKER_ROLES
+                    },
+                    "accounts": accounts,
+                    "scenario": scenario,
+                    "logs": {
+                        "dir": str(logs_dir),
+                        "files": {
+                            name: str(logs_dir / filename)
+                            for name, filename in _SERVICE_LOG_FILES.items()
+                            if (logs_dir / filename).exists()
+                        },
+                    },
+                    "status_command": f"pnpm dev:worktree -- status --mode {options.mode} --json",
+                    "doctor_command": f"pnpm dev:worktree -- doctor --mode {options.mode} --json",
+                    "logs_command": f"pnpm dev:worktree -- logs --mode {options.mode}",
+                    "stop_command": f"pnpm dev:worktree -- stop --mode {options.mode} --json",
+                }
+        time.sleep(0.2)
+    raise WorktreeError(
+        f"后台启动未在 {options.ready_timeout} 秒内就绪（进程仍在运行，请检查日志或停止）",
+        code="up_timeout",
+        log_path=str(supervisor_log),
+        next_actions=[
+            f"pnpm dev:worktree -- logs --mode {options.mode}",
+            f"pnpm dev:worktree -- stop --mode {options.mode} --json",
+        ],
+    )
+
+
+def _print_json(payload: dict) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def main(argv: list[str] | None = None) -> int:
     options = parse_arguments(sys.argv[1:] if argv is None else argv)
     root = Path(__file__).resolve().parents[1]
     validate_launch_mode(root, options.mode)
-    if options.command in {"up", "init", "exec", "reset"}:
+    if options.command == "status":
+        try:
+            identity = load_identity(root, create=False)
+        except FileNotFoundError:
+            payload = {
+                "schema": CLI_SCHEMA,
+                "ok": True,
+                "initialized": False,
+                "root": str(root),
+                "next_actions": [f"pnpm dev:worktree -- init --mode {options.mode}"],
+            }
+            _print_json(payload)
+            return 1
+        if options.all:
+            modes = {mode: status_report(root, identity, mode) for mode in MODES}
+            _print_json(
+                {
+                    "schema": CLI_SCHEMA,
+                    "ok": True,
+                    "initialized": True,
+                    "id": identity["id"],
+                    "root": str(root),
+                    "modes": modes,
+                }
+            )
+            return 0
+        payload = status_report(root, identity, options.mode)
+        _print_json(payload)
+        return 0 if payload["provisioned"] else 1
+    if options.command == "logs":
+        identity = load_identity(root, create=False)
+        resources = topology(root, identity, options.mode)
+        payload = _read_mode_logs(
+            resources,
+            service=options.service,
+            lines=options.lines,
+            follow=options.follow,
+        )
+        if options.follow:
+            return 0
+        if options.json:
+            _print_json(payload)
+            return 0
+        printed = False
+        for name, entry in payload["logs"].items():
+            if not entry["exists"]:
+                continue
+            printed = True
+            print(f"=== {name} ({entry['path']}) ===")
+            for line in entry["lines"]:
+                print(line)
+        if not printed:
+            print(
+                f"[dev:worktree] {payload['dir']} 下暂无日志文件；请先使用 up --detach 启动"
+            )
+        return 0
+    if options.command in {"up", "init", "exec", "reset", "cleanup-scenario"}:
         subprocess.run(
             ["bash", str(root / "scripts/ensure-api-vendor.sh")], cwd=root, check=True
         )
@@ -1533,34 +2340,88 @@ def main(argv: list[str] | None = None) -> int:
         identity = load_identity(root, create=create)
     except FileNotFoundError:
         if options.command == "doctor":
-            print(
-                json.dumps(
-                    {
-                        "initialized": False,
-                        "root": str(root),
-                        "hint": "运行 pnpm dev:worktree -- init",
-                    },
-                    ensure_ascii=False,
-                )
+            _print_json(
+                {
+                    "schema": CLI_SCHEMA,
+                    "ok": False,
+                    "initialized": False,
+                    "root": str(root),
+                    "hint": "运行 pnpm dev:worktree -- init",
+                    "next_actions": [
+                        f"pnpm dev:worktree -- init --mode {options.mode}"
+                    ],
+                }
             )
             return 1
-        raise WorktreeError("本工作树尚未初始化；先运行 init") from None
+        raise WorktreeError(
+            "本工作树尚未初始化；先运行 init",
+            code="not_initialized",
+            next_actions=[f"pnpm dev:worktree -- init --mode {options.mode}"],
+        ) from None
     resources = topology(root, identity, options.mode)
 
-    def open_backend():
+    def open_backend(mode: str | None = None):
+        target_resources = topology(root, identity, mode) if mode else resources
         return LocalResources(
-            resources,
+            target_resources,
             settings,
             code_root=root,
             retire_finished_bootstrap=options.retire_finished_bootstrap,
+            redis_backend=options.redis_backend,
         )
 
     if options.command == "doctor":
+        if options.all:
+            reports = {mode: diagnose(open_backend(mode)) for mode in MODES}
+            all_healthy = all(item["healthy"] for item in reports.values())
+            _print_json(
+                {
+                    "schema": CLI_SCHEMA,
+                    "ok": all_healthy,
+                    "initialized": True,
+                    "id": identity["id"],
+                    "root": str(root),
+                    "modes": reports,
+                }
+            )
+            return 0 if all_healthy else 1
         report = diagnose(open_backend())
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        _print_json(report)
         return 0 if report["healthy"] else 1
     if options.command == "stop":
-        stop_environment(open_backend())
+        stop_environment(open_backend(), quiet=options.json)
+        if options.json:
+            _print_json(
+                {
+                    "schema": CLI_SCHEMA,
+                    "ok": True,
+                    "command": "stop",
+                    "mode": options.mode,
+                    "state": "stopped",
+                }
+            )
+        return 0
+    if options.command == "up" and options.detach and not options._detached_child:
+        payload = _launch_detached_up(root, resources, options)
+        if options.json:
+            _print_json(payload)
+        else:
+            print(f"[dev:worktree] {options.mode} 已在后台就绪（PID {payload['pid']}）")
+            print(f"  Web:      {payload['urls']['web']}")
+            print(f"  API docs: {payload['urls']['api_docs']}")
+            print(f"  日志目录: {payload['logs']['dir']}")
+            print(f"  停止:     {payload['stop_command']}")
+            if payload.get("scenario") and isinstance(
+                payload["scenario"].get("guide"), dict
+            ):
+                guide = payload["scenario"]["guide"]
+                print(
+                    "  验收账号: "
+                    + ", ".join(
+                        f"{item['role']} {item['email']} / {item['password']}"
+                        for item in guide["accounts"]
+                    )
+                )
         return 0
     with environment_lock(resources):
         backend = open_backend()
@@ -1583,26 +2444,79 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 inference.reattach()
             return run_processes(backend, options, fixture_inference=inference)
+        if options.command == "cleanup-scenario":
+            reject_orphans(backend)
+            cleaned = _cleanup_manual_scenario(backend, root)
+            if not cleaned:
+                raise WorktreeError(
+                    "没有可清理的筛选验收数据", code="scenario_not_found"
+                )
+            if options.json:
+                _print_json(
+                    {
+                        "schema": CLI_SCHEMA,
+                        "ok": True,
+                        "command": "cleanup-scenario",
+                        "mode": options.mode,
+                    }
+                )
+            else:
+                print("[dev:worktree] 已清理筛选验收数据并关闭夹具 authority")
+            return 0
         reject_orphans(backend)
         if (
             options.command == "exec"
             and state_path(root, options.mode, "data", "filtering.json").exists()
         ):
             raise WorktreeError(
-                "本环境保留了手动验收数据；先显式 reset，再运行 exec，避免自动化清理验收结果"
+                "本环境保留了手动验收数据；先显式 reset 或 cleanup-scenario，再运行 exec，避免自动化清理验收结果",
+                code="scenario_active",
+                next_actions=[
+                    f"pnpm dev:worktree -- cleanup-scenario --mode {options.mode}",
+                    f"pnpm dev:worktree -- reset --mode {options.mode} --confirm {resources['confirmation']}",
+                ],
             )
         if options.command in {"destroy", "reset"}:
+            if options.confirm != resources["confirmation"]:
+                raise WorktreeError(
+                    f"此操作删除本环境数据；请提供 --confirm {resources['confirmation']}",
+                    code="confirmation_required",
+                    next_actions=[
+                        f"pnpm dev:worktree -- {options.command} --mode {options.mode} --confirm {resources['confirmation']}"
+                    ],
+                )
+            if (
+                options.mode == "e2e"
+                and state_path(root, "e2e", "data", "filtering.json").exists()
+            ):
+                _cleanup_manual_scenario(backend, root)
             backend.destroy(options.confirm)
             if options.command == "destroy":
+                if options.json:
+                    _print_json(
+                        {
+                            "schema": CLI_SCHEMA,
+                            "ok": True,
+                            "command": "destroy",
+                            "mode": options.mode,
+                            "confirmation": resources["confirmation"],
+                        }
+                    )
                 return 0
         if options.command in {"init", "reset"}:
-            backend.prepare(skip_migrations=options.skip_migrations)
-            print(
-                json.dumps(
-                    {"resources": resources, "ready": True},
-                    ensure_ascii=False,
-                    indent=2,
-                )
+            backend.prepare(
+                skip_migrations=options.skip_migrations,
+                with_fixture_store=True if options.with_fixture_store else None,
+            )
+            _print_json(
+                {
+                    "schema": CLI_SCHEMA,
+                    "ok": True,
+                    "command": options.command,
+                    "mode": options.mode,
+                    "resources": resources,
+                    "ready": True,
+                }
             )
             return 0
         return run_processes(backend, options)
@@ -1614,5 +2528,23 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except Exception as error:
-        print(f"[dev:worktree] {safe_error(error)}", file=sys.stderr)
+        raw_args = sys.argv[1:]
+        wants_json = "--json" in raw_args and (
+            "--" not in raw_args or raw_args.index("--json") < raw_args.index("--")
+        )
+        if wants_json:
+            mode = None
+            command = None
+            if "--mode" in raw_args:
+                idx = raw_args.index("--mode")
+                if idx + 1 < len(raw_args):
+                    mode = raw_args[idx + 1]
+            for token in raw_args:
+                if token == "--":
+                    break
+                if not token.startswith("-") and command is None and token != mode:
+                    command = token
+            _print_json(error_envelope(error, command=command, mode=mode))
+        else:
+            print(f"[dev:worktree] {safe_error(error)}", file=sys.stderr)
         raise SystemExit(1) from None

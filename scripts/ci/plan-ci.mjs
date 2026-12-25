@@ -58,7 +58,7 @@ const WORKTREE_SCRIPT_PATHS = [
   /^scripts\/verify_worktree_.*\.py$/,
   /^scripts\/orca-worktree-setup\.sh$/,
   /^scripts\/ops\/(?:development-restart|production-health-recover)\.py$/,
-  /^scripts\/tests\/(?:test_development_restart|test_production_health_recover|test-orca-worktree-setup)\.py$/,
+  /^scripts\/tests\/(?:test_development_restart|test_production_health_recover|test-orca-worktree-setup|test_worktree_.*)\.py$/,
   /^scripts\/tests\/dev-worktree\.test\.mjs$/,
   /^orca\.yaml$/,
 ];
