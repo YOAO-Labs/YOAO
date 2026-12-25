@@ -254,26 +254,31 @@ def test_bundle_staging_rejects_traversal_symlinks_and_legacy_protocols(tmp_path
     assert not any(p.startswith("egress:") for p in staged.permissions)
 
 
+def _commit_test_adapter(
+    tmp_path: Path, artifacts_dir: Path, script: str, name: str
+) -> tuple[str, str, str]:
+    src = tmp_path / f"src_{name}"
+    src.mkdir()
+    (src / "adapter.py").write_text(script, encoding="utf-8")
+    digest = compute_directory_source_digest(src)
+    inst_id = str(uuid.uuid4())
+    rel, _ = commit_immutable_artifact(
+        src, installation_id=inst_id, expected_digest=digest, base_dir=artifacts_dir
+    )
+    return inst_id, rel, digest
+
+
 @pytest.mark.asyncio
-async def test_stdio_runner_hardening_limits_truncation_traversal_and_isolation(
-    tmp_path: Path, monkeypatch
+async def test_stdio_runner_rejects_oversized_record_truncation_and_path_traversal(
+    tmp_path: Path, monkeypatch, official_stdio_test_sandbox
 ):
     artifacts_dir = tmp_path / "artifacts"
     artifacts_dir.mkdir()
     monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
 
-    def _commit(script: str, name: str) -> tuple[str, str, str]:
-        src = tmp_path / f"src_{name}"
-        src.mkdir()
-        (src / "adapter.py").write_text(script, encoding="utf-8")
-        digest = compute_directory_source_digest(src)
-        inst_id = str(uuid.uuid4())
-        rel, _ = commit_immutable_artifact(
-            src, installation_id=inst_id, expected_digest=digest, base_dir=artifacts_dir
-        )
-        return inst_id, rel, digest
-
-    inst_id, rel, digest = _commit(
+    inst_id, rel, digest = _commit_test_adapter(
+        tmp_path,
+        artifacts_dir,
         f'import json, sys\nsys.stdin.readline()\nsys.stdout.write(json.dumps({{"type":"item","item":{{"media_path":"a.jpg","annotations":[],"pad":"x"*{MAX_STDIO_RECORD_BYTES + 1024}}}}}) + "\\n")\n',
         "oversized",
     )
@@ -296,7 +301,9 @@ async def test_stdio_runner_hardening_limits_truncation_traversal_and_isolation(
         )
     assert exc_over.value.error_code == "format_adapter_budget_exceeded"
 
-    inst_trunc, rel_trunc, dig_trunc = _commit(
+    inst_trunc, rel_trunc, dig_trunc = _commit_test_adapter(
+        tmp_path,
+        artifacts_dir,
         "import json, sys\nsys.stdin.readline()\n"
         'sys.stdout.write(json.dumps({"type":"file","path":"partial.json","encoding":"utf-8","content":"{}"}) + "\\n")\n',
         "truncated",
@@ -316,7 +323,9 @@ async def test_stdio_runner_hardening_limits_truncation_traversal_and_isolation(
         )
     assert exc_trunc.value.error_code == "format_adapter_protocol_error"
 
-    inst_trav, rel_trav, dig_trav = _commit(
+    inst_trav, rel_trav, dig_trav = _commit_test_adapter(
+        tmp_path,
+        artifacts_dir,
         "import json, sys\nsys.stdin.readline()\n"
         'sys.stdout.write(json.dumps({"type":"file","path":"../escape.json","encoding":"utf-8","content":"{}"}) + "\\n")\n'
         'sys.stdout.write(json.dumps({"type":"end"}) + "\\n")\n',
@@ -337,22 +346,42 @@ async def test_stdio_runner_hardening_limits_truncation_traversal_and_isolation(
         )
     assert exc_path.value.error_code == "format_adapter_protocol_error"
 
-    inst_tp, rel_tp, dig_tp = _commit(_SIMPLE_PY_ADAPTER, "third_party")
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_tier", ["official", "third_party"])
+async def test_stdio_runner_isolation_fails_closed_without_sandbox(
+    tmp_path: Path, monkeypatch, source_tier
+):
+    artifacts_dir = tmp_path / "artifacts"
+    artifacts_dir.mkdir()
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
+
+    inst_id, rel, digest = _commit_test_adapter(
+        tmp_path, artifacts_dir, _SIMPLE_PY_ADAPTER, f"iso_{source_tier}"
+    )
+    sample_in = tmp_path / "in.json"
+    sample_in.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "app.services.mask_formats.stdio_runner._probe_unshare_net", lambda: False
+    )
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_BWRAP", "1")
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", "1")
     reset_isolation_probe_cache()
     try:
         info = probe_isolation_environment()
+        assert info.official_backend == "unavailable"
+        assert info.official_network_isolated is False
         assert info.third_party_available is False
         assert info.third_party_backend == "unavailable"
         with pytest.raises(StdioFormatAdapterError) as exc_iso:
             await run_stdio_parse_import(
-                source_tier="third_party",
-                installation_id=inst_tp,
-                artifact_path=rel_tp,
-                artifact_sha256=dig_tp,
+                source_tier=source_tier,
+                installation_id=inst_id,
+                artifact_path=rel,
+                artifact_sha256=digest,
                 entrypoint=["python3", "adapter.py"],
-                format_id="tp-fmt",
+                format_id="iso-fmt",
                 media_type="image",
                 staged_local_path=sample_in,
                 staged_sha256="a" * 64,
@@ -367,62 +396,89 @@ async def test_stdio_runner_hardening_limits_truncation_traversal_and_isolation(
         monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", raising=False)
         reset_isolation_probe_cache()
 
+
+@pytest.mark.asyncio
+async def test_stdio_runner_third_party_executes_inside_bwrap_when_available(
+    tmp_path: Path, monkeypatch
+):
     info_live = probe_isolation_environment()
-    if (
+    if not (
         info_live.third_party_available
         and info_live.third_party_backend == "third_party_bwrap"
     ):
-        sample_item = {
-            "media_path": "img_0.jpg",
-            "width": 100,
-            "height": 100,
-            "annotations": [
-                {
-                    "class_name": "cat",
-                    "tool_unit_id": "bbox",
-                    "geometry": {
-                        "type": "bbox",
-                        "x": 0.1,
-                        "y": 0.1,
-                        "w": 0.2,
-                        "h": 0.2,
-                    },
-                }
-            ],
-            "mask_objects": {},
-            "losses": [],
-            "warnings": [],
-        }
-        sample_in.write_text(json.dumps([sample_item]), encoding="utf-8")
-        parsed_items = await run_stdio_parse_import(
-            source_tier="third_party",
-            installation_id=inst_tp,
-            artifact_path=rel_tp,
-            artifact_sha256=dig_tp,
-            entrypoint=["python3", "adapter.py"],
-            format_id="tp-fmt",
-            media_type="image",
-            staged_local_path=sample_in,
-            staged_sha256=hashlib.sha256(sample_in.read_bytes()).hexdigest(),
-            mapping={},
-            options={},
-            artifacts_base_dir=artifacts_dir,
-        )
-        assert len(parsed_items) == 1
-        assert parsed_items[0].media_path == "img_0.jpg"
+        pytest.skip("host does not provide working bubblewrap (bwrap) sandbox")
 
-    tampered_file = artifacts_dir / rel_tp / "adapter.py"
+    artifacts_dir = tmp_path / "artifacts"
+    artifacts_dir.mkdir()
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
+
+    inst_tp, rel_tp, dig_tp = _commit_test_adapter(
+        tmp_path, artifacts_dir, _SIMPLE_PY_ADAPTER, "third_party_bwrap"
+    )
+    sample_item = {
+        "media_path": "img_0.jpg",
+        "width": 100,
+        "height": 100,
+        "annotations": [
+            {
+                "class_name": "cat",
+                "tool_unit_id": "bbox",
+                "geometry": {
+                    "type": "bbox",
+                    "x": 0.1,
+                    "y": 0.1,
+                    "w": 0.2,
+                    "h": 0.2,
+                },
+            }
+        ],
+        "mask_objects": {},
+        "losses": [],
+        "warnings": [],
+    }
+    sample_in = tmp_path / "in.json"
+    sample_in.write_text(json.dumps([sample_item]), encoding="utf-8")
+    parsed_items = await run_stdio_parse_import(
+        source_tier="third_party",
+        installation_id=inst_tp,
+        artifact_path=rel_tp,
+        artifact_sha256=dig_tp,
+        entrypoint=["python3", "adapter.py"],
+        format_id="tp-fmt",
+        media_type="image",
+        staged_local_path=sample_in,
+        staged_sha256=hashlib.sha256(sample_in.read_bytes()).hexdigest(),
+        mapping={},
+        options={},
+        artifacts_base_dir=artifacts_dir,
+    )
+    assert len(parsed_items) == 1
+    assert parsed_items[0].media_path == "img_0.jpg"
+
+
+@pytest.mark.asyncio
+async def test_stdio_runner_rejects_tampered_artifact(tmp_path: Path, monkeypatch):
+    artifacts_dir = tmp_path / "artifacts"
+    artifacts_dir.mkdir()
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
+
+    inst_id, rel, digest = _commit_test_adapter(
+        tmp_path, artifacts_dir, _SIMPLE_PY_ADAPTER, "tampered"
+    )
+    sample_in = tmp_path / "in.json"
+    sample_in.write_text("{}", encoding="utf-8")
+    tampered_file = artifacts_dir / rel / "adapter.py"
     os.chmod(tampered_file.parent, 0o700)
     os.chmod(tampered_file, 0o600)
     tampered_file.write_text("print('tampered')\n", encoding="utf-8")
     with pytest.raises(StdioFormatAdapterError) as exc_tamper:
         await run_stdio_parse_import(
             source_tier="official",
-            installation_id=inst_tp,
-            artifact_path=rel_tp,
-            artifact_sha256=dig_tp,
+            installation_id=inst_id,
+            artifact_path=rel,
+            artifact_sha256=digest,
             entrypoint=["python3", "adapter.py"],
-            format_id="tp-fmt",
+            format_id="tampered-fmt",
             media_type="image",
             staged_local_path=sample_in,
             staged_sha256="a" * 64,
@@ -536,7 +592,7 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
     monkeypatch.setattr(
         "app.api.v1.format_adapter_plugins.probe_isolation_environment",
         lambda: IsolationEnvironmentInfo(
-            official_backend="official_restricted_subprocess",
+            official_backend="unavailable",
             official_network_isolated=False,
             third_party_backend="unavailable"
             if staged["isolation_available"]

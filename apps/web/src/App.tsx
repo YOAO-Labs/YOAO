@@ -213,7 +213,11 @@ const SettingsSystemPage = lazy(() =>
 const PluginMarketPage = lazy(() =>
   import("@/pages/PluginMarket/PluginMarketPage").then((m) => ({ default: m.PluginMarketPage })),
 );
-import { ActiveThemePluginHost } from "@/pages/PluginMarket/ActiveThemePluginHost";
+const ActiveThemePluginHost = lazy(() =>
+  import("@/pages/PluginMarket/ActiveThemePluginHost").then((m) => ({
+    default: m.ActiveThemePluginHost,
+  })),
+);
 const ModelMarketPage = lazy(() =>
   import("@/pages/ModelMarket/ModelMarketPage").then((m) => ({ default: m.ModelMarketPage })),
 );
@@ -445,8 +449,8 @@ export function App() {
       <DecisionQueueAuthBoundary />
       <Suspense fallback={null}>
         <WhatsNewDialog />
+        <ActiveThemePluginHost />
       </Suspense>
-      <ActiveThemePluginHost />
       <Routes>
         <Route element={<AuthLayout />}>
           <Route path="/login" element={<LoginPage />} />
