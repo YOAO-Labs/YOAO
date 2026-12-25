@@ -46,6 +46,8 @@ from app.services.mask_formats.runtime import format_host
 from app.services.mask_formats import stdio_adapter as stdio_adapter_mod
 from tests.factory import create_project
 
+pytestmark = pytest.mark.usefixtures("official_stdio_test_sandbox")
+
 
 _STDIO_TEST_ADAPTER = """\
 import json, os, pathlib, sys

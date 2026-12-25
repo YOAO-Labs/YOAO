@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-import re
-
 from pydantic import ValidationError
 import pytest
 
@@ -16,7 +13,6 @@ from yoao_inference_contract import (
     MAX_UI_MODE_DEFAULT_PARAMS,
     UI_MODE_OUTPUT_GEOMETRIES,
     UI_MODE_PROMPT_FAMILIES,
-    WORKBENCH_TOOL_ICON_IDS,
     HostToolIconV1,
     InferenceUiModeDeclarationV1,
     InferenceUiModeV1,
@@ -703,25 +699,3 @@ def test_shared_interactive_evaluator_and_required_inputs():
         is None
     )
     assert UI_MODE_OUTPUT_GEOMETRIES == ("polygon", "mask")
-
-
-def test_workbench_tool_icon_ids_match_web_component_tsx():
-    tsx_path = (
-        Path(__file__).resolve().parents[5]
-        / "apps"
-        / "web"
-        / "src"
-        / "components"
-        / "ui"
-        / "WorkbenchToolIcon.tsx"
-    )
-    source = tsx_path.read_text(encoding="utf-8")
-    match = re.search(
-        r"export const WORKBENCH_TOOL_ICON_IDS = \[(.*?)\] as const;",
-        source,
-        flags=re.DOTALL,
-    )
-    assert match is not None
-    ts_ids = tuple(re.findall(r'"([^"]+)"', match.group(1)))
-    assert ts_ids == WORKBENCH_TOOL_ICON_IDS
-    assert len(WORKBENCH_TOOL_ICON_IDS) == 20

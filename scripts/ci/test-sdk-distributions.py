@@ -14,7 +14,10 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[2]
 SDK = ROOT / "packages/python-sdk"
 PACKAGES = ROOT / "packages"
-REPOSITORY_ONLY = ("tests/test_openapi_contract.py",)
+REPOSITORY_ONLY = (
+    "tests/test_openapi_contract.py",
+    "tests/test_web_contract.py",
+)
 
 
 def unpack_tests(dist: Path, name: str, into: Path) -> Path:

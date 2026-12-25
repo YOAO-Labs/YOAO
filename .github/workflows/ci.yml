@@ -396,12 +396,16 @@ jobs:
           if [ ! -x "$pg_bin/psql" ] || [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ]; then
             packages+=(postgresql-client-16)
           fi
+          if ! command -v bwrap >/dev/null; then
+            packages+=(bubblewrap)
+          fi
           if [ "${#packages[@]}" -gt 0 ]; then
             scripts/ci/ci-install-apt.sh "${packages[@]}"
           fi
           echo "$pg_bin" >> "$GITHUB_PATH"
           ffmpeg -version
           ffprobe -version
+          bwrap --version
           "$pg_bin/psql" --version
           "$pg_bin/pg_dump" --version
           "$pg_bin/pg_restore" --version

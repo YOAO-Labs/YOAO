@@ -664,3 +664,50 @@ def tracker_input_owner_fakes(db_session: AsyncSession, monkeypatch):
     from tests.tracker_input_test_ports import create_tracker_input_owner_fakes
 
     return create_tracker_input_owner_fakes(db_session, monkeypatch)
+
+
+@pytest.fixture
+def official_stdio_test_sandbox(monkeypatch):
+    """Allow non-isolation tests to run official stdio adapters when the host lacks unshare/bwrap.
+
+    When real host isolation is available, this fixture is a no-op so tests exercise
+    the real sandbox. Dedicated isolation fail-closed tests must not use this fixture.
+    """
+    from app.modules.labeling.format_adapter_contract import validate_entrypoint
+    from app.services.mask_formats import stdio_runner
+
+    if stdio_runner.probe_isolation_environment().official_backend != "unavailable":
+        return
+
+    orig_prepare = stdio_runner._prepare_command_and_env
+
+    def _prepare_with_test_fallback(
+        *,
+        source_tier,
+        package_dir,
+        input_dir,
+        output_dir,
+        entrypoint,
+    ):
+        if source_tier != "official":
+            return orig_prepare(
+                source_tier=source_tier,
+                package_dir=package_dir,
+                input_dir=input_dir,
+                output_dir=output_dir,
+                entrypoint=entrypoint,
+            )
+        validated = validate_entrypoint(list(entrypoint))
+        resolved_exe = stdio_runner._resolve_entrypoint_executable(validated[0])
+        is_node = validated[0].lower().startswith("node")
+        env = stdio_runner._build_clean_env(
+            package_dir=str(package_dir),
+            input_dir=str(input_dir),
+            output_dir=str(output_dir),
+            resolved_exe=resolved_exe,
+        )
+        return [str(resolved_exe), *validated[1:]], env, package_dir, is_node
+
+    monkeypatch.setattr(
+        stdio_runner, "_prepare_command_and_env", _prepare_with_test_fallback
+    )

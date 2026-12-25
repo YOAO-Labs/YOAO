@@ -363,39 +363,38 @@ def patched_rle_loader(monkeypatch):
     )
 
 
-def _install_plugin(monkeypatch) -> list[dict[str, Any]]:
+def _install_plugin(monkeypatch, tmp_path) -> list[dict[str, Any]]:
     requests: list[dict[str, Any]] = []
-    pkg_root = tempfile.mkdtemp(prefix="yoao-img-exp-stdio-")
-    src_dir = os.path.join(pkg_root, "src")
-    artifacts_dir = os.path.join(pkg_root, "artifacts")
-    os.makedirs(src_dir, exist_ok=True)
-    os.makedirs(artifacts_dir, exist_ok=True)
-    with open(os.path.join(src_dir, "adapter.py"), "w", encoding="utf-8") as fh:
-        fh.write(
-            "import json, sys\n"
-            "meta = json.loads(sys.stdin.readline())\n"
-            "count = 0\n"
-            "for line in sys.stdin:\n"
-            "    if not line.strip(): continue\n"
-            "    frame = json.loads(line)\n"
-            "    if frame['type'] == 'end': break\n"
-            "    if frame['type'] == 'task':\n"
-            "        t = frame['task']\n"
-            "        stem = t['file_path'].rsplit('/', 1)[-1].rsplit('.', 1)[0]\n"
-            "        doc = {'imagePath': t['file_path'], 'shapes': t['annotations']}\n"
-            "        sys.stdout.write(json.dumps({'type':'file','path':f'{stem}.json','encoding':'utf-8','content':json.dumps(doc)}) + '\\n')\n"
-            "        count += 1\n"
-            "sys.stdout.write(json.dumps({'type':'end','summary':{'file_count':count}}) + '\\n')\n"
-        )
-    from pathlib import Path
+    pkg_root = tmp_path / "yoao-img-exp-stdio"
+    src_dir = pkg_root / "src"
+    artifacts_dir = pkg_root / "artifacts"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "adapter.py").write_text(
+        "import json, sys\n"
+        "meta = json.loads(sys.stdin.readline())\n"
+        "count = 0\n"
+        "for line in sys.stdin:\n"
+        "    if not line.strip(): continue\n"
+        "    frame = json.loads(line)\n"
+        "    if frame['type'] == 'end': break\n"
+        "    if frame['type'] == 'task':\n"
+        "        t = frame['task']\n"
+        "        stem = t['file_path'].rsplit('/', 1)[-1].rsplit('.', 1)[0]\n"
+        "        doc = {'imagePath': t['file_path'], 'shapes': t['annotations']}\n"
+        "        sys.stdout.write(json.dumps({'type':'file','path':f'{stem}.json','encoding':'utf-8','content':json.dumps(doc)}) + '\\n')\n"
+        "        count += 1\n"
+        "sys.stdout.write(json.dumps({'type':'end','summary':{'file_count':count}}) + '\\n')\n",
+        encoding="utf-8",
+    )
 
-    digest = compute_directory_source_digest(Path(src_dir))
-    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", artifacts_dir)
+    digest = compute_directory_source_digest(src_dir)
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
     rel_path, _ = commit_immutable_artifact(
-        Path(src_dir),
+        src_dir,
         installation_id="11111111-1111-4111-8111-111111111111",
         expected_digest=digest,
-        base_dir=Path(artifacts_dir),
+        base_dir=artifacts_dir,
     )
 
     adapter = StdioFormatAdapter(
@@ -591,9 +590,9 @@ async def test_every_builtin_async_image_adapter_renders_through_unified_loop(
 
 
 async def test_multi_target_and_remote_plugin_ordered_before_builtins_still_safe(
-    patched_rle_loader, monkeypatch
+    patched_rle_loader, monkeypatch, tmp_path, official_stdio_test_sandbox
 ):
-    requests = _install_plugin(monkeypatch)
+    requests = _install_plugin(monkeypatch, tmp_path)
     targets = [PLUGIN, "coco", "yolo-det", "binary-png"]
     delivery = _delivery(_rich_snapshot(targets))
 

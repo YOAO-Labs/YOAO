@@ -7,3 +7,4 @@ recursive-include src/yoao_inference_contract *.schema.json
 recursive-include tests *.py
 recursive-include tests *.json
 exclude tests/test_openapi_contract.py
+exclude tests/test_web_contract.py
