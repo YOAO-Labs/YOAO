@@ -2,6 +2,7 @@ export interface MLBackendCompute {
   configured_device?: string | null;
   effective_device?: string | null;
   effective_provider?: string | null;
+  available_devices?: string[] | null;
   cpu_fallback_supported?: boolean | null;
 }
 
@@ -19,9 +20,13 @@ export function isCpuFallback(compute: MLBackendCompute | null | undefined): boo
   if (!compute || compute.cpu_fallback_supported === false) return false;
 
   const configured = normalized(compute.configured_device);
-  const configuredForGpu =
-    configured === "gpu" || configured === "cuda" || configured.startsWith("cuda:");
-  if (!configuredForGpu) return false;
+  const configuredForAccelerator =
+    configured === "gpu" ||
+    configured === "cuda" ||
+    configured.startsWith("cuda:") ||
+    configured === "mps" ||
+    configured.startsWith("mps:");
+  if (!configuredForAccelerator) return false;
 
   return (
     normalized(compute.effective_device) === "cpu" ||

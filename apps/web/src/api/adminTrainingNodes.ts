@@ -29,7 +29,11 @@ export interface TrainingNodeSlotOut {
   slot_id: string;
   purpose: "training" | "preview";
   resource_id: string;
-  device_kind: "gpu" | "cuda" | "cpu";
+  device_kind: "gpu" | "cuda" | "mps" | "cpu";
+  configured_device?: string | null;
+  effective_device?: string | null;
+  available_devices?: string[];
+  unified_memory_mb?: number | null;
   physical_gpu_uuid?: string | null;
   cpu_slot?: number | null;
   state_dir: string;
@@ -83,6 +87,7 @@ export interface TrainingNodeProvisionIn {
   api_base_url: string;
   gpus?: Array<{ physical_gpu_uuid: string; name?: string | null }>;
   cpu_slots?: number;
+  mps_slots?: number;
   state_root?: string;
   re_pair?: boolean;
   remote_node_id?: string | null;

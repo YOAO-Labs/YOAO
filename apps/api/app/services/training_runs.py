@@ -198,10 +198,39 @@ async def build_catalog_response(db, *, include_policy_digests: bool = False) ->
         lease = leases_by_id.get(slot["resource_id"])
         slot_online = bool(lease and lease.last_seen_at and lease.last_seen_at > cutoff)
         slot_busy = bool(lease and lease.attempt_id)
+        rt = lease.runtime if lease and isinstance(lease.runtime, dict) else {}
+        configured_dev = (
+            rt.get("configured_device")
+            if isinstance(rt.get("configured_device"), str)
+            else ("cuda" if slot["device_kind"] == "gpu" else slot["device_kind"])
+        )
+        effective_dev = (
+            rt.get("effective_device")
+            if slot_online and isinstance(rt.get("effective_device"), str)
+            else None
+        )
+        available_devs = (
+            [
+                str(d)
+                for d in rt["available_devices"]
+                if isinstance(d, str) and d.strip()
+            ]
+            if slot_online and isinstance(rt.get("available_devices"), list)
+            else []
+        )
+        unified_mem = (
+            rt.get("unified_memory_mb")
+            if slot_online and type(rt.get("unified_memory_mb")) is int
+            else None
+        )
         resource_slots.append(
             {
                 "resource_id": slot["resource_id"],
                 "device_kind": slot["device_kind"],
+                "configured_device": configured_dev,
+                "effective_device": effective_dev,
+                "available_devices": available_devs,
+                "unified_memory_mb": unified_mem,
                 "gpu_uuid": slot["gpu_uuid"],
                 "online": slot_online,
                 "busy": slot_busy,
@@ -329,10 +358,49 @@ def runtime_compatible(config, runtime):
             for entry in discovered
         ):
             return False
-    if plugin.get("requires_gpu", True):
-        gpu_uuid = runtime.get("gpu_uuid")
-        if not isinstance(gpu_uuid, str) or not gpu_uuid.startswith("GPU-"):
+    frozen_device = (
+        str(
+            plugin.get("device")
+            or plugin.get("target_device")
+            or config.get("device")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    runtime_kind = str(runtime.get("device_kind") or "").strip().lower()
+    if frozen_device == "mps":
+        if (
+            runtime_kind != "mps"
+            or runtime.get("gpu_uuid") is not None
+            or not isinstance(runtime.get("mps_device_id"), str)
+            or not runtime["mps_device_id"].startswith("mps")
+        ):
             return False
+    elif frozen_device in {"cuda", "gpu"}:
+        gpu_uuid = runtime.get("gpu_uuid")
+        if (
+            runtime_kind == "mps"
+            or not isinstance(gpu_uuid, str)
+            or not gpu_uuid.startswith("GPU-")
+        ):
+            return False
+    elif frozen_device == "cpu":
+        if runtime_kind not in {"", "cpu"} or runtime.get("gpu_uuid") is not None:
+            return False
+    elif plugin.get("requires_gpu", True):
+        if runtime_kind == "mps":
+            supported_devices = plugin.get("supported_devices")
+            if (
+                not isinstance(supported_devices, list)
+                or "mps" not in supported_devices
+                or runtime.get("gpu_uuid") is not None
+            ):
+                return False
+        else:
+            gpu_uuid = runtime.get("gpu_uuid")
+            if not isinstance(gpu_uuid, str) or not gpu_uuid.startswith("GPU-"):
+                return False
     base_sha = (config.get("base_model") or {}).get("sha256")
     if base_sha and base_sha not in runtime.get("base_asset_sha256", []):
         return False
@@ -1050,9 +1118,26 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         or slot is None
         or (
             slot["device_kind"] == "gpu"
-            and body.runtime.get("gpu_uuid") != slot["gpu_uuid"]
+            and (
+                not isinstance(body.runtime.get("gpu_uuid"), str)
+                or not body.runtime["gpu_uuid"].startswith("GPU-")
+                or body.runtime.get("gpu_uuid") != slot["gpu_uuid"]
+            )
         )
-        or (slot["device_kind"] == "cpu" and body.runtime.get("gpu_uuid") is not None)
+        or (
+            slot["device_kind"] == "mps"
+            and (
+                body.runtime.get("device_kind") != "mps"
+                or body.runtime.get("gpu_uuid") is not None
+            )
+        )
+        or (
+            slot["device_kind"] == "cpu"
+            and (
+                body.runtime.get("gpu_uuid") is not None
+                or body.runtime.get("device_kind") not in {None, "cpu"}
+            )
+        )
     ):
         raise HTTPException(status_code=409, detail="执行器物理资源与配置不一致")
     lease = await lock_resource(db, body.resource_id)
@@ -1130,7 +1215,10 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
         if not is_plugin_v3:
             continue
         plugin_cfg = config.get("trainer_plugin") or {}
-        if plugin_cfg.get("requires_gpu", True) and slot["device_kind"] != "gpu":
+        if plugin_cfg.get("requires_gpu", True) and slot["device_kind"] not in {
+            "gpu",
+            "mps",
+        }:
             continue
         if not runtime_compatible(config, body.runtime):
             continue

@@ -64,12 +64,48 @@ class UnsupportedTargetError(ArtifactCacheError):
         self.supported_targets = [dict(item) for item in supported_targets]
         self.reason = reason
 
+    def available_devices(self) -> list[str]:
+        norm = self.target.normalized()
+        matching = [
+            normalize_target_device(str(item.get("device")))
+            for item in self.supported_targets
+            if item.get("device")
+            and (
+                not item.get("os")
+                or normalize_target_os(str(item.get("os"))) == norm.os
+            )
+            and (
+                not item.get("arch")
+                or normalize_target_arch(str(item.get("arch"))) == norm.arch
+            )
+            and (
+                not norm.execution_mode
+                or not item.get("execution_mode")
+                or str(item.get("execution_mode")).strip().lower()
+                == norm.execution_mode
+            )
+        ]
+        if not matching:
+            matching = [
+                normalize_target_device(str(item.get("device")))
+                for item in self.supported_targets
+                if item.get("device")
+            ]
+        return sorted(set(matching))
+
     def to_detail(self) -> dict[str, Any]:
+        devices = self.available_devices()
+        target_dict = self.target.to_dict()
         return {
             "error_code": self.error_code,
             "plugin_id": self.plugin_id,
             "reason": self.reason,
-            "target": self.target.to_dict(),
+            "target": target_dict,
+            "requested_device": target_dict["device"],
+            "available_devices": devices,
+            "requires_explicit_fallback_consent": (
+                target_dict["device"] != "cpu" and "cpu" in devices
+            ),
             "supported_targets": list(self.supported_targets),
             "message": str(self),
         }

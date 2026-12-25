@@ -83,7 +83,11 @@ class TrainingParameterSchema(TrainingSchemaIdentity):
 
 class TrainingResourceSlot(BaseModel):
     resource_id: str
-    device_kind: Literal["gpu", "cpu"]
+    device_kind: Literal["gpu", "mps", "cpu"]
+    configured_device: str | None = None
+    effective_device: str | None = None
+    available_devices: list[str] = Field(default_factory=list)
+    unified_memory_mb: int | None = None
     gpu_uuid: str | None = None
     online: bool = False
     busy: bool = False
