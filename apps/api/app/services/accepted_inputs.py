@@ -173,11 +173,11 @@ async def input_gateway(*, session_factory=None):
         source_storage = image_storage(control=not local_execution)
         from app.services.storage_presigning import current_ml_storage_host
 
-        scheme = "https" if settings.minio_use_ssl else "http"
+        scheme = "https" if settings.s3_use_ssl else "http"
         ml_host = current_ml_storage_host()
         config = replace(
             source_storage.config,
-            inputs_bucket=settings.minio_inputs_bucket,
+            inputs_bucket=settings.s3_inputs_bucket,
             public_endpoint=(
                 f"{scheme}://{ml_host}"
                 if ml_host

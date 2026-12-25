@@ -124,7 +124,7 @@ class _FixtureEnv:
         ).write_text("services: {}\n")
         (self.project_dir / ".env").write_text(
             "DATABASE_URL=postgresql+asyncpg://user:pass@127.0.0.1:5432/annotation\n"
-            "MINIO_PUBLIC_URL=/minio\n"
+            "S3_PUBLIC_URL=/minio\n"
             "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000\n"
         )
         (self.runtime_dir / "infra.env").write_text(
@@ -142,17 +142,17 @@ class _FixtureEnv:
             "    image: axllent/mailpit\n"
         )
         (self.runtime_dir / "api.env").write_text(
-            "MINIO_ACCESS_KEY=secret-ak\n"
-            "MINIO_SECRET_KEY=secret-sk\n"
-            "MINIO_ENDPOINT=172.17.0.1:9000\n"
-            "MINIO_USE_SSL=false\n"
-            "MINIO_PUBLIC_URL=/minio\n"
+            "S3_ACCESS_KEY=secret-ak\n"
+            "S3_SECRET_KEY=secret-sk\n"
+            "S3_ENDPOINT=172.17.0.1:9000\n"
+            "S3_USE_SSL=false\n"
+            "S3_PUBLIC_URL=/minio\n"
             "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000\n"
         )
         (self.runtime_dir / "workers.env").write_text(
-            "MINIO_ENDPOINT_DOCKER=172.17.0.1:9000\n"
-            "MINIO_USE_SSL=false\n"
-            "MINIO_PUBLIC_URL=/minio\n"
+            "S3_ENDPOINT_DOCKER=172.17.0.1:9000\n"
+            "S3_USE_SSL=false\n"
+            "S3_PUBLIC_URL=/minio\n"
             "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000\n"
             "JOBS_DISPATCH_DATABASE_URL_FILE=/tmp/dispatch\n"
         )
@@ -183,9 +183,7 @@ class _FixtureEnv:
         )
         (
             self.systemd_dir / "yoao-development-web.service.d" / "zz-daily.conf"
-        ).write_text(
-            "[Service]\nEnvironment=MINIO_PROXY_TARGET=http://172.17.0.1:9000\n"
-        )
+        ).write_text("[Service]\nEnvironment=S3_PROXY_TARGET=http://172.17.0.1:9000\n")
         (
             self.systemd_dir / "yoao-development-web.service.d" / "zzzz-vite-hmr.conf"
         ).write_text(
@@ -204,9 +202,9 @@ class _FixtureEnv:
         self.containers = self._make_containers()
         self.running_systemd_env = {
             101: {
-                "MINIO_ENDPOINT": "172.17.0.1:9000",
-                "MINIO_USE_SSL": "false",
-                "MINIO_PUBLIC_URL": "/minio",
+                "S3_ENDPOINT": "172.17.0.1:9000",
+                "S3_USE_SSL": "false",
+                "S3_PUBLIC_URL": "/minio",
                 "ML_BACKEND_STORAGE_HOST": "172.26.1.23:9000",
             },
             102: {
@@ -214,7 +212,7 @@ class _FixtureEnv:
                 "ASSETS_SOURCE_S3_PUBLIC_ENDPOINT": "http://172.17.0.1:9000",
             },
             103: {
-                "MINIO_PROXY_TARGET": "http://172.17.0.1:9000",
+                "S3_PROXY_TARGET": "http://172.17.0.1:9000",
             },
         }
 
@@ -256,9 +254,9 @@ class _FixtureEnv:
                 ]
             else:
                 env += [
-                    "MINIO_ENDPOINT=172.17.0.1:9000",
-                    "MINIO_USE_SSL=false",
-                    "MINIO_PUBLIC_URL=/minio",
+                    "S3_ENDPOINT=172.17.0.1:9000",
+                    "S3_USE_SSL=false",
+                    "S3_PUBLIC_URL=/minio",
                     "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000",
                 ]
             if svc in (
@@ -310,11 +308,9 @@ class _FixtureEnv:
             else:
                 services[svc] = {
                     "environment": {
-                        "MINIO_ENDPOINT": merged.get(
-                            "MINIO_ENDPOINT_DOCKER", "minio:9000"
-                        ),
-                        "MINIO_USE_SSL": merged.get("MINIO_USE_SSL", "false"),
-                        "MINIO_PUBLIC_URL": merged.get("MINIO_PUBLIC_URL", ""),
+                        "S3_ENDPOINT": merged.get("S3_ENDPOINT_DOCKER", "minio:9000"),
+                        "S3_USE_SSL": merged.get("S3_USE_SSL", "false"),
+                        "S3_PUBLIC_URL": merged.get("S3_PUBLIC_URL", ""),
                         "ML_BACKEND_STORAGE_HOST": merged.get(
                             "ML_BACKEND_STORAGE_HOST", ""
                         ),
@@ -394,29 +390,29 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
                 "http://127.0.0.1:9000"
             )
             (fx.runtime_dir / "api.env").write_text(
-                "MINIO_ENDPOINT=172.17.0.1:9000\n"
-                "MINIO_USE_SSL=true\n"
-                "MINIO_PUBLIC_URL=/minio\n"
+                "S3_ENDPOINT=172.17.0.1:9000\n"
+                "S3_USE_SSL=true\n"
+                "S3_PUBLIC_URL=/minio\n"
                 "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000\n"
             )
             (
                 fx.systemd_dir / "yoao-development-web.service.d" / "zz-daily.conf"
             ).write_text(
-                "[Service]\nEnvironment=MINIO_PROXY_TARGET=http://127.0.0.1:9000\n"
+                "[Service]\nEnvironment=S3_PROXY_TARGET=http://127.0.0.1:9000\n"
             )
             for c in fx.containers:
                 if c["Id"] == "id-celery-worker-export":
                     c["Config"]["Env"] = [
                         "ALEMBIC_AUTO_UPGRADE=false",
-                        "MINIO_ENDPOINT=minio:9000",
-                        "MINIO_USE_SSL=false",
-                        "MINIO_PUBLIC_URL=/minio",
+                        "S3_ENDPOINT=minio:9000",
+                        "S3_USE_SSL=false",
+                        "S3_PUBLIC_URL=/minio",
                         "ML_BACKEND_STORAGE_HOST=172.26.1.23:9000",
                     ]
             (fx.runtime_dir / "workers.env").write_text(
-                "MINIO_ENDPOINT_DOCKER=172.17.0.1:9000\n"
-                "MINIO_USE_SSL=false\n"
-                "MINIO_PUBLIC_URL=/minio\n"
+                "S3_ENDPOINT_DOCKER=172.17.0.1:9000\n"
+                "S3_USE_SSL=false\n"
+                "S3_PUBLIC_URL=/minio\n"
                 "ML_BACKEND_STORAGE_HOST=127.0.0.1:9000\n"
             )
 
@@ -433,19 +429,19 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
                 keys,
             )
             self.assertIn(
-                ("yoao-development-api.service", "MINIO_USE_SSL", "identity_drift"),
+                ("yoao-development-api.service", "S3_USE_SSL", "identity_drift"),
                 keys,
             )
             self.assertIn(
                 (
                     "yoao-development-web.service",
-                    "MINIO_PROXY_TARGET",
+                    "S3_PROXY_TARGET",
                     "identity_drift",
                 ),
                 keys,
             )
             self.assertIn(
-                ("celery-worker-export", "MINIO_ENDPOINT", "identity_drift"), keys
+                ("celery-worker-export", "S3_ENDPOINT", "identity_drift"), keys
             )
             self.assertIn(
                 ("celery-worker", "ML_BACKEND_STORAGE_HOST", "identity_drift"), keys
@@ -467,13 +463,11 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             fx = _FixtureEnv(Path(td))
             (fx.runtime_dir / "api.env").write_text(
-                "MINIO_ENDPOINT=172.17.0.1:9000\n"
-                "MINIO_USE_SSL=false\n"
-                "MINIO_PUBLIC_URL=/minio\n"
+                "S3_ENDPOINT=172.17.0.1:9000\nS3_USE_SSL=false\nS3_PUBLIC_URL=/minio\n"
             )
             (fx.project_dir / ".env").write_text(
                 "DATABASE_URL=postgresql+asyncpg://user:pass@127.0.0.1:5432/annotation\n"
-                "MINIO_PUBLIC_URL=/minio\n"
+                "S3_PUBLIC_URL=/minio\n"
                 "ML_BACKEND_STORAGE_HOST=127.0.0.1:9000\n"
             )
             report = fx.run_diag()
@@ -494,12 +488,12 @@ class GateAReadOnlyDiagnosticTests(unittest.TestCase):
             fx = _FixtureEnv(Path(td))
             for c in fx.containers:
                 if c["Id"] == f"id-{dev_restart.RECOVERY_WORKER}":
-                    c["Config"]["Env"].append("MINIO_ENDPOINT=172.17.0.1:9000")
+                    c["Config"]["Env"].append("S3_ENDPOINT=172.17.0.1:9000")
             report = fx.run_diag()
             self.assertTrue(
                 any(
                     f.service == dev_restart.RECOVERY_WORKER
-                    and f.field == "MINIO_ENDPOINT"
+                    and f.field == "S3_ENDPOINT"
                     and f.category == "identity_drift"
                     for f in report.findings
                 )
@@ -657,11 +651,11 @@ class GateBProtectionRepairAndIdempotencyTests(unittest.TestCase):
             repo_dotenv_before = (fx.project_dir / ".env").read_text()
             (
                 fx.systemd_dir / "yoao-development-api.service.d" / "storage.conf"
-            ).write_text("[Service]\nEnvironment=MINIO_ENDPOINT=127.0.0.1:9000\n")
+            ).write_text("[Service]\nEnvironment=S3_ENDPOINT=127.0.0.1:9000\n")
             (
                 fx.systemd_dir / "yoao-development-web.service.d" / "storage.conf"
             ).write_text(
-                "[Service]\nEnvironment=MINIO_PROXY_TARGET=http://127.0.0.1:9000\n"
+                "[Service]\nEnvironment=S3_PROXY_TARGET=http://127.0.0.1:9000\n"
             )
             (fx.runtime_dir / "assets-source" / "server.env").write_text(
                 "ASSETS_SOURCE_TOKEN_FILE=/tmp/gw-token\n"
@@ -685,14 +679,12 @@ class GateBProtectionRepairAndIdempotencyTests(unittest.TestCase):
 
             self.assertEqual((fx.project_dir / ".env").read_text(), repo_dotenv_before)
             self.assertIn(
-                "MINIO_ACCESS_KEY=secret-ak", (fx.runtime_dir / "api.env").read_text()
+                "S3_ACCESS_KEY=secret-ak", (fx.runtime_dir / "api.env").read_text()
             )
             self.assertIn(
-                "MINIO_SECRET_KEY=secret-sk", (fx.runtime_dir / "api.env").read_text()
+                "S3_SECRET_KEY=secret-sk", (fx.runtime_dir / "api.env").read_text()
             )
-            self.assertNotIn(
-                "MINIO_ENDPOINT=", (fx.runtime_dir / "api.env").read_text()
-            )
+            self.assertNotIn("S3_ENDPOINT=", (fx.runtime_dir / "api.env").read_text())
             self.assertIn(
                 "ASSETS_SOURCE_TOKEN_FILE=/tmp/gw-token",
                 (fx.runtime_dir / "assets-source" / "server.env").read_text(),
@@ -1112,7 +1104,7 @@ class GateDStockVerificationTests(unittest.TestCase):
             self.assertIn(
                 ("content_mismatch", f"sample:{sample.name}:original_bytes"), cats
             )
-            self.assertIn(("identity_drift", "MINIO_PROXY_TARGET"), cats)
+            self.assertIn(("identity_drift", "S3_PROXY_TARGET"), cats)
 
             manifest_broad, _, _, _ = self._make_manifest_with_sample(
                 fx, key_mode=0o644

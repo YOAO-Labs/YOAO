@@ -72,9 +72,7 @@ def endpoint_value(value, purpose):
 
 
 def runtime_endpoint(purpose):
-    expected = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    expected = f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     if purpose not in {"media-cache", "annotations", "datasets"}:
         expected = expected.rstrip("/")
         actual = getattr(
@@ -265,8 +263,8 @@ async def target_origin_for(
                 config_revision=location.config_revision,
                 config=location.config,
                 connection_id=getattr(location, "connection_id", None),
-                expected_endpoint=settings.minio_endpoint,
-                expected_use_ssl=settings.minio_use_ssl,
+                expected_endpoint=settings.s3_endpoint,
+                expected_use_ssl=settings.s3_use_ssl,
                 require_no_connection=True,
             )
         except ValueError:

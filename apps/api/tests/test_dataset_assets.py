@@ -268,7 +268,7 @@ async def test_binding_validation_rejects_config_drift_and_missing_purpose(
 
     await ensure_legacy_bindings(db_session)
     assert await validate_legacy_bindings(db_session) == []
-    monkeypatch.setattr(settings, "minio_endpoint", "changed.example:9000")
+    monkeypatch.setattr(settings, "s3_endpoint", "changed.example:9000")
     assert "platform_location_mismatch" in await validate_legacy_bindings(db_session)
     await db_session.execute(
         delete(StorageBinding).where(StorageBinding.purpose == "avatars")

@@ -145,7 +145,7 @@ def resolve(row, *, endpoint_url=None):
             if endpoint_url is not None
             else saved.endpoint_url
             if saved is not None
-            else f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+            else f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
         )
     except ContentError:
         reject("invalid_location")

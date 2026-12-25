@@ -80,8 +80,8 @@ def digest(value):
 def local_configuration():
     return {
         "endpoint": storage_service.client.meta.endpoint_url,
-        "setting_endpoint": settings.minio_endpoint,
-        "use_ssl": settings.minio_use_ssl,
+        "setting_endpoint": settings.s3_endpoint,
+        "use_ssl": settings.s3_use_ssl,
         "buckets": {
             purpose: getattr(storage_service, attr)
             for purpose, attr in PURPOSE_BUCKET_ATTRIBUTES.items()
@@ -214,7 +214,9 @@ async def eligibility(db, context):
             blockers.append("platform_configuration_changed")
     else:
         configured = context["configuration"]["local"]
-        expected = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        expected = (
+            f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
+        )
         location = context["configuration"]["persistent"]["location"]
         if (
             configured["endpoint"].rstrip("/") != expected.rstrip("/")

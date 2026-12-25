@@ -11,7 +11,7 @@ import { workbenchPreloadPlugin } from "./vite-plugins/workbench-preload";
 
 const apiTarget = process.env.API_PROXY_TARGET || "http://127.0.0.1:8000";
 const wsTarget = apiTarget.replace(/^http/, "ws");
-const minioTarget = process.env.MINIO_PROXY_TARGET || "http://localhost:9000";
+const minioTarget = process.env.S3_PROXY_TARGET || "http://localhost:9000";
 
 const config: Parameters<typeof defineConfig>[0] = {
   plugins: [

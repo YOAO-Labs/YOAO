@@ -21,7 +21,7 @@ class RasterWebServer:
         self.port = int(environment["PLAYWRIGHT_ISOLATED_WEB_PORT"])
         self.environment = {
             key: environment[key]
-            for key in ("PATH", "HOME", "LANG", "MINIO_PROXY_TARGET")
+            for key in ("PATH", "HOME", "LANG", "S3_PROXY_TARGET")
             if key in environment
         }
         self.environment["PORT"] = str(self.port)

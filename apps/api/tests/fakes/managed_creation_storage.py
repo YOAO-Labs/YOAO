@@ -29,10 +29,8 @@ class CreationStorage:
         self.calls = []
         self.closed = 0
         self.presigned = []
-        scheme = "https" if settings.minio_use_ssl else "http"
-        self.meta = SimpleNamespace(
-            endpoint_url=f"{scheme}://{settings.minio_endpoint}"
-        )
+        scheme = "https" if settings.s3_use_ssl else "http"
+        self.meta = SimpleNamespace(endpoint_url=f"{scheme}://{settings.s3_endpoint}")
 
     def _key(self, bucket, key):
         return (bucket, key) if self.keyed_by_bucket else key

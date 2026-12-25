@@ -396,7 +396,7 @@ EXTERNAL_DEPENDENCIES: tuple[ExternalDependencySpec, ...] = (
     ExternalDependencySpec(
         dep_id="object_storage",
         capability="core",
-        env_vars=("MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"),
+        env_vars=("S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY"),
         consumers=("api", "celery-worker", "celery-worker-export"),
         description="External MinIO or S3-compatible object storage credentials.",
     ),

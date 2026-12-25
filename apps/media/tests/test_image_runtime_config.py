@@ -21,15 +21,15 @@ def _values() -> dict[str, str]:
 def test_empty_legacy_bucket_setting_falls_back_only_to_existing_bucket_name():
     values = _values()
     values["ASSETS_IMAGES_LEGACY_BUCKET"] = ""
-    values["MINIO_BUCKET"] = "annotations"
+    values["S3_BUCKET"] = "annotations"
 
     assert load_config(values).storage.legacy_bucket == "annotations"
 
-    values["MINIO_BUCKET"] = ""
-    values["MINIO_BUCKET_ANNOTATIONS"] = "legacy-tasks"
+    values["S3_BUCKET"] = ""
+    values["S3_BUCKET_ANNOTATIONS"] = "legacy-tasks"
     assert load_config(values).storage.legacy_bucket == "legacy-tasks"
 
-    values.pop("MINIO_BUCKET_ANNOTATIONS")
+    values.pop("S3_BUCKET_ANNOTATIONS")
     with pytest.raises(ConfigurationError, match="ASSETS_IMAGES_LEGACY_BUCKET"):
         load_config(values)
 

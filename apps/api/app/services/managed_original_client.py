@@ -77,15 +77,13 @@ def _get_or_create_pooled_client(
 
 def create_client(*, timeout_seconds=60):
     """Return a nonretrying, same-origin S3 client backed by a warm connection pool."""
-    endpoint = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    endpoint = f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     read_timeout = max(10, min(timeout_seconds, 3600))
     try:
         client = _get_or_create_pooled_client(
             endpoint,
-            settings.minio_access_key,
-            settings.minio_secret_key,
+            settings.s3_access_key,
+            settings.s3_secret_key,
             read_timeout,
         )
         return _PooledClientProxy(client)

@@ -36,7 +36,7 @@ class Objects:
         from app.config import settings
 
         self.meta = SimpleNamespace(
-            endpoint_url=f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+            endpoint_url=f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
         )
         self.objects = {}
         self.deleted = []

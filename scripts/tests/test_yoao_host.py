@@ -448,7 +448,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             env_file.write_text(
                 "DATABASE_URL=postgresql+asyncpg://u:p@127.0.0.1:5432/yoao\n"
                 "REDIS_URL=redis://127.0.0.1:6379/0\n"
-                "MINIO_ENDPOINT=127.0.0.1:9000\n",
+                "S3_ENDPOINT=127.0.0.1:9000\n",
                 encoding="utf-8",
             )
             report = check_host_environment(

@@ -254,9 +254,9 @@ def image_storage(
     )
     from yoao_media_images_runtime.storage import S3ImageStorage
 
-    scheme = "https" if settings.minio_use_ssl else "http"
-    endpoint = f"{scheme}://{settings.minio_endpoint}"
-    public_endpoint = settings.minio_public_url or endpoint
+    scheme = "https" if settings.s3_use_ssl else "http"
+    endpoint = f"{scheme}://{settings.s3_endpoint}"
+    public_endpoint = settings.s3_public_url or endpoint
     if public_endpoint.startswith("/") and not public_endpoint.startswith("//"):
         public_endpoint = endpoint
     return S3ImageStorage(
@@ -264,13 +264,13 @@ def image_storage(
             endpoint=endpoint,
             public_endpoint=public_endpoint,
             region="us-east-1",
-            access_key=settings.minio_access_key,
-            secret_key=settings.minio_secret_key,
+            access_key=settings.s3_access_key,
+            secret_key=settings.s3_secret_key,
             additional_original=load_additional_original_config(),
-            datasets_bucket=settings.minio_datasets_bucket,
-            legacy_bucket=settings.minio_bucket,
-            cache_bucket=settings.minio_media_cache_bucket,
-            inputs_bucket=settings.minio_inputs_bucket,
+            datasets_bucket=settings.s3_datasets_bucket,
+            legacy_bucket=settings.s3_bucket,
+            cache_bucket=settings.s3_media_cache_bucket,
+            inputs_bucket=settings.s3_inputs_bucket,
             connect_timeout=2 if control else 10,
             read_timeout=10 if control else 120,
         ),

@@ -93,7 +93,9 @@ async def configured_inventory(args, handling, limits):
             purpose: getattr(storage, attribute)
             for purpose, attribute in PURPOSE_BUCKET_ATTRIBUTES.items()
         }
-        endpoint = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        endpoint = (
+            f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
+        )
         observations = await collect_observations(
             engine, purposes, endpoint, str(LEGACY_LOCATION_ID)
         )

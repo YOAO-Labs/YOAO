@@ -114,9 +114,7 @@ async def source_scope(db, *, lock=False):
     location = await storage_registry_data.get_location(
         db, LEGACY_LOCATION_ID, lock="share" if lock else None
     )
-    endpoint = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    endpoint = f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     if (
         not location
         or not location.enabled

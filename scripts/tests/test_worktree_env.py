@@ -176,9 +176,9 @@ class WorktreeEnvTests(unittest.TestCase):
             explicit_allowlist = {
                 "AUDIT_ARCHIVE_READ_S3_REGION",
                 "FRONTEND_BASE_URL",
-                "MINIO_ACCESS_KEY",
-                "MINIO_SECRET_KEY",
-                "MINIO_USE_SSL",
+                "S3_ACCESS_KEY",
+                "S3_SECRET_KEY",
+                "S3_USE_SSL",
                 "PLUGIN_CATALOG_GITHUB_TOKEN",
                 "SECRET_KEY",
                 "SMTP_PORT",

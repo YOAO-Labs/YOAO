@@ -37,7 +37,7 @@ async def validate_legacy_bindings(db):
     """Read-only validation, including all purposes rather than just datasets."""
     location = await storage_registry_data.get_location(db, LEGACY_LOCATION_ID)
     errors = []
-    config = {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
+    config = {"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl}
     if location is None:
         errors.append("missing_platform_location")
     elif (
@@ -114,7 +114,7 @@ async def validate_legacy_bindings(db):
 
 
 async def ensure_legacy_bindings(db):
-    config = {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
+    config = {"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl}
     buckets = {
         purpose: getattr(storage_service, attr)
         for purpose, attr in PURPOSE_BUCKET_ATTRIBUTES.items()

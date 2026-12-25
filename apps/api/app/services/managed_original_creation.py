@@ -94,7 +94,7 @@ async def _configuration(db, *, lock=False):
         reject("managed_original_configuration_changed")
     return _json(
         {
-            "endpoint": f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}",
+            "endpoint": f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}",
             "buckets": {
                 purpose: getattr(storage_service, attr)
                 for purpose, attr in PURPOSE_BUCKET_ATTRIBUTES.items()

@@ -25,7 +25,7 @@ def _items(owner, resources):
     require(
         resources["mode"] == "e2e"
         and store["resources"] == resources
-        and store["bucket"] == resources["buckets"]["MINIO_BUCKET"]
+        and store["bucket"] == resources["buckets"]["S3_BUCKET"]
         and store["initial_bucket_count"] == 0
         and owner.data["cleaned"] is False,
         "raster_provider_scope_changed",
@@ -159,14 +159,14 @@ def verify_exclusive_provider(owner, backend):
     store = owner.data["raster"]
     _require_producer_boundary(owner)
     require(
-        backend.settings.minio_endpoint == store["endpoint"]
-        and backend.settings.minio_use_ssl is False,
+        backend.settings.s3_endpoint == store["endpoint"]
+        and backend.settings.s3_use_ssl is False,
         "raster_provider_endpoint_changed",
     )
     access, secret = _root_credentials(owner)
     require(
-        access == backend.settings.minio_access_key
-        and secret == backend.settings.minio_secret_key,
+        access == backend.settings.s3_access_key
+        and secret == backend.settings.s3_secret_key,
         "raster_provider_credentials_changed",
     )
     container = owner.verified(items["container"])

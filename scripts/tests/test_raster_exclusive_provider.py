@@ -23,7 +23,7 @@ class FakeOwner:
             "root": str(root),
             "mode": "e2e",
             "owner": "owned",
-            "buckets": {"MINIO_BUCKET": "annotations", "MINIO_INPUTS_BUCKET": "inputs"},
+            "buckets": {"S3_BUCKET": "annotations", "S3_INPUTS_BUCKET": "inputs"},
         }
         items = [
             {"kind": "container", "id": self.container, "name": "raster-container"},
@@ -118,10 +118,10 @@ class RasterProviderTests(unittest.TestCase):
         self.backend = SimpleNamespace(
             resources=self.owner.resources,
             settings=SimpleNamespace(
-                minio_endpoint="127.0.0.1:19000",
-                minio_use_ssl=False,
-                minio_access_key="access",
-                minio_secret_key="secret",
+                s3_endpoint="127.0.0.1:19000",
+                s3_use_ssl=False,
+                s3_access_key="access",
+                s3_secret_key="secret",
             ),
             s3=SimpleNamespace(
                 list_buckets=lambda: {

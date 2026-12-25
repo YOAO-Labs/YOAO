@@ -1029,7 +1029,7 @@ def main(argv: list[str] | None = None) -> int:
     base_updates = {
         "YOAO_DATA_DIR": str(data_dir),
         "REDIS_URL": f"redis://127.0.0.1:{args.redis_port}/0",
-        "MINIO_ENDPOINT": f"127.0.0.1:{args.s3_port}",
+        "S3_ENDPOINT": f"127.0.0.1:{args.s3_port}",
         "PLUGIN_DEPLOYER_API_URL": f"http://127.0.0.1:{args.api_port}",
         "MIGRATION_DATABASE_URL": (
             f"postgresql+asyncpg://{DEFAULT_MIGRATION_USER}:{DEFAULT_MIGRATION_PASSWORD}"

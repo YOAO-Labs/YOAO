@@ -240,9 +240,9 @@ def _backend(environment, resources):
     fields = (
         "DATABASE_URL",
         "MIGRATION_DATABASE_URL",
-        "MINIO_ENDPOINT",
-        "MINIO_ACCESS_KEY",
-        "MINIO_SECRET_KEY",
+        "S3_ENDPOINT",
+        "S3_ACCESS_KEY",
+        "S3_SECRET_KEY",
     )
     values = {key.lower(): environment[key] for key in fields if environment.get(key)}
     missing = [key for key in fields if key.lower() not in values]
@@ -250,13 +250,13 @@ def _backend(environment, resources):
         from app.config import settings as checkout
 
         _require(
-            missing == ["MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"]
-            and bool(checkout.minio_access_key)
-            and bool(checkout.minio_secret_key),
+            missing == ["S3_ACCESS_KEY", "S3_SECRET_KEY"]
+            and bool(checkout.s3_access_key)
+            and bool(checkout.s3_secret_key),
             "fixture_native_business_configuration_missing",
         )
-        values["minio_access_key"] = checkout.minio_access_key
-        values["minio_secret_key"] = checkout.minio_secret_key
+        values["s3_access_key"] = checkout.s3_access_key
+        values["s3_secret_key"] = checkout.s3_secret_key
     manifest = _private_json(
         state_path(Path(resources["root"]), resources["mode"], "resources.json")
     )
@@ -264,7 +264,7 @@ def _backend(environment, resources):
         isinstance(manifest.get("minio", {}).get("ssl"), bool),
         "fixture_native_business_configuration_missing",
     )
-    values["minio_use_ssl"] = manifest["minio"]["ssl"]
+    values["s3_use_ssl"] = manifest["minio"]["ssl"]
     settings = Settings(_env_file=None, **values)
     return LocalResources(
         resources, settings, code_root=Path(__file__).resolve().parents[1]
@@ -276,10 +276,10 @@ def _scopes(backend, private_dir):
 
     resources = backend.resources
     for field in (
-        "MINIO_BUCKET",
-        "MINIO_DATASETS_BUCKET",
-        "MINIO_MEDIA_CACHE_BUCKET",
-        "MINIO_INPUTS_BUCKET",
+        "S3_BUCKET",
+        "S3_DATASETS_BUCKET",
+        "S3_MEDIA_CACHE_BUCKET",
+        "S3_INPUTS_BUCKET",
     ):
         bucket = resources["buckets"][field]
         tags = backend.s3.get_bucket_tagging(Bucket=bucket)["TagSet"]
@@ -294,20 +294,20 @@ def _scopes(backend, private_dir):
     scopes = {}
     for kind in ("control", "media-worker", "image-worker"):
         scope = _cleanup_storage_scope(backend)
-        scope["datasets_bucket"] = resources["buckets"]["MINIO_DATASETS_BUCKET"]
-        scope["legacy_bucket"] = resources["buckets"]["MINIO_BUCKET"]
+        scope["datasets_bucket"] = resources["buckets"]["S3_DATASETS_BUCKET"]
+        scope["legacy_bucket"] = resources["buckets"]["S3_BUCKET"]
         token = secrets.token_hex(12)
         scope["policy"] = "aap-fixture-native-business-" + token
-        scheme = "https" if backend.settings.minio_use_ssl else "http"
-        scope["endpoint"] = scheme + "://" + backend.settings.minio_endpoint
+        scheme = "https" if backend.settings.s3_use_ssl else "http"
+        scope["endpoint"] = scheme + "://" + backend.settings.s3_endpoint
         scope["host"] = (
             scheme
             + "://"
-            + quote(backend.settings.minio_access_key, safe="")
+            + quote(backend.settings.s3_access_key, safe="")
             + ":"
-            + quote(backend.settings.minio_secret_key, safe="")
+            + quote(backend.settings.s3_secret_key, safe="")
             + "@"
-            + backend.settings.minio_endpoint
+            + backend.settings.s3_endpoint
         )
         scope["private_dir"] = str(private_dir)
         scope["config"] = str(private_dir / ("native-business-mc-" + token))
@@ -374,10 +374,10 @@ def _raster_identity(path, resources, expected=None):
         )
     with closing(_client(identity["endpoint"], access, secret)) as client:
         for field in (
-            "MINIO_BUCKET",
-            "MINIO_DATASETS_BUCKET",
-            "MINIO_MEDIA_CACHE_BUCKET",
-            "MINIO_INPUTS_BUCKET",
+            "S3_BUCKET",
+            "S3_DATASETS_BUCKET",
+            "S3_MEDIA_CACHE_BUCKET",
+            "S3_INPUTS_BUCKET",
         ):
             bucket = resources["buckets"][field]
             tags = client.get_bucket_tagging(Bucket=bucket)["TagSet"]
@@ -391,7 +391,7 @@ def _raster_identity(path, resources, expected=None):
             )
         _require(
             client.get_bucket_versioning(
-                Bucket=resources["buckets"]["MINIO_INPUTS_BUCKET"]
+                Bucket=resources["buckets"]["S3_INPUTS_BUCKET"]
             ).get("Status")
             == "Enabled",
             "fixture_native_business_bucket_changed",
@@ -407,10 +407,10 @@ def _raster_scopes(path, resources):
         scopes[kind] = {
             **identity,
             "provider": "raster",
-            "bucket": resources["buckets"]["MINIO_MEDIA_CACHE_BUCKET"],
-            "inputs_bucket": resources["buckets"]["MINIO_INPUTS_BUCKET"],
-            "datasets_bucket": resources["buckets"]["MINIO_DATASETS_BUCKET"],
-            "legacy_bucket": resources["buckets"]["MINIO_BUCKET"],
+            "bucket": resources["buckets"]["S3_MEDIA_CACHE_BUCKET"],
+            "inputs_bucket": resources["buckets"]["S3_INPUTS_BUCKET"],
+            "datasets_bucket": resources["buckets"]["S3_DATASETS_BUCKET"],
+            "legacy_bucket": resources["buckets"]["S3_BUCKET"],
             "access_key": "aapcln" + token[:14],
             "secret_key": secrets.token_hex(24),
             "policy": "aap-fixture-native-business-" + token,
@@ -864,15 +864,13 @@ async def _prepare(
                 "ASSETS_MEDIA_S3_ACCESS_KEY": scope["access_key"],
                 "ASSETS_MEDIA_S3_SECRET_KEY": scope["secret_key"],
                 "ASSETS_MEDIA_DATASETS_BUCKET": resources["buckets"][
-                    "MINIO_DATASETS_BUCKET"
+                    "S3_DATASETS_BUCKET"
                 ],
                 "ASSETS_MEDIA_CACHE_BUCKET": resources["buckets"][
-                    "MINIO_MEDIA_CACHE_BUCKET"
+                    "S3_MEDIA_CACHE_BUCKET"
                 ],
-                "ASSETS_MEDIA_INPUTS_BUCKET": resources["buckets"][
-                    "MINIO_INPUTS_BUCKET"
-                ],
-                "ASSETS_IMAGES_LEGACY_BUCKET": resources["buckets"]["MINIO_BUCKET"],
+                "ASSETS_MEDIA_INPUTS_BUCKET": resources["buckets"]["S3_INPUTS_BUCKET"],
+                "ASSETS_IMAGES_LEGACY_BUCKET": resources["buckets"]["S3_BUCKET"],
                 **original,
             }
             dsn = owner_url.set(

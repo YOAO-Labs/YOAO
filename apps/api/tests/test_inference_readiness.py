@@ -24,11 +24,11 @@ def _fake_settings(*, mode: str, rollout: bool, gpu_mode: str = "enforce"):
             )
         },
         ml_backend_storage_host="http://127.0.0.1:9000",
-        minio_endpoint="127.0.0.1:9000",
-        minio_access_key="k",
-        minio_secret_key="s",
+        s3_endpoint="127.0.0.1:9000",
+        s3_access_key="k",
+        s3_secret_key="s",
         minio_secure=False,
-        minio_import_bucket="import",
+        s3_import_bucket="import",
     )
 
 

@@ -3078,7 +3078,7 @@ async def _create_fixture_backend(db, providers, run_id, *, name, logical_key):
     backend_service = MLBackendService(db)
     provider = await providers.start(run_id)
     provider_host = urlsplit(provider.url).hostname
-    minio_raw = settings.minio_endpoint
+    minio_raw = settings.s3_endpoint
     minio_port = (
         urlsplit(minio_raw if "://" in minio_raw else f"http://{minio_raw}").port
         or 9000

@@ -715,7 +715,7 @@ async def test_real_s3_reference_source_enters_training_freeze(
     async def allowlist(*args):
         from urllib.parse import urlsplit
 
-        endpoint = settings.minio_endpoint
+        endpoint = settings.s3_endpoint
         return [
             "127.0.0.1/32",
             "::1/128",
@@ -734,15 +734,15 @@ async def test_real_s3_reference_source_enters_training_freeze(
         scope="owner",
         created_by=actor.id,
         config={
-            "endpoint": settings.minio_endpoint,
-            "use_ssl": settings.minio_use_ssl,
+            "endpoint": settings.s3_endpoint,
+            "use_ssl": settings.s3_use_ssl,
             "bucket": storage_service.datasets_bucket,
             "base_prefix": prefix,
         },
         secret_enc=encrypt_secret(
             {
-                "access_key": settings.minio_access_key,
-                "secret_key": settings.minio_secret_key,
+                "access_key": settings.s3_access_key,
+                "secret_key": settings.s3_secret_key,
             }
         ),
     )
@@ -768,16 +768,16 @@ async def test_real_s3_reference_source_enters_training_freeze(
             lambda: backend.S3Reader(
                 dict(connection.config),
                 {
-                    "access_key": settings.minio_access_key,
-                    "secret_key": settings.minio_secret_key,
+                    "access_key": settings.s3_access_key,
+                    "secret_key": settings.s3_secret_key,
                 },
                 (
                     "127.0.0.1/32",
                     "::1/128",
                     urlsplit(
-                        settings.minio_endpoint
-                        if "://" in settings.minio_endpoint
-                        else "http://" + settings.minio_endpoint
+                        settings.s3_endpoint
+                        if "://" in settings.s3_endpoint
+                        else "http://" + settings.s3_endpoint
                     ).hostname,
                 ),
             ),

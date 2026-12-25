@@ -30,8 +30,8 @@ def record():
     return SimpleNamespace(
         id=uuid.uuid4(),
         storage_ref={
-            "endpoint_url": f"http://{settings.minio_endpoint}",
-            "bucket": settings.minio_import_bucket,
+            "endpoint_url": f"http://{settings.s3_endpoint}",
+            "bucket": settings.s3_import_bucket,
             "key_prefix": "exact/%2F/中文/",
         },
     )

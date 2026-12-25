@@ -20,7 +20,7 @@ class Objects:
         self.objects, self.calls, self.bodies = {}, [], []
         self.meta = SimpleNamespace(
             endpoint_url=(
-                f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+                f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
             )
         )
 

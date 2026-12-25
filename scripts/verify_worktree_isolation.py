@@ -172,13 +172,13 @@ class LiveIsolationTests(unittest.TestCase):
                         self.assertEqual(restarted.get("isolation-probe"), b"a")
                     for backend in backends:
                         backend.s3.put_object(
-                            Bucket=backend.resources["buckets"]["MINIO_BUCKET"],
+                            Bucket=backend.resources["buckets"]["S3_BUCKET"],
                             Key="probe",
                             Body=backend.resources["id"].encode(),
                         )
                     for backend in backends:
                         response = backend.s3.get_object(
-                            Bucket=backend.resources["buckets"]["MINIO_BUCKET"],
+                            Bucket=backend.resources["buckets"]["S3_BUCKET"],
                             Key="probe",
                         )
                         self.assertEqual(

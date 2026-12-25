@@ -31,10 +31,10 @@ class RasterImagesEnvironmentTests(unittest.TestCase):
             path.write_text(json.dumps(credentials))
             path.chmod(0o600)
             buckets = {
-                "MINIO_BUCKET": "legacy",
-                "MINIO_DATASETS_BUCKET": "datasets",
-                "MINIO_MEDIA_CACHE_BUCKET": "cache",
-                "MINIO_INPUTS_BUCKET": "inputs",
+                "S3_BUCKET": "legacy",
+                "S3_DATASETS_BUCKET": "datasets",
+                "S3_MEDIA_CACHE_BUCKET": "cache",
+                "S3_INPUTS_BUCKET": "inputs",
             }
             owner = SimpleNamespace(
                 private=private,

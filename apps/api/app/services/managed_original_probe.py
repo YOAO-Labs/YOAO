@@ -89,7 +89,7 @@ def _validate(candidate):
 
 def _endpoint(value=None):
     if value is None:
-        value = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        value = f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     parts = urlsplit(value)
     if (
         parts.scheme not in {"http", "https"}
@@ -109,8 +109,8 @@ def _client(endpoint):
         return boto3.client(
             "s3",
             endpoint_url=endpoint,
-            aws_access_key_id=settings.minio_access_key,
-            aws_secret_access_key=settings.minio_secret_key,
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
             config=Config(
                 connect_timeout=2,
                 read_timeout=2,

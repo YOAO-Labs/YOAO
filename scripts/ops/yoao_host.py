@@ -894,7 +894,7 @@ def check_host_environment(
         if cfg.dependencies.redis_url:
             env_map.setdefault("REDIS_URL", cfg.dependencies.redis_url)
         if cfg.dependencies.s3_endpoint:
-            env_map.setdefault("MINIO_ENDPOINT", cfg.dependencies.s3_endpoint)
+            env_map.setdefault("S3_ENDPOINT", cfg.dependencies.s3_endpoint)
 
     def record(component: str, ok: bool, detail: str, *, required: bool = True) -> None:
         checks.append(
@@ -1015,11 +1015,11 @@ def check_host_environment(
         if redis_url.startswith("redis")
         else "missing or invalid REDIS_URL",
     )
-    minio_ep = env_map.get("MINIO_ENDPOINT", "").strip()
+    minio_ep = env_map.get("S3_ENDPOINT", "").strip()
     record(
         "object_storage",
         bool(minio_ep),
-        "configured" if minio_ep else "missing MINIO_ENDPOINT",
+        "configured" if minio_ep else "missing S3_ENDPOINT",
     )
 
     if resolved_secrets.exists():

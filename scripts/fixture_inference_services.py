@@ -615,8 +615,8 @@ class FixtureInferenceServices:
         self.record = {**marker, **handle, "phase": "running"}
         atomic_json(self.marker_path, self.record)
         values = self._credentials
-        minio_endpoint = backend_env.get("MINIO_ENDPOINT", "")
-        minio_use_ssl = str(backend_env.get("MINIO_USE_SSL", "")).lower() in {
+        minio_endpoint = backend_env.get("S3_ENDPOINT", "")
+        minio_use_ssl = str(backend_env.get("S3_USE_SSL", "")).lower() in {
             "1",
             "true",
             "yes",
@@ -680,21 +680,21 @@ class FixtureInferenceServices:
                 "connector_host_allowlist": allowlist,
                 "s3_endpoint": storage_origin,
                 "s3_public_endpoint": storage_origin,
-                "s3_access_key": backend_env.get("MINIO_ACCESS_KEY")
-                or self.backend.settings.minio_access_key,
-                "s3_secret_key": backend_env.get("MINIO_SECRET_KEY")
-                or self.backend.settings.minio_secret_key,
+                "s3_access_key": backend_env.get("S3_ACCESS_KEY")
+                or self.backend.settings.s3_access_key,
+                "s3_secret_key": backend_env.get("S3_SECRET_KEY")
+                or self.backend.settings.s3_secret_key,
                 "datasets_bucket": backend_env.get(
-                    "MINIO_DATASETS_BUCKET",
-                    self.resources["buckets"]["MINIO_DATASETS_BUCKET"],
+                    "S3_DATASETS_BUCKET",
+                    self.resources["buckets"]["S3_DATASETS_BUCKET"],
                 ),
                 "import_bucket": backend_env.get(
-                    "MINIO_IMPORT_BUCKET",
-                    self.resources["buckets"]["MINIO_IMPORT_BUCKET"],
+                    "S3_IMPORT_BUCKET",
+                    self.resources["buckets"]["S3_IMPORT_BUCKET"],
                 ),
                 "media_cache_bucket": backend_env.get(
-                    "MINIO_MEDIA_CACHE_BUCKET",
-                    self.resources["buckets"]["MINIO_MEDIA_CACHE_BUCKET"],
+                    "S3_MEDIA_CACHE_BUCKET",
+                    self.resources["buckets"]["S3_MEDIA_CACHE_BUCKET"],
                 ),
                 "tokens": {
                     "ASSETS_SOURCE_TOKEN": _derive_secret(values, b"assets-source/v1"),

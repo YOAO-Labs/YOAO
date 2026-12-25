@@ -11,9 +11,9 @@ PRODUCTION = {
     "ENVIRONMENT": "production",
     "DATABASE_URL": "postgresql+asyncpg://runtime:fixture@postgres/fixture",
     "REDIS_URL": "redis://redis:6379/0",
-    "MINIO_ENDPOINT": "minio:9000",
-    "MINIO_ACCESS_KEY": "fixture",
-    "MINIO_SECRET_KEY": "fixture-secret",
+    "S3_ENDPOINT": "minio:9000",
+    "S3_ACCESS_KEY": "fixture",
+    "S3_SECRET_KEY": "fixture-secret",
     "CORS_ALLOW_ORIGINS": '["https://app.example.test"]',
 }
 JOBS_RECOVERY = "celery-worker-jobs-recovery"
@@ -117,8 +117,8 @@ class ComposeMailTests(unittest.TestCase):
                 "YOAO_SHARED_NETWORK": "fixture-shared",
                 "YOAO_PRODUCTION_STATE_DIR": str(self.root),
                 "LAN_BIND_IP": "127.0.0.1",
-                "MINIO_TRAINING_BUCKET": "fixture-training",
-                "MINIO_INPUTS_BUCKET": "fixture-inputs",
+                "S3_TRAINING_BUCKET": "fixture-training",
+                "S3_INPUTS_BUCKET": "fixture-inputs",
                 INSIGHTS_REFRESH_KEY: str(self.insights_refresh),
                 **values,
             }

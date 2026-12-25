@@ -297,8 +297,8 @@ def verify_backup_restore_bundle() -> dict[str, Any]:
         source_roles = {role: f"yoao-rc-src-{slug}" for role, slug in BUCKETS.items()}
         target_roles = {role: f"yoao-rc-dst-{slug}" for role, slug in BUCKETS.items()}
         object_bytes = b"yoao-rc-managed-original-object-v1"
-        source_bucket = source_roles["MINIO_DATASETS_BUCKET"]
-        target_bucket = target_roles["MINIO_DATASETS_BUCKET"]
+        source_bucket = source_roles["S3_DATASETS_BUCKET"]
+        target_bucket = target_roles["S3_DATASETS_BUCKET"]
         source_s3 = _MemoryS3(
             {
                 (source_bucket, "rc/sample-001.bin"): {

@@ -48,7 +48,7 @@ def assert_owned_disposable_bucket(
     """Fail closed unless ``bucket`` is an exclusively owned disposable test bucket.
 
     Worktree modes (``YOAO_WORKTREE_MODE=test|e2e``) must declare this exact
-    database and ``MINIO_BUCKET`` slot in the active resources manifest and
+    database and ``S3_BUCKET`` slot in the active resources manifest and
     carry the manifest owner tag (``scripts/worktree_runtime.require_owner``
     semantics: foreign owner raises, missing tag is rejected). Without a
     worktree mode only the legacy isolated-CI bucket naming is accepted, and an
@@ -68,18 +68,18 @@ def assert_owned_disposable_bucket(
             raise GuardError("resources manifest has no owner tag")
         if database != resources.get("database"):
             raise GuardError("database does not match the active worktree resource")
-        if bucket != (resources.get("buckets") or {}).get("MINIO_BUCKET"):
-            raise GuardError("MINIO_BUCKET must be the active worktree resource slot")
+        if bucket != (resources.get("buckets") or {}).get("S3_BUCKET"):
+            raise GuardError("S3_BUCKET must be the active worktree resource slot")
         try:
             owned = require_owner(
-                "MINIO_BUCKET",
+                "S3_BUCKET",
                 {"owner": owner_tag} if owner_tag is not None else None,
                 str(owner),
             )
         except WorktreeError as exc:
             raise GuardError(str(exc)) from exc
         if not owned:
-            raise GuardError("MINIO_BUCKET has no owner tag for this worktree")
+            raise GuardError("S3_BUCKET has no owner tag for this worktree")
         return
     if bucket.startswith(("yoao-wt-", "aap-wt-")):
         raise GuardError("worktree bucket requires an active worktree mode")
@@ -138,7 +138,7 @@ async def run(action: str, task_id: str, operation_id: str, run_id: str):
         or os.environ.get("ENVIRONMENT") != "development"
     ):
         raise GuardError("mask lifecycle requires E2E development mode")
-    bucket = os.environ.get("MINIO_BUCKET", "")
+    bucket = os.environ.get("S3_BUCKET", "")
     resources = None
     if mode is not None:
         if mode not in {"test", "e2e"} or not _RESOURCE_ROOT.is_relative_to(_REPO_ROOT):

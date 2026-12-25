@@ -896,7 +896,7 @@ def test_backend_download_is_absolute_with_a_relative_browser_proxy(monkeypatch)
     from app.config import settings
 
     bucket = "retained-model-bucket"
-    monkeypatch.setattr(settings, "minio_public_url", "/minio")
+    monkeypatch.setattr(settings, "s3_public_url", "/minio")
     monkeypatch.setattr(settings, "ml_backend_storage_host", "")
     url = service.download_url("owned/weights.pt", bucket=bucket)
     parsed = urlsplit(url)

@@ -112,8 +112,10 @@ def _endpoint(value):
 
 
 def _runtime_endpoint():
-    expected = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}".rstrip(
-        "/"
+    expected = (
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}".rstrip(
+            "/"
+        )
     )
     actual = getattr(
         getattr(storage_service.client, "meta", None), "endpoint_url", None

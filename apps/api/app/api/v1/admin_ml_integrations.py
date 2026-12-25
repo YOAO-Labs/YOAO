@@ -2805,7 +2805,7 @@ class GPUArbiterLedgerResetResponse(BaseModel):
 def _check_import_bucket_versioning() -> InferenceReadinessCheckItem:
     from app.services.storage import StorageService
 
-    bucket = settings.minio_import_bucket
+    bucket = settings.s3_import_bucket
     try:
         storage = StorageService()
         result = storage.client.get_bucket_versioning(Bucket=bucket)

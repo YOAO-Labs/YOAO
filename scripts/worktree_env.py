@@ -11,16 +11,16 @@ import tempfile
 from urllib.parse import urlsplit
 
 BUCKETS = {
-    "MINIO_BUCKET": "annotations",
-    "MINIO_DATASETS_BUCKET": "datasets",
-    "MINIO_BUG_REPORTS_BUCKET": "bug-reports",
-    "MINIO_MEDIA_CACHE_BUCKET": "media-cache",
-    "MINIO_AUDIT_ARCHIVE_BUCKET": "audit-archive",
-    "MINIO_IMPORT_BUCKET": "import",
-    "MINIO_EXPORT_BUCKET": "export",
-    "MINIO_AVATARS_BUCKET": "avatars",
-    "MINIO_TRAINING_BUCKET": "training",
-    "MINIO_INPUTS_BUCKET": "accepted-inputs",
+    "S3_BUCKET": "annotations",
+    "S3_DATASETS_BUCKET": "datasets",
+    "S3_BUG_REPORTS_BUCKET": "bug-reports",
+    "S3_MEDIA_CACHE_BUCKET": "media-cache",
+    "S3_AUDIT_ARCHIVE_BUCKET": "audit-archive",
+    "S3_IMPORT_BUCKET": "import",
+    "S3_EXPORT_BUCKET": "export",
+    "S3_AVATARS_BUCKET": "avatars",
+    "S3_TRAINING_BUCKET": "training",
+    "S3_INPUTS_BUCKET": "accepted-inputs",
 }
 MODES = ("dev", "test", "e2e")
 FIXTURE_ORIGINAL_ENV_KEYS = frozenset(
@@ -564,9 +564,7 @@ def isolated_environment(
     require_inputs_bucket: bool = True,
 ) -> dict:
     """Return child-only overrides; never persist or print the connection strings."""
-    if require_inputs_bucket and "MINIO_INPUTS_BUCKET" not in resources.get(
-        "buckets", {}
-    ):
+    if require_inputs_bucket and "S3_INPUTS_BUCKET" not in resources.get("buckets", {}):
         raise WorktreeError(
             "工作树尚未配置独立输入 bucket；请显式运行 init 完成资源升级"
         )
@@ -610,13 +608,13 @@ def isolated_environment(
         "CELERY_RESULT_BACKEND": redis_url,
         **resources["buckets"],
         **(
-            {"ASSETS_MEDIA_INPUTS_BUCKET": resources["buckets"]["MINIO_INPUTS_BUCKET"]}
-            if "MINIO_INPUTS_BUCKET" in resources["buckets"]
+            {"ASSETS_MEDIA_INPUTS_BUCKET": resources["buckets"]["S3_INPUTS_BUCKET"]}
+            if "S3_INPUTS_BUCKET" in resources["buckets"]
             else {}
         ),
-        "MINIO_ENDPOINT": minio_endpoint,
-        "MINIO_PUBLIC_URL": "/minio",
-        "MINIO_PROXY_TARGET": f"{'https' if minio_use_ssl else 'http'}://{minio_endpoint}",
+        "S3_ENDPOINT": minio_endpoint,
+        "S3_PUBLIC_URL": "/minio",
+        "S3_PROXY_TARGET": f"{'https' if minio_use_ssl else 'http'}://{minio_endpoint}",
         "VITE_WS_HOST": "",
         "DUCKDB_PATH": str(data_dir / "analytics" / "analytics.duckdb"),
         "TMPDIR": str(directory / "tmp"),
@@ -731,7 +729,7 @@ def frontend_environment(environment: dict) -> dict:
         "PNPM_HOME",
         "COREPACK_HOME",
         "API_PROXY_TARGET",
-        "MINIO_PROXY_TARGET",
+        "S3_PROXY_TARGET",
         "PORT",
     }
     return {

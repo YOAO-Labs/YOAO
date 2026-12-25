@@ -143,9 +143,7 @@ def storage_identity(storage):
 
 
 def _endpoint():
-    return (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    return f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
 
 
 def _header(value, limit=1024):

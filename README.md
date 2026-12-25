@@ -68,12 +68,12 @@ More than a labeling canvas, YOAO brings **dataset management, a multimodal work
 
 ## Tech Stack & Ecosystem
 
-| Layer              | Technologies                                                                    |
-| ------------------ | ------------------------------------------------------------------------------- |
-| Frontend           | React 19 · TypeScript · Vite · Konva · Three.js · WebGPU                        |
-| Backend            | FastAPI · SQLAlchemy 2 · Celery · PostgreSQL 16 · Redis 7 · MinIO · DuckDB      |
-| AI & Training      | Grounded-SAM-2 · SAM 3 · Ultralytics YOLO · LibreYOLO · ONNX Runtime · RapidOCR |
-| Docs & Integration | VitePress · OpenAPI · `yoao-sdk` (Python SDK / CLI / TUI)                       |
+| Layer              | Technologies                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| Frontend           | React 19 · TypeScript · Vite · Konva · Three.js · WebGPU                                 |
+| Backend            | FastAPI · SQLAlchemy 2 · Celery · PostgreSQL 16 · Redis 7 · S3 (RustFS / MinIO) · DuckDB |
+| AI & Training      | Grounded-SAM-2 · SAM 3 · Ultralytics YOLO · LibreYOLO · ONNX Runtime · RapidOCR          |
+| Docs & Integration | VitePress · OpenAPI · `yoao-sdk` (Python SDK / CLI / TUI)                                |
 
 ## Release Artifacts
 

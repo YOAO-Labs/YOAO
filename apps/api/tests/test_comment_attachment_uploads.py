@@ -42,10 +42,10 @@ def path(annotation_id, suffix):
 
 class Objects:
     def __init__(self):
-        self.bucket = settings.minio_bucket
+        self.bucket = settings.s3_bucket
         self.client = SimpleNamespace(
             meta=SimpleNamespace(
-                endpoint_url=f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+                endpoint_url=f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
             ),
             head_object=self.head,
             get_object=self.get,

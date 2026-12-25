@@ -1013,11 +1013,11 @@ def _allowed_inference_buckets() -> frozenset[str]:
         filter(
             None,
             (
-                settings.minio_inputs_bucket,
-                settings.minio_datasets_bucket,
-                settings.minio_bucket,
-                settings.minio_import_bucket,
-                settings.minio_media_cache_bucket,
+                settings.s3_inputs_bucket,
+                settings.s3_datasets_bucket,
+                settings.s3_bucket,
+                settings.s3_import_bucket,
+                settings.s3_media_cache_bucket,
             ),
         )
     )
@@ -1397,7 +1397,7 @@ async def _batch_input_identity(
             or frame.plan.input.task.project_id != job.project_id
             or blob is None
             or (bucket, key, version)
-            != (settings.minio_inputs_bucket, blob.key, blob.version_id)
+            != (settings.s3_inputs_bucket, blob.key, blob.version_id)
         ):
             raise _scope_denied()
         return blob.version_id, blob.sha256, blob.byte_size
@@ -1439,7 +1439,7 @@ async def _batch_input_identity(
             or ref.input.job_id != job.id
             or ref.input.task_id != task.id
             or ref.input.input_id != input_id
-            or bucket != settings.minio_inputs_bucket
+            or bucket != settings.s3_inputs_bucket
             or _extract_s3_bucket_key_version(
                 ref.url, allowed_buckets=_allowed_inference_buckets()
             )
@@ -1479,7 +1479,7 @@ async def _batch_input_identity(
     if prefix == "roi-crops":
         if (
             stage.get("parent_stage") is None
-            or bucket != settings.minio_import_bucket
+            or bucket != settings.s3_import_bucket
             or version is not None
             or not re.fullmatch(rf"{job.id}/{task.id}/[0-9]+\.jpg", path)
         ):

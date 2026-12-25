@@ -127,8 +127,8 @@ def test_original_sources_platform_location_reuses_strict_legacy_validator(
     from app.services.content_snapshot import ContentError
     from app.services.original_sources import _platform_location
 
-    monkeypatch.setattr(settings, "minio_endpoint", "127.0.0.1:9000")
-    monkeypatch.setattr(settings, "minio_use_ssl", False)
+    monkeypatch.setattr(settings, "s3_endpoint", "127.0.0.1:9000")
+    monkeypatch.setattr(settings, "s3_use_ssl", False)
     registered = SimpleNamespace(
         id=LEGACY_LOCATION_ID,
         kind="s3",
@@ -141,7 +141,7 @@ def test_original_sources_platform_location_reuses_strict_legacy_validator(
         _platform_location(registered)
     assert exc_info.value.code == "location_unavailable"
 
-    monkeypatch.setattr(settings, "minio_endpoint", "172.17.0.1:9000")
+    monkeypatch.setattr(settings, "s3_endpoint", "172.17.0.1:9000")
     endpoint_url, facts = _platform_location(registered)
     assert endpoint_url == "http://172.17.0.1:9000"
     assert facts.endpoint == "172.17.0.1:9000"

@@ -130,7 +130,7 @@ def test_runtime_manifest_owns_single_privilege_source_and_consumes_runtime_conf
     assert "SECRET_KEY" not in runner_env
     assert "DATABASE_URL" not in runner_env
     assert "REDIS_URL" not in runner_env
-    assert "MINIO_SECRET_KEY" not in runner_env
+    assert "S3_SECRET_KEY" not in runner_env
     assert len(PRIVILEGED_ENV_GRANTS) >= 20
 
 
@@ -258,16 +258,16 @@ def test_compose_stacks_and_compact_overlay_match_manifest_and_keep_isolation(
                 "ENVIRONMENT=production",
                 "DATABASE_URL=postgresql+asyncpg://runtime:x@postgres/db",
                 "REDIS_URL=redis://redis:6379/0",
-                "MINIO_ENDPOINT=minio:9000",
-                "MINIO_ACCESS_KEY=ak",
-                "MINIO_SECRET_KEY=sk",
+                "S3_ENDPOINT=minio:9000",
+                "S3_ACCESS_KEY=ak",
+                "S3_SECRET_KEY=sk",
                 'CORS_ALLOW_ORIGINS=["https://app.example.test"]',
                 "YOAO_IMAGE_TAG=fixture",
                 "YOAO_SHARED_NETWORK=fixture-shared",
                 f"YOAO_PRODUCTION_STATE_DIR={tmp_path}",
                 "LAN_BIND_IP=127.0.0.1",
-                "MINIO_TRAINING_BUCKET=training",
-                "MINIO_INPUTS_BUCKET=accepted-inputs",
+                "S3_TRAINING_BUCKET=training",
+                "S3_INPUTS_BUCKET=accepted-inputs",
                 f"INSIGHTS_REFRESH_DATABASE_URL_FILE={insights_file}",
                 "YOAO_MASTER_KEY=test-master-key-value",
                 f"YOAO_MASTER_KEY_FILE={tmp_path / 'master.key'}",

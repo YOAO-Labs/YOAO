@@ -73,12 +73,10 @@ def configured_source(state, limits):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/api"))
     from app.config import settings
 
-    address = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    address = f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     if endpoint(address) != endpoint(state.meta["source_endpoint"]):
         raise CopyError("source_identity_mismatch")
-    return client(address, settings.minio_access_key, settings.minio_secret_key, limits)
+    return client(address, settings.s3_access_key, settings.s3_secret_key, limits)
 
 
 def limits_from(args, baseline=None):

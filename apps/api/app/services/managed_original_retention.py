@@ -71,8 +71,8 @@ def configured_identity():
     return (
         storage_service.client.meta.endpoint_url,
         storage_service.datasets_bucket,
-        settings.minio_endpoint,
-        settings.minio_use_ssl,
+        settings.s3_endpoint,
+        settings.s3_use_ssl,
     )
 
 

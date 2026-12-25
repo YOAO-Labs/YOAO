@@ -409,8 +409,10 @@ async def test_duplicate_independent_publishers_share_one_receipt(
 
 def receipt(**changes):
     identifier, task_id = uuid.uuid4(), uuid.uuid4()
-    endpoint = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}".rstrip(
-        "/"
+    endpoint = (
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}".rstrip(
+            "/"
+        )
     )
     return SimpleNamespace(
         **(

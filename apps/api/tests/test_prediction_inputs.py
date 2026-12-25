@@ -240,7 +240,7 @@ async def input_storage_world(engine, monkeypatch):
         signed_versions=[],
         delete_markers=[],
         endpoint=service._endpoint(),
-        bucket=settings.minio_import_bucket,
+        bucket=settings.s3_import_bucket,
         storages=[],
         bodies=[],
         puts=[],
@@ -739,10 +739,10 @@ def test_dedicated_sdk_sends_one_put_when_server_returns_retryable_failure(monke
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    monkeypatch.setattr(settings, "minio_endpoint", f"127.0.0.1:{server.server_port}")
-    monkeypatch.setattr(settings, "minio_use_ssl", False)
-    monkeypatch.setattr(settings, "minio_access_key", "synthetic-access")
-    monkeypatch.setattr(settings, "minio_secret_key", "synthetic-secret")
+    monkeypatch.setattr(settings, "s3_endpoint", f"127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(settings, "s3_use_ssl", False)
+    monkeypatch.setattr(settings, "s3_access_key", "synthetic-access")
+    monkeypatch.setattr(settings, "s3_secret_key", "synthetic-secret")
     storage = service.make_storage()
     try:
         with pytest.raises(ClientError):

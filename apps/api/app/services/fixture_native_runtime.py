@@ -595,10 +595,10 @@ class FixtureNativeRuntime:
         )
         values.update(
             {
-                "MINIO_ENDPOINT": endpoint.netloc,
-                "MINIO_USE_SSL": "true" if endpoint.scheme == "https" else "false",
-                "MINIO_ACCESS_KEY": profile["ASSETS_MEDIA_S3_ACCESS_KEY"],
-                "MINIO_SECRET_KEY": profile["ASSETS_MEDIA_S3_SECRET_KEY"],
+                "S3_ENDPOINT": endpoint.netloc,
+                "S3_USE_SSL": "true" if endpoint.scheme == "https" else "false",
+                "S3_ACCESS_KEY": profile["ASSETS_MEDIA_S3_ACCESS_KEY"],
+                "S3_SECRET_KEY": profile["ASSETS_MEDIA_S3_SECRET_KEY"],
                 "ASSETS_MEDIA_URL": self.environment["ASSETS_MEDIA_URL"],
                 "ASSETS_MEDIA_TOKEN": self.environment["ASSETS_MEDIA_TOKEN"],
                 "ASSETS_VIDEO_EXECUTOR": "split",
@@ -712,7 +712,7 @@ class FixtureNativeRuntime:
             dsn = await fixture_media_control.worker_dsn_path(run_id, receipt)
             run.update(
                 owner_url=owner_url,
-                ordinary_media_bucket=resources["buckets"]["MINIO_MEDIA_CACHE_BUCKET"],
+                ordinary_media_bucket=resources["buckets"]["S3_MEDIA_CACHE_BUCKET"],
                 control_url=control_url,
                 control_receipt=receipt,
                 admin=admin,

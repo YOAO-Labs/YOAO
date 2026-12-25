@@ -41,7 +41,7 @@ def _runtime_endpoint():
     from app.config import settings
 
     return _endpoint(
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     )
 
 

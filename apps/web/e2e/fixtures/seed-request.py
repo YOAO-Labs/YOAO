@@ -301,7 +301,7 @@ def authority_config_digest():
         "ML_BACKEND_",
         "ASSETS_",
         "LABELING_",
-        "MINIO_",
+        "S3_",
         "CONNECTOR_",
         "AAP_ASSETS_ADDITIONAL_ORIGINAL_",
     )

@@ -8,7 +8,7 @@ WorkingDirectory=@PROJECT_DIR@/apps/storage-gateway
 ExecStart=@PROJECT_DIR@/apps/storage-gateway/.venv/bin/python -m yoao_storage_gateway_runtime
 EnvironmentFile=%h/.local/state/ai-annotation-platform/development-runtime/assets-source/server.env
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-UnsetEnvironment=DATABASE_URL MIGRATION_DATABASE_URL MINIO_ACCESS_KEY MINIO_SECRET_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+UnsetEnvironment=DATABASE_URL MIGRATION_DATABASE_URL S3_ACCESS_KEY S3_SECRET_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 UMask=0077
 NoNewPrivileges=true
 Restart=on-failure

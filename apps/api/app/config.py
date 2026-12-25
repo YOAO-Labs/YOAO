@@ -265,15 +265,15 @@ class Settings(BaseSettings):
 
     task_create_sync_threshold: int = 2000
 
-    minio_endpoint: str = "localhost:9000"
-    minio_access_key: str = "minioadmin"
-    minio_secret_key: str = "minioadmin"
-    minio_bucket: str = "annotations"
-    minio_datasets_bucket: str = "datasets"
-    minio_bug_reports_bucket: str = "bug-reports"
-    minio_media_cache_bucket: str = "media-cache"
+    s3_endpoint: str = "localhost:9000"
+    s3_access_key: str = "minioadmin"
+    s3_secret_key: str = "minioadmin"
+    s3_bucket: str = "annotations"
+    s3_datasets_bucket: str = "datasets"
+    s3_bug_reports_bucket: str = "bug-reports"
+    s3_media_cache_bucket: str = "media-cache"
     point_cloud_lod_dir: Path | None = None
-    minio_audit_archive_bucket: str = "audit-archive"
+    s3_audit_archive_bucket: str = "audit-archive"
     audit_archive_read_s3_endpoint_url: str = ""
     audit_archive_read_s3_region: str = "us-east-1"
     audit_archive_read_s3_bucket: str = "audit-archive"
@@ -281,19 +281,19 @@ class Settings(BaseSettings):
     audit_archive_read_s3_access_key_id_file: str = ""
     audit_archive_read_s3_secret_access_key: str = Field(default="", repr=False)
     audit_archive_read_s3_secret_access_key_file: str = ""
-    minio_import_bucket: str = "import"
-    minio_export_bucket: str = "export"
-    minio_avatars_bucket: str = "avatars"
-    minio_training_bucket: str = "training"
-    minio_inputs_bucket: str = "accepted-inputs"
+    s3_import_bucket: str = "import"
+    s3_export_bucket: str = "export"
+    s3_avatars_bucket: str = "avatars"
+    s3_training_bucket: str = "training"
+    s3_inputs_bucket: str = "accepted-inputs"
     training_enabled: bool = False
     training_node_id: str = "local"
     training_gpu_uuid: str = ""
     training_gpu_uuids: str = ""
     training_cpu_slots: int = Field(default=0, ge=0, le=64)
     training_heartbeat_timeout_seconds: int = Field(default=60, ge=30, le=600)
-    minio_use_ssl: bool = False
-    minio_public_url: str = ""
+    s3_use_ssl: bool = False
+    s3_public_url: str = ""
 
     identity_url: str = ""
     identity_token: str = Field(default="", repr=False)
@@ -520,18 +520,18 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def accepted_inputs_bucket_is_independent(self):
         buckets = {
-            self.minio_bucket,
-            self.minio_datasets_bucket,
-            self.minio_bug_reports_bucket,
-            self.minio_media_cache_bucket,
-            self.minio_audit_archive_bucket,
-            self.minio_import_bucket,
-            self.minio_export_bucket,
-            self.minio_avatars_bucket,
-            self.minio_training_bucket,
+            self.s3_bucket,
+            self.s3_datasets_bucket,
+            self.s3_bug_reports_bucket,
+            self.s3_media_cache_bucket,
+            self.s3_audit_archive_bucket,
+            self.s3_import_bucket,
+            self.s3_export_bucket,
+            self.s3_avatars_bucket,
+            self.s3_training_bucket,
         }
-        if self.minio_inputs_bucket in buckets:
-            raise ValueError("MINIO_INPUTS_BUCKET must name a dedicated bucket")
+        if self.s3_inputs_bucket in buckets:
+            raise ValueError("S3_INPUTS_BUCKET must name a dedicated bucket")
         return self
 
     image_pyramid_url_expiry_seconds: int = 900

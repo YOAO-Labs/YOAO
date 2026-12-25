@@ -72,7 +72,7 @@ async def import_to_dataset(
     print(f"\n数据集名称: {name}")
     print(f"找到 {len(images)} 张图片，开始导入...\n")
 
-    bucket = settings.minio_datasets_bucket
+    bucket = settings.s3_datasets_bucket
 
     async with Session() as db:
         identity = (await db.execute(text("SELECT session_user, current_user"))).one()

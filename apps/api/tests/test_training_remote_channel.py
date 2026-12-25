@@ -489,7 +489,7 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
 
     mock_legacy_transport(monkeypatch)
     default_ep = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     )
     fake_s3 = _InMemoryS3Client(endpoint_url=default_ep)
     monkeypatch.setattr(storage_service, "client", fake_s3)

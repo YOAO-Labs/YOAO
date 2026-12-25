@@ -190,13 +190,13 @@ class BundleTests(unittest.TestCase):
         self.dump.write_bytes(b"PGDMP\x01synthetic custom dump")
         self.dump.chmod(0o600)
         self.source = {role: "source-" + suffix for role, suffix in BUCKETS.items()}
-        self.source["MINIO_DATASETS_BUCKET"] = self.source["MINIO_BUCKET"]
+        self.source["S3_DATASETS_BUCKET"] = self.source["S3_BUCKET"]
         self.target = {
             role: value.replace("source-", "target-", 1)
             for role, value in self.source.items()
         }
         self.s3 = FakeS3(set(self.source.values()) | set(self.target.values()))
-        self.shared = self.source["MINIO_BUCKET"]
+        self.shared = self.source["S3_BUCKET"]
         self.s3.add(
             self.shared,
             "../images/车辆.png",
@@ -251,8 +251,8 @@ class BundleTests(unittest.TestCase):
         manifest = self.create()
         self.assertEqual(manifest["bucket_roles"], self.source)
         self.assertEqual(
-            manifest["bucket_roles"]["MINIO_BUCKET"],
-            manifest["bucket_roles"]["MINIO_DATASETS_BUCKET"],
+            manifest["bucket_roles"]["S3_BUCKET"],
+            manifest["bucket_roles"]["S3_DATASETS_BUCKET"],
         )
         self.assertEqual(manifest["totals"]["objects"], 3)
         self.assertEqual(
@@ -295,7 +295,7 @@ class BundleTests(unittest.TestCase):
         self.create()
         result = restore_objects(self.directory, s3=self.s3, bucket_roles=self.target)
         self.assertEqual(result["objects"], 4)
-        destination = self.s3.objects[self.target["MINIO_BUCKET"]]
+        destination = self.s3.objects[self.target["S3_BUCKET"]]
         self.assertEqual(destination["zero/"]["data"], b"")
         self.assertEqual(
             destination["zz-after-empty.bin"]["data"], b"retained after empty"
@@ -310,9 +310,7 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(result["object_bytes"], manifest["totals"]["object_bytes"])
         self.assertEqual(self.s3.owner_tags, owners)
         for key, original in self.s3.objects[self.shared].items():
-            self.assertEqual(
-                self.s3.objects[self.target["MINIO_BUCKET"]][key], original
-            )
+            self.assertEqual(self.s3.objects[self.target["S3_BUCKET"]][key], original)
         self.assertEqual(len(self.s3.puts), 3)
         self.assert_error(
             "target_not_empty",
@@ -339,13 +337,11 @@ class BundleTests(unittest.TestCase):
         self.create()
         mappings = []
         missing = dict(self.target)
-        missing.pop("MINIO_TRAINING_BUCKET")
+        missing.pop("S3_TRAINING_BUCKET")
         mappings.append((missing, "invalid_roles"))
-        split = dict(self.target, MINIO_DATASETS_BUCKET="new-separate-bucket")
+        split = dict(self.target, S3_DATASETS_BUCKET="new-separate-bucket")
         mappings.append((split, "mapping_mismatch"))
-        merged = dict(
-            self.target, MINIO_TRAINING_BUCKET=self.target["MINIO_AVATARS_BUCKET"]
-        )
+        merged = dict(self.target, S3_TRAINING_BUCKET=self.target["S3_AVATARS_BUCKET"])
         mappings.append((merged, "mapping_mismatch"))
         mappings.append((self.source, "mapping_mismatch"))
         for mapping, code in mappings:
@@ -568,7 +564,7 @@ class BundleTests(unittest.TestCase):
         restore_objects(self.directory, s3=self.s3, bucket_roles=self.target)
         for key, value in source.items():
             self.assertEqual(
-                self.s3.objects[self.target["MINIO_BUCKET"]][key],
+                self.s3.objects[self.target["S3_BUCKET"]][key],
                 {name: field for name, field in value.items() if name != "VersionId"},
             )
         self.assertEqual(
@@ -589,7 +585,7 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(verify_generation(self.directory)["schema"], 1)
         restore_objects(self.directory, s3=self.s3, bucket_roles=self.target)
         self.assertEqual(
-            self.s3.objects[self.target["MINIO_BUCKET"]], self.s3.objects[self.shared]
+            self.s3.objects[self.target["S3_BUCKET"]], self.s3.objects[self.shared]
         )
 
     def test_same_bytes_new_version_and_late_history_never_publish_completion(self):
@@ -610,7 +606,7 @@ class BundleTests(unittest.TestCase):
                             {"Key": key, "VersionId": "older", "IsLatest": False}
                         ]
                     else:
-                        empty = self.source["MINIO_EXPORT_BUCKET"]
+                        empty = self.source["S3_EXPORT_BUCKET"]
                         self.s3.versioning[empty] = "Enabled"
 
                 self.s3.on_close = mutate

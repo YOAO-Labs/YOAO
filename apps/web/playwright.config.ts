@@ -33,7 +33,7 @@ if (
   Object.entries(process.env).some(
     ([key, value]) =>
       Boolean(value) &&
-      /^(?:DATABASE_URL|MIGRATION_DATABASE_URL|TEST_DATABASE_URL|PLAYWRIGHT_E2E_DATABASE_URL|FIXTURE_RUNTIME_DATABASE_URL|CONNECTOR_ENCRYPTION_KEY|MINIO_ACCESS_KEY|MINIO_SECRET_KEY|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)$/i.test(
+      /^(?:DATABASE_URL|MIGRATION_DATABASE_URL|TEST_DATABASE_URL|PLAYWRIGHT_E2E_DATABASE_URL|FIXTURE_RUNTIME_DATABASE_URL|CONNECTOR_ENCRYPTION_KEY|S3_ACCESS_KEY|S3_SECRET_KEY|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)$/i.test(
         key,
       ),
   )
@@ -195,7 +195,7 @@ export default defineConfig({
               },
             ]),
         {
-          command: `env -i PATH="$PATH" HOME="$HOME" LANG="\${LANG:-C.UTF-8}" API_PROXY_TARGET="$API_PROXY_TARGET" MINIO_PROXY_TARGET="$MINIO_PROXY_TARGET" VITE_WS_HOST="$VITE_WS_HOST" PORT="$PORT" ${
+          command: `env -i PATH="$PATH" HOME="$HOME" LANG="\${LANG:-C.UTF-8}" API_PROXY_TARGET="$API_PROXY_TARGET" S3_PROXY_TARGET="$S3_PROXY_TARGET" VITE_WS_HOST="$VITE_WS_HOST" PORT="$PORT" ${
             isCI && (!rasterMaskMatrix || process.env.PLAYWRIGHT_WEB_PREVIEW === "1")
               ? `pnpm preview --host 127.0.0.1 --port ${isolatedWebPort} --strictPort`
               : "pnpm dev --host 127.0.0.1"
@@ -203,7 +203,7 @@ export default defineConfig({
           cwd: configDir,
           env: {
             API_PROXY_TARGET: `http://127.0.0.1:${isolatedApiPort}`,
-            MINIO_PROXY_TARGET: process.env.MINIO_PROXY_TARGET ?? "http://localhost:9000",
+            S3_PROXY_TARGET: process.env.S3_PROXY_TARGET ?? "http://localhost:9000",
             VITE_WS_HOST: `127.0.0.1:${isolatedApiPort}`,
             PORT: isolatedWebPort,
           },

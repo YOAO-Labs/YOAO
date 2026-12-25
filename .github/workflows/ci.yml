@@ -372,14 +372,14 @@ jobs:
           - 6379:6379
     env:
       SECRET_KEY: ci-test-secret
-      MINIO_ENDPOINT: localhost:9000
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
+      S3_ENDPOINT: localhost:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
       DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
       TEST_DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
       E2E_SEED_ENABLED: "true"
       REDIS_URL: redis://localhost:6379/0
-      MINIO_BUCKET: annotations
+      S3_BUCKET: annotations
       BACKEND_MINIO_PROJECT: backend-minio-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.index }}
       PYTEST_CHANGED_TESTS: ${{ needs.plan.outputs.pytest-changed-tests }}
     steps:
@@ -475,9 +475,9 @@ jobs:
       TEST_DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
       SECRET_KEY: ci-test-secret
       E2E_SEED_ENABLED: "true"
-      MINIO_ENDPOINT: localhost:9000
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
+      S3_ENDPOINT: localhost:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
     steps:
       - uses: actions/checkout@v4
         with:
@@ -565,9 +565,9 @@ jobs:
     env:
       DATABASE_URL: postgresql+asyncpg://user:pass@localhost:5432/annotation_test
       SECRET_KEY: ci-test-secret
-      MINIO_ENDPOINT: localhost:9000
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
+      S3_ENDPOINT: localhost:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
       BACKEND_MINIO_PROJECT: worktree-minio-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
@@ -932,9 +932,9 @@ jobs:
     env:
       DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/postgres
       SECRET_KEY: ci-test-secret
-      MINIO_ENDPOINT: 127.0.0.1:9000
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
+      S3_ENDPOINT: 127.0.0.1:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
       ENVIRONMENT: development
       UV_FROZEN: "1"
       PLAYWRIGHT_CHROMIUM_CHANNEL: ${{ (matrix.chromiumSubset || startsWith(matrix.suite, 'default-') || startsWith(matrix.suite, 'video-pipeline-') || matrix.suite == 'mask-toolbar-native' || matrix.suite == 'ai-request-worker') && 'chrome' || '' }}

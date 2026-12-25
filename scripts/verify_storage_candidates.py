@@ -51,15 +51,15 @@ from storage_s3_contract import (
 
 ROOT = Path(__file__).resolve().parents[1]
 BUCKET_FIELDS = (
-    "MINIO_BUCKET",
-    "MINIO_DATASETS_BUCKET",
-    "MINIO_BUG_REPORTS_BUCKET",
-    "MINIO_MEDIA_CACHE_BUCKET",
-    "MINIO_AUDIT_ARCHIVE_BUCKET",
-    "MINIO_IMPORT_BUCKET",
-    "MINIO_EXPORT_BUCKET",
-    "MINIO_AVATARS_BUCKET",
-    "MINIO_TRAINING_BUCKET",
+    "S3_BUCKET",
+    "S3_DATASETS_BUCKET",
+    "S3_BUG_REPORTS_BUCKET",
+    "S3_MEDIA_CACHE_BUCKET",
+    "S3_AUDIT_ARCHIVE_BUCKET",
+    "S3_IMPORT_BUCKET",
+    "S3_EXPORT_BUCKET",
+    "S3_AVATARS_BUCKET",
+    "S3_TRAINING_BUCKET",
 )
 
 
@@ -435,11 +435,11 @@ def app_storage(endpoint, credentials, buckets, budget):
     from unittest.mock import patch
 
     storage_env = {
-        "MINIO_ENDPOINT": endpoint.removeprefix("http://"),
-        "MINIO_ACCESS_KEY": credentials[0],
-        "MINIO_SECRET_KEY": credentials[1],
-        "MINIO_USE_SSL": "false",
-        "MINIO_PUBLIC_URL": "",
+        "S3_ENDPOINT": endpoint.removeprefix("http://"),
+        "S3_ACCESS_KEY": credentials[0],
+        "S3_SECRET_KEY": credentials[1],
+        "S3_USE_SSL": "false",
+        "S3_PUBLIC_URL": "",
         "ML_BACKEND_STORAGE_HOST": "",
         "DATABASE_URL": "postgresql+asyncpg://poc:poc@127.0.0.1:1/poc",
         "REDIS_URL": "redis://127.0.0.1:1/0",
@@ -1024,7 +1024,7 @@ def media_cases(recorder, service, settings, public, media, budget, directory):
     with recorder.case("signatures") as evidence:
         for audience in ("internal", "ml", "browser_absolute", "browser_relative"):
             settings.ml_backend_storage_host = urllib.parse.urlsplit(public).netloc
-            settings.minio_public_url = (
+            settings.s3_public_url = (
                 "/relative" if audience == "browser_relative" else public + "/absolute"
             )
             for key, (body, _) in media.items():
@@ -1050,7 +1050,7 @@ def media_cases(recorder, service, settings, public, media, budget, directory):
                     "signed_range",
                 )
             evidence[audience] = {"media_count": 3, "full_digest_and_range": True}
-        settings.minio_public_url = public + "/absolute"
+        settings.s3_public_url = public + "/absolute"
     with recorder.case("signature_rejections") as evidence:
         url = service.generate_download_url(
             "media/image.png",
@@ -1118,7 +1118,7 @@ def browser_cases(
     for same in (True, False):
         name = "browser_same_origin" if same else "browser_cross_origin"
         with recorder.case(name) as evidence:
-            settings.minio_public_url = "/relative" if same else public + "/absolute"
+            settings.s3_public_url = "/relative" if same else public + "/absolute"
             key = "browser/same.png" if same else "browser/cross.png"
             upload = service.generate_upload_url(
                 key, content_type="image/png", bucket=bucket
@@ -1900,7 +1900,7 @@ def main(argv=None):
         lock = load_lock(ROOT / "scripts/storage_s3_candidates.lock.json", ROOT)
         owner = Owner(args.manifest, create=True)
         for key in list(os.environ):
-            if key.startswith(("MINIO_", "ML_BACKEND_STORAGE_", "AWS_")):
+            if key.startswith(("S3_", "MINIO_", "ML_BACKEND_STORAGE_", "AWS_")):
                 del os.environ[key]
         for signum in (signal.SIGINT, signal.SIGTERM):
             signal.signal(signum, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))

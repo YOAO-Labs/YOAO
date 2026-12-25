@@ -437,7 +437,7 @@ async def _ensure_fixture_item(
             try:
                 stage = await reader.capture(
                     reader.ObjectSpec(
-                        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}",
+                        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}",
                         binding.bucket,
                         fixture.storage_key,
                         fixture.sha256,

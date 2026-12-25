@@ -30,10 +30,10 @@ def _dummy_settings():
         environment="development",
         database_url="postgresql+asyncpg://app:pw@127.0.0.1:5432/annotation",
         migration_database_url="postgresql+asyncpg://mig:pw@127.0.0.1:5432/annotation",
-        minio_endpoint="127.0.0.1:9000",
-        minio_access_key="key",
-        minio_secret_key="secret",
-        minio_use_ssl=False,
+        s3_endpoint="127.0.0.1:9000",
+        s3_access_key="key",
+        s3_secret_key="secret",
+        s3_use_ssl=False,
     )
 
 

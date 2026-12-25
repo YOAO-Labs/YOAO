@@ -27,9 +27,9 @@ log = logging.getLogger(__name__)
 def _client():
     return boto3.client(
         "s3",
-        endpoint_url=f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}",
-        aws_access_key_id=settings.minio_access_key,
-        aws_secret_access_key=settings.minio_secret_key,
+        endpoint_url=f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}",
+        aws_access_key_id=settings.s3_access_key,
+        aws_secret_access_key=settings.s3_secret_key,
         config=Config(
             connect_timeout=3,
             read_timeout=10,

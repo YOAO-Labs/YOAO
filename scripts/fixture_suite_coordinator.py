@@ -79,8 +79,8 @@ def _resource_root(resources):
         and set(resources["buckets"])
         in (
             set(expected["buckets"]),
-            set(expected["buckets"]) - {"MINIO_INPUTS_BUCKET"},
-            set(expected["buckets"]) - {"MINIO_INPUTS_BUCKET", "MINIO_TRAINING_BUCKET"},
+            set(expected["buckets"]) - {"S3_INPUTS_BUCKET"},
+            set(expected["buckets"]) - {"S3_INPUTS_BUCKET", "S3_TRAINING_BUCKET"},
         )
         and all(
             expected["buckets"].get(key) == value

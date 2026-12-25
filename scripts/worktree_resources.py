@@ -344,8 +344,8 @@ class LocalResources:
                 self.resources,
                 database_url=settings.database_url,
                 migration_database_url=settings.effective_migration_database_url,
-                minio_endpoint=settings.minio_endpoint,
-                minio_use_ssl=settings.minio_use_ssl,
+                minio_endpoint=settings.s3_endpoint,
+                minio_use_ssl=settings.s3_use_ssl,
                 redis_port=1,
                 inherited=os.environ,
                 retirement=True,
@@ -362,8 +362,8 @@ class LocalResources:
             "resources": resources,
             "postgres": {"host": self.url.host, "port": self.url.port or 5432},
             "minio": {
-                "endpoint": settings.minio_endpoint,
-                "ssl": settings.minio_use_ssl,
+                "endpoint": settings.s3_endpoint,
+                "ssl": settings.s3_use_ssl,
             },
         }
         self.target_manifest = self.manifest
@@ -406,21 +406,21 @@ class LocalResources:
                 self.manifest["postgres"]["database_oid"] = oid
             if saved != self.manifest:
                 legacy_8 = _without_buckets(
-                    self.manifest, "MINIO_TRAINING_BUCKET", "MINIO_INPUTS_BUCKET"
+                    self.manifest, "S3_TRAINING_BUCKET", "S3_INPUTS_BUCKET"
                 )
-                legacy_9 = _without_buckets(self.manifest, "MINIO_INPUTS_BUCKET")
+                legacy_9 = _without_buckets(self.manifest, "S3_INPUTS_BUCKET")
                 if saved != legacy_8 and saved != legacy_9:
                     raise WorktreeError(
                         "基础设施目标与已有资源清单不一致；先用原配置销毁旧环境"
                     )
                 self.manifest = saved
                 self.resources = saved["resources"]
-        scheme = "https" if settings.minio_use_ssl else "http"
+        scheme = "https" if settings.s3_use_ssl else "http"
         self.s3 = boto3.client(
             "s3",
-            endpoint_url=f"{scheme}://{settings.minio_endpoint}",
-            aws_access_key_id=settings.minio_access_key,
-            aws_secret_access_key=settings.minio_secret_key,
+            endpoint_url=f"{scheme}://{settings.s3_endpoint}",
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
             config=BotoConfig(
                 signature_version="s3v4",
                 connect_timeout=3,
@@ -444,8 +444,8 @@ class LocalResources:
             database_url=database_url
             or self.runtime_url().render_as_string(hide_password=False),
             migration_database_url=self.settings.effective_migration_database_url,
-            minio_endpoint=self.settings.minio_endpoint,
-            minio_use_ssl=self.settings.minio_use_ssl,
+            minio_endpoint=self.settings.s3_endpoint,
+            minio_use_ssl=self.settings.s3_use_ssl,
             redis_port=port,
             inherited=os.environ,
             require_inputs_bucket=require_inputs_bucket,
@@ -1147,7 +1147,7 @@ class LocalResources:
 
     def inputs_bucket_versioning(self) -> dict:
         """Read versioning status for the mode-owned input bucket without HTTP headers."""
-        bucket = self.resources["buckets"].get("MINIO_INPUTS_BUCKET")
+        bucket = self.resources["buckets"].get("S3_INPUTS_BUCKET")
         if bucket is None:
             raise WorktreeError("旧资源清单没有输入 bucket")
         if not require_owner(bucket, self.bucket_info(bucket), self.resources["owner"]):
@@ -2236,7 +2236,7 @@ class LocalResources:
         self.ensure_inputs_bucket_versioning()
         if self.resources["mode"] in {"test", "e2e"}:
             self._ensure_owned_bucket_versioning(
-                self.resources["buckets"]["MINIO_IMPORT_BUCKET"]
+                self.resources["buckets"]["S3_IMPORT_BUCKET"]
             )
         self.start_redis()
         for part in ("data", "tmp", "cache", "logs"):
@@ -2303,7 +2303,7 @@ class LocalResources:
     def upgrade_training_bucket(self) -> None:
         """Called only under the mode lock; retain old data on partial failure."""
         self._require_preparation_allowed()
-        target = _without_buckets(self.target_manifest, "MINIO_INPUTS_BUCKET")
+        target = _without_buckets(self.target_manifest, "S3_INPUTS_BUCKET")
         if self.manifest == target or self.manifest == self.target_manifest:
             return
         path = state_path(self.root, self.resources["mode"], "resources.json")
@@ -2314,10 +2314,10 @@ class LocalResources:
             return
         if saved != self.manifest:
             raise WorktreeError("资源清单在准备期间变化；请重新检查环境")
-        if "MINIO_TRAINING_BUCKET" in self.resources["buckets"]:
+        if "S3_TRAINING_BUCKET" in self.resources["buckets"]:
             raise WorktreeError("旧资源清单缺少训练 bucket 升级阶段")
         validate_inventory(self.resources, self.inspect())
-        name = target["resources"]["buckets"]["MINIO_TRAINING_BUCKET"]
+        name = target["resources"]["buckets"]["S3_TRAINING_BUCKET"]
         journal = state_path(
             self.root, self.resources["mode"], "training-bucket-upgrade.json"
         )
@@ -2362,7 +2362,7 @@ class LocalResources:
     def _ensure_inputs_bucket(self) -> str:
         """Create/tag/enable versioning only for the exact mode-owned input bucket."""
         self._require_preparation_allowed()
-        name = self.target_manifest["resources"]["buckets"]["MINIO_INPUTS_BUCKET"]
+        name = self.target_manifest["resources"]["buckets"]["S3_INPUTS_BUCKET"]
         owner = self.target_manifest["resources"]["owner"]
         journal = state_path(
             self.root,
@@ -2401,7 +2401,7 @@ class LocalResources:
 
     def ensure_inputs_bucket_versioning(self, *, name: str | None = None) -> None:
         """Keep versioning confined to the mode-owned accepted-input bucket."""
-        bucket = name or self.resources["buckets"].get("MINIO_INPUTS_BUCKET")
+        bucket = name or self.resources["buckets"].get("S3_INPUTS_BUCKET")
         if bucket is None:
             raise WorktreeError(
                 "旧资源清单没有输入 bucket；请显式运行 init 完成资源升级"
@@ -2426,7 +2426,7 @@ class LocalResources:
         """Explicit prepare step: upgrade a legacy 8/9-bucket mode to 10 buckets."""
         self._require_preparation_allowed()
         target = self.target_manifest
-        intermediate = _without_buckets(target, "MINIO_INPUTS_BUCKET")
+        intermediate = _without_buckets(target, "S3_INPUTS_BUCKET")
         if self.manifest == target:
             bucket = self._ensure_inputs_bucket()
             state_path(
@@ -2800,8 +2800,8 @@ class LocalResources:
                 self.resources,
                 database_url=self.settings.database_url,
                 migration_database_url=self.settings.effective_migration_database_url,
-                minio_endpoint=self.settings.minio_endpoint,
-                minio_use_ssl=self.settings.minio_use_ssl,
+                minio_endpoint=self.settings.s3_endpoint,
+                minio_use_ssl=self.settings.s3_use_ssl,
                 redis_port=1,
                 inherited=os.environ,
                 retirement=True,
@@ -2818,7 +2818,7 @@ class LocalResources:
         )
         if (
             input_journal.exists()
-            and "MINIO_INPUTS_BUCKET" not in self.resources["buckets"]
+            and "S3_INPUTS_BUCKET" not in self.resources["buckets"]
         ):
             raise WorktreeError(
                 "输入 bucket 升级未完成；先显式运行 init 完成并登记资源，"
@@ -2874,10 +2874,10 @@ class LocalResources:
         path = state_path(
             self.root, self.resources["mode"], "legacy-original-retirement.json"
         )
-        bucket = self.resources["buckets"]["MINIO_DATASETS_BUCKET"]
+        bucket = self.resources["buckets"]["S3_DATASETS_BUCKET"]
         endpoint = (
-            f"{'https' if self.settings.minio_use_ssl else 'http'}://"
-            f"{self.settings.minio_endpoint}"
+            f"{'https' if self.settings.s3_use_ssl else 'http'}://"
+            f"{self.settings.s3_endpoint}"
         ).rstrip("/")
         if not (
             path.exists()
@@ -2886,8 +2886,8 @@ class LocalResources:
             and prepared.raster_owner is None
             and read_state(path) == journal
             and journal.get("resources") == self.resources
-            and journal.get("endpoint") == self.settings.minio_endpoint
-            and journal.get("use_ssl") is self.settings.minio_use_ssl
+            and journal.get("endpoint") == self.settings.s3_endpoint
+            and journal.get("use_ssl") is self.settings.s3_use_ssl
             and journal.get("bucket") == bucket
             and journal.get("phase") == "bucket_retired"
             and journal.get("fence") == proof

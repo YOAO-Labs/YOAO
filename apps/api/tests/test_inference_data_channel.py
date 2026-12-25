@@ -284,7 +284,7 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
     payload = b"authorized-jpeg-bytes-for-task-1"
     digest = hashlib.sha256(payload).hexdigest()
     fake_s3 = _FakeS3Client(
-        {(settings.minio_inputs_bucket, "inputs/t1.jpg", "ver-1"): payload}
+        {(settings.s3_inputs_bucket, "inputs/t1.jpg", "ver-1"): payload}
     )
 
     reg_id = uuid.uuid4()
@@ -294,7 +294,7 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
         fake_s3.boto,
         "get_object",
         params={
-            "Bucket": settings.minio_inputs_bucket,
+            "Bucket": settings.s3_inputs_bucket,
             "Key": "inputs/t1.jpg",
             "VersionId": "ver-1",
         },
@@ -423,7 +423,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
             project_id=project_id,
             job_id=job_id,
             task_id="t-1",
-            bucket=settings.minio_inputs_bucket,
+            bucket=settings.s3_inputs_bucket,
             object_key="k.jpg",
             object_version="v1",
             content_sha256=digest,
@@ -437,7 +437,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
         project_id=project_id,
         job_id=job_id,
         task_id="t-1",
-        bucket=settings.minio_inputs_bucket,
+        bucket=settings.s3_inputs_bucket,
         object_key="k.jpg",
         object_version="v1",
         content_sha256=digest,
@@ -454,7 +454,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
     assert err_scope.value.code == "grant_scope_mismatch"
 
     tampered_s3 = _FakeS3Client(
-        {(settings.minio_inputs_bucket, "k.jpg", "v1"): b"tampered-26-bytes-payload!"}
+        {(settings.s3_inputs_bucket, "k.jpg", "v1"): b"tampered-26-bytes-payload!"}
     )
     with pytest.raises(DataChannelAccessError) as err_digest:
         read_granted_object_stream(grant, s3_client=tampered_s3)
@@ -476,7 +476,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
         project_id=project_id,
         job_id=job_id,
         task_id="t-2",
-        bucket=settings.minio_inputs_bucket,
+        bucket=settings.s3_inputs_bucket,
         object_key="k.jpg",
         object_version="v1",
         content_sha256=digest,
@@ -497,7 +497,7 @@ def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revo
         project_id=project_id,
         job_id=job_id,
         task_id="t-3",
-        bucket=settings.minio_inputs_bucket,
+        bucket=settings.s3_inputs_bucket,
         object_key="k.jpg",
         object_version="v1",
         content_sha256=digest,
@@ -579,13 +579,11 @@ async def test_target_aware_port_blocks_duplicate_replay_after_uncertain_disconn
     store.configure_direct_storage_host(reg.id, target_storage_host="192.168.77.1:9000")
 
     payload = b"single-dispatch-bytes"
-    fake_s3 = _FakeS3Client(
-        {(settings.minio_datasets_bucket, "d/img.jpg", None): payload}
-    )
+    fake_s3 = _FakeS3Client({(settings.s3_datasets_bucket, "d/img.jpg", None): payload})
     internal_url = storage_presigning.generate_url(
         fake_s3.boto,
         "get_object",
-        params={"Bucket": settings.minio_datasets_bucket, "Key": "d/img.jpg"},
+        params={"Bucket": settings.s3_datasets_bucket, "Key": "d/img.jpg"},
         expires_in=300,
         audience="internal",
     )
@@ -685,9 +683,7 @@ async def test_admin_inference_data_channels_router_lifecycle(
 
     payload = b"router-streamed-input-bytes"
     digest = hashlib.sha256(payload).hexdigest()
-    fake_s3 = _FakeS3Client(
-        {(settings.minio_inputs_bucket, "job/img.jpg", "v9"): payload}
-    )
+    fake_s3 = _FakeS3Client({(settings.s3_inputs_bucket, "job/img.jpg", "v9"): payload})
     monkeypatch.setattr("app.services.storage.storage_service.client", fake_s3)
 
     try:
@@ -837,7 +833,7 @@ async def test_admin_inference_data_channels_router_lifecycle(
                 project_id=uuid.uuid4(),
                 job_id=uuid.uuid4(),
                 task_id="task-9",
-                bucket=settings.minio_inputs_bucket,
+                bucket=settings.s3_inputs_bucket,
                 object_key="job/img.jpg",
                 object_version="v9",
                 content_sha256=digest,
@@ -1111,7 +1107,7 @@ async def test_frame_grant_requires_the_single_frozen_root(
         headers=c.headers,
         json={
             **c.grant,
-            "bucket": settings.minio_inputs_bucket,
+            "bucket": settings.s3_inputs_bucket,
             "object_key": blob.key,
             "version_id": blob.version_id,
             "frame_ordinal": 1,
@@ -1386,7 +1382,7 @@ def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
         project_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         task_id="t-ver",
-        bucket=settings.minio_inputs_bucket,
+        bucket=settings.s3_inputs_bucket,
         object_key="k.jpg",
         object_version="v-expected",
         content_sha256=digest,
@@ -1411,7 +1407,7 @@ def test_fail_closed_when_s3_version_id_is_missing_or_etag_changes(tmp_path):
         project_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         task_id="t-etag",
-        bucket=settings.minio_datasets_bucket,
+        bucket=settings.s3_datasets_bucket,
         object_key="k.jpg",
         object_version="etag:expected-etag",
         content_sha256=digest,
@@ -1445,13 +1441,13 @@ async def test_single_image_interactive_predict_multi_member_pool_idempotency_an
     payload = b"single-image-interactive-bytes"
     digest = hashlib.sha256(payload).hexdigest()
     fake_s3 = _FakeS3Client(
-        {(settings.minio_inputs_bucket, "single/t.jpg", "v-s1"): payload}
+        {(settings.s3_inputs_bucket, "single/t.jpg", "v-s1"): payload}
     )
     internal_url = storage_presigning.generate_url(
         fake_s3.boto,
         "get_object",
         params={
-            "Bucket": settings.minio_inputs_bucket,
+            "Bucket": settings.s3_inputs_bucket,
             "Key": "single/t.jpg",
             "VersionId": "v-s1",
         },
@@ -1657,9 +1653,7 @@ def test_connected_ssh_channel_overrides_global_storage_host_and_rewrites_lan_s3
     assert chan_report.model_to_input_mode == "ssh_data_channel"
     assert chan_state == "channel_connected"
 
-    bucket = (
-        settings.minio_bucket or settings.minio_datasets_bucket or "annotation-data"
-    )
+    bucket = settings.s3_bucket or settings.s3_datasets_bucket or "annotation-data"
     fake_s3 = _FakeS3Client({(bucket, "images/sample.png", None): b"png-bytes"})
     lan_s3_url = (
         f"http://172.26.1.23:42590/{bucket}/images/sample.png"

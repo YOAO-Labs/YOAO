@@ -87,7 +87,9 @@ async def world(managed_database, original_client, monkeypatch):
             db.add_all([dataset, member])
             await db.commit()
             provider = Provider()
-            provider.meta.endpoint_url = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+            provider.meta.endpoint_url = (
+                f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
+            )
             monkeypatch.setattr(reader, "create_client", lambda **_: provider)
             monkeypatch.setattr(
                 token_blacklist, "is_blacklisted", AsyncMock(return_value=False)
@@ -384,7 +386,7 @@ async def test_generic_bytes_and_empty_do_not_enter_pillow(
             if action in {"get", "head"}
         )
         assert image.observation["bucket"] == (
-            settings.minio_bucket if expected_bucket else "saved-binary-originals"
+            settings.s3_bucket if expected_bucket else "saved-binary-originals"
         )
     finally:
         image.close()
@@ -730,8 +732,7 @@ async def native_world(managed_database, original_client, monkeypatch):
             await db.commit()
             provider = Provider()
             provider.meta.endpoint_url = (
-                f"{'https' if settings.minio_use_ssl else 'http'}://"
-                f"{settings.minio_endpoint}"
+                f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
             )
             monkeypatch.setattr(reader, "create_client", lambda **_: provider)
             monkeypatch.setattr(

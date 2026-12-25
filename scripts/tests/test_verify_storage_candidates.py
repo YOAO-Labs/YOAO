@@ -282,7 +282,7 @@ class RunnerTests(unittest.TestCase):
             os.environ,
             {
                 "DATABASE_URL": "postgresql://business:secret@unreachable/business",
-                "MINIO_ENDPOINT": "business.invalid:9000",
+                "S3_ENDPOINT": "business.invalid:9000",
             },
         ):
             service, settings = app_storage(

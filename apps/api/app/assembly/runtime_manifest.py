@@ -43,8 +43,8 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
     "SECRET_KEY": _APP_SERVICES,
     "DATABASE_URL": _APP_SERVICES,
     "REDIS_URL": _APP_SERVICES,
-    "MINIO_ACCESS_KEY": _APP_SERVICES,
-    "MINIO_SECRET_KEY": _APP_SERVICES,
+    "S3_ACCESS_KEY": _APP_SERVICES,
+    "S3_SECRET_KEY": _APP_SERVICES,
     "MIGRATION_DATABASE_URL": ("migrate",),
     "CONNECTOR_ENCRYPTION_KEY": ("storage-gateway",),
     "ASSETS_SOURCE_CONNECTOR_ENCRYPTION_KEY": ("storage-gateway",),
@@ -353,7 +353,7 @@ def build_manifest_service_env(
         if deps.redis_url:
             env["REDIS_URL"] = deps.redis_url
         if deps.s3_endpoint:
-            env["MINIO_ENDPOINT"] = deps.s3_endpoint
+            env["S3_ENDPOINT"] = deps.s3_endpoint
         for env_key, endpoint_val in deps.extra_endpoints.items():
             if endpoint_val:
                 env[env_key] = endpoint_val

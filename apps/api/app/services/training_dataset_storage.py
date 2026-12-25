@@ -117,8 +117,10 @@ def _endpoint(value):
 
 
 def _runtime_endpoint():
-    expected = f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}".rstrip(
-        "/"
+    expected = (
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}".rstrip(
+            "/"
+        )
     )
     actual = getattr(
         getattr(getattr(storage_service, "client", None), "meta", None),
@@ -358,7 +360,7 @@ async def _adoption_candidate(db, record, *, purpose) -> dict:
         or not location.enabled
         or getattr(location, "connection_id", None) is not None
         or location.config
-        != {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
+        != {"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl}
     ):
         _reject("training_storage_binding_unproven")
     endpoint = _runtime_endpoint()

@@ -51,29 +51,29 @@ BASE_INFRA_SERVICES = ("postgres", "redis", "minio")
 OPTIONAL_INFRA_SERVICES = ("mailpit",)
 
 API_STORAGE_KEYS = (
-    "MINIO_ENDPOINT",
-    "MINIO_USE_SSL",
-    "MINIO_PUBLIC_URL",
+    "S3_ENDPOINT",
+    "S3_USE_SSL",
+    "S3_PUBLIC_URL",
     "ML_BACKEND_STORAGE_HOST",
 )
 ASSETS_SOURCE_STORAGE_KEYS = (
     "ASSETS_SOURCE_S3_ENDPOINT",
     "ASSETS_SOURCE_S3_PUBLIC_ENDPOINT",
 )
-WEB_STORAGE_KEYS = ("MINIO_PROXY_TARGET",)
+WEB_STORAGE_KEYS = ("S3_PROXY_TARGET",)
 WORKER_STORAGE_KEYS = (
-    "MINIO_ENDPOINT",
-    "MINIO_USE_SSL",
-    "MINIO_PUBLIC_URL",
+    "S3_ENDPOINT",
+    "S3_USE_SSL",
+    "S3_PUBLIC_URL",
     "ML_BACKEND_STORAGE_HOST",
 )
 WORKER_FORBIDDEN_RECOVERY_STORAGE_KEYS = (
-    "MINIO_ENDPOINT",
-    "MINIO_USE_SSL",
-    "MINIO_PUBLIC_URL",
+    "S3_ENDPOINT",
+    "S3_USE_SSL",
+    "S3_PUBLIC_URL",
     "ML_BACKEND_STORAGE_HOST",
-    "MINIO_ACCESS_KEY",
-    "MINIO_SECRET_KEY",
+    "S3_ACCESS_KEY",
+    "S3_SECRET_KEY",
     "ASSETS_SOURCE_URL",
 )
 ALL_NON_SECRET_STORAGE_KEYS = frozenset(
@@ -82,7 +82,7 @@ ALL_NON_SECRET_STORAGE_KEYS = frozenset(
         *ASSETS_SOURCE_STORAGE_KEYS,
         *WEB_STORAGE_KEYS,
         *WORKER_STORAGE_KEYS,
-        "MINIO_ENDPOINT_DOCKER",
+        "S3_ENDPOINT_DOCKER",
     }
 )
 
@@ -313,9 +313,9 @@ class ExpectedStorageConfig:
 
     def api_env(self) -> dict[str, str]:
         return {
-            "MINIO_ENDPOINT": self.minio_endpoint,
-            "MINIO_USE_SSL": self.minio_use_ssl_str,
-            "MINIO_PUBLIC_URL": self.minio_public_url,
+            "S3_ENDPOINT": self.minio_endpoint,
+            "S3_USE_SSL": self.minio_use_ssl_str,
+            "S3_PUBLIC_URL": self.minio_public_url,
             "ML_BACKEND_STORAGE_HOST": self.ml_backend_storage_host,
         }
 
@@ -327,22 +327,22 @@ class ExpectedStorageConfig:
 
     def web_env(self) -> dict[str, str]:
         return {
-            "MINIO_PROXY_TARGET": self.minio_proxy_target,
+            "S3_PROXY_TARGET": self.minio_proxy_target,
         }
 
     def workers_compose_env(self) -> dict[str, str]:
         return {
-            "MINIO_ENDPOINT_DOCKER": self.minio_endpoint_docker,
-            "MINIO_USE_SSL": self.minio_use_ssl_str,
-            "MINIO_PUBLIC_URL": self.minio_public_url,
+            "S3_ENDPOINT_DOCKER": self.minio_endpoint_docker,
+            "S3_USE_SSL": self.minio_use_ssl_str,
+            "S3_PUBLIC_URL": self.minio_public_url,
             "ML_BACKEND_STORAGE_HOST": self.ml_backend_storage_host,
         }
 
     def worker_container_env(self) -> dict[str, str]:
         return {
-            "MINIO_ENDPOINT": self.minio_endpoint,
-            "MINIO_USE_SSL": self.minio_use_ssl_str,
-            "MINIO_PUBLIC_URL": self.minio_public_url,
+            "S3_ENDPOINT": self.minio_endpoint,
+            "S3_USE_SSL": self.minio_use_ssl_str,
+            "S3_PUBLIC_URL": self.minio_public_url,
             "ML_BACKEND_STORAGE_HOST": self.ml_backend_storage_host,
         }
 
@@ -895,10 +895,10 @@ def derive_expected_storage_config(
                     DiagnosticFinding(
                         category="identity_drift",
                         service="deployment",
-                        field="MINIO_PUBLIC_URL",
+                        field="S3_PUBLIC_URL",
                         expected=f"non-loopback origin or relative /minio (internal={endpoint})",
                         candidate=public_url,
-                        message="MINIO_PUBLIC_URL degrades non-loopback browser signing to loopback",
+                        message="S3_PUBLIC_URL degrades non-loopback browser signing to loopback",
                         next_step="Use /minio or an approved LAN public URL in deployment-manifest.json",
                     )
                 )
@@ -908,9 +908,9 @@ def derive_expected_storage_config(
                 DiagnosticFinding(
                     category="identity_drift",
                     service="deployment",
-                    field="MINIO_PUBLIC_URL",
+                    field="S3_PUBLIC_URL",
                     candidate=public_url,
-                    message="MINIO_PUBLIC_URL is not a valid relative path or HTTP(S) origin",
+                    message="S3_PUBLIC_URL is not a valid relative path or HTTP(S) origin",
                     next_step="Fix minio_public_url in deployment-manifest.json",
                 )
             )
@@ -1099,8 +1099,8 @@ def parse_systemd_unit_candidate(
             mode = "vite-hmr"
         else:
             mode = "unknown"
-        if "MINIO_PROXY_TARGET" not in env_values:
-            env_values["MINIO_PROXY_TARGET"] = EnvAssignment(
+        if "S3_PROXY_TARGET" not in env_values:
+            env_values["S3_PROXY_TARGET"] = EnvAssignment(
                 value="http://localhost:9000",
                 source_file="vite.config.ts:default",
             )
@@ -1465,7 +1465,7 @@ def evaluate_systemd_consumers(
             assign = candidate.effective_env.get(key)
             cand_val = assign.value if assign is not None else None
             src = assign.source_file if assign is not None else "unset"
-            if key == "MINIO_USE_SSL" and cand_val is None:
+            if key == "S3_USE_SSL" and cand_val is None:
                 cand_val = "false"
                 src = "app.config:default"
             if key == "ML_BACKEND_STORAGE_HOST" and cand_val is None:
@@ -1477,9 +1477,9 @@ def evaluate_systemd_consumers(
                 run_val = None
             elif key in running_env:
                 run_val = running_env[key]
-            elif unit == "yoao-development-web.service" and key == "MINIO_PROXY_TARGET":
+            elif unit == "yoao-development-web.service" and key == "S3_PROXY_TARGET":
                 run_val = "http://localhost:9000"
-            elif unit == "yoao-development-api.service" and key == "MINIO_USE_SSL":
+            elif unit == "yoao-development-api.service" and key == "S3_USE_SSL":
                 run_val = None
             else:
                 run_val = None
@@ -1493,7 +1493,7 @@ def evaluate_systemd_consumers(
                 candidate_val=cand_val,
                 running_val=run_val,
                 source_file=src,
-                is_bool=(key == "MINIO_USE_SSL"),
+                is_bool=(key == "S3_USE_SSL"),
             )
 
         consumers[unit] = {
@@ -1853,9 +1853,7 @@ def evaluate_compose_and_containers(
                     )
         else:
             for key, exp_val in expected_worker_env.items():
-                lookup_src_key = (
-                    "MINIO_ENDPOINT_DOCKER" if key == "MINIO_ENDPOINT" else key
-                )
+                lookup_src_key = "S3_ENDPOINT_DOCKER" if key == "S3_ENDPOINT" else key
                 source_file = src_map.get(lookup_src_key)
                 if source_file is None:
                     source_file = (
@@ -1865,7 +1863,7 @@ def evaluate_compose_and_containers(
                     )
                 cand_val = candidate_env.get(key) if candidate_env is not None else None
                 run_val = running_env.get(key)
-                if key == "MINIO_USE_SSL":
+                if key == "S3_USE_SSL":
                     if run_val is None:
                         run_val = "false"
                     if candidate_env is not None and cand_val is None:
@@ -1884,7 +1882,7 @@ def evaluate_compose_and_containers(
                         candidate_val=cand_val,
                         running_val=run_val,
                         source_file=source_file,
-                        is_bool=(key == "MINIO_USE_SSL"),
+                        is_bool=(key == "S3_USE_SSL"),
                     )
                 else:
                     _compare_env_field(
@@ -1895,7 +1893,7 @@ def evaluate_compose_and_containers(
                         candidate_val=exp_val,
                         running_val=run_val,
                         source_file="running-container",
-                        is_bool=(key == "MINIO_USE_SSL"),
+                        is_bool=(key == "S3_USE_SSL"),
                     )
 
         if status != "running" or (health is not None and health != "healthy"):
@@ -2560,7 +2558,7 @@ def publish_storage_config_generation(
         cleaned.append(str(manifest.runtime_dir / "api.env"))
     if strip_duplicate_storage_keys_from_env_file(
         manifest.runtime_dir / "workers.env",
-        {"MINIO_ENDPOINT_DOCKER", *WORKER_STORAGE_KEYS},
+        {"S3_ENDPOINT_DOCKER", *WORKER_STORAGE_KEYS},
     ):
         cleaned.append(str(manifest.runtime_dir / "workers.env"))
     if strip_duplicate_storage_keys_from_env_file(
@@ -3175,11 +3173,11 @@ def verify_stock_data_readback(
                             DiagnosticFinding(
                                 category="identity_drift",
                                 service="yoao-development-api.service",
-                                field="MINIO_PUBLIC_URL",
+                                field="S3_PUBLIC_URL",
                                 expected=f"{expected.minio_public_url.rstrip('/')}/...",
                                 running=signed_url.split("?", 1)[0],
                                 message="Browser presigned URL does not use expected relative proxy prefix",
-                                next_step="Repair MINIO_PUBLIC_URL via --repair-storage-config",
+                                next_step="Repair S3_PUBLIC_URL via --repair-storage-config",
                             )
                         )
                     else:
@@ -3234,13 +3232,13 @@ def verify_stock_data_readback(
                                     DiagnosticFinding(
                                         category="identity_drift",
                                         service="yoao-development-web.service",
-                                        field="MINIO_PROXY_TARGET",
+                                        field="S3_PROXY_TARGET",
                                         expected=expected.minio_proxy_target,
                                         message=(
                                             "Web /minio proxy returned 403 SignatureDoesNotMatch; "
-                                            "Vite changeOrigin Host header mismatches API MINIO_ENDPOINT signature"
+                                            "Vite changeOrigin Host header mismatches API S3_ENDPOINT signature"
                                         ),
-                                        next_step="Run --repair-storage-config to align MINIO_PROXY_TARGET with MINIO_ENDPOINT",
+                                        next_step="Run --repair-storage-config to align S3_PROXY_TARGET with S3_ENDPOINT",
                                     )
                                 )
                             else:

@@ -137,7 +137,7 @@ async def test_verified_history_uses_saved_bucket_without_creation_or_bindings(
     assert result.location_id == LEGACY_LOCATION_ID
     assert result.location_revision == result.maintenance_revision == 1
     assert result.endpoint_url == (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     )
     assert await sources.resolve_item(db, item.id, lock=lock) == replace(
         result, relation=None
@@ -489,8 +489,8 @@ async def test_unregistered_external_location_is_not_a_platform_original(origina
             name="external-" + uuid.uuid4().hex,
             kind="s3",
             config={
-                "endpoint": settings.minio_endpoint,
-                "use_ssl": settings.minio_use_ssl,
+                "endpoint": settings.s3_endpoint,
+                "use_ssl": settings.s3_use_ssl,
             },
         )
     )

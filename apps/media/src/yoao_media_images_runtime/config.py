@@ -219,9 +219,9 @@ def load_storage_config(
     legacy_name = "ASSETS_IMAGES_LEGACY_BUCKET"
     legacy_value = values.get(legacy_name)
     if legacy_value is None or not legacy_value.strip():
-        legacy_value = values.get("MINIO_BUCKET")
+        legacy_value = values.get("S3_BUCKET")
     if legacy_value is None or not legacy_value.strip():
-        legacy_value = values.get("MINIO_BUCKET_ANNOTATIONS")
+        legacy_value = values.get("S3_BUCKET_ANNOTATIONS")
     if legacy_value is None or not legacy_value.strip():
         raise ConfigurationError(f"Missing required setting {legacy_name}")
     region = values.get("ASSETS_MEDIA_S3_REGION", "us-east-1").strip()

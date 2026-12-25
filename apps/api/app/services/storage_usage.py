@@ -40,9 +40,7 @@ def configured_scope():
         name = getattr(storage_service, attr)
         if name not in buckets:
             key = hashlib.sha256(
-                json.dumps(
-                    [settings.minio_endpoint, settings.minio_use_ssl, name]
-                ).encode()
+                json.dumps([settings.s3_endpoint, settings.s3_use_ssl, name]).encode()
             ).hexdigest()
             buckets[name] = {"key": key, "name": name, "roles": []}
         buckets[name]["roles"].append(role)
@@ -70,7 +68,7 @@ async def authority(db, inventory):
 async def uncovered_bindings(db, scope):
     """Compare saved configuration only; this read never probes an endpoint."""
     endpoint = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     ).rstrip("/")
     buckets = {target["name"] for target in scope}
     uncovered = set(PURPOSE_BUCKET_ATTRIBUTES)

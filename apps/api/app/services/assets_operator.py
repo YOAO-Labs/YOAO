@@ -583,7 +583,7 @@ class AssetsOperatorGateway:
         from app.services.storage_identity import LEGACY_LOCATION_ID
 
         expected_endpoint = (
-            f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
+            f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
         ).rstrip("/")
         actual_endpoint = str(material.get("endpoint_url") or "").rstrip("/")
         if (

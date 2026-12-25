@@ -243,7 +243,7 @@ def image_environment(owner, environment):
     result.update(
         {
             "ASSETS_IMAGES_DATABASE_URL": db.render_as_string(hide_password=False),
-            "ASSETS_IMAGES_LEGACY_BUCKET": buckets["MINIO_BUCKET"],
+            "ASSETS_IMAGES_LEGACY_BUCKET": buckets["S3_BUCKET"],
             "ASSETS_IMAGES_POLL_SECONDS": "0.1",
             "ASSETS_IMAGES_SRGB_PROFILE": str(profile),
             "ASSETS_MEDIA_S3_ENDPOINT": endpoint,
@@ -251,9 +251,9 @@ def image_environment(owner, environment):
             "ASSETS_MEDIA_S3_REGION": "us-east-1",
             "ASSETS_MEDIA_S3_ACCESS_KEY": credentials["access_key"],
             "ASSETS_MEDIA_S3_SECRET_KEY": credentials["secret_key"],
-            "ASSETS_MEDIA_DATASETS_BUCKET": buckets["MINIO_DATASETS_BUCKET"],
-            "ASSETS_MEDIA_CACHE_BUCKET": buckets["MINIO_MEDIA_CACHE_BUCKET"],
-            "ASSETS_MEDIA_INPUTS_BUCKET": buckets["MINIO_INPUTS_BUCKET"],
+            "ASSETS_MEDIA_DATASETS_BUCKET": buckets["S3_DATASETS_BUCKET"],
+            "ASSETS_MEDIA_CACHE_BUCKET": buckets["S3_MEDIA_CACHE_BUCKET"],
+            "ASSETS_MEDIA_INPUTS_BUCKET": buckets["S3_INPUTS_BUCKET"],
         }
     )
     return result

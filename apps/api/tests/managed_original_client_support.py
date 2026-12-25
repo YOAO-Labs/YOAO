@@ -19,8 +19,8 @@ class Client(MemoryS3):
 
 
 def stage_client(monkeypatch, value):
-    scheme = "https" if service.settings.minio_use_ssl else "http"
+    scheme = "https" if service.settings.s3_use_ssl else "http"
     value.meta = SimpleNamespace(
-        endpoint_url=f"{scheme}://{service.settings.minio_endpoint}"
+        endpoint_url=f"{scheme}://{service.settings.s3_endpoint}"
     )
     monkeypatch.setattr(service.storage_service, "client", value)

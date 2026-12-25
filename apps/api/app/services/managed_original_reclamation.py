@@ -58,8 +58,8 @@ def configured_identity():
         storage_service.client.meta.endpoint_url,
         storage_service.datasets_bucket,
         storage_service.bucket,
-        settings.minio_endpoint,
-        settings.minio_use_ssl,
+        settings.s3_endpoint,
+        settings.s3_use_ssl,
     )
 
 
@@ -137,7 +137,7 @@ def _observation_parameters():
             storage_service.client.meta.endpoint_url, storage_service.datasets_bucket
         ),
         "location_config": json.dumps(
-            {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
+            {"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl}
         ),
     }
 

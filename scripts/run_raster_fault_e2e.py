@@ -533,7 +533,7 @@ def provision(resources, owner):
     }
     owner.save()
     endpoint = f"127.0.0.1:{host_port(owner, container, 9000)}"
-    bucket = resources["buckets"]["MINIO_BUCKET"]
+    bucket = resources["buckets"]["S3_BUCKET"]
     policy = {
         "Version": "2012-10-17",
         "Statement": [
@@ -653,10 +653,10 @@ def provision(resources, owner):
         buckets = resources["buckets"]
         image_policy = _image_worker_storage_policy(
             {
-                "bucket": buckets["MINIO_MEDIA_CACHE_BUCKET"],
-                "datasets_bucket": buckets["MINIO_DATASETS_BUCKET"],
-                "legacy_bucket": buckets["MINIO_BUCKET"],
-                "inputs_bucket": buckets["MINIO_INPUTS_BUCKET"],
+                "bucket": buckets["S3_MEDIA_CACHE_BUCKET"],
+                "datasets_bucket": buckets["S3_DATASETS_BUCKET"],
+                "legacy_bucket": buckets["S3_BUCKET"],
+                "inputs_bucket": buckets["S3_INPUTS_BUCKET"],
             }
         )
         image_policy_file = owner.private / "images-policy.json"
@@ -1037,9 +1037,9 @@ async def inspect_records(environment, references, suite, prepared_cases):
             for row in rows:
                 target = physical.resolve(row)
                 require(
-                    target.bucket == resources["buckets"]["MINIO_BUCKET"]
+                    target.bucket == resources["buckets"]["S3_BUCKET"]
                     and target.ref["endpoint_url"]
-                    == "http://" + environment["MINIO_ENDPOINT"],
+                    == "http://" + environment["S3_ENDPOINT"],
                     "raster_target_changed",
                 )
                 records[row.logical_key] = {
@@ -1166,7 +1166,7 @@ def exercise_faults(owner, environment, references, suite):
     store = owner.data["raster"]
     require(
         resources == store["resources"]
-        and environment["MINIO_ENDPOINT"] == store["endpoint"],
+        and environment["S3_ENDPOINT"] == store["endpoint"],
         "raster_store_identity_changed",
     )
     verify_store_physical(owner)
@@ -1177,8 +1177,8 @@ def exercise_faults(owner, environment, references, suite):
     with closing(
         _client(
             "http://" + store["endpoint"],
-            environment["MINIO_ACCESS_KEY"],
-            environment["MINIO_SECRET_KEY"],
+            environment["S3_ACCESS_KEY"],
+            environment["S3_SECRET_KEY"],
         )
     ) as client:
         require(
@@ -1532,8 +1532,8 @@ def inside_with_inference(path, product, inference):
         for key, value in os.environ.items()
         if key.upper()
         not in {
-            "MINIO_ACCESS_KEY",
-            "MINIO_SECRET_KEY",
+            "S3_ACCESS_KEY",
+            "S3_SECRET_KEY",
             "MINIO_ROOT_USER",
             "MINIO_ROOT_PASSWORD",
             "AWS_ACCESS_KEY_ID",
@@ -1543,8 +1543,8 @@ def inside_with_inference(path, product, inference):
     }
     restricted.update(
         {
-            "MINIO_ACCESS_KEY": credentials["access_key"],
-            "MINIO_SECRET_KEY": credentials["secret_key"],
+            "S3_ACCESS_KEY": credentials["access_key"],
+            "S3_SECRET_KEY": credentials["secret_key"],
         }
     )
     restricted["PLAYWRIGHT_ML_FIXTURE_HOST"] = fixture_provider_host(owner)
@@ -1976,18 +1976,18 @@ def outer(product):
             postgres_url = provision_postgres(resources, owner)
             for key in tuple(os.environ):
                 if key.upper() in {
-                    "MINIO_ENDPOINT",
-                    "MINIO_ACCESS_KEY",
-                    "MINIO_SECRET_KEY",
-                    "MINIO_USE_SSL",
+                    "S3_ENDPOINT",
+                    "S3_ACCESS_KEY",
+                    "S3_SECRET_KEY",
+                    "S3_USE_SSL",
                 }:
                     del os.environ[key]
             os.environ.update(
                 {
-                    "MINIO_ENDPOINT": endpoint,
-                    "MINIO_ACCESS_KEY": access,
-                    "MINIO_SECRET_KEY": secret,
-                    "MINIO_USE_SSL": "false",
+                    "S3_ENDPOINT": endpoint,
+                    "S3_ACCESS_KEY": access,
+                    "S3_SECRET_KEY": secret,
+                    "S3_USE_SSL": "false",
                     "AAP_PRIVATE_FIXTURE_RASTER_OWNER": str(manifest),
                     "AAP_PRIVATE_FIXTURE_RASTER_POSTGRES": "1",
                 }
@@ -2022,7 +2022,7 @@ def outer(product):
                 all(
                     value is None
                     for name, value in inventory["buckets"].items()
-                    if name != resources["buckets"]["MINIO_BUCKET"]
+                    if name != resources["buckets"]["S3_BUCKET"]
                 ),
                 "raster_unexpected_bucket",
             )

@@ -1278,7 +1278,7 @@ def _worker_environment():
         "ASSETS_MEDIA_INPUTS_BUCKET": "accepted-inputs",
         "ASSETS_MEDIA_S3_ACCESS_KEY": "access",
         "ASSETS_MEDIA_S3_SECRET_KEY": "secret",
-        "MINIO_BUCKET": "annotations",
+        "S3_BUCKET": "annotations",
     }
 
 

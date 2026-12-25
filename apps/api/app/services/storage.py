@@ -51,34 +51,34 @@ def _aligned_expires_in(expires_in: int) -> int:
 
 class StorageService:
     def __init__(self, *, client_config=None) -> None:
-        scheme = "https" if settings.minio_use_ssl else "http"
+        scheme = "https" if settings.s3_use_ssl else "http"
         self.client = boto3.client(
             "s3",
-            endpoint_url=f"{scheme}://{settings.minio_endpoint}",
-            aws_access_key_id=settings.minio_access_key,
-            aws_secret_access_key=settings.minio_secret_key,
+            endpoint_url=f"{scheme}://{settings.s3_endpoint}",
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
             config=client_config,
         )
         self.spatial_source_client = create_source_read_client(
-            endpoint_url=f"{scheme}://{settings.minio_endpoint}",
+            endpoint_url=f"{scheme}://{settings.s3_endpoint}",
             region_name="us-east-1",
-            access_key=settings.minio_access_key,
-            secret_key=settings.minio_secret_key,
+            access_key=settings.s3_access_key,
+            secret_key=settings.s3_secret_key,
         )
         self.client.meta.events.register(
             "before-parameter-build.s3", _reject_reference_s3
         )
         storage_presigning.install(self.client)
-        self.bucket = settings.minio_bucket
-        self.datasets_bucket = settings.minio_datasets_bucket
-        self.bug_reports_bucket = settings.minio_bug_reports_bucket
-        self.media_cache_bucket = settings.minio_media_cache_bucket
-        self.audit_archive_bucket = settings.minio_audit_archive_bucket
-        self.import_bucket = settings.minio_import_bucket
-        self.export_bucket = settings.minio_export_bucket
-        self.avatars_bucket = settings.minio_avatars_bucket
-        self.training_bucket = settings.minio_training_bucket
-        self.inputs_bucket = settings.minio_inputs_bucket
+        self.bucket = settings.s3_bucket
+        self.datasets_bucket = settings.s3_datasets_bucket
+        self.bug_reports_bucket = settings.s3_bug_reports_bucket
+        self.media_cache_bucket = settings.s3_media_cache_bucket
+        self.audit_archive_bucket = settings.s3_audit_archive_bucket
+        self.import_bucket = settings.s3_import_bucket
+        self.export_bucket = settings.s3_export_bucket
+        self.avatars_bucket = settings.s3_avatars_bucket
+        self.training_bucket = settings.s3_training_bucket
+        self.inputs_bucket = settings.s3_inputs_bucket
 
     def ensure_bucket(self, bucket: str | None = None) -> None:
         b = bucket or self.bucket
@@ -117,9 +117,7 @@ class StorageService:
             )
             state = self.client.get_bucket_versioning(Bucket=self.inputs_bucket)
         if state.get("Status") != "Enabled":
-            raise RuntimeError(
-                "MINIO_INPUTS_BUCKET must have object versioning enabled"
-            )
+            raise RuntimeError("S3_INPUTS_BUCKET must have object versioning enabled")
 
     def _ensure_lifecycle(self) -> None:
         """Keep attachment expiration behind saved owners and read permits."""

@@ -60,15 +60,15 @@ def _configured_buckets() -> frozenset[str]:
     """The application buckets this run's provider is expected to own."""
     return frozenset(
         {
-            settings.minio_bucket,
-            settings.minio_datasets_bucket,
-            settings.minio_bug_reports_bucket,
-            settings.minio_media_cache_bucket,
-            settings.minio_audit_archive_bucket,
-            settings.minio_import_bucket,
-            settings.minio_export_bucket,
-            settings.minio_avatars_bucket,
-            settings.minio_training_bucket,
+            settings.s3_bucket,
+            settings.s3_datasets_bucket,
+            settings.s3_bug_reports_bucket,
+            settings.s3_media_cache_bucket,
+            settings.s3_audit_archive_bucket,
+            settings.s3_import_bucket,
+            settings.s3_export_bucket,
+            settings.s3_avatars_bucket,
+            settings.s3_training_bucket,
         }
     )
 
@@ -76,7 +76,7 @@ def _configured_buckets() -> frozenset[str]:
 def owned_object_store() -> str:
     """Assert the configured MinIO belongs to this run; return its owner."""
     owner = _disposable_owner()
-    host = _host_of(settings.minio_endpoint)
+    host = _host_of(settings.s3_endpoint)
     assert host in _LOOPBACK_HOSTS, (
         "Actual-provider acceptance writes only to the loopback MinIO of the "
         f"disposable {owner} environment; refusing remote object store"

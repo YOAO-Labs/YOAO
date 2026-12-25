@@ -12,8 +12,8 @@ POSTGRES_IMAGE = "postgres:16-alpine"
 def _cleanup_storage_scope(backend) -> dict:
     from worktree_resources import docker, verified_shared_bootstrap_minio
 
-    scheme = "https" if backend.settings.minio_use_ssl else "http"
-    endpoint_url = f"{scheme}://{backend.settings.minio_endpoint}"
+    scheme = "https" if backend.settings.s3_use_ssl else "http"
+    endpoint_url = f"{scheme}://{backend.settings.s3_endpoint}"
     endpoint = urlsplit(endpoint_url)
     shared = verified_shared_bootstrap_minio(endpoint_url)
     matches = []
@@ -40,7 +40,7 @@ def _cleanup_storage_scope(backend) -> dict:
                 matches.append(observed)
     if len(matches) != 1:
         raise RuntimeError("The local MinIO admin container is not uniquely identified")
-    bucket = backend.resources["buckets"]["MINIO_MEDIA_CACHE_BUCKET"]
+    bucket = backend.resources["buckets"]["S3_MEDIA_CACHE_BUCKET"]
     tags = backend.s3.get_bucket_tagging(Bucket=bucket)["TagSet"]
     if not any(
         tag["Key"] == "yoao-worktree-owner"
@@ -48,7 +48,7 @@ def _cleanup_storage_scope(backend) -> dict:
         for tag in tags
     ):
         raise RuntimeError("The cleanup bucket is not owned by this acceptance")
-    inputs_bucket = backend.resources["buckets"]["MINIO_INPUTS_BUCKET"]
+    inputs_bucket = backend.resources["buckets"]["S3_INPUTS_BUCKET"]
     input_tags = backend.s3.get_bucket_tagging(Bucket=inputs_bucket)["TagSet"]
     if not any(
         tag["Key"] == "yoao-worktree-owner"
@@ -60,7 +60,7 @@ def _cleanup_storage_scope(backend) -> dict:
     if versioning.get("Status") != "Enabled":
         raise RuntimeError("The accepted-input bucket is not versioned")
     token = secrets.token_hex(8)
-    scheme = "https" if backend.settings.minio_use_ssl else "http"
+    scheme = "https" if backend.settings.s3_use_ssl else "http"
     return {
         "container": matches[0]["Id"],
         "bucket": bucket,
@@ -69,7 +69,7 @@ def _cleanup_storage_scope(backend) -> dict:
         "secret_key": secrets.token_hex(24),
         "policy": f"aap-cleanup-{token}",
         "config": f"/tmp/aap-cleanup-{token}",
-        "host": f"{scheme}://{quote(backend.settings.minio_access_key, safe='')}:{quote(backend.settings.minio_secret_key, safe='')}@127.0.0.1:9000",
+        "host": f"{scheme}://{quote(backend.settings.s3_access_key, safe='')}:{quote(backend.settings.s3_secret_key, safe='')}@127.0.0.1:9000",
         "user_created": False,
         "policy_created": False,
     }

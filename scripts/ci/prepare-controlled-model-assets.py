@@ -21,19 +21,19 @@ from training_contract.assets import asset_object_key, prepare_asset, read_manif
 def _storage_client(args):
     import boto3  # noqa: PLC0415
 
-    endpoint = args.endpoint or os.environ.get("MINIO_ENDPOINT")
+    endpoint = args.endpoint or os.environ.get("S3_ENDPOINT")
     if not endpoint:
         raise ValueError("A reachable object-storage endpoint is required")
     if not endpoint.startswith(("http://", "https://")):
-        secure = os.environ.get("MINIO_USE_SSL", "false").lower() == "true"
+        secure = os.environ.get("S3_USE_SSL", "false").lower() == "true"
         endpoint = ("https://" if secure else "http://") + endpoint
     from botocore.config import Config  # noqa: PLC0415
 
     return boto3.client(
         "s3",
         endpoint_url=endpoint,
-        aws_access_key_id=os.environ.get("MINIO_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("MINIO_SECRET_KEY"),
+        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
+        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
         config=Config(
             signature_version="s3v4",
             connect_timeout=15,
@@ -109,7 +109,7 @@ def _prepare_manifest(args, target_dir):
         raise ValueError("Asset manifest contains no assets")
     if args.from_bucket == bool(args.source_dir):
         raise ValueError("Select exactly one of --source-dir or --from-bucket")
-    bucket = args.bucket or os.environ.get("MINIO_TRAINING_BUCKET", "training")
+    bucket = args.bucket or os.environ.get("S3_TRAINING_BUCKET", "training")
     client = _storage_client(args) if args.from_bucket or args.publish else None
     for reference in references:
         if reference.size_bytes is None:
@@ -155,7 +155,7 @@ def main() -> int:
         help="Verify or conditionally create immutable authoritative objects",
     )
     parser.add_argument(
-        "--bucket", help="Existing MINIO_TRAINING_BUCKET (default: training)"
+        "--bucket", help="Existing S3_TRAINING_BUCKET (default: training)"
     )
     parser.add_argument("--endpoint", help="Reachable existing object-storage endpoint")
     parser.add_argument(

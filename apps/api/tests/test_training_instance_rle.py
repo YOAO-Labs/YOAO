@@ -198,9 +198,7 @@ def test_frozen_mask_reader_uses_independent_training_object_and_digest(
 
     project = uuid.uuid4()
     version = SimpleNamespace(id=uuid.uuid4(), project_id=project)
-    endpoint = (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    endpoint = f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
     version.storage_ref = {
         "schema": 1,
         "purpose": "training-dataset",

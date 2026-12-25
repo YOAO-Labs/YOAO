@@ -215,9 +215,7 @@ def empty():
 
 
 def endpoint():
-    return (
-        f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}"
-    )
+    return f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}"
 
 
 def _namespace_ids(keys, namespace):
@@ -272,7 +270,7 @@ async def classify(db, bucket, objects):
     params = {
         "legacy": LEGACY_LOCATION_ID,
         "config": json.dumps(
-            {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
+            {"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl}
         ),
         "endpoint": endpoint(),
         "bucket": bucket,

@@ -335,10 +335,10 @@ export async function runDevWorktree(
     const apiPort = apiReservation.port;
     const webPort = webReservation.port;
     const apiTarget = `http://${host}:${apiPort}`;
-    const resolvedMinioTarget =
+    const resolvedS3Target =
       minioProxyTarget ??
-      process.env.MINIO_PROXY_TARGET ??
-      apiEnvironment.MINIO_PROXY_TARGET ??
+      process.env.S3_PROXY_TARGET ??
+      apiEnvironment.S3_PROXY_TARGET ??
       "http://127.0.0.1:9000";
     if (!quiet) {
       console.log(
@@ -396,7 +396,7 @@ export async function runDevWorktree(
         env: {
           ...process.env,
           API_PROXY_TARGET: apiTarget,
-          MINIO_PROXY_TARGET: resolvedMinioTarget,
+          S3_PROXY_TARGET: resolvedS3Target,
           PORT: String(webPort),
         },
       },
@@ -415,7 +415,7 @@ export async function runDevWorktree(
           supervisorPid: process.pid,
           apiPort,
           webPort,
-          minioProxyTarget: resolvedMinioTarget,
+          minioProxyTarget: resolvedS3Target,
           readyAt: new Date().toISOString(),
         }),
         {

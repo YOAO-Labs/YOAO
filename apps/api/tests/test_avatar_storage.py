@@ -17,8 +17,10 @@ TOKEN = "0123456789abcdef0123456789abcdef"
 
 
 def endpoint():
-    return f"{'https' if settings.minio_use_ssl else 'http'}://{settings.minio_endpoint}".rstrip(
-        "/"
+    return (
+        f"{'https' if settings.s3_use_ssl else 'http'}://{settings.s3_endpoint}".rstrip(
+            "/"
+        )
     )
 
 
@@ -185,7 +187,7 @@ def allocation_db(storage, monkeypatch):
         kind="s3",
         config_revision=1,
         enabled=True,
-        config={"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl},
+        config={"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl},
         connection_id=None,
     )
     binding = SimpleNamespace(

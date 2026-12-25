@@ -93,7 +93,7 @@ def generate_url(client, operation, *, params, expires_in, audience: Audience):
     prefix = ""
     relative = False
     if audience == "browser":
-        public = settings.minio_public_url.rstrip("/")
+        public = settings.s3_public_url.rstrip("/")
         if public.startswith("/"):
             route = urlsplit(public)
             if route.netloc or route.query or route.fragment:

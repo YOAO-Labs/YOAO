@@ -992,7 +992,7 @@ def diagnose(backend) -> dict:
     else:
         checks["migration_graph"] = None
         report["errors"].append("TrackEval 子模块缺失；运行 pnpm dev:worktree -- init")
-    if "MINIO_INPUTS_BUCKET" in resources["buckets"]:
+    if "S3_INPUTS_BUCKET" in resources["buckets"]:
         check("inputs_bucket_versioning", backend.inputs_bucket_versioning)
         versioning = checks.get("inputs_bucket_versioning")
         if versioning is not None and versioning.get("Status") != "Enabled":
@@ -1902,7 +1902,7 @@ def run_processes(
                 "logDir": str(log_dir) if log_dir is not None else None,
                 "quiet": bool(options._detached_child),
                 "mode": resources["mode"],
-                "minioProxyTarget": environment.get("MINIO_PROXY_TARGET"),
+                "minioProxyTarget": environment.get("S3_PROXY_TARGET"),
             }
             expression = (
                 "import {readFileSync} from 'node:fs'; "

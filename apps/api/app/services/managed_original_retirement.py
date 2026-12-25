@@ -30,7 +30,7 @@ def _identity_evidence(row):
         row["location_kind"] != "s3"
         or row["location_config_revision"] != 1
         or row["location_config"]
-        != {"endpoint": settings.minio_endpoint, "use_ssl": settings.minio_use_ssl}
+        != {"endpoint": settings.s3_endpoint, "use_ssl": settings.s3_use_ssl}
     ):
         error = "platform_configuration_unproven"
     elif row["binding_generation"] != 1:
@@ -39,8 +39,8 @@ def _identity_evidence(row):
         endpoint = getattr(
             getattr(storage_service.client, "meta", None), "endpoint_url", None
         )
-        scheme = "https" if settings.minio_use_ssl else "http"
-        expected = f"{scheme}://{settings.minio_endpoint}"
+        scheme = "https" if settings.s3_use_ssl else "http"
+        expected = f"{scheme}://{settings.s3_endpoint}"
         if (
             not isinstance(endpoint, str)
             or endpoint.rstrip("/") != expected.rstrip("/")

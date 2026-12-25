@@ -283,8 +283,8 @@ def _platform_location(location):
             config_revision=location.config_revision,
             config=location.config,
             connection_id=location.connection_id,
-            expected_endpoint=settings.minio_endpoint,
-            expected_use_ssl=settings.minio_use_ssl,
+            expected_endpoint=settings.s3_endpoint,
+            expected_use_ssl=settings.s3_use_ssl,
             require_no_connection=False,
         )
     except ValueError:

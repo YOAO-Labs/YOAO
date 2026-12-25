@@ -160,19 +160,19 @@ def media_storage(*, control: bool = False):
         load_additional_original_config,
     )
 
-    scheme = "https" if settings.minio_use_ssl else "http"
-    endpoint = f"{scheme}://{settings.minio_endpoint}"
-    public_endpoint = settings.minio_public_url or endpoint
+    scheme = "https" if settings.s3_use_ssl else "http"
+    endpoint = f"{scheme}://{settings.s3_endpoint}"
+    public_endpoint = settings.s3_public_url or endpoint
     if public_endpoint.startswith("/") and not public_endpoint.startswith("//"):
         public_endpoint = endpoint
     return S3MediaStorage(
         endpoint=endpoint,
         public_endpoint=public_endpoint,
         region="us-east-1",
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        datasets_bucket=settings.minio_datasets_bucket,
-        cache_bucket=settings.minio_media_cache_bucket,
+        access_key=settings.s3_access_key,
+        secret_key=settings.s3_secret_key,
+        datasets_bucket=settings.s3_datasets_bucket,
+        cache_bucket=settings.s3_media_cache_bucket,
         additional_original=load_additional_original_config(),
         connect_timeout=2 if control else 10,
         read_timeout=10 if control else 120,
@@ -181,7 +181,7 @@ def media_storage(*, control: bool = False):
 
 def browser_media_url(url: str | None) -> str | None:
     """Apply only the local API's existing path proxy at public response edges."""
-    public = settings.minio_public_url
+    public = settings.s3_public_url
     if (
         url is None
         or settings.assets_media_url
@@ -189,8 +189,8 @@ def browser_media_url(url: str | None) -> str | None:
         or public.startswith("//")
     ):
         return url
-    scheme = "https" if settings.minio_use_ssl else "http"
-    internal = f"{scheme}://{settings.minio_endpoint}"
+    scheme = "https" if settings.s3_use_ssl else "http"
+    internal = f"{scheme}://{settings.s3_endpoint}"
     return (
         public.rstrip("/") + url[len(internal) :]
         if url.startswith(internal + "/")

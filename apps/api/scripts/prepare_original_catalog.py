@@ -16,11 +16,11 @@ from app.services.storage import storage_service
 async def main() -> None:
     required = (
         "DATABASE_URL",
-        "MINIO_ENDPOINT",
-        "MINIO_USE_SSL",
-        "MINIO_DATASETS_BUCKET",
-        "MINIO_ACCESS_KEY",
-        "MINIO_SECRET_KEY",
+        "S3_ENDPOINT",
+        "S3_USE_SSL",
+        "S3_DATASETS_BUCKET",
+        "S3_ACCESS_KEY",
+        "S3_SECRET_KEY",
     )
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
@@ -47,12 +47,12 @@ async def main() -> None:
                     or binding is None
                     or binding.location_id != LEGACY_LOCATION_ID
                     or binding.generation != 1
-                    or binding.bucket != settings.minio_datasets_bucket
+                    or binding.bucket != settings.s3_datasets_bucket
                 ):
                     raise RuntimeError(
                         "Configured managed-original target differs from its owner catalog"
                     )
-                bucket = settings.minio_datasets_bucket
+                bucket = settings.s3_datasets_bucket
                 storage_service.ensure_bucket(bucket)
                 state = storage_service.client.get_bucket_versioning(Bucket=bucket)
                 if state.get("Status") != "Enabled":

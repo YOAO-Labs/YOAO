@@ -42,8 +42,8 @@ def asset(content=b"reviewed weight"):
 
 
 def test_admin_storage_client_uses_the_platform_ssl_setting(preparation, monkeypatch):
-    monkeypatch.setenv("MINIO_ENDPOINT", "storage.example:9000")
-    monkeypatch.setenv("MINIO_USE_SSL", "true")
+    monkeypatch.setenv("S3_ENDPOINT", "storage.example:9000")
+    monkeypatch.setenv("S3_USE_SSL", "true")
     monkeypatch.setitem(
         sys.modules, "boto3", SimpleNamespace(client=lambda service, **kwargs: kwargs)
     )
