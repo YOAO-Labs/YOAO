@@ -27,6 +27,7 @@ from app.services.async_job_notify import notify_job_terminal
 from app.services.jobs_lifecycle_data import job_lock_statement
 from app.services.storage import storage_service
 from app.services import (
+    training_dataset_local_view,
     training_dataset_storage,
     training_storage_io,
     training_write_accounting,
@@ -729,6 +730,27 @@ async def _build_dataset_contents(
                         package,
                         parent_manifest=parent_manifest,
                     )
+                    local_view_result = None
+                    local_store = training_dataset_local_view.configured_store()
+                    if local_store is not None:
+                        local_labels = await originals.physical(
+                            training_dataset_local_view.labels_from_snapshot_and_media,
+                            snapshot,
+                            media,
+                        )
+                        local_view_result = await originals.physical(
+                            local_store.materialize_view,
+                            project_id=str(version.project_id),
+                            version_id=str(version.id),
+                            snapshot=snapshot,
+                            media=media,
+                            manifest=manifest,
+                            labels_by_task=local_labels,
+                            root_grants=training_dataset_local_view._extract_root_grants(
+                                snapshot
+                            ),
+                            zip_builds=1,
+                        )
                     owner = training_dataset_storage.resolve(version)
                     package_key = owner.key(f"attempts/{attempt_id}/dataset.zip")
                     package_digest = await originals.physical(file_digest, package)
@@ -786,6 +808,11 @@ async def _build_dataset_contents(
                     result={
                         "training_dataset_id": str(version_id),
                         "summary": manifest["summary"],
+                        **(
+                            {"local_view": local_view_result.to_dict()}
+                            if local_view_result is not None
+                            else {}
+                        ),
                     },
                 )
                 await notify_job_terminal(db, job_id=job_id)

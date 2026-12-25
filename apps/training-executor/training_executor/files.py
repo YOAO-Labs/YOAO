@@ -19,6 +19,17 @@ from zipfile import ZipFile
 import httpx
 from training_contract.observability import InputMismatchError
 
+from .local_dataset_view import (
+    LocalDatasetLoadMetrics as LocalDatasetLoadMetrics,
+    LocalViewSecurityError as LocalViewSecurityError,
+    LocalViewUnavailableError as LocalViewUnavailableError,
+    acquire_view_pin as acquire_view_pin,
+    load_frozen_dataset_view as load_frozen_dataset_view,
+    release_view_pin as release_view_pin,
+    renew_view_pin as renew_view_pin,
+    verify_local_dataset_view as verify_local_dataset_view,
+)
+
 _CONTENT_RANGE_START_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 _CHANNEL_DATA_PREFIXES = ("/training-data/inputs/", "/training-data/uploads/")
 
