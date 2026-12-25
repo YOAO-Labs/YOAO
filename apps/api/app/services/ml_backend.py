@@ -354,18 +354,12 @@ class MLBackendService:
         return getattr(project, "data_type", None) if project is not None else None
 
     async def _active_removal_installation_ids(self) -> set[uuid.UUID]:
+        from app.services.inference_project_availability import (
+            active_removal_installation_ids,
+        )
         from app.services.inference_topology_data import InferenceTopologyData
 
-        try:
-            jobs = await InferenceTopologyData(self.db).list_plugin_removal_jobs()
-        except Exception:
-            return set()
-        return {
-            uuid.UUID(str(job["installation_id"]))
-            for job in jobs
-            if job.get("status") in {"queued", "draining", "removing", "uncertain"}
-            and job.get("installation_id")
-        }
+        return await active_removal_installation_ids(InferenceTopologyData(self.db))
 
     async def list_enabled_backend_facts_for_project(self, project_id: uuid.UUID):
         from app.services.inference_project_availability import (

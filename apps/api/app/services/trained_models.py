@@ -665,6 +665,7 @@ def wire_reference(ref):
 
 async def enabled_backend(db, project_id, registry_id):
     from app.services.inference_project_availability import (
+        active_removal_installation_ids,
         is_registry_available_for_project,
     )
     from app.services.inference_topology_data import InferenceTopologyData
@@ -683,6 +684,7 @@ async def enabled_backend(db, project_id, registry_id):
     members = await topology.pool_members(pool.id) if pool else []
     member = next((m for m in members if m.registry_id == registry_id), None)
     project = await get_workspace_project(db, project_id=project_id)
+    removing_ids = await active_removal_installation_ids(topology)
     available = is_registry_available_for_project(
         association_enabled=assoc.enabled if assoc is not None else None,
         pool_enabled=pool.enabled if pool is not None else True,
@@ -690,6 +692,7 @@ async def enabled_backend(db, project_id, registry_id):
         project_data_type=getattr(project, "data_type", None) if project else None,
         health_meta=backend.health_meta,
         extra_params=backend.extra_params,
+        has_active_removal=registry_id in removing_ids,
     )
     if not available:
         raise HTTPException(status_code=404, detail="推理实例未在当前项目启用")

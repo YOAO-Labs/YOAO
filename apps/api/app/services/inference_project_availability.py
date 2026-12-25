@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, Literal
+import uuid
 
 from app.config import settings
 
@@ -159,6 +160,22 @@ def service_compatible_with_project(
             return True, None
         return False, "当前模型服务不支持点云项目模态"
     return True, None
+
+
+ACTIVE_REMOVAL_JOB_STATUSES = frozenset({"queued", "draining", "removing", "uncertain"})
+
+
+async def active_removal_installation_ids(topology: Any) -> set[uuid.UUID]:
+    try:
+        jobs = await topology.list_plugin_removal_jobs()
+    except Exception:
+        return set()
+    return {
+        uuid.UUID(str(job["installation_id"]))
+        for job in jobs
+        if job.get("status") in ACTIVE_REMOVAL_JOB_STATUSES
+        and job.get("installation_id")
+    }
 
 
 def is_registry_available_for_project(

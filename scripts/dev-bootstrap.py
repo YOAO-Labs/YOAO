@@ -899,6 +899,42 @@ def provision_postgres_roles(
     return {**updates, "_host_publication_file": str(host_pub_file)}
 
 
+def build_bootstrap_env_updates(
+    *,
+    mode: str,
+    data_dir: Path,
+    pg_port: int,
+    redis_port: int,
+    s3_port: int,
+    api_port: int,
+    env: Mapping[str, str],
+    host_known_hosts: Path | None = None,
+) -> dict[str, str]:
+    updates = {
+        "YOAO_DATA_DIR": str(data_dir),
+        "REDIS_URL": f"redis://127.0.0.1:{redis_port}/0",
+        "S3_ENDPOINT": f"127.0.0.1:{s3_port}",
+        "PLUGIN_DEPLOYER_API_URL": f"http://127.0.0.1:{api_port}",
+        "MIGRATION_DATABASE_URL": (
+            f"postgresql+asyncpg://{DEFAULT_MIGRATION_USER}:{DEFAULT_MIGRATION_PASSWORD}"
+            f"@127.0.0.1:{pg_port}/{DEFAULT_DB_NAME}"
+        ),
+    }
+    known_hosts = (
+        host_known_hosts
+        if host_known_hosts is not None
+        else Path.home() / ".ssh" / "known_hosts"
+    )
+    if mode == "compose" and known_hosts.is_file():
+        updates["SSH_KNOWN_HOSTS_FILE"] = str(known_hosts)
+    if mode == "host":
+        updates["ML_BACKEND_STORAGE_HOST"] = f"127.0.0.1:{s3_port}"
+        updates["S3_PROXY_TARGET"] = f"http://127.0.0.1:{s3_port}"
+        if env.get("LD_LIBRARY_PATH"):
+            updates["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH"]
+    return updates
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dev-bootstrap",
@@ -1026,21 +1062,15 @@ def main(argv: list[str] | None = None) -> int:
         shutil.copyfile(REPO_ROOT / ".env.example", env_path)
         os.chmod(env_path, 0o600)
 
-    base_updates = {
-        "YOAO_DATA_DIR": str(data_dir),
-        "REDIS_URL": f"redis://127.0.0.1:{args.redis_port}/0",
-        "S3_ENDPOINT": f"127.0.0.1:{args.s3_port}",
-        "PLUGIN_DEPLOYER_API_URL": f"http://127.0.0.1:{args.api_port}",
-        "MIGRATION_DATABASE_URL": (
-            f"postgresql+asyncpg://{DEFAULT_MIGRATION_USER}:{DEFAULT_MIGRATION_PASSWORD}"
-            f"@127.0.0.1:{args.pg_port}/{DEFAULT_DB_NAME}"
-        ),
-    }
-    host_known_hosts = Path.home() / ".ssh" / "known_hosts"
-    if args.mode == "compose" and host_known_hosts.is_file():
-        base_updates["SSH_KNOWN_HOSTS_FILE"] = str(host_known_hosts)
-    if args.mode == "host" and env.get("LD_LIBRARY_PATH"):
-        base_updates["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH"]
+    base_updates = build_bootstrap_env_updates(
+        mode=args.mode,
+        data_dir=data_dir,
+        pg_port=args.pg_port,
+        redis_port=args.redis_port,
+        s3_port=args.s3_port,
+        api_port=args.api_port,
+        env=env,
+    )
     update_env_file(env_path, base_updates)
 
     api_python = REPO_ROOT / "apps" / "api" / ".venv" / "bin" / "python"

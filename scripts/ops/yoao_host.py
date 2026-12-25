@@ -352,7 +352,20 @@ def service_argv(
         cfg.program_dir / ".env.local",
     }
     if command.name == "plugin-deployer":
-        args.extend(("--bind", "/", "/", "--tmpfs", str(cfg.derived_capabilities_dir)))
+        args.extend(
+            (
+                "--bind",
+                "/",
+                "/",
+                "--proc",
+                "/proc",
+                "--dev-bind",
+                "/dev",
+                "/dev",
+                "--tmpfs",
+                str(cfg.derived_capabilities_dir),
+            )
+        )
         for private in ("keys", "training", "infra", "host/celery"):
             path = cfg.data_dir / private
             if path.is_dir():

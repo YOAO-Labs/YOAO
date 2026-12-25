@@ -1002,3 +1002,70 @@ async def test_trial_mode_training_runs_never_qualify_or_register_in_trained_mod
     )
     assert listed.status_code == 200
     assert listed.json()["items"] == []
+
+
+async def test_enabled_backend_rejects_registry_with_active_removal_in_personal_edition(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.services import inference_topology_data, project_access
+
+    project_id = uuid.uuid4()
+    registry_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    backend_facts = SimpleNamespace(
+        id=registry_id,
+        auth_method="token",
+        credential_configured=True,
+        health_meta={
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "det",
+                        "task": "detect",
+                        "supported_inputs": ["full_image"],
+                    }
+                ]
+            }
+        },
+        extra_params=None,
+    )
+    removal_jobs: list[dict[str, str]] = []
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def lock_plugin_registry(self, rid):
+            assert rid == registry_id
+            return backend_facts
+
+        async def project_assoc_for_registry(self, _pid, _rid):
+            return None
+
+        async def pool_for_registry(self, _rid):
+            return SimpleNamespace(id=pool_id, enabled=True)
+
+        async def pool_members(self, _pid):
+            return [SimpleNamespace(registry_id=registry_id, traffic_state="active")]
+
+        async def list_plugin_removal_jobs(self):
+            return list(removal_jobs)
+
+    async def _fake_project(_db, *, project_id):
+        return SimpleNamespace(id=project_id, data_type="image")
+
+    monkeypatch.setattr(inference_topology_data, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(project_access, "get_workspace_project", _fake_project)
+    monkeypatch.setattr("app.config.settings.yoao_edition", "personal")
+
+    resolved = await service.enabled_backend(object(), project_id, registry_id)
+    assert resolved is backend_facts
+
+    removal_jobs.append({"installation_id": str(registry_id), "status": "draining"})
+    with pytest.raises(HTTPException) as exc:
+        await service.enabled_backend(object(), project_id, registry_id)
+    assert exc.value.status_code == 404

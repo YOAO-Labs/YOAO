@@ -1,0 +1,45 @@
+# YOAO-P 个人桌面版 — 执行台账
+
+- Plan: [1797590641_yoao-personal-desktop.md](../../1797590641_yoao-personal-desktop.md)
+- 上游关联台账：
+  - [宿主前置与 P0 / D0a–D0d 台账](../1797580472_plugin-installation-and-updates/plugin-run-ledger.md)
+  - [W3 个人版本机交接台账](../1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)
+  - [U4a 统一渲染台账](../1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)
+
+## D0 闭环复验（Linux x86_64 本机前置汇合）
+
+2026-12-25，Linux x86_64，本地 `dev` 基线 `8daa0f3c8`（含 `641f4e171` W3 修复及本轮 D0 收口修复，Alembic 单头 `0004_plugin_icon_owner_boundaries.py`，已同步至 `origin/dev` `8f71cbfd6`）。本轮在统一候选提交上核对并闭环 D0 全部本机前置（本机 P0、D0a、D0b、W3 及模型回流一致性缺口），为并行启动 D1a / D2a / D3a 建立基线。
+
+### 本轮发现并修复的 D0 剩余缺陷
+
+1. **D0a `plugin-deployer` 沙箱回归**（`scripts/ops/yoao_host.py`）：
+   - 原 `service_argv` 对 `plugin-deployer` 使用 `bwrap --unshare-user --cap-drop ALL --bind / /` 但未挂载 `/dev` 与 `/proc`，导致 Linux `bwrap` 用户命名空间下 Python 无法读取 `/dev/urandom`（`Fatal Python error: _Py_HashRandomization_Init`），阻断非仓库目录平铺包重启与同 UID 隔离测试。
+   - 已补齐 `--proc /proc --dev-bind /dev /dev`，保持 `derived_capabilities_dir` 与 `keys`/`training`/`infra`/`host/celery` 隔离不变。
+2. **D0a 无 Docker 宿主引导 `S3` 桥接地址遗留**（`scripts/dev-bootstrap.py`）：
+   - 原 `--mode host` 仅更新 `S3_ENDPOINT=127.0.0.1:<s3_port>`，未更新 `ML_BACKEND_STORAGE_HOST` 与 `S3_PROXY_TARGET`，导致 `.env.example` 中面向 Docker 桥接的 `ML_BACKEND_STORAGE_HOST=172.17.0.1:9000` 遗留在无 Docker 宿主环境，使本机 `uv_venv` 推理插件读图失败且自定义 `--s3-port` 无法直连 Web 代理。
+   - 已抽取 `build_bootstrap_env_updates` 并在 `mode="host"` 下同步写入 `ML_BACKEND_STORAGE_HOST=127.0.0.1:<s3_port>` 与 `S3_PROXY_TARGET=http://127.0.0.1:<s3_port>`（`compose` 模式不受影响），补充单测 `test_build_bootstrap_env_updates_sets_loopback_s3_hosts_in_host_mode`。
+3. **D0 / D2c 模型回流可用性缺口**（`apps/api/app/services/{inference_project_availability,ml_backend,trained_models}.py`）：
+   - `trained_models.enabled_backend` 原调用 `is_registry_available_for_project` 时未传入 `has_active_removal`，使处于异步移除中（`queued`/`draining`/`removing`/`uncertain`）的推理实例仍可能通过回流前置校验。
+   - 已在 `inference_project_availability.py` 提取共享辅助函数 `active_removal_installation_ids`，由 `ml_backend.py` 与 `trained_models.py` 共用，并补充 `test_enabled_backend_rejects_registry_with_active_removal_in_personal_edition` 验证个人版下无活跃移除时放行、存在活跃移除时返回 `404`。
+
+### 单元测试与隔离数据库验证（统一候选提交）
+
+- **D0a 宿主监督、初始化与无 Docker 引导**：`scripts/tests/{test_yoao_host,test_yoao_init,test_dev_bootstrap}.py` **45 passed + 25 subtests passed**（包含实跑非仓库目录平铺包 `configure/init/check/up/down`、改端口重启与 Runner 重配对、同 UID `bwrap` 5 角色凭据隔离、无 Docker 宿主自定义 S3 端口配置）。
+- **D0b SDK `uv_venv` 与制品缓存**：`packages/python-sdk/tests/{test_plugin_uv,test_plugin_artifact_cache}.py` **22/22 passed**。
+- **D0 / D0b / D2c / W3 全量数据库集成套件**（一次性隔离原生 PostgreSQL 16 `:15451` `annotation_test`，`alembic upgrade head` 至 `0004`）：
+  - `apps/api/tests/{test_plugin_target_artifacts,test_plugin_offline_bundle,test_plugin_updates,test_plugin_deployments,test_training_node_provisioning,test_trained_models,test_plugin_availability_and_removal}.py` **140/140 passed**（0 failed，0 errors）；结束后临时 PG16 与 `/tmp/yoao-d0-verify` 已完整清理。
+
+### D0b 官方目录按设备解析与跨版本权重复用复验
+
+- 对接真实官方目录缓存（13 个官方插件），调用 `resolve_plugin_target_artifact` 核对 `uv_venv` 目标矩阵：
+  - `rapidocr`：`linux/amd64/cpu` 命中 `rapidocr-0.1.0-linux-amd64-cpu.zip`（`sha256=6f3e23f44595...`，与 W3 实机运行制品一致）、`linux/amd64/cuda` 命中 `1d70209e9ca3...`、`linux/arm64/cpu` 命中 `ff4cfd6bb7c7...`；`darwin/arm64/mps` 与 `windows/amd64/cpu` 显式抛出 `TargetUnsupportedImageError` 并列出已发布目标（不提示填写源码目录）。
+  - `yolo`：`linux/amd64/cpu` 命中 `8f7a24beffb5...`、`linux/amd64/cuda` 命中 `961a1504afaf...`；`linux/arm64/cpu`、`darwin/arm64/mps`、`windows/amd64/cpu` 显式拒绝并列出支持目标。
+- 空缓存真实本地 HTTP 下载与跨版本共享权重复验（`PluginArtifactCache`）：
+  - `rapidocr@0.1.0` 冷拉取 1 次（`http_downloads=1`, `cache_hit=False`），关闭源服务后 `rapidocr@0.1.1` 以 `offline=True` 直接命中同一内容寻址 blob（`cache_hit=True`, `ref_count=2`）；
+  - 释放 `rapidocr@0.1.0` 引用后在用权重保留（`preserved_while_in_use=True`, `ref_count=1`），释放全部引用后自动回收（`pruned_unreferenced=True`）。
+
+### W3 个人版本机交接与交付结论
+
+- W3 个人版本机交接（零 Docker 隔离 `YOAO_EDITION=personal` 工作区：工作台浏览器新旧项目试跑与回读、零批量绑定、模态排除、显式禁用 404、官方 `labelme-json` 导入导出往返、官方 `yoao.trainer.ultralytics` 缺权重拦截与完整试训周期、断外网冷重启复用）已完成闭环，详见证据 [plugin-opt-run-ledger.md](../1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)。
+- **D0 结论**：**Linux x86_64 本机 D0 全部通过，解除 D1a / D2a / D3a 并行启动门禁。**
+- **剩余平台边界**：Windows x64、macOS Apple Silicon（MPS）、Rust 原生监督与受控目录（D1a/D1d）、宿主本地会话（D2a）、三端可分发基础设施验证（D3a）与 Electron 壳（D4a–D4c）均未实施，按计划分阶段实机验收。

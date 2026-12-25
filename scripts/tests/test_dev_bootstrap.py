@@ -197,6 +197,46 @@ class DevBootstrapTests(unittest.TestCase):
                 env={"ENVIRONMENT": "production"},
             )
 
+    def test_build_bootstrap_env_updates_sets_loopback_s3_hosts_in_host_mode(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            known_hosts = root / "known_hosts"
+            known_hosts.write_text(
+                "github.com ssh-ed25519 AAAAC3Nza\n", encoding="utf-8"
+            )
+
+            host_updates = BOOTSTRAP.build_bootstrap_env_updates(
+                mode="host",
+                data_dir=root / "data",
+                pg_port=15432,
+                redis_port=16379,
+                s3_port=19000,
+                api_port=18000,
+                env={"LD_LIBRARY_PATH": "/opt/lib"},
+                host_known_hosts=known_hosts,
+            )
+            self.assertEqual(host_updates["S3_ENDPOINT"], "127.0.0.1:19000")
+            self.assertEqual(host_updates["ML_BACKEND_STORAGE_HOST"], "127.0.0.1:19000")
+            self.assertEqual(host_updates["S3_PROXY_TARGET"], "http://127.0.0.1:19000")
+            self.assertEqual(host_updates["LD_LIBRARY_PATH"], "/opt/lib")
+            self.assertNotIn("SSH_KNOWN_HOSTS_FILE", host_updates)
+
+            compose_updates = BOOTSTRAP.build_bootstrap_env_updates(
+                mode="compose",
+                data_dir=root / "data",
+                pg_port=5432,
+                redis_port=6379,
+                s3_port=9000,
+                api_port=8000,
+                env={},
+                host_known_hosts=known_hosts,
+            )
+            self.assertNotIn("ML_BACKEND_STORAGE_HOST", compose_updates)
+            self.assertNotIn("S3_PROXY_TARGET", compose_updates)
+            self.assertEqual(compose_updates["SSH_KNOWN_HOSTS_FILE"], str(known_hosts))
+
 
 if __name__ == "__main__":
     unittest.main()

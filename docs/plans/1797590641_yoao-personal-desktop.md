@@ -1,6 +1,6 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: 三端方案已基于同步后的本地 `dev` 基线 `5dc984eb5`（已 rebase 至 `origin/dev` `8f71cbfd6`，Alembic 单头 `0004_plugin_icon_owner_boundaries.py`）校准，桌面运行时与 Electron 壳（`apps/desktop`）尚未实施。**下一步是补齐 D0 剩余本机前置（D0a/D0b 及本轮 W3 阻塞修复入库），再并行启动 D1a/D2a/D3a，不是重写后端。** [W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)已在 Linux x86_64 零 Docker 隔离 `YOAO_EDITION=personal` 环境中完成全部闭环验收（含工作台浏览器新旧项目试跑与回读、零批量绑定、模态排除、显式禁用 404、官方 `labelme-json` 导入导出往返、官方 `yoao.trainer.ultralytics` 缺权重拦截与完整试训周期、断外网冷重启复用），详见[交接台账补齐记录](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)；该交接仅覆盖 Linux x86_64，不代替 Windows/macOS、D0a/D0b 或任何平台安装包。[U4a 已完成 Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)，不代表 U4b 原生直读、硬解或任何平台安装包通过。
+> Status: **D0 本机前置已在 Linux x86_64 闭环**（同步基线 `dev` `8daa0f3c8` 及 D0 收口提交，Alembic 单头 `0004_plugin_icon_owner_boundaries.py`），**下一步可并行启动 D1a（跨平台进程与文件操作）、D2a（宿主本地会话）与 D3a（三端运行库验证），不是重写后端。** 桌面运行时与 Electron 壳（`apps/desktop`）尚未实施。本机 P0、D0a（指定目录与端口）、D0b（按设备选择制品与跨版本权重复用）、模型回流移除守卫及 [W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)（Linux x86_64 零 Docker 隔离 `YOAO_EDITION=personal` 工作台试跑、LabelMe 导入导出往返、官方 `yoao.trainer.ultralytics` 缺权重拦截与完整试训、断外网冷重启复用）均已复验通过，详见[桌面实施台账](evidence/1797590641_yoao-personal-desktop/desktop-run-ledger.md)与[W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)；该结论仅覆盖 Linux x86_64，不代替 Windows/macOS 或任何平台安装包。[U4a 已完成 Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)，不代表 U4b 原生直读、硬解或任何平台安装包通过。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
 
@@ -145,7 +145,7 @@ flowchart TD
 
 ### D2c 兼容模型对新旧项目默认可用
 
-- [ ] 依赖 D2a。核心规则已随 W3 P0-04 落地（[项目可用性规则](../../apps/api/app/services/inference_project_availability.py)、[模型服务](../../apps/api/app/services/ml_backend.py)、`0001_baseline.py` 中 `*_for_edition` SQL 函数、`inference_topology_data.py`、[推理路由](../../apps/inference/src/yoao_inference/routing.py) 及 Web 面板）。本阶段在桌面个人会话下复验一致性，并补齐 `apps/api/app/services/trained_models.py` 中调用 `is_registry_available_for_project` 未传入 `has_active_removal` 的缺口。个人版默认启用已获准且匹配任务、输入和模型能力的服务。明确禁用优先。团队版保持显式授权。不得靠遍历现有项目批量写绑定实现。
+- [ ] 依赖 D2a。核心规则及模型回流移除守卫（`trained_models.py` 复用 `active_removal_installation_ids`）已随 W3 P0-04 与 D0 闭环落地（[项目可用性规则](../../apps/api/app/services/inference_project_availability.py)、[模型服务](../../apps/api/app/services/ml_backend.py)、`0001_baseline.py` 中 `*_for_edition` SQL 函数、`inference_topology_data.py`、[推理路由](../../apps/inference/src/yoao_inference/routing.py) 及 Web 面板）。本阶段在 D2a 桌面个人会话下复验一致性、兼容范围漂移与团队隔离。个人版默认启用已获准且匹配任务、输入和模型能力的服务。明确禁用优先。团队版保持显式授权。不得靠遍历现有项目批量写绑定实现。
 - [ ] 项目列表、试跑、批量派发、后台执行和模型回流使用相同规则。安装成功不等于已发布训练模型。断连、退役、兼容范围变化或撤权后不接新任务，旧任务不得改投另一个模型。
 - [ ] 测试 `test_inference_address_connect.py`、`test_admin_preannotate.py`、`test_trained_models.py`。覆盖先建项目与先装插件两种顺序、明确禁用、升级后不兼容和两个团队项目互不越权。
 - [ ] 实机分别直连和本机安装推理服务。在老项目和新项目直接试跑、批量预标注，禁用后刷新再试。团队版未授权项目不可用。
@@ -155,7 +155,7 @@ flowchart TD
 
 ### D3a 在三端验证可分发的基础设施
 
-依赖 D0，不等 Electron。[开发引导](../../scripts/dev-bootstrap.py)已有无 Docker 启动和分角色授权流程，但依赖源码、开发工具、默认凭据和已有端口探测（且默认 `.env.example` 中 `ML_BACKEND_STORAGE_HOST=172.17.0.1:9000` 面向 Docker 桥接，无 Docker 本机运行时须改指向本机回环对象存储端点）。[Compose](../../docker-compose.yml)、CI（`CI / S3`）与开发引导在 `5dc984eb5` 已默认使用 PostgreSQL 16、Redis 7 与 RustFS 1.1.0（并完成 `MINIO_* -> S3_*` 重命名），但这不代表三端已有可再分发的原生二进制、许可审阅与 Windows/macOS 语义通过。
+依赖 D0，不等 Electron。[开发引导](../../scripts/dev-bootstrap.py)已有无 Docker 启动、本机回环对象存储端点配置和分角色授权流程，但依赖源码、开发工具、默认凭据和已有端口探测，不能直接替代打包运行时。[Compose](../../docker-compose.yml)、CI（`CI / S3`）与开发引导已默认使用 PostgreSQL 16、Redis 7 与 RustFS 1.1.0（并完成 `MINIO_* -> S3_*` 重命名），但这不代表三端已有可再分发的原生二进制、许可审阅与 Windows/macOS 语义通过。
 
 - [ ] 先按 Windows x64、macOS arm64、Linux x64 各交一份制品清单，列来源、版本、架构、摘要或签名、动态库、许可与再分发条件、离线启动和恢复结果。区分通过、拒绝和未验证。先验证最可能阻断交付的 Windows 原生队列与 Celery 执行池（当前 `celery_app.py` 存在仅限 prefork 的 `worker_max_memory_per_child=512_000`），再做完整读写对照。RustFS 1.1.0 已为 Linux 默认 S3 实现并优先验证三端原生发行，Valkey 与 Redis 是队列候选，不能把任一候选写成三端已随包交付。
 - [ ] PostgreSQL 16 验证 `initdb`、`pgcrypto`、`btree_gist`、受限角色、迁移、新旧数据、备份恢复与异常关机。RustFS 1.1.0 须在 Windows/macOS/Linux 原生形态下复核精确 `VersionId`、条件写、预签名、Range、分片上传、生命周期、覆盖后旧版本读取与清理。
