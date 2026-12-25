@@ -12,6 +12,7 @@ from app.modules.notifications.delivery_config import optional_notification_secr
 from app.modules.notifications.websocket import serve_notification_socket
 
 from app.config import settings
+from app.core.local_origin_guard import reject_if_disallowed_local_ws
 from app.db.enums import PlatformRole
 from app.services.identity_contracts import (
     IdentityActorStatus,
@@ -302,6 +303,9 @@ async def preannotate_progress(
     :data:`REVALIDATE_INTERVAL` seconds so losing the project stops delivery.
     """
 
+    if await reject_if_disallowed_local_ws(websocket):
+        return
+
     actor = await _authenticate_socket_token(token)
     if actor is None or not await _revalidate_project_access(
         project_id, str(actor.actor_id)
@@ -349,6 +353,9 @@ async def batch_events_socket(
     removed member stops receiving this project's events.
     """
 
+    if await reject_if_disallowed_local_ws(websocket):
+        return
+
     actor = await _authenticate_socket_token(token)
     if actor is None or not await _revalidate_project_access(
         project_id, str(actor.actor_id)
@@ -395,6 +402,9 @@ async def prediction_jobs_socket(
     Channel: redis pub/sub `global:prediction-jobs` (prediction_progress.publish_progress
     includes `job_meta` on this channel).
     """
+    if await reject_if_disallowed_local_ws(websocket):
+        return
+
     try:
         actor = await _authenticate_socket_token(token, allow_api_key=False)
         if actor is None or actor.role not in _ADMIN_SOCKET_ROLES:
@@ -433,6 +443,9 @@ async def video_tracker_job_socket(
     job_id: uuid.UUID,
     token: str = Query(...),
 ):
+    if await reject_if_disallowed_local_ws(websocket):
+        return
+
     task_id_for_revalidate: uuid.UUID | None = None
     try:
         actor = await _authenticate_socket_token(token, allow_api_key=False)
@@ -485,6 +498,8 @@ async def ml_backend_stats_socket(
     token: str = Query(...),
 ):
     """实时推送推理服务统计，仅允许当前管理员通过 JWT 或 API key 订阅。"""
+    if await reject_if_disallowed_local_ws(websocket):
+        return
 
     async def admitted():
         try:
@@ -534,6 +549,8 @@ async def notifications_socket(
     token: str = Query(...),
 ):
     """Subscribe to the current user's Notifications through the owner gate."""
+    if await reject_if_disallowed_local_ws(websocket):
+        return
 
     await serve_notification_socket(
         websocket,

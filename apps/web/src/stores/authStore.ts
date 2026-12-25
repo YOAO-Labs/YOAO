@@ -1,9 +1,14 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { MeResponse } from "../api/auth";
+import {
+  consumeLocalSessionBootstrapToken,
+  hasLocalSessionBootstrapProvider,
+} from "../api/localSession";
 import { randomId } from "../utils/id";
 
 export type AuthLogoutReason = "none" | "proactive" | "expired";
+export type LocalBootstrapStatus = "idle" | "bootstrapping" | "ready" | "failed";
 
 export type AuthSession =
   | { status: "anonymous"; logoutReason: AuthLogoutReason }
@@ -24,15 +29,22 @@ interface AuthStore {
   token: string | null;
   user: MeResponse | null;
   sessionId: string | null;
+  localBootstrapStatus: LocalBootstrapStatus;
+  localBootstrapError: string | null;
   setToken: (token: string) => void;
   setUser: (user: MeResponse) => void;
   setAuth: (token: string, user: MeResponse) => void;
   beginLogout: (ownerId: string) => void;
   logout: (options?: LogoutOptions) => void;
   clearLogoutReason: () => void;
+  resetLocalBootstrap: () => void;
+  bootstrapLocalSession: () => Promise<boolean>;
+  refreshSession: () => Promise<boolean>;
 }
 
 const ANONYMOUS_NONE: AuthSession = { status: "anonymous", logoutReason: "none" };
+let activeLocalBootstrapPromise: Promise<boolean> | null = null;
+let activeRefreshPromise: Promise<boolean> | null = null;
 
 function validSessionId(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 100 ? value : null;
@@ -126,11 +138,13 @@ function extractPersistedAuth(
 
 export const useAuthStore = create<AuthStore>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       session: ANONYMOUS_NONE,
       token: null,
       user: null,
       sessionId: null,
+      localBootstrapStatus: "idle",
+      localBootstrapError: null,
       setToken: (token) => {
         localStorage.setItem("token", token);
         set((state) => {
@@ -183,6 +197,8 @@ export const useAuthStore = create<AuthStore>()(
             token,
             user,
             sessionId: nextSessionId,
+            localBootstrapStatus: "ready",
+            localBootstrapError: null,
           };
         });
       },
@@ -212,6 +228,8 @@ export const useAuthStore = create<AuthStore>()(
             token: null,
             user: null,
             sessionId: null,
+            localBootstrapStatus: "idle",
+            localBootstrapError: null,
           };
         });
       },
@@ -224,6 +242,91 @@ export const useAuthStore = create<AuthStore>()(
             session: ANONYMOUS_NONE,
           };
         }),
+      resetLocalBootstrap: () =>
+        set({
+          localBootstrapStatus: "idle",
+          localBootstrapError: null,
+        }),
+      bootstrapLocalSession: async () => {
+        const current = get();
+        if (current.token && current.user) {
+          if (current.localBootstrapStatus !== "ready") {
+            set({ localBootstrapStatus: "ready", localBootstrapError: null });
+          }
+          return true;
+        }
+        if (!hasLocalSessionBootstrapProvider()) {
+          return false;
+        }
+        if (activeLocalBootstrapPromise) {
+          return activeLocalBootstrapPromise;
+        }
+        activeLocalBootstrapPromise = (async () => {
+          set({ localBootstrapStatus: "bootstrapping", localBootstrapError: null });
+          try {
+            const bootstrapToken = await consumeLocalSessionBootstrapToken();
+            if (!bootstrapToken) {
+              set({
+                localBootstrapStatus: "failed",
+                localBootstrapError: "缺少有效的本地启动凭据",
+              });
+              return false;
+            }
+            const { authApi } = await import("../api/auth");
+            const { access_token } = await authApi.exchangeLocalSession(bootstrapToken);
+            const user = await authApi.me(access_token);
+            get().setAuth(access_token, user);
+            return true;
+          } catch (error) {
+            const message =
+              error instanceof Error && error.message ? error.message : "本地会话建立失败";
+            set({
+              localBootstrapStatus: "failed",
+              localBootstrapError: message,
+            });
+            return false;
+          } finally {
+            activeLocalBootstrapPromise = null;
+          }
+        })();
+        return activeLocalBootstrapPromise;
+      },
+      refreshSession: async () => {
+        if (activeRefreshPromise) {
+          return activeRefreshPromise;
+        }
+        activeRefreshPromise = (async () => {
+          const initial = get();
+          if (!initial.token || !initial.sessionId) {
+            return get().bootstrapLocalSession();
+          }
+          try {
+            const { authApi } = await import("../api/auth");
+            const { access_token } = await authApi.refresh();
+            const latest = get();
+            if (latest.session.status === "authenticated" && latest.session.loggingOut) {
+              return false;
+            }
+            if (latest.sessionId !== initial.sessionId) {
+              return false;
+            }
+            latest.setToken(access_token);
+            return true;
+          } catch {
+            const latest = get();
+            if (latest.sessionId === initial.sessionId && latest.token === initial.token) {
+              latest.logout({ reason: "expired" });
+            }
+            if (hasLocalSessionBootstrapProvider()) {
+              return get().bootstrapLocalSession();
+            }
+            return false;
+          } finally {
+            activeRefreshPromise = null;
+          }
+        })();
+        return activeRefreshPromise;
+      },
     }),
     {
       name: "auth-storage",

@@ -23,6 +23,7 @@ import {
 } from "./assetTransport";
 import { apiClient, ApiError } from "./client";
 import type { OriginalIdentity } from "./generated";
+import { hasLocalSessionBootstrapProvider } from "./localSession";
 import { useAuthStore } from "@/stores/authStore";
 
 export type { OriginalIdentity } from "./generated";
@@ -216,6 +217,20 @@ async function requestForOwner<T>(
     } catch (error) {
       failed = true;
       failure = error;
+    }
+    if (
+      failed &&
+      attempt === 0 &&
+      failure instanceof ApiError &&
+      failure.status === 401 &&
+      (hasLocalSessionBootstrapProvider() || useAuthStore.getState().user?.edition === "personal")
+    ) {
+      const refreshed = await useAuthStore.getState().refreshSession();
+      signal?.throwIfAborted();
+      if (refreshed && isOriginalOwnerCurrent(owner) && useAuthStore.getState().token !== token) {
+        continue;
+      }
+      throw aborted();
     }
     if (!isOriginalOwnerCurrent(owner)) throw aborted();
     signal?.throwIfAborted();

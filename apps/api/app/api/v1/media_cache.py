@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from app.core.local_origin_guard import assert_local_request_origin_and_host
 from app.services import media_cache_response, media_cache_urls
 
 router = APIRouter()
@@ -39,6 +40,7 @@ async def read_media_cache(
     kind: str, output_id: str, relative: str, request: Request, token: str = ""
 ) -> Response:
     """The token replaces presigning, not the issuer's business authorization."""
+    assert_local_request_origin_and_host(request)
     try:
         capability = media_cache_urls.decode(
             token, kind=kind, output_id=output_id, relative=relative

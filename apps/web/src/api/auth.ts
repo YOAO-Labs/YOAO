@@ -461,6 +461,10 @@ export interface MeResponse {
 
 export const authApi = {
   login: (payload: LoginPayload) => apiClient.post<TokenResponse>("/auth/login", payload),
+  exchangeLocalSession: (bootstrapToken: string) =>
+    apiClient.publicPost<TokenResponse>("/auth/local-session/exchange", {
+      bootstrap_token: bootstrapToken,
+    }),
   me: (bearerToken?: string) =>
     bearerToken
       ? apiClient.getWithToken<MeResponse>("/auth/me", bearerToken)

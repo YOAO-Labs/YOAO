@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.account_commands import execute_account, get_account_commands
+from app.core.local_origin_guard import assert_local_request_origin_and_host
 from app.core.password import validate_password_strength
 from app.core.ratelimit import limiter
 from app.deps import bearer_scheme, get_current_principal, get_db
@@ -21,6 +22,7 @@ from app.services.recovery_service import (
     request_password_reset_direct,
     resend_email_verification_direct,
 )
+from app.services.personal_local_session import exchange_launch_bootstrap_token
 from app.services.session_service import (
     login_direct,
     logout_all_direct,
@@ -67,6 +69,10 @@ class ResendVerificationRequest(BaseModel):
         return (v or "").strip().lower()
 
 
+class LocalSessionExchangeRequest(BaseModel):
+    bootstrap_token: str = Field(min_length=16, max_length=2048, repr=False)
+
+
 @router.post("/login", response_model=Token)
 @limiter.limit("5/minute")
 async def login(
@@ -96,6 +102,31 @@ async def login(
         email=data.email,
         password=data.password,
         client_ip=client_ip,
+        request=request,
+    )
+    return Token(access_token=access_token)
+
+
+@router.post("/local-session/exchange", response_model=Token)
+@limiter.limit("10/minute")
+async def exchange_local_session(
+    data: LocalSessionExchangeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """用仅本次启动可用的私有启动凭据换取常规短期认证会话。"""
+    if "bootstrap_token" in request.query_params or "token" in request.query_params:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "bootstrap_token_in_url_forbidden",
+                "message": "启动凭据不得通过 URL 查询参数传递",
+            },
+        )
+    assert_local_request_origin_and_host(request)
+    access_token = await exchange_launch_bootstrap_token(
+        db,
+        bootstrap_token=data.bootstrap_token,
         request=request,
     )
     return Token(access_token=access_token)

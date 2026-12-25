@@ -17,6 +17,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from app.core.local_origin_guard import LocalOriginHostMiddleware
 from app.core.ratelimit import limiter
 from app.middleware.audit import AuditMiddleware
 from app.middleware.request_id import RequestIDMiddleware
@@ -94,6 +95,12 @@ async def lifespan(app: FastAPI):
 
     async with AsyncSessionLocal() as master_key_session:
         fingerprint = await verify_or_initialize_master_key_in_db(master_key_session)
+    if settings.yoao_edition == "personal":
+        from app.services.personal_local_session import ensure_personal_local_user
+
+        async with AsyncSessionLocal() as personal_session:
+            await ensure_personal_local_user(personal_session)
+            await personal_session.commit()
     initialize_control_capabilities(fingerprint=fingerprint)
     storage_service.ensure_all_buckets()
     try:
@@ -202,6 +209,7 @@ async def _request_validation_error_handler(
         "/api/v1/auth/reset-password",
         "/api/v1/auth/verify-email",
         "/api/v1/auth/register-open",
+        "/api/v1/auth/local-session/exchange",
     } or path.startswith("/api/v1/admin/ml-integrations/plugins/"):
         return JSONResponse(
             status_code=422,
@@ -298,6 +306,7 @@ app.add_middleware(
 )
 
 app.add_middleware(UploadBodyLimitMiddleware)
+app.add_middleware(LocalOriginHostMiddleware)
 
 app.include_router(api_router, prefix="/api/v1")
 mount_root_routers(app, settings)

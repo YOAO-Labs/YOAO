@@ -6,6 +6,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
+from app.core.local_origin_guard import assert_local_request_origin_and_host
 from app.db.enums import UserRole
 from app.modules.identity.contract import Principal
 from app.db.base import async_session
@@ -153,6 +154,7 @@ async def get_current_principal(
     db: AsyncSession = Depends(get_db),
     identity: IdentityGateway = Depends(get_identity_gateway),
 ) -> Principal:
+    assert_local_request_origin_and_host(request)
     exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="无效的认证凭据",

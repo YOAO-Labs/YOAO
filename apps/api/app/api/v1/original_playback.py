@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import APIKeyCookie
 
+from app.core.local_origin_guard import assert_local_request_origin_and_host
 from app.deps import get_current_user, get_db, require_scopes
 from app.schemas.original import (
     OriginalPlaybackLease,
@@ -48,6 +49,7 @@ def _http_error(exc):
 
 
 def _same_origin(request):
+    assert_local_request_origin_and_host(request)
     site = request.headers.get("sec-fetch-site")
     if site is not None and site not in {"same-origin", "none"}:
         raise HTTPException(403, {"code": "original_playback_origin_denied"})

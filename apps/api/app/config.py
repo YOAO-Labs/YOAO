@@ -241,6 +241,8 @@ class Settings(BaseSettings):
     @field_validator(
         "connector_host_allowlist",
         "trusted_internal_networks",
+        "local_session_allowed_hosts",
+        "local_session_allowed_origins",
         mode="before",
     )
     @classmethod
@@ -328,6 +330,12 @@ class Settings(BaseSettings):
     yoao_data_dir: str = str(_DEFAULT_DATA_PATHS.data_dir)
     yoao_cache_dir: str = ""
     yoao_edition: Literal["team", "personal"] = "team"
+    yoao_runtime: Literal["host", "compose", "desktop"] = "compose"
+    local_session_bootstrap_secret: str = Field(default="", repr=False, exclude=True)
+    local_session_bootstrap_secret_file: str = ""
+    local_session_bootstrap_ttl_seconds: int = Field(default=120, ge=10, le=600)
+    local_session_allowed_hosts: Annotated[list[str], NoDecode] = []
+    local_session_allowed_origins: Annotated[list[str], NoDecode] = []
     plugin_security_profile: Literal["default", "strict"] = "default"
     trusted_internal_networks: Annotated[list[str], NoDecode] = []
     identity_presence_database_url: str = Field(default="", repr=False)
@@ -730,7 +738,29 @@ class Settings(BaseSettings):
     def _validate_master_key_exclusivity(self):
         if self.yoao_master_key.strip() and self.yoao_master_key_file.strip():
             raise ValueError("Set only one of YOAO_MASTER_KEY and YOAO_MASTER_KEY_FILE")
+        resolve_optional_secret(
+            self.local_session_bootstrap_secret,
+            self.local_session_bootstrap_secret_file,
+            "LOCAL_SESSION_BOOTSTRAP_SECRET",
+        )
         return self
+
+    @property
+    def local_session_enabled(self) -> bool:
+        """One-time local session bootstrap is only active for personal host/desktop.
+
+        YOAO_RUNTIME=desktop governs infrastructure/session management only and
+        never grants personal edition or super_admin by itself.
+        """
+        return self.yoao_edition == "personal" and self.yoao_runtime in {
+            "host",
+            "desktop",
+        }
+
+    @property
+    def local_origin_host_guard_enabled(self) -> bool:
+        """Enforce strict Origin/Host checks in personal edition or desktop runtime."""
+        return self.yoao_edition == "personal" or self.yoao_runtime == "desktop"
 
     @property
     def effective_celery_broker(self) -> str:

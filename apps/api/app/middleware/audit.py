@@ -18,6 +18,7 @@ _API_PREFIX = "/api/v1"
 _WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
 _SKIP_PATHS = {
     "/api/v1/auth/login",
+    "/api/v1/auth/local-session/exchange",
     "/api/v1/auth/register",
     "/api/v1/auth/me/password",
 }
