@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::probe::ReadinessProbe;
 use crate::SupervisorError;
 
 pub const PLAN_SCHEMA_VERSION: u32 = 1;
+pub const PLAN_SCHEMA_VERSION_V2: u32 = 2;
 
-/// Authoritative managed service names from `runtime_manifest.py` plus test/custom
-/// managed slots when explicitly validated.
 const KNOWN_MANAGED_SERVICES: &[&str] = &[
     "api",
     "celery-beat",
@@ -28,6 +28,40 @@ const KNOWN_MANAGED_SERVICES: &[&str] = &[
     "mask-store",
 ];
 
+const KNOWN_INFRA_SERVICES: &[&str] = &["postgres", "object-storage", "queue"];
+
+const FORBIDDEN_DEV_SECRET_KEYS: &[&str] = &[
+    "dev-secret-change-in-production",
+    "change-this-to-a-random-string-in-production",
+];
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ServicePhase {
+    Infra,
+    #[default]
+    App,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InitStepEntry {
+    pub name: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default = "default_init_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_init_timeout_ms() -> u64 {
+    120_000
+}
+
+fn default_readiness_timeout_ms() -> u64 {
+    30_000
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServicePlanEntry {
     pub name: String,
@@ -39,6 +73,37 @@ pub struct ServicePlanEntry {
     pub singleton: bool,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub phase: ServicePhase,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub readiness_probe: Option<ReadinessProbe>,
+    #[serde(default = "default_readiness_timeout_ms")]
+    pub readiness_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PrivilegeManifest {
+    #[serde(default)]
+    pub allowed_services: Vec<String>,
+    #[serde(default)]
+    pub privileged_env_keys: Vec<String>,
+    #[serde(default)]
+    pub service_allowed_env: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DataOwnershipGuard {
+    pub edition: String,
+    pub data_dir: String,
+    pub marker_file: String,
+    #[serde(default = "default_true")]
+    pub reject_dev_defaults: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,11 +117,122 @@ pub struct LaunchPlan {
     pub config_path: Option<String>,
     #[serde(default)]
     pub allow_custom_service_names: bool,
+    #[serde(default)]
+    pub loopback_only: bool,
+    #[serde(default)]
+    pub data_ownership: Option<DataOwnershipGuard>,
+    #[serde(default)]
+    pub privilege_manifest: Option<PrivilegeManifest>,
+    #[serde(default)]
+    pub infra_services: Vec<ServicePlanEntry>,
+    #[serde(default)]
+    pub init_steps: Vec<InitStepEntry>,
     pub services: Vec<ServicePlanEntry>,
 }
 
 fn default_service_slot() -> String {
     "default".to_string()
+}
+
+pub fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_matches(|c| c == '[' || c == ']');
+    if trimmed.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    trimmed
+        .parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
+}
+
+fn check_forbidden_dev_defaults(
+    target_name: &str,
+    argv: &[String],
+    env: &BTreeMap<String, String>,
+) -> Result<(), SupervisorError> {
+    for arg in argv {
+        if arg.contains("dev-bootstrap.py") {
+            return Err(SupervisorError::PlanValidation(format!(
+                "service/step {target_name:?} must not invoke dev-bootstrap.py"
+            )));
+        }
+    }
+    if let Some(secret) = env.get("SECRET_KEY") {
+        if FORBIDDEN_DEV_SECRET_KEYS.contains(&secret.trim()) {
+            return Err(SupervisorError::PlanValidation(format!(
+                "service/step {target_name:?} uses forbidden development default SECRET_KEY"
+            )));
+        }
+    }
+    if env.get("S3_ACCESS_KEY").map(|s| s.trim()) == Some("minioadmin")
+        && env.get("S3_SECRET_KEY").map(|s| s.trim()) == Some("minioadmin")
+    {
+        return Err(SupervisorError::PlanValidation(format!(
+            "service/step {target_name:?} uses forbidden development default S3 minioadmin credentials"
+        )));
+    }
+    for dsn_key in ["DATABASE_URL", "MIGRATION_DATABASE_URL"] {
+        if let Some(dsn) = env.get(dsn_key) {
+            if dsn.contains("://user:pass@") {
+                return Err(SupervisorError::PlanValidation(format!(
+                    "service/step {target_name:?} uses forbidden development default credentials in {dsn_key}"
+                )));
+            }
+        }
+    }
+    if env.get("BOOTSTRAP_ADMIN_PASSWORD").map(|s| s.trim()) == Some("123456") {
+        return Err(SupervisorError::PlanValidation(format!(
+            "service/step {target_name:?} uses forbidden development default admin password"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_identifier(kind: &str, name: &str) -> Result<(), SupervisorError> {
+    if name.trim().is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(SupervisorError::PlanValidation(format!(
+            "invalid {kind} name {name:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_argv_and_cwd(
+    kind: &str,
+    name: &str,
+    argv: &[String],
+    cwd: &str,
+) -> Result<(), SupervisorError> {
+    if argv.is_empty() {
+        return Err(SupervisorError::PlanValidation(format!(
+            "{kind} {name:?} has empty argv"
+        )));
+    }
+    for arg in argv {
+        if arg.contains('\0') {
+            return Err(SupervisorError::PlanValidation(format!(
+                "{kind} {name:?} argv contains NUL byte"
+            )));
+        }
+    }
+    let exe = Path::new(&argv[0]);
+    if !exe.is_file() {
+        return Err(SupervisorError::PlanValidation(format!(
+            "{kind} {name:?} executable not found or not a regular file: {}",
+            exe.display()
+        )));
+    }
+    let cwd_path = Path::new(cwd);
+    if !cwd_path.is_absolute() {
+        return Err(SupervisorError::PlanValidation(format!(
+            "{kind} {name:?} cwd must be absolute: {cwd:?}"
+        )));
+    }
+    Ok(())
 }
 
 impl LaunchPlan {
@@ -71,7 +247,6 @@ impl LaunchPlan {
         Ok(plan)
     }
 
-    /// Generate a constrained launch plan once by invoking bundled Python `yoao-host.py export-plan`.
     pub fn generate_via_python(
         config_path: &Path,
         python_bin: &Path,
@@ -107,11 +282,20 @@ impl LaunchPlan {
         Ok(plan)
     }
 
+    pub fn all_services_in_start_order(&self) -> Vec<&ServicePlanEntry> {
+        self.infra_services
+            .iter()
+            .chain(self.services.iter())
+            .collect()
+    }
+
     pub fn validate(&self) -> Result<(), SupervisorError> {
-        if self.schema_version != PLAN_SCHEMA_VERSION {
+        if self.schema_version != PLAN_SCHEMA_VERSION
+            && self.schema_version != PLAN_SCHEMA_VERSION_V2
+        {
             return Err(SupervisorError::PlanValidation(format!(
-                "unsupported plan schema_version {}; expected {}",
-                self.schema_version, PLAN_SCHEMA_VERSION
+                "unsupported plan schema_version {}; expected {} or {}",
+                self.schema_version, PLAN_SCHEMA_VERSION, PLAN_SCHEMA_VERSION_V2
             )));
         }
         if self.state_dir.trim().is_empty() || !Path::new(&self.state_dir).is_absolute() {
@@ -120,21 +304,40 @@ impl LaunchPlan {
                 self.state_dir
             )));
         }
-        if self.service_slot.trim().is_empty()
-            || !self
-                .service_slot
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
+        validate_identifier("service_slot", &self.service_slot)?;
+
+        if self.loopback_only && !is_loopback_host(&self.bind_host) {
             return Err(SupervisorError::PlanValidation(format!(
-                "invalid service_slot {:?}",
-                self.service_slot
+                "loopback_only runtime refuses non-loopback bind_host {:?}",
+                self.bind_host
             )));
         }
-        if self.services.is_empty() {
+        if self.infra_services.is_empty() && self.services.is_empty() {
             return Err(SupervisorError::PlanValidation(
                 "launch plan must contain at least one managed service".to_string(),
             ));
+        }
+
+        let reject_dev_defaults = self
+            .data_ownership
+            .as_ref()
+            .map(|g| g.reject_dev_defaults)
+            .unwrap_or(false);
+
+        if let Some(ref guard) = self.data_ownership {
+            if guard.edition != "personal" && guard.edition != "team" {
+                return Err(SupervisorError::PlanValidation(format!(
+                    "invalid data_ownership.edition {:?}",
+                    guard.edition
+                )));
+            }
+            if !Path::new(&guard.data_dir).is_absolute()
+                || !Path::new(&guard.marker_file).is_absolute()
+            {
+                return Err(SupervisorError::PlanValidation(
+                    "data_ownership paths must be absolute".to_string(),
+                ));
+            }
         }
 
         let mut seen_names = BTreeSet::new();
@@ -142,23 +345,94 @@ impl LaunchPlan {
         let mut beat_count = 0usize;
         let mut deployer_count = 0usize;
 
-        for svc in &self.services {
-            if svc.name.trim().is_empty()
-                || !svc
-                    .name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        for svc in &self.infra_services {
+            validate_identifier("infra service", &svc.name)?;
+            if !self.allow_custom_service_names
+                && !KNOWN_INFRA_SERVICES.contains(&svc.name.as_str())
             {
                 return Err(SupervisorError::PlanValidation(format!(
-                    "invalid service name {:?}",
+                    "unrecognized infra service {:?}",
                     svc.name
                 )));
             }
-            if !self.allow_custom_service_names && !KNOWN_MANAGED_SERVICES.contains(&svc.name.as_str()) {
+            for dep in &svc.depends_on {
+                if !seen_names.contains(dep) {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "infra service {:?} depends on {:?} which is not ordered earlier",
+                        svc.name, dep
+                    )));
+                }
+            }
+            if !seen_names.insert(svc.name.clone()) {
                 return Err(SupervisorError::PlanValidation(format!(
-                    "unrecognized managed service {:?} (not in runtime manifest)",
+                    "duplicate service {:?} in launch plan",
                     svc.name
                 )));
+            }
+            validate_argv_and_cwd("infra service", &svc.name, &svc.argv, &svc.cwd)?;
+            if reject_dev_defaults {
+                check_forbidden_dev_defaults(&svc.name, &svc.argv, &svc.env)?;
+            }
+            if let Some(port) = svc.port {
+                if port == 0 {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "infra service {:?} port must be in 1..65535",
+                        svc.name
+                    )));
+                }
+                if !seen_ports.insert(port) {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "duplicate port {port} in launch plan"
+                    )));
+                }
+            }
+        }
+
+        let mut seen_init = BTreeSet::new();
+        for step in &self.init_steps {
+            validate_identifier("init step", &step.name)?;
+            if !seen_init.insert(step.name.clone()) {
+                return Err(SupervisorError::PlanValidation(format!(
+                    "duplicate init step {:?} in launch plan",
+                    step.name
+                )));
+            }
+            validate_argv_and_cwd("init step", &step.name, &step.argv, &step.cwd)?;
+            if reject_dev_defaults {
+                check_forbidden_dev_defaults(&step.name, &step.argv, &step.env)?;
+            }
+        }
+
+        let privileged_set: Option<BTreeSet<&str>> = self.privilege_manifest.as_ref().map(|pm| {
+            pm.privileged_env_keys
+                .iter()
+                .map(|s| s.as_str())
+                .collect()
+        });
+
+        for svc in &self.services {
+            validate_identifier("service", &svc.name)?;
+            if !self.allow_custom_service_names {
+                let allowed = match self.privilege_manifest.as_ref() {
+                    Some(pm) if !pm.allowed_services.is_empty() => {
+                        pm.allowed_services.iter().any(|s| s == &svc.name)
+                    }
+                    _ => KNOWN_MANAGED_SERVICES.contains(&svc.name.as_str()),
+                };
+                if !allowed {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "unrecognized managed service {:?} (not in runtime manifest)",
+                        svc.name
+                    )));
+                }
+            }
+            for dep in &svc.depends_on {
+                if !seen_names.contains(dep) {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "service {:?} depends on {:?} which is not ordered earlier",
+                        svc.name, dep
+                    )));
+                }
             }
             if !seen_names.insert(svc.name.clone()) {
                 return Err(SupervisorError::PlanValidation(format!(
@@ -172,34 +446,9 @@ impl LaunchPlan {
             if svc.name == "plugin-deployer" {
                 deployer_count += 1;
             }
-            if svc.argv.is_empty() {
-                return Err(SupervisorError::PlanValidation(format!(
-                    "service {:?} has empty argv",
-                    svc.name
-                )));
-            }
-            for arg in &svc.argv {
-                if arg.contains('\0') {
-                    return Err(SupervisorError::PlanValidation(format!(
-                        "service {:?} argv contains NUL byte",
-                        svc.name
-                    )));
-                }
-            }
-            let exe = Path::new(&svc.argv[0]);
-            if !exe.is_file() {
-                return Err(SupervisorError::PlanValidation(format!(
-                    "service {:?} executable not found or not a regular file: {}",
-                    svc.name,
-                    exe.display()
-                )));
-            }
-            let cwd = Path::new(&svc.cwd);
-            if !cwd.is_absolute() {
-                return Err(SupervisorError::PlanValidation(format!(
-                    "service {:?} cwd must be absolute: {:?}",
-                    svc.name, svc.cwd
-                )));
+            validate_argv_and_cwd("service", &svc.name, &svc.argv, &svc.cwd)?;
+            if reject_dev_defaults {
+                check_forbidden_dev_defaults(&svc.name, &svc.argv, &svc.env)?;
             }
             if let Some(port) = svc.port {
                 if port == 0 {
@@ -214,22 +463,42 @@ impl LaunchPlan {
                     )));
                 }
             }
-            // Enforce critical role-credential boundaries in Rust too.
-            if svc.name != "api" {
-                for forbidden in ["YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE"] {
-                    if svc.env.contains_key(forbidden) {
+
+            if let (Some(pm), Some(priv_keys)) = (self.privilege_manifest.as_ref(), &privileged_set) {
+                let allowed_for_svc: BTreeSet<&str> = pm
+                    .service_allowed_env
+                    .get(&svc.name)
+                    .map(|list| list.iter().map(|s| s.as_str()).collect())
+                    .unwrap_or_default();
+                for env_key in svc.env.keys() {
+                    if priv_keys.contains(env_key.as_str())
+                        && !allowed_for_svc.contains(env_key.as_str())
+                    {
                         return Err(SupervisorError::PlanValidation(format!(
-                            "service {:?} must not receive API-only credential {forbidden}",
-                            svc.name
+                            "service {:?} must not receive privileged env {:?} per runtime manifest",
+                            svc.name, env_key
                         )));
                     }
                 }
-            }
-            if svc.name != "plugin-deployer" && svc.env.contains_key("YOAO_DEPLOYER_CAP_FILE") {
-                return Err(SupervisorError::PlanValidation(format!(
-                    "service {:?} must not receive plugin-deployer capability",
-                    svc.name
-                )));
+            } else {
+                if svc.name != "api" {
+                    for forbidden in ["YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE"] {
+                        if svc.env.contains_key(forbidden) {
+                            return Err(SupervisorError::PlanValidation(format!(
+                                "service {:?} must not receive API-only credential {forbidden}",
+                                svc.name
+                            )));
+                        }
+                    }
+                }
+                if svc.name != "plugin-deployer"
+                    && svc.env.contains_key("YOAO_DEPLOYER_CAP_FILE")
+                {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "service {:?} must not receive plugin-deployer capability",
+                        svc.name
+                    )));
+                }
             }
         }
 

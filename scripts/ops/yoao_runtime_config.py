@@ -64,6 +64,38 @@ class ServiceDependencies:
         }
 
 
+@dataclass(frozen=True)
+class ManagedInfraConfig:
+    enabled: bool = False
+    edition: str = "personal"
+    runtime_mode: str = "desktop"
+    postgres_port: int | None = None
+    s3_port: int | None = None
+    queue_port: int | None = None
+    postgres_bin_dir: Path | None = None
+    s3_bin: Path | None = None
+    queue_bin: Path | None = None
+    spa_dist_dir: Path | None = None
+    s3_proxy_prefix: str = "/s3"
+
+    def to_mapping(self) -> dict[str, object]:
+        return {
+            "enabled": self.enabled,
+            "edition": self.edition,
+            "runtime_mode": self.runtime_mode,
+            "postgres_port": self.postgres_port,
+            "s3_port": self.s3_port,
+            "queue_port": self.queue_port,
+            "postgres_bin_dir": str(self.postgres_bin_dir)
+            if self.postgres_bin_dir
+            else None,
+            "s3_bin": str(self.s3_bin) if self.s3_bin else None,
+            "queue_bin": str(self.queue_bin) if self.queue_bin else None,
+            "spa_dist_dir": str(self.spa_dist_dir) if self.spa_dist_dir else None,
+            "s3_proxy_prefix": self.s3_proxy_prefix,
+        }
+
+
 def _find_in_tree(
     root: Path,
     suffix: tuple[str, ...],
@@ -177,10 +209,35 @@ class RuntimeConfig:
     dependencies: ServiceDependencies = field(default_factory=ServiceDependencies)
     python_paths: tuple[Path, ...] = ()
     compact: bool = False
+    managed_infra: ManagedInfraConfig = field(default_factory=ManagedInfraConfig)
 
     @property
     def app_dir(self) -> Path:
         return self.program_dir
+
+    @property
+    def infra_dir(self) -> Path:
+        return self.data_dir / "infra"
+
+    @property
+    def postgres_data_dir(self) -> Path:
+        return self.infra_dir / "postgres"
+
+    @property
+    def s3_data_dir(self) -> Path:
+        return self.infra_dir / "s3"
+
+    @property
+    def queue_data_dir(self) -> Path:
+        return self.infra_dir / "queue"
+
+    @property
+    def workspace_owner_marker(self) -> Path:
+        return self.data_dir / ".yoao-workspace-owner.json"
+
+    @property
+    def launch_token_file(self) -> Path:
+        return self.state_dir / "launch-session.token"
 
     @property
     def state_dir(self) -> Path:
@@ -268,6 +325,24 @@ class RuntimeConfig:
             return found
         raise RuntimeConfigError(f"alembic.ini not found under {self.program_dir}")
 
+    def resolve_init_script(self) -> Path:
+        found = _find_in_tree(self.program_dir, ("yoao-init.py",))
+        if found is not None:
+            return found
+        sibling = Path(__file__).resolve().parent / "yoao-init.py"
+        if sibling.is_file():
+            return sibling
+        raise RuntimeConfigError(f"yoao-init.py not found under {self.program_dir}")
+
+    def resolve_queue_routes_path(self) -> Path | None:
+        for py_root in self.python_paths:
+            candidate = py_root / "app" / "modules" / "jobs" / "queue_routes.json"
+            if candidate.is_file():
+                return candidate
+        return _find_in_tree(
+            self.program_dir, ("app", "modules", "jobs", "queue_routes.json")
+        )
+
     def resolve_manifest_path(self) -> Path | None:
         for py_root in self.python_paths:
             candidate = py_root / "app" / "assembly" / "runtime_manifest.py"
@@ -278,7 +353,7 @@ class RuntimeConfig:
         )
 
     def to_mapping(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "schema_version": SCHEMA_VERSION,
             "program_dir": str(self.program_dir),
             "data_dir": str(self.data_dir),
@@ -299,6 +374,9 @@ class RuntimeConfig:
             "python_paths": [str(p) for p in self.python_paths],
             "compact": self.compact,
         }
+        if self.managed_infra.enabled:
+            payload["managed_infra"] = self.managed_infra.to_mapping()
+        return payload
 
 
 def _absolute(raw: object, field_name: str, *, optional: bool = False) -> Path | None:
@@ -341,6 +419,77 @@ def _parse_dependencies(raw: object) -> ServiceDependencies:
             for k, v in extra_raw.items()
             if k.strip() and v.strip()
         },
+    )
+
+
+def _parse_managed_infra(
+    raw: object,
+    *,
+    bind_host: str,
+    app_ports: Mapping[str, int],
+) -> ManagedInfraConfig:
+    if raw is None:
+        return ManagedInfraConfig()
+    if not isinstance(raw, Mapping):
+        raise RuntimeConfigError("managed_infra must be an object")
+    enabled = bool(raw.get("enabled", False))
+    edition = str(raw.get("edition", "personal")).strip()
+    runtime_mode = str(raw.get("runtime_mode", "desktop")).strip()
+    if edition not in {"personal", "team"}:
+        raise RuntimeConfigError(
+            f"managed_infra.edition must be 'personal' or 'team', got {edition!r}"
+        )
+    if runtime_mode not in {"desktop", "host"}:
+        raise RuntimeConfigError(
+            f"managed_infra.runtime_mode must be 'desktop' or 'host', got {runtime_mode!r}"
+        )
+    parsed_ports: dict[str, int | None] = {}
+    for key in ("postgres_port", "s3_port", "queue_port"):
+        val = raw.get(key)
+        if val is None:
+            parsed_ports[key] = None
+            continue
+        if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= 65535:
+            raise RuntimeConfigError(
+                f"managed_infra.{key} must be an integer in 1..65535"
+            )
+        parsed_ports[key] = val
+    if enabled:
+        if not ipaddress.ip_address(bind_host).is_loopback:
+            raise RuntimeConfigError(
+                f"managed_infra requires a loopback bind_host, got {bind_host!r}"
+            )
+        non_null_infra = [p for p in parsed_ports.values() if p is not None]
+        if len(set(non_null_infra)) != len(non_null_infra):
+            raise RuntimeConfigError(
+                f"managed_infra ports must be distinct, got {parsed_ports}"
+            )
+        overlap = set(non_null_infra) & set(app_ports.values())
+        if overlap:
+            raise RuntimeConfigError(
+                f"managed_infra ports collide with service ports: {sorted(overlap)}"
+            )
+    prefix = str(raw.get("s3_proxy_prefix", "/s3")).strip() or "/s3"
+    if not prefix.startswith("/"):
+        prefix = "/" + prefix
+    return ManagedInfraConfig(
+        enabled=enabled,
+        edition=edition,
+        runtime_mode=runtime_mode,
+        postgres_port=parsed_ports["postgres_port"],
+        s3_port=parsed_ports["s3_port"],
+        queue_port=parsed_ports["queue_port"],
+        postgres_bin_dir=_absolute(
+            raw.get("postgres_bin_dir"), "managed_infra.postgres_bin_dir", optional=True
+        ),
+        s3_bin=_absolute(raw.get("s3_bin"), "managed_infra.s3_bin", optional=True),
+        queue_bin=_absolute(
+            raw.get("queue_bin"), "managed_infra.queue_bin", optional=True
+        ),
+        spa_dist_dir=_absolute(
+            raw.get("spa_dist_dir"), "managed_infra.spa_dist_dir", optional=True
+        ),
+        s3_proxy_prefix=prefix.rstrip("/") or "/s3",
     )
 
 
@@ -421,6 +570,11 @@ def runtime_config_from_mapping(path: Path, raw: Mapping[str, object]) -> Runtim
     assert python_path is not None
     env_path = _absolute(raw.get("env_file"), "env_file")
     assert env_path is not None
+    managed_infra = _parse_managed_infra(
+        raw.get("managed_infra"),
+        bind_host=str(bind_host),
+        app_ports=ports,
+    )
     return RuntimeConfig(
         path=path,
         program_dir=dirs["program_dir"],
@@ -439,6 +593,7 @@ def runtime_config_from_mapping(path: Path, raw: Mapping[str, object]) -> Runtim
         dependencies=_parse_dependencies(raw.get("dependencies")),
         python_paths=py_paths,
         compact=compact,
+        managed_infra=managed_infra,
     )
 
 
@@ -778,6 +933,7 @@ def configure_runtime(
     dependencies: ServiceDependencies | None = None,
     python_paths: tuple[Path, ...] | None = None,
     compact: bool | None = None,
+    managed_infra: ManagedInfraConfig | None = None,
 ) -> RuntimeConfig:
     path = Path(path).expanduser().absolute()
     existing = load_runtime_config(path) if path.is_file() else None
@@ -860,6 +1016,11 @@ def configure_runtime(
             compact
             if compact is not None
             else (existing.compact if existing else False)
+        ),
+        managed_infra=(
+            managed_infra
+            if managed_infra is not None
+            else (existing.managed_infra if existing else ManagedInfraConfig())
         ),
     )
     write_runtime_config(config)

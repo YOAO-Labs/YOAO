@@ -19,6 +19,7 @@ from yoao_host import (  # noqa: E402
     HostSupervisor,
     HostSupervisorError,
     build_host_service_plan,
+    build_native_launch_plan,
     build_service_env,
     check_host_environment,
     render_host_systemd_units,
@@ -33,6 +34,7 @@ from yoao_runtime_config import (  # noqa: E402
     ensure_runtime_dirs,
     load_optional_runtime_config,
     load_runtime_config,
+    load_runtime_manifest,
 )
 
 
@@ -172,6 +174,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional comma-separated subset of planned service names to include",
     )
+    ep.add_argument(
+        "--with-infra",
+        action="store_true",
+        default=None,
+        help="Include managed PostgreSQL, S3, Queue and ordered init steps",
+    )
+    ep.add_argument(
+        "--skip-init-steps",
+        action="store_true",
+        default=False,
+        help="Omit one-shot bootstrap/init steps from exported plan",
+    )
+
+    sub.add_parser(
+        "check-storage",
+        help="Verify object storage buckets, versioning, and lifecycle policies",
+    )
+
+    es = sub.add_parser(
+        "export-subscriptions",
+        help="Export authoritative queue subscriptions, Beat schedule, and privilege matrix",
+    )
+    es.add_argument("--edition", choices=("personal", "team"), default=None)
 
     return parser
 
@@ -401,50 +426,71 @@ def main(argv: list[str] | None = None) -> int:
                 raise HostSupervisorError(
                     "export-plan", "--config (or YOAO_RUNTIME_CONFIG) is required"
                 )
-            ensure_runtime_dirs(cfg)
             env_map = {**os.environ, **parse_env_file(args.env_file or cfg.env_file)}
             standalone = (
                 tuple(s.strip() for s in args.standalone.split(",") if s.strip())
                 if args.standalone is not None
                 else None
             )
-            plan = build_host_service_plan(
-                cfg,
-                compact=args.compact,
-                standalone_services=standalone,
-            )
             selected_names = (
                 {s.strip() for s in args.services.split(",") if s.strip()}
                 if args.services
                 else None
             )
-            entries: list[dict[str, object]] = []
-            for cmd in plan:
-                if selected_names is not None and cmd.name not in selected_names:
-                    continue
-                scoped_env = build_service_env(cmd.name, env_map, runtime_config=cfg)
-                argv = service_argv(cmd, cfg, env_map, scoped_env, detached=True)
-                entries.append(
-                    {
-                        "name": cmd.name,
-                        "argv": list(argv),
-                        "cwd": cmd.cwd,
-                        "port": cmd.port,
-                        "singleton": cmd.singleton,
-                        "env": scoped_env,
-                    }
-                )
-            payload = {
-                "schema_version": 1,
-                "service_slot": args.service_slot,
-                "state_dir": str(cfg.state_dir),
-                "bind_host": args.api_host or cfg.bind_host,
-                "config_path": str(cfg.path),
-                "allow_custom_service_names": False,
-                "services": entries,
-            }
+            payload = build_native_launch_plan(
+                cfg,
+                base_env=env_map,
+                compact=args.compact,
+                standalone_services=standalone,
+                service_slot=args.service_slot,
+                selected_services=selected_names,
+                include_infra=args.with_infra,
+                include_init_steps=(False if args.skip_init_steps else None),
+                bind_host=args.api_host,
+            )
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "check-storage":
+            if cfg is None:
+                raise HostSupervisorError(
+                    "check-storage", "--config (or YOAO_RUNTIME_CONFIG) is required"
+                )
+            ensure_runtime_dirs(cfg)
+            for py_root in reversed(cfg.python_paths):
+                if str(py_root) not in sys.path:
+                    sys.path.insert(0, str(py_root))
+            env_map = {**os.environ, **parse_env_file(args.env_file or cfg.env_file)}
+            scoped = build_service_env("api", env_map, runtime_config=cfg)
+            os.environ.update(scoped)
+            from app.services.storage import storage_service
+
+            storage_service.ensure_all_buckets()
+            print(json.dumps({"ok": True, "buckets_verified": True}, indent=2))
+            return 0
+
+        if args.command == "export-subscriptions":
+            manifest = load_runtime_manifest(cfg)
+            routes_path = (
+                cfg.resolve_queue_routes_path()
+                if cfg is not None
+                else Path(__file__).resolve().parents[2]
+                / "apps"
+                / "api"
+                / "app"
+                / "modules"
+                / "jobs"
+                / "queue_routes.json"
+            )
+            if routes_path is None or not routes_path.is_file():
+                raise HostSupervisorError(
+                    "export-subscriptions", "queue_routes.json not found"
+                )
+            plan = manifest.export_subscription_and_privilege_plan(
+                routes_path, edition=args.edition
+            )
+            print(json.dumps(plan, ensure_ascii=False, indent=2))
+            return 0 if plan["ok"] else 1
 
         resolved_state_dir = args.state_dir or (
             cfg.state_dir if cfg is not None else None

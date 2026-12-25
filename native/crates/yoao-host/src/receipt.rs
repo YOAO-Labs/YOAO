@@ -40,7 +40,30 @@ pub struct SupervisorReceipt {
     #[serde(default)]
     pub locked_reason: Option<String>,
     #[serde(default)]
+    pub startup_order: Vec<String>,
+    #[serde(default)]
     pub processes: BTreeMap<String, ManagedProcessReceipt>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailureDiagnostics {
+    pub service_slot: String,
+    pub launch_id: String,
+    pub failed_phase: String,
+    pub failed_target: String,
+    pub error: String,
+    pub rolled_back: Vec<String>,
+    pub log_tail: Option<String>,
+}
+
+impl FailureDiagnostics {
+    pub fn save(&self, path: &Path) -> Result<(), SupervisorError> {
+        let mut bytes = serde_json::to_vec_pretty(self)
+            .map_err(|e| SupervisorError::Receipt(format!("serialize diagnostics: {e}")))?;
+        bytes.push(b'\n');
+        atomic_write_bytes(path, &bytes, true).map_err(SupervisorError::Os)?;
+        Ok(())
+    }
 }
 
 impl SupervisorReceipt {
@@ -56,6 +79,7 @@ impl SupervisorReceipt {
             config_path: None,
             locked_unverified: false,
             locked_reason: None,
+            startup_order: Vec::new(),
             processes: BTreeMap::new(),
         }
     }
@@ -80,6 +104,22 @@ impl SupervisorReceipt {
         atomic_write_bytes(path, &bytes, true).map_err(SupervisorError::Os)?;
         Ok(())
     }
+
+    pub fn teardown_order(&self) -> Vec<String> {
+        let mut order: Vec<String> = self
+            .startup_order
+            .iter()
+            .rev()
+            .filter(|name| self.processes.contains_key(*name))
+            .cloned()
+            .collect();
+        for name in self.processes.keys() {
+            if !order.contains(name) {
+                order.push(name.clone());
+            }
+        }
+        order
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,16 +130,6 @@ pub enum ProcessReconcileState {
     Unverifiable(String),
 }
 
-/// Reconcile a single recorded process against current host boot identity,
-/// service slot, launch generation, and OS process creation identity.
-///
-/// Rules:
-/// - If both receipt and current host have non-empty `host_boot_id` and they differ,
-///   the machine genuinely rebooted so the old PID cannot belong to us.
-/// - If `host_boot_id` matches (app restart on the same boot), NEVER assume old processes
-///   are gone; verify creation identity (`start_ticks`, `launch_id`, `exe_path`).
-/// - If `host_boot_id` is missing on either side while PID is alive, or creation identity
-///   cannot be verified, return `Unverifiable` so the supervisor holds locked state.
 pub fn reconcile_process(
     receipt: &SupervisorReceipt,
     proc_rec: &ManagedProcessReceipt,

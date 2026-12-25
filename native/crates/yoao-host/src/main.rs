@@ -1,5 +1,6 @@
 mod grants;
 mod plan;
+mod probe;
 mod receipt;
 mod supervisor;
 
@@ -31,6 +32,9 @@ pub enum SupervisorError {
 
     #[error("port busy: {0}")]
     PortBusy(String),
+
+    #[error("data ownership conflict: {0}")]
+    DataOwnership(String),
 
     #[error("startup failed: {0}")]
     StartupFailed(String),

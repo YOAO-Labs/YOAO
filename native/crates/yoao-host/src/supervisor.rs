@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::net::TcpListener;
@@ -6,24 +6,27 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use yoao_os::fs::ensure_private_dir;
+use yoao_os::fs::{atomic_write_bytes, ensure_private_dir};
 use yoao_os::lock::FileLock;
 use yoao_os::process::{
     collect_process_tree_descendants, find_launch_descendants, host_boot_id, inspect_process,
     inspect_process_no_reap, parse_start_ticks_u64, terminate_process_tree, wait_for_pid_exit,
 };
 
-use crate::plan::{LaunchPlan, ServicePlanEntry};
+use crate::plan::{DataOwnershipGuard, InitStepEntry, LaunchPlan, ServicePlanEntry};
+use crate::probe::wait_for_readiness;
 use crate::receipt::{
-    reconcile_process, ManagedProcessReceipt, ProcessReconcileState, SupervisorReceipt,
-    NATIVE_SUPERVISOR_KIND, RECEIPT_SCHEMA_VERSION,
+    reconcile_process, FailureDiagnostics, ManagedProcessReceipt, ProcessReconcileState,
+    SupervisorReceipt, NATIVE_SUPERVISOR_KIND, RECEIPT_SCHEMA_VERSION,
 };
 use crate::SupervisorError;
 
 pub struct NativeSupervisor {
+    state_dir: PathBuf,
     logs_dir: PathBuf,
     receipt_path: PathBuf,
     lock_path: PathBuf,
+    diagnostics_path: PathBuf,
     service_slot: String,
 }
 
@@ -51,6 +54,7 @@ pub struct UpReport {
     pub launch_id: String,
     pub launch_generation: u64,
     pub started: Vec<String>,
+    pub init_steps_completed: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,10 +87,83 @@ pub struct StatusReport {
 pub struct DownReport {
     pub ok: bool,
     pub stopped: Vec<String>,
+    pub stopped_order: Vec<String>,
     pub skipped_pid_reused: Vec<String>,
     pub unverifiable_processes: Vec<String>,
     pub leftover_owned_processes: Vec<String>,
     pub leftover_descendant_pids: Vec<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WorkspaceOwnerMarker {
+    schema_version: u32,
+    edition: String,
+    data_dir: String,
+    service_slot: String,
+    host_boot_id: Option<String>,
+}
+
+fn verify_data_ownership(
+    guard: &DataOwnershipGuard,
+    service_slot: &str,
+    write_if_missing: bool,
+) -> Result<(), SupervisorError> {
+    let marker_path = Path::new(&guard.marker_file);
+    if marker_path.is_file() {
+        let raw = std::fs::read_to_string(marker_path).map_err(|e| {
+            SupervisorError::DataOwnership(format!(
+                "cannot read workspace ownership marker {}: {e}",
+                marker_path.display()
+            ))
+        })?;
+        let marker: WorkspaceOwnerMarker = serde_json::from_str(&raw).map_err(|e| {
+            SupervisorError::DataOwnership(format!(
+                "corrupt workspace ownership marker {}: {e}",
+                marker_path.display()
+            ))
+        })?;
+        if marker.edition != guard.edition {
+            return Err(SupervisorError::DataOwnership(format!(
+                "workspace {} is owned by edition {:?}, refusing to adopt for {:?}",
+                guard.data_dir, marker.edition, guard.edition
+            )));
+        }
+        return Ok(());
+    }
+
+    let pg_version = Path::new(&guard.data_dir)
+        .join("infra")
+        .join("postgres")
+        .join("PG_VERSION");
+    if guard.edition == "personal" && pg_version.is_file() {
+        return Err(SupervisorError::DataOwnership(format!(
+            "refusing to adopt existing unowned PostgreSQL data directory at {}",
+            pg_version.display()
+        )));
+    }
+
+    if write_if_missing {
+        let marker = WorkspaceOwnerMarker {
+            schema_version: 1,
+            edition: guard.edition.clone(),
+            data_dir: guard.data_dir.clone(),
+            service_slot: service_slot.to_string(),
+            host_boot_id: host_boot_id(),
+        };
+        let mut bytes = serde_json::to_vec_pretty(&marker).map_err(|e| {
+            SupervisorError::DataOwnership(format!("serialize ownership marker: {e}"))
+        })?;
+        bytes.push(b'\n');
+        atomic_write_bytes(marker_path, &bytes, true).map_err(SupervisorError::Os)?;
+    }
+    Ok(())
+}
+
+struct LaunchFailure {
+    phase: String,
+    target: String,
+    log_path: Option<String>,
+    err: SupervisorError,
 }
 
 impl NativeSupervisor {
@@ -96,12 +173,20 @@ impl NativeSupervisor {
         ensure_private_dir(&logs_dir).map_err(SupervisorError::Os)?;
         let receipt_path = state_dir.join("receipt.json");
         let lock_path = state_dir.join("supervisor.lock");
+        let diagnostics_path = state_dir.join("last-failure.json");
         Ok(Self {
+            state_dir,
             logs_dir,
             receipt_path,
             lock_path,
+            diagnostics_path,
             service_slot,
         })
+    }
+
+    #[cfg(test)]
+    pub fn diagnostics_path(&self) -> &Path {
+        &self.diagnostics_path
     }
 
     pub fn check(&self, plan: &LaunchPlan) -> CheckReport {
@@ -115,13 +200,19 @@ impl NativeSupervisor {
             });
         };
 
+        let total_services = plan.infra_services.len() + plan.services.len();
         let plan_ok = plan.validate();
         record(
             "launch_plan",
             plan_ok.is_ok(),
             true,
             match &plan_ok {
-                Ok(()) => format!("{} managed services validated", plan.services.len()),
+                Ok(()) => format!(
+                    "{total_services} managed services ({} infra, {} init steps, {} app) validated",
+                    plan.infra_services.len(),
+                    plan.init_steps.len(),
+                    plan.services.len()
+                ),
                 Err(e) => e.to_string(),
             },
         );
@@ -149,7 +240,20 @@ impl NativeSupervisor {
             },
         );
 
-        for svc in &plan.services {
+        if let Some(ref guard) = plan.data_ownership {
+            let own = verify_data_ownership(guard, &self.service_slot, false);
+            record(
+                "data_ownership",
+                own.is_ok(),
+                true,
+                match own {
+                    Ok(()) => format!("edition={} data_dir={}", guard.edition, guard.data_dir),
+                    Err(e) => e.to_string(),
+                },
+            );
+        }
+
+        for svc in plan.all_services_in_start_order() {
             if let Some(port) = svc.port {
                 let free = is_port_free(&plan.bind_host, port);
                 record(
@@ -185,6 +289,10 @@ impl NativeSupervisor {
                 self.lock_path.display()
             ))
         })?;
+
+        if let Some(ref guard) = plan.data_ownership {
+            verify_data_ownership(guard, &self.service_slot, true)?;
+        }
 
         let current = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
         if current.locked_unverified {
@@ -222,7 +330,7 @@ impl NativeSupervisor {
             )));
         }
 
-        for svc in &plan.services {
+        for svc in plan.all_services_in_start_order() {
             if let Some(port) = svc.port {
                 if !is_port_free(&plan.bind_host, port) {
                     return Err(SupervisorError::PortBusy(format!(
@@ -236,53 +344,127 @@ impl NativeSupervisor {
         let launch_generation = current.launch_generation.saturating_add(1);
         let launch_id = uuid::Uuid::new_v4().simple().to_string();
         let mut started: BTreeMap<String, ManagedProcessReceipt> = BTreeMap::new();
+        let mut started_order: Vec<String> = Vec::new();
         let mut children: BTreeMap<String, SpawnedChild> = BTreeMap::new();
+        let mut init_completed: Vec<String> = Vec::new();
 
-        let spawn_result = (|| -> Result<(), SupervisorError> {
+        let spawn_result = (|| -> Result<(), Box<LaunchFailure>> {
+            let mut spawn_and_probe =
+                |svc: &ServicePlanEntry, phase_label: &str| -> Result<(), Box<LaunchFailure>> {
+                    if let Err(err) = std::fs::create_dir_all(&svc.cwd) {
+                        return Err(Box::new(LaunchFailure {
+                            phase: phase_label.to_string(),
+                            target: svc.name.clone(),
+                            log_path: None,
+                            err: SupervisorError::Io(err),
+                        }));
+                    }
+                    let log_path = self.logs_dir.join(format!("{}.log", svc.name));
+                    let log_path_str = log_path.to_string_lossy().into_owned();
+                    let mut spawned =
+                        spawn_managed_service(svc, &log_path, &launch_id).map_err(|err| {
+                            Box::new(LaunchFailure {
+                                phase: phase_label.to_string(),
+                                target: svc.name.clone(),
+                                log_path: Some(log_path_str.clone()),
+                                err,
+                            })
+                        })?;
+                    let pid = spawned.child.id();
+                    let ident = inspect_process_no_reap(pid);
+                    started.insert(
+                        svc.name.clone(),
+                        ManagedProcessReceipt {
+                            name: svc.name.clone(),
+                            pid,
+                            pgid: ident.pgid.or(Some(pid)),
+                            start_ticks: ident.start_ticks,
+                            exe_path: ident.exe_path,
+                            argv: svc.argv.clone(),
+                            log_path: log_path_str.clone(),
+                            port: svc.port,
+                            launch_id: launch_id.clone(),
+                            launch_generation,
+                            host_boot_id: cur_boot.clone(),
+                        },
+                    );
+                    started_order.push(svc.name.clone());
+
+                    if let Some(ref probe) = svc.readiness_probe {
+                        if let Err(msg) = wait_for_readiness(
+                            &svc.name,
+                            probe,
+                            &mut spawned.child,
+                            svc.readiness_timeout_ms,
+                            50,
+                            &log_path_str,
+                        ) {
+                            children.insert(svc.name.clone(), spawned);
+                            return Err(Box::new(LaunchFailure {
+                                phase: phase_label.to_string(),
+                                target: svc.name.clone(),
+                                log_path: Some(log_path_str),
+                                err: SupervisorError::StartupFailed(msg),
+                            }));
+                        }
+                    }
+                    children.insert(svc.name.clone(), spawned);
+                    Ok(())
+                };
+
+            for svc in &plan.infra_services {
+                spawn_and_probe(svc, "infra")?;
+            }
+
+            for step in &plan.init_steps {
+                let log_path = self.logs_dir.join(format!("init-{}.log", step.name));
+                let log_path_str = log_path.to_string_lossy().into_owned();
+                run_init_step(step, &log_path, &launch_id).map_err(|err| {
+                    Box::new(LaunchFailure {
+                        phase: "init".to_string(),
+                        target: step.name.clone(),
+                        log_path: Some(log_path_str),
+                        err,
+                    })
+                })?;
+                init_completed.push(step.name.clone());
+            }
+
             for svc in &plan.services {
-                std::fs::create_dir_all(&svc.cwd)?;
-                let log_path = self.logs_dir.join(format!("{}.log", svc.name));
-                let spawned = spawn_managed_service(svc, &log_path, &launch_id)?;
-                let pid = spawned.child.id();
-                let ident = inspect_process_no_reap(pid);
-                started.insert(
-                    svc.name.clone(),
-                    ManagedProcessReceipt {
-                        name: svc.name.clone(),
-                        pid,
-                        pgid: ident.pgid.or(Some(pid)),
-                        start_ticks: ident.start_ticks,
-                        exe_path: ident.exe_path,
-                        argv: svc.argv.clone(),
-                        log_path: log_path.to_string_lossy().into_owned(),
-                        port: svc.port,
-                        launch_id: launch_id.clone(),
-                        launch_generation,
-                        host_boot_id: cur_boot.clone(),
-                    },
-                );
-                children.insert(svc.name.clone(), spawned);
+                spawn_and_probe(svc, "app")?;
             }
 
             let grace = Duration::from_millis(startup_grace_ms.max(50));
             let deadline = Instant::now() + grace;
             loop {
-                for (name, spawned) in &mut children {
-                    let log_path = started
-                        .get(name)
-                        .map(|r| r.log_path.as_str())
-                        .unwrap_or("");
-                    match spawned.child.try_wait() {
-                        Ok(Some(status)) => {
-                            return Err(SupervisorError::StartupFailed(format!(
-                                "service {name:?} exited immediately during startup (status={status}, log={log_path})"
-                            )));
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            return Err(SupervisorError::StartupFailed(format!(
-                                "service {name:?} wait status lost during startup ({err}, log={log_path})"
-                            )));
+                for name in &started_order {
+                    if let Some(spawned) = children.get_mut(name) {
+                        let log_path = started
+                            .get(name)
+                            .map(|r| r.log_path.as_str())
+                            .unwrap_or("");
+                        match spawned.child.try_wait() {
+                            Ok(Some(status)) => {
+                                return Err(Box::new(LaunchFailure {
+                                    phase: "startup_grace".to_string(),
+                                    target: name.clone(),
+                                    log_path: Some(log_path.to_string()),
+                                    err: SupervisorError::StartupFailed(format!(
+                                        "service {name:?} exited immediately during startup (status={status}, log={log_path})"
+                                    )),
+                                }));
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                return Err(Box::new(LaunchFailure {
+                                    phase: "startup_grace".to_string(),
+                                    target: name.clone(),
+                                    log_path: Some(log_path.to_string()),
+                                    err: SupervisorError::StartupFailed(format!(
+                                        "service {name:?} wait status lost during startup ({err}, log={log_path})"
+                                    )),
+                                }));
+                            }
                         }
                     }
                 }
@@ -291,42 +473,60 @@ impl NativeSupervisor {
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
-            // Re-snapshot settled identity after startup grace while `Child` handles are
-            // still un-reaped so PID reuse is impossible. Require unchanged `start_ticks`
-            // and refresh only `exe_path` and `pgid` (handles tail-exec launchers like
-            // macOS `/bin/sh -c "...; sleep 30"` exec'ing `/bin/sleep`).
-            for (name, rec) in &mut started {
+
+            for name in &started_order {
+                let rec = started.get_mut(name).unwrap();
                 if let Some(spawned) = children.get_mut(name) {
                     match spawned.child.try_wait() {
                         Ok(Some(status)) => {
-                            return Err(SupervisorError::StartupFailed(format!(
-                                "service {name:?} exited before receipt snapshot (status={status}, log={})",
-                                rec.log_path
-                            )));
+                            return Err(Box::new(LaunchFailure {
+                                phase: "receipt_snapshot".to_string(),
+                                target: name.clone(),
+                                log_path: Some(rec.log_path.clone()),
+                                err: SupervisorError::StartupFailed(format!(
+                                    "service {name:?} exited before receipt snapshot (status={status}, log={})",
+                                    rec.log_path
+                                )),
+                            }));
                         }
                         Ok(None) => {}
                         Err(err) => {
-                            return Err(SupervisorError::StartupFailed(format!(
-                                "service {name:?} wait status lost before receipt snapshot ({err}, log={})",
-                                rec.log_path
-                            )));
+                            return Err(Box::new(LaunchFailure {
+                                phase: "receipt_snapshot".to_string(),
+                                target: name.clone(),
+                                log_path: Some(rec.log_path.clone()),
+                                err: SupervisorError::StartupFailed(format!(
+                                    "service {name:?} wait status lost before receipt snapshot ({err}, log={})",
+                                    rec.log_path
+                                )),
+                            }));
                         }
                     }
                 }
                 let settled = inspect_process_no_reap(rec.pid);
                 if !settled.alive {
-                    return Err(SupervisorError::StartupFailed(format!(
-                        "service {name:?} exited before receipt snapshot (log={})",
-                        rec.log_path
-                    )));
+                    return Err(Box::new(LaunchFailure {
+                        phase: "receipt_snapshot".to_string(),
+                        target: name.clone(),
+                        log_path: Some(rec.log_path.clone()),
+                        err: SupervisorError::StartupFailed(format!(
+                            "service {name:?} exited before receipt snapshot (log={})",
+                            rec.log_path
+                        )),
+                    }));
                 }
                 match (rec.start_ticks.as_deref(), settled.start_ticks.as_deref()) {
                     (Some(initial), Some(current_ticks)) if initial == current_ticks => {}
                     (initial, current_ticks) => {
-                        return Err(SupervisorError::StartupFailed(format!(
-                            "service {name:?} process identity changed during startup grace (initial={initial:?}, settled={current_ticks:?}, log={})",
-                            rec.log_path
-                        )));
+                        return Err(Box::new(LaunchFailure {
+                            phase: "receipt_snapshot".to_string(),
+                            target: name.clone(),
+                            log_path: Some(rec.log_path.clone()),
+                            err: SupervisorError::StartupFailed(format!(
+                                "service {name:?} process identity changed during startup grace (initial={initial:?}, settled={current_ticks:?}, log={})",
+                                rec.log_path
+                            )),
+                        }));
                     }
                 }
                 rec.pgid = settled.pgid.or(rec.pgid);
@@ -335,14 +535,45 @@ impl NativeSupervisor {
             Ok(())
         })();
 
-        if let Err(err) = spawn_result {
-            for rec in started.values() {
-                let _ = terminate_process_tree(rec.pid, rec.pgid, 3000);
+        if let Err(failure) = spawn_result {
+            let mut rolled_back = Vec::new();
+            for name in started_order.iter().rev() {
+                if let Some(rec) = started.get(name) {
+                    let _ = terminate_process_tree(rec.pid, rec.pgid, 3000);
+                    rolled_back.push(name.clone());
+                }
             }
             for mut spawned in children.into_values() {
                 let _ = spawned.child.wait();
             }
-            return Err(err);
+            let min_ticks = started
+                .values()
+                .filter_map(|r| r.start_ticks.as_deref().and_then(parse_start_ticks_u64))
+                .min();
+            for pid in find_launch_descendants(&launch_id, min_ticks) {
+                let cur = inspect_process(pid);
+                if cur.alive {
+                    let _ = terminate_process_tree(pid, cur.pgid, 2000);
+                }
+            }
+            let log_tail = failure.log_path.as_deref().and_then(|p| {
+                std::fs::read_to_string(p).ok().map(|raw| {
+                    let lines: Vec<&str> = raw.lines().collect();
+                    let start = lines.len().saturating_sub(50);
+                    redact_log_text(&lines[start..].join("\n"))
+                })
+            });
+            let diag = FailureDiagnostics {
+                service_slot: self.service_slot.clone(),
+                launch_id,
+                failed_phase: failure.phase,
+                failed_target: failure.target,
+                error: redact_log_text(&failure.err.to_string()),
+                rolled_back,
+                log_tail,
+            };
+            let _ = diag.save(&self.diagnostics_path);
+            return Err(failure.err);
         }
 
         let receipt = SupervisorReceipt {
@@ -356,11 +587,14 @@ impl NativeSupervisor {
             config_path: plan.config_path.clone(),
             locked_unverified: false,
             locked_reason: None,
-            processes: started.clone(),
+            startup_order: started_order.clone(),
+            processes: started,
         };
         receipt.save(&self.receipt_path)?;
 
-        let started_names: Vec<String> = started.keys().cloned().collect();
+        let _ = std::fs::remove_file(&self.diagnostics_path);
+        let _ = &self.state_dir;
+
         Ok(UpReport {
             ok: true,
             supervisor: NATIVE_SUPERVISOR_KIND.to_string(),
@@ -368,7 +602,8 @@ impl NativeSupervisor {
             host_boot_id: cur_boot,
             launch_id,
             launch_generation,
-            started: started_names,
+            started: started_order,
+            init_steps_completed: init_completed,
         })
     }
 
@@ -452,24 +687,26 @@ impl NativeSupervisor {
         let receipt = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
         let cur_boot = host_boot_id();
 
-        let mut stopped = Vec::new();
+        let mut stopped_order = Vec::new();
         let mut skipped_pid_reused = Vec::new();
         let mut unverifiable = Vec::new();
         let mut leftover_owned = Vec::new();
         let mut min_ticks: Option<u64> = None;
         let mut owned_alive: Vec<(String, &ManagedProcessReceipt)> = Vec::new();
 
-        for (name, rec) in &receipt.processes {
+        for name in receipt.teardown_order() {
+            let Some(rec) = receipt.processes.get(&name) else {
+                continue;
+            };
             if let Some(t) = rec.start_ticks.as_deref().and_then(parse_start_ticks_u64) {
                 min_ticks = Some(min_ticks.map_or(t, |cur| cur.min(t)));
             }
             match reconcile_process(&receipt, rec, cur_boot.as_deref()) {
                 ProcessReconcileState::AliveOwned => {
-                    owned_alive.push((name.clone(), rec));
+                    owned_alive.push((name, rec));
                 }
                 ProcessReconcileState::PidReused => {
-                    // Never kill an unrelated process whose PID was reused!
-                    skipped_pid_reused.push(name.clone());
+                    skipped_pid_reused.push(name);
                 }
                 ProcessReconcileState::Unverifiable(reason) => {
                     unverifiable.push(format!("{name}: {reason}"));
@@ -478,8 +715,6 @@ impl NativeSupervisor {
             }
         }
 
-        // Snapshot transitive descendants BEFORE killing parents while ppid links are intact.
-        // Captures detached `setsid` grandchildren even if the OS strips env vars from system binaries.
         let owned_pids: Vec<u32> = owned_alive.iter().map(|(_, rec)| rec.pid).collect();
         let owned_pgids: Vec<u32> = owned_alive
             .iter()
@@ -497,7 +732,7 @@ impl NativeSupervisor {
             let gone = terminate_process_tree(rec.pid, rec.pgid, timeout_ms)
                 .map_err(SupervisorError::Os)?;
             if gone {
-                stopped.push(name);
+                stopped_order.push(name);
             } else {
                 leftover_owned.push(name);
             }
@@ -526,11 +761,9 @@ impl NativeSupervisor {
                     }
                 }
                 (Some(_), Some(_)) => {
-                    // PID was reused by an unrelated process; never signal it.
                     continue;
                 }
                 _ => {
-                    // Fail closed when descendant creation identity cannot be proven.
                     unverifiable.push(format!(
                         "descendant pid {pid}: start_ticks unverifiable before termination"
                     ));
@@ -554,11 +787,13 @@ impl NativeSupervisor {
             locked.save(&self.receipt_path)?;
         }
 
+        let mut stopped = stopped_order.clone();
         stopped.sort();
         skipped_pid_reused.sort();
         Ok(DownReport {
             ok,
             stopped,
+            stopped_order,
             skipped_pid_reused,
             unverifiable_processes: unverifiable,
             leftover_owned_processes: leftover_owned,
@@ -566,9 +801,6 @@ impl NativeSupervisor {
         })
     }
 
-    /// Watch `parent_pid` using kernel exit events (`kqueue` on macOS, `pidfd` on Linux,
-    /// `WaitForSingleObject` on Windows) and tear down managed services + descendants
-    /// as soon as the parent exits or dies.
     pub fn watch_parent(
         &self,
         parent_pid: u32,
@@ -584,6 +816,89 @@ struct SpawnedChild {
     child: Child,
     #[cfg(windows)]
     _job_handle: Option<isize>,
+}
+
+fn run_init_step(
+    step: &InitStepEntry,
+    log_path: &Path,
+    launch_id: &str,
+) -> Result<(), SupervisorError> {
+    std::fs::create_dir_all(&step.cwd)?;
+    let log_file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(log_path)?;
+    let stderr_file = log_file.try_clone()?;
+
+    let mut cmd = Command::new(&step.argv[0]);
+    if step.argv.len() > 1 {
+        cmd.args(&step.argv[1..]);
+    }
+    cmd.current_dir(&step.cwd);
+    cmd.env_clear();
+    for (k, v) in &step.env {
+        cmd.env(k, v);
+    }
+    cmd.env("YOAO_SUPERVISOR_LAUNCH_ID", launch_id);
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::from(log_file));
+    cmd.stderr(Stdio::from(stderr_file));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    let pgid = inspect_process_no_reap(pid).pgid.or(Some(pid));
+    let deadline = Instant::now() + Duration::from_millis(step.timeout_ms.max(100));
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(SupervisorError::StartupFailed(format!(
+                    "init step {:?} failed with status={status} (log={})",
+                    step.name,
+                    log_path.display()
+                )));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = terminate_process_tree(pid, pgid, 2000);
+                    let _ = child.wait();
+                    return Err(SupervisorError::StartupFailed(format!(
+                        "init step {:?} timed out after {}ms (log={})",
+                        step.name,
+                        step.timeout_ms,
+                        log_path.display()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(err) => {
+                let _ = terminate_process_tree(pid, pgid, 2000);
+                let _ = child.wait();
+                return Err(SupervisorError::StartupFailed(format!(
+                    "init step {:?} wait error: {err} (log={})",
+                    step.name,
+                    log_path.display()
+                )));
+            }
+        }
+    }
 }
 
 fn spawn_managed_service(
@@ -614,8 +929,6 @@ fn spawn_managed_service(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // Isolate child into its own session / process group so the entire group
-        // can be reclaimed cleanly on `down`.
         unsafe {
             cmd.pre_exec(|| {
                 if libc::setsid() == -1 {
@@ -642,9 +955,6 @@ fn spawn_managed_service(
             CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED,
         };
 
-        // Note: Standard Rust Command spawns synchronously; for full suspended+resume
-        // control with Job Object KILL_ON_JOB_CLOSE, we attach immediately to a Job Object
-        // configured with KILL_ON_JOB_CLOSE and no breakaway.
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
         let child = cmd.spawn()?;
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -746,6 +1056,41 @@ fn redact_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::{PrivilegeManifest, ServicePhase};
+    use crate::probe::ReadinessProbe;
+
+    fn free_loopback_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn simple_service(
+        name: &str,
+        argv: Vec<String>,
+        cwd: &Path,
+        port: Option<u16>,
+        phase: ServicePhase,
+        depends_on: Vec<String>,
+        probe: Option<ReadinessProbe>,
+    ) -> ServicePlanEntry {
+        let mut env = BTreeMap::new();
+        env.insert("PATH".into(), "/usr/bin:/bin".into());
+        ServicePlanEntry {
+            name: name.to_string(),
+            argv,
+            cwd: cwd.to_string_lossy().into_owned(),
+            port,
+            singleton: name == "api" || name == "celery-beat" || name == "plugin-deployer",
+            env,
+            phase,
+            depends_on,
+            readiness_probe: probe,
+            readiness_timeout_ms: 5_000,
+        }
+    }
 
     #[test]
     fn redacts_tokens_and_dsns() {
@@ -765,9 +1110,6 @@ mod tests {
         let cwd = tmp.join("work");
         std::fs::create_dir_all(&cwd).unwrap();
 
-        let mut env = BTreeMap::new();
-        env.insert("PATH".into(), "/usr/bin:/bin".into());
-
         let plan = LaunchPlan {
             schema_version: 1,
             service_slot: "test-slot".to_string(),
@@ -775,18 +1117,24 @@ mod tests {
             bind_host: "127.0.0.1".to_string(),
             config_path: None,
             allow_custom_service_names: false,
-            services: vec![ServicePlanEntry {
-                name: "api".to_string(),
-                argv: vec![
+            loopback_only: true,
+            data_ownership: None,
+            privilege_manifest: None,
+            infra_services: vec![],
+            init_steps: vec![],
+            services: vec![simple_service(
+                "api",
+                vec![
                     "/bin/sh".to_string(),
                     "-c".to_string(),
                     "echo 'Bearer secret_live_token_9999999'; sleep 30".to_string(),
                 ],
-                cwd: cwd.to_string_lossy().into_owned(),
-                port: None,
-                singleton: true,
-                env,
-            }],
+                &cwd,
+                None,
+                ServicePhase::App,
+                vec![],
+                None,
+            )],
         };
 
         let sup = NativeSupervisor::new(state_dir.clone(), "test-slot".to_string()).unwrap();
@@ -798,7 +1146,6 @@ mod tests {
         assert_eq!(up.launch_generation, 1);
         assert_eq!(up.started, vec!["api".to_string()]);
 
-        // Duplicate `up` must be rejected.
         let dup = sup.up(&plan, 100);
         assert!(matches!(dup, Err(SupervisorError::AlreadyRunning(_))));
 
@@ -817,7 +1164,6 @@ mod tests {
         let st_after = sup.status().unwrap();
         assert_eq!(st_after.alive_count, 0);
 
-        // Verify PID reuse guard: write a fake receipt pointing at our own PID with wrong start_ticks.
         let mut fake = SupervisorReceipt::empty("test-slot", 5);
         fake.supervisor = Some(NATIVE_SUPERVISOR_KIND.to_string());
         fake.launch_id = Some("old-launch".to_string());
@@ -842,7 +1188,6 @@ mod tests {
         assert!(down_reused.ok);
         assert_eq!(down_reused.skipped_pid_reused, vec!["api".to_string()]);
 
-        // Verify unverifiable identity holds locked state and blocks `up`.
         let mut unverified = SupervisorReceipt::empty("test-slot", 6);
         unverified.supervisor = Some(NATIVE_SUPERVISOR_KIND.to_string());
         unverified.launch_id = Some("unverified-launch".to_string());
@@ -852,7 +1197,7 @@ mod tests {
                 name: "api".to_string(),
                 pid: std::process::id(),
                 pgid: Some(std::process::id()),
-                start_ticks: None, // missing creation identity!
+                start_ticks: None,
                 exe_path: None,
                 argv: vec!["/bin/sh".to_string()],
                 log_path: state_dir.join("logs/api.log").to_string_lossy().into_owned(),
@@ -878,10 +1223,6 @@ mod tests {
         std::fs::create_dir_all(&cwd).unwrap();
 
         let gc_pid_file = tmp.join("grandchild.pid");
-        let mut env = BTreeMap::new();
-        env.insert("PATH".into(), "/usr/bin:/bin".into());
-
-        // Spawn a Python child that creates a detached `setsid` grandchild and records its PID.
         let python = "/usr/bin/python3";
         if !Path::new(python).is_file() {
             let _ = std::fs::remove_dir_all(&tmp);
@@ -899,14 +1240,20 @@ mod tests {
             bind_host: "127.0.0.1".to_string(),
             config_path: None,
             allow_custom_service_names: false,
-            services: vec![ServicePlanEntry {
-                name: "api".to_string(),
-                argv: vec![python.to_string(), "-c".to_string(), child_script],
-                cwd: cwd.to_string_lossy().into_owned(),
-                port: None,
-                singleton: true,
-                env,
-            }],
+            loopback_only: true,
+            data_ownership: None,
+            privilege_manifest: None,
+            infra_services: vec![],
+            init_steps: vec![],
+            services: vec![simple_service(
+                "api",
+                vec![python.to_string(), "-c".to_string(), child_script],
+                &cwd,
+                None,
+                ServicePhase::App,
+                vec![],
+                None,
+            )],
         };
 
         let sup = NativeSupervisor::new(state_dir.clone(), "watch-slot".to_string()).unwrap();
@@ -926,7 +1273,6 @@ mod tests {
         assert!(gc_pid > 0, "grandchild PID was not written");
         assert!(inspect_process(gc_pid).alive, "detached grandchild should be alive");
 
-        // Spawn a dummy parent process and watch its exit in another thread.
         let mut parent = Command::new("/bin/sleep").arg("30").spawn().unwrap();
         let parent_pid = parent.id();
         let parent_ticks = inspect_process(parent_pid).start_ticks;
@@ -939,7 +1285,6 @@ mod tests {
         });
         std::thread::sleep(Duration::from_millis(80));
 
-        // Force-kill the watched parent (SIGKILL) and ensure watcher reaps service + detached grandchild.
         let _ = parent.kill();
         let _ = parent.wait();
         let report = watcher.join().unwrap();
@@ -949,6 +1294,381 @@ mod tests {
             !inspect_process(gc_pid).alive,
             "detached setsid grandchild pid {gc_pid} leaked after parent death"
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_ordered_startup_protocol_probes_init_steps_and_reverse_down() {
+        let python = "/usr/bin/python3";
+        if !Path::new(python).is_file() {
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("yoao-host-d3b1-{}", uuid::Uuid::new_v4()));
+        let data_dir = tmp.join("data");
+        let state_dir = data_dir.join("host");
+        let cwd = tmp.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let order_log = tmp.join("order.log");
+        let pg_port = free_loopback_port();
+        let s3_port = free_loopback_port();
+        let q_port = free_loopback_port();
+        let api_port = free_loopback_port();
+
+        let pg_script = format!(
+            "import socket\nopen({:?}, 'a').write('postgres\\n')\ns = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind(('127.0.0.1', {pg_port}))\ns.listen(5)\nwhile True:\n    c, _ = s.accept()\n    c.recv(8)\n    c.sendall(b'N')\n    c.close()\n",
+            order_log.to_string_lossy()
+        );
+        let s3_script = format!(
+            "import socket\nopen({:?}, 'a').write('object-storage\\n')\ns = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind(('127.0.0.1', {s3_port}))\ns.listen(5)\nwhile True:\n    c, _ = s.accept()\n    c.recv(256)\n    c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\nok')\n    c.close()\n",
+            order_log.to_string_lossy()
+        );
+        let q_script = format!(
+            "import socket\nopen({:?}, 'a').write('queue\\n')\ns = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind(('127.0.0.1', {q_port}))\ns.listen(5)\nwhile True:\n    c, _ = s.accept()\n    c.recv(64)\n    c.sendall(b'+PONG\\r\\n')\n    c.close()\n",
+            order_log.to_string_lossy()
+        );
+        let init_script = format!(
+            "open({:?}, 'a').write('init-migrate\\n')",
+            order_log.to_string_lossy()
+        );
+        let api_script = format!(
+            "import socket\nopen({:?}, 'a').write('api\\n')\ns = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind(('127.0.0.1', {api_port}))\ns.listen(5)\nwhile True:\n    c, _ = s.accept()\n    c.recv(256)\n    c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\nok')\n    c.close()\n",
+            order_log.to_string_lossy()
+        );
+        let worker_script = format!(
+            "import time; open({:?}, 'a').write('celery-worker\\n'); time.sleep(30)",
+            order_log.to_string_lossy()
+        );
+
+        let plan = LaunchPlan {
+            schema_version: 2,
+            service_slot: "d3b1-full".to_string(),
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            bind_host: "127.0.0.1".to_string(),
+            config_path: None,
+            allow_custom_service_names: false,
+            loopback_only: true,
+            data_ownership: Some(DataOwnershipGuard {
+                edition: "personal".to_string(),
+                data_dir: data_dir.to_string_lossy().into_owned(),
+                marker_file: data_dir
+                    .join(".yoao-workspace-owner.json")
+                    .to_string_lossy()
+                    .into_owned(),
+                reject_dev_defaults: true,
+            }),
+            privilege_manifest: None,
+            infra_services: vec![
+                simple_service(
+                    "postgres",
+                    vec![python.to_string(), "-c".to_string(), pg_script],
+                    &cwd,
+                    Some(pg_port),
+                    ServicePhase::Infra,
+                    vec![],
+                    Some(ReadinessProbe::Postgres {
+                        host: "127.0.0.1".to_string(),
+                        port: pg_port,
+                    }),
+                ),
+                simple_service(
+                    "object-storage",
+                    vec![python.to_string(), "-c".to_string(), s3_script],
+                    &cwd,
+                    Some(s3_port),
+                    ServicePhase::Infra,
+                    vec!["postgres".to_string()],
+                    Some(ReadinessProbe::Http {
+                        host: "127.0.0.1".to_string(),
+                        port: s3_port,
+                        path: "/health".to_string(),
+                        expected_statuses: vec![200],
+                    }),
+                ),
+                simple_service(
+                    "queue",
+                    vec![python.to_string(), "-c".to_string(), q_script],
+                    &cwd,
+                    Some(q_port),
+                    ServicePhase::Infra,
+                    vec!["object-storage".to_string()],
+                    Some(ReadinessProbe::Redis {
+                        host: "127.0.0.1".to_string(),
+                        port: q_port,
+                        password: None,
+                    }),
+                ),
+            ],
+            init_steps: vec![InitStepEntry {
+                name: "migrate".to_string(),
+                argv: vec![python.to_string(), "-c".to_string(), init_script],
+                cwd: cwd.to_string_lossy().into_owned(),
+                env: BTreeMap::new(),
+                timeout_ms: 5_000,
+            }],
+            services: vec![
+                simple_service(
+                    "api",
+                    vec![python.to_string(), "-c".to_string(), api_script],
+                    &cwd,
+                    Some(api_port),
+                    ServicePhase::App,
+                    vec!["queue".to_string()],
+                    Some(ReadinessProbe::Http {
+                        host: "127.0.0.1".to_string(),
+                        port: api_port,
+                        path: "/health".to_string(),
+                        expected_statuses: vec![200],
+                    }),
+                ),
+                simple_service(
+                    "celery-worker",
+                    vec![python.to_string(), "-c".to_string(), worker_script],
+                    &cwd,
+                    None,
+                    ServicePhase::App,
+                    vec!["api".to_string()],
+                    None,
+                ),
+            ],
+        };
+
+        let sup = NativeSupervisor::new(state_dir.clone(), "d3b1-full".to_string()).unwrap();
+        let up = sup.up(&plan, 150).unwrap();
+        assert!(up.ok);
+        assert_eq!(
+            up.started,
+            vec!["postgres", "object-storage", "queue", "api", "celery-worker"]
+        );
+        assert_eq!(up.init_steps_completed, vec!["migrate"]);
+
+        let recorded_order: Vec<String> = std::fs::read_to_string(&order_log)
+            .unwrap()
+            .lines()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            recorded_order,
+            vec![
+                "postgres",
+                "object-storage",
+                "queue",
+                "init-migrate",
+                "api",
+                "celery-worker"
+            ]
+        );
+
+        let down = sup.down(3000).unwrap();
+        assert!(down.ok);
+        assert_eq!(
+            down.stopped_order,
+            vec!["celery-worker", "api", "queue", "object-storage", "postgres"]
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_and_init_failures_roll_back_in_reverse_order_preserving_data() {
+        let python = "/usr/bin/python3";
+        if !Path::new(python).is_file() {
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("yoao-host-rb-{}", uuid::Uuid::new_v4()));
+        let data_dir = tmp.join("data");
+        let state_dir = data_dir.join("host");
+        let cwd = tmp.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let user_data_file = data_dir.join("user-annotations.json");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(&user_data_file, r#"{"keep": true}"#).unwrap();
+
+        let pg_port = free_loopback_port();
+        let pg_pid_file = tmp.join("pg.pid");
+        let pg_script = format!(
+            "import os, socket\nopen({:?}, 'w').write(str(os.getpid()))\ns = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind(('127.0.0.1', {pg_port}))\ns.listen(5)\nwhile True:\n    c, _ = s.accept()\n    c.recv(8)\n    c.sendall(b'N')\n    c.close()\n",
+            pg_pid_file.to_string_lossy()
+        );
+        let bad_init_script =
+            "import sys; print('Bearer leaked_init_token_987654321'); sys.exit(2)";
+
+        let plan = LaunchPlan {
+            schema_version: 2,
+            service_slot: "rb-slot".to_string(),
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            bind_host: "127.0.0.1".to_string(),
+            config_path: None,
+            allow_custom_service_names: false,
+            loopback_only: true,
+            data_ownership: Some(DataOwnershipGuard {
+                edition: "personal".to_string(),
+                data_dir: data_dir.to_string_lossy().into_owned(),
+                marker_file: data_dir
+                    .join(".yoao-workspace-owner.json")
+                    .to_string_lossy()
+                    .into_owned(),
+                reject_dev_defaults: true,
+            }),
+            privilege_manifest: None,
+            infra_services: vec![simple_service(
+                "postgres",
+                vec![python.to_string(), "-c".to_string(), pg_script],
+                &cwd,
+                Some(pg_port),
+                ServicePhase::Infra,
+                vec![],
+                Some(ReadinessProbe::Postgres {
+                    host: "127.0.0.1".to_string(),
+                    port: pg_port,
+                }),
+            )],
+            init_steps: vec![InitStepEntry {
+                name: "migrate".to_string(),
+                argv: vec![python.to_string(), "-c".to_string(), bad_init_script.to_string()],
+                cwd: cwd.to_string_lossy().into_owned(),
+                env: BTreeMap::new(),
+                timeout_ms: 5_000,
+            }],
+            services: vec![],
+        };
+
+        let sup = NativeSupervisor::new(state_dir.clone(), "rb-slot".to_string()).unwrap();
+        let err = sup.up(&plan, 100).unwrap_err();
+        assert!(matches!(err, SupervisorError::StartupFailed(_)));
+
+        let pg_pid: u32 = std::fs::read_to_string(&pg_pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(!inspect_process(pg_pid).alive, "postgres must be rolled back");
+        assert!(user_data_file.is_file(), "user data must be preserved");
+
+        let diag_raw = std::fs::read_to_string(sup.diagnostics_path()).unwrap();
+        assert!(!diag_raw.contains("leaked_init_token_987654321"));
+        assert!(diag_raw.contains("Bearer [REDACTED]"));
+        let diag: FailureDiagnostics = serde_json::from_str(&diag_raw).unwrap();
+        assert_eq!(diag.failed_phase, "init");
+        assert_eq!(diag.failed_target, "migrate");
+        assert_eq!(diag.rolled_back, vec!["postgres"]);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_port_conflict_dev_defaults_team_ownership_and_privilege_leak() {
+        let tmp = std::env::temp_dir().join(format!("yoao-host-guard-{}", uuid::Uuid::new_v4()));
+        let data_dir = tmp.join("data");
+        let state_dir = data_dir.join("host");
+        let cwd = tmp.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy_port = occupied.local_addr().unwrap().port();
+
+        let mut base_plan = LaunchPlan {
+            schema_version: 2,
+            service_slot: "guard-slot".to_string(),
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            bind_host: "127.0.0.1".to_string(),
+            config_path: None,
+            allow_custom_service_names: false,
+            loopback_only: true,
+            data_ownership: Some(DataOwnershipGuard {
+                edition: "personal".to_string(),
+                data_dir: data_dir.to_string_lossy().into_owned(),
+                marker_file: data_dir
+                    .join(".yoao-workspace-owner.json")
+                    .to_string_lossy()
+                    .into_owned(),
+                reject_dev_defaults: true,
+            }),
+            privilege_manifest: Some(PrivilegeManifest {
+                allowed_services: vec!["api".to_string(), "celery-worker".to_string()],
+                privileged_env_keys: vec![
+                    "YOAO_MASTER_KEY".to_string(),
+                    "EXPORT_EXECUTION_DATABASE_URL".to_string(),
+                ],
+                service_allowed_env: BTreeMap::from([
+                    ("api".to_string(), vec!["YOAO_MASTER_KEY".to_string()]),
+                    ("celery-worker".to_string(), vec![]),
+                ]),
+            }),
+            infra_services: vec![],
+            init_steps: vec![],
+            services: vec![simple_service(
+                "api",
+                vec!["/bin/sleep".to_string(), "5".to_string()],
+                &cwd,
+                Some(busy_port),
+                ServicePhase::App,
+                vec![],
+                None,
+            )],
+        };
+
+        let sup = NativeSupervisor::new(state_dir.clone(), "guard-slot".to_string()).unwrap();
+        let port_err = sup.up(&base_plan, 50).unwrap_err();
+        assert!(matches!(port_err, SupervisorError::PortBusy(_)));
+
+        base_plan.services[0].port = None;
+        base_plan.services[0]
+            .env
+            .insert("SECRET_KEY".to_string(), "dev-secret-change-in-production".to_string());
+        assert!(matches!(
+            base_plan.validate(),
+            Err(SupervisorError::PlanValidation(_))
+        ));
+
+        base_plan.services[0].env.remove("SECRET_KEY");
+        base_plan.bind_host = "0.0.0.0".to_string();
+        assert!(matches!(
+            base_plan.validate(),
+            Err(SupervisorError::PlanValidation(_))
+        ));
+
+        base_plan.bind_host = "127.0.0.1".to_string();
+        let mut leaky_worker = simple_service(
+            "celery-worker",
+            vec!["/bin/sleep".to_string(), "5".to_string()],
+            &cwd,
+            None,
+            ServicePhase::App,
+            vec![],
+            None,
+        );
+        leaky_worker.env.insert(
+            "EXPORT_EXECUTION_DATABASE_URL".to_string(),
+            "postgresql://exp:pw@127.0.0.1:5432/db".to_string(),
+        );
+        base_plan.services.push(leaky_worker);
+        assert!(matches!(
+            base_plan.validate(),
+            Err(SupervisorError::PlanValidation(_))
+        ));
+
+        base_plan.services.pop();
+        let marker_path = data_dir.join(".yoao-workspace-owner.json");
+        std::fs::write(
+            &marker_path,
+            serde_json::json!({
+                "schema_version": 1,
+                "edition": "team",
+                "data_dir": data_dir.to_string_lossy(),
+                "service_slot": "team-slot",
+                "host_boot_id": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let own_err = sup.up(&base_plan, 50).unwrap_err();
+        assert!(matches!(own_err, SupervisorError::DataOwnership(_)));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

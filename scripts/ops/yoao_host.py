@@ -159,6 +159,463 @@ _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(enc:v1:)[A-Za-z0-9_-]{12,}"), r"\1[REDACTED]"),
 )
 
+_FORBIDDEN_DEV_SECRET_KEYS: frozenset[str] = frozenset(
+    {
+        "dev-secret-change-in-production",
+        "change-this-to-a-random-string-in-production",
+    }
+)
+
+
+def check_no_dev_defaults(env_map: Mapping[str, str]) -> list[str]:
+    violations: list[str] = []
+    secret_key = env_map.get("SECRET_KEY", "").strip()
+    if secret_key in _FORBIDDEN_DEV_SECRET_KEYS:
+        violations.append("SECRET_KEY uses forbidden development default")
+    if (
+        env_map.get("S3_ACCESS_KEY", "").strip() == "minioadmin"
+        and env_map.get("S3_SECRET_KEY", "").strip() == "minioadmin"
+    ):
+        violations.append(
+            "S3_ACCESS_KEY/S3_SECRET_KEY use development minioadmin defaults"
+        )
+    for key in ("DATABASE_URL", "MIGRATION_DATABASE_URL"):
+        dsn = env_map.get(key, "").strip()
+        if "://user:pass@" in dsn:
+            violations.append(f"{key} uses development user:pass credentials")
+    if env_map.get("BOOTSTRAP_ADMIN_PASSWORD", "").strip() == "123456":
+        violations.append("BOOTSTRAP_ADMIN_PASSWORD uses development default 123456")
+    return violations
+
+
+def verify_workspace_ownership(
+    data_dir: Path, expected_edition: str
+) -> tuple[bool, str]:
+    marker_path = data_dir / ".yoao-workspace-owner.json"
+    if marker_path.is_file():
+        try:
+            payload = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return False, f"corrupt workspace ownership marker {marker_path}: {exc}"
+        owner_edition = str(payload.get("edition", "")).strip()
+        if owner_edition != expected_edition:
+            return (
+                False,
+                f"workspace {data_dir} is owned by edition {owner_edition!r}, refusing {expected_edition!r}",
+            )
+        return True, f"owned by edition={owner_edition}"
+    pg_version = data_dir / "infra" / "postgres" / "PG_VERSION"
+    if expected_edition == "personal" and pg_version.is_file():
+        return (
+            False,
+            f"refusing to adopt existing unowned PostgreSQL data directory at {pg_version}",
+        )
+    return True, f"clean workspace for edition={expected_edition}"
+
+
+def _extract_redis_password(redis_url: str) -> str | None:
+    if not redis_url:
+        return None
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(redis_url)
+    return parsed.password or None
+
+
+def build_native_launch_plan(
+    cfg: RuntimeConfig,
+    *,
+    base_env: Mapping[str, str],
+    compact: bool | None = None,
+    standalone_services: tuple[str, ...] | None = None,
+    service_slot: str = "default",
+    selected_services: set[str] | None = None,
+    include_infra: bool | None = None,
+    include_init_steps: bool | None = None,
+    bind_host: str | None = None,
+) -> dict[str, object]:
+    import ipaddress
+
+    ensure_runtime_dirs(cfg)
+    manifest = load_runtime_manifest(cfg)
+    queue_routes_path = cfg.resolve_queue_routes_path()
+    if queue_routes_path is None or not queue_routes_path.is_file():
+        raise HostSupervisorError(
+            "export-plan",
+            "apps/api/app/modules/jobs/queue_routes.json not found in program_dir or python_paths",
+        )
+
+    effective_bind_host = bind_host or cfg.bind_host
+    connect_host = (
+        "::1"
+        if effective_bind_host == "::"
+        else ("127.0.0.1" if effective_bind_host == "0.0.0.0" else effective_bind_host)
+    )
+    use_infra = cfg.managed_infra.enabled if include_infra is None else include_infra
+    use_init = use_infra if include_init_steps is None else include_init_steps
+    edition = (
+        cfg.managed_infra.edition
+        if cfg.managed_infra.enabled
+        else base_env.get("YOAO_EDITION", "team").strip() or "team"
+    )
+    runtime_mode = (
+        cfg.managed_infra.runtime_mode
+        if cfg.managed_infra.enabled
+        else base_env.get("YOAO_RUNTIME", "host").strip() or "host"
+    )
+    loopback_only = bool(
+        use_infra or edition == "personal" or runtime_mode == "desktop"
+    )
+    if loopback_only and not ipaddress.ip_address(effective_bind_host).is_loopback:
+        raise HostSupervisorError(
+            "export-plan",
+            f"Loopback-only runtime refuses non-loopback bind_host {effective_bind_host!r}",
+        )
+
+    if use_infra:
+        dev_violations = check_no_dev_defaults(base_env)
+        if dev_violations:
+            raise HostSupervisorError(
+                "export-plan",
+                "Refusing development default credentials: "
+                + "; ".join(dev_violations),
+            )
+        own_ok, own_detail = verify_workspace_ownership(cfg.data_dir, edition)
+        if not own_ok:
+            raise HostSupervisorError("export-plan", own_detail)
+
+    sub_plan = manifest.export_subscription_and_privilege_plan(
+        queue_routes_path, edition=edition
+    )
+    if not sub_plan["ok"]:
+        raise HostSupervisorError(
+            "export-plan",
+            f"Queue/Beat coverage gap: uncovered={sub_plan['uncovered_queues']} beat_uncovered={sub_plan['beat_uncovered_queues']}",
+        )
+
+    infra_entries: list[dict[str, object]] = []
+    last_infra_name: str | None = None
+    if use_infra:
+        infra = cfg.managed_infra
+        minimal_base = {
+            k: v
+            for k, v in base_env.items()
+            if k in {"PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ", "TMPDIR"}
+        }
+        if infra.postgres_port is not None:
+            pg_bin = (
+                infra.postgres_bin_dir / "postgres"
+                if infra.postgres_bin_dir is not None
+                else Path(shutil.which("postgres") or "/nonexistent/postgres")
+            )
+            infra_entries.append(
+                {
+                    "name": "postgres",
+                    "argv": [
+                        str(pg_bin),
+                        "-D",
+                        str(cfg.postgres_data_dir),
+                        "-h",
+                        effective_bind_host,
+                        "-p",
+                        str(infra.postgres_port),
+                        "-k",
+                        str(cfg.tmp_dir),
+                    ],
+                    "cwd": str(cfg.data_dir),
+                    "port": infra.postgres_port,
+                    "singleton": True,
+                    "phase": "infra",
+                    "depends_on": [],
+                    "readiness_probe": {
+                        "kind": "postgres",
+                        "host": connect_host,
+                        "port": infra.postgres_port,
+                    },
+                    "readiness_timeout_ms": 30_000,
+                    "env": dict(minimal_base),
+                }
+            )
+            last_infra_name = "postgres"
+
+        if infra.s3_port is not None:
+            s3_bin = infra.s3_bin or Path(
+                shutil.which("rustfs") or "/nonexistent/rustfs"
+            )
+            s3_env = {
+                **minimal_base,
+                "RUSTFS_ACCESS_KEY": base_env.get("S3_ACCESS_KEY", ""),
+                "RUSTFS_SECRET_KEY": base_env.get("S3_SECRET_KEY", ""),
+                "RUSTFS_ADDRESS": f"{effective_bind_host}:{infra.s3_port}",
+            }
+            infra_entries.append(
+                {
+                    "name": "object-storage",
+                    "argv": [
+                        str(s3_bin),
+                        "--address",
+                        f"{effective_bind_host}:{infra.s3_port}",
+                        str(cfg.s3_data_dir),
+                    ],
+                    "cwd": str(cfg.data_dir),
+                    "port": infra.s3_port,
+                    "singleton": True,
+                    "phase": "infra",
+                    "depends_on": [last_infra_name] if last_infra_name else [],
+                    "readiness_probe": {
+                        "kind": "http",
+                        "host": connect_host,
+                        "port": infra.s3_port,
+                        "path": "/health",
+                        "expected_statuses": [200, 403, 404],
+                    },
+                    "readiness_timeout_ms": 30_000,
+                    "env": s3_env,
+                }
+            )
+            last_infra_name = "object-storage"
+
+        if infra.queue_port is not None:
+            q_bin = infra.queue_bin or Path(
+                shutil.which("valkey-server")
+                or shutil.which("redis-server")
+                or "/nonexistent/valkey-server"
+            )
+            redis_pw = _extract_redis_password(
+                base_env.get("REDIS_URL", "") or cfg.dependencies.redis_url
+            )
+            q_argv = [
+                str(q_bin),
+                "--bind",
+                effective_bind_host,
+                "--port",
+                str(infra.queue_port),
+                "--dir",
+                str(cfg.queue_data_dir),
+                "--save",
+                "",
+            ]
+            if redis_pw:
+                q_argv.extend(["--requirepass", redis_pw])
+            infra_entries.append(
+                {
+                    "name": "queue",
+                    "argv": q_argv,
+                    "cwd": str(cfg.data_dir),
+                    "port": infra.queue_port,
+                    "singleton": True,
+                    "phase": "infra",
+                    "depends_on": [last_infra_name] if last_infra_name else [],
+                    "readiness_probe": {
+                        "kind": "redis",
+                        "host": connect_host,
+                        "port": infra.queue_port,
+                        "password": redis_pw,
+                    },
+                    "readiness_timeout_ms": 30_000,
+                    "env": dict(minimal_base),
+                }
+            )
+            last_infra_name = "queue"
+
+    init_steps: list[dict[str, object]] = []
+    if use_init:
+        py = str(cfg.python)
+        init_script = str(cfg.resolve_init_script())
+        host_script = str(cfg.resolve_host_script())
+        api_scoped_env = build_service_env("api", base_env, runtime_config=cfg)
+        mig_scoped_env = build_service_env("migrate", base_env, runtime_config=cfg)
+        init_steps.extend(
+            [
+                {
+                    "name": "init-credentials",
+                    "argv": [
+                        py,
+                        init_script,
+                        "--config",
+                        str(cfg.path),
+                        "init",
+                        "--mode",
+                        "bare-metal",
+                        "--allow-no-docker",
+                    ],
+                    "cwd": str(cfg.data_dir),
+                    "env": {
+                        "PATH": api_scoped_env.get("PATH", ""),
+                        "PYTHONPATH": api_scoped_env.get("PYTHONPATH", ""),
+                        "HOME": base_env.get("HOME", ""),
+                        "YOAO_RUNTIME_CONFIG": str(cfg.path),
+                    },
+                    "timeout_ms": 60_000,
+                },
+                {
+                    "name": "migrate",
+                    "argv": [
+                        py,
+                        host_script,
+                        "--config",
+                        str(cfg.path),
+                        "migrate",
+                    ],
+                    "cwd": str(cfg.data_dir),
+                    "env": mig_scoped_env,
+                    "timeout_ms": 120_000,
+                },
+                {
+                    "name": "storage-check",
+                    "argv": [
+                        py,
+                        host_script,
+                        "--config",
+                        str(cfg.path),
+                        "check-storage",
+                    ],
+                    "cwd": str(cfg.data_dir),
+                    "env": api_scoped_env,
+                    "timeout_ms": 60_000,
+                },
+            ]
+        )
+        if edition == "personal":
+            bootstrap_env = {
+                **api_scoped_env,
+                "YOAO_EDITION": "personal",
+                "YOAO_RUNTIME": runtime_mode,
+            }
+            init_steps.append(
+                {
+                    "name": "personal-bootstrap",
+                    "argv": [
+                        py,
+                        "-m",
+                        "scripts.bootstrap_personal_local",
+                        "--token-file",
+                        str(cfg.launch_token_file),
+                    ],
+                    "cwd": str(cfg.resolve_alembic_ini().parent),
+                    "env": bootstrap_env,
+                    "timeout_ms": 60_000,
+                }
+            )
+
+    raw_plan = build_host_service_plan(
+        cfg,
+        compact=compact,
+        standalone_services=standalone_services,
+    )
+    standalone_cmds = [
+        cmd for cmd in raw_plan if cmd.name in set(manifest.STANDALONE_SERVICE_SPECS)
+    ]
+    api_cmds = [cmd for cmd in raw_plan if cmd.name == "api"]
+    worker_cmds = [cmd for cmd in raw_plan if cmd.name.startswith("celery-worker")]
+    beat_cmds = [cmd for cmd in raw_plan if cmd.name == "celery-beat"]
+    runner_cmds = [cmd for cmd in raw_plan if cmd.name == "plugin-deployer"]
+    ordered_cmds = [
+        *standalone_cmds,
+        *api_cmds,
+        *worker_cmds,
+        *beat_cmds,
+        *runner_cmds,
+    ]
+
+    included_names = (
+        {cmd.name for cmd in ordered_cmds if cmd.name in selected_services}
+        if selected_services is not None
+        else {cmd.name for cmd in ordered_cmds}
+    )
+
+    service_entries: list[dict[str, object]] = []
+    for cmd in ordered_cmds:
+        if cmd.name not in included_names:
+            continue
+        effective_base = dict(base_env)
+        if use_infra:
+            effective_base["YOAO_EDITION"] = edition
+            effective_base["YOAO_RUNTIME"] = runtime_mode
+            if cmd.name == "api":
+                effective_base.setdefault(
+                    "S3_PUBLIC_URL", cfg.managed_infra.s3_proxy_prefix
+                )
+                effective_base["YOAO_S3_PROXY_PREFIX"] = (
+                    cfg.managed_infra.s3_proxy_prefix
+                )
+                if cfg.managed_infra.spa_dist_dir is not None:
+                    effective_base["YOAO_SPA_DIST_DIR"] = str(
+                        cfg.managed_infra.spa_dist_dir
+                    )
+        scoped_env = build_service_env(cmd.name, effective_base, runtime_config=cfg)
+        argv = service_argv(cmd, cfg, effective_base, scoped_env, detached=True)
+
+        deps: list[str] = []
+        probe: dict[str, object] | None = None
+        if cmd.name in set(manifest.STANDALONE_SERVICE_SPECS):
+            if last_infra_name:
+                deps.append(last_infra_name)
+            if cmd.port is not None:
+                probe = {"kind": "tcp", "host": connect_host, "port": cmd.port}
+        elif cmd.name == "api":
+            for sc in standalone_cmds:
+                if sc.name in included_names:
+                    deps.append(sc.name)
+            if not deps and last_infra_name:
+                deps.append(last_infra_name)
+            if cmd.port is not None:
+                probe = {
+                    "kind": "http",
+                    "host": connect_host,
+                    "port": cmd.port,
+                    "path": "/health",
+                    "expected_statuses": [200],
+                }
+        else:
+            if "api" in included_names:
+                deps.append("api")
+            elif last_infra_name:
+                deps.append(last_infra_name)
+
+        service_entries.append(
+            {
+                "name": cmd.name,
+                "argv": list(argv),
+                "cwd": cmd.cwd,
+                "port": cmd.port,
+                "singleton": cmd.singleton,
+                "phase": "app",
+                "depends_on": deps,
+                "readiness_probe": probe,
+                "readiness_timeout_ms": 30_000,
+                "env": scoped_env,
+            }
+        )
+
+    return {
+        "schema_version": 1,
+        "service_slot": service_slot,
+        "state_dir": str(cfg.state_dir),
+        "bind_host": effective_bind_host,
+        "config_path": str(cfg.path),
+        "allow_custom_service_names": False,
+        "loopback_only": loopback_only,
+        "data_ownership": {
+            "edition": edition,
+            "data_dir": str(cfg.data_dir),
+            "marker_file": str(cfg.workspace_owner_marker),
+            "reject_dev_defaults": bool(use_infra or edition == "personal"),
+        },
+        "privilege_manifest": sub_plan["privilege_manifest"],
+        "subscription_manifest": {
+            "worker_queues": sub_plan["worker_queues"],
+            "routed_queues": sub_plan["routed_queues"],
+            "subscribed_queues": sub_plan["subscribed_queues"],
+            "beat_schedule": sub_plan["beat_schedule"],
+            "restricted_db_roles": sub_plan["restricted_db_roles"],
+            "role_credentials": sub_plan["role_credentials"],
+        },
+        "infra_services": infra_entries,
+        "init_steps": init_steps,
+        "services": service_entries,
+    }
+
 
 class HostSupervisorError(RuntimeError):
     def __init__(self, component: str, message: str) -> None:

@@ -327,3 +327,8 @@ async def metrics(db: AsyncSession = Depends(get_db)):
 
     await refresh_mask_ai_inventory_safely(db)
     return StarletteResponse(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+from app.core.loopback_gateway import mount_loopback_gateway  # noqa: E402
+
+mount_loopback_gateway(app)

@@ -76,6 +76,7 @@ PRIVILEGED_ENV_GRANTS: dict[str, tuple[str, ...]] = {
     "NOTIFICATION_PUBLICATION_TOKEN": ("api", "celery-worker", "celery-worker-export"),
     "NOTIFICATION_PUBLISH_API_TOKEN": ("api", "celery-worker", "celery-worker-export"),
     "YOAO_MASTER_KEY": ("api",),
+    "LOCAL_SESSION_BOOTSTRAP_SECRET": ("api",),
     "IDENTITY_RECOVERY_MAIL_KEY": ("api",),
     "IDENTITY_RUNTIME_RECOVERY_MAIL_KEY": ("api",),
     "MEDIA_PROBE_TOKEN": ("api", "celery-worker", "media-probe"),
@@ -458,4 +459,111 @@ def verify_queue_route_coverage(queue_routes_path: Path) -> dict[str, object]:
         "subscribed_queues": sorted(subscribed_queues),
         "uncovered_queues": uncovered,
         "worker_group_count": len(RUNTIME_WORKER_GROUPS),
+    }
+
+
+def export_subscription_and_privilege_plan(
+    queue_routes_path: Path,
+    *,
+    settings_obj: Any = None,
+    edition: str | None = None,
+) -> dict[str, object]:
+    payload = json.loads(queue_routes_path.read_text(encoding="utf-8"))
+    task_routes = payload.get("task_routes", {})
+    default_queue = str(payload.get("task_default_queue", "default"))
+    routed_queues = {
+        str(spec["queue"])
+        for spec in task_routes.values()
+        if isinstance(spec, dict) and spec.get("queue")
+    }
+    routed_queues.add(default_queue)
+    worker_queues = {
+        group.service_name: list(group.queues) for group in RUNTIME_WORKER_GROUPS
+    }
+    subscribed_queues = {
+        queue for group in RUNTIME_WORKER_GROUPS for queue in group.queues
+    }
+    uncovered_queues = sorted(routed_queues - subscribed_queues)
+
+    beat_schedule_summary: dict[str, dict[str, str]] = {}
+    beat_queues: set[str] = set()
+    try:
+        from app.assembly.builders import build_beat_schedule
+
+        effective_settings = settings_obj
+        if effective_settings is None:
+            from types import SimpleNamespace
+
+            from app.config import settings as default_settings
+
+            if edition is not None and edition != getattr(
+                default_settings, "yoao_edition", "team"
+            ):
+                attrs = {
+                    field_name: getattr(default_settings, field_name)
+                    for field_name in type(default_settings).model_fields
+                }
+                attrs["yoao_edition"] = edition
+                effective_settings = SimpleNamespace(**attrs)
+            else:
+                effective_settings = default_settings
+        raw_schedule = build_beat_schedule(effective_settings)
+        for name, entry in sorted(raw_schedule.items()):
+            task_name = str(entry.get("task", ""))
+            options = entry.get("options") or {}
+            explicit_q = options.get("queue") if isinstance(options, Mapping) else None
+            route_entry = task_routes.get(task_name)
+            routed_q = (
+                route_entry.get("queue") if isinstance(route_entry, Mapping) else None
+            )
+            queue_name = str(explicit_q or routed_q or default_queue)
+            beat_schedule_summary[name] = {"task": task_name, "queue": queue_name}
+            beat_queues.add(queue_name)
+    except Exception:
+        beat_schedule_summary = {}
+        beat_queues = set()
+
+    beat_uncovered_queues = sorted(beat_queues - subscribed_queues)
+    allowed_services = sorted(
+        {
+            "api",
+            "celery-beat",
+            "plugin-deployer",
+            *(g.service_name for g in RUNTIME_WORKER_GROUPS),
+            *STANDALONE_SERVICE_SPECS.keys(),
+        }
+    )
+    service_allowed_env = {
+        svc: sorted(service_privileged_env_keys(svc)) for svc in allowed_services
+    }
+    restricted_db_roles = {
+        svc: sorted(
+            key
+            for key in service_privileged_env_keys(svc)
+            if key.endswith(("_DATABASE_URL", "_DATABASE_URL_FILE"))
+        )
+        for svc in allowed_services
+    }
+    role_credentials = {
+        env_var: {"relative_path": rel, "services": list(svcs)}
+        for env_var, (rel, svcs) in sorted(ROLE_CREDENTIALS.items())
+    }
+    return {
+        "ok": len(uncovered_queues) == 0 and len(beat_uncovered_queues) == 0,
+        "edition": edition
+        or (getattr(settings_obj, "yoao_edition", None) if settings_obj else None),
+        "worker_group_count": len(RUNTIME_WORKER_GROUPS),
+        "worker_queues": worker_queues,
+        "routed_queues": sorted(routed_queues),
+        "subscribed_queues": sorted(subscribed_queues),
+        "uncovered_queues": uncovered_queues,
+        "beat_schedule": beat_schedule_summary,
+        "beat_uncovered_queues": beat_uncovered_queues,
+        "privilege_manifest": {
+            "allowed_services": allowed_services,
+            "privileged_env_keys": sorted(PRIVILEGED_ENV_KEYS),
+            "service_allowed_env": service_allowed_env,
+        },
+        "restricted_db_roles": restricted_db_roles,
+        "role_credentials": role_credentials,
     }
