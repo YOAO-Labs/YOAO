@@ -428,6 +428,23 @@ def provision_local_training_node(
             slot=slot_for_env,
             token_file_path=str(token_file),
         )
+        paths = YoaoPaths.default()
+        local_plugin_roots = os.environ.get(
+            "TRAINING_LOCAL_PLUGIN_ROOTS", ""
+        ).strip() or str(paths.plugins_packages_dir)
+        models_dir = os.environ.get("TRAINING_MODELS_DIR", "").strip() or str(
+            paths.plugins_weights_dir
+        )
+        env_lines.extend(
+            [
+                f"YOAO_DATA_DIR={paths.data_dir}",
+                f"TRAINING_LOCAL_PLUGIN_ROOTS={local_plugin_roots}",
+                f"TRAINING_MODELS_DIR={models_dir}",
+            ]
+        )
+        container_runtime = os.environ.get("TRAINING_CONTAINER_RUNTIME", "").strip()
+        if container_runtime:
+            env_lines.append(f"TRAINING_CONTAINER_RUNTIME={container_runtime}")
         _write_private_file(env_file, "\n".join(env_lines) + "\n", mode=0o600)
 
         if already_alive and not rotate:

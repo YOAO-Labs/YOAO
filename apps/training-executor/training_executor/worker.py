@@ -2348,9 +2348,34 @@ class Supervisor:
                         )
 
                     first_arch = capabilities.architectures[0]
+                    for candidate_arch in capabilities.architectures:
+                        if (
+                            candidate_arch.base_asset_filename
+                            and candidate_arch.base_asset_sha256
+                        ):
+                            try:
+                                resolve_asset(
+                                    self.models,
+                                    {
+                                        "filename": candidate_arch.base_asset_filename,
+                                        "sha256": candidate_arch.base_asset_sha256,
+                                    },
+                                )
+                            except ValueError:
+                                continue
+                            first_arch = candidate_arch
+                            break
                     trial_arch = first_arch.id
                     trial_task = first_arch.tasks[0]
-                    trial_contract = capabilities.supported_dataset_contracts[0]
+                    preferred_contract = (
+                        "ultralytics-simple-polygon-1"
+                        if trial_task == "segment"
+                        else "ultralytics-bbox-1"
+                    )
+                    if preferred_contract in capabilities.supported_dataset_contracts:
+                        trial_contract = preferred_contract
+                    else:
+                        trial_contract = capabilities.supported_dataset_contracts[0]
                     trial_attempt_id = str(uuid.uuid4())
                     fixture = write_fixed_trial_fixture(
                         input_dir,
@@ -2406,6 +2431,38 @@ class Supervisor:
                         )
                     validated_cfg = parse_validate_config_stdout(val_out)
 
+                    trial_base_weights_path: str | None = None
+                    needs_controlled_base_weights = bool(
+                        first_arch.base_asset_filename and first_arch.base_asset_sha256
+                    ) and (
+                        validated_cfg.effective_values.get("pretrained", True)
+                        is not False
+                    )
+                    if needs_controlled_base_weights:
+                        try:
+                            resolved_base = resolve_asset(
+                                self.models,
+                                {
+                                    "filename": first_arch.base_asset_filename,
+                                    "sha256": first_arch.base_asset_sha256,
+                                },
+                            )
+                        except ValueError as exc:
+                            raise InputMismatchError(
+                                f"试训所需的受控基础权重缺失或校验失败："
+                                f"{first_arch.base_asset_filename}"
+                                f"（sha256={first_arch.base_asset_sha256}），"
+                                f"请先按受控来源获取并放入执行器权重目录（{self.models}），"
+                                f"试训不隐式联网下载也不静默改为从零训练。"
+                            ) from exc
+                        if execution_mode == "container":
+                            rel_base = resolved_base.resolve().relative_to(
+                                self.models.resolve()
+                            )
+                            trial_base_weights_path = f"/models/{rel_base.as_posix()}"
+                        else:
+                            trial_base_weights_path = str(resolved_base.resolve())
+
                     state_box["phase"] = "training"
                     train_spec = build_trial_train_spec(
                         fixture,
@@ -2415,6 +2472,7 @@ class Supervisor:
                             else "local_process"
                         ),
                         validated_config=validated_cfg,
+                        base_weights_path=trial_base_weights_path,
                     )
                     if execution_mode == "local_process":
                         set_tree_readonly(input_dir, readonly=True)

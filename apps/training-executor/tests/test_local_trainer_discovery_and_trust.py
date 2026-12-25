@@ -754,3 +754,41 @@ def test_index_approved_local_plugins_unwraps_claim_response_entries() -> None:
         has_synced_approved=True,
     )
     assert resolved == flat_artifact
+
+
+def test_launch_local_process_resolves_package_venv_console_script(
+    tmp_path: Path,
+) -> None:
+    plugin_root = tmp_path / "plugins"
+    pkg_dir = _create_trainer_package(
+        plugin_root,
+        "ultralytics_like",
+        plugin_id="yoao.trainer.venv-script",
+        display_name="Venv Script Trainer",
+        entrypoint=["yoao-trainer-venv-demo"],
+    )
+    venv_bin = pkg_dir / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    script = venv_bin / "yoao-trainer-venv-demo"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        'print(f\'VENV={os.environ.get("VIRTUAL_ENV", "")}|ARGV={sys.argv[1:]}\')\n',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+    discovered = discover_local_trainer_plugins([plugin_root])
+    assert len(discovered) == 1
+    approved = discovered[0]
+
+    handle = launch_local_process(
+        plugin_id="yoao.trainer.venv-script",
+        approved_identity=approved,
+        args=["describe"],
+        roots=[plugin_root],
+    )
+    out = handle.stdout.read().decode("utf-8") if handle.stdout else ""
+    assert handle.wait(timeout=10) == 0
+    assert f"VENV={pkg_dir / '.venv'}" in out
+    assert "ARGV=['describe']" in out

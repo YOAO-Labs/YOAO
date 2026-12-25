@@ -36,8 +36,9 @@ from training_contract.trainer_plugin import (
 )
 from yoao.container_runtime import ContainerMount, OneShotContainerSpec
 
+_TRIAL_IMAGE_SIZE = 32
 _TINY_PNG_BYTES = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAK0lEQVR42u3NQQEAQAQAMC61OOKIdSX4bQWW1ROXXhwTCAQCgUAgEAgEWz5JeAIgOfH9hQAAAABJRU5ErkJggg=="
 )
 
 _TRIAL_DATASET_UUID = "00000000-0000-4000-8000-000000005b01"
@@ -241,7 +242,7 @@ def write_fixed_trial_fixture(
     label_bytes = (
         b"0 0.25 0.25 0.75 0.25 0.75 0.75 0.25 0.75\n"
         if task == "segment"
-        else b"0 0.5 0.5 1.0 1.0\n"
+        else b"0 0.5 0.5 0.5 0.5\n"
     )
     img_sha = _sha256_bytes(_TINY_PNG_BYTES)
     lbl_sha = _sha256_bytes(label_bytes)
@@ -264,8 +265,8 @@ def write_fixed_trial_fixture(
             "label_path": "labels/train/sample_1.txt",
             "sha256": img_sha,
             "label_sha256": lbl_sha,
-            "width": 1,
-            "height": 1,
+            "width": _TRIAL_IMAGE_SIZE,
+            "height": _TRIAL_IMAGE_SIZE,
             "size_bytes": len(_TINY_PNG_BYTES),
         },
         {
@@ -275,8 +276,8 @@ def write_fixed_trial_fixture(
             "label_path": "labels/val/sample_2.txt",
             "sha256": img_sha,
             "label_sha256": lbl_sha,
-            "width": 1,
-            "height": 1,
+            "width": _TRIAL_IMAGE_SIZE,
+            "height": _TRIAL_IMAGE_SIZE,
             "size_bytes": len(_TINY_PNG_BYTES),
         },
     ]
@@ -286,9 +287,22 @@ def write_fixed_trial_fixture(
     validation_digest = canonical_json_digest(
         {"classes": classes, "val_samples": [samples[1]], "task": task}
     )
+    is_segment = task == "segment"
+    canonical_bridge = (
+        "ultralytics-simple-polygon-1" if is_segment else "ultralytics-bbox-1"
+    )
+    bridge = (
+        canonical_bridge
+        if not dataset_contract or dataset_contract == "ultralytics-yolo-1"
+        else dataset_contract
+    )
     fixture_manifest: dict[str, Any] = {
         "schema": 3,
         "task": task,
+        "media_type": "image",
+        "format": "ultralytics-yolo",
+        "geometry": "normalized-simple-polygon" if is_segment else "normalized-bbox",
+        "bridge": bridge,
         "classes": classes,
         "samples": samples,
         "content_digest": dataset_snapshot_digest,
@@ -302,20 +316,20 @@ def write_fixed_trial_fixture(
             {
                 "id": 1,
                 "file_name": "images/train/sample_1.png",
-                "width": 1,
-                "height": 1,
+                "width": _TRIAL_IMAGE_SIZE,
+                "height": _TRIAL_IMAGE_SIZE,
             },
             {
                 "id": 2,
                 "file_name": "images/val/sample_2.png",
-                "width": 1,
-                "height": 1,
+                "width": _TRIAL_IMAGE_SIZE,
+                "height": _TRIAL_IMAGE_SIZE,
             },
         ],
         "categories": [{"id": 1, "name": "object"}],
         "annotations": [
-            {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 1, 1]},
-            {"id": 2, "image_id": 2, "category_id": 1, "bbox": [0, 0, 1, 1]},
+            {"id": 1, "image_id": 1, "category_id": 1, "bbox": [8, 8, 16, 16]},
+            {"id": 2, "image_id": 2, "category_id": 1, "bbox": [8, 8, 16, 16]},
         ],
     }
     atomic_write_json(dataset_dir / "annotations.json", annotations)
@@ -421,6 +435,7 @@ def build_trial_train_spec(
     execution_mode: Literal["container", "local_process"],
     validated_config: ValidateConfigResultV1,
     has_resume_checkpoint: bool = False,
+    base_weights_path: str | None = None,
 ) -> TrainSpecV1:
     effective_params = dict(fixture.trial_config["parameters"])
     if validated_config.effective_values:
@@ -452,7 +467,7 @@ def build_trial_train_spec(
         schema_id=validated_config.schema_id,
         schema_digest=validated_config.schema_digest,
         parameters=effective_params,
-        base_weights_path=None,
+        base_weights_path=base_weights_path,
         resume_checkpoint_path=resume_path_str,
         init_weights_path=None,
         native_budget=None,

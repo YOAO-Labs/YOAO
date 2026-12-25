@@ -588,3 +588,255 @@ def test_r10_trial_finish_422_retains_journal_and_local_artifact_integrity(
         assert saved["blocked_status_code"] == 422
     finally:
         sup.close()
+
+
+def test_executor_trial_resolves_or_blocks_missing_controlled_base_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    monkeypatch.setenv("TRAINING_MODELS_DIR", str(models_dir))
+
+    weight_bytes = b"controlled-ultralytics-base-weights-v1"
+    weight_sha = hashlib.sha256(weight_bytes).hexdigest()
+
+    image = f"ghcr.io/yoao-labs/trainer-ultralytics@sha256:{'5' * 64}"
+    manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "trainer",
+        "protocol_version": "yoao-trainer/v1",
+        "plugin_id": "yoao.trainer.ultralytics",
+        "version": "1.0.0",
+        "display_name": "Ultralytics YOLO Trainer",
+        "entrypoint": ["yoao-trainer-ultralytics"],
+        "capabilities": ["train"],
+        "resource": {"memory_mb": 1024, "cpus": 1},
+        "extension": {"framework_id": "ultralytics", "requires_gpu": False},
+    }
+    caps = {
+        "protocol_version": "yoao-trainer/v1",
+        "framework_id": "ultralytics",
+        "framework_version": "8.4.183",
+        "supported_tasks": ["detect"],
+        "supported_dataset_contracts": ["ultralytics-bbox-1"],
+        "architectures": [
+            {
+                "id": "yolov8n",
+                "family": "yolov8",
+                "tasks": ["detect"],
+                "base_asset_filename": "yolov8n.pt",
+                "base_asset_sha256": weight_sha,
+            }
+        ],
+    }
+    observed_specs: list[dict[str, Any]] = []
+
+    class FakeRuntime:
+        def inspect_image(self, ref: str) -> ContainerImageInfo:
+            return ContainerImageInfo(
+                image_id=f"sha256:{'6' * 64}",
+                repo_digests=(image,),
+                labels={"io.yoao.plugin.manifest": json.dumps(manifest)},
+            )
+
+        def run_oneshot(self, spec: OneShotContainerSpec) -> str:
+            if spec.command[-1] == "describe":
+                return json.dumps(caps)
+            if "validate-config" in spec.command:
+                return json.dumps(
+                    {
+                        "protocol_version": "yoao-trainer/v1",
+                        "valid": True,
+                        "schema_id": "ultra-v1",
+                        "schema_digest": "7" * 64,
+                        "effective_values": {"pretrained": True},
+                    }
+                )
+            raise AssertionError(f"unexpected oneshot: {spec.command}")
+
+        def run_detached(
+            self, spec: DetachedContainerSpec, *, start: bool = True
+        ) -> str:
+            from training_contract.input_membership import (
+                contract_for,
+                member_records,
+                observed_members,
+                receipt_for,
+            )
+
+            in_mount = next(m for m in spec.mounts if m.target == "/work/input")
+            out_mount = next(m for m in spec.mounts if m.target == "/work/output")
+            train_spec = json.loads(
+                (Path(in_mount.source) / "spec.json").read_text(encoding="utf-8")
+            )
+            observed_specs.append(train_spec)
+            ds_manifest = json.loads(
+                (Path(in_mount.source) / "dataset" / "manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            ident = json.loads(
+                (Path(in_mount.source) / "dataset-identity.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            records = member_records(ds_manifest)
+            members = {
+                "train": observed_members(
+                    records, "train", ["images/train/sample_1.png"]
+                ),
+                "val": observed_members(records, "val", ["images/val/sample_2.png"]),
+            }
+            trial_cfg = {
+                "adapter_revision": 3,
+                "trainer_protocol": "yoao-trainer/v1",
+                "trial_mode": True,
+                "publish_allowed": False,
+                "run_purpose": "trainer_trial",
+                "framework": train_spec["framework_id"],
+                "architecture_id": train_spec["architecture_id"],
+                "task": train_spec["task"],
+                "dataset_contract": train_spec["dataset_contract"],
+                "dataset_id": ident["dataset_id"],
+                "dataset_sha256": ident["dataset_sha256"],
+                "dataset_digest": train_spec["dataset_snapshot_digest"],
+                "validation_digest": ds_manifest["validation_digest"],
+                "classes": ds_manifest["classes"],
+                "parameters": train_spec["parameters"],
+                "input_contract": contract_for(ds_manifest),
+            }
+            mem_doc = receipt_for(
+                trial_cfg, train_spec["run_id"], train_spec["attempt_id"], members
+            )
+            mem_doc["config_digest"] = train_spec["config_digest"]
+            mem_bytes = json.dumps(mem_doc).encode("utf-8")
+            out_dir = Path(out_mount.source)
+            (out_dir / "input-membership.json").write_bytes(mem_bytes)
+            w_bytes = b"trial-weights-ok"
+            (out_dir / "best.pt").write_bytes(w_bytes)
+            (out_dir / "events.jsonl").write_text(
+                json.dumps(
+                    {"seq": 1, "kind": "epoch", "epoch": 1, "metrics": {"loss": 0.2}}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (out_dir / "result.json").write_text(
+                json.dumps(
+                    {
+                        "protocol_version": "yoao-trainer/v1",
+                        "status": "succeeded",
+                        "artifacts": [
+                            {
+                                "role": "weights",
+                                "filename": "best.pt",
+                                "sha256": hashlib.sha256(w_bytes).hexdigest(),
+                                "size_bytes": len(w_bytes),
+                            },
+                            {
+                                "role": "input_membership",
+                                "filename": "input-membership.json",
+                                "sha256": hashlib.sha256(mem_bytes).hexdigest(),
+                                "size_bytes": len(mem_bytes),
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return "c" * 64
+
+        def inspect_container(
+            self,
+            *,
+            container_id: str | None = None,
+            name: str | None = None,
+        ) -> ContainerInspection:
+            return ContainerInspection(
+                container_id=container_id or ("c" * 64),
+                name=name or "trial-c",
+                image_id=f"sha256:{'6' * 64}",
+                image_ref=image,
+                labels={},
+                host_config={},
+                mounts=(),
+                user="1000:1000",
+                entrypoint=None,
+                cmd=None,
+                state=ContainerStateInfo(
+                    running=False,
+                    restarting=False,
+                    paused=False,
+                    dead=False,
+                    started_at="2026-12-25T00:00:00Z",
+                    finished_at="2026-12-25T00:00:01Z",
+                    exit_code=0,
+                ),
+            )
+
+        def wait_container(
+            self, container_id: str, *, timeout: float | None = None
+        ) -> int:
+            return 0
+
+        def open_log_stream(self, container_id: str):
+            return None
+
+        def remove_container(self, container_id: str, *, force: bool = False) -> None:
+            return None
+
+        def list_containers(self, *, labels=None, include_stopped=True):
+            return []
+
+    sup, calls = _make_supervisor(
+        tmp_path, monkeypatch, container_runtime=FakeRuntime()
+    )
+    try:
+        journal_missing = {
+            "claim": {
+                "executor_id": sup.executor_id,
+                "boot_id": sup.boot,
+                "claim_id": str(uuid.uuid4()),
+                "resource_id": sup.resource,
+                "runtime": sup.runtime,
+            },
+            "trial_assignment": {
+                "trial_id": str(uuid.uuid4()),
+                "lease_token": "a" * 64,
+                "execution_mode": "container",
+                "image": image,
+                "plugin_id": "yoao.trainer.ultralytics",
+            },
+        }
+        sup.execute_trial(journal_missing)
+        finish_missing = [c for c in calls if c[0].endswith("/finish")][-1][1]
+        assert finish_missing["status"] == "failed"
+        assert "yolov8n.pt" in (finish_missing.get("error_message") or "")
+        assert weight_sha in (finish_missing.get("error_message") or "")
+        assert observed_specs == []
+
+        (models_dir / f"{weight_sha}.pt").write_bytes(weight_bytes)
+        journal_ok = {
+            "claim": {
+                "executor_id": sup.executor_id,
+                "boot_id": sup.boot,
+                "claim_id": str(uuid.uuid4()),
+                "resource_id": sup.resource,
+                "runtime": sup.runtime,
+            },
+            "trial_assignment": {
+                "trial_id": str(uuid.uuid4()),
+                "lease_token": "b" * 64,
+                "execution_mode": "container",
+                "image": image,
+                "plugin_id": "yoao.trainer.ultralytics",
+            },
+        }
+        sup.execute_trial(journal_ok)
+        finish_ok = [c for c in calls if c[0].endswith("/finish")][-1][1]
+        assert finish_ok["status"] == "succeeded", finish_ok
+        assert len(observed_specs) == 1
+        assert observed_specs[0]["base_weights_path"] == f"/models/{weight_sha}.pt"
+        assert observed_specs[0]["parameters"].get("pretrained") is True
+    finally:
+        sup.close()

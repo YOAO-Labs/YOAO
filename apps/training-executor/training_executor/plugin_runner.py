@@ -1537,6 +1537,42 @@ class LocalProcessJobHandle:
         stop_process_group(self._process, grace_seconds=self._grace_seconds)
 
 
+def _resolve_package_venv_command(
+    verified_dir: Path,
+    entrypoint: Sequence[str],
+    env: dict[str, str],
+) -> tuple[str, ...]:
+    """Bind a local trainer invocation to its own `.venv` when present inside `verified_dir`."""
+    venv_dir = verified_dir / ".venv"
+    if venv_dir.is_symlink() or not venv_dir.is_dir():
+        return tuple(entrypoint)
+    try:
+        resolved_venv = venv_dir.resolve()
+    except OSError:
+        return tuple(entrypoint)
+    if not resolved_venv.is_relative_to(verified_dir):
+        return tuple(entrypoint)
+    bin_name = "Scripts" if os.name == "nt" else "bin"
+    venv_bin = venv_dir / bin_name
+    if venv_bin.is_symlink() or not venv_bin.is_dir():
+        return tuple(entrypoint)
+    env["VIRTUAL_ENV"] = str(venv_dir)
+    existing_path = env.get("PATH", "")
+    env["PATH"] = (
+        f"{venv_bin}{os.pathsep}{existing_path}" if existing_path else str(venv_bin)
+    )
+    head = entrypoint[0]
+    if os.path.isabs(head):
+        return tuple(entrypoint)
+    candidates = [venv_bin / head]
+    if os.name == "nt" and not head.lower().endswith(".exe"):
+        candidates.append(venv_bin / f"{head}.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return (str(candidate), *entrypoint[1:])
+    return tuple(entrypoint)
+
+
 def launch_local_process(
     *,
     plugin_id: str,
@@ -1581,6 +1617,7 @@ def launch_local_process(
     env = scrubbed_local_env(
         requires_gpu=requires_gpu, gpu_uuid=gpu_uuid, extra=env_overrides
     )
+    exec_entrypoint = _resolve_package_venv_command(verified_dir, entrypoint, env)
     pass_fds = (lock_fd,) if lock_fd is not None else ()
 
     def _preexec() -> None:
@@ -1594,7 +1631,7 @@ def launch_local_process(
                 pass
 
     process = subprocess.Popen(
-        [*entrypoint, *args],
+        [*exec_entrypoint, *args],
         cwd=str(resolved_cwd),
         stdout=stdout,
         stderr=subprocess.STDOUT,
