@@ -1,6 +1,6 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: **D0 本机前置已在 Linux x86_64 闭环，D1a（跨平台进程与文件操作）、D2a（宿主本地会话与 K2a 本地账号偏好）与 D3a（三端可分发基础设施矩阵与 Linux x86_64 隔离实测）已完成首轮并行实现并合入本地 `dev`**（基于 `f9147d228`，Alembic 单头 `0004_plugin_icon_owner_boundaries.py`）。桌面运行时整合（D3b）与 Electron 壳（`apps/desktop`）尚未实施。本机 P0、D0a、D0b、模型回流移除守卫及 [W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)均已复验通过；D1a 已交付 `native/` Rust workspace（`yoao-os`、`yoao-native-py` PyO3 wheel、`yoao-host` 原生监督器）并完成运行时 POSIX 假设迁移，D2a 已交付 `YOAO_RUNTIME=desktop`、单次启动凭据换取会话与 HTTP/WS/媒体 `Origin`/`Host` 守卫（待实机浏览器直访复验），D3a 已交付[三端制品矩阵与实测报告](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md)并识别 Windows x64 原生队列与 Celery `prefork` 阻断项及分发许可约束。详见[桌面实施台账](evidence/1797590641_yoao-personal-desktop/desktop-run-ledger.md)与[W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)；当前实机结论仅覆盖 Linux x86_64，不代替 Windows/macOS 或任何平台安装包。[U4a 已完成 Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)，不代表 U4b 原生直读、硬解或任何平台安装包通过。
+> Status: **D0 本机前置已在 Linux x86_64 闭环，D1a（跨平台进程与文件操作）、D2a（宿主本地会话与 K2a 本地账号偏好，含 Linux x86_64 隔离实机浏览器复验闭环）与 D3a（三端可分发基础设施矩阵与 Linux x86_64 隔离实测）已完成首轮并行实现并合入本地 `dev`**（基于 `f9147d228`，Alembic 单头 `0004_plugin_icon_owner_boundaries.py`）。桌面运行时整合（D3b）与 Electron 壳（`apps/desktop`）尚未实施。本机 P0、D0a、D0b、模型回流移除守卫及 [W3 个人版本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)均已复验通过；D1a 已交付 `native/` Rust workspace（`yoao-os`、`yoao-native-py` PyO3 wheel、`yoao-host` 原生监督器）并完成运行时 POSIX 假设迁移，D2a 已交付 `YOAO_RUNTIME=desktop`、单次启动凭据换取会话与 HTTP/WS/媒体 `Origin`/`Host` 守卫并在隔离真实端口通过 `agent-browser` 冷启动、原图加载、标注写入、实时 WS、刷新续期、重启复用、K2a 快捷键模式往返及无授权直访拒绝复验，D3a 已交付[三端制品矩阵与实测报告](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md)并识别 Windows x64 原生队列与 Celery `prefork` 阻断项及分发许可约束。详见[桌面实施台账](evidence/1797590641_yoao-personal-desktop/desktop-run-ledger.md)与[W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)；当前实机结论仅覆盖 Linux x86_64，不代替 Windows/macOS 或任何平台安装包。[U4a 已完成 Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)，不代表 U4b 原生直读、硬解或任何平台安装包通过。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
 
@@ -126,13 +126,13 @@ flowchart TD
 
 ### D2a 自动进入工作区，保留真实认证
 
-- [ ] 按[共享快捷键计划](1797769957_yoao-personal-hotkeys.md) K2a，用同一本地账号验证默认字符模式、切换物理键位、离线重启后回读、恢复字符模式。切换前后核对改绑和停用项。复用 `workbench.shortcuts.matchMode`，不另存桌面偏好。
+- [x] 按[共享快捷键计划](1797769957_yoao-personal-hotkeys.md) K2a，用同一本地账号验证默认字符模式、切换物理键位、离线重启后回读、恢复字符模式。切换前后核对改绑和停用项。复用 `workbench.shortcuts.matchMode`，不另存桌面偏好。
 
-- [ ] 依赖 D0。由宿主初始化唯一持久的本地 `super_admin`。通过仅本次启动可用的私有凭据换取短期会话。沿 `config.py`、`deps.py`、`api/v1/auth.py`、`api/v1/ws.py`、`authStore.ts`、[RequireAuth](../../apps/web/src/components/routing/RequireAuth.tsx) 和 `api/originals.ts` 复用身份、续期和失效逻辑。宿主阶段先用受限启动入口验证，D4a 接入桌面主进程。
-- [ ] API、WebSocket 和媒体入口只接受已授权的本地会话，验证来源和 Host。不因请求来自回环就授予超管权限。启动凭据不进 URL、日志或渲染进程持久存储。插件、Runner、训练执行器继续用各自凭据。新建个人库使用平台默认出站策略，不切换安全档位，不改变团队环境。
-- [ ] 测试 `test_auth_refresh.py`、`test_auth_and_audit_integrity.py`、`RequireAuth.test.tsx`。覆盖重复初始化、错误数据库、过期或重放凭据、其他网页访问回环、跨进程访问和团队版正常登录。
-- [ ] 实机冷启动、刷新、续期、重启后进入同一项目，检查原图、标注写入和实时通知。另用无授权浏览器直访本机端口，验证 HTTP 和 WebSocket 均被拒绝。
-- [ ] 对照用户表和登录流程。手输密码超过 0 次、重启新增 1 个用户或匿名请求获准 1 次即失败。
+- [x] 依赖 D0。由宿主初始化唯一持久的本地 `super_admin`。通过仅本次启动可用的私有凭据换取短期会话。沿 `config.py`、`deps.py`、`api/v1/auth.py`、`api/v1/ws.py`、`authStore.ts`、[RequireAuth](../../apps/web/src/components/routing/RequireAuth.tsx) 和 `api/originals.ts` 复用身份、续期和失效逻辑。宿主阶段先用受限启动入口验证，D4a 接入桌面主进程。
+- [x] API、WebSocket 和媒体入口只接受已授权的本地会话，验证来源和 Host。不因请求来自回环就授予超管权限。启动凭据不进 URL、日志或渲染进程持久存储。插件、Runner、训练执行器继续用各自凭据。新建个人库使用平台默认出站策略，不切换安全档位，不改变团队环境。
+- [x] 测试 `test_auth_refresh.py`、`test_auth_and_audit_integrity.py`、`RequireAuth.test.tsx`。覆盖重复初始化、错误数据库、过期或重放凭据、其他网页访问回环、跨进程访问和团队版正常登录。
+- [x] 实机冷启动、刷新、续期、重启后进入同一项目，检查原图、标注写入和实时通知。另用无授权浏览器直访本机端口，验证 HTTP 和 WebSocket 均被拒绝。
+- [x] 对照用户表和登录流程。手输密码超过 0 次、重启新增 1 个用户或匿名请求获准 1 次即失败。
 
 ### D2b 自动保存、一键完成和个人确认
 
