@@ -94,12 +94,12 @@ Prerequisites: `Node.js >= 22` · `pnpm >= 10` (or `corepack`) · `Python 3.11 /
 - **Docker-free direct host install (default)**: requires local PostgreSQL 16+, Redis 7+, and an S3-compatible server (`rustfs`, `minio`, or `seaweedfs`). Run:
 
 ```bash
-pnpm setup:dev          # checks tools, syncs deps, starts local PG/Redis/S3, migrates DB, grants restricted roles, configures yoao-host
-pnpm dev:host:up        # starts host API (:8000), Celery workers, and Beat via scripts/ops/yoao-host.py
+pnpm setup              # checks tools, syncs deps, starts local PG/Redis/S3, migrates DB, grants restricted roles, configures yoao-host
+pnpm dev:up             # starts host API (:8000), Celery workers, and Beat via scripts/ops/yoao-host.py
 pnpm dev:web            # starts Vite dev server (:3000; pass PORT=3002 if occupied)
 ```
 
-- **Docker Compose dev mode (optional)**: requires `Docker Compose v2`. Run `pnpm setup:dev -- --mode compose`, then `docker compose up -d --build --wait`.
+- **Docker Compose dev mode (optional)**: requires `Docker Compose v2`. Run `pnpm setup:compose`, then `docker compose up -d --build --wait`.
 - **Local development**: [First-Time Setup](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev) · [Local Command Reference](./DEV.md)
 - **Self-hosted & LAN deployment**: [Deployment & Operations](https://yoao-labs.github.io/YOAO-Docs/ops/) (default processes and optional modules: [Module Deployment Boundaries](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment))
 - **Preview docs locally**: In the separate [YOAO-Docs](https://github.com/YOAO-Labs/YOAO-Docs) repository:

@@ -52,7 +52,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
-- 新增统一本地开发环境引导命令 `pnpm setup:dev`（`scripts/dev-bootstrap.py`）与宿主机启停快捷命令（`pnpm dev:host:up` / `dev:host:status` / `dev:host:down`）：默认采用无 Docker 的本机直连模式（`--mode host`），自动校验前置工具、初始化 `TrackEval` 与 `Plugin-SDK` wheel、对齐 Python 3.12 同步 API/SDK 环境、初始化密钥与 6 个 PostgreSQL 受限角色并生成 `yoao-host.py` 配置；同时支持 `--mode compose` 兼容 Docker Compose 开发栈。
+- 新增统一本地开发环境引导命令 `pnpm setup` / `pnpm setup:check` / `pnpm setup:compose`（`scripts/dev-bootstrap.py`）与宿主机启停快捷命令（`pnpm dev:up` / `dev:status` / `dev:logs` / `dev:down`）：默认采用无 Docker 的本机直连模式（`--mode host`），自动校验前置工具、初始化 `TrackEval` 与 `Plugin-SDK` wheel、对齐 Python 3.12 同步 API/SDK 环境、初始化密钥与 6 个 PostgreSQL 受限角色并生成 `yoao-host.py` 配置；同时支持 `--mode compose` 兼容 Docker Compose 开发栈。
 - 工作台新增交互模式预设选择、路由绑定与会话隔离（同步更新 `YOAO-Docs`）：标注员可在左侧 `ToolDock`「AI 预设」子菜单或 `InteractiveToolBar`「模式预设」选择器中选用推理后端声明的 `ui_modes[]`（如 SAM3「框选分割」），在当前项目内原子绑定声明后端、模式、目标模型、提示工具、临时参数与有效输出几何，候选继续走原生确认与撤销/重做流程；按图片/视频、原生 Mask 精修前提与 Exemplar 实际输出形态动态筛选可见预设；参数遵循「Schema 默认 < 个人偏好 < 预设默认 < 预设内临时编辑」四层覆盖，支持「恢复预设默认」与退出预设后原样恢复个人偏好；切换预设/有效参数、后端停用、能力失效或切换项目时立即递增会话代次并作废在途请求与旧候选（即便同后端同模型也丢弃迟到响应），后端不可用或失去目标模型时安全退出并提示而不静默回退；托管单色 SVG 图标以 `mask-image` + `currentColor` 渲染并带失败回退，`suggested_hotkey` 仅在无冲突时生效。
 - 推理插件 `/setup` 新增受执行能力约束的可执行交互预设 `ui_modes[]`（同步更新 `Plugin-SDK`、`YOAO-Plugins` 的 SAM3 `sam3-box-polygon` 预设与 `YOAO-Docs`）：单后端最多 16 条严格契约模式，平台在 `/setup`、`/capabilities`、`POST /capabilities/refresh` 与健康快照复用同一规范化路径，仅放行指向当前响应中已声明交互分割模型且满足提示族、必需输入、几何输出及参数约束的预设，越界或无效条目以结构化 `warnings[]` 排除且不阻断普通模型能力；`icon.kind="plugin_svg"` 仅允许已安装插件引用经核验的制品自有单色 SVG 并解析为同源托管 `icon_url`，`ui_modes[]` 不参与服务池能力指纹计算。
 
