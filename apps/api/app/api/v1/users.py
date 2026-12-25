@@ -15,6 +15,7 @@ from app.core.cursor import (
     encode_created_cursor,
     should_include_total,
 )
+from app.core.edition_guard import require_team_edition
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
@@ -63,7 +64,7 @@ from app.services.group_service import (
     preview_bulk_group_assignment_direct,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 
 class UsersStats(BaseModel):

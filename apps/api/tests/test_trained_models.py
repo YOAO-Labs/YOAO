@@ -1069,3 +1069,149 @@ async def test_enabled_backend_rejects_registry_with_active_removal_in_personal_
     with pytest.raises(HTTPException) as exc:
         await service.enabled_backend(object(), project_id, registry_id)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_enabled_backend_enforces_disable_drift_reauth_and_team_isolation(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.services import inference_topology_data, project_access
+
+    project_a = uuid.uuid4()
+    project_b = uuid.uuid4()
+    registry_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+
+    state = {
+        "health_meta": {
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "det",
+                        "task": "detect",
+                        "supported_inputs": ["full_image"],
+                    }
+                ]
+            }
+        },
+        "extra_params": None,
+        "error_message": None,
+        "pool_enabled": True,
+        "traffic_state": "active",
+        "assocs": {},
+    }
+
+    def _facts():
+        return SimpleNamespace(
+            id=registry_id,
+            auth_method="token",
+            credential_configured=True,
+            health_meta=state["health_meta"],
+            extra_params=state["extra_params"],
+            error_message=state["error_message"],
+        )
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def lock_plugin_registry(self, rid):
+            assert rid == registry_id
+            return _facts()
+
+        async def project_assoc_for_registry(self, pid, _rid):
+            enabled = state["assocs"].get(pid)
+            return None if enabled is None else SimpleNamespace(enabled=enabled)
+
+        async def pool_for_registry(self, _rid):
+            return SimpleNamespace(id=pool_id, enabled=state["pool_enabled"])
+
+        async def pool_members(self, _pid):
+            return [
+                SimpleNamespace(
+                    registry_id=registry_id, traffic_state=state["traffic_state"]
+                )
+            ]
+
+        async def list_plugin_removal_jobs(self):
+            return []
+
+    async def _fake_project(_db, *, project_id):
+        return SimpleNamespace(id=project_id, data_type="image")
+
+    monkeypatch.setattr(inference_topology_data, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(project_access, "get_workspace_project", _fake_project)
+
+    monkeypatch.setattr("app.config.settings.yoao_runtime", "desktop")
+    monkeypatch.setattr("app.config.settings.yoao_edition", "team")
+    state["assocs"][project_a] = True
+    assert (
+        await service.enabled_backend(object(), project_a, registry_id)
+    ).id == registry_id
+    with pytest.raises(HTTPException) as team_b_exc:
+        await service.enabled_backend(object(), project_b, registry_id)
+    assert team_b_exc.value.status_code == 404
+
+    monkeypatch.setattr("app.config.settings.yoao_edition", "personal")
+    state["assocs"].clear()
+    assert (
+        await service.enabled_backend(object(), project_a, registry_id)
+    ).id == registry_id
+    assert (
+        await service.enabled_backend(object(), project_b, registry_id)
+    ).id == registry_id
+
+    state["assocs"][project_b] = False
+    with pytest.raises(HTTPException) as disabled_exc:
+        await service.enabled_backend(object(), project_b, registry_id)
+    assert disabled_exc.value.status_code == 404
+    assert (
+        await service.enabled_backend(object(), project_a, registry_id)
+    ).id == registry_id
+
+    state["assocs"][project_b] = True
+    assert (
+        await service.enabled_backend(object(), project_b, registry_id)
+    ).id == registry_id
+
+    state["health_meta"] = {
+        "capabilities": {
+            "models": [
+                {
+                    "id": "lidar-3d",
+                    "task": "3d_detect",
+                    "supported_inputs": ["point_cloud"],
+                }
+            ]
+        }
+    }
+    for pid in (project_a, project_b):
+        with pytest.raises(HTTPException) as drift_exc:
+            await service.enabled_backend(object(), pid, registry_id)
+        assert drift_exc.value.status_code == 404
+
+    state["health_meta"] = {
+        "capabilities": {
+            "models": [
+                {"id": "det", "task": "detect", "supported_inputs": ["full_image"]}
+            ]
+        }
+    }
+    state["error_message"] = "w2_cutover_needs_reauth"
+    with pytest.raises(HTTPException) as reauth_exc:
+        await service.enabled_backend(object(), project_b, registry_id)
+    assert reauth_exc.value.status_code == 404
+
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(service.data, "get_selection", AsyncMock(return_value=None))
+    project_obj = SimpleNamespace(id=project_a, data_type="image")
+    with pytest.raises(HTTPException) as release_exc:
+        await service.resolve_reference(
+            object(), project_obj, "project-release", registry_id
+        )
+    assert release_exc.value.status_code == 409

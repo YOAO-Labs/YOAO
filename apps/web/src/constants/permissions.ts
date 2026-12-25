@@ -1,5 +1,23 @@
 import type { UserRole, PageKey } from "@/types";
 
+export const PERSONAL_DISABLED_PAGES: ReadonlySet<PageKey> = new Set<PageKey>([
+  "users",
+  "review",
+  "audit",
+  "admin-people",
+  "admin-analytics",
+  "my-performance",
+]);
+
+export function getAllowedPagesForEdition(
+  role: UserRole,
+  edition: "team" | "personal" = "team",
+): PageKey[] {
+  const base = ROLE_PAGE_ACCESS[role] ?? [];
+  if (edition !== "personal") return base;
+  return base.filter((page) => !PERSONAL_DISABLED_PAGES.has(page));
+}
+
 export const ROLE_PAGE_ACCESS: Record<UserRole, PageKey[]> = {
   super_admin: [
     "dashboard",
@@ -76,6 +94,21 @@ export type Permission =
   | "settings.edit"
   | "ai.trigger"
   | "ml-backend.manage";
+
+export const PERSONAL_DISABLED_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  "project.transfer",
+  "task.assign",
+  "task.review",
+  "task.approve",
+  "task.reject",
+  "user.list",
+  "user.invite",
+  "user.edit-role",
+  "user.export",
+  "group.manage",
+  "invitation.manage",
+  "audit.view",
+]);
 
 const ALL_PERMISSIONS: Permission[] = [
   "project.create",

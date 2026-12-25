@@ -23,6 +23,12 @@ class TaskLockConflictError(RuntimeError):
     pass
 
 
+class TaskLockTakenOverError(TaskLockConflictError):
+    """Raised when a stale editing window's lock token no longer matches the active lock."""
+
+    pass
+
+
 async def assert_task_user_active(
     db: AsyncSession, user_id: uuid.UUID, *, lock: bool = True
 ) -> bool:
@@ -191,11 +197,16 @@ class TaskLockService:
         user_id: uuid.UUID,
         ttl: int | None = None,
         force_takeover: bool = False,
+        current_lock_token: uuid.UUID | None = None,
     ) -> TaskLock | None:
         for attempt in range(_MAX_DEADLOCK_RETRY):
             try:
                 return await self._acquire_once(
-                    task_id, user_id, ttl=ttl, force_takeover=force_takeover
+                    task_id,
+                    user_id,
+                    ttl=ttl,
+                    force_takeover=force_takeover,
+                    current_lock_token=current_lock_token,
                 )
             except DBAPIError as exc:
                 if attempt + 1 < _MAX_DEADLOCK_RETRY and _is_retryable_db_error(exc):
@@ -210,6 +221,7 @@ class TaskLockService:
         user_id: uuid.UUID,
         ttl: int | None = None,
         force_takeover: bool = False,
+        current_lock_token: uuid.UUID | None = None,
     ) -> TaskLock | None:
         await self._flush_for_orm_query()
         if not await assert_task_user_active(self.db, user_id, lock=True):
@@ -230,7 +242,10 @@ class TaskLockService:
         now_ts = await self.db.scalar(select(func.clock_timestamp()))
         assert now_ts is not None
         stale_threshold = now_ts + timedelta(seconds=self.DEFAULT_TTL / 2)
-        has_mine = any(lock.user_id == user_id for lock in existing_locks)
+        my_lock = next(
+            (lock for lock in existing_locks if lock.user_id == user_id), None
+        )
+        has_mine = my_lock is not None
         other_locks = [lock for lock in existing_locks if lock.user_id != user_id]
         has_others = bool(other_locks)
         others_stale = bool(other_locks) and all(
@@ -260,6 +275,12 @@ class TaskLockService:
         new_expire = (await self.db.scalar(select(func.clock_timestamp()))) + timedelta(
             seconds=effective_ttl
         )
+        keep_token = (
+            my_lock is not None
+            and current_lock_token is not None
+            and my_lock.unique_id == current_lock_token
+        )
+        next_unique_id = my_lock.unique_id if keep_token else uuid.uuid4()
         lock = await self.db.scalar(
             pg_insert(TaskLock)
             .values(
@@ -267,11 +288,11 @@ class TaskLockService:
                 task_id=task_id,
                 user_id=user_id,
                 expire_at=new_expire,
-                unique_id=uuid.uuid4(),
+                unique_id=next_unique_id,
             )
             .on_conflict_do_update(
                 index_elements=[TaskLock.task_id, TaskLock.user_id],
-                set_={"expire_at": new_expire},
+                set_={"expire_at": new_expire, "unique_id": next_unique_id},
             )
             .returning(TaskLock),
             execution_options={"populate_existing": True},
@@ -279,14 +300,23 @@ class TaskLockService:
         await self.db.flush()
         return lock
 
-    async def release(self, task_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    async def release(
+        self,
+        task_id: uuid.UUID,
+        user_id: uuid.UUID,
+        *,
+        lock_token: uuid.UUID | None = None,
+    ) -> bool:
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
+        stmt = delete(TaskLock).where(
+            TaskLock.task_id == task_id,
+            TaskLock.user_id == user_id,
+        )
+        if lock_token is not None:
+            stmt = stmt.where(TaskLock.unique_id == lock_token)
         deleted_id = await self.db.scalar(
-            delete(TaskLock)
-            .where(TaskLock.task_id == task_id, TaskLock.user_id == user_id)
-            .returning(TaskLock.id)
-            .execution_options(synchronize_session=False)
+            stmt.returning(TaskLock.id).execution_options(synchronize_session=False)
         )
         if deleted_id is None:
             return False
@@ -295,19 +325,39 @@ class TaskLockService:
         return True
 
     async def heartbeat(
-        self, task_id: uuid.UUID, user_id: uuid.UUID, ttl: int | None = None
+        self,
+        task_id: uuid.UUID,
+        user_id: uuid.UUID,
+        ttl: int | None = None,
+        *,
+        lock_token: uuid.UUID | None = None,
     ) -> datetime | None:
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
+        if lock_token is not None:
+            await self._delete_expired(task_id)
+            existing = await self.db.scalar(
+                select(TaskLock)
+                .where(TaskLock.task_id == task_id, TaskLock.user_id == user_id)
+                .execution_options(populate_existing=True)
+            )
+            if existing is None:
+                return None
+            if existing.unique_id != lock_token:
+                raise TaskLockTakenOverError(
+                    "task lock was taken over by another window"
+                )
         effective_ttl = ttl if ttl else self.DEFAULT_TTL
         new_expire = (await self.db.scalar(select(func.clock_timestamp()))) + timedelta(
             seconds=effective_ttl
         )
+        stmt = update(TaskLock).where(
+            TaskLock.task_id == task_id, TaskLock.user_id == user_id
+        )
+        if lock_token is not None:
+            stmt = stmt.where(TaskLock.unique_id == lock_token)
         row = await self.db.scalar(
-            update(TaskLock)
-            .where(TaskLock.task_id == task_id, TaskLock.user_id == user_id)
-            .values(expire_at=new_expire)
-            .returning(TaskLock),
+            stmt.values(expire_at=new_expire).returning(TaskLock),
             execution_options={"populate_existing": True},
         )
         if row is None:
@@ -316,9 +366,13 @@ class TaskLockService:
         return row.expire_at
 
     async def assert_write_allowed(
-        self, task_id: uuid.UUID, user_id: uuid.UUID
+        self,
+        task_id: uuid.UUID,
+        user_id: uuid.UUID,
+        *,
+        lock_token: uuid.UUID | None = None,
     ) -> None:
-        """Reject a write while another user owns the active task edit lock."""
+        """Reject a write while another user or newer editing window owns the active lock."""
 
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
@@ -336,6 +390,14 @@ class TaskLockService:
         )
         if any(lock.user_id != user_id for lock in locks):
             raise TaskLockConflictError("task is locked by another user")
+        if lock_token is not None:
+            if any(
+                lock.user_id == user_id and lock.unique_id != lock_token
+                for lock in locks
+            ):
+                raise TaskLockTakenOverError(
+                    "task lock was taken over by another window"
+                )
 
     async def is_locked(self, task_id: uuid.UUID) -> tuple[bool, uuid.UUID | None]:
         await self._flush_for_orm_query()

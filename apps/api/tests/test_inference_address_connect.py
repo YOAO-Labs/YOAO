@@ -1777,3 +1777,196 @@ async def test_direct_connect_probe_failure_never_resumable_and_asset_manifest_m
     assert exc_name.value.status_code == 409
     assert exc_name.value.detail["resumable"] is True
     assert exc_name.value.detail["conflict_reason"] == "name_conflict"
+
+
+@pytest.mark.asyncio
+async def test_personal_direct_connect_writes_zero_project_bindings_and_disconnect_stops_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Personal-edition direct connect does not batch-bind projects; disconnect immediately revokes availability."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.api.v1 import admin_ml_integrations as integrations_api
+    from app.config import settings
+    from app.services.inference_project_availability import (
+        is_registry_available_for_project,
+    )
+
+    reg_id = uuid4()
+    pool_id = uuid4()
+    inst_id = uuid4()
+    set_pool_calls: list = []
+
+    class _RecordingMLBackendService:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_url(self, _url):
+            return None
+
+        async def set_pool_enabled(self, *args, **kwargs):
+            set_pool_calls.append((args, kwargs))
+
+    pool_state = SimpleNamespace(
+        id=pool_id,
+        enabled=True,
+        legacy_instance_id=reg_id,
+    )
+    member_state = SimpleNamespace(registry_id=reg_id, traffic_state="active")
+    reg_facts = SimpleNamespace(
+        id=reg_id,
+        name="PersonalYOLO",
+        url="http://127.0.0.1:18123",
+        state="connected",
+        extra_params=None,
+        health_meta={
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "yolo11s",
+                        "task": "detect",
+                        "supported_inputs": ["full_image"],
+                    }
+                ]
+            }
+        },
+        error_message=None,
+    )
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def pool_for_registry(self, _rid):
+            return pool_state
+
+        async def registry_facts(self, _rid):
+            return reg_facts
+
+        async def pool_members(self, _pid):
+            return [member_state]
+
+        async def drain_member(self, _pid, _rid):
+            member_state.traffic_state = "draining"
+            return member_state
+
+        async def patch_pool(self, _pid, patch):
+            if "enabled" in patch:
+                pool_state.enabled = bool(patch["enabled"])
+            return pool_state
+
+    async def _fake_register_observed_direct(direct_req, evidence, request, db, admin):
+        return SimpleNamespace(
+            registry_id=reg_id,
+            installation=SimpleNamespace(installation_id=inst_id),
+        )
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    monkeypatch.setattr(settings, "yoao_runtime", "desktop")
+    monkeypatch.setattr(
+        integrations_api, "get_inference_security_profile", lambda: "default"
+    )
+    monkeypatch.setattr(integrations_api, "get_trusted_internal_networks", lambda: ())
+    monkeypatch.setattr(
+        integrations_api.SystemSettingsService, "get", AsyncMock(return_value=10.0)
+    )
+    monkeypatch.setattr(
+        integrations_api,
+        "inspect_inference_address",
+        AsyncMock(
+            return_value={
+                "status": "ready",
+                "normalized_url": "http://127.0.0.1:18123",
+                "suggested_name": "PersonalYOLO",
+                "version": "1.2.3",
+                "device": "cpu",
+                "models": [{"id": "yolo11s", "task": "detect"}],
+                "is_interactive": False,
+                "evidence": {
+                    "endpoint": "http://127.0.0.1:18123",
+                    "boot_id": "boot-personal-1",
+                    "manifest": {"display_name": "PersonalYOLO"},
+                    "resource": {"logical_device": "cpu"},
+                },
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "app.api.v1.admin_plugin_installations.register_observed_direct",
+        _fake_register_observed_direct,
+    )
+    monkeypatch.setattr(
+        "app.api.v1.admin_plugin_installations.require_ready_direct",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        integrations_api, "MLBackendService", _RecordingMLBackendService
+    )
+    monkeypatch.setattr(integrations_api, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(integrations_api.AuditService, "log", AsyncMock())
+
+    fake_db = MagicMock()
+    fake_db.commit = AsyncMock()
+    admin_actor = SimpleNamespace(
+        id=uuid4(),
+        role=UserRole.SUPER_ADMIN,
+        email="local@yoao.personal",
+        name="本地用户",
+    )
+
+    resp = await integrations_api.connect_inference_service(
+        integrations_api.InferenceConnectRequest(address="127.0.0.1:18123"),
+        request=MagicMock(),
+        db=fake_db,
+        admin=admin_actor,
+    )
+    assert resp.registry_id == reg_id
+    assert resp.pool_id == pool_id
+    assert resp.project_id is None
+    assert resp.project_enabled is False
+    assert set_pool_calls == []
+
+    assert (
+        is_registry_available_for_project(
+            association_enabled=None,
+            pool_enabled=pool_state.enabled,
+            traffic_state=member_state.traffic_state,
+            project_data_type="image",
+            health_meta=reg_facts.health_meta,
+            extra_params=reg_facts.extra_params,
+            error_message=reg_facts.error_message,
+        )
+        is True
+    )
+    assert (
+        is_registry_available_for_project(
+            association_enabled=None,
+            pool_enabled=pool_state.enabled,
+            traffic_state=member_state.traffic_state,
+            project_data_type="point_cloud",
+            health_meta=reg_facts.health_meta,
+            extra_params=reg_facts.extra_params,
+            error_message=reg_facts.error_message,
+        )
+        is False
+    )
+
+    disc = await integrations_api.disconnect_registry(
+        reg_id, request=MagicMock(), db=fake_db, admin=admin_actor
+    )
+    assert disc.disconnected is True
+    assert disc.traffic_state == "draining"
+    assert disc.pool_enabled is False
+    assert (
+        is_registry_available_for_project(
+            association_enabled=None,
+            pool_enabled=pool_state.enabled,
+            traffic_state=member_state.traffic_state,
+            project_data_type="image",
+            health_meta=reg_facts.health_meta,
+            extra_params=reg_facts.extra_params,
+            error_message=reg_facts.error_message,
+        )
+        is False
+    )

@@ -379,7 +379,7 @@ export function Sidebar({
   const [dragging, setDragging] = useState(false);
   const appMotion = useAppMotion();
   const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
-  const { allowedPages, hasAnyPermission, role } = usePermissions();
+  const { allowedPages, hasAnyPermission, role, isPersonal } = usePermissions();
   const userId = useAuthStore((s) => s.user?.id ?? "anon");
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
   const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
@@ -466,9 +466,19 @@ export function Sidebar({
             reviewCount,
             preAnnotatedTotal,
             failedTotal,
+            isPersonal,
           })
         : [],
-    [failedTotal, location.pathname, location.search, panel, preAnnotatedTotal, reviewCount, role],
+    [
+      failedTotal,
+      isPersonal,
+      location.pathname,
+      location.search,
+      panel,
+      preAnnotatedTotal,
+      reviewCount,
+      role,
+    ],
   );
 
   const systemTreeItems = useMemo(

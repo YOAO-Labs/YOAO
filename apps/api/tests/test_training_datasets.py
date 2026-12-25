@@ -855,3 +855,79 @@ async def test_training_freeze_rejects_non_image_projects_explicitly(
                 authority=None,
             )
         assert exc.value.code == "unsupported_project"
+
+
+@pytest.mark.asyncio
+async def test_personal_edition_manager_confirmed_selection_and_reverification(
+    db_session, super_admin, source_headers, monkeypatch
+):
+    from app.config import settings
+
+    owner, _ = super_admin
+    project, tasks = await reviewed_project(
+        db_session, owner, original_objects=source_headers
+    )
+    for task in tasks:
+        task.reviewer_id = None
+        task.reviewed_at = None
+        task.review_outcome = None
+    uncompleted = await create_task(
+        db_session, project_id=project.id, status="in_progress"
+    )
+    empty_completed = await create_task(
+        db_session, project_id=project.id, status="completed"
+    )
+    await register_original(db_session, empty_completed, owner, provider=source_headers)
+    empty_completed.reviewer_id = None
+    empty_completed.reviewed_at = None
+    await db_session.flush()
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+
+    with pytest.raises(TrainingDatasetError) as reviewed_err:
+        await service.freeze_selection(
+            db_session,
+            project,
+            TrainingDatasetSelection(mode="reviewed"),
+            actor_id=owner.id,
+            trusted_actor=True,
+        )
+    assert reviewed_err.value.code == "personal_confirmation_required"
+
+    snapshot, report = await service.freeze_selection(
+        db_session,
+        project,
+        TrainingDatasetSelection(
+            mode="manager_confirmed",
+            task_ids=[t.id for t in tasks] + [uncompleted.id, empty_completed.id],
+        ),
+        actor_id=owner.id,
+        trusted_actor=True,
+    )
+    excluded_by_task = {item["task_id"]: item["code"] for item in report["excluded"]}
+    assert excluded_by_task[str(uncompleted.id)] == "not_completed"
+    assert excluded_by_task[str(empty_completed.id)] == "unconfirmed_negative"
+    assert all(
+        sample["eligibility"]["reviewed"] is False for sample in snapshot["samples"]
+    )
+
+    prepared = await service.prepare_selection(
+        db_session,
+        project,
+        TrainingDatasetSelection(
+            mode="manager_confirmed",
+            task_ids=[t.id for t in tasks] + [empty_completed.id],
+            confirmed_negative_ids=[empty_completed.id],
+        ),
+        actor_id=owner.id,
+        trusted_actor=True,
+    )
+    assert prepared.report["ready"] is True
+    assert prepared.report["summary"]["negatives"] == 1
+
+    tasks[0].status = "in_progress"
+    await db_session.flush()
+    with pytest.raises(TrainingDatasetError) as stale_err:
+        await service.finalize_selection(db_session, prepared)
+    assert stale_err.value.status_code == 409
+    assert stale_err.value.code == "preflight_changed"

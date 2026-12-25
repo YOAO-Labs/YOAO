@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.edition_guard import parse_optional_task_lock_token
 from app.deps import (
     get_db,
     get_current_user,
@@ -93,6 +94,11 @@ from app.services.project_access import get_workspace_project
 
 
 from app.services import task_access
+from app.services.task_lock import (
+    TaskLockConflictError,
+    TaskLockService,
+    TaskLockTakenOverError,
+)
 from app.api.v1.tasks._shared import (
     _load_task_or_404,
     _video_frame_count,
@@ -442,6 +448,7 @@ async def create_annotation(
         geometry=data.geometry.model_dump(),
     )
 
+    lock_token = parse_optional_task_lock_token(request)
     try:
         return await _AnnotationCreateSqlAdapter(
             db,
@@ -455,6 +462,7 @@ async def create_annotation(
                 data=data,
                 idempotency_key=normalized_idempotency_key,
                 audit_origin=audit_origin_from_request(request),
+                lock_token=lock_token,
             )
         )
     except AnnotationCreateError as exc:
@@ -813,6 +821,28 @@ async def update_annotation(
     )
     if not task_source_binding_matches(_task, source_binding):
         raise HTTPException(status_code=409, detail={"reason": "source_changed"})
+    lock_token = parse_optional_task_lock_token(request)
+    if lock_token is not None:
+        try:
+            await TaskLockService(db).assert_write_allowed(
+                _task.id, current_user.id, lock_token=lock_token
+            )
+        except TaskLockTakenOverError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "reason": "task_lock_taken_over",
+                    "message": "该任务已在其他窗口打开并接管编辑权",
+                },
+            ) from exc
+        except TaskLockConflictError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "reason": "task_locked_by_other",
+                    "message": "Task is locked by another user",
+                },
+            ) from exc
     try:
         annotation = await _AnnotationMutationSqlAdapter(
             db,
@@ -1105,6 +1135,28 @@ async def delete_annotation(
         raise HTTPException(status_code=404, detail="Task not found")
     await task_access.assert_task_visible(db, task, current_user.id, access=access)
     task_access.assert_task_editable(task, current_user.id, access=access)
+    lock_token = parse_optional_task_lock_token(request)
+    if lock_token is not None:
+        try:
+            await TaskLockService(db).assert_write_allowed(
+                task.id, current_user.id, lock_token=lock_token
+            )
+        except TaskLockTakenOverError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "reason": "task_lock_taken_over",
+                    "message": "该任务已在其他窗口打开并接管编辑权",
+                },
+            ) from exc
+        except TaskLockConflictError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "reason": "task_locked_by_other",
+                    "message": "Task is locked by another user",
+                },
+            ) from exc
     try:
         deleted = await _AnnotationMutationSqlAdapter(
             db,

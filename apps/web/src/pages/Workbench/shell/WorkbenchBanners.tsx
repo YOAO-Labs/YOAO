@@ -13,6 +13,7 @@ const BANNER_BASE =
 
 interface WorkbenchBannersProps {
   mode: "annotate" | "review";
+  isPersonal?: boolean;
   task: TaskResponse | undefined;
   contentBlockedReason?: string | null;
   contentBlockedDetail?: string | null;
@@ -26,6 +27,9 @@ interface WorkbenchBannersProps {
 
 function lockErrorText(lockError: string, lockConflict?: TaskLockConflictDetail | null): string {
   if (lockError === "Lock expired") return "任务锁已过期，请刷新页面";
+  if (lockConflict?.reason === "task_lock_taken_over") {
+    return lockConflict.message ?? "该任务已在其他窗口打开并接管编辑，当前窗口已切换为只读";
+  }
   const name = lockConflict?.locked_by?.name?.trim();
   return name ? `该任务正被 ${name} 编辑` : "该任务正被其他用户编辑";
 }
@@ -39,6 +43,7 @@ function rejectionFeedback(task: TaskResponse) {
 
 export function WorkbenchBanners({
   mode,
+  isPersonal = false,
   task,
   contentBlockedReason,
   contentBlockedDetail,
@@ -98,7 +103,7 @@ export function WorkbenchBanners({
         </div>
       )}
 
-      {mode === "annotate" && task?.status === "review" && (
+      {!isPersonal && mode === "annotate" && task?.status === "review" && (
         <div className={`${BANNER_BASE} bg-status-caution-soft text-status-caution`}>
           <Icon name="check" size={13} />
           <span className="flex-1">
@@ -111,14 +116,14 @@ export function WorkbenchBanners({
         <div className={`${BANNER_BASE} bg-status-positive-soft text-status-positive`}>
           <Icon name="check" size={13} />
           <span className="flex-1">
-            已通过审核 · 任务已锁定
+            {isPersonal ? "已完成 · 任务已锁定" : "已通过审核 · 任务已锁定"}
             {task.reopened_count > 0 && (
               <span className="ml-2 text-xs opacity-70">· 历史重开 {task.reopened_count} 次</span>
             )}
           </span>
         </div>
       )}
-      {mode === "annotate" && task?.status === "rejected" && (
+      {!isPersonal && mode === "annotate" && task?.status === "rejected" && (
         <div className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center gap-2 border-s-2 border-status-danger bg-status-danger-soft px-3 py-px text-sm text-status-danger">
           <Icon name="warning" size={13} className="flex-shrink-0" />
           <span className="flex-1">
@@ -137,7 +142,7 @@ export function WorkbenchBanners({
           )}
         </div>
       )}
-      {mode === "annotate" && task?.status === "in_progress" && feedback && (
+      {!isPersonal && mode === "annotate" && task?.status === "in_progress" && feedback && (
         <div className={`${BANNER_BASE} bg-status-caution-soft text-muted-foreground`}>
           <Icon name="rotate-ccw" size={13} className="mt-px flex-shrink-0" />
           <span>

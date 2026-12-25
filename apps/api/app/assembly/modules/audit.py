@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.assembly.builders import is_team_edition
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
@@ -16,7 +17,10 @@ MANIFEST = BuiltinModuleManifest(
     owner_packages=("yoao-audit-contract",),
     routers=(
         RouterMount(
-            module_path="app.api.v1.audit_logs", prefix="/audit-logs", tags=("audit",)
+            module_path="app.api.v1.audit_logs",
+            prefix="/audit-logs",
+            tags=("audit",),
+            when=is_team_edition,
         ),
     ),
     celery_includes=(

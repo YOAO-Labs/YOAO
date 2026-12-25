@@ -17,6 +17,7 @@ class AnnotationCreateCommand:
     data: AnnotationCreate
     idempotency_key: str | None
     audit_origin: AuditOriginContext
+    lock_token: UUID | None = None
 
 
 class AnnotationCreateError(Exception):

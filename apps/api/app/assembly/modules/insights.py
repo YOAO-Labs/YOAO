@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.assembly.builders import is_team_edition
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
@@ -16,11 +17,13 @@ MANIFEST = BuiltinModuleManifest(
         RouterMount(
             module_path="app.api.v1.project_performance",
             tags=("project-performance",),
+            when=is_team_edition,
         ),
         RouterMount(
             module_path="app.api.v1.admin_analytics",
             prefix="/admin/analytics",
             tags=("admin-analytics",),
+            when=is_team_edition,
         ),
         RouterMount(
             module_path="app.api.v1.admin_system_health",
@@ -46,16 +49,19 @@ MANIFEST = BuiltinModuleManifest(
             name="refresh-user-perf-mv",
             task="app.workers.cleanup.refresh_user_perf_mv",
             schedule=CronSpec(minute=5),
+            when=is_team_edition,
         ),
         BeatScheduleSpec(
             name="refresh-audit-bi-mv",
             task="app.workers.cleanup.refresh_audit_bi_mv",
             schedule=CronSpec(hour=0, minute=10),
+            when=is_team_edition,
         ),
         BeatScheduleSpec(
             name="sync-to-duckdb",
             task="app.workers.analytics.sync_to_duckdb",
             schedule=CronSpec(hour=2, minute=30),
+            when=is_team_edition,
         ),
     ),
     migrations=MigrationSurface(

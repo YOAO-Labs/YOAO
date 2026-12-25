@@ -314,6 +314,7 @@ export function useWorkbenchShellModel({
 
   const s = useWorkbenchState();
   const meUserId = useAuthStore((state) => state.user?.id);
+  const isPersonal = useAuthStore((state) => state.user?.edition === "personal");
   const secondaryReady = useWorkbenchSecondaryReady(s.currentTaskId ?? requestedTaskId);
   const projectPaintedRef = useRef<{ owner: string | null; projectId: string | undefined }>({
     owner: null,
@@ -2247,6 +2248,104 @@ export function useWorkbenchShellModel({
     queueReady,
     syncError,
   ]);
+  const submitBlockedReasonRef = useRef<string | null>(null);
+  submitBlockedReasonRef.current = submitBlockedReason;
+  const pendingSaveStateRef = useRef({
+    taskId,
+    pendingAnnotationWrites,
+    nudgePending,
+    nudgeFailed: nudges.failed,
+    hasPendingMaskDraft,
+    hasManualDraft: imageActions.hasManualDraft,
+    maskSaving:
+      maskMutations.transitionBusy || maskPrimary.pending || maskEditor.phase === "saving",
+    queueCount,
+    queueReady,
+    syncError,
+  });
+  pendingSaveStateRef.current = {
+    taskId,
+    pendingAnnotationWrites,
+    nudgePending,
+    nudgeFailed: nudges.failed,
+    hasPendingMaskDraft,
+    hasManualDraft: imageActions.hasManualDraft,
+    maskSaving:
+      maskMutations.transitionBusy || maskPrimary.pending || maskEditor.phase === "saving",
+    queueCount,
+    queueReady,
+    syncError,
+  };
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      const state = pendingSaveStateRef.current;
+      const hasUnsavedWork =
+        state.pendingAnnotationWrites > 0 ||
+        state.nudgePending ||
+        state.nudgeFailed ||
+        state.hasManualDraft ||
+        state.queueCount > 0 ||
+        Boolean(state.syncError);
+      if (!hasUnsavedWork) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  const waitForPendingSaves = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const targetTaskId = pendingSaveStateRef.current.taskId;
+    if (!targetTaskId) return { ok: false, error: "当前任务不可用" };
+
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const snap = pendingSaveStateRef.current;
+      if (snap.taskId !== targetTaskId) return { ok: false, error: "当前任务已切换" };
+      if (snap.nudgeFailed) return { ok: false, error: "微调保存失败，草稿已保留，请重试" };
+      if (snap.syncError) return { ok: false, error: snap.syncError };
+      const pendingMutations = queryClient
+        .getMutationCache()
+        .findAll({ mutationKey: ["annotation-write", targetTaskId], status: "pending" });
+      const stillSaving =
+        pendingMutations.length > 0 ||
+        snap.pendingAnnotationWrites > 0 ||
+        snap.nudgePending ||
+        snap.maskSaving ||
+        !snap.queueReady;
+      if (!stillSaving) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+
+    const finalSnap = pendingSaveStateRef.current;
+    if (finalSnap.taskId !== targetTaskId) return { ok: false, error: "当前任务已切换" };
+    if (finalSnap.nudgeFailed) return { ok: false, error: "微调保存失败，草稿已保留，请重试" };
+    if (finalSnap.syncError) return { ok: false, error: finalSnap.syncError };
+    const erroredWrite = queryClient
+      .getMutationCache()
+      .findAll({ mutationKey: ["annotation-write", targetTaskId] })
+      .some((m) => m.state.status === "error" && m.state.submittedAt > Date.now() - 15_000);
+    if (erroredWrite) {
+      return { ok: false, error: "标注写入失败，草稿已保留，请重试后再完成" };
+    }
+    if (
+      finalSnap.pendingAnnotationWrites > 0 ||
+      finalSnap.nudgePending ||
+      finalSnap.maskSaving ||
+      !finalSnap.queueReady
+    ) {
+      return { ok: false, error: "等待保存超时，草稿已保留，请稍后重试" };
+    }
+    if (finalSnap.hasPendingMaskDraft || finalSnap.hasManualDraft) {
+      return { ok: false, error: "当前仍有未保存草稿，请先保存后再完成" };
+    }
+    if (finalSnap.queueCount > 0) {
+      return { ok: false, error: "离线队列仍有未同步操作，请等待同步完成后重试" };
+    }
+    return { ok: true };
+  }, [queryClient]);
+
   const isCurrentSubmitContext = useCallback(
     () =>
       Boolean(meUserId) &&
@@ -2272,7 +2371,10 @@ export function useWorkbenchShellModel({
     attributeSchema: toolView.attributeSchema,
     getAttributeSchema: getAnnotationAttributeSchema,
     userBoxesCount: userBoxes.length,
+    isPersonal,
     submitBlockedReason,
+    submitBlockedReasonRef,
+    waitForPendingSaves,
     isCurrentContext: isCurrentSubmitContext,
     currentUserId: meUserId,
     setCurrentTaskId: selectTask,
@@ -2288,6 +2390,7 @@ export function useWorkbenchShellModel({
 
   const annotateModeState = useAnnotateMode({
     mode,
+    isPersonal,
     taskId: scenePlaybackActive ? undefined : taskId,
     task,
     navigateTask,
@@ -3017,6 +3120,7 @@ export function useWorkbenchShellModel({
 
   const layout = buildWorkbenchLayoutProps({
     mode,
+    isPersonal,
     stageKind,
     isVideoTask,
     projectId,

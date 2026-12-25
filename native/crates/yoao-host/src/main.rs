@@ -1,3 +1,4 @@
+mod grants;
 mod plan;
 mod receipt;
 mod supervisor;
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use thiserror::Error;
 
+use crate::grants::FolderGrantStore;
 use crate::plan::LaunchPlan;
 use crate::supervisor::NativeSupervisor;
 
@@ -113,6 +115,50 @@ enum Commands {
         #[arg(long, default_value_t = 10000)]
         timeout_ms: u64,
     },
+    /// Manage host-owned dynamic folder grants (grant/relocate/revoke/list/reverify)
+    Grants {
+        #[command(subcommand)]
+        action: GrantCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum GrantCommands {
+    /// Authorize a local folder and persist its verifiable root binding & anchor
+    Grant {
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        handle: Option<String>,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        auth_token_id: Option<String>,
+    },
+    /// Relocate an existing folder grant to a new canonical root and bump grant_revision
+    Relocate {
+        #[arg(long)]
+        handle: String,
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        auth_token_id: Option<String>,
+    },
+    /// Revoke a folder grant immediately and bump grant_revision
+    Revoke {
+        #[arg(long)]
+        handle: String,
+    },
+    /// List persisted folder grants
+    List {
+        #[arg(long)]
+        active_only: bool,
+    },
+    /// Re-verify persisted grants against live filesystem anchors without claiming replaced dirs
+    Reverify {
+        #[arg(long)]
+        handle: Option<String>,
+    },
 }
 
 fn load_plan(cli: &Cli, compact: bool) -> Result<LaunchPlan, SupervisorError> {
@@ -200,6 +246,51 @@ fn run(cli: Cli) -> Result<i32, SupervisorError> {
                 sup.watch_parent(parent_pid, parent_start_ticks.as_deref(), timeout_ms)?;
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
             Ok(if report.ok { 0 } else { 1 })
+        }
+        Commands::Grants { ref action } => {
+            let (state_dir, _) = resolve_state_dir(&cli, None)?;
+            let store = FolderGrantStore::new(state_dir)?;
+            match action {
+                GrantCommands::Grant {
+                    path,
+                    handle,
+                    label,
+                    auth_token_id,
+                } => {
+                    let record = store.grant(
+                        handle.as_deref(),
+                        path,
+                        label.as_deref(),
+                        auth_token_id.as_deref(),
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&record).unwrap());
+                    Ok(0)
+                }
+                GrantCommands::Relocate {
+                    handle,
+                    path,
+                    auth_token_id,
+                } => {
+                    let record = store.relocate(handle, path, auth_token_id.as_deref())?;
+                    println!("{}", serde_json::to_string_pretty(&record).unwrap());
+                    Ok(0)
+                }
+                GrantCommands::Revoke { handle } => {
+                    let record = store.revoke(handle)?;
+                    println!("{}", serde_json::to_string_pretty(&record).unwrap());
+                    Ok(0)
+                }
+                GrantCommands::List { active_only } => {
+                    let items = store.list(*active_only)?;
+                    println!("{}", serde_json::to_string_pretty(&items).unwrap());
+                    Ok(0)
+                }
+                GrantCommands::Reverify { handle } => {
+                    let report = store.reverify(handle.as_deref())?;
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                    Ok(if report.ok { 0 } else { 1 })
+                }
+            }
         }
     }
 }

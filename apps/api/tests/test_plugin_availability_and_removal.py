@@ -797,3 +797,741 @@ async def test_p0_04_personal_edition_lists_facts_and_sql_routing_admission(
     )
     assert reauthed.installation.status == "disabled"
     assert reauthed.installation.revision == reauth_item.installation.revision + 1
+
+
+def test_pure_rules_reauth_desktop_runtime_and_modality_drift(monkeypatch):
+    """Desktop runtime never grants personal edition; needs_reauth and modality drift always deny."""
+    monkeypatch.setattr(settings, "yoao_runtime", "desktop")
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    assert current_edition() == "team"
+    assert is_personal_edition() is False
+
+    img_meta = {"capabilities": {"models": [{"id": "sam3", "task": "interactive_seg"}]}}
+    doc_meta = {"capabilities": {"models": [{"id": "layout", "task": "doc_layout"}]}}
+    modality_only_meta = {"capabilities": {"modalities": ["point_cloud"]}}
+    assert service_compatible_with_project("image", health_meta=img_meta)[0] is True
+    assert (
+        service_compatible_with_project("point_cloud", health_meta=img_meta)[0] is False
+    )
+    assert service_compatible_with_project("image", health_meta=doc_meta)[0] is True
+    assert (
+        service_compatible_with_project("point_cloud", health_meta=doc_meta)[0] is False
+    )
+    assert (
+        service_compatible_with_project("image", health_meta=modality_only_meta)[0]
+        is False
+    )
+    assert (
+        service_compatible_with_project("point_cloud", health_meta=modality_only_meta)[
+            0
+        ]
+        is True
+    )
+
+    assert (
+        is_registry_available_for_project(
+            edition="personal",
+            association_enabled=True,
+            project_data_type="image",
+            health_meta=img_meta,
+            extra_params={"plugin": {"status": "active"}},
+            error_message="w2_cutover_needs_reauth",
+        )
+        is False
+    )
+    assert (
+        is_registry_available_for_project(
+            edition="personal",
+            association_enabled=True,
+            project_data_type="image",
+            health_meta=img_meta,
+            extra_params={"plugin": {"status": "active", "needs_reauth": True}},
+        )
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_execution_gateway_blocks_disable_drift_removal_and_never_reroutes(
+    monkeypatch,
+):
+    """Execution gateway enforces identical availability rules for new and pinned tasks without rerouting."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from yoao_inference_contract.execution import FrozenModelOperation
+    from yoao_inference_contract.routing import RoutingScopeView
+    from app.services import inference_model_execution as exec_mod
+    from app.services.ml_routing.contracts import RejectionReason, RoutingError
+
+    project_a = uuid.uuid4()
+    project_b = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    reg_a = uuid.uuid4()
+    reg_b = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    state = {
+        "pool_enabled": True,
+        "assocs": {},
+        "removal_jobs": [],
+        "reg_a_health": {
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "det",
+                        "task": "detect",
+                        "supported_inputs": ["full_image"],
+                    }
+                ]
+            }
+        },
+        "reg_a_extra": None,
+        "reg_a_error": None,
+        "reg_a_traffic": "active",
+    }
+
+    def _reg(rid, *, health_meta, extra_params, error_message=None):
+        return SimpleNamespace(
+            id=rid,
+            name=f"svc-{rid.hex[:4]}",
+            url="http://127.0.0.1:18080",
+            state="connected",
+            is_interactive=True,
+            auth_method="none",
+            credential_configured=False,
+            extra_params=extra_params,
+            gpu_resource_id=None,
+            vram_budget_mb=None,
+            eviction_priority=100,
+            health_meta=health_meta,
+            source="plugin",
+            error_message=error_message,
+            last_checked_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def pool_reference(self, pid):
+            if pid == pool_id:
+                return SimpleNamespace(
+                    id=pool_id,
+                    name="pool",
+                    enabled=state["pool_enabled"],
+                    legacy_instance_id=reg_a,
+                    created_at=now,
+                    updated_at=now,
+                )
+            return None
+
+        async def pool_for_registry(self, rid):
+            if rid in {reg_a, reg_b}:
+                return await self.pool_reference(pool_id)
+            return None
+
+        async def registry_facts(self, rid):
+            if rid == reg_a:
+                return _reg(
+                    reg_a,
+                    health_meta=state["reg_a_health"],
+                    extra_params=state["reg_a_extra"],
+                    error_message=state["reg_a_error"],
+                )
+            if rid == reg_b:
+                return _reg(
+                    reg_b,
+                    health_meta={
+                        "capabilities": {
+                            "models": [
+                                {
+                                    "id": "det-b",
+                                    "task": "detect",
+                                    "supported_inputs": ["full_image"],
+                                }
+                            ]
+                        }
+                    },
+                    extra_params={"plugin": {"status": "active"}},
+                )
+            return None
+
+        async def pool_members(self, pid):
+            if pid != pool_id:
+                return []
+            r_a = await self.registry_facts(reg_a)
+            r_b = await self.registry_facts(reg_b)
+            return [
+                SimpleNamespace(
+                    id=uuid.uuid4(),
+                    pool_id=pool_id,
+                    registry_id=reg_a,
+                    traffic_state=state["reg_a_traffic"],
+                    registry=r_a,
+                ),
+                SimpleNamespace(
+                    id=uuid.uuid4(),
+                    pool_id=pool_id,
+                    registry_id=reg_b,
+                    traffic_state="active",
+                    registry=r_b,
+                ),
+            ]
+
+        async def project_assoc_for_registry(self, pid, _rid):
+            enabled = state["assocs"].get(pid)
+            return None if enabled is None else SimpleNamespace(enabled=enabled)
+
+        async def list_plugin_removal_jobs(self):
+            return list(state["removal_jobs"])
+
+    acquire_calls: list[dict] = []
+
+    class _RecordingRouter:
+        def __init__(self, _db, **_kwargs):
+            pass
+
+        async def acquire(self, *args, **kwargs):
+            acquire_calls.append({"args": args, "kwargs": kwargs})
+            raise AssertionError("Router acquire must not be reached when rejected")
+
+    async def _fake_project(_db, *, project_id):
+        return SimpleNamespace(id=project_id, data_type="image")
+
+    async def _fake_pool_has_plugin(_db, _source):
+        return False
+
+    monkeypatch.setattr(exec_mod, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(exec_mod, "MLBackendRouter", _RecordingRouter)
+    monkeypatch.setattr(
+        "app.services.project_access.get_workspace_project", _fake_project
+    )
+    monkeypatch.setattr(
+        "app.services.model_catalog.pool_has_plugin", _fake_pool_has_plugin
+    )
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+
+    def _op(project_id, *, required_instance_id=None):
+        return FrozenModelOperation(
+            request_id=uuid.uuid4(),
+            operation="batch_predict",
+            task_inputs=({"id": str(uuid.uuid4()), "file_path": "http://img/1.jpg"},),
+            context=None,
+            project_id=project_id,
+            requested_registry_id=reg_a,
+            requested_pool_id=pool_id,
+            endpoint_registry_id=None,
+            required_instance_id=required_instance_id,
+            route_owner="worker:test",
+            route_operation="batch_predict",
+        )
+
+    state["assocs"][project_b] = False
+    with pytest.raises(RoutingError) as exc_dis:
+        await exec_mod.model_execution_port(object()).execute(_op(project_b))
+    assert exc_dis.value.reason == RejectionReason.POOL_NOT_ENABLED
+    assert acquire_calls == []
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    state["assocs"].clear()
+    state["assocs"][project_a] = True
+    with pytest.raises(RoutingError) as exc_team:
+        await exec_mod.model_execution_port(object()).execute(_op(project_b))
+    assert exc_team.value.reason == RejectionReason.POOL_NOT_ENABLED
+    assert acquire_calls == []
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    state["assocs"][project_a] = True
+    state["reg_a_health"] = {
+        "capabilities": {
+            "models": [
+                {
+                    "id": "lidar-3d",
+                    "task": "3d_detect",
+                    "supported_inputs": ["point_cloud"],
+                }
+            ]
+        }
+    }
+    with pytest.raises(RoutingError) as exc_drift:
+        await exec_mod.model_execution_port(object()).execute(
+            _op(project_a, required_instance_id=reg_a)
+        )
+    assert exc_drift.value.reason == RejectionReason.POOL_NOT_ENABLED
+    assert acquire_calls == []
+
+    pinned_scope = RoutingScopeView(
+        id=uuid.uuid4(),
+        registry_id=reg_a,
+        pool_id=pool_id,
+        project_id=project_a,
+        mode="enforce",
+        owner="worker:old-task",
+        operation="batch_predict",
+        generation=1,
+        config_revision=1,
+        eligibility_revision=1,
+        authority_epoch=uuid.uuid4(),
+        state="active",
+        closed=False,
+        heartbeat_deadline_ms=9999999999999,
+        capability="cap",
+    )
+    with pytest.raises(RoutingError) as exc_pinned_drift:
+        await exec_mod.model_execution_port(object(), bound_route=pinned_scope).execute(
+            _op(project_a, required_instance_id=reg_a)
+        )
+    assert exc_pinned_drift.value.reason == RejectionReason.POOL_NOT_ENABLED
+
+    state["reg_a_health"] = {
+        "capabilities": {
+            "models": [
+                {"id": "det", "task": "detect", "supported_inputs": ["full_image"]}
+            ]
+        }
+    }
+    state["removal_jobs"] = [{"installation_id": str(reg_a), "status": "draining"}]
+    with pytest.raises(RoutingError) as exc_pinned_removal:
+        await exec_mod.model_execution_port(object(), bound_route=pinned_scope).execute(
+            _op(project_a, required_instance_id=reg_a)
+        )
+    assert exc_pinned_removal.value.reason == RejectionReason.POOL_NOT_ENABLED
+
+    state["removal_jobs"] = []
+    state["reg_a_error"] = "w2_cutover_needs_reauth"
+    with pytest.raises(RoutingError) as exc_pinned_reauth:
+        await exec_mod.model_execution_port(object(), bound_route=pinned_scope).execute(
+            _op(project_a, required_instance_id=reg_a)
+        )
+    assert exc_pinned_reauth.value.reason == RejectionReason.POOL_NOT_ENABLED
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_personal_default_disable_drift_and_builtin_not_trained(
+    monkeypatch,
+):
+    """Model catalog mirrors personal/team availability rules and never turns an installed plugin into a published trained model."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from app.services import model_catalog
+
+    now = datetime.now(UTC)
+    proj_img = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="ImgProj",
+        owner_id=uuid.uuid4(),
+        data_type="image",
+        tool_bindings={},
+    )
+    reg_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+
+    state = {
+        "assoc_enabled": None,
+        "removal_jobs": [],
+        "health_meta": {
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "yolo11s",
+                        "display_name": "YOLO11s",
+                        "task": "detect",
+                        "supported_prompts": ["none"],
+                        "supported_inputs": ["full_image"],
+                        "supported_geometric_outputs": ["bbox"],
+                        "classes": [{"index": 0, "name": "person"}],
+                    }
+                ]
+            }
+        },
+    }
+
+    def _reg():
+        return SimpleNamespace(
+            id=reg_id,
+            name="YOLO Plugin",
+            state="connected",
+            extra_params=None,
+            error_message=None,
+            last_checked_at=now,
+            health_meta=state["health_meta"],
+        )
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def registry_catalog(self):
+            return [_reg()]
+
+        async def pool_catalog(self):
+            return [
+                SimpleNamespace(
+                    id=pool_id,
+                    enabled=True,
+                    legacy_instance_id=reg_id,
+                    capability_fingerprint=None,
+                )
+            ]
+
+        async def pool_members(self, _pid):
+            return [
+                SimpleNamespace(
+                    pool_id=pool_id,
+                    registry_id=reg_id,
+                    traffic_state="active",
+                    registry=_reg(),
+                )
+            ]
+
+        async def project_pool_catalog(self, _pid):
+            assoc = (
+                None
+                if state["assoc_enabled"] is None
+                else SimpleNamespace(enabled=state["assoc_enabled"])
+            )
+            return [
+                SimpleNamespace(
+                    pool=SimpleNamespace(id=pool_id),
+                    association=assoc,
+                )
+            ]
+
+        async def list_plugin_removal_jobs(self):
+            return list(state["removal_jobs"])
+
+    class _FakeDB:
+        async def execute(self, _stmt):
+            return SimpleNamespace(all=lambda: [proj_img])
+
+    monkeypatch.setattr(model_catalog, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(
+        model_catalog, "backend_control_service", lambda _db: SimpleNamespace()
+    )
+    monkeypatch.setattr(
+        model_catalog.model_data,
+        "catalog_models",
+        lambda *_a, **_kw: _async_val([]),
+    )
+    user = SimpleNamespace(id=proj_img.owner_id, role="super_admin")
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    resp = await model_catalog.list_catalog(_FakeDB(), user, project=proj_img)
+    assert len(resp.items) == 1
+    assert resp.items[0].source == "builtin"
+    assert resp.items[0].placements[0].ready is True
+    assert resp.items[0].operations["preannotate"].allowed is True
+    assert resp.current_release is None
+    assert resp.current_releases == {}
+
+    state["assoc_enabled"] = False
+    resp_disabled = await model_catalog.list_catalog(_FakeDB(), user, project=proj_img)
+    assert resp_disabled.items[0].placements[0].ready is False
+    assert resp_disabled.items[0].placements[0].reason_code == "project_disabled"
+    assert resp_disabled.items[0].operations["preannotate"].allowed is False
+
+    state["assoc_enabled"] = True
+    state["health_meta"] = {
+        "capabilities": {
+            "models": [
+                {
+                    "id": "lidar3d",
+                    "display_name": "Lidar3D",
+                    "task": "3d_detect",
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["point_cloud"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ]
+        }
+    }
+    resp_drift = await model_catalog.list_catalog(_FakeDB(), user, project=proj_img)
+    assert resp_drift.items[0].placements[0].ready is False
+    assert resp_drift.items[0].placements[0].reason_code == "project_incompatible"
+
+    state["removal_jobs"] = [{"installation_id": str(reg_id), "status": "removing"}]
+    resp_rem = await model_catalog.list_catalog(_FakeDB(), user, project=proj_img)
+    assert resp_rem.items[0].placements[0].ready is False
+    assert resp_rem.items[0].placements[0].reason_code == "plugin_removing"
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    state["assoc_enabled"] = None
+    state["removal_jobs"] = []
+    state["health_meta"] = {
+        "capabilities": {
+            "models": [
+                {
+                    "id": "yolo11s",
+                    "display_name": "YOLO11s",
+                    "task": "detect",
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["bbox"],
+                }
+            ]
+        }
+    }
+    resp_team = await model_catalog.list_catalog(_FakeDB(), user, project=proj_img)
+    assert resp_team.items[0].placements[0].ready is False
+    assert resp_team.items[0].placements[0].reason_code == "project_disabled"
+
+
+async def _async_val(value):
+    return value
+
+
+@pytest.mark.asyncio
+async def test_ml_backend_service_list_available_and_upgrade_drift_no_db(
+    monkeypatch,
+):
+    """MLBackendService projects consistent availability across list, available, interactive, and tracker in both editions."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from yoao_inference_contract.topology import ProjectAssociationFacts
+    from app.services import inference_topology_data, ml_backend as ml_backend_mod
+
+    now = datetime.now(UTC)
+    proj_old = uuid.uuid4()
+    proj_new = uuid.uuid4()
+    proj_pc = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    reg_id = uuid.uuid4()
+
+    projects = {
+        proj_old: SimpleNamespace(
+            id=proj_old, data_type="image", ml_backend_pool_id=None
+        ),
+        proj_new: SimpleNamespace(
+            id=proj_new, data_type="image", ml_backend_pool_id=None
+        ),
+        proj_pc: SimpleNamespace(
+            id=proj_pc, data_type="point_cloud", ml_backend_pool_id=None
+        ),
+    }
+    state = {
+        "assocs": {},
+        "pool_enabled": True,
+        "traffic_state": "active",
+        "health_meta": {
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "sam3",
+                        "task": "interactive_seg",
+                        "supported_inputs": ["full_image"],
+                    }
+                ],
+                "supported_trackers": ["sam3_video"],
+            }
+        },
+        "extra_params": {"plugin": {"status": "active"}},
+        "error_message": None,
+        "removal_jobs": [],
+    }
+
+    def _reg():
+        return SimpleNamespace(
+            id=reg_id,
+            name="SAM3",
+            url="http://127.0.0.1:18100",
+            state="connected",
+            is_interactive=True,
+            extra_params=state["extra_params"],
+            health_meta=state["health_meta"],
+            error_message=state["error_message"],
+            created_at=now,
+            updated_at=now,
+        )
+
+    def _assoc(pid):
+        enabled = state["assocs"].get(pid)
+        if enabled is None:
+            return None
+        return ProjectAssociationFacts(
+            id=uuid.uuid5(pid, f"assoc:{pool_id}"),
+            project_id=pid,
+            pool_id=pool_id,
+            enabled=enabled,
+            default_variants=None,
+            created_at=now,
+            updated_at=now,
+        )
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def pool_catalog(self):
+            return [
+                SimpleNamespace(
+                    id=pool_id,
+                    enabled=state["pool_enabled"],
+                    legacy_instance_id=reg_id,
+                    created_at=now,
+                    updated_at=now,
+                )
+            ]
+
+        async def pool_for_registry(self, _rid):
+            return (await self.pool_catalog())[0]
+
+        async def pool_members(self, _pid):
+            return [
+                SimpleNamespace(
+                    pool_id=pool_id,
+                    registry_id=reg_id,
+                    traffic_state=state["traffic_state"],
+                    registry=_reg(),
+                )
+            ]
+
+        async def registry_facts(self, _rid):
+            return _reg()
+
+        async def project_backend_catalog(self, pid):
+            return [
+                SimpleNamespace(
+                    project_id=pid,
+                    pool_id=pool_id,
+                    traffic_state=state["traffic_state"],
+                    association=_assoc(pid),
+                    registry=_reg(),
+                )
+            ]
+
+        async def project_pool_catalog(self, pid):
+            return [
+                SimpleNamespace(
+                    pool=(await self.pool_catalog())[0],
+                    member_count=1,
+                    association=_assoc(pid),
+                )
+            ]
+
+        async def project_assoc_for_registry(self, pid, _rid):
+            return _assoc(pid)
+
+        async def list_plugin_removal_jobs(self):
+            return list(state["removal_jobs"])
+
+    async def _fake_project(_db, *, project_id):
+        return projects.get(project_id)
+
+    monkeypatch.setattr(inference_topology_data, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(ml_backend_mod, "get_workspace_project", _fake_project)
+
+    svc = MLBackendService(object())
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    for pid in (proj_old, proj_new):
+        assert await svc.is_enabled(pid, reg_id) is True
+        assert [b.id for b in await svc.list_enabled_for_project(pid)] == [reg_id]
+        avail = await svc.list_available_for_project(pid)
+        assert avail[0][1] is not None and avail[0][1].enabled is True
+        assert (await svc.get_interactive_backend(pid)).id == reg_id
+        assert (await svc.get_tracker_backend(pid, "sam3_video")).id == reg_id
+    assert await svc.is_enabled(proj_pc, reg_id) is False
+    assert await svc.list_enabled_for_project(proj_pc) == []
+    assert state["assocs"] == {}
+
+    state["assocs"][proj_new] = False
+    assert await svc.is_enabled(proj_new, reg_id) is False
+    assert await svc.list_enabled_for_project(proj_new) == []
+    avail_disabled = await svc.list_available_for_project(proj_new)
+    assert avail_disabled[0][1] is not None and avail_disabled[0][1].enabled is False
+    assert await svc.get_interactive_backend(proj_new) is None
+    assert await svc.get_tracker_backend(proj_new, "sam3_video") is None
+
+    state["assocs"][proj_new] = True
+    assert await svc.is_enabled(proj_new, reg_id) is True
+    state["health_meta"] = {
+        "capabilities": {
+            "models": [
+                {
+                    "id": "lidar3d",
+                    "task": "3d_detect",
+                    "supported_inputs": ["point_cloud"],
+                }
+            ],
+            "supported_trackers": ["sam3_video"],
+        }
+    }
+    assert await svc.is_enabled(proj_new, reg_id) is False
+    assert await svc.list_enabled_for_project(proj_new) == []
+    avail_drifted = await svc.list_available_for_project(proj_new)
+    assert avail_drifted[0][1] is not None and avail_drifted[0][1].enabled is False
+    pool_drifted = await svc.list_pools_available_for_project(proj_new)
+    assert pool_drifted[0][2] is not None and pool_drifted[0][2].enabled is False
+    assert await svc.get_interactive_backend(proj_new) is None
+    assert await svc.get_tracker_backend(proj_new, "sam3_video") is None
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    state["health_meta"] = {
+        "capabilities": {
+            "models": [
+                {
+                    "id": "sam3",
+                    "task": "interactive_seg",
+                    "supported_inputs": ["full_image"],
+                }
+            ],
+            "supported_trackers": ["sam3_video"],
+        }
+    }
+    state["assocs"] = {proj_old: True}
+    assert await svc.is_enabled(proj_old, reg_id) is True
+    assert await svc.is_enabled(proj_new, reg_id) is False
+    assert (await svc.get_interactive_backend(proj_old)).id == reg_id
+    assert await svc.get_interactive_backend(proj_new) is None
+    assert (await svc.get_tracker_backend(proj_old, "sam3_video")).id == reg_id
+    assert await svc.get_tracker_backend(proj_new, "sam3_video") is None
+
+
+@pytest.mark.asyncio
+async def test_mask_repair_lock_model_personal_default_and_disable(monkeypatch):
+    """Mask repair lock_model supports personal default without binding and rejects disabled or unauthorized team projects."""
+    from app.services import mask_repair_model
+    from app.services.content_snapshot import ContentError
+
+    project_id = uuid.uuid4()
+    pool_id = uuid.uuid4()
+    backend_id = uuid.uuid4()
+    state = {"native_route_ok": True, "service_enabled": True}
+
+    class _FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def lock_repair_model_rows(self, _pid, _pool_id, _rids):
+            return "backend_unavailable"
+
+        async def lock_native_prediction_route(self, _pid, _pool_id, _rid):
+            return state["native_route_ok"]
+
+    class _FakeMLBackendService:
+        def __init__(self, _db):
+            pass
+
+        async def is_enabled(self, _pid, _rid):
+            return state["service_enabled"]
+
+    monkeypatch.setattr(mask_repair_model, "InferenceTopologyData", _FakeTopology)
+    monkeypatch.setattr(mask_repair_model, "MLBackendService", _FakeMLBackendService)
+    model = {"pool_id": str(pool_id), "backend_id": str(backend_id)}
+    route = {"pool_id": str(pool_id), "instance_id": str(backend_id)}
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    with pytest.raises(ContentError, match="sam_backend_unavailable"):
+        await mask_repair_model.lock_model(object(), project_id, model, route)
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    await mask_repair_model.lock_model(object(), project_id, model, route)
+
+    state["service_enabled"] = False
+    with pytest.raises(ContentError, match="sam_backend_unavailable"):
+        await mask_repair_model.lock_model(object(), project_id, model, route)

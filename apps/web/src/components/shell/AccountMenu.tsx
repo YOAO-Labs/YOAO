@@ -43,6 +43,7 @@ export function AccountMenu() {
     open,
     active: false,
   };
+  const isPersonal = user.edition === "personal";
   const avatar = <UserAvatar user={user} size="sm" />;
   const identity = (
     <div className="flex min-w-0 items-center gap-2.5 px-2 py-1.5">
@@ -50,7 +51,7 @@ export function AccountMenu() {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
         <p className="truncate text-xs text-muted-foreground">
-          {roleLabels[user.role] ?? user.role}
+          {isPersonal ? "个人版" : (roleLabels[user.role] ?? user.role)}
         </p>
       </div>
     </div>

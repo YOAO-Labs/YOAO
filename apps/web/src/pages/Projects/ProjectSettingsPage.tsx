@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { listStyles } from "@/components/ui/listStyles";
 import { PROJECT_STATUS_LABELS } from "@/constants/roles";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useProject } from "@/hooks/useProjects";
 import type { ProjectStatus } from "@/types";
@@ -29,14 +30,16 @@ import {
 export function ProjectSettingsPage() {
   const { id = "", section: routeSection = "" } = useParams<{ id: string; section?: string }>();
   const location = useLocation();
+  const { isPersonal } = usePermissions();
   const { access, capabilities, hasCapability } = useProjectAccess(id);
   const { data: project, isLoading, error, refetch } = useProject(id);
   const isOwner = useIsProjectOwner(project ?? null);
   const superAdmin = access?.access_kind === "super_admin";
   const selected =
     project && isOwner
-      ? getProjectSettingsNavigation(project, superAdmin, location.search, location.pathname)
-          .selected
+      ? getProjectSettingsNavigation(project, superAdmin, location.search, location.pathname, {
+          isPersonal,
+        }).selected
       : undefined;
   const section = selected?.key;
 
@@ -77,7 +80,7 @@ export function ProjectSettingsPage() {
     section === "video-sampling" ||
     section === "rendering" ||
     section === "readiness";
-  const [workbench] = projectWorkbenchEntries(project, capabilities, location);
+  const [workbench] = projectWorkbenchEntries(project, capabilities, location, { isPersonal });
   const WorkbenchIcon = workbench?.role === "reviewer" ? ClipboardCheck : Target;
   const statusLabel = PROJECT_STATUS_LABELS[project.status as ProjectStatus];
 

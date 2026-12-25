@@ -9,10 +9,11 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core.edition_guard import require_team_edition
 from app.deps import require_roles
 from app.db.enums import UserRole
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 PanelName = Literal[
     "throughput_daily",

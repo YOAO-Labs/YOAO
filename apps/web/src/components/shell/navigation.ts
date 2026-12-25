@@ -576,6 +576,7 @@ export function buildSectionTreeItems({
   reviewCount,
   preAnnotatedTotal,
   failedTotal,
+  isPersonal = false,
 }: {
   section: SidebarSection;
   pathname: string;
@@ -584,6 +585,7 @@ export function buildSectionTreeItems({
   reviewCount: number;
   preAnnotatedTotal: number;
   failedTotal: number;
+  isPersonal?: boolean;
 }): SidebarTreeItem[] {
   const cleanPathname = pathname.replace(/\/+$/, "") || "/";
   if (section.id === "plugins") {
@@ -661,6 +663,15 @@ export function buildSectionTreeItems({
     if (dest.page === "annotate") {
       const onAnnotate = Boolean(matchPath({ path: "/annotate", end: false }, cleanPathname));
       const rejectedOnly = params.get("status") === "rejected";
+      if (isPersonal) {
+        return {
+          id: "nav-annotate",
+          label: dest.label,
+          icon: dest.icon,
+          to: dest.path,
+          active: onAnnotate,
+        };
+      }
       return {
         id: "nav-annotate",
         label: dest.label,

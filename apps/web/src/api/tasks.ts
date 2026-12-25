@@ -322,6 +322,37 @@ export interface VideoFrameParams {
 export interface SubmitResponse {
   status: string;
   task_id: string;
+  already_completed?: boolean;
+  version?: number;
+}
+
+const activeTaskLockTokens = new Map<string, string>();
+
+export function setActiveTaskLockToken(taskId: string, token: string | null) {
+  if (token) activeTaskLockTokens.set(taskId, token);
+  else activeTaskLockTokens.delete(taskId);
+}
+
+export function clearActiveTaskLockTokenIfMatches(taskId: string, token: string | null) {
+  if (!token) return;
+  if (activeTaskLockTokens.get(taskId) === token) {
+    activeTaskLockTokens.delete(taskId);
+  }
+}
+
+export function getActiveTaskLockToken(taskId: string): string | undefined {
+  return activeTaskLockTokens.get(taskId);
+}
+
+function withTaskLockHeaders(
+  taskId: string,
+  extra?: Record<string, string>,
+  explicitToken?: string,
+): { headers: Record<string, string> } | undefined {
+  const token = explicitToken ?? activeTaskLockTokens.get(taskId);
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  if (token) headers["X-Task-Lock-Token"] = token;
+  return Object.keys(headers).length > 0 ? { headers } : undefined;
 }
 
 export const tasksApi = {
@@ -640,7 +671,7 @@ export const tasksApi = {
     return apiClient.post<AnnotationResponse>(
       `/tasks/${id}/annotations`,
       body,
-      key === undefined ? undefined : { headers: { "Idempotency-Key": key } },
+      withTaskLockHeaders(id, key === undefined ? undefined : { "Idempotency-Key": key }),
     );
   },
 
@@ -653,7 +684,7 @@ export const tasksApi = {
     apiClient.patch<AnnotationResponse>(
       `/tasks/${taskId}/annotations/${annotationId}`,
       payload,
-      etag ? { headers: { "If-Match": etag } } : undefined,
+      withTaskLockHeaders(taskId, etag ? { "If-Match": etag } : undefined),
     ),
 
   linkAnnotationTrack: (
@@ -667,7 +698,10 @@ export const tasksApi = {
     ),
 
   deleteAnnotation: (taskId: string, annotationId: string) =>
-    apiClient.delete<void>(`/tasks/${taskId}/annotations/${annotationId}`),
+    apiClient.delete<void>(
+      `/tasks/${taskId}/annotations/${annotationId}`,
+      withTaskLockHeaders(taskId),
+    ),
 
   convertVideoTrackToBboxes: (
     taskId: string,
@@ -738,7 +772,17 @@ export const tasksApi = {
     payload: PointCloudTrackOperationRequest & { snapshot_token: string },
   ) => apiClient.post<PointCloudTrackOperationResult>(`/tasks/${taskId}/track-operations`, payload),
 
-  submit: (id: string) => apiClient.post<SubmitResponse>(`/tasks/${id}/submit`),
+  submit: (id: string, opts?: { expectedVersion?: number }) =>
+    apiClient.post<SubmitResponse>(
+      `/tasks/${id}/submit`,
+      undefined,
+      withTaskLockHeaders(
+        id,
+        opts?.expectedVersion !== undefined
+          ? { "X-Task-Expected-Version": String(opts.expectedVersion) }
+          : undefined,
+      ),
+    ),
 
   skip: (
     id: string,
@@ -781,19 +825,29 @@ export const tasksApi = {
 
   acquireLock: (taskId: string) => apiClient.post<TaskLockResponse>(`/tasks/${taskId}/lock`),
 
-  heartbeatLock: (taskId: string) =>
-    apiClient.post<{ status: "renewed"; expire_at: string }>(`/tasks/${taskId}/lock/heartbeat`),
+  heartbeatLock: (taskId: string, lockToken?: string) =>
+    apiClient.post<{ status: "renewed"; expire_at: string }>(
+      `/tasks/${taskId}/lock/heartbeat`,
+      undefined,
+      withTaskLockHeaders(taskId, undefined, lockToken),
+    ),
 
-  releaseLock: (taskId: string) => apiClient.delete<void>(`/tasks/${taskId}/lock`),
+  releaseLock: (taskId: string, lockToken?: string) =>
+    apiClient.delete<void>(
+      `/tasks/${taskId}/lock`,
+      withTaskLockHeaders(taskId, undefined, lockToken),
+    ),
 
-  releaseLockKeepalive: (taskId: string) => {
+  releaseLockKeepalive: (taskId: string, lockToken?: string) => {
     const token = localStorage.getItem("token");
+    const effectiveLockToken = lockToken ?? activeTaskLockTokens.get(taskId);
     return fetch(`/api/v1/tasks/${taskId}/lock`, {
       method: "DELETE",
       keepalive: true,
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(effectiveLockToken ? { "X-Task-Lock-Token": effectiveLockToken } : {}),
       },
     }).catch(() => {});
   },

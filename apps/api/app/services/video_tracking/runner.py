@@ -3468,7 +3468,9 @@ async def _run_tracker_job_claimed(
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError("correction_routing_snapshot_invalid") from exc
             backend = await ml_svc.get_registry(requested_backend_id)
-            if backend is None:
+            if backend is None or not await ml_svc.is_enabled(
+                task.project_id, backend.id
+            ):
                 raise ValueError("correction_backend_missing")
             current_pool_id = await ml_svc.pool_id_for_registry(backend.id)
             if current_pool_id != tracker_pool_id:
@@ -3622,10 +3624,12 @@ async def _run_tracker_job_claimed(
                 )
             tracker_lease = _sel.lease
             selected_backend = await ml_svc.get_registry(_sel.instance_id)
-            if selected_backend is None:
+            if selected_backend is None or not await ml_svc.is_enabled(
+                task.project_id, selected_backend.id
+            ):
                 raise RoutingError(
                     RejectionReason.POOL_UNAVAILABLE,
-                    f"tracker selected missing registry instance {_sel.instance_id}",
+                    f"tracker selected unavailable registry instance {_sel.instance_id}",
                 )
             backend = selected_backend
             if _sel.instance_id is not None:

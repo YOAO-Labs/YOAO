@@ -89,4 +89,16 @@ describe("AccountMenu", () => {
     });
     expect(await screen.findByRole("menuitem", { name: "退出登录" })).toBeVisible();
   });
+
+  it("个人版在头像菜单中展示个人版标识而非团队角色", async () => {
+    const input = userEvent.setup();
+    useAuthStore.getState().setUser({ ...user, role: "super_admin", edition: "personal" });
+    renderAccountMenu();
+    await input.click(screen.getByRole("button", { name: triggerName }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("个人版")).toBeVisible();
+    expect(within(menu).queryByText("超级管理员")).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "个人资料" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "API 密钥" })).toBeVisible();
+  });
 });

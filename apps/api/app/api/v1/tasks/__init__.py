@@ -18,7 +18,6 @@ from app.api.v1.tasks import (
     multicamera_annotations,
     point_cloud_lod,
     predictions,
-    review,
     scene_timeline,
     track_operations,
     video,
@@ -53,7 +52,6 @@ router.include_router(annotations.router, prefix="/tasks")
 router.include_router(ai_masks.router, prefix="/tasks")
 router.include_router(predictions.router, prefix="/tasks")
 router.include_router(lifecycle.router, prefix="/tasks")
-router.include_router(review.router, prefix="/tasks")
 router.include_router(locks.router, prefix="/tasks")
 
 __all__ = [

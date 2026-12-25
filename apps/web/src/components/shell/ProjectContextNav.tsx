@@ -216,7 +216,7 @@ export function ProjectContextNav({
   const location = useLocation();
   const workbenchHeadingId = useId();
   const featureHeadingId = useId();
-  const { role } = usePermissions();
+  const { role, isPersonal } = usePermissions();
   const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
   const area = matchPath("/projects/:id/:area/*", location.pathname)?.params.area;
   const projectQuery = useProject(projectId);
@@ -232,13 +232,16 @@ export function ProjectContextNav({
           access?.access_kind === "super_admin",
           location.search,
           location.pathname,
+          { isPersonal },
         )
       : undefined;
   const current = currentWorkbenchReturnTo(location);
   const base = `/projects/${projectId}`;
 
   const workbenchItems = useMemo<SidebarTreeItem[]>(() => {
-    const entries = project ? projectWorkbenchEntries(project, capabilities, location) : [];
+    const entries = project
+      ? projectWorkbenchEntries(project, capabilities, location, { isPersonal })
+      : [];
     return entries.map(({ role: wbRole, label, to }) => ({
       id: `wb-${wbRole}`,
       label,
@@ -247,7 +250,7 @@ export function ProjectContextNav({
       active: false,
       external: true,
     }));
-  }, [capabilities, location, project]);
+  }, [capabilities, isPersonal, location, project]);
 
   const featureItems = useMemo<SidebarTreeItem[]>(() => {
     if (!project) return [];
@@ -281,7 +284,7 @@ export function ProjectContextNav({
             to: onDm && dmSection === "data" ? current : `${base}/data-manager/data`,
             active: onDm && dmSection === "data",
           },
-          ...(canManage
+          ...(canManage && !isPersonal
             ? [
                 {
                   id: "dm-members",
@@ -464,7 +467,7 @@ export function ProjectContextNav({
     }
 
     return items;
-  }, [area, base, canManage, canRead, current, location, project, projectId, settings]);
+  }, [area, base, canManage, canRead, current, isPersonal, location, project, projectId, settings]);
 
   const { expandedIds, setGroupOpen, toggleGroup, openGroup } =
     useSidebarExpandedGroups(featureItems);

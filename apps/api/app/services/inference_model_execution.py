@@ -152,6 +152,12 @@ class _ModelExecutionGateway(ModelExecutionPort):
                 "Pinned tracker execution requires its existing route scope"
             )
         request, reference = await self._controlled_context(request)
+        from app.services.inference_project_availability import (
+            active_removal_installation_ids,
+            is_registry_available_for_project,
+        )
+        from app.services.project_access import get_workspace_project
+
         data = InferenceTopologyData(self.db)
         authority = RoutingAuthority()
         ledger = None
@@ -159,6 +165,16 @@ class _ModelExecutionGateway(ModelExecutionPort):
         router = None
         scope = self.bound_route
         succeeded = False
+        project_data_type = None
+        removing_ids: set[uuid.UUID] | None = None
+        if request.project_id is not None:
+            project = await get_workspace_project(
+                self.db, project_id=request.project_id
+            )
+            project_data_type = (
+                getattr(project, "data_type", None) if project is not None else None
+            )
+            removing_ids = await active_removal_installation_ids(data)
         try:
             if scope is None:
                 pool = (
@@ -198,6 +214,110 @@ class _ModelExecutionGateway(ModelExecutionPort):
                                 f"No eligible model instance: {reason}",
                             )
                 mode = _router_mode()
+                if request.project_id is not None:
+                    active_removals = removing_ids or set()
+                    if pool is not None and self.installation_trial is None:
+                        pool_members = await data.pool_members(pool.id)
+                        assoc_probe_id = request.requested_registry_id or (
+                            pool_members[0].registry_id if pool_members else None
+                        )
+                        assoc = (
+                            await data.project_assoc_for_registry(
+                                request.project_id, assoc_probe_id
+                            )
+                            if assoc_probe_id is not None
+                            else None
+                        )
+                        assoc_enabled = assoc.enabled if assoc is not None else None
+                        eligible_for_project = [
+                            m.registry_id
+                            for m in pool_members
+                            if is_registry_available_for_project(
+                                association_enabled=assoc_enabled,
+                                pool_enabled=pool.enabled,
+                                traffic_state=m.traffic_state,
+                                project_data_type=project_data_type,
+                                health_meta=m.registry.health_meta,
+                                extra_params=m.registry.extra_params,
+                                error_message=m.registry.error_message,
+                                has_active_removal=m.registry_id in active_removals,
+                            )
+                        ]
+                        if not eligible_for_project or (
+                            request.required_instance_id is not None
+                            and request.required_instance_id not in eligible_for_project
+                        ):
+                            raise RoutingError(
+                                RejectionReason.POOL_NOT_ENABLED,
+                                "Backend is not available for this project",
+                            )
+                        if approved_registry_ids is not None:
+                            allowed_set = set(eligible_for_project)
+                            approved_registry_ids = [
+                                rid
+                                for rid in approved_registry_ids
+                                if rid in allowed_set
+                            ]
+                            if not approved_registry_ids:
+                                raise RoutingError(
+                                    RejectionReason.POOL_NOT_ENABLED,
+                                    "Backend is not available for this project",
+                                )
+                        elif len(eligible_for_project) < len(pool_members):
+                            approved_registry_ids = eligible_for_project
+                    else:
+                        target_id = (
+                            request.required_instance_id
+                            or request.requested_registry_id
+                        )
+                        if target_id is not None:
+                            target_backend = await data.registry_facts(target_id)
+                            target_pool = pool or await data.pool_for_registry(
+                                target_id
+                            )
+                            target_members = (
+                                await data.pool_members(target_pool.id)
+                                if target_pool is not None
+                                else []
+                            )
+                            target_member = next(
+                                (
+                                    m
+                                    for m in target_members
+                                    if m.registry_id == target_id
+                                ),
+                                None,
+                            )
+                            assoc = await data.project_assoc_for_registry(
+                                request.project_id, target_id
+                            )
+                            if (
+                                target_backend is None
+                                or not is_registry_available_for_project(
+                                    association_enabled=(
+                                        assoc.enabled if assoc is not None else None
+                                    ),
+                                    pool_enabled=(
+                                        target_pool.enabled
+                                        if target_pool is not None
+                                        else True
+                                    ),
+                                    traffic_state=(
+                                        target_member.traffic_state
+                                        if target_member is not None
+                                        else None
+                                    ),
+                                    project_data_type=project_data_type,
+                                    health_meta=target_backend.health_meta,
+                                    extra_params=target_backend.extra_params,
+                                    error_message=target_backend.error_message,
+                                    has_active_removal=target_id in active_removals,
+                                )
+                            ):
+                                raise RoutingError(
+                                    RejectionReason.POOL_NOT_ENABLED,
+                                    "Backend is not available for this project",
+                                )
                 if self.installation_trial is not None:
                     pool = None
                 elif pool is None and (
@@ -281,20 +401,63 @@ class _ModelExecutionGateway(ModelExecutionPort):
                     "Plugin installation is not active",
                 )
             member_id = None
+            selected_member = None
+            selected_pool = (
+                await data.pool_reference(scope.pool_id)
+                if scope.pool_id is not None
+                else await data.pool_for_registry(scope.registry_id)
+            )
             if scope.pool_id is not None:
                 members = await data.pool_members(scope.pool_id)
-                member_id = next(
+                selected_member = next(
                     (
-                        member.id
+                        member
                         for member in members
                         if member.registry_id == scope.registry_id
                     ),
                     None,
                 )
+                member_id = selected_member.id if selected_member is not None else None
                 if member_id is None:
                     raise RoutingError(
                         RejectionReason.GENERATION_MISMATCH,
                         "Selected membership is unavailable",
+                    )
+            elif selected_pool is not None:
+                members = await data.pool_members(selected_pool.id)
+                selected_member = next(
+                    (
+                        member
+                        for member in members
+                        if member.registry_id == scope.registry_id
+                    ),
+                    None,
+                )
+            if request.project_id is not None:
+                selected_assoc = await data.project_assoc_for_registry(
+                    request.project_id, scope.registry_id
+                )
+                if not is_registry_available_for_project(
+                    association_enabled=(
+                        selected_assoc.enabled if selected_assoc is not None else None
+                    ),
+                    pool_enabled=(
+                        selected_pool.enabled if selected_pool is not None else True
+                    ),
+                    traffic_state=(
+                        selected_member.traffic_state
+                        if selected_member is not None
+                        else None
+                    ),
+                    project_data_type=project_data_type,
+                    health_meta=backend.health_meta,
+                    extra_params=backend.extra_params,
+                    error_message=backend.error_message,
+                    has_active_removal=scope.registry_id in (removing_ids or set()),
+                ):
+                    raise RoutingError(
+                        RejectionReason.POOL_NOT_ENABLED,
+                        "Selected backend is not available for this project",
                     )
             binding = ModelExecutionRouteBinding(
                 scope.id, request.request_id, scope.capability

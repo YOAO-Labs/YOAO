@@ -82,6 +82,7 @@ interface TopbarProps {
   activeVideoSegmentId?: string | null;
   onSelectVideoSegment?: (segmentId: string | null) => void;
   submitLabel?: string;
+  isPersonal?: boolean;
   onNotificationNavigate?: GuardedNavigate;
 }
 
@@ -155,6 +156,7 @@ export function Topbar({
   activeVideoSegmentId,
   onSelectVideoSegment,
   submitLabel = "提交",
+  isPersonal = false,
   onNotificationNavigate,
 }: TopbarProps) {
   const { resolved, setTheme } = useTheme();
@@ -347,7 +349,7 @@ export function Topbar({
                 />
               </div>
             )}
-            {(task?.assignee || task?.reviewer) && (
+            {!isPersonal && (task?.assignee || task?.reviewer) && (
               <div className="flex shrink-0 items-center gap-2.5 @max-[900px]:hidden">
                 <span className="shrink-0 w-px h-4 bg-border" />
                 <TaskParticipantAvatars task={task} />
@@ -401,7 +403,7 @@ export function Topbar({
                 <span className="@max-[1000px]:hidden">退回</span>
               </Button>
             </>
-          ) : isReview ? (
+          ) : !isPersonal && isReview ? (
             <Button
               variant="primary"
               size="sm"
@@ -442,7 +444,7 @@ export function Topbar({
                 <Icon name="check" size={14} />
                 <span className="@max-[1000px]:hidden">{submitLabel}</span>
               </Button>
-              {onSkip && (
+              {!isPersonal && onSkip && (
                 <Button
                   size="sm"
                   onClick={() => setSkipOpen(true)}

@@ -9,6 +9,7 @@ import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { WizardActionTransition, WizardStepTransition } from "@/components/ui/WizardStepTransition";
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateProject } from "@/hooks/useProjects";
+import { useAuthStore } from "@/stores/authStore";
 import {
   PROJECT_DATA_TYPES,
   defaultEnabledUnits,
@@ -107,7 +108,8 @@ const INITIAL: FormState = {
   copyAnnotationGuide: true,
 };
 
-const STEP_LABELS = ["类型", "类别", "属性", "AI 接入", "数据", "成员"];
+const TEAM_STEP_LABELS = ["类型", "类别", "属性", "AI 接入", "数据", "成员"];
+const PERSONAL_STEP_LABELS = ["类型", "类别", "属性", "AI 接入", "数据"];
 
 const DRAFT_KEY = "create_project_draft_v0_14_4";
 
@@ -221,6 +223,8 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
   const navigate = useNavigate();
   const pushToast = useToastStore((s) => s.push);
   const createProject = useCreateProject();
+  const isPersonal = useAuthStore((s) => s.user?.edition === "personal");
+  const stepLabels = isPersonal ? PERSONAL_STEP_LABELS : TEAM_STEP_LABELS;
 
   const [stepMotion, setStepMotion] = useState<StepMotionState>(INITIAL_STEP_MOTION);
   const step = stepMotion.step;
@@ -442,7 +446,7 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
       width={620}
     >
       <div className={styles.wizard} data-testid="project-wizard">
-        {step !== 7 && <Stepper current={step} />}
+        {step !== 7 && <Stepper current={step} labels={stepLabels} />}
         {templateId && !sourceProjectId && step !== 7 && (
           <div className={styles.copyBanner}>
             <Icon name="book" size={12} />
@@ -478,7 +482,7 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
             direction={stepMotion.direction}
             stepVersion={stepMotion.version}
             focusHeading={stepMotion.navigated}
-            headingText={step === 7 ? "创建完成" : `第 ${step} 步：${STEP_LABELS[step - 1] ?? ""}`}
+            headingText={step === 7 ? "创建完成" : `第 ${step} 步：${stepLabels[step - 1] ?? ""}`}
             autoHeight={step !== 2}
             className={step === 2 ? styles.classesStepHost : undefined}
             paneClassName={step === 2 ? styles.classesStepPane : undefined}
@@ -507,12 +511,16 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
                 setForm={setForm}
                 onNext={(linked) => {
                   void linked;
-                  setStep(6);
+                  if (isPersonal) {
+                    finishWizard(form.datasetIds.length, 0);
+                  } else {
+                    setStep(6);
+                  }
                 }}
               />
             )}
 
-            {step === 6 && created && (
+            {step === 6 && !isPersonal && created && (
               <Step6Members
                 project={created}
                 form={form}
@@ -526,9 +534,10 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
             {step === 7 && created && (
               <Step7Success
                 project={created}
+                isPersonal={isPersonal}
                 summary={{
                   datasets: form.datasetIds.length,
-                  members: form.members.length,
+                  members: isPersonal ? 0 : form.members.length,
                 }}
                 onOpenProject={() => {
                   onClose();
@@ -570,15 +579,15 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
   );
 }
 
-function Stepper({ current }: { current: Exclude<Step, 7> }) {
+function Stepper({ current, labels }: { current: Exclude<Step, 7>; labels: readonly string[] }) {
   const motion = useAppMotion();
   return (
     <ol aria-label="创建项目步骤" className={styles.stepper}>
-      {STEP_LABELS.map((label, index) => {
+      {labels.map((label, index) => {
         const n = index + 1;
         const active = n === current;
         const done = n < current;
-        const isLast = index === STEP_LABELS.length - 1;
+        const isLast = index === labels.length - 1;
         return (
           <li
             key={label}
@@ -605,7 +614,7 @@ function Stepper({ current }: { current: Exclude<Step, 7> }) {
             </span>
             {active && (
               <span className={styles.stepperCount}>
-                第 {n} 步，共 {STEP_LABELS.length} 步
+                第 {n} 步，共 {labels.length} 步
               </span>
             )}
             <span

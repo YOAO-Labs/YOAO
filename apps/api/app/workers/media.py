@@ -56,6 +56,7 @@ def _pyramid_dimensions_from_stage(stage) -> tuple[int, int]:
     import gc
 
     from app.services.image_pyramid import ImagePyramidError, validate_dimensions
+    from app.services.media_process import verified_media_input
     from app.services.storage_access import failure_unsettled, mark_unsettled
 
     try:
@@ -65,19 +66,29 @@ def _pyramid_dimensions_from_stage(stage) -> tuple[int, int]:
 
     image, dimensions, failure = None, None, None
     try:
-        image = pyvips.Image.new_from_file(
-            f"/proc/self/fd/{stage.file.fileno()}",
-            access="sequential",
-            fail_on="error",
-        )
-        width, height = int(image.width), int(image.height)
-        orientation = image.get("orientation") if image.get_typeof("orientation") else 1
-        if type(orientation) is not int or not 1 <= orientation <= 8:
-            raise ImagePyramidError("decode_failed")
-        if orientation in {5, 6, 7, 8}:
-            width, height = height, width
-        validate_dimensions(width, height)
-        dimensions = width, height
+        with verified_media_input(stage) as media_input:
+            try:
+                image = pyvips.Image.new_from_file(
+                    str(media_input.path),
+                    access="sequential",
+                    fail_on="error",
+                )
+                width, height = int(image.width), int(image.height)
+                orientation = (
+                    image.get("orientation") if image.get_typeof("orientation") else 1
+                )
+                if type(orientation) is not int or not 1 <= orientation <= 8:
+                    raise ImagePyramidError("decode_failed")
+                if orientation in {5, 6, 7, 8}:
+                    width, height = height, width
+                validate_dimensions(width, height)
+                dimensions = width, height
+            finally:
+                image = None
+                pyvips.cache_set_max(0)
+                pyvips.cache_set_max_mem(0)
+                pyvips.cache_set_max_files(0)
+                gc.collect()
     except ImagePyramidError as exc:
         failure = ImagePyramidError(exc.code)
         failure.add_note(f"Image probe failed: {type(exc).__name__}")

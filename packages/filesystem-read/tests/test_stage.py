@@ -110,3 +110,166 @@ def test_stop_event_aborts_and_closes_stage(tmp_path):
             directory=tmp_path,
         )
     assert exc.value.code == "content_read_timeout"
+
+
+def test_cross_platform_root_and_relative_path_validation():
+    from yoao_filesystem_read.roots import relative_path, validate_absolute_root
+
+    assert (
+        validate_absolute_root("/data/图片集/batch_1", platform_name="Linux")
+        == "/data/图片集/batch_1"
+    )
+    assert (
+        validate_absolute_root(r"C:\Users\Alice\图片集", platform_name="Windows")
+        == r"C:\Users\Alice\图片集"
+    )
+    assert (
+        validate_absolute_root("D:/datasets/sub", platform_name="Windows")
+        == "D:/datasets/sub"
+    )
+
+    for bad_posix in (
+        "/",
+        "relative/path",
+        "/a/../b",
+        "/a/./b",
+        "/a//b",
+        "/a/b/",
+        "/a\x00b",
+    ):
+        with pytest.raises(FilesystemStorageError) as exc:
+            validate_absolute_root(bad_posix, platform_name="Linux")
+        assert exc.value.code == "invalid_root_spec"
+
+    for bad_win in (
+        r"C:\\",
+        "C:/",
+        r"\\.\C:\data",
+        r"\\?\C:\data",
+        r"\??\C:\data",
+        r"\\server\share\data",
+        r"C:\data:ads",
+        r"C:\data\..\escape",
+        r"C:\data\CON",
+        r"C:\data\nul.txt",
+        "/unix/path",
+        "relative",
+    ):
+        with pytest.raises(FilesystemStorageError) as exc:
+            validate_absolute_root(bad_win, platform_name="Windows")
+        assert exc.value.code == "invalid_root_spec"
+
+    assert (
+        relative_path("批次/照片_01.jpg", platform_name="Windows") == "批次/照片_01.jpg"
+    )
+    for bad_rel in ("sub/file.jpg:zone", "sub/COM1.png", "../escape", "a\\b"):
+        with pytest.raises(FilesystemStorageError) as exc:
+            relative_path(bad_rel, platform_name="Windows")
+        assert exc.value.code == "invalid_relative_path"
+
+
+def test_safe_roots_chinese_long_paths_midpath_swap_and_macos_walk(tmp_path):
+    import os
+    from yoao_filesystem_read import (
+        RootSpec,
+        browse_directory,
+        capture_anchor,
+        content_file,
+        probe_directory,
+        scan_directory,
+    )
+    from yoao_filesystem_read.roots import _open_beneath_macos_walk
+
+    root = tmp_path / "数据集根目录_中文测试"
+    deep = root / "批次_一" / ("子目录_" + "长路径" * 20) / "前视相机"
+    deep.mkdir(parents=True)
+    sample = deep / "样本_001.bin"
+    payload = b"0123456789abcdef-chinese-verified-bytes"
+    sample.write_bytes(payload)
+
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"secret")
+    (deep / "escape.bin").symlink_to(outside)
+    (root / "escape_dir").symlink_to(tmp_path)
+
+    rel_dir = f"批次_一/{'子目录_' + '长路径' * 20}/前视相机"
+    spec = RootSpec("cn_root", str(root))
+    anchor = capture_anchor(spec)
+
+    probe = probe_directory(spec, f"{rel_dir}/样本_001.bin", expected_anchor=anchor)
+    assert probe["ok"] is True
+    assert probe["capabilities"]["list"] == "verified"
+    assert probe["capabilities"]["read"] == "verified"
+    assert probe["capabilities"]["range"] == "verified"
+
+    names, has_more, _ = browse_directory(spec, "", expected_anchor=anchor, limit=10)
+    assert names == ["批次_一"]
+    assert has_more is False
+
+    manifest = scan_directory(spec, rel_dir, expected_anchor=anchor)
+    kinds = {entry["name"]: entry["kind"] for entry in manifest["entries"]}
+    assert kinds == {"escape.bin": "symlink", "样本_001.bin": "file"}
+
+    stage_dir = tmp_path / "stage_state"
+    stage_dir.mkdir(mode=0o700)
+    staged = stage_content(
+        lambda: content_file(spec, rel_dir, "样本_001.bin", expected_anchor=anchor),
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+        expected_size=len(payload),
+        directory=stage_dir,
+    )
+    try:
+        assert staged.size == len(payload)
+        assert staged.file.read() == payload
+    finally:
+        staged.close()
+
+    swap_dir = root / "swap_dir"
+    swap_dir.mkdir()
+    (swap_dir / "item.bin").write_bytes(b"before-swap")
+    with pytest.raises(FilesystemStorageError) as exc:
+        with content_file(spec, "swap_dir", "item.bin", expected_anchor=anchor) as (
+            body,
+            _,
+        ):
+            assert body.read() == b"before-swap"
+            moved = root / "swap_dir_moved"
+            swap_dir.rename(moved)
+            swap_dir.mkdir()
+            (swap_dir / "item.bin").write_bytes(b"before-swap")
+    assert exc.value.code == "source_changed"
+
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fd = _open_beneath_macos_walk(
+            root_fd, f"{rel_dir}/样本_001.bin", directory=False
+        )
+        try:
+            assert os.read(fd, 128) == payload
+        finally:
+            os.close(fd)
+
+        with pytest.raises(FilesystemStorageError) as exc:
+            _open_beneath_macos_walk(root_fd, f"{rel_dir}/escape.bin", directory=False)
+        assert exc.value.code == "symlink_rejected"
+
+        with pytest.raises(FilesystemStorageError) as exc:
+            _open_beneath_macos_walk(root_fd, "escape_dir/outside.bin", directory=False)
+        assert exc.value.code == "symlink_rejected"
+    finally:
+        os.close(root_fd)
+
+
+def test_unsupported_platform_never_falls_back_to_plain_open(monkeypatch, tmp_path):
+    from yoao_filesystem_read import RootSpec, capture_anchor
+    from yoao_filesystem_read import roots as roots_mod
+
+    root = tmp_path / "root"
+    root.mkdir()
+    spec = RootSpec("local", str(root))
+
+    monkeypatch.setattr(roots_mod, "_native", None)
+    monkeypatch.setattr(roots_mod.platform, "system", lambda: "Plan9")
+    with pytest.raises(FilesystemStorageError) as exc:
+        capture_anchor(spec)
+    assert exc.value.code == "safe_open_unsupported"

@@ -5,15 +5,23 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.reference_task_guard import reference_task_guard
 from app.application.task_review import TaskReviewWorkflow
 from app.application.task_workflow_errors import TaskWorkflowError
-from app.deps import get_current_user_id, get_db
+from app.core.edition_guard import require_team_edition
+from app.deps import get_current_user_id, get_db, require_active_task_actor
 from app.schemas.task import ReviewClaimResponse
 from app.services.audit import audit_origin_from_request
 from yoao_workspace_contract.access import ProjectAccess
 from app.api.v1.tasks._shared import require_task_review_write
 
-router = APIRouter()
+router = APIRouter(
+    dependencies=[
+        Depends(require_team_edition),
+        Depends(require_active_task_actor),
+        Depends(reference_task_guard),
+    ]
+)
 
 
 class ReviewAction(BaseModel):

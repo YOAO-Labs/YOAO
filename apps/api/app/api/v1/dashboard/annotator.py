@@ -15,6 +15,7 @@ from app.core.cursor import (
     should_include_total,
     slice_cursor_page,
 )
+from app.core.edition_guard import require_team_edition
 from app.deps import (
     get_current_user,
     get_db,
@@ -678,7 +679,11 @@ async def my_batches(
     )
 
 
-@router.get("/me/performance", response_model=MyPerformance)
+@router.get(
+    "/me/performance",
+    response_model=MyPerformance,
+    dependencies=[Depends(require_team_edition)],
+)
 async def my_performance(
     period: str = Query("4w"),
     db: AsyncSession = Depends(get_db),

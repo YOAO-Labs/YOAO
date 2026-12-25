@@ -418,6 +418,7 @@ function TrainingCreateContent({
   );
   const intentOwnerRef = useRef(intentOwner);
   intentOwnerRef.current = intentOwner;
+  const isPersonal = useAuthStore((state) => state.user?.edition === "personal");
   const hint = params.get("framework");
   const state = useTrainingDraft(
     userId,
@@ -1998,7 +1999,9 @@ function TrainingCreateContent({
               )}
               {datasets.isSuccess && choices.length === 0 && (
                 <p className="mt-4 text-xs text-status-caution">
-                  此任务暂无就绪数据版本，请先在「训练数据」中构建训练包。
+                  {isPersonal
+                    ? "此任务暂无就绪数据版本，请先在「训练数据」中显式选择已完成任务并构建训练包（空样本需单独确认为无目标）。"
+                    : "此任务暂无就绪数据版本，请先在「训练数据」中构建训练包。"}
                 </p>
               )}
               {draft.datasetId && selectedDataset.isSuccess && !validDataset && (

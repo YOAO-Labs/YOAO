@@ -258,59 +258,71 @@ def _parse_ratio(raw: str | None) -> float | None:
 
 def _inspect_video(temporary, check, stop=None, filename: str | None = None):
     """Validate a verified temporary video file via bounded ffprobe; reap subprocess on cancel."""
+    from types import SimpleNamespace
+    from app.services.media_process import (
+        resolve_media_tool,
+        verified_media_input,
+    )
+
     check()
     temporary.flush()
+    temporary.seek(0, os.SEEK_END)
+    stage_size = temporary.tell()
     temporary.seek(0)
-    fd_path = None
-    temp_copy_path = None
-    try:
-        fd = temporary.fileno()
-        candidate = f"/proc/self/fd/{fd}"
-        if os.path.exists(candidate):
-            fd_path = candidate
-    except Exception:
-        fd_path = None
-    if fd_path is None:
-        with tempfile.NamedTemporaryFile(
-            mode="wb", prefix="video-probe-", delete=False
-        ) as dup:
-            temp_copy_path = dup.name
-            while chunk := temporary.read(CHUNK_BYTES):
-                check()
-                dup.write(chunk)
-        temporary.seek(0)
-        fd_path = temp_copy_path
+    if stage_size <= 0:
+        raise ContentError("invalid_video", 415)
 
+    stage_view = SimpleNamespace(file=temporary, size=stage_size)
     proc = None
     try:
-        proc = subprocess.Popen(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-print_format",
-                "json",
-                "-show_format",
-                "-show_streams",
-                fd_path,
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            pass_fds=(temporary.fileno(),) if temp_copy_path is None else (),
-        )
-        stdout_chunks: list[bytes] = []
-        stderr_chunks: list[bytes] = []
-        while True:
-            check()
+        with verified_media_input(stage_view, stop=stop) as media_input:
+            ffprobe_bin = resolve_media_tool("ffprobe")
+            popen_kwargs: dict = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+            }
+            if media_input.pass_fds:
+                popen_kwargs["pass_fds"] = media_input.pass_fds
+            proc = subprocess.Popen(
+                [
+                    ffprobe_bin,
+                    "-protocol_whitelist",
+                    "file",
+                    "-v",
+                    "error",
+                    "-print_format",
+                    "json",
+                    "-show_format",
+                    "-show_streams",
+                    str(media_input.path),
+                ],
+                **popen_kwargs,
+            )
+            stdout_chunks: list[bytes] = []
+            stderr_chunks: list[bytes] = []
             try:
-                out, err = proc.communicate(timeout=0.2)
-                stdout_chunks.append(out)
-                stderr_chunks.append(err)
-                break
-            except subprocess.TimeoutExpired:
-                if stop is not None and stop.is_set():
-                    raise ContentError("content_read_timeout", 504)
-                continue
+                while True:
+                    check()
+                    try:
+                        out, err = proc.communicate(timeout=0.2)
+                        stdout_chunks.append(out)
+                        stderr_chunks.append(err)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if stop is not None and stop.is_set():
+                            raise ContentError("content_read_timeout", 504)
+                        continue
+            finally:
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                if proc is not None:
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
         if proc.returncode != 0:
             raise ContentError("invalid_video", 415)
         try:
@@ -394,17 +406,15 @@ def _inspect_video(temporary, check, stop=None, filename: str | None = None):
             "codec": codec,
             "container": matched_container,
         }
+    except ValueError as exc:
+        code = str(exc)
+        if code == "media_input_stage_quota_exceeded":
+            raise ContentError("snapshot_capacity_exceeded", 429) from None
+        if code == "media_input_stage_cancelled":
+            raise ContentError("content_read_timeout", 504) from None
+        raise ContentError("invalid_video", 415) from None
     except FileNotFoundError:
         raise ContentError("video_probe_failed", 503) from None
-    finally:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        if temp_copy_path is not None:
-            try:
-                os.unlink(temp_copy_path)
-            except OSError:
-                pass
 
 
 def _inspect_pcd(temporary, total_size: int):

@@ -74,15 +74,42 @@ async def freeze_model(db, task, item):
 
 async def lock_model(db, project_id, model, route):
     """Keep enablement and routing identity stable through the short write."""
+    from app.services.inference_project_availability import is_personal_edition
+
     pool_id = uuid.UUID(model["pool_id"]) if model["pool_id"] else None
     if pool_id is None or route is None or route["pool_id"] != str(pool_id):
         raise ContentError("repair_model_changed")
-    status = await InferenceTopologyData(db).lock_repair_model_rows(
+    topology = InferenceTopologyData(db)
+    registry_ids = tuple(
+        dict.fromkeys((uuid.UUID(model["backend_id"]), uuid.UUID(route["instance_id"])))
+    )
+    status = await topology.lock_repair_model_rows(
         project_id,
         pool_id,
-        (uuid.UUID(model["backend_id"]), uuid.UUID(route["instance_id"])),
+        registry_ids,
     )
     if status == "backend_unavailable":
+        if is_personal_edition():
+            admitted = True
+            for reg_id in registry_ids:
+                if not await topology.lock_native_prediction_route(
+                    project_id, pool_id, reg_id
+                ):
+                    admitted = False
+                    break
+            if admitted:
+                service = MLBackendService(db)
+                if all(
+                    [
+                        await service.is_enabled(project_id, reg_id)
+                        for reg_id in registry_ids
+                    ]
+                ):
+                    return
         raise ContentError("sam_backend_unavailable")
     if status != "ready":
         raise ContentError("repair_model_changed")
+    service = MLBackendService(db)
+    for reg_id in registry_ids:
+        if not await service.is_enabled(project_id, reg_id):
+            raise ContentError("sam_backend_unavailable")

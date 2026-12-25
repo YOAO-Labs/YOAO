@@ -20,6 +20,7 @@ from app.core.cursor import (
     should_include_total,
     slice_cursor_page,
 )
+from app.core.edition_guard import require_team_edition
 from app.deps import get_db, require_roles
 from app.db.enums import UserRole
 from app.services.audit_read_relations import audit_event
@@ -48,7 +49,7 @@ from app.services.labeling_core_read_relations import (
     task_row,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _EXPORT_MAX_ROWS = 10_000

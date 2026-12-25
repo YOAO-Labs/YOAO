@@ -283,10 +283,14 @@ async def _backend(db, identifier):
 
 
 async def _pool(db, project_id, registry_id, expected=None):
+    from app.services.ml_backend import MLBackendService
+
     pool_id = await InferenceTopologyData(db).lock_video_prediction_pool(
         project_id, registry_id, _uuid(expected) if expected is not None else None
     )
-    if pool_id is None:
+    if pool_id is None or not await MLBackendService(db).is_enabled(
+        project_id, registry_id
+    ):
         reject("prediction_video_model_changed")
     return str(pool_id)
 

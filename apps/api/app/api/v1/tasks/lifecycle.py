@@ -8,6 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application.task_lifecycle import TaskLifecycleWorkflow
 from app.application.task_submission import TaskSubmissionWorkflow
 from app.application.task_workflow_errors import TaskWorkflowError
+from app.core.edition_guard import (
+    is_personal_edition_active,
+    parse_optional_expected_task_version,
+    parse_optional_task_lock_token,
+    require_team_edition,
+)
 from app.deps import (
     get_current_user_id,
     get_db,
@@ -35,6 +41,15 @@ async def submit_task(
     quality_dispatcher: QualityJobDispatcher = Depends(get_quality_job_dispatcher),
 ):
     try:
+        if is_personal_edition_active():
+            return await TaskLifecycleWorkflow(db).complete_task_personal(
+                task_id,
+                actor_id=actor_id,
+                access=access,
+                origin=audit_origin_from_request(request),
+                lock_token=parse_optional_task_lock_token(request),
+                expected_version=parse_optional_expected_task_version(request),
+            )
         return await TaskSubmissionWorkflow(db).submit_task(
             task_id,
             actor_id=actor_id,
@@ -54,7 +69,10 @@ class SkipTaskRequest(BaseModel):
     note: str | None = None
 
 
-@router.post("/{task_id}/skip")
+@router.post(
+    "/{task_id}/skip",
+    dependencies=[Depends(require_team_edition)],
+)
 async def skip_task(
     task_id: uuid.UUID,
     body: SkipTaskRequest,
@@ -86,7 +104,10 @@ async def skip_task(
         _raise_workflow_error(exc)
 
 
-@router.post("/{task_id}/withdraw")
+@router.post(
+    "/{task_id}/withdraw",
+    dependencies=[Depends(require_team_edition)],
+)
 async def withdraw_task(
     task_id: uuid.UUID,
     request: Request,
@@ -132,7 +153,10 @@ async def reopen_task(
         _raise_workflow_error(exc)
 
 
-@router.post("/{task_id}/accept-rejection")
+@router.post(
+    "/{task_id}/accept-rejection",
+    dependencies=[Depends(require_team_edition)],
+)
 async def accept_rejection(
     task_id: uuid.UUID,
     request: Request,

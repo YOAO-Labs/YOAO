@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.edition_guard import require_team_edition
 from app.deps import get_current_user, get_db
 from app.schemas.invitation import (
     AcceptInvitationRequest,
@@ -20,7 +21,7 @@ from app.services.invitation_service import (
     resolve_invitation_direct,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 
 @router.get("/invitations/{token}", response_model=InvitationResolve)

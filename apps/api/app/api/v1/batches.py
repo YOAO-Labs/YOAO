@@ -14,6 +14,10 @@ from app.core.cursor import (
 )
 from app.schemas.audit import BatchAuditLogOut, BatchAuditLogPage
 from app.services.quality_job_dispatch import QualityJobDispatcher
+from app.core.edition_guard import (
+    is_personal_edition_active,
+    require_team_edition,
+)
 from app.deps import (
     get_quality_job_dispatcher,
     get_db,
@@ -230,7 +234,11 @@ async def _assignment_plan(db, project_id, batch_id, data, *, lock=False):
     )
 
 
-@router.post("/{batch_id}/assignment-preview", response_model=BatchDistributionPreview)
+@router.post(
+    "/{batch_id}/assignment-preview",
+    response_model=BatchDistributionPreview,
+    dependencies=[Depends(require_team_edition)],
+)
 async def preview_batch_assignment(
     project_id: uuid.UUID,
     batch_id: uuid.UUID,
@@ -241,7 +249,11 @@ async def preview_batch_assignment(
     return await _assignment_plan(db, project_id, batch_id, data)
 
 
-@router.post("/{batch_id}/assignment-apply", response_model=BatchOut)
+@router.post(
+    "/{batch_id}/assignment-apply",
+    response_model=BatchOut,
+    dependencies=[Depends(require_team_edition)],
+)
 async def apply_batch_assignment(
     project_id: uuid.UUID,
     batch_id: uuid.UUID,
@@ -321,6 +333,12 @@ async def transition_batch(
     current_user: IdentityActorFacts = Depends(get_current_user),
     access: ProjectAccess = Depends(project_access_for_path),
 ):
+    if is_personal_edition_active() and data.target_status in {
+        BatchStatus.REVIEWING,
+        BatchStatus.APPROVED,
+        BatchStatus.REJECTED,
+    }:
+        require_team_edition()
     svc = BatchService(db)
     batch = await svc.get(batch_id)
     if not batch or batch.project_id != project_id:
@@ -398,7 +416,11 @@ async def transition_batch(
     return _batch_to_out(batch, briefs)
 
 
-@router.post("/{batch_id}/submit-review", response_model=BatchSubmitResult)
+@router.post(
+    "/{batch_id}/submit-review",
+    response_model=BatchSubmitResult,
+    dependencies=[Depends(require_team_edition)],
+)
 async def submit_batch_review(
     project_id: uuid.UUID,
     batch_id: uuid.UUID,
@@ -466,7 +488,11 @@ async def split_batches(
     return [_batch_to_out(b, briefs) for b in batches]
 
 
-@router.post("/distribute-batches", response_model=BatchDistributeResult)
+@router.post(
+    "/distribute-batches",
+    response_model=BatchDistributeResult,
+    dependencies=[Depends(require_team_edition)],
+)
 async def distribute_batches_in_project(
     project_id: uuid.UUID,
     data: ProjectDistributeBatches,
@@ -506,7 +532,11 @@ async def distribute_batches_in_project(
     return summary
 
 
-@router.post("/distribution-preview", response_model=BatchDistributionPreview)
+@router.post(
+    "/distribution-preview",
+    response_model=BatchDistributionPreview,
+    dependencies=[Depends(require_team_edition)],
+)
 async def preview_distribution_in_project(
     project_id: uuid.UUID,
     data: ProjectDistributeBatches,
@@ -529,7 +559,11 @@ async def preview_distribution_in_project(
     )
 
 
-@router.post("/distribution-apply", response_model=BatchDistributeResult)
+@router.post(
+    "/distribution-apply",
+    response_model=BatchDistributeResult,
+    dependencies=[Depends(require_team_edition)],
+)
 async def apply_distribution_in_project(
     project_id: uuid.UUID,
     data: ReviewedBatchDistribution,
@@ -570,7 +604,10 @@ async def apply_distribution_in_project(
     return summary
 
 
-@router.post("/{batch_id}/reject")
+@router.post(
+    "/{batch_id}/reject",
+    dependencies=[Depends(require_team_edition)],
+)
 async def reject_batch(
     project_id: uuid.UUID,
     batch_id: uuid.UUID,
@@ -874,7 +911,11 @@ async def bulk_delete_batches(
     return summary
 
 
-@router.post("/bulk-reassign", response_model=BulkBatchActionResponse)
+@router.post(
+    "/bulk-reassign",
+    response_model=BulkBatchActionResponse,
+    dependencies=[Depends(require_team_edition)],
+)
 async def bulk_reassign_batches(
     project_id: uuid.UUID,
     data: BulkBatchReassign,
@@ -943,7 +984,11 @@ async def bulk_activate_batches(
     return summary
 
 
-@router.post("/bulk-approve", response_model=BulkBatchActionResponse)
+@router.post(
+    "/bulk-approve",
+    response_model=BulkBatchActionResponse,
+    dependencies=[Depends(require_team_edition)],
+)
 async def bulk_approve_batches(
     project_id: uuid.UUID,
     data: BulkBatchApprove,
@@ -973,7 +1018,11 @@ async def bulk_approve_batches(
     return summary
 
 
-@router.post("/bulk-reject", response_model=BulkBatchActionResponse)
+@router.post(
+    "/bulk-reject",
+    response_model=BulkBatchActionResponse,
+    dependencies=[Depends(require_team_edition)],
+)
 async def bulk_reject_batches(
     project_id: uuid.UUID,
     data: BulkBatchReject,
@@ -1032,7 +1081,11 @@ async def bulk_reject_batches(
     return summary
 
 
-@router.get("/{batch_id}/audit-logs", response_model=BatchAuditLogPage)
+@router.get(
+    "/{batch_id}/audit-logs",
+    response_model=BatchAuditLogPage,
+    dependencies=[Depends(require_team_edition)],
+)
 async def list_batch_audit_logs(
     project_id: uuid.UUID,
     batch_id: uuid.UUID,

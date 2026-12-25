@@ -692,6 +692,7 @@ async def enabled_backend(db, project_id, registry_id):
         project_data_type=getattr(project, "data_type", None) if project else None,
         health_meta=backend.health_meta,
         extra_params=backend.extra_params,
+        error_message=getattr(backend, "error_message", None),
         has_active_removal=registry_id in removing_ids,
     )
     if not available:
