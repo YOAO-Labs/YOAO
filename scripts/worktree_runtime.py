@@ -159,6 +159,58 @@ def validate_revisions(
         )
 
 
+class _WorktreeArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise WorktreeError(message, code="invalid_arguments")
+
+
+_VALUE_FLAGS = frozenset(
+    {
+        "--mode",
+        "--scenario",
+        "--redis-backend",
+        "--confirm",
+        "--api-port",
+        "--web-port",
+        "--ready-timeout",
+        "--service",
+        "--lines",
+    }
+)
+
+
+def _extract_cli_context(argv: list[str]) -> tuple[bool, str | None, str | None]:
+    tokens = list(argv)
+    while tokens and tokens[0] == "--":
+        tokens.pop(0)
+    if "--" in tokens:
+        tokens = tokens[: tokens.index("--")]
+    wants_json = "--json" in tokens
+    mode = None
+    command = None
+    skip_next = False
+    for index, token in enumerate(tokens):
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--mode":
+            if index + 1 < len(tokens):
+                mode = tokens[index + 1]
+            skip_next = True
+            continue
+        if token.startswith("--mode="):
+            mode = token.split("=", 1)[1]
+            continue
+        if token in _VALUE_FLAGS:
+            skip_next = True
+            continue
+        if token.startswith("-"):
+            continue
+        if command is None:
+            command = token
+    return wants_json, command, mode
+
+
 def parse_arguments(argv: list[str]):
     argv = list(argv)
     while argv and argv[0] == "--":
@@ -167,7 +219,7 @@ def parse_arguments(argv: list[str]):
     if "--" in argv:
         separator = argv.index("--")
         execute, argv = argv[separator + 1 :], argv[:separator]
-    parser = argparse.ArgumentParser(
+    parser = _WorktreeArgumentParser(
         prog="pnpm dev:worktree --",
         description="独立工作树环境：共享本机 PostgreSQL/MinIO，独立数据库、Redis、bucket 和 worker。",
     )
@@ -775,11 +827,15 @@ def status_report(root: Path, identity: dict, mode: str) -> dict:
     services = None
     api_http = False
     web_http = False
+    if record is not None:
+        try:
+            processes = [
+                {**child, "alive": process_matches(child, str(root))}
+                for child in record.get("children", [])
+            ]
+        except WorktreeError as exc:
+            record_error = record_error or safe_error(exc)
     if running and record is not None:
-        processes = [
-            {**child, "alive": process_matches(child, str(root))}
-            for child in record.get("children", [])
-        ]
         service_path = state_path(root, mode, "services.json")
         if service_path.exists():
             try:
@@ -810,6 +866,10 @@ def status_report(root: Path, identity: dict, mode: str) -> dict:
                 "error": "invalid_record",
             }
     scenario = _scenario_summary(resources)
+    orphaned_processes = (
+        [child for child in processes if child["alive"]] if not running else []
+    )
+    unsettled_consumers = bool(record and record.get("unsettled_consumers"))
     state = "uninitialized" if not manifest_exists else "stopped"
     if running:
         state = (
@@ -817,6 +877,14 @@ def status_report(root: Path, identity: dict, mode: str) -> dict:
             if (services and api_http and web_http) or record.get("command") == "exec"
             else "starting"
         )
+    elif record_error or orphaned_processes or unsettled_consumers:
+        state = "orphaned"
+        if record_error is None:
+            record_error = (
+                "e2e 消费者结算未证明；保留运行记录及资源"
+                if unsettled_consumers
+                else "存在本环境遗留子进程；先诊断和停止，拒绝修改资源"
+            )
     workers = {
         role: (
             record.get(role, "not requested") if running and record else "not requested"
@@ -824,14 +892,24 @@ def status_report(root: Path, identity: dict, mode: str) -> dict:
         for role in _WORKER_ROLES
     }
     next_actions = []
-    if not manifest_exists:
+    if state == "orphaned":
+        next_actions.extend(
+            [
+                f"pnpm dev:worktree -- doctor --mode {mode} --json",
+                f"pnpm dev:worktree -- stop --mode {mode} --json",
+            ]
+        )
+    elif not manifest_exists:
         next_actions.append(f"pnpm dev:worktree -- init --mode {mode}")
     elif not running:
         next_actions.append(f"pnpm dev:worktree -- up --mode {mode} --detach --json")
     else:
         next_actions.append(f"pnpm dev:worktree -- stop --mode {mode}")
     healthy = bool(
-        manifest_exists and not record_error and (not running or state == "running")
+        manifest_exists
+        and not record_error
+        and state != "orphaned"
+        and (not running or state == "running")
     )
     return {
         "schema": CLI_SCHEMA,
@@ -1035,6 +1113,25 @@ def diagnose(backend) -> dict:
                 report["errors"].append(f"{role} 尚未确认注册")
         if any(not child["alive"] for child in report["processes"]):
             report["errors"].append("部分子进程已经退出")
+    elif record is not None:
+        orphaned = []
+        try:
+            orphaned = [
+                {**child, "alive": process_matches(child, str(backend.code_root))}
+                for child in record.get("children", [])
+            ]
+        except WorktreeError as exc:
+            report["errors"].append(f"orphaned_children: {safe_error(exc)}")
+        if any(child["alive"] for child in orphaned):
+            report["processes"] = orphaned
+            report["state"] = "orphaned"
+            report["errors"].append("存在本环境遗留子进程；先诊断和停止，拒绝修改资源")
+            report["next_actions"].append(
+                f"pnpm dev:worktree -- stop --mode {resources['mode']}"
+            )
+        if record.get("unsettled_consumers"):
+            report["state"] = "orphaned"
+            report["errors"].append("e2e 消费者结算未证明；保留运行记录及资源")
     if isinstance(checks.get("session"), dict) and "children" in checks["session"]:
         checks["session"] = {
             key: value for key, value in checks["session"].items() if key != "children"
@@ -2528,23 +2625,13 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except Exception as error:
-        raw_args = sys.argv[1:]
-        wants_json = "--json" in raw_args and (
-            "--" not in raw_args or raw_args.index("--json") < raw_args.index("--")
-        )
+        wants_json, command, mode = _extract_cli_context(sys.argv[1:])
         if wants_json:
-            mode = None
-            command = None
-            if "--mode" in raw_args:
-                idx = raw_args.index("--mode")
-                if idx + 1 < len(raw_args):
-                    mode = raw_args[idx + 1]
-            for token in raw_args:
-                if token == "--":
-                    break
-                if not token.startswith("-") and command is None and token != mode:
-                    command = token
             _print_json(error_envelope(error, command=command, mode=mode))
         else:
             print(f"[dev:worktree] {safe_error(error)}", file=sys.stderr)
-        raise SystemExit(1) from None
+        raise SystemExit(
+            2
+            if isinstance(error, WorktreeError) and error.code == "invalid_arguments"
+            else 1
+        ) from None

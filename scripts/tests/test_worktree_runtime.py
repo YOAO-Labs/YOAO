@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+
+from botocore.exceptions import ClientError
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "apps/api"))
@@ -291,6 +294,304 @@ class WorktreeRuntimeTests(unittest.TestCase):
         ):
             self.assertGreaterEqual(logging.getLogger(name).level, logging.WARNING)
         self.assertGreaterEqual(logging.getLogger("httpx").level, logging.INFO)
+
+    def test_prepare_does_not_recreate_inputs_bucket_already_created_during_upgrade(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            topo = env.topology(root, env.load_identity(root, create=True), "test")
+            backend = resources.LocalResources(topo, _dummy_settings(), code_root=ROOT)
+            created_buckets = []
+            tags = {}
+            versioning = {}
+
+            def head_bucket(Bucket):
+                if Bucket not in tags:
+                    raise ClientError(
+                        {"Error": {"Code": "404", "Message": "Not Found"}},
+                        "HeadBucket",
+                    )
+                return {}
+
+            def create_bucket(Bucket):
+                if Bucket in tags:
+                    raise ClientError(
+                        {
+                            "Error": {
+                                "Code": "BucketAlreadyOwnedByYou",
+                                "Message": "Already owned",
+                            }
+                        },
+                        "CreateBucket",
+                    )
+                created_buckets.append(Bucket)
+                tags[Bucket] = []
+
+            def put_bucket_tagging(Bucket, Tagging):
+                tags[Bucket] = Tagging["TagSet"]
+
+            def get_bucket_tagging(Bucket):
+                return {"TagSet": tags.get(Bucket, [])}
+
+            def get_bucket_versioning(Bucket):
+                return {"Status": versioning.get(Bucket)}
+
+            def put_bucket_versioning(Bucket, VersioningConfiguration):
+                versioning[Bucket] = VersioningConfiguration["Status"]
+
+            fake_s3 = MagicMock()
+            fake_s3.head_bucket.side_effect = head_bucket
+            fake_s3.create_bucket.side_effect = create_bucket
+            fake_s3.put_bucket_tagging.side_effect = put_bucket_tagging
+            fake_s3.get_bucket_tagging.side_effect = get_bucket_tagging
+            fake_s3.get_bucket_versioning.side_effect = get_bucket_versioning
+            fake_s3.put_bucket_versioning.side_effect = put_bucket_versioning
+            backend.s3 = fake_s3
+
+            fake_pg = {
+                "database": None,
+                "runtime_role": None,
+                "worker_roles": {
+                    p: None
+                    for p in (
+                        "jobs-dispatch",
+                        "jobs-publication",
+                        "assets-video",
+                        "assets-image",
+                    )
+                },
+            }
+
+            async def fake_prepare_pg(*_args):
+                return None
+
+            with (
+                patch(
+                    "worktree_resources.migration_graph",
+                    return_value=(["0004"], ["0004"]),
+                ),
+                patch.object(backend, "_inspect_postgres_batch", return_value=fake_pg),
+                patch.object(backend, "_prepare_postgres_batch", fake_prepare_pg),
+                patch.object(backend, "_validate_roles_for_create"),
+                patch.object(backend, "redis_info", return_value=None),
+                patch.object(backend, "start_redis"),
+                patch.object(backend, "environment", return_value={}),
+                patch.object(backend, "revisions", return_value=["0004"]),
+                patch.object(backend, "_finalize_database_grants", fake_prepare_pg),
+                patch("worktree_resources.subprocess.run") as run_mock,
+            ):
+                run_mock.return_value = MagicMock(returncode=0, stdout="", stderr="")
+                backend.prepare(skip_migrations=False, with_fixture_store=False)
+
+            expected = set(topo["buckets"].values())
+            self.assertEqual(set(created_buckets), expected)
+            self.assertEqual(len(created_buckets), len(expected))
+
+    def test_native_redis_info_ignores_unavailable_docker_daemon_for_fresh_and_native_modes(
+        self,
+    ):
+        docker_error = env.WorktreeError(
+            "docker failed", code="docker_failed", detail="cannot connect"
+        )
+        with (
+            patch(
+                "worktree_resources._find_native_redis_binary",
+                return_value="/usr/bin/redis-server",
+            ),
+            patch("worktree_resources.shutil.which", return_value="/usr/bin/docker"),
+            patch("worktree_resources.docker", side_effect=docker_error),
+        ):
+            for mode, redis_backend in (("dev", "native"), ("dev", "auto")):
+                with (
+                    self.subTest(case="fresh", mode=mode, backend=redis_backend),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory).resolve()
+                    topo = env.topology(
+                        root, env.load_identity(root, create=True), mode
+                    )
+                    backend = resources.LocalResources(
+                        topo,
+                        _dummy_settings(),
+                        code_root=ROOT,
+                        redis_backend=redis_backend,
+                    )
+                    self.assertIsNone(backend.redis_info())
+
+            with (
+                self.subTest(case="existing_manifest_without_native_record"),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory).resolve()
+                topo = env.topology(root, env.load_identity(root, create=True), "dev")
+                probe = resources.LocalResources(
+                    topo, _dummy_settings(), code_root=ROOT, redis_backend="native"
+                )
+                env.atomic_json(
+                    env.state_path(root, "dev", "resources.json"), probe.manifest
+                )
+                existing = resources.LocalResources(
+                    topo, _dummy_settings(), code_root=ROOT, redis_backend="native"
+                )
+                with self.assertRaises(env.WorktreeError) as ctx:
+                    existing.redis_info()
+                self.assertEqual(ctx.exception.code, "docker_failed")
+
+            for mode, redis_backend in (("e2e", "auto"), ("dev", "docker")):
+                with (
+                    self.subTest(
+                        case="requires_docker", mode=mode, backend=redis_backend
+                    ),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory).resolve()
+                    topo = env.topology(
+                        root, env.load_identity(root, create=True), mode
+                    )
+                    backend = resources.LocalResources(
+                        topo,
+                        _dummy_settings(),
+                        code_root=ROOT,
+                        redis_backend=redis_backend,
+                    )
+                    with self.assertRaises(env.WorktreeError) as ctx:
+                        backend.redis_info()
+                    self.assertEqual(ctx.exception.code, "docker_failed")
+
+    def test_cli_invalid_arguments_emit_json_error_envelope_and_preserve_help(self):
+        script = str(ROOT / "scripts/worktree_runtime.py")
+        for args, expected_command, expected_mode in (
+            (["--", "up", "--mode", "invalid", "--json"], "up", "invalid"),
+            (["logs", "--lines", "0", "--json"], "logs", None),
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, script, *args],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stderr, "")
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["schema"], runtime.CLI_SCHEMA)
+                self.assertFalse(payload["ok"])
+                self.assertEqual(payload["command"], expected_command)
+                self.assertEqual(payload["mode"], expected_mode)
+                self.assertEqual(payload["error"]["code"], "invalid_arguments")
+
+        help_result = subprocess.run(
+            [sys.executable, script, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(help_result.returncode, 0)
+        self.assertIn("usage:", help_result.stdout)
+
+    def test_status_and_diagnose_report_orphaned_children_when_owner_exited(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            identity = env.load_identity(root, create=True)
+            topo = env.topology(root, identity, "dev")
+            backend = resources.LocalResources(topo, _dummy_settings(), code_root=ROOT)
+            env.atomic_json(
+                env.state_path(root, "dev", "resources.json"), backend.manifest
+            )
+            owner_scope = str((ROOT / "scripts/worktree_runtime.py").resolve())
+            child_record = {
+                "pid": 424242,
+                "role": "supervisor",
+                "start_ticks": 123,
+                "boot_id": runtime._boot_id(),
+                "scope": str(ROOT),
+                "command_hash": "child-hash",
+            }
+            fake_session = {
+                "owner": topo["owner"],
+                "pid": 111111,
+                "start_ticks": 1,
+                "boot_id": runtime._boot_id(),
+                "scope": owner_scope,
+                "command_hash": "owner-hash",
+                "command": "up",
+                "worker_requested": False,
+                "children": [child_record],
+            }
+            env.atomic_json(env.state_path(root, "dev", "run.json"), fake_session)
+
+            def fake_matches(record, scope):
+                return record.get("pid") == 424242 and scope == str(root)
+
+            with patch("worktree_runtime.process_matches", side_effect=fake_matches):
+                status = runtime.status_report(root, identity, "dev")
+            self.assertFalse(status["running"])
+            self.assertEqual(status["state"], "orphaned")
+            self.assertFalse(status["healthy"])
+            self.assertIsNotNone(status["error"])
+            self.assertEqual(len(status["processes"]), 1)
+            self.assertTrue(status["processes"][0]["alive"])
+            self.assertTrue(
+                any("doctor" in action for action in status["next_actions"])
+            )
+            self.assertTrue(any("stop" in action for action in status["next_actions"]))
+            self.assertFalse(any(" up " in action for action in status["next_actions"]))
+
+            backend.s3 = MagicMock()
+            backend.s3.head_bucket.return_value = {}
+            backend.s3.get_bucket_tagging.return_value = {
+                "TagSet": [{"Key": resources.OWNER_TAG, "Value": topo["owner"]}]
+            }
+            backend.s3.get_bucket_versioning.return_value = {"Status": "Enabled"}
+            fake_pg = {
+                "database": {"owner": topo["owner"], "sessions": 0},
+                "runtime_role": None,
+                "worker_roles": {
+                    p: {"owner": topo["owner"], "sessions": 0}
+                    for p in (
+                        "jobs-dispatch",
+                        "jobs-publication",
+                        "assets-video",
+                        "assets-image",
+                    )
+                },
+            }
+
+            def fake_diag_matches(record, scope):
+                return record.get("pid") == 424242 and scope == str(backend.code_root)
+
+            with (
+                patch.object(backend, "_inspect_postgres_batch", return_value=fake_pg),
+                patch.object(
+                    backend,
+                    "redis_info",
+                    return_value={
+                        "owner": topo["owner"],
+                        "running": True,
+                        "port": 6379,
+                        "backend": "native",
+                    },
+                ),
+                patch.object(backend, "revisions", return_value=["0004"]),
+                patch.object(backend, "verify_runtime_login", return_value=True),
+                patch(
+                    "worktree_resources.migration_graph",
+                    return_value=(["0004"], ["0004"]),
+                ),
+                patch("worktree_runtime.session_record", return_value=fake_session),
+                patch(
+                    "worktree_runtime.process_matches", side_effect=fake_diag_matches
+                ),
+                patch("redis.Redis") as redis_mock,
+            ):
+                redis_mock.return_value.__enter__.return_value.ping.return_value = True
+                report = runtime.diagnose(backend)
+            self.assertFalse(report["healthy"])
+            self.assertEqual(report["state"], "orphaned")
+            self.assertTrue(
+                any(child["alive"] for child in report.get("processes", []))
+            )
 
 
 if __name__ == "__main__":

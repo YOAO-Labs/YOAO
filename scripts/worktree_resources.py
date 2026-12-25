@@ -368,6 +368,8 @@ class LocalResources:
         }
         self.target_manifest = self.manifest
         path = state_path(self.root, resources["mode"], "resources.json")
+        self._manifest_existed = path.exists()
+        self._had_native_redis = self._redis_process_path().exists()
         if retire_finished_bootstrap and not path.exists():
             raise WorktreeError("没有已登记的资源清单；拒绝退休或接管")
         if not path.exists() and any(
@@ -1231,18 +1233,34 @@ class LocalResources:
             return "native"
         return "docker"
 
+    def _can_skip_unavailable_docker_redis(self) -> bool:
+        if getattr(self, "_raster_redis_birth_owner", None) is not None:
+            return False
+        configured = getattr(self, "redis_backend", "auto")
+        if configured == "docker":
+            return False
+        if configured == "auto" and self.resources["mode"] not in {"dev", "test"}:
+            return False
+        if _find_native_redis_binary() is None:
+            return False
+        return bool(
+            not getattr(self, "_manifest_existed", False)
+            or getattr(self, "_had_native_redis", False)
+        )
+
     def redis_info(self) -> dict | None:
         native = self._native_redis_info()
         if native is not None:
             return native
-        configured = getattr(self, "redis_backend", "auto")
-        if (
-            getattr(self, "_raster_redis_birth_owner", None) is None
-            and configured in {"native", "auto"}
-            and shutil.which("docker") is None
-            and _find_native_redis_binary() is not None
-        ):
-            return None
+        if self._can_skip_unavailable_docker_redis():
+            if shutil.which("docker") is None:
+                return None
+            try:
+                return self._docker_redis_info()
+            except WorktreeError as exc:
+                if exc.code in {"docker_unavailable", "docker_failed"}:
+                    return None
+                raise
         return self._docker_redis_info()
 
     def inspect_buckets(self) -> dict[str, dict | None]:
@@ -1632,6 +1650,7 @@ class LocalResources:
             **handle,
         }
         atomic_json(self._redis_process_path(), record)
+        self._had_native_redis = True
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if process.poll() is not None:
@@ -2178,11 +2197,13 @@ class LocalResources:
             atomic_json(path, self.manifest)
         previous_manifest = json.dumps(self.manifest, sort_keys=True)
         self.upgrade_training_bucket()
-        self.upgrade_inputs_bucket()
+        inputs_bucket = self.upgrade_inputs_bucket()
         if json.dumps(self.manifest, sort_keys=True) != previous_manifest:
             buckets = self.inspect_buckets()
             inventory["buckets"] = buckets
             validate_inventory(self.resources, inventory)
+        else:
+            buckets[inputs_bucket] = {"owner": self.resources["owner"]}
         atomic_json(path, self.manifest)
         asyncio.run(self._prepare_postgres_batch(pg_state))
         raster_owner = getattr(self, "_raster_redis_birth_owner", None)
@@ -2401,39 +2422,40 @@ class LocalResources:
         if state.get("Status") != "Enabled":
             raise WorktreeError(f"bucket {bucket} 必须启用 versioning")
 
-    def upgrade_inputs_bucket(self) -> None:
+    def upgrade_inputs_bucket(self) -> str:
         """Explicit prepare step: upgrade a legacy 8/9-bucket mode to 10 buckets."""
         self._require_preparation_allowed()
         target = self.target_manifest
         intermediate = _without_buckets(target, "MINIO_INPUTS_BUCKET")
         if self.manifest == target:
-            self._ensure_inputs_bucket()
+            bucket = self._ensure_inputs_bucket()
             state_path(
                 self.root, self.resources["mode"], "inputs-bucket-upgrade.json"
             ).unlink(missing_ok=True)
-            return
+            return bucket
         path = state_path(self.root, self.resources["mode"], "resources.json")
         saved = read_state(path)
         if saved == target:
             self.manifest = saved
             self.resources = saved["resources"]
-            self._ensure_inputs_bucket()
+            bucket = self._ensure_inputs_bucket()
             state_path(
                 self.root, self.resources["mode"], "inputs-bucket-upgrade.json"
             ).unlink(missing_ok=True)
-            return
+            return bucket
         if saved != self.manifest:
             raise WorktreeError("资源清单在准备期间变化；请重新检查环境")
         if self.manifest != intermediate:
             raise WorktreeError("输入 bucket 升级必须从已核验的旧资源清单开始")
         validate_inventory(self.resources, self.inspect())
-        self._ensure_inputs_bucket()
+        bucket = self._ensure_inputs_bucket()
         atomic_json(path, target)
         self.manifest = target
         self.resources = target["resources"]
         state_path(
             self.root, self.resources["mode"], "inputs-bucket-upgrade.json"
         ).unlink(missing_ok=True)
+        return bucket
 
     def stop_redis(self) -> None:
         observed = self.redis_info()
