@@ -52,11 +52,13 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- 新增统一本地开发环境引导命令 `pnpm setup:dev`（`scripts/dev-bootstrap.py`）与宿主机启停快捷命令（`pnpm dev:host:up` / `dev:host:status` / `dev:host:down`）：默认采用无 Docker 的本机直连模式（`--mode host`），自动校验前置工具、初始化 `TrackEval` 与 `Plugin-SDK` wheel、对齐 Python 3.12 同步 API/SDK 环境、初始化密钥与 6 个 PostgreSQL 受限角色并生成 `yoao-host.py` 配置；同时支持 `--mode compose` 兼容 Docker Compose 开发栈。
 - 工作台新增交互模式预设选择、路由绑定与会话隔离（同步更新 `YOAO-Docs`）：标注员可在左侧 `ToolDock`「AI 预设」子菜单或 `InteractiveToolBar`「模式预设」选择器中选用推理后端声明的 `ui_modes[]`（如 SAM3「框选分割」），在当前项目内原子绑定声明后端、模式、目标模型、提示工具、临时参数与有效输出几何，候选继续走原生确认与撤销/重做流程；按图片/视频、原生 Mask 精修前提与 Exemplar 实际输出形态动态筛选可见预设；参数遵循「Schema 默认 < 个人偏好 < 预设默认 < 预设内临时编辑」四层覆盖，支持「恢复预设默认」与退出预设后原样恢复个人偏好；切换预设/有效参数、后端停用、能力失效或切换项目时立即递增会话代次并作废在途请求与旧候选（即便同后端同模型也丢弃迟到响应），后端不可用或失去目标模型时安全退出并提示而不静默回退；托管单色 SVG 图标以 `mask-image` + `currentColor` 渲染并带失败回退，`suggested_hotkey` 仅在无冲突时生效。
 - 推理插件 `/setup` 新增受执行能力约束的可执行交互预设 `ui_modes[]`（同步更新 `Plugin-SDK`、`YOAO-Plugins` 的 SAM3 `sam3-box-polygon` 预设与 `YOAO-Docs`）：单后端最多 16 条严格契约模式，平台在 `/setup`、`/capabilities`、`POST /capabilities/refresh` 与健康快照复用同一规范化路径，仅放行指向当前响应中已声明交互分割模型且满足提示族、必需输入、几何输出及参数约束的预设，越界或无效条目以结构化 `warnings[]` 排除且不阻断普通模型能力；`icon.kind="plugin_svg"` 仅允许已安装插件引用经核验的制品自有单色 SVG 并解析为同源托管 `icon_url`，`ui_modes[]` 不参与服务池能力指纹计算。
 
 ### Changed
 
+- 移除仓库内 `config/ssh/` 模板目录，Compose 改为通过可选环境变量 `SSH_KNOWN_HOSTS_FILE`（如指向本机 `~/.ssh/known_hosts`，留空默认只读挂载 `/dev/null`）注入 `/root/.ssh/known_hosts`，避免首次启动误建 root 属主目录；同时合并 `docker-compose.yml` 中 9 个 Celery/Beat 服务共用 `${YOAO_API_IMAGE:-yoao-api:local}`，为 `scripts/ci/fetch-python-artifacts.py` 补充默认官方 `Plugin-SDK` 清单 URL，并在 `pnpm-workspace.yaml` 显式声明 `onlyBuiltDependencies` / `ignoredBuiltDependencies`。
 - 插件市场、详情抽屉、项目管理员实例页与超管实例表统一展示平台核验托管图标（或内置通知驱动随包图标），并清理 13 个旧静态 `/plugin-icons/` 复制文件与 `sync:official-plugins` 脚本：未同步或离线首次打开时，已安装/随包插件优先展示制品自带托管图标，其余缺省或加载失败安全回退分类图标；已安装实例（含无市场卡片的纯包安装）严格绑定自身安装制品图标，目录升级不篡改旧实例展示。
 - 插件图标统一升级为清单契约与平台内容寻址托管（Alembic 迁移 `0003`）：四类扩展点（`inference`、`trainer`、`format_adapter`、`theme`）清单 `yoao-extension-manifest/v1` 统一校验包内相对路径 `icon`（仅允许 `.png`/`.webp`/`.svg`，拒绝绝对路径、URL、路径穿越与符号链接越界），所有 13 个官方插件补齐清单声明与随包/OCI 制品交付；平台新增禁用 DTD 的严格 XML/魔数清洗与 PostgreSQL 内容寻址托管端点 `GET /api/v1/plugins/icons/{sha256}.{ext}`（不可变缓存、`nosniff` 与沙箱 CSP 头）及 `POST /api/v1/admin/plugins/icons`；官方目录、第三方自定义目录、个人主题偏好、安装状态、可管理实例及各域管理投影统一返回按制品身份绑定的 `icon_url`（无包直连推理实例使用分类图标），存量 `icon_data_url` 在升级迁移及首次目录读取时自动重新清洗转换，不再在目录列表中内联 Base64 图标数据。
 - 优化工作台「单图 / 单帧 AI」与「视频追踪」两个 Dockview 面板的布局、可访问性与信息层级：统一采用「紧凑上下文条 + 扁平可滚动分区 + 底部固定主操作栏」三段式骨架，移除与 Dockview 标签栏重复的内部标题和关闭按钮；「单图 / 单帧 AI」顶部直接展示可用模型服务并支持多后端原地切换，待审阅阶段直接露出置信度阈值与批量采纳控件，不可用原因改为可见说明文本而非禁用按钮 `title`，同时修复提示词输入框边框与进度条轨道对比度；「视频追踪」移除停靠态 `role="dialog"` 与全局 Escape 误关，合并重复的范围摘要，全部下拉框统一复用 `NativeSelect`，统一图标与几何术语并补充错误恢复指引，同时放宽两个 AI 面板的预设停靠宽度以适配窄屏工作区。

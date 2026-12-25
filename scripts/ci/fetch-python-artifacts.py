@@ -104,6 +104,10 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
 PLUGIN_MANIFEST_SHA256 = (
     "49025b462c64d58b38a637b1af15f6d646c6af4de412743cb8398801f3f55f0f"
 )
+DEFAULT_PLUGIN_MANIFEST_URL = (
+    "https://github.com/YOAO-Labs/Plugin-SDK/releases/download/"
+    "v0.1.0-rc.20261224/manifest.json"
+)
 
 
 def stage_plugin_sdk(output, cache_from=None, *, release_manifest=None):
@@ -180,7 +184,8 @@ if __name__ == "__main__":
             output,
             args.cache_from,
             release_manifest=args.plugin_manifest
-            or os.environ.get("YOAO_INFERENCE_MANIFEST"),
+            or os.environ.get("YOAO_INFERENCE_MANIFEST")
+            or DEFAULT_PLUGIN_MANIFEST_URL,
         )
     for wheel in wheels:
         print(wheel.resolve())

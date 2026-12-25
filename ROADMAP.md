@@ -20,6 +20,10 @@
   - **F12 Runner 上线判定**：`yoao-init.py` 以目标 API 收到匹配 `deployment` 与 `runner_id` 的新鲜认证心跳为准判定 Runner 上线（结合 W2-K 凭据体系核对），不以 `systemctl is-active` 替代。
   - **F14 训练执行器 SIGTERM 日志持久化**：执行器关机时持久化全部超过 500 条的未确认试训日志批次并在重启后按 `acked_log_seq` 顺序补发，确认终态与进程退出后再清理。
 
+### 远端节点与开发体验
+
+- **从本机 `~/.ssh/config` 导入远端主机候选**：在单人本机模式（`YOAO_EDITION=personal`）或 CLI / 桌面端「添加远端计算节点」流程中，支持白名单只读解析宿主机 `~/.ssh/config` 的安全字段（`Host`、`HostName`、`Port`、`User`），显式忽略 `ProxyCommand`、`LocalCommand`、`IdentityFile` 与 `StrictHostKeyChecking` 等指令；仅作候选预填，主机指纹核验与受限专用 Ed25519 密钥签发仍沿用平台现有一次配对契约，不向服务端或后台 Worker 暴露个人私钥。
+
 ## 待验收
 
 ### CI 与发布

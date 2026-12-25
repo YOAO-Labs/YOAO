@@ -4,7 +4,11 @@
 
 ## 启动
 
-- **主 checkout**：新环境按[本地冷启动](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-cold-start)依次准备基础设施、数据库迁移和受限角色，再启动 API、Web 和 worker。不要直接启动未授权的 worker。
+- **本机无 Docker 直连（推荐主检出首次搭建）**：宿主机安装 PostgreSQL 16+、Redis 7+、S3 兼容服务（`rustfs` / `minio` / `seaweedfs`）、`ffmpeg`、`libvips` 与 Linux `bubblewrap`（也可免 `sudo` 通过 `pixi` + 静态 `rustfs` 装到 `~/.local/share/yoao-dev-infra/`），然后执行：
+  - `pnpm setup:dev -- --check-only` 检查宿主机依赖；
+  - `pnpm setup:dev` 自动完成 `TrackEval` 子模块、`Plugin-SDK` wheel、`apps/api` 与 `packages/python-sdk` 虚拟环境（默认对齐 Python 3.12）、前端依赖与 `codegen`、`scripts/ops/yoao-init.py` 凭据初始化、本机 PG/Redis/S3 启动、Alembic 迁移、6 个受限 PG 角色授权及 `scripts/ops/yoao-host.py configure`；
+  - `pnpm dev:host:up` / `pnpm dev:host:status` / `pnpm dev:host:down` 管理宿主机 API、Celery Worker 与 Beat；另开终端运行 `pnpm dev:web`（端口被占用时可指定 `PORT=3002 pnpm dev:web`）。
+- **Docker Compose 开发模式**：运行 `pnpm setup:dev -- --mode compose` 完成基础设施、凭据与受限角色初始化，再执行 `docker compose up -d --build --wait`（9 个 Celery/Beat 服务共享镜像 `${YOAO_API_IMAGE:-yoao-api:local}`；如需在容器内复用宿主机 SSH `known_hosts`，在 `.env` 设置 `SSH_KNOWN_HOSTS_FILE=~/.ssh/known_hosts`，默认以只读 `/dev/null` 拒绝未知主机）。也可按[本地冷启动](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-cold-start)手工操作。不要直接启动未授权的 worker。
 - **局域网工作台**：主检出的 systemd Web 服务在 3000 端口读取预编译资源。首次启动前或更新前端后运行 `pnpm --filter web build:lan`。需要热更新时可另用 `PORT=3001 pnpm dev:web`。
 - **独立工作树**：完成 setup 后，在工作树根目录运行 `pnpm dev:worktree`。需要后台任务时运行 `pnpm dev:worktree -- up --with-worker`。诊断使用 `pnpm dev:worktree -- doctor`，端口以启动器实际输出为准。见[工作树隔离与清理](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/worktree-environments)。
 - **演示数据**：按[演示数据与训练夹具](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev)准备。先核对数据库和对象存储，自动化测试使用独立测试库。

@@ -3,6 +3,10 @@
   "private": true,
   "scripts": {
     "prepare": "bash scripts/ops/install-git-hooks.sh",
+    "setup:dev": "python3 scripts/dev-bootstrap.py",
+    "dev:host:up": "apps/api/.venv/bin/python scripts/ops/yoao-host.py --config \"${YOAO_HOST_CONFIG:-$HOME/.local/share/yoao-dev/host/runtime.json}\" up --compact",
+    "dev:host:down": "apps/api/.venv/bin/python scripts/ops/yoao-host.py --config \"${YOAO_HOST_CONFIG:-$HOME/.local/share/yoao-dev/host/runtime.json}\" down",
+    "dev:host:status": "apps/api/.venv/bin/python scripts/ops/yoao-host.py --config \"${YOAO_HOST_CONFIG:-$HOME/.local/share/yoao-dev/host/runtime.json}\" status",
     "dev:worktree": "node scripts/dev-worktree.mjs",
     "dev:web": "pnpm --filter web dev",
     "build:web": "pnpm --filter web build",

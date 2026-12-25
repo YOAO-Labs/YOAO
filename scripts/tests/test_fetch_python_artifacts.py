@@ -118,6 +118,16 @@ class ArtifactIntegrityTests(unittest.TestCase):
             ARTIFACTS.fetch("", "", self.output)
         self.assertFalse(self.output.exists())
 
+    def test_default_plugin_manifest_url_is_defined(self):
+        self.assertTrue(
+            ARTIFACTS.DEFAULT_PLUGIN_MANIFEST_URL.startswith(
+                "https://github.com/YOAO-Labs/Plugin-SDK/releases/download/"
+            )
+        )
+        self.assertTrue(
+            ARTIFACTS.DEFAULT_PLUGIN_MANIFEST_URL.endswith("/manifest.json")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

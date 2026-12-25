@@ -787,6 +787,8 @@ def build_host_service_plan(
             "worker",
             "-l",
             "info",
+            "-n",
+            f"{group.service_name}@%h",
             "-Q",
             ",".join(group.queues),
             f"--concurrency={concurrency}",

@@ -112,6 +112,20 @@ x-assets-source-cleanup-secret: &assets-source-cleanup-secret
   bind:
     create_host_path: false
 
+x-ssh-known-hosts-secret: &ssh-known-hosts-secret
+  type: bind
+  source: ${SSH_KNOWN_HOSTS_FILE:-/dev/null}
+  target: /root/.ssh/known_hosts
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-api-image: &api-image
+  image: ${YOAO_API_IMAGE:-yoao-api:local}
+  build:
+    context: .
+    dockerfile: infra/docker/Dockerfile.api
+
 x-worker-health: &worker-health
   test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME -t 10"]
   interval: 30s
@@ -177,9 +191,7 @@ services:
       retries: 5
 
   celery-worker-maintenance:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q maintenance --concurrency=1 --prefetch-multiplier=1
     environment:
       <<: [*celery-env, *assets-source-read-env, *assets-source-write-env]
@@ -221,9 +233,7 @@ services:
         condition: service_healthy
 
   celery-worker:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q default,media,cleanup,audit --concurrency=4
     environment:
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
@@ -291,7 +301,7 @@ services:
           create_host_path: false
       - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
       - ${YOAO_DATA_DIR:-./data}/capabilities/notification:/run/yoao/notification:ro
-      - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
+      - *ssh-known-hosts-secret
       - ./apps/api:/app
       - /app/.venv
       - type: bind
@@ -313,9 +323,7 @@ services:
         condition: service_healthy
 
   celery-worker-image-pyramid:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q image-pyramid --concurrency=1 --prefetch-multiplier=1 --max-memory-per-child=1572864
     environment:
       <<: [*celery-env, *assets-celery-image-env, *assets-source-read-env, *assets-source-write-env]
@@ -365,9 +373,7 @@ services:
         condition: service_healthy
 
   celery-worker-gpu-control:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q gpu.control --concurrency=1 --prefetch-multiplier=1
     environment:
       <<: *celery-env
@@ -414,9 +420,7 @@ services:
         condition: service_healthy
 
   celery-worker-gpu:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q ml,gpu --concurrency=${CELERY_GPU_CONCURRENCY:-2}
     environment:
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
@@ -453,7 +457,7 @@ services:
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
       - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
-      - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
+      - *ssh-known-hosts-secret
       - ./apps/api:/app
       - /app/.venv
       - type: bind
@@ -479,9 +483,7 @@ services:
         condition: service_healthy
 
   celery-worker-cpu:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q ml.cpu --concurrency=${CELERY_CPU_CONCURRENCY:-4}
     environment:
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
@@ -513,7 +515,7 @@ services:
       - *assets-source-cleanup-secret
       - *jobs-publication-secret
       - ${YOAO_DATA_DIR:-./data}/analytics:/var/lib/yoao/analytics
-      - ./config/ssh/known_hosts:/root/.ssh/known_hosts:ro
+      - *ssh-known-hosts-secret
       - ./apps/api:/app
       - /app/.venv
     healthcheck:
@@ -533,9 +535,7 @@ services:
         condition: service_healthy
 
   celery-worker-export:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app worker -l info -Q export --concurrency=2
     environment:
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql+asyncpg://user:pass@postgres:5432/annotation}
@@ -585,9 +585,7 @@ services:
         condition: service_healthy
 
   celery-worker-jobs-recovery:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command:
       - /bin/sh
       - -ec
@@ -623,9 +621,7 @@ services:
         condition: service_healthy
 
   celery-beat:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile.api
+    <<: *api-image
     command: celery -A app.workers.celery_app beat -l info --schedule=/tmp/celerybeat-schedule
     environment:
       <<: *celery-env

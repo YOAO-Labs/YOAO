@@ -89,8 +89,17 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 
 ## 快速开始
 
-前置依赖：`Node.js >= 22` · `pnpm >= 10` · `Python >= 3.11` · `uv` · `Docker Compose`。
+前置依赖：`Node.js >= 22` · `pnpm >= 10`（或启用 `corepack`）· `Python 3.11 / 3.12` · `uv` · `ffmpeg` · `libvips`（宿主机直接处理大图金字塔时需要）· Linux `bubblewrap`（`bwrap`，用于宿主机 Worker 凭据隔离）。
 
+- **本机无 Docker 直连安装（默认）**：准备本机 PostgreSQL 16+、Redis 7+ 与 S3 兼容服务（`rustfs`、`minio` 或 `seaweedfs`），运行：
+
+```bash
+pnpm setup:dev          # 检查前置工具、初始化 TrackEval 与 Plugin-SDK、同步依赖、拉起本机 PG/Redis/S3、执行迁移与受限角色授权并生成 yoao-host 配置
+pnpm dev:host:up        # 通过 scripts/ops/yoao-host.py 在宿主机拉起 API (:8000)、Celery Worker 与 Beat
+pnpm dev:web            # 启动 Vite 开发服务器（默认 :3000，端口被占用时可加 PORT=3002）
+```
+
+- **Docker Compose 开发模式（可选）**：需安装 `Docker Compose v2`。执行 `pnpm setup:dev -- --mode compose`，随后运行 `docker compose up -d --build --wait`。
 - **本地开发环境**：[首次搭建](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev) · [开发命令速查](./DEV.md)
 - **私有化与局域网部署**：[部署与运维文档](https://yoao-labs.github.io/YOAO-Docs/ops/)（默认进程与可选核心模块见[核心模块边界与按需部署](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment)）
 - **本地预览文档站**：在独立的 [YOAO-Docs](https://github.com/YOAO-Labs/YOAO-Docs) 仓库根目录执行：
