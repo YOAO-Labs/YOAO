@@ -94,7 +94,7 @@ Prerequisites: `Node.js >= 22` · `pnpm >= 10` (or `corepack`) · `Python 3.11 /
 - **Docker-free direct host install (default)**: requires local PostgreSQL 16+, Redis 7+, and an S3-compatible server (`rustfs`, `minio`, or `seaweedfs`). Run:
 
 ```bash
-pnpm setup              # checks tools, syncs deps, starts local PG/Redis/S3, migrates DB, grants restricted roles, configures yoao-host
+pnpm setup              # checks tools, syncs deps, starts local PG/Redis/S3, migrates DB, grants restricted roles, bootstraps default dev admin (admin / 123456), configures yoao-host
 pnpm dev:up             # starts host API (:8000), Celery workers, and Beat via scripts/ops/yoao-host.py
 pnpm dev:web            # starts Vite dev server (:3000; pass PORT=3002 if occupied)
 ```

@@ -26,6 +26,9 @@ DEFAULT_MIGRATION_USER = "user"
 DEFAULT_MIGRATION_PASSWORD = "pass"
 DEFAULT_S3_ACCESS_KEY = "minioadmin"
 DEFAULT_S3_SECRET_KEY = "minioadmin"
+DEFAULT_ADMIN_EMAIL = "admin"
+DEFAULT_ADMIN_PASSWORD = "123456"
+DEFAULT_ADMIN_NAME = "超级管理员"
 PREFERRED_PYTHONS = ("3.12", "3.11")
 
 RESTRICTED_ROLES: tuple[str, ...] = (
@@ -309,6 +312,84 @@ def update_env_file(env_path: Path, updates: Mapping[str, str]) -> None:
             output.append(f"{key}={value}")
     env_path.write_text("\n".join(output) + "\n", encoding="utf-8")
     os.chmod(env_path, 0o600)
+
+
+def read_env_value(env_path: Path, key: str) -> str | None:
+    if not env_path.is_file():
+        return None
+    prefix = f"{key}="
+    value: str | None = None
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(prefix):
+            value = line[len(prefix) :].strip().strip("\"'")
+    return value
+
+
+def ensure_default_admin(
+    *,
+    api_python: Path,
+    database_url: str,
+    env: Mapping[str, str],
+    email: str | None = None,
+    password: str | None = None,
+    name: str | None = None,
+    environment: str | None = None,
+) -> dict[str, str]:
+    resolved_email = (
+        (
+            email
+            if email is not None
+            else (env.get("ADMIN_EMAIL") or DEFAULT_ADMIN_EMAIL)
+        )
+        .strip()
+        .lower()
+    )
+    resolved_password = (
+        password
+        if password is not None
+        else (env.get("ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD)
+    )
+    resolved_name = (
+        name if name is not None else (env.get("ADMIN_NAME") or DEFAULT_ADMIN_NAME)
+    ).strip()
+
+    if not resolved_email or not resolved_password or not resolved_name:
+        raise ValueError("Default admin email, password, and name must be non-empty.")
+
+    effective_env = (environment or env.get("ENVIRONMENT") or "").strip().lower()
+    if (
+        effective_env == "production"
+        and resolved_email == DEFAULT_ADMIN_EMAIL
+        and resolved_password == DEFAULT_ADMIN_PASSWORD
+    ):
+        raise RuntimeError(
+            "Refusing to inject weak default admin/123456 when ENVIRONMENT=production. "
+            "Pass --skip-admin or set explicit ADMIN_EMAIL and ADMIN_PASSWORD."
+        )
+
+    proc_env = {
+        **env,
+        "DATABASE_URL": database_url,
+        "ADMIN_EMAIL": resolved_email,
+        "ADMIN_PASSWORD": resolved_password,
+        "ADMIN_NAME": resolved_name,
+    }
+    proc = subprocess.run(
+        [str(api_python), "-m", "scripts.bootstrap_admin"],
+        cwd=REPO_ROOT / "apps" / "api",
+        env=proc_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    stdout = proc.stdout.strip()
+    if stdout:
+        print(stdout, file=sys.stderr)
+    if "already exists" in stdout:
+        return {"status": "existing", "email": resolved_email}
+    if "created super_admin" in stdout:
+        return {"status": "created", "email": resolved_email}
+    raise RuntimeError(f"Unexpected bootstrap_admin output: {stdout or proc.stderr}")
 
 
 def write_secret_file(directory: Path, filename: str, value: str) -> Path:
@@ -839,6 +920,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--s3-console-port", type=int, default=9001)
     parser.add_argument("--api-port", type=int, default=8000)
     parser.add_argument("--skip-infra-start", action="store_true")
+    parser.add_argument("--skip-admin", action="store_true")
+    parser.add_argument("--admin-email", default=None)
+    parser.add_argument("--admin-password", default=None)
+    parser.add_argument("--admin-name", default=None)
     parser.add_argument("--skip-js", action="store_true")
     parser.add_argument("--skip-python", action="store_true")
     parser.add_argument("--no-compact", action="store_true")
@@ -975,6 +1060,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s3_backend = "skipped"
     host_pub_file = ""
+    default_admin: dict[str, str | None] = {"status": "skipped", "email": None}
     runtime_config_path = data_dir / "host" / "runtime.json"
 
     if not args.skip_infra_start:
@@ -1021,6 +1107,20 @@ def main(argv: list[str] | None = None) -> int:
         )
         host_pub_file = role_updates.pop("_host_publication_file")
         update_env_file(env_path, role_updates)
+
+        if not args.skip_admin:
+            effective_env = env.get("ENVIRONMENT") or read_env_value(
+                env_path, "ENVIRONMENT"
+            )
+            default_admin = ensure_default_admin(
+                api_python=api_python,
+                database_url=role_updates["DATABASE_URL"],
+                env=env,
+                email=args.admin_email,
+                password=args.admin_password,
+                name=args.admin_name,
+                environment=effective_env,
+            )
 
         if args.mode == "host":
             cache_dir = Path(
@@ -1074,6 +1174,7 @@ def main(argv: list[str] | None = None) -> int:
         "s3_backend": s3_backend,
         "runtime_config": str(runtime_config_path) if args.mode == "host" else None,
         "host_jobs_publication_file": host_pub_file or None,
+        "default_admin": default_admin,
     }
     if args.as_json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))

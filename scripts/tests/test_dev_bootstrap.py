@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +22,10 @@ class DevBootstrapTests(unittest.TestCase):
         args = BOOTSTRAP.build_parser().parse_args([])
         self.assertEqual(args.mode, "host")
         self.assertFalse(args.no_compact)
+        self.assertFalse(args.skip_admin)
+        self.assertIsNone(args.admin_email)
+        self.assertIsNone(args.admin_password)
+        self.assertIsNone(args.admin_name)
 
     def test_build_tool_env_prepends_infra_bin_and_lib_and_disables_corepack_prompt(
         self,
@@ -115,6 +120,82 @@ class DevBootstrapTests(unittest.TestCase):
             self.assertIn("KEEP=1\n", content)
             self.assertIn("SSH_KNOWN_HOSTS_FILE=/home/user/.ssh/known_hosts\n", content)
             self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+
+    def test_ensure_default_admin_runs_bootstrap_admin_with_defaults_and_existing_skip(
+        self,
+    ) -> None:
+        captured_calls: list[tuple[list[str], Path, dict[str, str]]] = []
+        outputs = [
+            "[bootstrap_admin] created super_admin admin\n",
+            "[bootstrap_admin] user admin already exists, skip\n",
+        ]
+
+        def fake_run(cmd, *, cwd, env, capture_output, text, check):
+            captured_calls.append((cmd, cwd, env))
+            return subprocess.CompletedProcess(cmd, 0, stdout=outputs.pop(0), stderr="")
+
+        with patch.object(BOOTSTRAP.subprocess, "run", side_effect=fake_run):
+            first = BOOTSTRAP.ensure_default_admin(
+                api_python=Path("/tmp/venv/bin/python"),
+                database_url="postgresql+asyncpg://yoao_app:pw@127.0.0.1:5432/annotation",
+                env={"PATH": "/usr/bin"},
+            )
+            second = BOOTSTRAP.ensure_default_admin(
+                api_python=Path("/tmp/venv/bin/python"),
+                database_url="postgresql+asyncpg://yoao_app:pw@127.0.0.1:5432/annotation",
+                env={"PATH": "/usr/bin"},
+            )
+
+        self.assertEqual(first, {"status": "created", "email": "admin"})
+        self.assertEqual(second, {"status": "existing", "email": "admin"})
+        self.assertEqual(len(captured_calls), 2)
+        cmd, cwd, proc_env = captured_calls[0]
+        self.assertEqual(cmd, ["/tmp/venv/bin/python", "-m", "scripts.bootstrap_admin"])
+        self.assertEqual(cwd, BOOTSTRAP.REPO_ROOT / "apps" / "api")
+        self.assertEqual(
+            proc_env["DATABASE_URL"],
+            "postgresql+asyncpg://yoao_app:pw@127.0.0.1:5432/annotation",
+        )
+        self.assertEqual(proc_env["ADMIN_EMAIL"], "admin")
+        self.assertEqual(proc_env["ADMIN_PASSWORD"], "123456")
+        self.assertEqual(proc_env["ADMIN_NAME"], "超级管理员")
+
+    def test_ensure_default_admin_respects_env_and_cli_overrides(self) -> None:
+        captured_env: dict[str, str] = {}
+
+        def fake_run(cmd, *, cwd, env, capture_output, text, check):
+            captured_env.update(env)
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="[bootstrap_admin] created super_admin ops@example.com\n",
+                stderr="",
+            )
+
+        with patch.object(BOOTSTRAP.subprocess, "run", side_effect=fake_run):
+            result = BOOTSTRAP.ensure_default_admin(
+                api_python=Path("/tmp/venv/bin/python"),
+                database_url="postgresql+asyncpg://yoao_app:pw@127.0.0.1:5432/annotation",
+                env={
+                    "ADMIN_EMAIL": "from-env@example.com",
+                    "ADMIN_PASSWORD": "env-password",
+                    "ADMIN_NAME": "Env Admin",
+                },
+                email="OPS@example.com",
+            )
+
+        self.assertEqual(result, {"status": "created", "email": "ops@example.com"})
+        self.assertEqual(captured_env["ADMIN_EMAIL"], "ops@example.com")
+        self.assertEqual(captured_env["ADMIN_PASSWORD"], "env-password")
+        self.assertEqual(captured_env["ADMIN_NAME"], "Env Admin")
+
+    def test_ensure_default_admin_refuses_weak_default_in_production(self) -> None:
+        with self.assertRaises(RuntimeError):
+            BOOTSTRAP.ensure_default_admin(
+                api_python=Path("/tmp/venv/bin/python"),
+                database_url="postgresql+asyncpg://yoao_app:pw@127.0.0.1:5432/annotation",
+                env={"ENVIRONMENT": "production"},
+            )
 
 
 if __name__ == "__main__":

@@ -94,7 +94,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 - **本机无 Docker 直连安装（默认）**：准备本机 PostgreSQL 16+、Redis 7+ 与 S3 兼容服务（`rustfs`、`minio` 或 `seaweedfs`），运行：
 
 ```bash
-pnpm setup              # 检查前置工具、初始化 TrackEval 与 Plugin-SDK、同步依赖、拉起本机 PG/Redis/S3、执行迁移与受限角色授权并生成 yoao-host 配置
+pnpm setup              # 检查前置工具、初始化 TrackEval 与 Plugin-SDK、同步依赖、拉起本机 PG/Redis/S3、执行迁移与受限角色授权、幂等注入默认超管（admin / 123456）并生成 yoao-host 配置
 pnpm dev:up             # 通过 scripts/ops/yoao-host.py 在宿主机拉起 API (:8000)、Celery Worker 与 Beat
 pnpm dev:web            # 启动 Vite 开发服务器（默认 :3000，端口被占用时可加 PORT=3002）
 ```
