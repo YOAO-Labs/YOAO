@@ -284,8 +284,44 @@
   - **D1b 真实 NVIDIA CUDA 探测与离线小训**：`_probe_nvidia_gpu("GPU-58863733-...")` 精确命中 `NVIDIA GeForce RTX 4060 Laptop GPU` / `580.196.07`，错误 UUID 拒收，Linux 下 `_probe_apple_mps()` 按预期 fail-closed（`Apple Silicon MPS requires macOS arm64`）；离线缓存 PyTorch `2.10.0+cu128`（CUDA 12.8）实跑 CPU（loss `5.3669 -> 0.0062`）与 `cuda`（loss `2.6456 -> 0.0360`）小型训练均收敛。
   - **D3b-1 真实 Linux `yoao-host` 全栈启停（PG16 + RustFS 1.1.0 + Redis + Alembic + FastAPI/SPA）**：在空临时目录 `/tmp/yoao-linux-d3b1-live` 下经单条 `yoao-host up` 依次拉起 PostgreSQL 16（SSLRequest 探针）、RustFS 1.1.0（HTTP 探针）、Redis（RESP `AUTH+PING` 探针），执行 `create-db` + `alembic upgrade head`，拉起 FastAPI（`/health/db` `200 / 2.1ms`、`/health/redis` `200 / 1.1ms`、统一回环网关 SPA `/` `200`）；`yoao-host down` 按精确逆序 `["api", "queue", "object-storage", "postgres"]` 回收，`leftover_owned_processes=[]` 且全部隔离端口与临时目录零残留。
 
-### 剩余平台与阶段边界
+### 剩余平台与阶段边界（D3b-1 / D1b 结束时）
 
 - **D3b 后续**：D3b-1 尚待补齐含 8 组 Celery Worker/Beat/Runner/独立 `apps/inference` sidecar 的无源码空目录导入->标注->金字塔->导出->冷重启对照及 Windows x64 实测；D3b-2（`export`/`image-pyramid` 按需启停对照）尚未实施。
 - **D1b 后续**：`YOAO-Plugins` 外部仓库 `.github/actions/stage-inference-wheels/manifest.json` 跨仓同步与真实官方插件 MPS/CUDA/CPU 逐组合公布矩阵待补齐。
-- **后续阶段**：D1c（单卡交接）、D1e（同机冻结复用）、D4a–D4c（Electron 壳、U4b 直读、远端 GPU 与签名公证打包）及 Windows x64 原生实机验证均尚未实施。
+
+## D1c 与 D1e 并行实施、集成回归与双端实机复验（macOS arm64 + Linux `dell` RTX 4060）
+
+2026-12-26，基于本地 `dev` 基线 `79435c08c`，在两个隔离 worktree（`worktree-agent-d1c` 与 `worktree-agent-d1e`，写域完全正交、零 Alembic 迁移、零 OpenAPI 变更）并行完成 **D1c**（`9907cc508`）与 **D1e**（`d83b69f10`）并无冲突合入 `dev`（`77b93277d`），随后在 macOS arm64（Apple M4 Pro）与 `dell`（Ubuntu 22.04 x86_64，NVIDIA GeForce RTX 4060 Laptop GPU `GPU-58863733-f399-e302-3980-de3a0ead6df1` / CUDA 12.8）完成双端自动化与真实硬件实机验证，并回收全部临时工作树与分支。
+
+### D1c 单卡训练优先，结束后恢复推理（`9907cc508`）
+
+- **单卡互斥与条件恢复协调器**（`apps/inference/src/yoao_inference/gpu/{resource,contracts,policy,training_handoff,dispatch,manager}.py`、`apps/api/app/services/training_runs.py`、`apps/training-executor/training_executor/{worker,observability}.py`）：
+  - 统一物理设备标识（CUDA `GPU-*`/`MIG-*` 与 Apple Silicon `mps:<n>` 规范化），不另建调度服务；新增 `TRAINING_PREEMPTED`（503 + `Retry-After`）、`EXTERNAL_CONFLICT`（409）与 `TRAINING_EXIT_UNVERIFIED`（409）。
+  - `GPUTrainingHandoffCoordinator` 按设备串行锁与持久化状态文件（`JsonFileHandoffStateStore`）执行 `抢占拦截新推理 -> 快照受管实例与修订 -> 排空在途执行 -> 卸载并核验物理资源回收 -> 独占训练（单调 handoff_generation） -> 证实训练退出 -> 条件恢复`。
+  - 外部未受管进程冲突直接返回 `external_conflict`（绝不误杀未知进程）；无法证实训练退出时保留 `EXIT_UNVERIFIED` 占用并提示人工核实，不阻塞同机其他 GPU；训练期间被停用、移除或升级到新修订的实例绝不按旧状态复活；重复恢复幂等并拒绝旧代回执。
+  - Apple Silicon MPS 单独实现 `evaluate_mps_memory_pressure()` 与 `sample_mps_unified_memory_pressure()`，不套用 CUDA 独立显存阈值。
+
+### D1e 同机训练复用冻结数据（`d83b69f10`）
+
+- **内容寻址只读视图与 CoW/去重物化**（`apps/api/app/services/training_dataset_local_view.py`、`apps/api/app/workers/training_dataset.py`、`apps/training-executor/training_executor/{local_dataset_view,files}.py`）：
+  - 在既有 `TrainingDatasetVersion` 与 `training_dataset_bridge` 契约之上构建同机只读冻结视图（`blobs/<sha[:2]>/<sha>` + `views/<project>/<version>/view.json` + `pins/` + `revoked_roots.json`），严格按「复用既有不可变 blob -> CoW 克隆（macOS APFS `clonefile(CLONE_NOFOLLOW)` / Linux `FICLONE`） -> 去重拷贝」优先级物化，严格校核 inode 绝不对可变用户原图建硬链接。
+  - 执行器 `load_frozen_dataset_view` 命中同机视图时 `zip_downloads=0 / zip_extracts=0`，逐成员核验 SHA-256 与分区一致性（分区差异 = 0）；跨机或视图缺失时自动回退已验证归档路径；篡改摘要、符号链接越根或已撤销目录授权直接硬拒绝（不静默降级）。
+  - 并发训练通过租约 `acquire_view_pin` / `renew_view_pin` / `release_view_pin` 保护在用 blob 不被 `collect_garbage()` 回收。
+
+### 双端自动化与真实硬件实机验证结果
+
+- **macOS arm64（Apple M4 Pro，APFS）**：
+  - `scripts/ops/export_openapi.py --check` 一致；`apps/inference/tests/` **301/301 passed**；`apps/api/tests/{test_gpu_training_handoff,test_training_dataset_local_reuse}.py` **8/8 passed**；`apps/training-executor/tests/{test_gpu_training_handoff,test_local_dataset_view,test_device_detection}.py` **12/12 passed**。
+  - **D1c M4 Pro 统一内存实测**：`sample_mps_unified_memory_pressure()` 实测返回 `total_mb=49152, available_mb=18413, pressure_level='normal'`，`evaluate_mps_unified_memory_guard()` 返回 `(True, 'mps_unified_memory_ok')`。
+  - **D1e APFS `clonefile` 实测**：`build_local_frozen_view` -> `load_frozen_dataset_view` 实测命中 `cow_clone=3`（与源文件 `st_ino` 不同、零硬链接）、`allocated_bytes=0`、`zip_builds=0 / zip_downloads=0 / zip_extracts=0`。
+- **Linux x86_64 + NVIDIA RTX 4060（`dell`，CUDA 12.8，ext4 非 CoW 分区）**：
+  - `apps/inference/tests/` **301/301 passed**；`apps/training-executor/tests/` 全量 **49/49 passed**（0 failed）；隔离原生 PG16（`:15487`）5 文件（`test_gpu_training_handoff`、`test_training_dataset_local_reuse`、`test_training_runs`、`test_training_datasets`、`test_training_dataset_references`，不含仅限 GitHub-hosted runner 的实时 S3 验收用例）**64/64 passed**。
+  - **D1c 真实 RTX 4060 单卡交接实机演练**（`JsonFileHandoffStateStore` + 实时 `nvidia-smi` + 离线 PyTorch `2.10.0+cu128` CUDA 进程）：
+    - 正常完成链路：受管推理占用 RTX 4060（234 MiB）-> 抢占排空与显存回收耗时 **355.2 ms**（`nvidia-smi` 计算进程归零）-> 训练期间新推理被 `gpu_training_preempted`（`retry_after=2s`）拦截 -> 真实 CUDA 训练进程独占运行（**0 次物理重叠**）-> 证实退出后自动条件恢复耗时 **832.7 ms**，新推理重新占用 RTX 4060。
+    - 崩溃恢复链路：对训练进程发 `SIGKILL` 并模拟期间实例升级至 `rev-2`，`recover_training_handoff` 证实退出并跳过已升级实例（`restored=(), skipped={'backend-1': 'upgraded'}`），零旧状态复活。
+    - 外部冲突链路：启动未受管外部 CUDA 进程（64 MiB）后发起抢占，直接返回 `status='external_conflict'` 且外部进程保持存活（`external_pid_alive=True`，零误杀）。
+  - **D1e Linux ext4 非 CoW 回退与复用实机演练**：首次冻结自动回退 `dedup_copy=3`（`allocated_bytes=331776, zip_builds=0`）；相同内容二次冻结命中 `reused_immutable=3`（`allocated_bytes=0, zip_builds=0`）；改写并删除用户原图后执行器以 `mode='local_readonly_view'` 加载（`zip_downloads=0, zip_extracts=0, verified_members=3`），3 份冻结图像 SHA-256 与原图逐字节一致；持 pin 期间 `collect_garbage()` 保留全部 3 个在用 blob（`deleted_blobs=(), freed_bytes=0`）。
+
+### 剩余平台与阶段边界
+
+- **后续阶段**：D3b-2（`export`/`image-pyramid` 按需启停对照）、D4a–D4c（Electron 壳、U4b 原生资源直读、远端 GPU 休眠恢复与三端签名公证打包）以及 Windows x64 实机验证均尚未实施。
