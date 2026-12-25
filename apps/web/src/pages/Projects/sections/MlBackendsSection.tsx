@@ -31,6 +31,7 @@ import {
 } from "@/hooks/useMLBackends";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUpdateProject } from "@/hooks/useProjects";
+import { useAuthStore } from "@/stores/authStore";
 import { cn } from "@/lib/utils";
 import type { MLBackendResponse } from "@/types";
 import {
@@ -57,6 +58,7 @@ function ManageBackendsPanel({
   onClose,
   items,
   canManage,
+  isPersonal,
   pending,
   marketHref,
   onToggle,
@@ -65,6 +67,7 @@ function ManageBackendsPanel({
   onClose: () => void;
   items: ProjectMLBackendItem[];
   canManage: boolean;
+  isPersonal: boolean;
   pending: boolean;
   marketHref: string;
   onToggle: (item: ProjectMLBackendItem, next: boolean) => void;
@@ -94,7 +97,9 @@ function ManageBackendsPanel({
       }
     >
       <p className="mb-3 text-xs text-muted-foreground">
-        勾选本项目要启用的模型服务；新推理服务可直接在「插件市场」安装或连接。
+        {isPersonal
+          ? "个人版默认启用与本项目兼容的推理服务；取消勾选可仅对本项目禁用，刷新后保持生效。"
+          : "勾选本项目要启用的模型服务；新推理服务可直接在「插件市场」安装或连接。"}
       </p>
       {items.length === 0 ? (
         <PanelQueryState
@@ -160,6 +165,8 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
   const location = useLocation();
   const pushToast = useToastStore((s) => s.push);
   const { role } = usePermissions();
+  const edition = useAuthStore((s) => s.user?.edition ?? "team");
+  const isPersonal = edition === "personal";
   const canManage = role === "super_admin" || role === "project_admin";
   const marketHref = `/plugins?${new URLSearchParams({
     cat: "inference",
@@ -425,7 +432,9 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
             emptyTitle="本项目暂未启用模型服务"
             emptyDescription={
               items.length > 0
-                ? "点击「管理模型服务」勾选启用，或前往插件市场安装新推理服务。"
+                ? isPersonal
+                  ? "当前无兼容或已启用的模型服务；可点击「管理模型服务」调整本项目禁用状态，或前往插件市场安装新推理服务。"
+                  : "点击「管理模型服务」勾选启用，或前往插件市场安装新推理服务。"
                 : "请前往「插件市场」安装或连接推理服务，完成后可直接回到本项目启用。"
             }
             emptyAction={
@@ -552,6 +561,7 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
         onClose={() => setManageOpen(false)}
         items={items}
         canManage={canManage}
+        isPersonal={isPersonal}
         pending={setEnablement.isPending}
         marketHref={marketHref}
         onToggle={onToggleEnabled}

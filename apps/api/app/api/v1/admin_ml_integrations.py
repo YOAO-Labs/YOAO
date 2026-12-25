@@ -186,17 +186,50 @@ async def get_overview(
         select(project_alias).order_by(project_alias.name)
     )
     projects = list(projects_result.scalars().all())
+    from app.services.inference_project_availability import (
+        active_removal_installation_ids,
+        is_personal_edition,
+        is_registry_available_for_project,
+    )
+
     project_ids = [project.id for project in projects]
-    project_facts = []
-    for offset in range(0, len(project_ids), 500):
-        project_facts.extend(
-            await topology.project_backend_facts(project_ids[offset : offset + 500])
-        )
+    project_by_id = {project.id: project for project in projects}
     backends_by_project: dict[uuid.UUID, list] = {}
-    for fact in project_facts:
-        association = fact.association
-        if association is not None and association.enabled:
-            backends_by_project.setdefault(fact.project_id, []).append(fact.registry)
+    if is_personal_edition():
+        ml_svc = MLBackendService(db)
+        for project in projects:
+            enabled_backends = await ml_svc.list_enabled_for_project(project.id)
+            if enabled_backends:
+                backends_by_project[project.id] = enabled_backends
+    else:
+        removing_ids = await active_removal_installation_ids(topology)
+        project_facts = []
+        for offset in range(0, len(project_ids), 500):
+            project_facts.extend(
+                await topology.project_backend_facts(project_ids[offset : offset + 500])
+            )
+        for fact in project_facts:
+            association = fact.association
+            proj = project_by_id.get(fact.project_id)
+            if (
+                association is not None
+                and association.enabled
+                and proj is not None
+                and is_registry_available_for_project(
+                    edition="team",
+                    association_enabled=True,
+                    pool_enabled=True,
+                    traffic_state=fact.traffic_state,
+                    project_data_type=proj.data_type,
+                    health_meta=fact.registry.health_meta,
+                    extra_params=fact.registry.extra_params,
+                    error_message=fact.registry.error_message,
+                    has_active_removal=fact.registry.id in removing_ids,
+                )
+            ):
+                backends_by_project.setdefault(fact.project_id, []).append(
+                    fact.registry
+                )
 
     grouped = []
     for project in projects:

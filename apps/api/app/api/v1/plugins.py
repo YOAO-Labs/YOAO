@@ -1310,8 +1310,9 @@ async def list_manageable_plugin_projects(
     ),
 ) -> ManageablePluginProjectsResponse:
     from app.services.inference_project_availability import (
+        active_removal_installation_ids,
         current_edition,
-        is_personal_edition,
+        is_registry_available_for_project,
         service_compatible_with_project,
     )
     from app.services.inference_topology_data import InferenceTopologyData
@@ -1335,15 +1336,20 @@ async def list_manageable_plugin_projects(
 
     topology = InferenceTopologyData(db)
     target_registry = None
+    target_pool = None
+    target_member = None
     target_pool_id = pool_id
     if registry_id is not None:
         target_registry = await topology.registry_facts(registry_id)
-        if target_pool_id is None and target_registry is not None:
-            pool = await topology.pool_for_registry(registry_id)
-            target_pool_id = pool.id if pool is not None else None
+        if target_registry is not None:
+            target_pool = await topology.pool_for_registry(registry_id)
+            if target_pool_id is None and target_pool is not None:
+                target_pool_id = target_pool.id
     elif target_pool_id is not None:
+        target_pool = await topology.pool_reference(target_pool_id)
         members = await topology.pool_members(target_pool_id)
         if members:
+            target_member = members[0]
             target_registry = await topology.registry_facts(members[0].registry_id)
     elif plugin_id:
         installations = await topology.list_plugin_installations()
@@ -1358,8 +1364,24 @@ async def list_manageable_plugin_projects(
         )
         if active_match is not None:
             target_registry = await topology.registry_facts(active_match.registry_id)
-            pool = await topology.pool_for_registry(active_match.registry_id)
-            target_pool_id = pool.id if pool is not None else None
+            target_pool = await topology.pool_for_registry(active_match.registry_id)
+            target_pool_id = target_pool.id if target_pool is not None else None
+
+    if (
+        target_registry is not None
+        and target_pool is not None
+        and target_member is None
+    ):
+        members = await topology.pool_members(target_pool.id)
+        target_member = next(
+            (m for m in members if m.registry_id == target_registry.id),
+            None,
+        )
+    removing_ids = (
+        await active_removal_installation_ids(topology)
+        if target_registry is not None
+        else set()
+    )
 
     edition = current_edition()
     items: list[ManageablePluginProjectItem] = []
@@ -1383,11 +1405,20 @@ async def list_manageable_plugin_projects(
             assoc = await topology.project_assoc_for_registry(
                 proj_id, target_registry.id
             )
-            if assoc is not None:
-                already_enabled = bool(assoc.enabled)
-                explicitly_disabled = assoc.enabled is False
-            elif is_personal_edition() and compatible:
-                already_enabled = True
+            explicitly_disabled = assoc is not None and assoc.enabled is False
+            already_enabled = is_registry_available_for_project(
+                edition=edition,
+                association_enabled=assoc.enabled if assoc is not None else None,
+                pool_enabled=target_pool.enabled if target_pool is not None else True,
+                traffic_state=(
+                    target_member.traffic_state if target_member is not None else None
+                ),
+                project_data_type=data_type,
+                health_meta=target_registry.health_meta,
+                extra_params=target_registry.extra_params,
+                error_message=target_registry.error_message,
+                has_active_removal=target_registry.id in removing_ids,
+            )
         items.append(
             ManageablePluginProjectItem(
                 id=proj_id,

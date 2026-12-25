@@ -1408,6 +1408,23 @@ def _attempt_view(value: Any) -> dict[str, Any]:
     }
 
 
+def _plugin_routing_approved(backend: BackendHealthRow) -> bool:
+    if (backend.error_message or "").strip() == "w2_cutover_needs_reauth":
+        return False
+    extra = backend.extra_params
+    if not isinstance(extra, Mapping):
+        return True
+    plugin = extra.get("plugin")
+    if not isinstance(plugin, Mapping):
+        return True
+    if plugin.get("needs_reauth") is True:
+        return False
+    status = plugin.get("status")
+    if isinstance(status, str) and status.strip():
+        return status.strip().lower() == "active"
+    return True
+
+
 def _eligible_registry_ids(
     body: Mapping[str, Any],
     pool: HealthServicePoolRow | None,
@@ -1431,6 +1448,9 @@ def _eligible_registry_ids(
         exact_id = required_instance or registry_id
         if exact_id is None:
             raise _Rejected("pool_unavailable")
+        for _member, backend, _max_concurrency in members:
+            if backend.id == exact_id and not _plugin_routing_approved(backend):
+                raise _Rejected("pool_unavailable")
         return [exact_id]
     if pool is None:
         raise _Rejected("pool_unavailable")
@@ -1449,6 +1469,8 @@ def _eligible_registry_ids(
         if required_instance is not None and backend.id != required_instance:
             continue
         if backend.state != "connected":
+            continue
+        if not _plugin_routing_approved(backend):
             continue
         health_fresh = (
             backend.last_checked_at is not None
@@ -1473,11 +1495,19 @@ def _eligible_registry_ids(
         legacy = pool.legacy_instance_id
         if legacy is None:
             raise _Rejected("pool_not_enabled")
+        legacy_backend = next(
+            (backend for _m, backend, _mc in active_members if backend.id == legacy),
+            None,
+        )
+        if legacy_backend is not None and not _plugin_routing_approved(legacy_backend):
+            raise _Rejected("pool_unavailable")
         if required_instance is not None:
             if required_instance != legacy or legacy not in eligible:
                 raise _Rejected("pool_unavailable")
         return [legacy]
     if mode == "enforce":
+        if not eligible:
+            raise _Rejected("pool_unavailable")
         return eligible
     raise RoutingUnavailable()
 

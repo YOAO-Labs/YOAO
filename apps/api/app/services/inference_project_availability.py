@@ -26,6 +26,8 @@ _IMAGE_TASKS = {
     "mask",
     "tracking",
     "video_tracking",
+    "interactive_seg",
+    "doc_layout",
 }
 _POINT_CLOUD_TASKS = {
     "3d_detect",
@@ -67,7 +69,16 @@ def plugin_status(extra_params: Mapping[str, Any] | None) -> str | None:
     )
 
 
-def is_plugin_service_approved(extra_params: Mapping[str, Any] | None) -> bool:
+def is_plugin_service_approved(
+    extra_params: Mapping[str, Any] | None,
+    *,
+    error_message: str | None = None,
+) -> bool:
+    if (error_message or "").strip() == "w2_cutover_needs_reauth":
+        return False
+    plugin = _plugin_meta(extra_params)
+    if plugin is not None and plugin.get("needs_reauth") is True:
+        return False
     status = plugin_status(extra_params)
     if status is None:
         return True
@@ -102,6 +113,17 @@ def _extract_models(
     return []
 
 
+def _normalize_modality_token(token: str) -> set[str]:
+    norm = token.strip().lower()
+    if norm in {"image", "images", "2d"} or norm in _IMAGE_INPUTS:
+        return {"image", "video"}
+    if norm in {"video", "videos"} or norm in _VIDEO_INPUTS:
+        return {"video"}
+    if norm in _POINT_CLOUD_INPUTS:
+        return {"point_cloud"}
+    return set()
+
+
 def _model_modalities(model: Mapping[str, Any]) -> set[str]:
     modalities: set[str] = set()
     raw_inputs = model.get("supported_inputs")
@@ -116,6 +138,10 @@ def _model_modalities(model: Mapping[str, Any]) -> set[str]:
                 modalities.add("video")
             elif token in _POINT_CLOUD_INPUTS:
                 modalities.add("point_cloud")
+    if not modalities:
+        raw_modality = model.get("modality")
+        if isinstance(raw_modality, str) and raw_modality.strip():
+            modalities.update(_normalize_modality_token(raw_modality))
     if not modalities:
         task = str(model.get("task") or "").strip().lower()
         if task in _POINT_CLOUD_TASKS or task.startswith("3d"):
@@ -140,11 +166,17 @@ def service_compatible_with_project(
         extra_params=extra_params,
         manifest_models=manifest_models,
     )
-    if not models:
-        return True, None
     supported: set[str] = set()
     for model in models:
         supported.update(_model_modalities(model))
+    if not supported and isinstance(health_meta, Mapping):
+        caps = health_meta.get("capabilities")
+        if isinstance(caps, Mapping) and isinstance(
+            caps.get("modalities"), (list, tuple)
+        ):
+            for item in caps["modalities"]:
+                if isinstance(item, str) and item.strip():
+                    supported.update(_normalize_modality_token(item))
     if not supported:
         return True, None
     if normalized_type in {"image", "images", "2d"}:
@@ -187,13 +219,14 @@ def is_registry_available_for_project(
     project_data_type: str | None = None,
     health_meta: Mapping[str, Any] | None = None,
     extra_params: Mapping[str, Any] | None = None,
+    error_message: str | None = None,
     has_active_removal: bool = False,
 ) -> bool:
     if has_active_removal:
         return False
     if association_enabled is False:
         return False
-    if not is_plugin_service_approved(extra_params):
+    if not is_plugin_service_approved(extra_params, error_message=error_message):
         return False
     if not pool_enabled:
         return False

@@ -315,26 +315,87 @@ async def list_catalog(
     for member in members.values():
         if member.traffic_state == "active":
             member_counts[member.pool_id] += 1
-    associations = {}
+    from app.services.inference_project_availability import (
+        active_removal_installation_ids,
+        is_personal_edition,
+        is_plugin_service_approved,
+        is_registry_available_for_project,
+        service_compatible_with_project,
+    )
+
+    edition = "personal" if is_personal_edition() else "team"
+    removing_ids = await active_removal_installation_ids(topology)
+    assoc_by_project_pool: dict[tuple, bool] = {}
     project_ids = list(projects)
-    for start in range(0, len(project_ids), 500):
-        for fact in await topology.project_backend_facts(
-            project_ids[start : start + 500]
-        ):
-            if fact.association is not None:
-                associations[fact.association.id] = fact.association
-    links = associations.values()
+    for pid in project_ids:
+        for pf in await topology.project_pool_catalog(pid):
+            if pf.association is not None:
+                assoc_by_project_pool[(pid, pf.pool.id)] = bool(pf.association.enabled)
     control = backend_control_service(db)
     credential_policies = {}
-    enabled_pools = {
-        link.pool_id
-        for link in links
-        if link.enabled and (project is None or link.project_id == project.id)
-    }
-    enabled_by_project = defaultdict(set)
-    for link in links:
-        if link.enabled:
-            enabled_by_project[link.project_id].add(link.pool_id)
+
+    def _catalog_backend_reason(backend, pool, member, *, target_project):
+        if backend.id in removing_ids:
+            return "plugin_removing", "推理插件正在移除中"
+        if not is_plugin_service_approved(
+            backend.extra_params, error_message=backend.error_message
+        ):
+            return "plugin_inactive", "推理插件安装未启用"
+        if target_project is not None:
+            proj_data_type = getattr(target_project, "data_type", None)
+            compatible, compat_reason = service_compatible_with_project(
+                proj_data_type,
+                health_meta=backend.health_meta,
+                extra_params=backend.extra_params,
+            )
+            if not compatible:
+                return (
+                    "project_incompatible",
+                    compat_reason or "当前模型服务与项目数据类型不兼容",
+                )
+            assoc_enabled = (
+                assoc_by_project_pool.get((target_project.id, pool.id))
+                if pool is not None
+                else None
+            )
+            enabled = is_registry_available_for_project(
+                edition=edition,
+                association_enabled=assoc_enabled,
+                pool_enabled=pool.enabled if pool is not None else True,
+                traffic_state=member.traffic_state if member is not None else None,
+                project_data_type=proj_data_type,
+                health_meta=backend.health_meta,
+                extra_params=backend.extra_params,
+                error_message=backend.error_message,
+                has_active_removal=False,
+            )
+        else:
+            enabled = any(
+                is_registry_available_for_project(
+                    edition=edition,
+                    association_enabled=(
+                        assoc_by_project_pool.get((pid, pool.id))
+                        if pool is not None
+                        else None
+                    ),
+                    pool_enabled=pool.enabled if pool is not None else True,
+                    traffic_state=member.traffic_state if member is not None else None,
+                    project_data_type=getattr(proj_row, "data_type", None),
+                    health_meta=backend.health_meta,
+                    extra_params=backend.extra_params,
+                    error_message=backend.error_message,
+                    has_active_removal=False,
+                )
+                for pid, proj_row in projects.items()
+            )
+        return backend_reason(
+            backend,
+            pool,
+            member,
+            enabled=enabled,
+            member_count=member_counts[pool.id] if pool else 0,
+        )
+
     entries = {}
     for backend in registries.values():
         caps = cached_capabilities(backend)
@@ -378,12 +439,11 @@ async def list_catalog(
                         json.dumps(selection, sort_keys=True).encode()
                     ).hexdigest()
                 )
-                code, reason = backend_reason(
+                code, reason = _catalog_backend_reason(
                     backend,
                     pool,
                     member,
-                    enabled=pool is not None and pool.id in enabled_pools,
-                    member_count=member_counts[pool.id] if pool else 0,
+                    target_project=project,
                 )
                 if code is None and plugin_requires_asset_approval(
                     backend.extra_params
@@ -488,13 +548,11 @@ async def list_catalog(
                 continue
             member = members.get(backend.id)
             pool = pools.get(member.pool_id) if member else None
-            code, reason = backend_reason(
+            code, reason = _catalog_backend_reason(
                 backend,
                 pool,
                 member,
-                enabled=pool is not None
-                and pool.id in enabled_by_project[version.project_id],
-                member_count=member_counts[pool.id] if pool else 0,
+                target_project=owner,
             )
             if not code:
                 if backend.id not in credential_policies:

@@ -316,17 +316,24 @@ async def list_preannotate_project_summary(
     if not projects:
         return PreannotateProjectSummaryResponse(items=[])
 
-    from app.services.inference_project_availability import is_personal_edition
+    from app.services.inference_project_availability import (
+        active_removal_installation_ids,
+        is_personal_edition,
+        is_registry_available_for_project,
+    )
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.ml_backend import MLBackendService
 
     topology_data = InferenceTopologyData(db)
     if is_personal_edition():
         ml_svc = MLBackendService(db)
+        backend_facts = []
         enabled_projects: list[Project] = []
         for project in projects:
-            if await ml_svc.list_enabled_for_project(project.id):
+            proj_facts = await ml_svc.list_enabled_backend_facts_for_project(project.id)
+            if proj_facts:
                 enabled_projects.append(project)
+                backend_facts.extend(proj_facts)
         projects = enabled_projects
     else:
         all_project_ids = [project.id for project in projects]
@@ -340,25 +347,39 @@ async def list_preannotate_project_summary(
         projects = [
             project for project in projects if project.id in enabled_project_ids
         ]
+        if not projects:
+            return PreannotateProjectSummaryResponse(items=[])
+        project_by_id = {project.id: project for project in projects}
+        removing_ids = await active_removal_installation_ids(topology_data)
+        raw_facts = []
+        team_project_ids = [project.id for project in projects]
+        for start in range(0, len(team_project_ids), 500):
+            raw_facts.extend(
+                await topology_data.project_backend_facts(
+                    team_project_ids[start : start + 500]
+                )
+            )
+        backend_facts = [
+            fact
+            for fact in raw_facts
+            if fact.project_id in project_by_id
+            and is_registry_available_for_project(
+                edition="team",
+                association_enabled=True,
+                pool_enabled=True,
+                traffic_state=fact.traffic_state,
+                project_data_type=project_by_id[fact.project_id].data_type,
+                health_meta=fact.registry.health_meta,
+                extra_params=fact.registry.extra_params,
+                error_message=fact.registry.error_message,
+                has_active_removal=fact.registry.id in removing_ids,
+            )
+        ]
+        active_project_ids = {fact.project_id for fact in backend_facts}
+        projects = [project for project in projects if project.id in active_project_ids]
     if not projects:
         return PreannotateProjectSummaryResponse(items=[])
     project_ids = [project.id for project in projects]
-
-    if is_personal_edition():
-        ml_svc = MLBackendService(db)
-        backend_facts = []
-        for pid in project_ids:
-            backend_facts.extend(
-                await ml_svc.list_enabled_backend_facts_for_project(pid)
-            )
-    else:
-        backend_facts = []
-        for start in range(0, len(project_ids), 500):
-            backend_facts.extend(
-                await topology_data.project_backend_facts(
-                    project_ids[start : start + 500]
-                )
-            )
     bres = await db.execute(
         select(batch_row.project_id, batch_row.status, func.count(batch_row.id))
         .where(batch_row.project_id.in_(project_ids))

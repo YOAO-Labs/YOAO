@@ -1277,3 +1277,72 @@ def test_decode_routing_backend_ignores_scope_project_id_column() -> None:
     decoded = _decode_routing_backend(row)
     assert decoded.id == _LEGACY_ID
     assert decoded.url == row["url"]
+
+
+@pytest.mark.asyncio
+async def test_personal_edition_flag_only_enabled_by_yoao_edition_never_desktop_runtime(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("YOAO_RUNTIME", "desktop")
+    monkeypatch.setenv("YOAO_EDITION", "team")
+    team_native = _Native()
+    team_res = await _manager(team_native).execute(_acquire())
+    assert team_res.state == "committed"
+    team_snapshot_args = next(
+        args for action, args in team_native.calls if action == "admission_snapshot"
+    )
+    assert "personal_default" not in team_snapshot_args
+
+    monkeypatch.setenv("YOAO_EDITION", "personal")
+    personal_native = _Native()
+    personal_res = await _manager(personal_native).execute(_acquire())
+    assert personal_res.state == "committed"
+    personal_snapshot_args = next(
+        args for action, args in personal_native.calls if action == "admission_snapshot"
+    )
+    assert personal_snapshot_args.get("personal_default") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("extra_params", "error_message"),
+    [
+        ({"plugin": {"status": "disabled"}}, None),
+        ({"plugin": {"status": "retired"}}, None),
+        ({"plugin": {"status": "active", "needs_reauth": True}}, None),
+        ({"plugin": {"status": "active"}}, "w2_cutover_needs_reauth"),
+    ],
+)
+async def test_inactive_or_reauth_plugin_is_rejected_without_rerouting_required_instance(
+    extra_params, error_message
+) -> None:
+    native = _Native()
+    native.snapshot["members"][0]["registry"]["extra_params"] = extra_params
+    native.snapshot["members"][0]["registry"]["error_message"] = error_message
+    native.snapshot["members"][1]["registry"]["last_checked_at"] = (
+        _NOW - timedelta(seconds=1)
+    ).isoformat()
+
+    res_required = await _manager(native).execute(
+        _acquire(mode="enforce", required=_LEGACY_ID)
+    )
+    assert isinstance(res_required.result, RoutingRejectedResult)
+    assert res_required.result.reason == "pool_unavailable"
+    assert not any(action == "reserve_scope" for action, _ in native.calls)
+
+    native_off = _Native()
+    native_off.snapshot["members"][0]["registry"]["extra_params"] = extra_params
+    native_off.snapshot["members"][0]["registry"]["error_message"] = error_message
+    res_off = await _manager(native_off).execute(_acquire(mode="off"))
+    assert isinstance(res_off.result, RoutingRejectedResult)
+    assert res_off.result.reason == "pool_unavailable"
+
+    native_direct = _Native()
+    native_direct.snapshot["pool"] = None
+    native_direct.snapshot["members"][0]["registry"]["extra_params"] = extra_params
+    native_direct.snapshot["members"][0]["registry"]["error_message"] = error_message
+    res_direct = await _manager(native_direct).execute(
+        _acquire(mode="direct", registry_id=_LEGACY_ID)
+    )
+    assert isinstance(res_direct.result, RoutingRejectedResult)
+    assert res_direct.result.reason == "pool_unavailable"

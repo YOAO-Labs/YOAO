@@ -742,3 +742,120 @@ async def test_preannotate_remote_backend_rejects_missing_return_path_without_le
     assert dispatched is False
     assert exc_info.value.failure.code == "remote_input_return_path_unavailable"
     assert "127.0.0.1" in exc_info.value.failure.detail["message"]
+
+
+@pytest.mark.asyncio
+async def test_preannotate_summary_personal_default_disable_drift_and_team_isolation(
+    httpx_client, db_session, super_admin, monkeypatch
+):
+    """Preannotate summary honors personal default, explicit disable, upgrade drift, and team isolation."""
+    from sqlalchemy import text
+
+    from app.config import settings
+    from app.services.ml_backend import MLBackendService
+    from tests.conftest import create_registry_with_pool
+
+    actor, token = super_admin
+    headers = {"Authorization": f"Bearer {token}"}
+
+    proj_old_img = await create_project(
+        db_session, owner_id=actor.id, name="d2c-old-img"
+    )
+    proj_pc = await create_project(
+        db_session,
+        owner_id=actor.id,
+        name="d2c-pc",
+        type_key="point_cloud_3d_bbox",
+    )
+    proj_pc.data_type = "point_cloud"
+
+    reg, pool = await create_registry_with_pool(
+        db_session,
+        name="d2c-img-bk",
+        url=f"http://127.0.0.1:{29400 + (uuid.uuid4().int % 400)}",
+        enabled_pool=True,
+        health_meta={
+            "capabilities": {
+                "models": [
+                    {
+                        "id": "yolo11s",
+                        "task": "detect",
+                        "supported_inputs": ["full_image"],
+                    }
+                ]
+            }
+        },
+    )
+
+    proj_new_img = await create_project(
+        db_session, owner_id=actor.id, name="d2c-new-img"
+    )
+    await db_session.flush()
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    monkeypatch.setattr(settings, "yoao_runtime", "desktop")
+    binding_count = await db_session.scalar(
+        text(
+            "SELECT count(*) FROM public.project_ml_backend_pool "
+            "WHERE pool_id = :pool_id"
+        ),
+        {"pool_id": pool.id},
+    )
+    assert binding_count == 0
+
+    res_personal = await httpx_client.get(
+        "/api/v1/admin/preannotate-summary", headers=headers
+    )
+    assert res_personal.status_code == 200, res_personal.text
+    personal_ids = {it["project_id"] for it in res_personal.json()["items"]}
+    assert str(proj_old_img.id) in personal_ids
+    assert str(proj_new_img.id) in personal_ids
+    assert str(proj_pc.id) not in personal_ids
+
+    ml_svc = MLBackendService(db_session)
+    await ml_svc.set_pool_enabled(proj_new_img.id, pool.id, False)
+    res_disabled = await httpx_client.get(
+        "/api/v1/admin/preannotate-summary", headers=headers
+    )
+    assert res_disabled.status_code == 200
+    disabled_ids = {it["project_id"] for it in res_disabled.json()["items"]}
+    assert str(proj_old_img.id) in disabled_ids
+    assert str(proj_new_img.id) not in disabled_ids
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    await ml_svc.set_pool_enabled(proj_old_img.id, pool.id, True)
+    res_team = await httpx_client.get(
+        "/api/v1/admin/preannotate-summary", headers=headers
+    )
+    assert res_team.status_code == 200
+    team_ids = {it["project_id"] for it in res_team.json()["items"]}
+    assert str(proj_old_img.id) in team_ids
+    assert str(proj_new_img.id) not in team_ids
+
+    await db_session.execute(
+        text(
+            "UPDATE public.ml_backend_registry "
+            "SET health_meta = CAST(:hm AS jsonb) WHERE id = :rid"
+        ),
+        {
+            "rid": reg.id,
+            "hm": '{"capabilities":{"models":[{"id":"lidar3d","task":"3d_detect","supported_inputs":["point_cloud"]}]}}',
+        },
+    )
+    await db_session.flush()
+    res_team_drift = await httpx_client.get(
+        "/api/v1/admin/preannotate-summary", headers=headers
+    )
+    assert res_team_drift.status_code == 200
+    assert str(proj_old_img.id) not in {
+        it["project_id"] for it in res_team_drift.json()["items"]
+    }
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    res_personal_drift = await httpx_client.get(
+        "/api/v1/admin/preannotate-summary", headers=headers
+    )
+    assert res_personal_drift.status_code == 200
+    personal_drift_ids = {it["project_id"] for it in res_personal_drift.json()["items"]}
+    assert str(proj_old_img.id) not in personal_drift_ids
+    assert str(proj_pc.id) in personal_drift_ids
