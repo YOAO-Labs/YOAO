@@ -86,3 +86,43 @@
     - **K2a 快捷键模式偏好 + 刷新 + 续期 + 重启回读（重启新增用户 = 0）**：快捷键面板默认 `字符模式`；停用 `image.tool.select` 并切换至 `物理键位模式`，验证偏好持久化为 `{"schemaVersion":1,"matchMode":"physical","common":{},"image":{"image.tool.select":[]},"video":{}}`；带 Bearer 调用 `POST /api/v1/auth/refresh` 返回 `200` 且签发新令牌（匿名刷新返回 `401`）；页面 `reload` 不再触发 `local-session/exchange` 且停留在同一任务、原图 `304`；随后重启 FastAPI 并重跑 `bootstrap_personal_local.py`，确认 `users` 表仍为 `1` 条；新会话 `d2a-auth-restarted` 用新单次凭据免密进入同一项目与任务，原图与标注完好、快捷键面板回读 `物理键位模式` 选中，切回 `字符模式` 后 `image.tool.select: []` 停用项保持不变。
     - **无授权浏览器直访拒绝（匿名请求获准 = 0）**：独立无预加载会话 `d2a-unauth` 直访任务页被重定向至 `/login`，`GET /api/v1/auth/me`、`/api/v1/projects/...`、`/api/v1/files/tasks/.../original-image` 均返回 `401`，浏览器 `ws://127.0.0.1:15162/ws/notifications` 连接被拒（`opened: false, code: 1006`）；直连 API 端口 `:18062` 跨源 `Origin: http://evil.example` 与错误 `Host: evil.example` 对 HTTP 及 WebSocket 均返回 `403`；重放已消费启动凭据返回 `401 bootstrap_token_replayed`。
   - 复验结束后已关闭全部浏览器会话、停止隔离进程并删除 `/tmp/yoao-d2a-live-verify`，确认零残留进程。
+
+## D1d / D2b / D2c 并行实施、集成回归与 Linux x86_64 实机复验
+
+2026-12-25，Linux x86_64，基于本地 `dev` 基线 `2a4243983`，在三个独立隔离 worktree（不重叠写域、零 Alembic 迁移）并行完成 D1d、D2b、D2c 并无冲突合入 `dev`（提交 `aa401b433`、`44bbee4cb`、`796180d95` 及集成修复提交）。
+
+### D1d 文件夹授权后直接读取原图（`aa401b433`）
+
+- **D1d-1 受控根**：新增 `native/crates/yoao-os/src/safe_root.rs` 并经 `yoao-native-py` 暴露至 `packages/filesystem-read`（Linux `openat2` `RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_XDEV`、macOS 逐段 `openat+O_NOFOLLOW+st_dev`、Windows 逐段 `NtCreateFile` 拒绝重解析点/设备路径/ADS 并核验卷与 File ID，不支持时明确报错 `safe_open_unsupported`，绝不回退普通 `open()`），跨平台根校验已接入 `RootSpec` 与 `config.py`，直接依赖仍限定在 `apps/api` 与 `apps/storage-agent`。
+- **D1d-2 动态授权**：新增 `native/crates/yoao-host/src/grants.rs`（`yoao-host grants {grant,relocate,revoke,list,reverify}` 原子持久化至私有 `0600` `folder-grants.json`，不持久化裸 fd）与 `apps/api/app/services/folder_grants.py`（`STORAGE_DYNAMIC_GRANTS_FILE` 热加载、锚点比对失配暂停、撤权立即拒旧修订并排空活跃读取/驱逐 `_PlaybackReadGrant` 缓存）；接入 `filesystem_storage.py`、`storage_location.py`、`workers/heartbeat.py`、`dataset_scans.py`、`dataset_source_sync.py`、`dataset_reference_binding.py` 与 `original_binary.py`。
+  - **集成实机捕获并修复**：实机 PG16 创建动态文件系统位置时发现 `yoao_assets_storage_v1._location_config` 白名单键为 `root_revision` 而非 `grant_revision`，已统一通过 `filesystem_storage.config_grant_revision` 与 `storage_location.py` 持久化至 `root_revision`，零迁移闭环。
+- **D1d-3 媒体输入**：在 `apps/api/app/services/media_process.py` 统一 `verified_media_input`（Linux `/proc/self/fd` 零拷贝借用 + 跨平台限额私有可回收单件暂存、`.exe` 工具定位与协议限制），替换 `content_snapshot.py`、`ordinary_thumbnails.py`、`workers/image_pyramid.py` 与 `workers/media.py` 全部硬编码 `/proc/self/fd` 路径。
+
+### D2b 自动保存、一键完成与个人确认（`44bbee4cb`）
+
+- **路由与 Beat 守卫**：`apps/api/app/assembly/builders.py` 新增 `is_team_edition(settings)`，配合 `apps/api/app/core/edition_guard.py`（`require_team_edition`）在个人版关闭用户/组/邀请/审核/绩效/审计查询路由及对应 Beat 调度，保留个人资料、事务写审计与维护/恢复任务；同步前端 `App.tsx`、侧栏、项目设置导航、`AccountMenu`、`CreateProjectWizard`（个人版 5 步，跳过成员步骤）与 `ReviewPage` 拦截。
+- **工作台与锁护栏**：`TaskLockService` 接管时轮换 `unique_id` 护栏令牌并校验 `X-Task-Lock-Token`（防双窗口旧心跳/迟到写入/误删锁）；`TaskLifecycleWorkflow.complete_task_personal` 实现个人一键完成、幂等重复完成与重开，严格保持 `reviewer_id=None` / `reviewed_at=None` / `review_outcome=None`（零伪造审核）；前端 `useWorkbenchTaskFlow` 完成前等待待落盘保存确认，失败保留草稿可重试、绝不假报完成，仅展示「待标注」与「已完成」。
+- **个人训练选样**：`training_datasets.py`、`ProjectLearningDataPage.tsx` 与 `TrainingCreatePage.tsx` 在个人版禁用 `mode="reviewed"`（`422 personal_confirmation_required`），要求 `manager_confirmed` 显式选定已完成任务、负样本单独勾选确认，并在 `finalize_selection` 行锁下复核资格；团队版审核与不可自审保持不变。
+
+### D2c 兼容模型对新旧项目默认可用（`796180d95`）
+
+- 对齐 `inference_project_availability.py`、`_ModelExecutionGateway`、`yoao_inference/routing.py`、`model_catalog.py`、`ml_backend.py`、`trained_models.py`、`mask_repair_model.py`、`video_prediction_references.py`、`video_tracking/runner.py`、`admin_preannotate.py`、`admin_ml_integrations.py`、`plugins.py` 与 `MlBackendsSection.tsx`：统一 `_IMAGE_TASKS` 与模态回退，补充 `needs_reauth` / 活跃移除 / 升级兼容漂移在网关选路前后的双重拒收（防不兼容或撤权后改投其他模型），确保项目列表、试跑、批量派发、后台执行与模型回流规则一致且个人版零批量写绑定、显式禁用优先。
+
+### 集成自动化测试与 Linux x86_64 实机浏览器复验
+
+- **Rust workspace**：`cargo test --workspace --exclude yoao-native-py --offline` **13/13 passed**（`yoao-os` 10 + `yoao-host` 3）。
+- **OpenAPI 与 Python SDK 契约**：`scripts/ops/export_openapi.py --check` 一致，`packages/python-sdk/tests/test_openapi_contract.py` **15/15 passed**。
+- **非数据库 Python 套件**：`packages/filesystem-read/tests/test_stage.py`（6）+ `apps/inference/tests/test_routing.py`（39）+ `apps/storage-agent/tests/test_pairing.py`（40）+ `apps/api/tests/{test_personal_edition_workflow,test_filesystem_storage,test_media_input_staging}.py`（20）= **105/105 passed**。
+- **Web 质量与构建**：修复 2 处 `react-hooks/exhaustive-deps` 后，`pnpm --filter web typecheck`、`pnpm --filter web lint`（0 errors / 0 warnings，含 `check-tw-tokens` 等 5 项守卫）、`pnpm --filter web build` 与受影响 Vitest（6 文件 **35/35 passed**）全部通过。
+- **隔离原生 PostgreSQL 16 数据库套件（18 文件）**：
+  - `test_personal_edition_workflow.py`、`test_task_lock.py`、`test_task_lock_dedup.py`、`test_batch_review_evidence_guard.py`、`test_training_datasets.py`（不含需常驻 S3 的既有 `test_real_storage_materialization_retry_preserves_originals`）、`test_plugin_availability_and_removal.py`、`test_inference_address_connect.py`、`test_admin_preannotate.py`、`test_trained_models.py`、`test_ml_backend_predict_test.py`、`test_ml_backend_tracker_routing.py`、`test_ml_routing_pool_api.py`、`test_filesystem_storage.py`、`test_media_input_staging.py`、`test_dataset_scan_lease_recovery.py`、`test_dataset_sync_schedule.py`、`test_original_binary.py`、`test_dataset_scan_nodes_and_locations.py`：**189/189 passed**。
+- **Linux x86_64 隔离实机复验（PG16 `:15475` + Redis `:16395` + RustFS 1.1.0 `:19025` + FastAPI `:18075` `YOAO_EDITION=personal YOAO_RUNTIME=host` + Vite `:15175` + `yoao-host` + `agent-browser`）**：
+  - **D1d 免重启授权与撤权**：`yoao-host grants grant` 立即出现在 `GET /api/v1/storage-locations/roots` 并创建绑定 `root_revision=1` 的位置且可浏览/探测；`yoao-host grants revoke` 后 `roots` 即刻移除且读取返回 `409`；重授升至 `grant_revision=3` 且旧 `root_revision=1` 绑定仍被拒绝（`409`），全程零重启、零原图拷贝入 S3。
+  - **D2b 个人工作流与浏览器实测**：D2a 单次凭据免密直入 `/overview`（`users=1`）；侧栏隐藏用户/审核/审计/绩效入口，`AccountMenu` 显示「个人版」；直访 `/users`、`/audit`、`/review`、`/projects/:id/review` 均重定向 `/unauthorized`，对应 API 返回 `403`/`404`；新建项目向导为 5 步（无成员步骤）；任务完成写入 `status='completed'` 且 `reviewer_id/reviewed_at/review_outcome` 均为 `NULL`，重复完成幂等；工作台完成态显示「已完成 · 任务已锁定」（无审核横幅），点击「继续编辑」重开回到待标注态且主按钮为「完成」；训练数据页与 API 验证 `mode="reviewed"` 被拒（`422`）、`manager_confirmed` 排除未确认负样本且勾选「确认为无目标」后预检 `ready=true`。
+  - **D2c 个人版默认模型可用与禁用**：在已有老项目后注册推理服务并新建项目，`project_ml_backend_pool` 绑定行数为 `0`，新老项目在 `GET /projects/:id/ml-backends`、`/admin/preannotate-summary` 与设置页均自动显示 `1 / 1` 在线；对新项目显式禁用后，新项目列表清空、预标注摘要移除、试跑返回 `404`，浏览器设置页刷新保持 `0 / 1` 并展示个人版弹窗说明，而老项目不受影响。
+  - 复验结束后已关闭 `agent-browser`、停止全部隔离进程、清理 `/tmp/yoao-d1d-d2bc-live` 并回收 3 个并行 subagent worktree，确认零残留端口与进程。
+
+### 本轮剩余平台与集成边界
+
+- **Windows x64 / macOS arm64 实机未覆盖**：D1d Windows `NtCreateFile` 卷/junction/盘符变化与 macOS `openat+O_NOFOLLOW`/跨卷及安全作用域书签、D1a/D3a 跨端运行库仍需在目标平台实机验证。
+- **独立推理路由服务联合试跑**：本轮最小实机栈未拉起独立 `apps/inference` 路由 sidecar 与 Celery 扫描/金字塔 Worker，D1d 端到端扫描->金字塔/视频播放与 D2c 完整路由 sidecar/批量预标注实机链路将在 D3b 完整运行时整合时联合验收。

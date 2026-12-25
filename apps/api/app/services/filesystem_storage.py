@@ -67,10 +67,20 @@ def configured_root_handles() -> list[str]:
     return sorted(configured_root_revisions().keys())
 
 
+def config_grant_revision(config) -> int | None:
+    """Read the persisted dynamic root revision from a location config dict."""
+    if not isinstance(config, dict):
+        return None
+    value = config.get("root_revision")
+    if value is None:
+        value = config.get("grant_revision")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _resolve_root(config) -> tuple[RootSpec, folder_grants.DynamicGrant | None]:
     base = relative_path(config.get("relative_path", ""))
     handle = config["root_handle"]
-    expected_revision = config.get("grant_revision")
+    expected_revision = config_grant_revision(config)
     dynamic = folder_grants.resolve_active_grant(
         handle, expected_revision=expected_revision
     )

@@ -877,6 +877,7 @@ async def test_personal_edition_manager_confirmed_selection_and_reverification(
     empty_completed = await create_task(
         db_session, project_id=project.id, status="completed"
     )
+    await register_original(db_session, empty_completed, owner, provider=source_headers)
     empty_completed.reviewer_id = None
     empty_completed.reviewed_at = None
     await db_session.flush()

@@ -320,7 +320,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
         setNegatives(body.confirmed_negative_ids ?? []);
       }
     },
-    [storedRequests],
+    [isPersonal, storedRequests],
   );
   useEffect(() => {
     if (!owns()) return;

@@ -258,7 +258,9 @@ async def test_personal_edition_blocks_batch_review_while_team_enforces_self_rev
             {"batch_ids": [str(batch.id)]},
         ),
     ]:
-        resp = await httpx_client.post(path, headers=_headers(owner), json=payload)
+        resp = await httpx_client.post(
+            path, headers={**_headers(owner), "Host": "127.0.0.1"}, json=payload
+        )
         assert resp.status_code == 403, (path, resp.status_code, resp.text)
         assert resp.json()["detail"]["reason"] == "team_edition_required"
 

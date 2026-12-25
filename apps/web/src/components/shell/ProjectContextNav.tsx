@@ -467,7 +467,7 @@ export function ProjectContextNav({
     }
 
     return items;
-  }, [area, base, canManage, canRead, current, location, project, projectId, settings]);
+  }, [area, base, canManage, canRead, current, isPersonal, location, project, projectId, settings]);
 
   const { expandedIds, setGroupOpen, toggleGroup, openGroup } =
     useSidebarExpandedGroups(featureItems);

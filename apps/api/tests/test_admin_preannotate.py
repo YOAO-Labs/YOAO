@@ -803,8 +803,9 @@ async def test_preannotate_summary_personal_default_disable_drift_and_team_isola
     )
     assert binding_count == 0
 
+    personal_headers = {**headers, "Host": "127.0.0.1"}
     res_personal = await httpx_client.get(
-        "/api/v1/admin/preannotate-summary", headers=headers
+        "/api/v1/admin/preannotate-summary", headers=personal_headers
     )
     assert res_personal.status_code == 200, res_personal.text
     personal_ids = {it["project_id"] for it in res_personal.json()["items"]}
@@ -815,7 +816,7 @@ async def test_preannotate_summary_personal_default_disable_drift_and_team_isola
     ml_svc = MLBackendService(db_session)
     await ml_svc.set_pool_enabled(proj_new_img.id, pool.id, False)
     res_disabled = await httpx_client.get(
-        "/api/v1/admin/preannotate-summary", headers=headers
+        "/api/v1/admin/preannotate-summary", headers=personal_headers
     )
     assert res_disabled.status_code == 200
     disabled_ids = {it["project_id"] for it in res_disabled.json()["items"]}
@@ -825,7 +826,7 @@ async def test_preannotate_summary_personal_default_disable_drift_and_team_isola
     monkeypatch.setattr(settings, "yoao_edition", "team")
     await ml_svc.set_pool_enabled(proj_old_img.id, pool.id, True)
     res_team = await httpx_client.get(
-        "/api/v1/admin/preannotate-summary", headers=headers
+        "/api/v1/admin/preannotate-summary", headers=personal_headers
     )
     assert res_team.status_code == 200
     team_ids = {it["project_id"] for it in res_team.json()["items"]}
@@ -844,7 +845,7 @@ async def test_preannotate_summary_personal_default_disable_drift_and_team_isola
     )
     await db_session.flush()
     res_team_drift = await httpx_client.get(
-        "/api/v1/admin/preannotate-summary", headers=headers
+        "/api/v1/admin/preannotate-summary", headers=personal_headers
     )
     assert res_team_drift.status_code == 200
     assert str(proj_old_img.id) not in {
@@ -853,7 +854,7 @@ async def test_preannotate_summary_personal_default_disable_drift_and_team_isola
 
     monkeypatch.setattr(settings, "yoao_edition", "personal")
     res_personal_drift = await httpx_client.get(
-        "/api/v1/admin/preannotate-summary", headers=headers
+        "/api/v1/admin/preannotate-summary", headers=personal_headers
     )
     assert res_personal_drift.status_code == 200
     personal_drift_ids = {it["project_id"] for it in res_personal_drift.json()["items"]}

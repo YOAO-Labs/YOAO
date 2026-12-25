@@ -413,8 +413,10 @@ class TestTaskLockFlow:
         )
         tid = str(task.id)
 
+        personal_headers = {**_bearer(ann_token), "Host": "127.0.0.1"}
+
         first = await httpx_client.post(
-            f"/api/v1/tasks/{tid}/submit", headers=_bearer(ann_token)
+            f"/api/v1/tasks/{tid}/submit", headers=personal_headers
         )
         assert first.status_code == 200, first.text
         body = first.json()
@@ -433,7 +435,7 @@ class TestTaskLockFlow:
         assert project.review_tasks == 0
 
         dup = await httpx_client.post(
-            f"/api/v1/tasks/{tid}/submit", headers=_bearer(ann_token)
+            f"/api/v1/tasks/{tid}/submit", headers=personal_headers
         )
         assert dup.status_code == 200, dup.text
         assert dup.json()["already_completed"] is True
@@ -447,13 +449,13 @@ class TestTaskLockFlow:
                 "class_name": "car",
                 "geometry": {"type": "bbox", "x": 0.2, "y": 0.2, "w": 0.2, "h": 0.2},
             },
-            headers=_bearer(ann_token),
+            headers=personal_headers,
         )
         assert late.status_code == 409
         assert late.json()["detail"]["reason"] == "task_locked"
 
         reopen = await httpx_client.post(
-            f"/api/v1/tasks/{tid}/reopen", headers=_bearer(ann_token)
+            f"/api/v1/tasks/{tid}/reopen", headers=personal_headers
         )
         assert reopen.status_code == 200, reopen.text
         await db_session.refresh(task)
@@ -475,7 +477,7 @@ class TestTaskLockFlow:
             db_session, owner_id=ann_user.id, assignee_id=ann_user.id
         )
         tid = str(task.id)
-        base = _bearer(ann_token)
+        base = {**_bearer(ann_token), "Host": "127.0.0.1"}
 
         win_a = await httpx_client.post(f"/api/v1/tasks/{tid}/lock", headers=base)
         assert win_a.status_code == 200

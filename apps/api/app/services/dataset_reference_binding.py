@@ -113,7 +113,7 @@ async def reference_binding_state(db, item_id, *, task=None, link_id=None):
         cfg = location.config or {}
         handle = cfg.get("root_handle")
         if handle is not None and (
-            cfg.get("grant_revision") is not None
+            fs.config_grant_revision(cfg) is not None
             or handle in folder_grants.load_grants()
         ):
             try:
