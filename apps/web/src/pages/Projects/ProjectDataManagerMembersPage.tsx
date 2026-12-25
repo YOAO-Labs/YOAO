@@ -8,10 +8,13 @@ import { ProjectMembersPerformance } from "./data-manager/ProjectMembersPerforma
 
 export function ProjectDataManagerMembersPage() {
   const { id = "" } = useParams<{ id: string }>();
+  const user = useAuthStore((state) => state.user);
+  const isPersonal = user?.edition === "personal";
   const { data: project, isLoading, error } = useProject(id);
   const projectAccess = useProjectAccess(id);
-  const user = useAuthStore((state) => state.user);
-  const canViewMembers = projectAccess.hasCapability("performance.read");
+  const canViewMembers = !isPersonal && projectAccess.hasCapability("performance.read");
+
+  if (isPersonal) return <Navigate replace to={`/projects/${id}/data-manager/data`} />;
 
   if (isLoading || projectAccess.isPending) {
     return (

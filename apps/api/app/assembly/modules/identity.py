@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.assembly.builders import is_team_edition
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
@@ -17,12 +18,16 @@ MANIFEST = BuiltinModuleManifest(
     routers=(
         RouterMount(module_path="app.api.v1.auth", prefix="/auth", tags=("auth",)),
         RouterMount(
-            module_path="app.api.v1.invitations", prefix="/auth", tags=("auth",)
+            module_path="app.api.v1.invitations",
+            prefix="/auth",
+            tags=("auth",),
+            when=is_team_edition,
         ),
         RouterMount(
             module_path="app.api.v1.invitations_admin",
             prefix="/invitations",
             tags=("invitations",),
+            when=is_team_edition,
         ),
         RouterMount(module_path="app.api.v1.me", prefix="/auth/me", tags=("me",)),
         RouterMount(
@@ -33,9 +38,17 @@ MANIFEST = BuiltinModuleManifest(
         RouterMount(
             module_path="app.api.v1.avatars", prefix="/avatars", tags=("avatars",)
         ),
-        RouterMount(module_path="app.api.v1.users", prefix="/users", tags=("users",)),
         RouterMount(
-            module_path="app.api.v1.groups", prefix="/groups", tags=("groups",)
+            module_path="app.api.v1.users",
+            prefix="/users",
+            tags=("users",),
+            when=is_team_edition,
+        ),
+        RouterMount(
+            module_path="app.api.v1.groups",
+            prefix="/groups",
+            tags=("groups",),
+            when=is_team_edition,
         ),
     ),
     celery_includes=(
@@ -53,11 +66,13 @@ MANIFEST = BuiltinModuleManifest(
             name="process-deactivation-requests",
             task="app.workers.deactivation.process_deactivation_requests",
             schedule=CronSpec(hour=4, minute=0),
+            when=is_team_edition,
         ),
         BeatScheduleSpec(
             name="mark-inactive-offline",
             task="app.workers.presence.mark_inactive_offline",
             schedule=CronSpec(minute="*/2"),
+            when=is_team_edition,
         ),
     ),
     migrations=MigrationSurface(

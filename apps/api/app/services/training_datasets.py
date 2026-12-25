@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.edition_guard import is_personal_edition_active
 from app.services.learning_context import LearningProjectContext
 from app.services import training_dataset_data as data
 from app.services.assets_spatial_views import (
@@ -303,6 +304,13 @@ async def _freeze_selection(
         raise TrainingDatasetError(
             "unsupported_project", "当前训练数据版本仅支持图片项目"
         )
+    personal_edition = is_personal_edition_active()
+    if personal_edition and selection.mode != "manager_confirmed":
+        raise TrainingDatasetError(
+            "personal_confirmation_required",
+            "个人版请显式选择已完成的任务并确认后构建训练数据",
+            status_code=422,
+        )
     if selection.batch_id:
         batch = await get_core_row(db, batch_row, selection.batch_id)
         if batch is None or batch.project_id != project.id:
@@ -480,11 +488,14 @@ async def _freeze_selection(
             reason = "unsupported_media"
         elif current_skip and task.skip_reason in {"image_corrupt", "unclear", "other"}:
             reason = "unusable_sample"
-        elif selection.mode == "reviewed" and not reviewed:
+        elif personal_edition and task.status != "completed":
+            reason = "not_completed"
+        elif not personal_edition and selection.mode == "reviewed" and not reviewed:
             reason = "not_reviewed"
         elif not active_annotations and not (
             (
-                reviewed
+                not personal_edition
+                and reviewed
                 and current_skip
                 and task.skip_reason == "no_target"
                 and not all_annotations

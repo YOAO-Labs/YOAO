@@ -4,10 +4,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.application.task_workflow_errors import TaskWorkflowError
 from app.application.task_workflow_locks import lock_current_task_target
+from app.core.edition_guard import is_personal_edition_active
+from app.db.models.task import Task
 from app.services import task_access
 from app.services.annotation_evidence import task_contributor_snapshot
 from app.services.audit import AuditAction, AuditService
@@ -15,6 +19,11 @@ from app.services.audit_origin_contract import AuditOriginContext
 from app.services.batch import BatchService
 from app.services.labeling_tasks import LabelingTaskService
 from app.services.notification import NotificationService
+from app.services.task_lock import (
+    TaskLockConflictError,
+    TaskLockService,
+    TaskLockTakenOverError,
+)
 from yoao_workspace_contract.access import ProjectAccess
 
 
@@ -24,6 +33,173 @@ class TaskLifecycleWorkflow:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.labeling = LabelingTaskService(db)
+
+    async def complete_task_personal(
+        self,
+        task_id: uuid.UUID,
+        *,
+        actor_id: uuid.UUID,
+        access: ProjectAccess,
+        origin: AuditOriginContext,
+        lock_token: uuid.UUID | None = None,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Complete a task directly in personal edition without forging review metadata."""
+        task, actor, _project, access = await lock_current_task_target(
+            self.db,
+            task_id=task_id,
+            actor_id=actor_id,
+            expected_access=access,
+            drain_readers=True,
+        )
+        await task_access.assert_task_visible(self.db, task, actor.id, access=access)
+        effective_assignee_id = await task_access.resolve_effective_task_assignee_id(
+            self.db, task
+        )
+        task_access.assert_effective_task_assignee(
+            actor.id,
+            effective_assignee_id,
+            action="complete",
+            project_id=task.project_id,
+            allow_open_pool=True,
+            access=access,
+        )
+
+        lock_service = TaskLockService(self.db)
+        try:
+            await lock_service.assert_write_allowed(
+                task.id, actor.id, lock_token=lock_token
+            )
+        except TaskLockTakenOverError as exc:
+            raise TaskWorkflowError(
+                409,
+                {
+                    "reason": "task_lock_taken_over",
+                    "message": "该任务已在其他窗口打开并接管编辑权",
+                },
+            ) from exc
+        except TaskLockConflictError as exc:
+            raise TaskWorkflowError(
+                409,
+                {
+                    "reason": "task_locked_by_other",
+                    "message": "Task is locked by another user",
+                },
+            ) from exc
+
+        current_version = int(task.version or 1)
+        if (
+            task.status == "completed"
+            and task.reviewer_id is None
+            and task.reviewed_at is None
+        ):
+            if expected_version is not None and current_version not in {
+                expected_version,
+                expected_version + 1,
+            }:
+                raise TaskWorkflowError(
+                    409,
+                    {
+                        "reason": "task_version_conflict",
+                        "current_version": current_version,
+                    },
+                )
+            return {
+                "status": "completed",
+                "task_id": str(task_id),
+                "already_completed": True,
+                "version": current_version,
+            }
+
+        if task.status not in ("pending", "in_progress"):
+            raise TaskWorkflowError(
+                409,
+                {"reason": "task_not_completable", "status": task.status},
+            )
+        if expected_version is not None and current_version != expected_version:
+            raise TaskWorkflowError(
+                409,
+                {
+                    "reason": "task_version_conflict",
+                    "current_version": current_version,
+                },
+            )
+        task_access.assert_task_editable(task, actor.id, access=access)
+
+        now = datetime.now(timezone.utc)
+        next_version = current_version + 1
+        assigned_user_id = task.assignee_id or effective_assignee_id or actor.id
+        assigned_at = task.assigned_at or now
+
+        values = {
+            "status": "completed",
+            "assignee_id": assigned_user_id,
+            "assigned_at": assigned_at,
+            "submitted_at": now,
+            "submission_kind": "annotated",
+            "reviewer_id": None,
+            "reviewer_is_override": False,
+            "reviewer_claimed_at": None,
+            "reviewed_at": None,
+            "review_outcome": None,
+            "reject_reason": None,
+            "reject_reason_type": None,
+            "skip_reason": None,
+            "skipped_at": None,
+            "review_round_id": None,
+            "review_contributor_ids": None,
+            "review_submitter_id": None,
+            "version": next_version,
+            "updated_at": now,
+        }
+        updated_id = await self.db.scalar(
+            update(Task)
+            .where(
+                Task.id == task.id,
+                Task.status.in_(("pending", "in_progress")),
+                Task.version == current_version,
+            )
+            .values(**values)
+            .returning(Task.id)
+            .execution_options(synchronize_session=False)
+        )
+        if updated_id is None:
+            raise TaskWorkflowError(409, {"reason": "task_state_changed"})
+        for field, value in values.items():
+            set_committed_value(task, field, value)
+
+        await lock_service.release(task.id, actor.id)
+
+        batch_service = BatchService(self.db)
+        if task.batch_id:
+            await batch_service.recalculate_counters(task.batch_id)
+        else:
+            await batch_service._sync_project_counters(task.project_id)
+
+        await AuditService.log(
+            self.db,
+            actor=actor,
+            action=AuditAction.TASK_SUBMIT,
+            target_type="task",
+            target_id=str(task_id),
+            origin=origin,
+            status_code=200,
+            detail={
+                "project_id": str(task.project_id),
+                "assignee_id": str(task.assignee_id) if task.assignee_id else None,
+                "mode": "personal_complete",
+                "reviewed": False,
+                "version": next_version,
+                "result": "completed",
+            },
+        )
+        await self.db.commit()
+        return {
+            "status": "completed",
+            "task_id": str(task_id),
+            "already_completed": False,
+            "version": next_version,
+        }
 
     async def skip_task(
         self,
@@ -192,11 +368,23 @@ class TaskLifecycleWorkflow:
             task, actor_id=actor.id, now=datetime.now(timezone.utc)
         )
         await self.labeling.clear_review_contributor_evidence(task, actor_id=actor.id)
+        if is_personal_edition_active():
+            next_version = int(task.version or 1) + 1
+            await self.db.execute(
+                update(Task)
+                .where(Task.id == task.id)
+                .values(version=next_version)
+                .execution_options(synchronize_session=False)
+            )
+            set_committed_value(task, "version", next_version)
         await self.labeling.decrement_project_completed_count(project)
         batch_service = BatchService(self.db)
-        await batch_service.check_auto_transitions(task.batch_id)
+        if not is_personal_edition_active():
+            await batch_service.check_auto_transitions(task.batch_id)
         if task.batch_id:
             await batch_service.recalculate_counters(task.batch_id)
+        elif is_personal_edition_active():
+            await batch_service._sync_project_counters(task.project_id)
         await AuditService.log(
             self.db,
             actor=actor,

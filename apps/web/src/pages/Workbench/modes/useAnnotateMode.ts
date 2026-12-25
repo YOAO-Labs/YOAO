@@ -13,6 +13,7 @@ import type {
 
 interface UseAnnotateModeParams {
   mode: WorkbenchMode;
+  isPersonal?: boolean;
   taskId: string | undefined;
   task: TaskResponse | undefined;
   navigateTask: NavigateTask;
@@ -25,6 +26,7 @@ interface UseAnnotateModeParams {
 
 export function useAnnotateMode({
   mode,
+  isPersonal = false,
   taskId,
   task,
   navigateTask,
@@ -46,7 +48,7 @@ export function useAnnotateMode({
     [isCurrentContext],
   );
 
-  const canWithdraw = task?.status === "review" && !task?.reviewer_claimed_at;
+  const canWithdraw = !isPersonal && task?.status === "review" && !task?.reviewer_claimed_at;
   const canReopen = task?.status === "completed";
 
   const handleWithdrawTask = useCallback(() => {
@@ -78,10 +80,14 @@ export function useAnnotateMode({
     reopenTaskMut.mutate(taskId, {
       onSuccess: () =>
         owns() &&
-        pushToast({ msg: "已重开任务，可继续编辑", sub: "改完记得重新提交质检", kind: "success" }),
+        pushToast({
+          msg: "已重开任务，可继续编辑",
+          sub: isPersonal ? "改完记得重新点击完成" : "改完记得重新提交质检",
+          kind: "success",
+        }),
       onError: () => owns() && pushToast({ msg: "重开失败，请刷新后重试", kind: "error" }),
     });
-  }, [taskId, canReopen, ownsContext, reopenTaskMut, pushToast]);
+  }, [taskId, canReopen, isPersonal, ownsContext, reopenTaskMut, pushToast]);
 
   const handleAcceptRejection = useCallback(() => {
     if (!taskId) return;
@@ -134,10 +140,11 @@ export function useAnnotateMode({
       onWithdraw: handleWithdrawTask,
       onReopen: handleReopenTask,
       isSkipping: skipTaskMut.isPending,
-      onSkip: mode === "annotate" ? handleSkipTask : undefined,
+      onSkip: mode === "annotate" && !isPersonal ? handleSkipTask : undefined,
     }),
     [
       task?.status,
+      isPersonal,
       onSubmit,
       isSubmitting,
       mode,
@@ -157,7 +164,7 @@ export function useAnnotateMode({
     isLocked: task?.status === "review" || task?.status === "completed",
     topbarActions,
     acceptRejection:
-      mode === "annotate"
+      mode === "annotate" && !isPersonal
         ? { pending: acceptRejectionMut.isPending, run: handleAcceptRejection }
         : undefined,
   };

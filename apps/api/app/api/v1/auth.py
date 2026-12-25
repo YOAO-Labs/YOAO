@@ -4,6 +4,10 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.account_commands import execute_account, get_account_commands
+from app.core.edition_guard import (
+    is_personal_edition_active,
+    require_team_edition,
+)
 from app.core.local_origin_guard import assert_local_request_origin_and_host
 from app.core.password import validate_password_strength
 from app.core.ratelimit import limiter
@@ -149,7 +153,11 @@ async def get_me(
     return account
 
 
-@router.post("/forgot-password", status_code=202)
+@router.post(
+    "/forgot-password",
+    status_code=202,
+    dependencies=[Depends(require_team_edition)],
+)
 @limiter.limit("3/minute")
 async def forgot_password(
     data: ForgotPasswordRequest,
@@ -173,7 +181,10 @@ async def forgot_password(
     }
 
 
-@router.post("/reset-password")
+@router.post(
+    "/reset-password",
+    dependencies=[Depends(require_team_edition)],
+)
 async def reset_password(
     data: ResetPasswordRequest,
     request: Request,
@@ -187,7 +198,10 @@ async def reset_password(
     return {"message": "密码已重置，请使用新密码登录"}
 
 
-@router.post("/verify-email")
+@router.post(
+    "/verify-email",
+    dependencies=[Depends(require_team_edition)],
+)
 async def verify_email(
     data: VerifyEmailRequest,
     request: Request,
@@ -199,7 +213,11 @@ async def verify_email(
     return {"message": "邮箱已验证，请登录"}
 
 
-@router.post("/send-verification-email", status_code=202)
+@router.post(
+    "/send-verification-email",
+    status_code=202,
+    dependencies=[Depends(require_team_edition)],
+)
 @limiter.limit("3/minute")
 async def send_verification_email_endpoint(
     data: ResendVerificationRequest,
@@ -214,11 +232,18 @@ async def send_verification_email_endpoint(
 async def registration_status(
     db: AsyncSession = Depends(get_db),
 ):
+    if is_personal_edition_active():
+        return {"open_registration_enabled": False}
     enabled = await is_open_registration_enabled(db)
     return {"open_registration_enabled": enabled}
 
 
-@router.post("/register-open", response_model=RegisterResponse, status_code=201)
+@router.post(
+    "/register-open",
+    response_model=RegisterResponse,
+    status_code=201,
+    dependencies=[Depends(require_team_edition)],
+)
 @limiter.limit("3/minute")
 async def register_open(
     payload: OpenRegisterRequest,

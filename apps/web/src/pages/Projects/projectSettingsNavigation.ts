@@ -39,8 +39,10 @@ export function getProjectSettingsNavigation(
   _canChangeOwner: boolean,
   search: string,
   pathname = "",
+  options?: { isPersonal?: boolean },
 ) {
   const sections = SETTINGS_SECTIONS.filter(({ key }) => {
+    if (key === "members" && options?.isPersonal) return false;
     if (key === "video-sampling") return project.data_type === "video";
     if (key === "annotation-guide") return ANNOTATION_GUIDE_UI_ENABLED;
     return true;
@@ -75,6 +77,7 @@ export function projectWorkbenchEntries(
   project: ProjectResponse,
   capabilities: ReadonlySet<ProjectCapability>,
   location: Parameters<typeof currentWorkbenchReturnTo>[0],
+  options?: { isPersonal?: boolean },
 ) {
   const supported =
     project.type_key === "image-det" ||
@@ -85,11 +88,12 @@ export function projectWorkbenchEntries(
   if (!supported) return [];
 
   const returnTo = currentWorkbenchReturnTo(location);
-  return WORKBENCH_ENTRIES.filter(({ capability }) => capabilities.has(capability)).map(
-    ({ role, label }) => ({
-      role,
-      label,
-      to: buildProjectEntryUrl(project.id, role, { returnTo }),
-    }),
-  );
+  return WORKBENCH_ENTRIES.filter(
+    ({ role, capability }) =>
+      capabilities.has(capability) && !(options?.isPersonal && role === "reviewer"),
+  ).map(({ role, label }) => ({
+    role,
+    label,
+    to: buildProjectEntryUrl(project.id, role, { returnTo }),
+  }));
 }

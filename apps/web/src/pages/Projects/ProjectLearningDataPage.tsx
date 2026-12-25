@@ -98,6 +98,7 @@ const inputClass =
 const exclusionReasons: Record<string, string> = {
   unsupported_media: "不是图片任务",
   unusable_sample: "本轮标记为损坏、模糊或不可用",
+  not_completed: "任务尚未完成（或已重新打开）",
   not_reviewed: "尚未审核通过",
   unconfirmed_negative: "空标注尚未明确确认为无目标",
 };
@@ -208,9 +209,11 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
   );
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const taskChosen = useRef(params.has("data_task") || params.has("dataset"));
-  const [mode, setMode] = useState<"reviewed" | "manager_confirmed">(
-    initialBody?.mode ?? "reviewed",
+  const isPersonal = useAuthStore((state) => state.user?.edition === "personal");
+  const [mode, setMode] = useState<"reviewed" | "manager_confirmed">(() =>
+    isPersonal ? "manager_confirmed" : (initialBody?.mode ?? "reviewed"),
   );
+  const effectiveMode: "reviewed" | "manager_confirmed" = isPersonal ? "manager_confirmed" : mode;
   const [seed, setSeed] = useState(String(initialBody?.seed ?? 42));
   const [fraction, setFraction] = useState(String((initialBody?.validation_fraction ?? 0.2) * 100));
   const [selected, setSelected] = useState<string[]>(initialBody?.task_ids ?? []);
@@ -310,7 +313,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
         setDatasetFilter(filter.filter);
         setDatasetFilterError(filter.error);
         setParentId(body.parent_id ?? "");
-        setMode(body.mode ?? "reviewed");
+        setMode(isPersonal ? "manager_confirmed" : (body.mode ?? "reviewed"));
         setSeed(String(body.seed ?? 42));
         setFraction(String((body.validation_fraction ?? 0.2) * 100));
         setSelected(body.task_ids ?? []);
@@ -395,11 +398,11 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
       ...(sourceDatasetId ? { dataset_id: sourceDatasetId } : {}),
       ...(datasetFilter !== undefined ? { dataset_filter: datasetFilter } : {}),
       parent_id: parentId || null,
-      mode,
+      mode: effectiveMode,
       seed: Number(seed),
       validation_fraction: Number(fraction) / 100,
-      task_ids: mode === "manager_confirmed" ? selected : [],
-      confirmed_negative_ids: mode === "manager_confirmed" ? negatives : [],
+      task_ids: effectiveMode === "manager_confirmed" ? selected : [],
+      confirmed_negative_ids: effectiveMode === "manager_confirmed" ? negatives : [],
     }),
     [
       trainingTask,
@@ -408,7 +411,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
       sourceDatasetId,
       datasetFilter,
       parentId,
-      mode,
+      effectiveMode,
       seed,
       fraction,
       selected,
@@ -538,7 +541,15 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
     queryFn: () => batchesApi.list(projectId),
   });
   const taskList = useInfiniteQuery({
-    queryKey: ["learning-tasks", projectId, scope, sourceDatasetId, datasetFilter, batchId],
+    queryKey: [
+      "learning-tasks",
+      projectId,
+      scope,
+      sourceDatasetId,
+      datasetFilter,
+      batchId,
+      isPersonal ? "completed" : "all",
+    ],
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       assert(signal);
@@ -548,6 +559,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
           dataset_id: sourceDatasetId || undefined,
           dataset_filter: datasetFilter,
           batch_id: batchId || undefined,
+          ...(isPersonal ? { status: "completed" } : {}),
           limit: 50,
           ...(pageParam ? { cursor: pageParam } : {}),
         },
@@ -557,7 +569,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
       return value;
     },
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
-    enabled: mode === "manager_confirmed" && !datasetFilterError,
+    enabled: effectiveMode === "manager_confirmed" && !datasetFilterError,
   });
   const learningTaskItems = useMemo(
     () => taskList.data?.pages.flatMap((page) => page.items) ?? [],
@@ -573,7 +585,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
     fetchNextPage: () => taskList.fetchNextPage(),
     resetKey: JSON.stringify([projectId, scope, sourceDatasetId, datasetFilter, batchId]),
     scrollElementRef: learningTasksScrollRef,
-    enabled: mode === "manager_confirmed" && !datasetFilterError && !taskList.isLoading,
+    enabled: effectiveMode === "manager_confirmed" && !datasetFilterError && !taskList.isLoading,
   });
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["task-datasets", projectId] });
@@ -1522,7 +1534,8 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
               标注纳入方式
               <select
                 className={inputClass}
-                value={mode}
+                value={effectiveMode}
+                disabled={isPersonal}
                 onChange={(event) =>
                   updateSelection(() => {
                     setMode(event.target.value as typeof mode);
@@ -1531,8 +1544,10 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
                   })
                 }
               >
-                <option value="reviewed">已审核通过</option>
-                <option value="manager_confirmed">负责人明确确认</option>
+                {!isPersonal && <option value="reviewed">已审核通过</option>}
+                <option value="manager_confirmed">
+                  {isPersonal ? "个人确认（仅已完成任务）" : "负责人明确确认"}
+                </option>
               </select>
             </label>
             <label className="grid gap-1.5 text-xs font-medium sm:col-span-2">
@@ -1666,10 +1681,12 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
                 onChange={(event) => updateSelection(() => setSeed(event.target.value))}
               />
             </label>
-            {mode === "manager_confirmed" && (
+            {effectiveMode === "manager_confirmed" && (
               <div className="sm:col-span-2">
                 <p className="mb-2 text-xs text-muted-foreground">
-                  选择本轮确认用于训练的任务。空白图片只有勾选“确认为无目标”后才会作为负样本。
+                  {isPersonal
+                    ? "请显式勾选用于训练的已完成任务；无标注图片需单独勾选“确认为无目标”才会作为负样本，冻结前服务端会复核任务仍为已完成状态。"
+                    : "选择本轮确认用于训练的任务。空白图片只有勾选“确认为无目标”后才会作为负样本。"}
                 </p>
                 {taskList.error && (
                   <p role="alert" className="text-xs text-status-danger">
@@ -1709,6 +1726,13 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
                           />
                           <span className="truncate">
                             {task.display_id} · {task.file_name}
+                            {isPersonal && (
+                              <span className="ml-1.5 text-muted-foreground tabular-nums">
+                                {task.total_annotations > 0
+                                  ? `(${task.total_annotations} 个标注)`
+                                  : "(无标注 · 负样本需单独确认)"}
+                              </span>
+                            )}
                           </span>
                         </label>
                         <label className="flex items-center gap-2 text-muted-foreground">
@@ -1759,7 +1783,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
                 !selectedClasses.length ||
                 !!parentReason ||
                 (!!parentId && !selectedParent.isSuccess) ||
-                (mode === "manager_confirmed" && !selected.length) ||
+                (effectiveMode === "manager_confirmed" && !selected.length) ||
                 !seed ||
                 !fraction
               }

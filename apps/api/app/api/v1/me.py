@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.identity.contract import Principal
+from app.core.edition_guard import require_team_edition
 from app.core.ratelimit import limiter
 from app.deps import bearer_scheme, get_current_principal, get_current_user, get_db
 from app.schemas.me import AvatarRefUpdate, PasswordChange, ProfileUpdate
@@ -157,7 +158,11 @@ async def change_password(
     )
 
 
-@router.post("/deactivation-request", response_model=UserOut)
+@router.post(
+    "/deactivation-request",
+    response_model=UserOut,
+    dependencies=[Depends(require_team_edition)],
+)
 async def request_self_deactivation(
     payload: DeactivationRequest,
     request: Request,
@@ -199,7 +204,11 @@ async def update_preferences(
     return JSONResponse(data["preferences"])
 
 
-@router.delete("/deactivation-request", response_model=UserOut)
+@router.delete(
+    "/deactivation-request",
+    response_model=UserOut,
+    dependencies=[Depends(require_team_edition)],
+)
 async def cancel_self_deactivation(
     request: Request,
     db: AsyncSession = Depends(get_db),

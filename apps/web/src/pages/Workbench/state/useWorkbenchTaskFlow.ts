@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { ApiError } from "@/api/client";
 import type { TaskResponse, AnnotationResponse } from "@/types";
 import type { AttributeSchema } from "@/api/projects";
 import { getMissingRequired } from "../shell/AttributeForm";
@@ -20,7 +21,10 @@ export interface UseWorkbenchTaskFlowParams {
   attributeSchema?: AttributeSchema | null;
   getAttributeSchema?: (annotation: AnnotationResponse) => AttributeSchema | undefined;
   userBoxesCount: number;
+  isPersonal?: boolean;
   submitBlockedReason?: string | null;
+  submitBlockedReasonRef?: React.RefObject<string | null>;
+  waitForPendingSaves?: () => Promise<{ ok: boolean; error?: string }>;
   isCurrentContext?: () => boolean;
   currentUserId?: string | null;
   setCurrentTaskId: (id: string) => void | Promise<boolean>;
@@ -28,6 +32,7 @@ export interface UseWorkbenchTaskFlowParams {
   focusRequiredAttribute?: (annotationId: string, fieldKey?: string) => void;
   pushToast: ToastFn;
   submitTaskMut: {
+    isPending?: boolean;
     mutate: (id: string, opts?: { onSuccess?: () => void; onError?: (e: unknown) => void }) => void;
   };
 }
@@ -111,7 +116,10 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
     attributeSchema,
     getAttributeSchema,
     userBoxesCount,
+    isPersonal = false,
     submitBlockedReason,
+    submitBlockedReasonRef,
+    waitForPendingSaves,
     isCurrentContext,
     currentUserId,
     setCurrentTaskId,
@@ -122,9 +130,14 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
   } = p;
   const pendingRelativeTaskIdRef = useRef<string | null>(null);
   const submitSequenceRef = useRef(0);
+  const awaitingSubmitRef = useRef(false);
   const contextKey = `${currentUserId ?? ""}:${taskId ?? ""}`;
   const currentContextKeyRef = useRef(contextKey);
   currentContextKeyRef.current = contextKey;
+
+  useEffect(() => {
+    awaitingSubmitRef.current = false;
+  }, [contextKey]);
 
   useEffect(() => {
     const pendingTaskId = pendingRelativeTaskIdRef.current;
@@ -231,15 +244,7 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
   const hasMissingRequired = missingRequired.length > 0;
 
   const handleSubmitTask = useCallback(() => {
-    if (!taskId) return;
-    if (submitBlockedReason) {
-      pushToast({
-        msg: "还有修改正在保存，暂时无法提交",
-        sub: submitBlockedReason,
-        kind: "warning",
-      });
-      return;
-    }
+    if (!taskId || awaitingSubmitRef.current || submitTaskMut.isPending) return;
     if (hasMissingRequired) {
       const first = missingRequired[0];
       if (first) {
@@ -247,7 +252,7 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
         focusRequiredAttribute?.(first.annotationId, first.fieldKey);
       }
       pushToast({
-        msg: "存在必填属性未填，无法提交",
+        msg: isPersonal ? "存在必填属性未填，无法完成" : "存在必填属性未填，无法提交",
         sub: first
           ? `对象 ${first.annotationId.slice(0, 8)}… · 字段 ${first.fieldKey}`
           : "请检查右侧标注属性表单",
@@ -255,26 +260,89 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
       });
       return;
     }
+
     const sequence = ++submitSequenceRef.current;
     const submittedContextKey = currentContextKeyRef.current;
-    submitTaskMut.mutate(taskId, {
-      onSuccess: () => {
-        if (
-          submitSequenceRef.current !== sequence ||
-          currentContextKeyRef.current !== submittedContextKey ||
-          isCurrentContext?.() === false
-        )
-          return;
+    const isStillCurrent = () =>
+      submitSequenceRef.current === sequence &&
+      currentContextKeyRef.current === submittedContextKey &&
+      isCurrentContext?.() !== false;
+
+    const triggerSubmit = () => {
+      if (!isStillCurrent()) return;
+      const blocked = submitBlockedReasonRef?.current ?? submitBlockedReason;
+      if (blocked) {
         pushToast({
-          msg: `已提交 ${task?.display_id} 至质检`,
-          sub: `共 ${userBoxesCount} 个标注`,
-          kind: "success",
+          msg: isPersonal ? "还有修改未保存，暂时无法完成" : "还有修改正在保存，暂时无法提交",
+          sub: blocked,
+          kind: "warning",
         });
-        navigateTask("next");
-      },
-    });
+        return;
+      }
+      submitTaskMut.mutate(taskId, {
+        onSuccess: () => {
+          if (!isStillCurrent()) return;
+          pushToast({
+            msg: isPersonal ? `已完成 ${task?.display_id}` : `已提交 ${task?.display_id} 至质检`,
+            sub: `共 ${userBoxesCount} 个标注`,
+            kind: "success",
+          });
+          navigateTask("next");
+        },
+        onError: (err) => {
+          if (!isStillCurrent()) return;
+          const detail = err instanceof ApiError ? err.detailRaw : undefined;
+          const reason =
+            detail && typeof detail === "object" && "reason" in detail
+              ? String((detail as { reason?: unknown }).reason)
+              : undefined;
+          let msg = isPersonal ? "标记完成失败，请重试" : "提交失败，请重试";
+          if (reason === "task_lock_taken_over") {
+            msg = "该任务已在其他窗口接管编辑，当前窗口无法完成";
+          } else if (reason === "task_version_conflict") {
+            msg = "任务内容已更新，请刷新后重试";
+          }
+          pushToast({
+            msg,
+            sub: err instanceof Error && err.message ? err.message : undefined,
+            kind: "error",
+          });
+        },
+      });
+    };
+
+    if (waitForPendingSaves) {
+      awaitingSubmitRef.current = true;
+      void waitForPendingSaves()
+        .then((result) => {
+          awaitingSubmitRef.current = false;
+          if (!isStillCurrent()) return;
+          if (!result.ok) {
+            pushToast({
+              msg: isPersonal ? "保存失败，任务未完成" : "保存失败，暂时无法提交",
+              sub: result.error ?? "草稿已保留，请重试",
+              kind: "error",
+            });
+            return;
+          }
+          triggerSubmit();
+        })
+        .catch((err: unknown) => {
+          awaitingSubmitRef.current = false;
+          if (!isStillCurrent()) return;
+          pushToast({
+            msg: isPersonal ? "保存失败，任务未完成" : "保存失败，暂时无法提交",
+            sub: err instanceof Error && err.message ? err.message : "草稿已保留，请重试",
+            kind: "error",
+          });
+        });
+      return;
+    }
+
+    triggerSubmit();
   }, [
     taskId,
+    isPersonal,
     submitTaskMut,
     pushToast,
     task?.display_id,
@@ -283,6 +351,8 @@ export function useWorkbenchTaskFlow(p: UseWorkbenchTaskFlowParams): UseWorkbenc
     hasMissingRequired,
     missingRequired,
     submitBlockedReason,
+    submitBlockedReasonRef,
+    waitForPendingSaves,
     isCurrentContext,
     focusRequiredAttribute,
     setSelectedId,

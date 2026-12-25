@@ -329,18 +329,29 @@ function WorkbenchRoute({ mode = "annotate" }: { mode?: WorkbenchMode }) {
   const { id } = useParams();
   const { search } = useLocation();
   const sessionId = useAuthStore((s) => s.sessionId);
+  const isPersonal = useAuthStore((s) => s.user?.edition === "personal");
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || (mode === "review" && isPersonal)) return;
     return startWorkbenchRoutePrefetch(queryClient, { projectId: id, mode, search });
-  }, [id, mode, queryClient, search]);
+  }, [id, isPersonal, mode, queryClient, search]);
+
+  if (mode === "review" && isPersonal) {
+    return <Navigate to="/unauthorized" replace />;
+  }
 
   return (
     <RequireProjectAccess capability={mode === "review" ? "review.write" : "annotation.write"}>
       <WorkbenchEntry key={JSON.stringify([id, sessionId, mode])} mode={mode} />
     </RequireProjectAccess>
   );
+}
+
+function TeamOnlyAuthRoute({ children }: { children: React.ReactNode }) {
+  const isPersonal = useAuthStore((s) => s.user?.edition === "personal");
+  if (isPersonal) return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
 }
 
 function WorkbenchEntry({ mode }: { mode: WorkbenchMode }) {
@@ -457,33 +468,41 @@ export function App() {
           <Route
             path="/register"
             element={
-              <Suspense fallback={null}>
-                <RegisterPage />
-              </Suspense>
+              <TeamOnlyAuthRoute>
+                <Suspense fallback={null}>
+                  <RegisterPage />
+                </Suspense>
+              </TeamOnlyAuthRoute>
             }
           />
           <Route
             path="/forgot-password"
             element={
-              <Suspense fallback={null}>
-                <ForgotPasswordPage />
-              </Suspense>
+              <TeamOnlyAuthRoute>
+                <Suspense fallback={null}>
+                  <ForgotPasswordPage />
+                </Suspense>
+              </TeamOnlyAuthRoute>
             }
           />
           <Route
             path="/reset-password"
             element={
-              <Suspense fallback={null}>
-                <ResetPasswordPage />
-              </Suspense>
+              <TeamOnlyAuthRoute>
+                <Suspense fallback={null}>
+                  <ResetPasswordPage />
+                </Suspense>
+              </TeamOnlyAuthRoute>
             }
           />
           <Route
             path="/verify-email"
             element={
-              <Suspense fallback={null}>
-                <VerifyEmailPage />
-              </Suspense>
+              <TeamOnlyAuthRoute>
+                <Suspense fallback={null}>
+                  <VerifyEmailPage />
+                </Suspense>
+              </TeamOnlyAuthRoute>
             }
           />
         </Route>

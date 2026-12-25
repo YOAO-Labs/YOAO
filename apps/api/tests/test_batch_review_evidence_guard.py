@@ -232,3 +232,41 @@ async def test_batch_decision_busy_returns_conflict(
                 delete(User).where(User.id.in_([ids["owner"], ids["reviewer"]]))
             )
             await cleanup.commit()
+
+
+async def test_personal_edition_blocks_batch_review_while_team_enforces_self_review(
+    httpx_client: httpx.AsyncClient, super_admin, db_session, monkeypatch
+):
+    from app.config import settings
+
+    owner, _ = super_admin
+    reviewer, project, batch, _task = await _seed(db_session, owner, evidence="self")
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    for path, payload in [
+        (
+            f"/api/v1/projects/{project.id}/batches/{batch.id}/transition",
+            {"target_status": "approved"},
+        ),
+        (
+            f"/api/v1/projects/{project.id}/batches/{batch.id}/reject",
+            {"feedback": "no review in personal"},
+        ),
+        (f"/api/v1/projects/{project.id}/batches/{batch.id}/submit-review", {}),
+        (
+            f"/api/v1/projects/{project.id}/batches/bulk-approve",
+            {"batch_ids": [str(batch.id)]},
+        ),
+    ]:
+        resp = await httpx_client.post(path, headers=_headers(owner), json=payload)
+        assert resp.status_code == 403, (path, resp.status_code, resp.text)
+        assert resp.json()["detail"]["reason"] == "team_edition_required"
+
+    monkeypatch.setattr(settings, "yoao_edition", "team")
+    team_resp = await httpx_client.post(
+        f"/api/v1/projects/{project.id}/batches/{batch.id}/transition",
+        headers=_headers(reviewer),
+        json={"target_status": "approved"},
+    )
+    assert team_resp.status_code == 403, team_resp.text
+    assert team_resp.json()["detail"]["reason"] == "self_review_denied"

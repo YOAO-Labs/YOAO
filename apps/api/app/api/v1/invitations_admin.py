@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.edition_guard import require_team_edition
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
 from app.schemas.invitation import InvitationOut, InvitationResendResponse
@@ -34,7 +35,7 @@ from app.services.invitation_service import (
     send_invitation_email_direct,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 _StatusFilter = Literal["pending", "accepted", "expired", "revoked", "all"]
 _ScopeFilter = Literal["me", "all"]
 

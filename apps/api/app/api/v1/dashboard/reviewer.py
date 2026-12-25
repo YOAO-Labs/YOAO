@@ -37,6 +37,7 @@ from app.schemas.dashboard import (
     RecentReviewItem,
     ReviewerMiniStats,
 )
+from app.core.edition_guard import require_team_edition
 from app.services.user_brief import resolve_briefs_with_project_role
 from app.services.video_poster_references import video_poster_urls
 from app.services.identity_contracts import IdentityActorFacts
@@ -44,7 +45,7 @@ from app.services.workspace_read_relations import project_search_scope
 
 from app.services.labeling_core_read_relations import batch_row, task_row
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 
 def _visible_project_clause(user: User | IdentityActorFacts, project_id_column):

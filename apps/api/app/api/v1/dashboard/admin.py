@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import aliased
 from app.modules.identity.read_relation_contract import AccountProfile
+from app.core.edition_guard import require_team_edition
 from app.deps import (
     assert_project_visible,
     get_db,
@@ -216,7 +217,11 @@ async def _resolve_people_scope(
     return pid
 
 
-@router.get("/admin/people", response_model=AdminPeopleList)
+@router.get(
+    "/admin/people",
+    response_model=AdminPeopleList,
+    dependencies=[Depends(require_team_edition)],
+)
 async def admin_people_list(
     role: str | None = Query(None),
     project: str | None = Query(None),
@@ -551,7 +556,10 @@ _PEOPLE_EXPORT_COLS = [
 ]
 
 
-@router.get("/admin/people/export")
+@router.get(
+    "/admin/people/export",
+    dependencies=[Depends(require_team_edition)],
+)
 async def admin_people_export(
     role: str | None = Query(None),
     project: str | None = Query(None),
@@ -593,7 +601,11 @@ async def admin_people_export(
     )
 
 
-@router.get("/admin/people/{user_id}", response_model=AdminPersonDetail)
+@router.get(
+    "/admin/people/{user_id}",
+    response_model=AdminPersonDetail,
+    dependencies=[Depends(require_team_edition)],
+)
 async def admin_person_detail(
     user_id: str,
     period: str = Query("4w"),

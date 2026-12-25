@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { tasksApi } from "@/api/tasks";
+import { ApiError } from "@/api/client";
+import { getActiveTaskLockToken, tasksApi } from "@/api/tasks";
 import { useTaskLock } from "./useTaskLock";
 
 afterEach(async () => {
@@ -62,4 +63,24 @@ it("discards a late renewal after switching tasks", async () => {
   finish();
   await advance(0);
   expect(result.current.lock).toEqual(next);
+});
+
+it("transitions to conflict without re-acquiring when another window takes over the lock", async () => {
+  const { result, heartbeat } = setup();
+  await advance(0);
+  expect(result.current.isLocked).toBe(true);
+  expect(getActiveTaskLockToken("one")).toBe("one");
+
+  heartbeat.mockRejectedValueOnce(
+    new ApiError(409, "taken over", {
+      reason: "task_lock_taken_over",
+      message: "该任务已在其他窗口打开并接管编辑权",
+    }),
+  );
+
+  await advance(60_000);
+  expect(result.current.lockState.kind).toBe("conflict");
+  expect(result.current.lockConflict?.reason).toBe("task_lock_taken_over");
+  expect(getActiveTaskLockToken("one")).toBeUndefined();
+  expect(tasksApi.acquireLock).toHaveBeenCalledTimes(1);
 });

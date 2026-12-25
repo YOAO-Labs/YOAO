@@ -400,3 +400,135 @@ class TestTaskLockFlow:
         assert str(rows[0].ip) == "198.51.100.17"
         reopen_log = rows[-1]
         assert reopen_log.detail_json.get("original_reviewer_id") is not None
+
+    async def test_personal_complete_duplicate_reopen_without_forged_review(
+        self, httpx_client, db_session, annotator, monkeypatch
+    ):
+        from app.config import settings
+
+        monkeypatch.setattr(settings, "yoao_edition", "personal")
+        ann_user, ann_token = annotator
+        project, task = await _seed_project_and_task(
+            db_session, owner_id=ann_user.id, assignee_id=ann_user.id
+        )
+        tid = str(task.id)
+
+        first = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/submit", headers=_bearer(ann_token)
+        )
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert body["status"] == "completed"
+        assert body["already_completed"] is False
+
+        await db_session.refresh(task)
+        await db_session.refresh(project)
+        assert task.status == "completed"
+        assert task.submission_kind == "annotated"
+        assert task.reviewer_id is None
+        assert task.reviewed_at is None
+        assert task.reviewer_claimed_at is None
+        assert task.review_outcome is None
+        assert project.completed_tasks == 1
+        assert project.review_tasks == 0
+
+        dup = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/submit", headers=_bearer(ann_token)
+        )
+        assert dup.status_code == 200, dup.text
+        assert dup.json()["already_completed"] is True
+        await db_session.refresh(project)
+        assert project.completed_tasks == 1
+
+        late = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/annotations",
+            json={
+                "annotation_type": "bbox",
+                "class_name": "car",
+                "geometry": {"type": "bbox", "x": 0.2, "y": 0.2, "w": 0.2, "h": 0.2},
+            },
+            headers=_bearer(ann_token),
+        )
+        assert late.status_code == 409
+        assert late.json()["detail"]["reason"] == "task_locked"
+
+        reopen = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/reopen", headers=_bearer(ann_token)
+        )
+        assert reopen.status_code == 200, reopen.text
+        await db_session.refresh(task)
+        await db_session.refresh(project)
+        assert task.status == "in_progress"
+        assert task.reopened_count == 1
+        assert task.reviewer_id is None
+        assert task.reviewed_at is None
+        assert project.completed_tasks == 0
+
+    async def test_double_window_lock_fencing_blocks_stale_heartbeat_write_and_release(
+        self, httpx_client, db_session, annotator, monkeypatch
+    ):
+        from app.config import settings
+
+        monkeypatch.setattr(settings, "yoao_edition", "personal")
+        ann_user, ann_token = annotator
+        _, task = await _seed_project_and_task(
+            db_session, owner_id=ann_user.id, assignee_id=ann_user.id
+        )
+        tid = str(task.id)
+        base = _bearer(ann_token)
+
+        win_a = await httpx_client.post(f"/api/v1/tasks/{tid}/lock", headers=base)
+        assert win_a.status_code == 200
+        token_a = win_a.json()["unique_id"]
+
+        win_b = await httpx_client.post(f"/api/v1/tasks/{tid}/lock", headers=base)
+        assert win_b.status_code == 200
+        token_b = win_b.json()["unique_id"]
+        assert token_b != token_a
+
+        hb_a = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/lock/heartbeat",
+            headers={**base, "X-Task-Lock-Token": token_a},
+        )
+        assert hb_a.status_code == 409
+        assert hb_a.json()["detail"]["reason"] == "task_lock_taken_over"
+
+        write_a = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/annotations",
+            json={
+                "annotation_type": "bbox",
+                "class_name": "car",
+                "geometry": {"type": "bbox", "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+            },
+            headers={**base, "X-Task-Lock-Token": token_a},
+        )
+        assert write_a.status_code == 409
+        assert write_a.json()["detail"]["reason"] == "task_lock_taken_over"
+
+        rel_a = await httpx_client.delete(
+            f"/api/v1/tasks/{tid}/lock",
+            headers={**base, "X-Task-Lock-Token": token_a},
+        )
+        assert rel_a.status_code == 204
+        hb_b = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/lock/heartbeat",
+            headers={**base, "X-Task-Lock-Token": token_b},
+        )
+        assert hb_b.status_code == 200
+
+        write_b = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/annotations",
+            json={
+                "annotation_type": "bbox",
+                "class_name": "car",
+                "geometry": {"type": "bbox", "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+            },
+            headers={**base, "X-Task-Lock-Token": token_b},
+        )
+        assert write_b.status_code == 201
+        done_b = await httpx_client.post(
+            f"/api/v1/tasks/{tid}/submit",
+            headers={**base, "X-Task-Lock-Token": token_b},
+        )
+        assert done_b.status_code == 200
+        assert done_b.json()["status"] == "completed"

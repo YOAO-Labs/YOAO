@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.assembly.builders import is_team_edition
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
@@ -18,6 +19,12 @@ MANIFEST = BuiltinModuleManifest(
         RouterMount(module_path="app.api.v1.task_views", tags=("task-views",)),
         RouterMount(module_path="app.api.v1.data_manager", tags=("data-manager",)),
         RouterMount(module_path="app.api.v1.tasks", tags=("tasks",)),
+        RouterMount(
+            module_path="app.api.v1.tasks.review",
+            prefix="/tasks",
+            tags=("tasks",),
+            when=is_team_edition,
+        ),
         RouterMount(
             module_path="app.api.v1.videos", prefix="/videos", tags=("videos",)
         ),
@@ -83,6 +90,7 @@ MANIFEST = BuiltinModuleManifest(
             name="reconcile-annotation-feedback",
             task="app.workers.feedback_reconcile.reconcile_annotation_feedback",
             schedule=CronSpec(hour=3, minute=0),
+            when=is_team_edition,
         ),
     ),
     migrations=MigrationSurface(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.assembly.builders import is_team_edition
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
@@ -38,6 +39,12 @@ MANIFEST = BuiltinModuleManifest(
             module_path="app.api.v1.dashboard",
             prefix="/dashboard",
             tags=("dashboard",),
+        ),
+        RouterMount(
+            module_path="app.api.v1.dashboard.reviewer",
+            prefix="/dashboard",
+            tags=("dashboard",),
+            when=is_team_edition,
         ),
     ),
     beat_schedules=(

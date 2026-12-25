@@ -75,6 +75,7 @@ type WorkbenchStoreState = ReturnType<typeof useWorkbenchState>;
 
 export interface BuildWorkbenchLayoutPropsParams {
   mode: "annotate" | "review";
+  isPersonal?: boolean;
   stageKind: StageKind;
   isVideoTask: boolean;
   projectId: string | undefined;
@@ -344,6 +345,7 @@ export function buildWorkbenchLayoutProps(
 ): WorkbenchLayoutReady {
   const {
     mode,
+    isPersonal = false,
     stageKind,
     isVideoTask,
     projectId,
@@ -572,6 +574,7 @@ export function buildWorkbenchLayoutProps(
     },
     taskQueue: {
       open: workspaceUi.leftOpen,
+      isPersonal,
       classes,
       classesConfig: stageKind === "3d" ? classesConfig : currentProject?.classes_config,
       toolLabel: !threeDPalette
@@ -701,6 +704,7 @@ export function buildWorkbenchLayoutProps(
     },
     banners: {
       mode,
+      isPersonal,
       task,
       contentBlockedReason,
       contentBlockedDetail,
@@ -720,7 +724,10 @@ export function buildWorkbenchLayoutProps(
       aiRunning,
       batchStatus: currentBatchStatus,
       isSubmitting: isSubmittingTask,
-      submitDisabled: sceneWriteBlocked || !!submitBlockedReason,
+      submitDisabled:
+        sceneWriteBlocked ||
+        Boolean(contentBlockedReason) ||
+        (!isPersonal && !!submitBlockedReason),
       confThreshold: s.confThreshold,
       onShowHotkeys: () => setShowHotkeys(true),
       onBack,
@@ -805,7 +812,12 @@ export function buildWorkbenchLayoutProps(
         videoDomain.videoCollaborationEnabled && mode === "annotate"
           ? (segmentId) => void videoDomain.switchVideoSegment(segmentId)
           : undefined,
-      submitLabel: videoDomain.videoCollaborationEnabled ? "提交分段" : undefined,
+      submitLabel: isPersonal
+        ? "完成"
+        : videoDomain.videoCollaborationEnabled
+          ? "提交分段"
+          : undefined,
+      isPersonal,
       onNotificationNavigate: navigateFromNotification,
     },
     stageHost: {

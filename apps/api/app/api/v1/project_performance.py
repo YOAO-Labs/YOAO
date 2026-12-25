@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.edition_guard import require_team_edition
 from app.deps import get_current_user, get_db
 from app.schemas.project_performance import (
     PerformanceEventsResponse,
@@ -19,7 +20,7 @@ from app.services.project_performance import (
 from app.services.identity_contracts import IdentityActorFacts
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 
 def _common_query(

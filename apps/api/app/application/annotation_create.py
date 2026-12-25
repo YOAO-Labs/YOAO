@@ -19,6 +19,11 @@ from app.services.annotation_create_contract import (
 )
 from app.services.audit import AuditAction, AuditService
 from app.services.raster_mask_storage import _VerifiedMaskContent
+from app.services.task_lock import (
+    TaskLockConflictError,
+    TaskLockService,
+    TaskLockTakenOverError,
+)
 from app.services.video_collaboration import heartbeat_task_lock_for_legacy_video
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.labeling_core_read_relations import annotation_row, refresh_core_row
@@ -75,6 +80,30 @@ class _AnnotationCreateSqlAdapter(AnnotationCreatePort):
                 )
                 if response_json is not None:
                     return AnnotationOut.model_validate(response_json)
+
+            if command.lock_token is not None:
+                try:
+                    await TaskLockService(self.db).assert_write_allowed(
+                        command.task_id,
+                        command.actor_id,
+                        lock_token=command.lock_token,
+                    )
+                except TaskLockTakenOverError as exc:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "reason": "task_lock_taken_over",
+                            "message": "该任务已在其他窗口打开并接管编辑权",
+                        },
+                    ) from exc
+                except TaskLockConflictError as exc:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "reason": "task_locked_by_other",
+                            "message": "Task is locked by another user",
+                        },
+                    ) from exc
 
             annotation = await self.annotations.create(
                 task_id=command.task_id,

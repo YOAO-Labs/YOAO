@@ -14,6 +14,7 @@ from app.core.cursor import (
     parse_cursor_uuid,
     should_include_total,
 )
+from app.core.edition_guard import require_team_edition
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
 from app.schemas.group import GroupCreate, GroupOut, GroupUpdate
@@ -27,7 +28,7 @@ from app.services.group_service import (
 )
 from app.services.identity_contracts import IdentityActorFacts
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_team_edition)])
 
 _GROUP_CURSOR_ORDER = (CursorSortField("name", "asc"),)
 

@@ -29,6 +29,7 @@ from app.core.cursor import (
     encode_created_cursor,
     should_include_total,
 )
+from app.core.edition_guard import require_team_edition
 from app.deps import (
     get_db,
     get_current_user,
@@ -682,7 +683,11 @@ async def cleanup_annotation_orphans(
     return ProjectCleanupOrphansOut(**result)
 
 
-@router.post("/{project_id}/transfer", response_model=ProjectOut)
+@router.post(
+    "/{project_id}/transfer",
+    response_model=ProjectOut,
+    dependencies=[Depends(require_team_edition)],
+)
 async def transfer_owner(
     body: ProjectTransferRequest,
     project_id: uuid.UUID,
@@ -722,7 +727,11 @@ async def get_project_access(
     )
 
 
-@router.get("/{project_id}/members", response_model=list[ProjectMemberOut])
+@router.get(
+    "/{project_id}/members",
+    response_model=list[ProjectMemberOut],
+    dependencies=[Depends(require_team_edition)],
+)
 async def list_members(
     project_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -772,7 +781,12 @@ async def _member_out(
     return _member_value(member, briefs.get(str(member.user_id)))
 
 
-@router.post("/{project_id}/members", response_model=ProjectMemberOut, status_code=201)
+@router.post(
+    "/{project_id}/members",
+    response_model=ProjectMemberOut,
+    status_code=201,
+    dependencies=[Depends(require_team_edition)],
+)
 async def add_member(
     body: ProjectMemberCreate,
     project: Project = Depends(require_project_owner),
@@ -794,6 +808,7 @@ async def add_member(
 @router.post(
     "/{project_id}/members/{member_id}/role/preview",
     response_model=ProjectMemberRolePreviewOut,
+    dependencies=[Depends(require_team_edition)],
 )
 async def preview_member_role_change(
     member_id: uuid.UUID,
@@ -820,6 +835,7 @@ async def preview_member_role_change(
 @router.patch(
     "/{project_id}/members/{member_id}/role",
     response_model=ProjectMemberOut,
+    dependencies=[Depends(require_team_edition)],
 )
 async def change_member_role(
     member_id: uuid.UUID,
@@ -847,7 +863,11 @@ async def change_member_role(
     return await _member_out(db, member)
 
 
-@router.delete("/{project_id}/members/{member_id}", status_code=204)
+@router.delete(
+    "/{project_id}/members/{member_id}",
+    status_code=204,
+    dependencies=[Depends(require_team_edition)],
+)
 async def remove_member(
     member_id: uuid.UUID,
     project: Project = Depends(require_project_owner),

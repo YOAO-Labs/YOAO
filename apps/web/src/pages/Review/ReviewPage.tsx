@@ -10,7 +10,7 @@ import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
 import { QueueSearch, matchesBatch } from "@/pages/shared/QueueSearch";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -54,6 +54,14 @@ import {
 } from "@/pages/shared/BatchQueue";
 
 export function ReviewPage() {
+  const isPersonal = useAuthStore((s) => s.user?.edition === "personal");
+  if (isPersonal) {
+    return <Navigate to="/unauthorized" replace />;
+  }
+  return <ReviewPageContent />;
+}
+
+function ReviewPageContent() {
   const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
   const location = useLocation();

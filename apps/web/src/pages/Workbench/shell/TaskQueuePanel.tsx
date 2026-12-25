@@ -64,6 +64,7 @@ interface TaskQueuePanelProps {
   classPickable?: boolean;
   onPickClass?: (cls: string) => void;
   emptyClassesBanner?: ReactNode;
+  isPersonal?: boolean;
   sceneQueueContext?: {
     sceneName: string | null;
     frameCount: number;
@@ -82,8 +83,9 @@ function readPaletteHeight(): number {
   return Math.max(PALETTE_HEIGHT_MIN, Math.min(PALETTE_HEIGHT_MAX, Math.round(raw)));
 }
 
-function statusClassName(task: TaskResponse): string {
+function statusClassName(task: TaskResponse, isPersonal: boolean): string {
   if (task.status === "completed") return "text-status-positive";
+  if (isPersonal) return "text-muted-foreground";
   if (task.status === "review") return "text-status-caution";
   if (task.status === "rejected") return "text-status-danger";
   if (task.total_annotations > 0) return "text-secondary-foreground";
@@ -94,18 +96,25 @@ function statusClassName(task: TaskResponse): string {
 function TaskItem({
   task,
   isActive,
+  isPersonal,
   frameIndex,
   onSelect,
 }: {
   task: TaskResponse;
   isActive: boolean;
+  isPersonal: boolean;
   frameIndex?: number;
   onSelect: () => void;
 }) {
-  const isLocked = task.status === "review" || task.status === "completed";
-  const isRejected = task.status === "rejected";
-  const statusLabel =
-    task.status === "completed"
+  const isLocked = isPersonal
+    ? task.status === "completed"
+    : task.status === "review" || task.status === "completed";
+  const isRejected = !isPersonal && task.status === "rejected";
+  const statusLabel = isPersonal
+    ? task.status === "completed"
+      ? "已完成"
+      : "待标注"
+    : task.status === "completed"
       ? "已完成"
       : task.status === "review"
         ? "待审核"
@@ -159,7 +168,7 @@ function TaskItem({
         <span
           className={cn(
             "inline-flex shrink-0 items-center gap-0.5 text-xs font-medium @min-[240px]:gap-1",
-            statusClassName(task),
+            statusClassName(task, isPersonal),
           )}
           title={isLocked ? `${statusLabel} · 已锁定` : statusLabel}
         >
@@ -243,6 +252,7 @@ export function TaskQueuePanel({
   classPickable = false,
   onPickClass,
   emptyClassesBanner,
+  isPersonal = false,
   sceneQueueContext = null,
 }: TaskQueuePanelProps) {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -263,12 +273,16 @@ export function TaskQueuePanel({
   }, []);
 
   const sortedTasks = useMemo(() => {
+    if (isPersonal) return tasks;
     const rejected = tasks.filter((t) => t.status === "rejected");
     const rest = tasks.filter((t) => t.status !== "rejected");
     return [...rejected, ...rest];
-  }, [tasks]);
+  }, [isPersonal, tasks]);
 
-  const rejectedCount = useMemo(() => tasks.filter((t) => t.status === "rejected").length, [tasks]);
+  const rejectedCount = useMemo(
+    () => (isPersonal ? 0 : tasks.filter((t) => t.status === "rejected").length),
+    [isPersonal, tasks],
+  );
   const activeTaskIndex = useMemo(
     () => sortedTasks.findIndex((t) => t.id === taskId),
     [sortedTasks, taskId],
@@ -451,6 +465,7 @@ export function TaskQueuePanel({
                     <TaskItem
                       task={t}
                       isActive={t.id === taskId}
+                      isPersonal={isPersonal}
                       frameIndex={sceneQueueContext?.frameIndexByTaskId.get(t.id)}
                       onSelect={() => onSelectTask(t.id)}
                     />

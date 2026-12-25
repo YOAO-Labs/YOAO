@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
 
 
+def is_team_edition(settings: Any) -> bool:
+    """Return True when team-only surfaces and schedules should be assembled."""
+    return getattr(settings, "yoao_edition", "team") != "personal"
+
+
 def _resolve_modules(
     modules: tuple[BuiltinModuleManifest, ...] | None,
 ) -> tuple[BuiltinModuleManifest, ...]:

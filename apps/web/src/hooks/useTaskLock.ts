@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "@/api";
-import { tasksApi } from "@/api/tasks";
+import { clearActiveTaskLockTokenIfMatches, setActiveTaskLockToken, tasksApi } from "@/api/tasks";
 import type { TaskLockConflictDetail, TaskLockResponse } from "@/types";
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
@@ -22,7 +22,9 @@ function parseLockConflict(err: unknown): TaskLockConflictDetail | null {
   const detail = err.detailRaw;
   if (!detail || typeof detail !== "object") return null;
   const typed = detail as TaskLockConflictDetail;
-  return typed.reason === "task_locked_by_other" ? typed : null;
+  return typed.reason === "task_locked_by_other" || typed.reason === "task_lock_taken_over"
+    ? typed
+    : null;
 }
 
 export type TaskLockState =
@@ -166,6 +168,7 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
     let requestPending = true;
     let heartbeatTimer = 0;
     let countdownTimer = 0;
+    let heldLockToken: string | null = null;
     let releasePromise: Promise<void> | null = null;
 
     const stopHeartbeat = () => {
@@ -183,8 +186,14 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
       if (releasePromise) return releasePromise;
       cancelled = true;
       stopHeartbeat();
+      const tokenToRelease = heldLockToken;
+      clearActiveTaskLockTokenIfMatches(tid, tokenToRelease);
       releasePromise = enqueueLockOperation(tid, async () => {
-        await tasksApi.releaseLockKeepalive(tid);
+        if (tokenToRelease) {
+          await tasksApi.releaseLockKeepalive(tid, tokenToRelease);
+        } else {
+          await tasksApi.releaseLockKeepalive(tid);
+        }
       });
       return releasePromise;
     };
@@ -195,12 +204,16 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
       try {
         const lock = await tasksApi.acquireLock(tid);
         if (!cancelled) {
+          heldLockToken = lock.unique_id;
+          setActiveTaskLockToken(tid, lock.unique_id);
           dispatchBound({
             type: "SESSION_EVENT",
             session,
             action: { type: "ACQUIRE_SUCCEEDED", taskId: tid, lock },
           });
           setNow(Date.now());
+        } else if (lock.unique_id) {
+          await tasksApi.releaseLockKeepalive(tid, lock.unique_id);
         }
       } catch (err: unknown) {
         if (cancelled) return;
@@ -210,6 +223,7 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
           return;
         }
         stopHeartbeat();
+        clearActiveTaskLockTokenIfMatches(tid, heldLockToken);
         if (lockConflict) {
           dispatchBound({
             type: "SESSION_EVENT",
@@ -218,7 +232,10 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
               type: "ACQUIRE_CONFLICT",
               taskId: tid,
               conflict: lockConflict,
-              message: "Task is locked by another user",
+              message:
+                lockConflict.reason === "task_lock_taken_over"
+                  ? (lockConflict.message ?? "该任务已在其他窗口打开并接管编辑")
+                  : "Task is locked by another user",
             },
           });
         } else {
@@ -247,7 +264,9 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
       void enqueueLockOperation(tid, async () => {
         try {
           if (cancelled) return;
-          const renewed = await tasksApi.heartbeatLock(tid);
+          const renewed = heldLockToken
+            ? await tasksApi.heartbeatLock(tid, heldLockToken)
+            : await tasksApi.heartbeatLock(tid);
           if (cancelled || !renewed.expire_at) return;
           dispatchBound({
             type: "SESSION_EVENT",
@@ -255,8 +274,28 @@ export function useTaskLock(taskId: string | undefined, enabled = true) {
             action: { type: "RENEWED", taskId: tid, expireAt: renewed.expire_at },
           });
           setNow(Date.now());
-        } catch {
+        } catch (err: unknown) {
           if (cancelled) return;
+          const lockConflict = parseLockConflict(err);
+          if (lockConflict) {
+            stopHeartbeat();
+            clearActiveTaskLockTokenIfMatches(tid, heldLockToken);
+            heldLockToken = null;
+            dispatchBound({
+              type: "SESSION_EVENT",
+              session,
+              action: {
+                type: "ACQUIRE_CONFLICT",
+                taskId: tid,
+                conflict: lockConflict,
+                message:
+                  lockConflict.reason === "task_lock_taken_over"
+                    ? (lockConflict.message ?? "该任务已在其他窗口打开并接管编辑")
+                    : "Task is locked by another user",
+              },
+            });
+            return;
+          }
           dispatchBound({
             type: "SESSION_EVENT",
             session,
