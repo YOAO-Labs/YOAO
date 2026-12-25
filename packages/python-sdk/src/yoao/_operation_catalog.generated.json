@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 891,
+  "operation_count": 892,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -39788,6 +39788,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/AcceptInvitationRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/auth/local-session/exchange",
+      "method": "POST",
+      "path": "/api/v1/auth/local-session/exchange",
+      "operation_id": "exchange_local_session_api_v1_auth_local_session_exchange_post",
+      "summary": "Exchange Local Session",
+      "description": "用仅本次启动可用的私有启动凭据换取常规短期认证会话。",
+      "tags": [
+        "auth"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Token"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/LocalSessionExchangeRequest"
             }
           }
         }

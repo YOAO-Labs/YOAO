@@ -43,3 +43,40 @@
 - W3 个人版本机交接（零 Docker 隔离 `YOAO_EDITION=personal` 工作区：工作台浏览器新旧项目试跑与回读、零批量绑定、模态排除、显式禁用 404、官方 `labelme-json` 导入导出往返、官方 `yoao.trainer.ultralytics` 缺权重拦截与完整试训周期、断外网冷重启复用）已完成闭环，详见证据 [plugin-opt-run-ledger.md](../1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验)。
 - **D0 结论**：**Linux x86_64 本机 D0 全部通过，解除 D1a / D2a / D3a 并行启动门禁。**
 - **剩余平台边界**：Windows x64、macOS Apple Silicon（MPS）、Rust 原生监督与受控目录（D1a/D1d）、宿主本地会话（D2a）、三端可分发基础设施验证（D3a）与 Electron 壳（D4a–D4c）均未实施，按计划分阶段实机验收。
+
+## D1a / D2a / D3a 并行首轮实施与集成复验（Linux x86_64）
+
+2026-12-25，Linux x86_64，基于本地 `dev` 基线 `f9147d228`，在三个独立隔离工作树并行完成 D1a、D2a、D3a 首轮交付并无冲突合入 `dev`（提交 `72b9e0a77`、`1fa7ab89e`、`0e7a41f56` 及 OpenAPI/SDK 契约同步）。
+
+### D1a 跨平台进程与文件操作（`72b9e0a77`）
+
+- **D1a-1**：新建 `native/` Rust Cargo workspace，交付 `native/crates/yoao-os`（跨平台排他/共享文件锁、非阻塞冲突、`O_CLOEXEC`/子进程继承控制、原子写+刷盘、私有目录权限、按角色最小环境、非 symlink 工具定位、进程创建身份与 `pidfd`）及 `native/crates/yoao-native-py` PyO3/maturin wheel（`yoao_native-0.1.0-cp312-cp312-manylinux_2_34_x86_64.whl` 已在隔离 venv 实装并通过 `NATIVE_AVAILABLE is True` 复验）；同步更新 `scripts/ops/yoao_runtime_config.py`。
+- **D1a-2**：交付 `native/crates/yoao-host` 原生监督器（`check/up/status/logs/down`）与 `scripts/ops/yoao-host.py export-plan`，校验受管服务/参数/端口/单实例与跨角色凭据边界，持有 `supervisor.lock` 与 `receipt.json`，实现 `boot_id` / 服务槽 / 启动代次 / 进程创建身份核对（防 PID 复用误杀、身份不明时保持 `locked_unverified`）。Windows Job Object（`KILL_ON_JOB_CLOSE`）与 macOS `proc_pidinfo`/`kern.boottime` 路径已按平台条件编译。
+- **D1a-3**：新增 `packages/python-sdk/src/yoao_inference_contract/os_primitives.py` 跨平台外观，迁移 `scripts/ops/`、`packages/python-sdk/`、`apps/api/app/services/`（含 `mask_formats/stdio_runner.py` 移除顶层 `import resource` 且无隔离时 fail-closed 拒绝）及 `apps/training-executor/` 可达路径的 POSIX-only 假设。
+- **集成验证**：
+  - `cargo test --workspace --exclude yoao-native-py`：**8/8 passed**（`yoao-os` 6 + `yoao-host` 2）
+  - `scripts/tests/test_yoao_host.py` + `scripts/tests/test_d1a_native_and_host.py`：**18 passed, 1 skipped, 20 subtests passed**（隔离 venv 安装 wheel 环境下 `test_d1a_native_and_host.py` 7/7 passed）
+  - `packages/python-sdk/tests/test_plugin_uv.py`：**13/13 passed**
+  - `apps/training-executor/tests/{test_host_supervisor_guards,test_assignment_state}.py`：**5/5 passed**
+
+### D2a 宿主本地会话与 K2a 验证（`1fa7ab89e`）
+
+- **后端**：`apps/api/app/config.py` 与 `.env.example` 新增 `YOAO_RUNTIME=host|compose|desktop`（不隐式授予 personal 或 `super_admin`）；`apps/api/app/services/personal_local_session.py` 与 `apps/api/scripts/bootstrap_personal_local.py` 实现唯一持久本地 `super_admin` 幂等初始化（拒绝接管团队库/已有业务库）与 HMAC-SHA256 单次启动凭据换取短期会话（`POST /api/v1/auth/local-session/exchange`，原子消费 `jti`、拒绝 URL 传参/过期/重放、脱敏日志）；`apps/api/app/core/local_origin_guard.py` 及 `deps.py`/`ws.py`/`original_playback.py`/`media_cache.py` 强制 HTTP/WS/媒体 `Origin` 与 `Host` 校验，不因回环放行。
+- **前端**：`apps/web/src/api/localSession.ts`、`authStore.ts`、`RequireAuth.tsx`、`originals.ts` 接入内存单次换取与自动续期，团队版登录流不变。
+- **契约与验证**：
+  - 隔离一次性测试库 `apps/api/tests/{test_personal_local_session,test_auth_refresh,test_auth_and_audit_integrity,test_shortcut_preferences}.py`：**43/43 passed**（含 K2a `workbench.shortcuts.matchMode` `character -> physical -> 重启回读 -> character` 验证）
+  - Web `RequireAuth.test.tsx` + `localSession.test.tsx`：**8/8 passed**；`pnpm --filter web typecheck` 与 `pnpm --filter web lint` 通过
+  - 已同步 `apps/api/openapi.snapshot.json`、`packages/python-sdk/api-coverage.toml` 与 `_operation_catalog.generated.json`，`export_openapi.py --check` 与 `packages/python-sdk/tests/test_openapi_contract.py` **15/15 passed**
+
+### D3a 三端可分发基础设施验证（`0e7a41f56`）
+
+- 交付三端制品清单、许可审阅与 Linux x86_64 实测报告：[d3a-runtime-matrix.md](d3a-runtime-matrix.md)。
+- `apps/api/app/workers/celery_app.py` 守卫仅限 `prefork` 的 `worker_max_memory_per_child=512_000`（不静默改 `threads` 或同步执行），`test_celery_app.py`（22）+ `test_worker_signals.py`（19）共 **41/41 passed**。
+- Linux x86_64 隔离实测通过：PostgreSQL 16.16（`initdb`/`pgcrypto`/`btree_gist`/6 受限角色/迁移/`pg_dump`+`pg_restore`/`SIGKILL` 恢复 0 丢失）、RustFS 1.1.0（精确 `VersionId`/条件写/预签名/Range/分片/生命周期/`SIGKILL` 恢复及 `apps/storage-gateway/tests/test_storage.py` **9/9 passed**）、Redis 8.12.2 AOF + 真实 Celery Worker/Beat、FFmpeg/libvips+ICC/pycocotools/DuckDB 与离线非 editable wheel 导入。
+
+### 剩余未闭环项与平台边界
+
+- **Windows x64（阻断/未验证）**：Redis/Valkey 缺少官方原生 Windows 发行版且禁止用 WSL/容器替代；Celery Windows 缺少原生 `prefork` 硬超时/内存回收等价执行池；D1a Windows Job Object / 受限令牌 / AppContainer 需在实机 Windows 验证。
+- **macOS arm64（未验证）**：D1a `proc_pidinfo`/签名隔离助手与 D3a 全量运行库需在 Apple Silicon 实机验证。
+- **分发许可待替换项**：安装包分发不可打包 RSALv2/SSPLv1/AGPLv3 的 Redis 7.4+/8.x（Linux/macOS 需切换至 BSD-3-Clause 的 Valkey 实测），FFmpeg 需锁定 LGPL 构建。
+- **D2a 实机浏览器复验**：需在隔离真实宿主端口上用 `agent-browser` 补充冷启动/刷新/续期/重启进同一项目及无授权浏览器直访拒绝的端到端证据。

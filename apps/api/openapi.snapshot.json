@@ -31592,6 +31592,21 @@
         "title": "LineageUsage",
         "type": "object"
       },
+      "LocalSessionExchangeRequest": {
+        "properties": {
+          "bootstrap_token": {
+            "maxLength": 2048,
+            "minLength": 16,
+            "title": "Bootstrap Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bootstrap_token"
+        ],
+        "title": "LocalSessionExchangeRequest",
+        "type": "object"
+      },
       "LogItem": {
         "additionalProperties": false,
         "properties": {
@@ -98296,6 +98311,48 @@
           }
         },
         "summary": "Resolve Invitation",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/local-session/exchange": {
+      "post": {
+        "description": "用仅本次启动可用的私有启动凭据换取常规短期认证会话。",
+        "operationId": "exchange_local_session_api_v1_auth_local_session_exchange_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalSessionExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Exchange Local Session",
         "tags": [
           "auth"
         ]

@@ -403,6 +403,7 @@ watched_tags = ["*"]
 "POST /api/v1/auth/forgot-password" = { status = "covered" }
 "POST /api/v1/auth/invitations/accept" = { status = "covered" }
 "GET /api/v1/auth/invitations/{token}" = { status = "covered" }
+"POST /api/v1/auth/local-session/exchange" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/auth/login" = { status = "covered" }
 "POST /api/v1/auth/logout" = { status = "covered" }
 "POST /api/v1/auth/logout-all" = { status = "covered" }
