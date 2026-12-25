@@ -10,7 +10,7 @@
   - `pnpm dev:up` / `pnpm dev:status` / `pnpm dev:logs <service>` / `pnpm dev:down` 管理宿主机 API、Celery Worker 与 Beat；另开终端运行 `pnpm dev:web`（端口被占用时可指定 `PORT=3002 pnpm dev:web`）。
 - **Docker Compose 开发模式**：运行 `pnpm setup:compose` 完成基础设施、凭据与受限角色初始化，再执行 `docker compose up -d --build --wait`（9 个 Celery/Beat 服务共享镜像 `${YOAO_API_IMAGE:-yoao-api:local}`；如需在容器内复用宿主机 SSH `known_hosts`，在 `.env` 设置 `SSH_KNOWN_HOSTS_FILE=~/.ssh/known_hosts`，默认以只读 `/dev/null` 拒绝未知主机）。也可按[本地冷启动](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-cold-start)手工操作。不要直接启动未授权的 worker。
 - **局域网工作台**：主检出的 systemd Web 服务在 3000 端口读取预编译资源。首次启动前或更新前端后运行 `pnpm --filter web build:lan`。需要热更新时可另用 `PORT=3001 pnpm dev:web`。
-- **独立工作树**：完成 setup 后，在工作树根目录运行 `pnpm dev:worktree`。需要后台任务时运行 `pnpm dev:worktree -- up --with-worker`。诊断使用 `pnpm dev:worktree -- doctor`，端口以启动器实际输出为准。见[工作树隔离与清理](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/worktree-environments)。
+- **独立工作树**：完成 setup 后，在工作树根目录运行 `pnpm dev:worktree`（后台与脚本化调用使用 `pnpm dev:worktree -- up --with-worker --detach --json`）。状态、日志与完整诊断分别使用 `status [--all] --json`、`logs [--service <name>]` 与 `doctor [--json]`，端口以启动器实际输出为准。见[工作树隔离与清理](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/worktree-environments)。
 - **演示数据**：按[演示数据与训练夹具](https://yoao-labs.github.io/YOAO-Docs/dev/tutorials/local-dev)准备。先核对数据库和对象存储，自动化测试使用独立测试库。
 
 后端包或锁文件变更后，在 `apps/api` 执行 `uv sync --locked --extra test` 并重启宿主 API。用原 Compose 项目和环境文件重建受影响的 Celery 镜像并重新创建容器。`celery-worker-jobs-recovery` 从镜像加载源码。数据库升级先按[迁移基线](#数据库迁移基线)选择路径。迁移新增函数时，按部署使用的授权清单给运行账号授予执行权限，再核验普通账号权限。详见[开发部署手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development)。

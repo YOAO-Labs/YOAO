@@ -54,7 +54,16 @@ async def _fixture_request(payload: dict):
         await process.stdin.drain()
         line = await process.stdout.readline()
         if not line:
-            raise WorktreeError("筛选夹具 owner 未返回操作结果")
+            stderr = await process.stderr.read()
+            matches = re.findall(
+                rb"^Fixture setup failed: (\w+)$", stderr, re.MULTILINE
+            )
+            kind = matches[-1].decode() if matches else "unknown"
+            raise WorktreeError(
+                f"筛选夹具 owner 未返回操作结果（{kind}）",
+                code="fixture_owner_no_response",
+                detail=kind,
+            )
         response = json.loads(line)
         if (
             response.get("operation_id") != operation_id
@@ -428,6 +437,12 @@ async def prepare_filtering(resources: dict, manifest_path: Path) -> dict:
                     above_prediction_id=UUID(manifest.video.candidate_ids["above"]),
                 )
                 await db.commit()
+                await _fixture_request(
+                    {
+                        "operation": "owner_offline_seal",
+                        "require_fixture_inference": False,
+                    }
+                )
                 print("[dev:worktree] 已创建筛选验收数据", flush=True)
             payload = manifest.model_dump(mode="json", by_alias=True)
             document = {
@@ -460,6 +475,23 @@ async def cleanup_filtering(resources: dict, manifest_path: Path) -> None:
         raise WorktreeError("筛选夹具记录归属不明；拒绝自动清理")
     suite_id = UUID(document["suite_id"])
     await verified_fixture_owner_url()
+    owner_path = state_path(
+        Path(resources["root"]), resources["mode"], "fixture-authority", "owner.json"
+    )
+    if owner_path.exists() and not owner_path.is_symlink():
+        descriptor = os.open(owner_path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            with os.fdopen(descriptor) as stream:
+                owner_record = json.load(stream)
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise WorktreeError("筛选夹具 authority 记录无法读取") from exc
+        seal_secret = (
+            owner_record.get("seal_secret") if isinstance(owner_record, dict) else None
+        )
+        if isinstance(seal_secret, str) and seal_secret:
+            await _fixture_request(
+                {"operation": "owner_offline_resume", "seal_secret": seal_secret}
+            )
     await _fixture_request(
         {
             "path": "/api/v1/__test/seed/cleanup",

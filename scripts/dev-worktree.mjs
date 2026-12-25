@@ -12,7 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { createServer, connect } from "node:net";
+import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -24,7 +24,7 @@ const host = "127.0.0.1";
 const defaultApiPort = 8100;
 const defaultWebPort = 3100;
 const defaultScanLimit = 512;
-const defaultLockRoot = join(homedir(), ".cache", "aap-dev-ports");
+const defaultLockRoot = join(homedir(), ".cache", "yoao-dev-ports");
 
 const delay = (milliseconds) =>
   new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
@@ -193,40 +193,35 @@ export async function reserveAvailablePort({
   throw new Error(`从 ${startPort} 开始未找到可用端口（最多检查 ${scanLimit} 个）`);
 }
 
-function canConnect(port) {
-  return new Promise((resolveConnection) => {
-    const socket = connect({ host, port });
-    socket.setTimeout(500);
-    socket.once("connect", () => {
-      socket.destroy();
-      resolveConnection(true);
-    });
-    const unavailable = () => {
-      socket.destroy();
-      resolveConnection(false);
-    };
-    socket.once("error", unavailable);
-    socket.once("timeout", unavailable);
-  });
-}
-
 function printHelp() {
-  console.log(`用法：pnpm dev:worktree -- [选项]
+  console.log(`用法：pnpm dev:worktree -- <命令> [选项]
 
-同时启动当前 checkout 的 API 和 Web，并从指定起始值向上选取未使用端口。
+同时启动并隔离当前 checkout 的数据库、Redis、MinIO bucket、API、Web 与可选 worker。
+详细命令选项请运行：pnpm dev:worktree -- --help
 
-选项：
+监督选项：
   --api-port <port>      API 扫描起始端口（默认 ${defaultApiPort}）
   --web-port <port>      Web 扫描起始端口（默认 ${defaultWebPort}）
-  --skip-migrations      不在启动 API 前执行 alembic upgrade head
+  --skip-migrations      仅在数据库已位于当前 head 时跳过迁移
   -h, --help             显示帮助`);
 }
 
+function openPrivateLog(logDir, name) {
+  const path = join(logDir, `${name}.log`);
+  const fd = openSync(
+    path,
+    constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW,
+    0o600,
+  );
+  return { fd, path };
+}
+
 function spawnManaged(children, label, command, args, options) {
+  const { stdio = "inherit", ...spawnOptions } = options;
   const child = spawn(command, args, {
-    ...options,
+    ...spawnOptions,
     detached: process.platform !== "win32",
-    stdio: "inherit",
+    stdio,
   });
   const managed = { child, label, done: false, result: undefined };
   managed.completion = new Promise((resolveCompletion) => {
@@ -264,23 +259,13 @@ async function stopChildren(children, signal = "SIGTERM") {
   await Promise.all(remaining.map(({ completion }) => completion));
 }
 
-async function waitForListening(managed, port, timeoutMilliseconds = 60_000) {
+async function waitForHttp(managed, url, timeoutMilliseconds = 60_000) {
   const deadline = Date.now() + timeoutMilliseconds;
   while (Date.now() < deadline) {
     if (managed.done) {
       const detail = managed.result.error?.message ?? managed.result.signal ?? managed.result.code;
-      throw new Error(`${managed.label} 在监听端口前退出：${detail}`);
+      throw new Error(`${managed.label} 在 HTTP 就绪前退出：${detail}`);
     }
-    if (await canConnect(port)) return;
-    await delay(100);
-  }
-  throw new Error(`${managed.label} 未在 60 秒内监听 ${host}:${port}`);
-}
-
-async function waitForHttp(managed, url) {
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (managed.done) throw new Error(`${managed.label} 在 HTTP 就绪前退出`);
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
       await response.body?.cancel();
@@ -288,12 +273,22 @@ async function waitForHttp(managed, url) {
     } catch {}
     await delay(100);
   }
-  throw new Error(`${managed.label} 未在 60 秒内通过 HTTP 就绪检查`);
+  throw new Error(
+    `${managed.label} 未在 ${Math.round(timeoutMilliseconds / 1000)} 秒内通过 HTTP 就绪检查`,
+  );
 }
 
 export async function runDevWorktree(
   argv = process.argv.slice(2),
-  { statePath, apiEnvironment, acceptancePath } = {},
+  {
+    statePath,
+    apiEnvironment,
+    acceptancePath,
+    logDir,
+    quiet = false,
+    mode = "dev",
+    minioProxyTarget,
+  } = {},
 ) {
   if (!statePath || !apiEnvironment)
     throw new Error("Service supervisor requires worktree runtime preparation");
@@ -340,11 +335,34 @@ export async function runDevWorktree(
     const apiPort = apiReservation.port;
     const webPort = webReservation.port;
     const apiTarget = `http://${host}:${apiPort}`;
-    console.log(`[dev:worktree] ${basename(repositoryRoot)} 已分配 API ${apiPort}、Web ${webPort}`);
+    const resolvedMinioTarget =
+      minioProxyTarget ??
+      process.env.MINIO_PROXY_TARGET ??
+      apiEnvironment.MINIO_PROXY_TARGET ??
+      "http://127.0.0.1:9000";
+    if (!quiet) {
+      console.log(
+        `[dev:worktree] ${basename(repositoryRoot)} 已分配 API ${apiPort}、Web ${webPort}`,
+      );
+    }
 
-    const api = spawnManaged(
-      children,
+    if (logDir) await mkdir(logDir, { recursive: true, mode: 0o700 });
+    const spawnWithOptionalLog = (label, logName, command, args, spawnOptions) => {
+      if (!logDir) return spawnManaged(children, label, command, args, spawnOptions);
+      const { fd } = openPrivateLog(logDir, logName);
+      try {
+        return spawnManaged(children, label, command, args, {
+          ...spawnOptions,
+          stdio: ["ignore", fd, fd],
+        });
+      } finally {
+        closeSync(fd);
+      }
+    };
+
+    const api = spawnWithOptionalLog(
       "API",
+      "api",
       join(repositoryRoot, "apps/api/.venv/bin/python"),
       [
         "-m",
@@ -368,13 +386,9 @@ export async function runDevWorktree(
         },
       },
     );
-    await waitForListening(api, apiPort);
-    await waitForHttp(api, `${apiTarget}/health/db`);
-    if (shutdownRequested) return;
-
-    const web = spawnManaged(
-      children,
+    const web = spawnWithOptionalLog(
       "Web",
+      "web",
       "pnpm",
       ["--filter", "web", "dev", "--host", host, "--port", String(webPort), "--strictPort"],
       {
@@ -382,35 +396,54 @@ export async function runDevWorktree(
         env: {
           ...process.env,
           API_PROXY_TARGET: apiTarget,
+          MINIO_PROXY_TARGET: resolvedMinioTarget,
           PORT: String(webPort),
         },
       },
     );
-    await waitForListening(web, webPort);
-    await waitForHttp(web, `http://${host}:${webPort}`);
+    await Promise.all([
+      waitForHttp(api, `${apiTarget}/health/db`),
+      waitForHttp(web, `http://${host}:${webPort}`),
+    ]);
     if (shutdownRequested) return;
 
     const temporary = `${statePath}.${process.pid}.tmp`;
     try {
-      await writeFile(temporary, JSON.stringify({ supervisorPid: process.pid, apiPort, webPort }), {
-        mode: 0o600,
-        flag: "wx",
-      });
+      await writeFile(
+        temporary,
+        JSON.stringify({
+          supervisorPid: process.pid,
+          apiPort,
+          webPort,
+          minioProxyTarget: resolvedMinioTarget,
+          readyAt: new Date().toISOString(),
+        }),
+        {
+          mode: 0o600,
+          flag: "wx",
+        },
+      );
       await rename(temporary, statePath);
     } finally {
       await unlink(temporary).catch(() => {});
     }
 
-    console.log(`\n[dev:worktree] 已就绪
+    if (!quiet) {
+      const accountHint =
+        mode === "dev" && !acceptancePath
+          ? "\n  测试账号: admin / pm / qa / anno / viewer / anno2 / anno3（密码: 123456）"
+          : "";
+      console.log(`\n[dev:worktree] 已就绪
   Web:      http://${host}:${webPort}
   API docs: ${apiTarget}/docs
-  代理:     /api 和 /ws -> ${apiTarget}
+  代理:     /api、/ws -> ${apiTarget}；/minio -> ${resolvedMinioTarget}${accountHint}
 
 按 Ctrl+C 同时停止两个服务。\n`);
 
-    if (acceptancePath) {
-      const { guide } = JSON.parse(await readFile(acceptancePath, "utf8"));
-      console.log(formatAcceptanceGuide(guide, `http://${host}:${webPort}`));
+      if (acceptancePath) {
+        const { guide } = JSON.parse(await readFile(acceptancePath, "utf8"));
+        console.log(formatAcceptanceGuide(guide, `http://${host}:${webPort}`));
+      }
     }
 
     const exited = await Promise.race([api.completion, web.completion]);
@@ -524,7 +557,25 @@ export async function runRuntime(argv = process.argv.slice(2)) {
   const environment = join(repositoryRoot, "apps/api/.venv");
   const localEnvironment = existsSync(environment) && realpathSync(environment) === environment;
   if (!localEnvironment && !argv.some((argument) => argument === "--help" || argument === "-h")) {
-    throw new Error("需要当前 checkout 独立的 apps/api/.venv；请先执行 Orca worktree setup");
+    const message = "需要当前 checkout 独立的 apps/api/.venv；请先执行 Orca worktree setup";
+    if (argv.includes("--json")) {
+      console.log(
+        JSON.stringify({
+          schema: "yoao-worktree-cli/v1",
+          ok: false,
+          error: {
+            code: "venv_missing",
+            message,
+            detail: null,
+            log_path: null,
+            next_actions: ["bash scripts/orca-worktree-setup.sh"],
+          },
+        }),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    throw new Error(message);
   }
   const children = new Set();
   const runtime = spawnManaged(

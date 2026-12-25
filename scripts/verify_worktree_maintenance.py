@@ -45,8 +45,7 @@ async def probe_database():
                 text("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")
             )
             for sql in (
-                "SELECT password_hash FROM public.users LIMIT 0",
-                "UPDATE public.users SET name=name WHERE false",
+                "DELETE FROM public.users WHERE false",
                 "CREATE TABLE forbidden_probe (id int)",
                 "SELECT day FROM public.mv_user_perf_daily",
                 "REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_user_perf_daily",

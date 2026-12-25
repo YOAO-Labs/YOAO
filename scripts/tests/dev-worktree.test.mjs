@@ -401,3 +401,39 @@ test("CLI follows a symlinked invocation path instead of silently doing nothing"
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("CLI emits structured JSON error when local venv is missing and --json is requested", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "worktree-cli-json-test-"));
+  try {
+    await mkdir(join(directory, "scripts"));
+    for (const file of [
+      "dev-worktree.mjs",
+      "worktree_runtime.py",
+      "worktree_env.py",
+      "linux_pidfd.py",
+    ]) {
+      await copyFile(new URL(`../${file}`, import.meta.url), join(directory, "scripts", file));
+    }
+    const result = spawnSync(
+      process.execPath,
+      [join(directory, "scripts/dev-worktree.mjs"), "status", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 1);
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.schema, "yoao-worktree-cli/v1");
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.error.code, "venv_missing");
+    assert.ok(Array.isArray(parsed.error.next_actions));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("source uses yoao-dev-ports lock root and concurrent API/Web readiness", async () => {
+  const source = await readFile(new URL("../dev-worktree.mjs", import.meta.url), "utf8");
+  assert.match(source, /\.cache",\s*"yoao-dev-ports"/);
+  assert.doesNotMatch(source, /aap-dev-ports/);
+  assert.match(source, /Promise\.all\(\[\s*waitForHttp\(api,/);
+  assert.match(source, /openPrivateLog\(logDir,/);
+});

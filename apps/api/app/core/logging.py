@@ -58,3 +58,14 @@ def setup_logging(level: str = "INFO") -> None:
     root.setLevel(level)
 
     logging.getLogger("uvicorn.access").propagate = False
+    for name in (
+        "botocore",
+        "boto3",
+        "s3transfer",
+        "urllib3",
+        "httpcore",
+        "watchfiles",
+    ):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    if root.level <= logging.DEBUG:
+        logging.getLogger("httpx").setLevel(logging.INFO)

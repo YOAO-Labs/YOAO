@@ -1,5 +1,6 @@
 """Credential-free identities and resource names for local worktree runtimes."""
 
+from datetime import datetime, timezone
 import json
 import hashlib
 import os
@@ -41,6 +42,81 @@ _INSIGHTS_REFRESH_SELECTORS = (
 
 class WorktreeError(ValueError):
     """A credential-free, actionable error safe to display at the CLI boundary."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "worktree_error",
+        detail: str | None = None,
+        next_actions: list[str] | None = None,
+        log_path: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.detail = detail
+        self.next_actions = list(next_actions) if next_actions else []
+        self.log_path = log_path
+
+
+_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{4,}", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(postgresql(?:\+\w+)?://[^:\s/@]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(redis(?:s)?://)[^@\s/]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(Credential=)[^/,\s'\"]+(/)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(Signature=)[0-9a-fA-F]{8,}"), r"\1[REDACTED]"),
+    (re.compile(r"(enc:v1:)[A-Za-z0-9_-]{8,}"), r"\1[REDACTED]"),
+    (
+        re.compile(
+            r'("(?:password|secret|secret_key|access_key|token|auth_token|api_key|routing_token|health_token)"\s*:\s*")[^"]*(")',
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]\2",
+    ),
+    (
+        re.compile(
+            r"\b((?:password|secret|secret_key|access_key|token|auth_token|api_key)\s*=\s*)(?:'[^']*'|\"[^\"]*\"|[^\s,;&)]+)",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+)
+
+
+def redact_text(raw: str) -> str:
+    """Strip passwords, tokens, and AWS SigV4 credential fragments from logs/errors."""
+    text = raw
+    for pattern, replacement in _REDACT_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def mode_logs_dir(resources: dict) -> Path:
+    """Return the validated private logs directory for a worktree mode."""
+    return state_path(Path(resources["root"]), resources["mode"], "logs")
+
+
+def append_private_log(resources: dict, name: str, text: str) -> Path:
+    """Append timestamped redacted diagnostic output to a mode-scoped 0600 log."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", name):
+        raise WorktreeError("无效的日志名称", code="invalid_log_name")
+    logs_dir = mode_logs_dir(resources)
+    logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = logs_dir / f"{name}.log"
+    descriptor = os.open(
+        path,
+        os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        os.fchmod(descriptor, 0o600)
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        cleaned = redact_text(text).rstrip("\n")
+        payload = f"[{timestamp}] {cleaned}\n".encode("utf-8", errors="replace")
+        os.write(descriptor, payload)
+    finally:
+        os.close(descriptor)
+    return path
 
 
 def read_state(path: Path) -> dict:
@@ -245,6 +321,49 @@ def isolated_module_environment() -> dict[str, str]:
         "PLUGIN_DEPLOY_OPERATIONS_DIR",
         "ML_BACKEND_OPERATIONS_DIR",
         "PLUGIN_CATALOG_CACHE_DIR",
+        "EXPORT_EXECUTION_DATABASE_URL",
+        "EXPORT_EXECUTION_DATABASE_URL_FILE",
+        "NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL",
+        "NOTIFICATION_CHANNEL_DELIVERY_DATABASE_URL_FILE",
+        "AUDIT_ARCHIVE_READ_S3_ENDPOINT_URL",
+        "AUDIT_ARCHIVE_READ_S3_BUCKET",
+        "AUDIT_ARCHIVE_READ_S3_ACCESS_KEY_ID",
+        "AUDIT_ARCHIVE_READ_S3_ACCESS_KEY_ID_FILE",
+        "AUDIT_ARCHIVE_READ_S3_SECRET_ACCESS_KEY",
+        "AUDIT_ARCHIVE_READ_S3_SECRET_ACCESS_KEY_FILE",
+        "INFERENCE_PIPELINES_URL",
+        "INFERENCE_PIPELINES_TOKEN",
+        "INFERENCE_PIPELINES_TOKEN_FILE",
+        "INFERENCE_BACKEND_PROBE_URL",
+        "INFERENCE_BACKEND_PROBE_TOKEN",
+        "INFERENCE_BACKEND_PROBE_TOKEN_FILE",
+        "MEDIA_PROBE_URL",
+        "MEDIA_PROBE_TOKEN",
+        "METRICS_SD_TOKEN",
+        "PREANNOTATION_RESULTS_DATABASE_URL",
+        "PREANNOTATION_RESULTS_DATABASE_URL_FILE",
+        "ASSETS_IMAGES_NATIVE_STORAGE_URL",
+        "ASSETS_IMAGES_NATIVE_STORAGE_TOKEN",
+        "ASSETS_IMAGES_NATIVE_STORAGE_TOKEN_FILE",
+        "ASSETS_MEDIA_NATIVE_IMAGE_STORAGE_URL",
+        "ASSETS_MEDIA_NATIVE_IMAGE_STORAGE_TOKEN",
+        "ASSETS_MEDIA_NATIVE_IMAGE_STORAGE_TOKEN_FILE",
+        "SMTP_USER",
+        "SMTP_PASSWORD",
+        "SMTP_PASSWORD_FILE",
+        "SMTP_FROM",
+        *(
+            f"INFERENCE_{owner}_{suffix}"
+            for owner in (
+                "ROUTING",
+                "HEALTH_OBSERVATION",
+                "BACKEND_CONTROL",
+                "MODEL_EXECUTION",
+                "REGISTRY_INGRESS",
+                "GPU",
+            )
+            for suffix in ("URL", "TOKEN", "TOKEN_FILE")
+        ),
         "ASSETS_MEDIA_URL",
         "ASSETS_MEDIA_TOKEN",
         "ASSETS_CATALOG_URL",
@@ -479,6 +598,7 @@ def isolated_environment(
         "YOAO_WORKTREE_RESOURCE_ROOT": resources["root"],
         "YOAO_DATA_DIR": str(data_dir),
         "YOAO_CACHE_DIR": str(directory / "cache" / "yoao"),
+        "POINT_CLOUD_LOD_DIR": str(data_dir / "point-cloud-lod"),
         "YOAO_SUPERVISOR_SERVICE": "api",
         "AAP_FIXTURE_TOOLS_ROOT": str(code_root / "scripts"),
         "YOAO_WORKTREE_MODE": resources["mode"],
@@ -582,7 +702,9 @@ def isolated_environment(
         **{
             key: value
             for key, value in inherited.items()
-            if key.upper() not in overrides and key.upper() not in fixture_target_keys
+            if key.upper() not in overrides
+            and key.upper() not in fixture_target_keys
+            and key.upper() != "SMTP_PORT"
         },
         **overrides,
     }
