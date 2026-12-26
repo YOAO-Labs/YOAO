@@ -186,6 +186,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Omit one-shot bootstrap/init steps from exported plan",
     )
+    ep.add_argument(
+        "--on-demand",
+        action="store_true",
+        default=False,
+        help="Mark export and image-pyramid worker groups as on_demand",
+    )
+    ep.add_argument(
+        "--on-demand-idle-timeout",
+        type=int,
+        default=120,
+        help="Idle drain timeout in seconds for on-demand worker groups",
+    )
 
     sub.add_parser(
         "check-storage",
@@ -447,6 +459,8 @@ def main(argv: list[str] | None = None) -> int:
                 include_infra=args.with_infra,
                 include_init_steps=(False if args.skip_init_steps else None),
                 bind_host=args.api_host,
+                on_demand=args.on_demand,
+                on_demand_idle_timeout_secs=args.on_demand_idle_timeout,
             )
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0

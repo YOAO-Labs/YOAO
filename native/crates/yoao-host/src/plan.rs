@@ -30,6 +30,19 @@ const KNOWN_MANAGED_SERVICES: &[&str] = &[
 
 const KNOWN_INFRA_SERVICES: &[&str] = &["postgres", "object-storage", "queue"];
 
+pub const DEFAULT_ONDEMAND_SERVICES: &[&str] = &[
+    "celery-worker-export",
+    "celery-worker-image-pyramid",
+];
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationMode {
+    #[default]
+    Always,
+    OnDemand,
+}
+
 const FORBIDDEN_DEV_SECRET_KEYS: &[&str] = &[
     "dev-secret-change-in-production",
     "change-this-to-a-random-string-in-production",
@@ -81,6 +94,12 @@ pub struct ServicePlanEntry {
     pub readiness_probe: Option<ReadinessProbe>,
     #[serde(default = "default_readiness_timeout_ms")]
     pub readiness_timeout_ms: u64,
+    #[serde(default)]
+    pub activation: ActivationMode,
+    #[serde(default)]
+    pub idle_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub queues: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -252,6 +271,7 @@ impl LaunchPlan {
         python_bin: &Path,
         host_script: &Path,
         compact: bool,
+        on_demand: bool,
     ) -> Result<Self, SupervisorError> {
         let mut cmd = Command::new(python_bin);
         cmd.arg(host_script)
@@ -260,6 +280,9 @@ impl LaunchPlan {
             .arg("export-plan");
         if compact {
             cmd.arg("--compact");
+        }
+        if on_demand {
+            cmd.arg("--on-demand");
         }
         let output = cmd.output().map_err(|e| {
             SupervisorError::PlanValidation(format!(
@@ -280,6 +303,17 @@ impl LaunchPlan {
         })?;
         plan.validate()?;
         Ok(plan)
+    }
+
+    pub fn apply_default_on_demand_override(&mut self) {
+        for svc in &mut self.services {
+            if DEFAULT_ONDEMAND_SERVICES.contains(&svc.name.as_str()) {
+                svc.activation = ActivationMode::OnDemand;
+                if svc.idle_timeout_secs.is_none() {
+                    svc.idle_timeout_secs = Some(120);
+                }
+            }
+        }
     }
 
     pub fn all_services_in_start_order(&self) -> Vec<&ServicePlanEntry> {
@@ -352,6 +386,12 @@ impl LaunchPlan {
             {
                 return Err(SupervisorError::PlanValidation(format!(
                     "unrecognized infra service {:?}",
+                    svc.name
+                )));
+            }
+            if svc.activation == ActivationMode::OnDemand {
+                return Err(SupervisorError::PlanValidation(format!(
+                    "infra service {:?} cannot use on_demand activation",
                     svc.name
                 )));
             }
@@ -439,6 +479,22 @@ impl LaunchPlan {
                     "duplicate service {:?} in launch plan",
                     svc.name
                 )));
+            }
+            if svc.activation == ActivationMode::OnDemand {
+                if !self.allow_custom_service_names
+                    && !DEFAULT_ONDEMAND_SERVICES.contains(&svc.name.as_str())
+                {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "service {:?} must stay always-on; only {:?} may use on_demand activation",
+                        svc.name, DEFAULT_ONDEMAND_SERVICES
+                    )));
+                }
+                if svc.idle_timeout_secs == Some(0) {
+                    return Err(SupervisorError::PlanValidation(format!(
+                        "on-demand service {:?} idle_timeout_secs must be >= 1",
+                        svc.name
+                    )));
+                }
             }
             if svc.name.starts_with("celery-beat") {
                 beat_count += 1;
