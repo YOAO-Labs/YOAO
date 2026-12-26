@@ -27,6 +27,7 @@ import {
   type PublishedLodNodeSpan,
 } from "./assetProtocol.js";
 import { FolderGrantBridge } from "./folderGrants.js";
+import { buildLocalWindowSecurityHeaders, GpuProfileStore } from "./graphicsPolicy.js";
 import { HostRuntimeController } from "./hostBridge.js";
 import { DesktopLifecycleController } from "./lifecycle.js";
 import { buildDesktopMenuTemplate } from "./menu.js";
@@ -161,9 +162,44 @@ async function runDesktopMain(): Promise<void> {
   const smokeToken = parseArgValue("--smoke-bootstrap-token");
   if (smokeCheck && smokeToken) {
     hostController.getBootstrapVault().seed(smokeToken);
+  } else if (smokeCheck && bootstrapTokenFile) {
+    hostController.getBootstrapVault().loadFromFile(bootstrapTokenFile);
   }
 
+  const graphicsStore = new GpuProfileStore({ stateDir });
+  for (const sw of graphicsStore.getSwitches()) {
+    if (sw.value !== undefined) {
+      app.commandLine.appendSwitch(sw.name, sw.value);
+    } else {
+      app.commandLine.appendSwitch(sw.name);
+    }
+  }
+
+  app.on("child-process-gone", (_event, details) => {
+    if (details.type !== "GPU") {
+      return;
+    }
+    const transition = graphicsStore.recordGpuProcessGone(details.reason);
+    if (transition.shouldRelaunchConservative && !smokeCheck) {
+      app.relaunch();
+      app.exit(0);
+    }
+  });
+
   await app.whenReady();
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const nextHeaders = buildLocalWindowSecurityHeaders(
+      details.responseHeaders,
+      details.url,
+      authorizedOrigin,
+    );
+    if (nextHeaders) {
+      callback({ responseHeaders: nextHeaders });
+      return;
+    }
+    callback({ responseHeaders: details.responseHeaders });
+  });
 
   const preloadPath = path.join(__dirname, "..", "preload", "index.cjs");
   const mainWindow = new BrowserWindow({
@@ -379,7 +415,11 @@ async function runDesktopMain(): Promise<void> {
 
   mainWindow.webContents.on("did-finish-load", () => {
     const currentUrl = mainWindow.webContents.getURL();
-    lifecycle.setRendererReady(isAuthorizedSender(currentUrl, authorizedOrigin));
+    const ready = isAuthorizedSender(currentUrl, authorizedOrigin);
+    lifecycle.setRendererReady(ready);
+    if (ready) {
+      graphicsStore.markHealthy();
+    }
   });
 
   powerMonitor.on("suspend", () => lifecycle.handleSuspend());
@@ -510,6 +550,22 @@ async function runDesktopMain(): Promise<void> {
     return assetProtocol.getTelemetry();
   });
 
+  ipcMain.handle(IPC_CHANNELS.getGraphicsProfile, (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, true);
+    return {
+      ...graphicsStore.getProfile(),
+      gpuFeatureStatus: app.getGPUFeatureStatus() as unknown as Record<string, string>,
+    };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.resetGraphicsProfile, (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, false);
+    return {
+      ...graphicsStore.resetToHardware(),
+      gpuFeatureStatus: app.getGPUFeatureStatus() as unknown as Record<string, string>,
+    };
+  });
+
   ipcMain.handle(
     IPC_CHANNELS.showNotification,
     async (event, payload?: DesktopNotificationRequest) => {
@@ -532,14 +588,31 @@ async function runDesktopMain(): Promise<void> {
 
   if (smokeCheck) {
     await mainWindow.loadURL(appUrl);
+    const smokeWaitMs = Number(parseArgValue("--smoke-wait-ms") ?? "0");
+    if (smokeWaitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, smokeWaitMs));
+    }
     const result = await mainWindow.webContents.executeJavaScript(
-      `Promise.resolve(window.__YOAO_DESKTOP_SMOKE_PROMISE__ || window.__YOAO_DESKTOP_SMOKE_RESULT__ || null)`,
+      `Promise.resolve(
+        window.__YOAO_DESKTOP_SMOKE_PROMISE__ ||
+          window.__YOAO_DESKTOP_SMOKE_RESULT__ || {
+            url: location.href,
+            title: document.title,
+            crossOriginIsolated: window.crossOriginIsolated,
+            hasSharedArrayBuffer: typeof SharedArrayBuffer === "function",
+            hasDesktopBridge: Boolean(window.__YOAO_DESKTOP__),
+            hasBootstrapBridge: Boolean(window.__YOAO_LOCAL_SESSION_BOOTSTRAP__),
+            rootChildCount: document.getElementById("root")?.childElementCount ?? 0,
+            textSnippet: (document.body?.innerText || "").slice(0, 200),
+          }
+      )`,
       true,
     );
+    const tokenConsumed = hostController.getBootstrapVault().isConsumed();
     if (tray) {
       tray.destroy();
     }
-    process.stdout.write(JSON.stringify({ smoke: true, result }) + "\n");
+    process.stdout.write(JSON.stringify({ smoke: true, tokenConsumed, result }) + "\n");
     app.exit(0);
     return;
   }

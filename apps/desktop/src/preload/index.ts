@@ -7,6 +7,7 @@ import {
   type DesktopCommandId,
   type DesktopDiagnosticsSnapshot,
   type DesktopFocusStateEvent,
+  type DesktopGraphicsProfile,
   type DesktopNotificationRequest,
   type FolderGrantActionResult,
   type OpaqueFolderGrant,
@@ -59,6 +60,10 @@ const desktopBridge: YoaoDesktopBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.getAssetCapability),
   getAssetTelemetry: (): Promise<DesktopAssetTelemetrySnapshot> =>
     ipcRenderer.invoke(IPC_CHANNELS.getAssetTelemetry),
+  getGraphicsProfile: (): Promise<DesktopGraphicsProfile> =>
+    ipcRenderer.invoke(IPC_CHANNELS.getGraphicsProfile),
+  resetGraphicsProfile: (): Promise<DesktopGraphicsProfile> =>
+    ipcRenderer.invoke(IPC_CHANNELS.resetGraphicsProfile),
   showNotification: (payload: DesktopNotificationRequest): Promise<boolean> =>
     ipcRenderer.invoke(IPC_CHANNELS.showNotification, payload),
   onStartupProgress: (listener: (state: StartupState) => void): (() => void) => {

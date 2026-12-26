@@ -445,6 +445,7 @@ export class DesktopAssetProtocolController {
       "Access-Control-Allow-Origin": this.allowedOrigin,
       "Access-Control-Expose-Headers":
         "Content-Length, Content-Range, ETag, X-Original-Owner-Kind, X-Original-Content-Id, X-Content-SHA256, X-Original-Size-Bytes, X-Original-Version-Token, X-Yoao-Asset-Transport",
+      "Cross-Origin-Resource-Policy": "cross-origin",
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       "X-Yoao-Asset-Transport": "desktop-yoao-asset",

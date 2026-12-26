@@ -9,6 +9,8 @@ export const IPC_CHANNELS = {
   listFolderGrants: "yoao:grants:list",
   getAssetCapability: "yoao:asset:get-capability",
   getAssetTelemetry: "yoao:asset:get-telemetry",
+  getGraphicsProfile: "yoao:graphics:get-profile",
+  resetGraphicsProfile: "yoao:graphics:reset-profile",
   showNotification: "yoao:notifications:show",
   checkUnsavedResponse: "yoao:lifecycle:unsaved-response",
   eventStartupProgress: "yoao:event:startup-progress",
@@ -110,6 +112,20 @@ export interface DesktopAssetTelemetrySnapshot {
   readonly streamsAbortedOnRevocation: number;
 }
 
+export type DesktopGraphicsMode = "hardware" | "conservative";
+
+export interface DesktopGraphicsProfile {
+  readonly mode: DesktopGraphicsMode;
+  readonly consecutiveCrashes: number;
+  readonly lastCrashAt: string | null;
+  readonly lastCrashReason: string | null;
+  readonly platform: string;
+  readonly hardwareBackend: string;
+  readonly switches: string[];
+  readonly updatedAt: string;
+  readonly gpuFeatureStatus?: Record<string, string>;
+}
+
 export interface YoaoDesktopBridge {
   readonly platform: string;
   getStartupState: () => Promise<StartupState>;
@@ -124,6 +140,8 @@ export interface YoaoDesktopBridge {
   listFolderGrants: () => Promise<OpaqueFolderGrant[]>;
   getAssetCapability: () => Promise<DesktopAssetCapabilityInfo | null>;
   getAssetTelemetry: () => Promise<DesktopAssetTelemetrySnapshot>;
+  getGraphicsProfile: () => Promise<DesktopGraphicsProfile>;
+  resetGraphicsProfile: () => Promise<DesktopGraphicsProfile>;
   showNotification: (payload: DesktopNotificationRequest) => Promise<boolean>;
   onStartupProgress: (listener: (state: StartupState) => void) => () => void;
   onCommand: (listener: (commandId: DesktopCommandId) => void) => () => void;
