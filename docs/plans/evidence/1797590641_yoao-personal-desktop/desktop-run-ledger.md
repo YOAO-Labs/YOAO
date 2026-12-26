@@ -337,6 +337,35 @@
   - `pnpm --filter @yoao/desktop typecheck`、`pnpm --filter @yoao/desktop build`（esbuild 输出 `dist/main/index.cjs` 与 `dist/preload/index.cjs`）、`pnpm --filter @yoao/desktop test`（**18/18 passed**）与 `pnpm --filter web typecheck` 全部通过。
   - **真实 macOS arm64 Electron 35 二进制实机冒烟**：以本地临时回环 HTTP 服务拉起编译后的 `apps/desktop`（`--smoke-check`），在真实沙箱渲染进程内实测返回 `hasRequire=false, hasProcess=false, hasBuffer=false, platform="darwin", token1="yoao_lbt_smoke_mac_arm64", token2=null, popupBlocked=true`（`window.open("file:///etc/passwd")` 被拦截），进程以退出码 `0` 干净退出且零残留。
 
+## D4a-2 与 D3b-2 并行实施、无冲突合入与 macOS arm64 实机复验
+
+2026-12-26，macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro），基于 `dev` 基线 `b43ba953a`，在两个完全正交写域的隔离 worktree 并行完成 **D4a-2**（`ddb9391cd`）与 **D3b-2**（`2ee33ac9e`）并无冲突合入 `dev`（`9482b4eba`），随后在主检出完成全量集成复验并清理临时工作树。
+
+### D4a-2 受控资源直读（`yoao-asset://`，`ddb9391cd`）
+
+- **Electron 协议与流式直读守卫**（`apps/desktop/src/main/{assetProtocol,index}.ts`、`apps/desktop/src/preload/index.ts`、`apps/desktop/src/shared/ipc.ts`）：
+  - 注册特权协议 `yoao-asset://`（`standard/secure/supportFetchAPI/stream`）并逐请求校验来源、授权令牌、会话代次、禁带 Cookie/Bearer/引导凭据与禁止重定向/路径穿越。
+  - 覆盖全部 4 类受控资源：原件（`200` / `304`，校验 `content_id`/`sha256`/`owner_kind`/`size_bytes` 与逐资源 `(rootHandle, grantRevision)`，同修订号不同根零串读）、点云 LOD（`200` 清单 + 精确单节点 `206` / 错位或跨节点 `416`）、图像金字塔概览与瓦片（短期单对象许可，不暴露桶与磁盘路径）及 TIFF Worker 区间读（独立校验不可变版本与范围）。
+  - 读前、分块流式传输中与交付前均复核撤权；撤权立即返回 `403`、中止在途流并广播撤权事件（绝不静默回退 Web HTTP URL），同步计量 `directBytesDelivered` 与 `apiMediaProxyBytes = 0`。
+- **Web 传输引导与 Worker 显式同步**（`apps/web/src/api/{assetTransport,desktopAssetBootstrap}.ts`、`apps/web/src/pages/Workbench/stage/clientTileFallback.worker.ts`）：
+  - 非桌面 Web 保持无副作用；桌面握手后注册 `yoao-asset://` 能力并将撤权与授权代次显式同步至 Web Worker（不依赖共享模块全局变量）。
+- **API 短期单资源许可服务**（`apps/api/app/services/desktop_asset_grants.py`，零迁移）：
+  - 纯 HMAC-SHA256 短期许可签发与核验（支持原件、点云 LOD 清单/节点、金字塔瓦片、TIFF 区间），支持按根句柄/会话/单许可即时撤权，零原始磁盘路径与对象存储凭据泄漏。
+- **验证与实机结果**：
+  - `@yoao/desktop`：`typecheck`、`build` 与 Vitest **25/25 passed**（`desktop.test.ts` 18 + `assetProtocol.test.ts` 7）；`apps/web`：`assetTransport`/`desktopAssetBootstrap`/`clientTileFallback.worker` **49/49 passed**、`typecheck` 与 `lint` 全部通过；`apps/api/tests/test_desktop_asset_grants.py` **3/3 passed**。
+  - **macOS arm64 真实 Electron 35 二进制直读实测**：沙箱渲染进程经 `yoao-asset://local/...` 实读磁盘受控资源，实测 `origStatus=200 (1024 B)`、`condStatus=304`、`lod206Status=206 (bytes 16-31/32, 16 B)`、`lod416Status=416`、撤权后 `revokedEventCount=1` 且 `afterRevokeStatus=403`，全程 `directBytesDelivered=1040 B`、`apiMediaProxyBytes=0 B`、`HTTP_API_PROXY_BYTES=0 B`，退出码 `0`。
+
+### D3b-2 按需启停对照（`export` 与 `image-pyramid`，`2ee33ac9e`）
+
+- **Rust `yoao-host` 按需槽位控制**（`native/crates/yoao-host/src/{ondemand,plan,supervisor,main}.rs`、`scripts/ops/{yoao_host,yoao-host}.py`）：
+  - 第一批仅将 `celery-worker-export` 与 `celery-worker-image-pyramid` 设为 `on_demand`，严格拒绝对基础设施及 `api`/`celery-beat`/`celery-worker`/`celery-worker-maintenance`/`celery-worker-gpu-control`/`celery-worker-jobs-recovery` 启用按需；零角色合并或跨组借权。
+  - `yoao-host wake --service <name>` 经单槽文件锁保证并发唤醒最多启动 1 个实例且宿主绝不领取业务消息；`reconcile --service <name> --pending <count>` 覆盖丢通知与重投；`down` 逆序停止常驻与已唤醒实例且零残留。
+- **Python 发布唤醒、队列对账与空闲排空状态机**（`apps/api/app/services/ondemand_worker_wake.py`、`apps/api/app/workers/ondemand_lifecycle.py`）：
+  - 实现 `SUBSCRIBING -> READY -> ACTIVE -> DRAINING -> EXITED` 显式状态机，空闲时停止接单并排空在途/预取/未确认任务，排空中新任务到达自动恢复或触发重新唤醒；`PublicationFence` 保证崩溃/竞态下不重复发布成果；`TrainingExecutorLeaseGuard` 保持训练执行器与 Celery Worker 严格分离。
+- **集成测试与 macOS arm64 真实对照实测**：
+  - `cargo clippy -p yoao-host --no-deps --all-targets -- -D warnings` 0 警告；`cargo test --workspace --exclude yoao-native-py -- --test-threads=1` **24/24 passed**（`yoao-host` 12 + `yoao-os` 12，1 ignored）；`export_openapi.py --check` 一致；`pytest`（`test_desktop_asset_grants` + `test_ondemand_worker_lifecycle` + `test_d3b2_ondemand_workers` + `test_d3b1_full_runtime`）**21/21 passed**。
+  - 同机真实 `yoao-host`（release）+ `valkey-server` 隔离对照结果：空闲进程数 **7 -> 5（-2）**；稳定空闲 RSS **347.05 MiB -> 170.05 MiB（-51.0%，通过降内存门禁）**；峰值 RSS **347.34 MiB -> 346.97 MiB**；冷启动 **257.34 ms -> 255.19 ms**；首个导出 **38.01 ms -> 118.50 ms**、首张瓦片 **35.07 ms -> 101.68 ms**；`jobs.recovery` p95 **0.59 ms -> 0.63 ms（106.8% <= 110%，零过期）**；`gpu.control` 中位数 **0.38 ms -> 0.36 ms**（p95 `0.57 ms -> 0.71 ms`，均在亚毫秒 `<1 ms` 区间内）。
+
 ### 剩余平台与阶段边界
 
-- **后续阶段**：D3b-2（`export`/`image-pyramid` 按需启停对照）、D4a-2/D4a-3（U4b 原生资源直读与图形整体验收）、D4b（远端 GPU 休眠恢复）、D4c（三端签名公证打包与更新）以及 Windows x64 / Linux Electron 实机验证均尚未实施。
+- **后续阶段**：D4a-3（U4b 图形/硬解与真实桌面整体验收，含 2,000 万点八叉树 / 200MP 切片冷缓存与 H.264/HEVC 1080p/4K 硬解实测）、D4b（远端 GPU 休眠恢复）、D4c（三端签名公证打包与更新）以及 Linux/Windows Electron 与 Windows x64 实机验证均尚未实施。
