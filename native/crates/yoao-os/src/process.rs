@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use crate::OsError;

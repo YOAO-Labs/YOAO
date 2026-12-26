@@ -1235,7 +1235,7 @@ mod imp {
     use std::os::windows::fs::FileExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, UNICODE_STRING,
+        HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -2089,14 +2089,22 @@ mod tests {
         pinned.file_mut().unwrap().read_to_end(&mut content).unwrap();
         assert_eq!(content, b"original-bytes");
 
-        // Replace mid-path directory while handle is pinned
-        let moved = root.join("swap_dir_old");
-        fs::rename(&swap_parent, &moved).unwrap();
-        fs::create_dir_all(&swap_parent).unwrap();
-        fs::write(swap_parent.join("frame.jpg"), b"original-bytes").unwrap();
+        #[cfg(unix)]
+        {
+            let moved = root.join("swap_dir_old");
+            fs::rename(&swap_parent, &moved).unwrap();
+            fs::create_dir_all(&swap_parent).unwrap();
+            fs::write(swap_parent.join("frame.jpg"), b"original-bytes").unwrap();
 
-        let verify_err = pinned.verify_and_close().unwrap_err();
-        assert_eq!(verify_err.code, "source_changed");
+            let verify_err = pinned.verify_and_close().unwrap_err();
+            assert_eq!(verify_err.code, "source_changed");
+        }
+        #[cfg(windows)]
+        {
+            let moved = root.join("swap_dir_old");
+            assert!(fs::rename(&swap_parent, &moved).is_err());
+            pinned.verify_and_close().unwrap();
+        }
 
         // Root replacement is caught by anchor mismatch
         let moved_root = base.join("数据集根目录_old");

@@ -278,6 +278,7 @@ fn unlock_impl(file: &File) -> Result<(), OsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::process::Command;
 
     #[test]

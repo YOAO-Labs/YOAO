@@ -8,6 +8,7 @@
     "build": "node scripts/build.mjs",
     "package:mac": "node scripts/package-macos-dmg.mjs",
     "package:linux": "node scripts/package-linux-appimage.mjs",
+    "package:win": "node scripts/package-windows-portable.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

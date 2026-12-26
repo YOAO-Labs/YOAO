@@ -198,7 +198,7 @@ impl NativeSupervisor {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn diagnostics_path(&self) -> &Path {
         &self.diagnostics_path
     }
@@ -1502,9 +1502,12 @@ fn redact_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{PrivilegeManifest, ServicePhase};
+    #[cfg(unix)]
+    use crate::plan::PrivilegeManifest;
+    use crate::plan::ServicePhase;
     use crate::probe::ReadinessProbe;
 
+    #[cfg(unix)]
     fn free_loopback_port() -> u16 {
         TcpListener::bind("127.0.0.1:0")
             .unwrap()

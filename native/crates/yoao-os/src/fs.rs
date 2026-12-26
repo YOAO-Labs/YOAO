@@ -163,6 +163,7 @@ fn enforce_private_dir_permissions(path: &Path) -> Result<(), OsError> {
 /// Atomically write bytes to `path` via a sibling temporary file, fsyncing both
 /// the file and its parent directory (on Unix). On any failure, the temporary
 /// file is removed and any existing destination file remains intact.
+#[cfg_attr(windows, allow(unused_variables))]
 pub fn atomic_write_bytes(path: &Path, data: &[u8], private: bool) -> Result<(), OsError> {
     let parent = path.parent().ok_or_else(|| OsError::InvalidPath {
         path: path.to_path_buf(),

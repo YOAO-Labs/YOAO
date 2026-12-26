@@ -150,7 +150,8 @@ def _atomic_create_master_key_file(path: Path) -> bytes:
         flags |= os.O_NOFOLLOW
     fd = os.open(tmp_path, flags, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as stream:
             stream.write(payload)
             stream.flush()
