@@ -43,9 +43,15 @@ import {
 protocol.registerSchemesAsPrivileged([YOAO_ASSET_PRIVILEGE]);
 
 function parseArgValue(flag: string): string | undefined {
-  const idx = process.argv.indexOf(flag);
-  if (idx !== -1 && idx + 1 < process.argv.length) {
-    return process.argv[idx + 1];
+  const prefix = `${flag}=`;
+  for (let i = 0; i < process.argv.length; i += 1) {
+    const arg = process.argv[i];
+    if (arg.startsWith(prefix)) {
+      return arg.slice(prefix.length);
+    }
+    if (arg === flag && i + 1 < process.argv.length) {
+      return process.argv[i + 1];
+    }
   }
   return undefined;
 }
@@ -635,7 +641,13 @@ async function runDesktopMain(): Promise<void> {
     if (tray) {
       tray.destroy();
     }
-    process.stdout.write(JSON.stringify({ smoke: true, tokenConsumed, result }) + "\n");
+    const payload = JSON.stringify({ smoke: true, tokenConsumed, result }) + "\n";
+    const smokeOutFile = parseArgValue("--smoke-output-file");
+    if (smokeOutFile) {
+      fs.writeFileSync(smokeOutFile, payload, "utf8");
+    } else {
+      process.stdout.write(payload);
+    }
     app.exit(0);
     return;
   }
@@ -647,4 +659,13 @@ async function runDesktopMain(): Promise<void> {
   }
 }
 
-void runDesktopMain();
+void runDesktopMain().catch((err) => {
+  const smokeOutFile = parseArgValue("--smoke-output-file");
+  const msg = err instanceof Error ? err.stack || err.message : String(err);
+  if (smokeOutFile) {
+    fs.writeFileSync(smokeOutFile, JSON.stringify({ smoke: false, error: msg }) + "\n", "utf8");
+  } else {
+    process.stderr.write(msg + "\n");
+  }
+  app.exit(1);
+});

@@ -9,25 +9,25 @@
 
 ## 跨端阶段总览（平台无关实现状态）
 
-| 阶段      | 核心交付与提交                                                                                                                                                | Alembic / OpenAPI / SDK 契约           | 平台无关实现状态             |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ---------------------------- |
-| D0        | 本机前置（P0/D0a/D0b/W3）、`active_removal_installation_ids` 共用守卫                                                                                         | 单头 `0004`，OpenAPI 一致              | 已完成                       |
-| D1a       | `native/` Rust workspace（`yoao-os`、`yoao-native-py`、`yoao-host`）与 `os_primitives.py` 跨平台外观（`72b9e0a77`）                                           | 零迁移                                 | 已完成                       |
-| D2a / K2a | `YOAO_RUNTIME=host\|compose\|desktop`、HMAC 单次启动凭据、Origin/Host 守卫、`localSession.ts` 与 `workbench.shortcuts.matchMode`（`1fa7ab89e`）               | OpenAPI + SDK 契约 15/15 同步          | 已完成                       |
-| D3a       | 三端制品清单、许可审阅与 `celery_app.py` `prefork` 守卫（`0e7a41f56`）                                                                                        | 零迁移                                 | 已完成                       |
-| D1d       | `safe_root.rs`、`yoao-host grants`、`folder_grants.py`、`verified_media_input` 与 `root_revision` 对齐（`aa401b433`）                                         | 零迁移                                 | 已完成                       |
-| D2b       | `is_team_edition` / `require_team_edition` 路由与 Beat 守卫、`TaskLockService` 令牌轮换、个人一键完成（零伪造审核）与 `manager_confirmed` 选样（`44bbee4cb`） | 零迁移                                 | 已完成                       |
-| D2c       | 个人版兼容模型默认可用、模态过滤、显式禁用优先、活跃移除与漂移双重拒收（`796180d95`）                                                                         | 零迁移                                 | 已完成                       |
-| D1b       | `cpu`/`cuda`/`mps` 三端设备契约、防伪造/防静默降级、前端与 SDK 枚举同步（`c615336d7`）                                                                        | OpenAPI + SDK 42/42 + Web codegen 同步 | 已完成                       |
-| D3b-1     | `yoao-host` 协议就绪探针、依赖有序启停与逆序回滚、`export_subscription_and_privilege_plan()`、统一回环网关（`c47364c8e`）                                     | 零迁移                                 | 已完成                       |
-| D1c       | `GPUTrainingHandoffCoordinator` 单卡抢占/排空/独占训练/证实退出后条件恢复、外部冲突零误杀（`9907cc508`）                                                      | 零迁移                                 | 已完成                       |
-| D1e       | 内容寻址只读冻结视图、复用不可变 blob / CoW / 去重拷贝、`Publication`/pin 保护与防硬链接（`d83b69f10`）                                                       | 零迁移                                 | 已完成                       |
-| D4a-1     | `apps/desktop` Electron 35 壳、严格沙箱/单次凭据、`FolderGrantBridge` 不透明句柄、原生菜单与焦点/未保存/托盘生命周期（`b43ba953a`）                           | 零迁移                                 | 已完成                       |
-| D4a-2     | `yoao-asset://` 特权协议与 4 类受控资源、流中撤权中止、`desktopAssetBootstrap.ts` + Worker 显式同步、`DesktopAssetPermitService`（`ddb9391cd`）               | 零迁移                                 | 已完成                       |
-| D3b-2     | `export` 与 `image-pyramid` 按需槽位、`wake`/`reconcile`、发布端对账与消费端空闲排空状态机（`2ee33ac9e`）                                                     | 零迁移                                 | 已完成                       |
-| D4a-3     | `graphicsPolicy.ts` 本地窗口 COOP/COEP/CORP/协议 CSP、三端已验证 GPU 参数与连续崩溃持久化保守回退                                                             | 零迁移                                 | 已完成（macOS 实测）         |
-| D4b       | `remoteCompute.ts` + `remote_sleep_recovery.py` 远端配对/指纹变更、离线连续性、唤醒对账防重训与断点续传                                                       | 零迁移                                 | 已完成（macOS->`dell` 实测） |
-| D4c       | `updaterLifecycle.ts` 应用/数据分离、校验/备份/回滚、安全卸载与 `package-{macos-dmg,linux-appimage}.mjs` 打包                                                 | 零迁移                                 | 已完成（macOS + Linux 实测） |
+| 阶段      | 核心交付与提交                                                                                                                                                | Alembic / OpenAPI / SDK 契约           | 平台无关实现状态                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------- |
+| D0        | 本机前置（P0/D0a/D0b/W3）、`active_removal_installation_ids` 共用守卫                                                                                         | 单头 `0004`，OpenAPI 一致              | 已完成                                 |
+| D1a       | `native/` Rust workspace（`yoao-os`、`yoao-native-py`、`yoao-host`）与 `os_primitives.py` 跨平台外观（`72b9e0a77`）                                           | 零迁移                                 | 已完成                                 |
+| D2a / K2a | `YOAO_RUNTIME=host\|compose\|desktop`、HMAC 单次启动凭据、Origin/Host 守卫、`localSession.ts` 与 `workbench.shortcuts.matchMode`（`1fa7ab89e`）               | OpenAPI + SDK 契约 15/15 同步          | 已完成                                 |
+| D3a       | 三端制品清单、许可审阅与 `celery_app.py` `prefork` 守卫（`0e7a41f56`）                                                                                        | 零迁移                                 | 已完成                                 |
+| D1d       | `safe_root.rs`、`yoao-host grants`、`folder_grants.py`、`verified_media_input` 与 `root_revision` 对齐（`aa401b433`）                                         | 零迁移                                 | 已完成                                 |
+| D2b       | `is_team_edition` / `require_team_edition` 路由与 Beat 守卫、`TaskLockService` 令牌轮换、个人一键完成（零伪造审核）与 `manager_confirmed` 选样（`44bbee4cb`） | 零迁移                                 | 已完成                                 |
+| D2c       | 个人版兼容模型默认可用、模态过滤、显式禁用优先、活跃移除与漂移双重拒收（`796180d95`）                                                                         | 零迁移                                 | 已完成                                 |
+| D1b       | `cpu`/`cuda`/`mps` 三端设备契约、防伪造/防静默降级、前端与 SDK 枚举同步（`c615336d7`）                                                                        | OpenAPI + SDK 42/42 + Web codegen 同步 | 已完成                                 |
+| D3b-1     | `yoao-host` 协议就绪探针、依赖有序启停与逆序回滚、`export_subscription_and_privilege_plan()`、统一回环网关（`c47364c8e`）                                     | 零迁移                                 | 已完成                                 |
+| D1c       | `GPUTrainingHandoffCoordinator` 单卡抢占/排空/独占训练/证实退出后条件恢复、外部冲突零误杀（`9907cc508`）                                                      | 零迁移                                 | 已完成                                 |
+| D1e       | 内容寻址只读冻结视图、复用不可变 blob / CoW / 去重拷贝、`Publication`/pin 保护与防硬链接（`d83b69f10`）                                                       | 零迁移                                 | 已完成                                 |
+| D4a-1     | `apps/desktop` Electron 35 壳、严格沙箱/单次凭据、`FolderGrantBridge` 不透明句柄、原生菜单与焦点/未保存/托盘生命周期（`b43ba953a`）                           | 零迁移                                 | 已完成                                 |
+| D4a-2     | `yoao-asset://` 特权协议与 4 类受控资源、流中撤权中止、`desktopAssetBootstrap.ts` + Worker 显式同步、`DesktopAssetPermitService`（`ddb9391cd`）               | 零迁移                                 | 已完成                                 |
+| D3b-2     | `export` 与 `image-pyramid` 按需槽位、`wake`/`reconcile`、发布端对账与消费端空闲排空状态机（`2ee33ac9e`）                                                     | 零迁移                                 | 已完成                                 |
+| D4a-3     | `graphicsPolicy.ts` 本地窗口 COOP/COEP/CORP/协议 CSP、三端已验证 GPU 参数与连续崩溃持久化保守回退                                                             | 零迁移                                 | 已完成（macOS / Linux / Windows 实测） |
+| D4b       | `remoteCompute.ts` + `remote_sleep_recovery.py` 远端配对/指纹变更、离线连续性、唤醒对账防重训与断点续传                                                       | 零迁移                                 | 已完成（macOS->`dell` 实测）           |
+| D4c       | `updaterLifecycle.ts` 应用/数据分离、校验/备份/回滚、安全卸载与 `package-{macos-dmg,linux-appimage,windows-portable}.mjs` 打包                                | 零迁移                                 | 已完成（三端本地包实测）               |
 
 ## 平台无关核心交付与契约验证记录
 

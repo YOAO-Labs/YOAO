@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
+#[cfg(any(unix, test))]
+use std::time::Duration;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::OsError;
 
