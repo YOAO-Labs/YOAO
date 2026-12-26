@@ -7,6 +7,7 @@ import {
   withAuthorizedTransportFetch,
   type AssetAuthorizationPrincipal,
 } from "@/api/assetTransport";
+import { applyWorkerAssetAuthorizationMessage } from "@/api/desktopAssetBootstrap";
 import {
   buildManifestFromTiffPyramid,
   inflateDeflateBytes,
@@ -424,6 +425,9 @@ async function decodeTile(
 }
 
 workerScope.onmessage = ({ data: req }) => {
+  if (applyWorkerAssetAuthorizationMessage(req)) {
+    return;
+  }
   if (req.op === "cancel") {
     active.get(req.id)?.abort();
     return;

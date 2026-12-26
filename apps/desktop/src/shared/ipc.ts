@@ -7,6 +7,8 @@ export const IPC_CHANNELS = {
   relocateFolder: "yoao:grants:relocate",
   revokeFolder: "yoao:grants:revoke",
   listFolderGrants: "yoao:grants:list",
+  getAssetCapability: "yoao:asset:get-capability",
+  getAssetTelemetry: "yoao:asset:get-telemetry",
   showNotification: "yoao:notifications:show",
   checkUnsavedResponse: "yoao:lifecycle:unsaved-response",
   eventStartupProgress: "yoao:event:startup-progress",
@@ -14,6 +16,7 @@ export const IPC_CHANNELS = {
   eventFocusState: "yoao:event:focus-state",
   eventNavigate: "yoao:event:navigate",
   eventCheckUnsaved: "yoao:event:check-unsaved",
+  eventAssetRevoked: "yoao:event:asset-revoked",
 } as const;
 
 export type StartupPhase =
@@ -80,6 +83,33 @@ export interface DesktopFocusStateEvent {
     | "resume";
 }
 
+export interface DesktopAssetCapabilityInfo {
+  readonly protocol: "yoao-asset:";
+  readonly host: string;
+  readonly allowedOrigin: string;
+  readonly rootHandleRevision: number;
+  readonly capabilityToken: string;
+  readonly sessionId: string;
+  readonly authorizationGeneration: number;
+}
+
+export interface DesktopAssetRevocationPayload {
+  readonly reason: string;
+  readonly rootHandle: string | null;
+  readonly nextRootHandleRevision: number;
+  readonly authorizationGeneration: number;
+  readonly sessionId: string;
+  readonly clearCaches: boolean;
+}
+
+export interface DesktopAssetTelemetrySnapshot {
+  readonly directBytesDelivered: number;
+  readonly apiMediaProxyBytes: number;
+  readonly requestsServed: number;
+  readonly requestsRejected: number;
+  readonly streamsAbortedOnRevocation: number;
+}
+
 export interface YoaoDesktopBridge {
   readonly platform: string;
   getStartupState: () => Promise<StartupState>;
@@ -92,10 +122,13 @@ export interface YoaoDesktopBridge {
   relocateFolder: (rootHandle: string) => Promise<FolderGrantActionResult>;
   revokeFolder: (rootHandle: string) => Promise<FolderGrantActionResult>;
   listFolderGrants: () => Promise<OpaqueFolderGrant[]>;
+  getAssetCapability: () => Promise<DesktopAssetCapabilityInfo | null>;
+  getAssetTelemetry: () => Promise<DesktopAssetTelemetrySnapshot>;
   showNotification: (payload: DesktopNotificationRequest) => Promise<boolean>;
   onStartupProgress: (listener: (state: StartupState) => void) => () => void;
   onCommand: (listener: (commandId: DesktopCommandId) => void) => () => void;
   onFocusState: (listener: (event: DesktopFocusStateEvent) => void) => () => void;
   onNavigate: (listener: (route: string) => void) => () => void;
+  onAssetRevoked: (listener: (event: DesktopAssetRevocationPayload) => void) => () => void;
   registerUnsavedGuard: (checkDirty: () => Promise<boolean> | boolean) => () => void;
 }

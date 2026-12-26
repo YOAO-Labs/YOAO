@@ -672,6 +672,25 @@ export function registerDesktopAssetCapability(
   };
 }
 
+export const revokeAssetAuthorization = revokeAssetTransportAuthorization;
+
+export function getActiveDesktopAssetCapabilityMetadata(): {
+  readonly protocol: "yoao-asset:";
+  readonly host: string;
+  readonly allowedOrigin: string;
+  readonly rootHandleRevision: number;
+  readonly capabilityToken: string;
+} | null {
+  if (!activeDesktopCapability) return null;
+  return {
+    protocol: activeDesktopCapability.protocol,
+    host: activeDesktopCapability.host,
+    allowedOrigin: activeDesktopCapability.allowedOrigin,
+    rootHandleRevision: activeDesktopCapability.rootHandleRevision,
+    capabilityToken: activeDesktopCapability.capabilityToken,
+  };
+}
+
 export function clearDesktopAssetCapability(): void {
   if (!activeDesktopCapability) return;
   activeDesktopCapability = null;

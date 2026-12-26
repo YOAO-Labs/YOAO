@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import {
   app,
@@ -9,11 +10,22 @@ import {
   nativeImage,
   Notification,
   powerMonitor,
+  protocol,
+  session,
   shell,
   Tray,
   type IpcMainInvokeEvent,
 } from "electron";
 import { IPC_CHANNELS, type DesktopNotificationRequest, type StartupState } from "../shared/ipc.js";
+import {
+  createFileBackedStreamOpener,
+  DesktopAssetProtocolController,
+  YOAO_ASSET_PRIVILEGE,
+  YOAO_ASSET_SCHEME,
+  type DesktopAssetGrantRecord,
+  type DesktopAssetResourceKind,
+  type PublishedLodNodeSpan,
+} from "./assetProtocol.js";
 import { FolderGrantBridge } from "./folderGrants.js";
 import { HostRuntimeController } from "./hostBridge.js";
 import { DesktopLifecycleController } from "./lifecycle.js";
@@ -23,7 +35,10 @@ import {
   isAuthorizedSender,
   isSafeExternalUrl,
   isSafeInAppRoute,
+  validateRootHandle,
 } from "./security.js";
+
+protocol.registerSchemesAsPrivileged([YOAO_ASSET_PRIVILEGE]);
 
 function parseArgValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
@@ -160,6 +175,74 @@ async function runDesktopMain(): Promise<void> {
     title: "YOAO Personal",
     webPreferences: buildStrictWebPreferences(preloadPath),
   });
+
+  const assetProtocol = new DesktopAssetProtocolController({
+    allowedOrigin: authorizedOrigin,
+    onRevoked: (event) => {
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.eventAssetRevoked, event);
+      }
+    },
+  });
+
+  const smokeAssetFixture = parseArgValue("--smoke-asset-fixture");
+  if (smokeCheck && smokeAssetFixture) {
+    const rawFixture = JSON.parse(fs.readFileSync(smokeAssetFixture, "utf8")) as {
+      roots?: Array<{ rootHandle: string; grantRevision: number }>;
+      permits?: Array<{
+        permitId: string;
+        resourceKind: DesktopAssetResourceKind;
+        accountId: string;
+        rootHandle: string;
+        grantRevision: number;
+        ttlMs?: number;
+        contentId: string;
+        sha256: string;
+        sizeBytes: number;
+        mimeType: string;
+        ownerKind?: "dataset_asset" | "task_original";
+        taskId?: string;
+        sourceContentId?: string;
+        sourceSha256?: string;
+        versionToken?: string;
+        filePath?: string;
+        lodManifest?: Record<string, unknown>;
+        publishedNodes?: PublishedLodNodeSpan[];
+      }>;
+    };
+    const cap = assetProtocol.getCapability();
+    for (const root of rawFixture.roots ?? []) {
+      assetProtocol.setRootGrant(root.rootHandle, root.grantRevision);
+    }
+    for (const p of rawFixture.permits ?? []) {
+      const record: DesktopAssetGrantRecord = {
+        permitId: p.permitId,
+        resourceKind: p.resourceKind,
+        accountId: p.accountId,
+        sessionId: cap.sessionId,
+        rootHandle: p.rootHandle,
+        grantRevision: p.grantRevision,
+        expiresAtMs: Date.now() + (p.ttlMs ?? 60_000),
+        contentId: p.contentId,
+        sha256: p.sha256,
+        sizeBytes: p.sizeBytes,
+        mimeType: p.mimeType,
+        ownerKind: p.ownerKind,
+        taskId: p.taskId,
+        sourceContentId: p.sourceContentId,
+        sourceSha256: p.sourceSha256,
+        versionToken: p.versionToken,
+        lodManifest: p.lodManifest,
+        publishedNodes: p.publishedNodes,
+        openReadStream: p.filePath ? createFileBackedStreamOpener(p.filePath) : undefined,
+      };
+      assetProtocol.registerPermit(record);
+    }
+  }
+
+  session.defaultSession.protocol.handle(YOAO_ASSET_SCHEME, (request) =>
+    assetProtocol.handleRequest(request),
+  );
 
   const pendingUnsaved = new Map<string, (dirty: boolean) => void>();
   ipcMain.on(
@@ -374,23 +457,57 @@ async function runDesktopMain(): Promise<void> {
     IPC_CHANNELS.pickAndGrantFolder,
     async (event, opts?: { handle?: unknown; label?: unknown }) => {
       assertAuthorizedIpc(event, authorizedOrigin, false);
-      return folderGrants.pickAndGrant(opts);
+      const result = await folderGrants.pickAndGrant(opts);
+      if (result.ok && result.grant) {
+        assetProtocol.setRootGrant(result.grant.rootHandle, result.grant.grantRevision);
+      }
+      return result;
     },
   );
 
   ipcMain.handle(IPC_CHANNELS.relocateFolder, async (event, payload?: { rootHandle?: unknown }) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
-    return folderGrants.relocate(payload?.rootHandle);
+    const result = await folderGrants.relocate(payload?.rootHandle);
+    if (result.ok && result.grant) {
+      assetProtocol.setRootGrant(result.grant.rootHandle, result.grant.grantRevision);
+    }
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.revokeFolder, async (event, payload?: { rootHandle?: unknown }) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
-    return folderGrants.revoke(payload?.rootHandle);
+    if (smokeCheck && smokeAssetFixture) {
+      const handle = validateRootHandle(payload?.rootHandle);
+      assetProtocol.revokeRootHandle(handle, "smoke_folder_grant_revoked");
+      return {
+        ok: true,
+        cancelled: false,
+        grant: { rootHandle: handle, grantRevision: 0, status: "revoked", label: null },
+      };
+    }
+    const result = await folderGrants.revoke(payload?.rootHandle);
+    if (result.ok && payload?.rootHandle) {
+      assetProtocol.revokeRootHandle(
+        validateRootHandle(payload.rootHandle),
+        "folder_grant_revoked",
+      );
+    }
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.listFolderGrants, async (event) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
     return folderGrants.list();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.getAssetCapability, (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, false);
+    return assetProtocol.getCapability();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.getAssetTelemetry, (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, false);
+    return assetProtocol.getTelemetry();
   });
 
   ipcMain.handle(

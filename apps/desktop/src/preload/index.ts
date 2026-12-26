@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
   IPC_CHANNELS,
+  type DesktopAssetCapabilityInfo,
+  type DesktopAssetRevocationPayload,
+  type DesktopAssetTelemetrySnapshot,
   type DesktopCommandId,
   type DesktopDiagnosticsSnapshot,
   type DesktopFocusStateEvent,
@@ -52,6 +55,10 @@ const desktopBridge: YoaoDesktopBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.revokeFolder, { rootHandle }),
   listFolderGrants: (): Promise<OpaqueFolderGrant[]> =>
     ipcRenderer.invoke(IPC_CHANNELS.listFolderGrants),
+  getAssetCapability: (): Promise<DesktopAssetCapabilityInfo | null> =>
+    ipcRenderer.invoke(IPC_CHANNELS.getAssetCapability),
+  getAssetTelemetry: (): Promise<DesktopAssetTelemetrySnapshot> =>
+    ipcRenderer.invoke(IPC_CHANNELS.getAssetTelemetry),
   showNotification: (payload: DesktopNotificationRequest): Promise<boolean> =>
     ipcRenderer.invoke(IPC_CHANNELS.showNotification, payload),
   onStartupProgress: (listener: (state: StartupState) => void): (() => void) => {
@@ -81,6 +88,13 @@ const desktopBridge: YoaoDesktopBridge = {
     };
     ipcRenderer.on(IPC_CHANNELS.eventNavigate, handler);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.eventNavigate, handler);
+  },
+  onAssetRevoked: (listener: (event: DesktopAssetRevocationPayload) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: DesktopAssetRevocationPayload) => {
+      listener(event);
+    };
+    ipcRenderer.on(IPC_CHANNELS.eventAssetRevoked, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.eventAssetRevoked, handler);
   },
   registerUnsavedGuard: (checkDirty: () => Promise<boolean> | boolean): (() => void) => {
     unsavedGuards.add(checkDirty);
