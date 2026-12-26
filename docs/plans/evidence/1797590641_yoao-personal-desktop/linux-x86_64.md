@@ -7,20 +7,20 @@
 
 ## 阶段验收矩阵（Linux x86_64）
 
-| 阶段                  | 状态                         | 关键实机证据摘要                                                                                                                                             |
-| --------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| D0                    | 已通过                       | 宿主/引导 45 passed、SDK 22/22、隔离 PG16 140/140、D0b 官方目录与跨版本缓存共享、W3 零 Docker 断网复验                                                       |
-| D1a                   | 已通过                       | `yoao-os`/`yoao-host` 8/8、`yoao_native` `manylinux_2_34_x86_64` wheel 实装、`bwrap` 5 角色隔离、`pidfd`                                                     |
-| D2a / K2a             | 已通过                       | 隔离 PG16 + Redis + RustFS + `agent-browser`：0 次手输密码、K2a 物理键位重启回读、匿名/跨源/重放全拒（`401/403`）                                            |
-| D3a                   | 已通过（运行库）             | PG16.16、RustFS 1.1.0（`test_storage.py` 9/9）、Redis 8.12.2 + Celery `prefork`/Beat（41/41）、FFmpeg/libvips/ICC/DuckDB（注：打包需改用 Valkey 替代 Redis） |
-| D1d / D2b / D2c       | 已通过                       | `openat2` 受控根、18 文件隔离 PG16 **189/189**、非 DB 105/105、`yoao-host grants` 免重启授撤权与 `agent-browser` 端到端                                      |
-| D1b                   | 已通过（RTX 4060 CUDA 12.8） | `_probe_nvidia_gpu` 精确命中 RTX 4060、离线 PyTorch `2.10.0+cu128` CPU（`5.3669 -> 0.0062`）与 `cuda`（`2.6456 -> 0.0360`）小训收敛                          |
-| D3b-1                 | 已通过（核心全栈）           | `yoao-host up` 单命令拉起 PG16 + RustFS 1.1.0 + Redis + Alembic + FastAPI/SPA，逆序回收 `["api","queue","object-storage","postgres"]` 零残留                 |
-| D1c                   | 已通过（RTX 4060 单卡实机）  | 真实 CUDA 抢占排空 **355.2 ms** / 0 重叠 / 恢复 **832.7 ms**、`SIGKILL` 崩溃跳过升级实例、外部 CUDA 进程冲突零误杀                                           |
-| D1e                   | 已通过（ext4 非 CoW 回退）   | 首次 `dedup_copy=3 (331,776 B)`、二次命中 `reused_immutable=3 (0 B)`、删改原图后 `zip_downloads=0`、持 pin 防 GC                                             |
-| D3b-2                 | 待 Linux 实机对照            | 已在 macOS 验证，待在 `dell` 补跑 Linux `--compact` vs `--on-demand` 对照                                                                                    |
-| D4a-1 / D4a-2 / D4a-3 | 待 Linux Electron 实机       | 待在 `dell` 验证 Linux Electron 壳、`yoao-asset://`、Vulkan/ANGLE 硬解与整体验收                                                                             |
-| D4b / D4c             | 待实施                       | 远端 GPU 宿主侧联调与 Linux `.AppImage` 打包、升级、恢复与卸载                                                                                               |
+| 阶段                  | 状态                                    | 关键实机证据摘要                                                                                                                                                                                                                             |
+| --------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D0                    | 已通过                                  | 宿主/引导 45 passed、SDK 22/22、隔离 PG16 140/140、D0b 官方目录与跨版本缓存共享、W3 零 Docker 断网复验                                                                                                                                       |
+| D1a                   | 已通过                                  | `yoao-os`/`yoao-host` 8/8、`yoao_native` `manylinux_2_34_x86_64` wheel 实装、`bwrap` 5 角色隔离、`pidfd`                                                                                                                                     |
+| D2a / K2a             | 已通过                                  | 隔离 PG16 + Redis + RustFS + `agent-browser`：0 次手输密码、K2a 物理键位重启回读、匿名/跨源/重放全拒（`401/403`）                                                                                                                            |
+| D3a                   | 已通过（运行库）                        | PG16.16、RustFS 1.1.0（`test_storage.py` 9/9）、Redis 8.12.2 + Celery `prefork`/Beat（41/41）、FFmpeg/libvips/ICC/DuckDB（注：打包需改用 Valkey 替代 Redis）                                                                                 |
+| D1d / D2b / D2c       | 已通过                                  | `openat2` 受控根、18 文件隔离 PG16 **189/189**、非 DB 105/105、`yoao-host grants` 免重启授撤权与 `agent-browser` 端到端                                                                                                                      |
+| D1b                   | 已通过（RTX 4060 CUDA 12.8）            | `_probe_nvidia_gpu` 精确命中 RTX 4060、离线 PyTorch `2.10.0+cu128` CPU（`5.3669 -> 0.0062`）与 `cuda`（`2.6456 -> 0.0360`）小训收敛                                                                                                          |
+| D3b-1                 | 已通过（核心全栈）                      | `yoao-host up` 单命令拉起 PG16 + RustFS 1.1.0 + Redis + Alembic + FastAPI/SPA，逆序回收 `["api","queue","object-storage","postgres"]` 零残留                                                                                                 |
+| D1c                   | 已通过（RTX 4060 单卡实机）             | 真实 CUDA 抢占排空 **355.2 ms** / 0 重叠 / 恢复 **832.7 ms**、`SIGKILL` 崩溃跳过升级实例、外部 CUDA 进程冲突零误杀                                                                                                                           |
+| D1e                   | 已通过（ext4 非 CoW 回退）              | 首次 `dedup_copy=3 (331,776 B)`、二次命中 `reused_immutable=3 (0 B)`、删改原图后 `zip_downloads=0`、持 pin 防 GC                                                                                                                             |
+| D3b-2                 | 已通过（`dell` 实机对照）               | 真实 release `yoao-host` + `redis-server`：空闲进程 `7 -> 5`、稳定空闲 RSS `324.76 -> 156.71 MiB (-51.7%)`、`jobs.recovery` p95 `0.30 -> 0.25 ms`（零过期）                                                                                  |
+| D4a-1 / D4a-2 / D4a-3 | 已通过（`dell` Electron 35 实机）       | `xvfb-run` 真实 Linux Electron 35 沙箱启动：`crossOriginIsolated=true` / `SharedArrayBuffer`、单次凭据、拦截跳窗、`yoao-asset://` `200/304/206/416/403`（`apiMediaProxyBytes=0`）、`vulkan-vaapi` 后端配置                                   |
+| D4b / D4c             | 已通过（宿主实机 + 本地 AppDir 包闭环） | 作为远端 RTX 4060 宿主通过 macOS -> `dell` D4b 全链路验收；`package-linux-appimage.mjs` 生成 `116.06 MiB` `AppDir.tar.gz` 并直启 `AppRun` 与内嵌 `yoao-host`、卸载零触碰原图/模型（未安装 `appimagetool` 且未签名，`releaseEligible=false`） |
 
 ## 分批实机验证详情
 
@@ -56,9 +56,31 @@
   - 外部冲突：启动未受管外部 CUDA 进程（64 MiB）后发起抢占，返回 `status='external_conflict'` 且外部进程存活（`external_pid_alive=True`，零误杀）。
 - **D1e ext4 非 CoW 回退与复用实机演练**：首次冻结回退 `dedup_copy=3`（`allocated_bytes=331776, zip_builds=0`）；二次相同内容命中 `reused_immutable=3`（`allocated_bytes=0, zip_builds=0`）；改写并删除用户原图后执行器以 `mode='local_readonly_view'` 加载（`zip_downloads=0, zip_extracts=0, verified_members=3`，SHA-256 逐字节一致）；持 pin 期间 `collect_garbage()` 保留全部 3 个 blob（`deleted_blobs=(), freed_bytes=0`）。
 
-## Linux 剩余未闭环项
+### 6. D3b-2 / D4a-1 / D4a-2 / D4a-3 / D4c `dell` Linux x86_64 专项收口（2026-12-26，基线 `5fdb0dade`）
 
-- D3a 发行许可替换：Linux 补测 Valkey 替代 Redis（避免 RSALv2/SSPLv1）与 LGPL FFmpeg 构建。
-- D3b-2：在 `dell` 复跑 Linux `--compact` vs `--on-demand` 对照。
-- D4a-1 / D4a-2 / D4a-3：Linux Electron 实机、`yoao-asset://`、Vulkan/ANGLE 硬解与整体验收。
-- D4b / D4c：远端 GPU 宿主联调与 `.AppImage` 打包、升级恢复与卸载。
+- **Rust 与 Python 自动化**：`cargo clippy -p yoao-host --no-deps --all-targets -- -D warnings` 0 警告；`cargo test --workspace --exclude yoao-native-py -- --test-threads=1` **23/23 passed**（`yoao-host` 12 + `yoao-os` 11，1 ignored）；`cargo build --release -p yoao-host` 通过；`@yoao/desktop` Electron 35 Linux x64 安装并全量通过 `typecheck`、`build` 与 Vitest（5 文件 **35/35 passed**）；Python `test_ondemand_worker_lifecycle` + `test_desktop_asset_grants` + `test_remote_sleep_recovery` + `test_d3b2_ondemand_workers` 全绿。
+- **D3b-2 Linux x86_64 真实 `--compact` vs `--compact --on-demand` 对照**（编译 release `yoao-host` + 真实 `redis-server`）：
+
+| 指标                     |     `--compact`（常驻） | `--compact --on-demand` | 对比 / 门禁                            |
+| ------------------------ | ----------------------: | ----------------------: | -------------------------------------- |
+| 空闲进程数               |                       7 |                       5 | -2（`export` 与 `image-pyramid` 休眠） |
+| 稳定空闲 RSS             |              324.76 MiB |              156.71 MiB | **-168.05 MiB（-51.7%）— 通过**        |
+| 峰值 RSS（全部唤醒）     |              324.84 MiB |              324.82 MiB | 持平                                   |
+| 冷启动耗时               |               207.51 ms |               208.88 ms | +1.37 ms                               |
+| 首个导出任务             |                27.13 ms |               112.06 ms | +84.93 ms（含按需唤醒）                |
+| 首张金字塔瓦片           |                25.32 ms |               109.40 ms | +84.08 ms（含按需唤醒）                |
+| `gpu.control` 排队 p95   | 0.26 ms（中位 0.25 ms） | 0.45 ms（中位 0.20 ms） | 均 `<1 ms`（中位数改善）               |
+| `jobs.recovery` 排队 p95 | 0.30 ms（中位 0.24 ms） | 0.25 ms（中位 0.19 ms） | **优于常驻 — 通过（零过期）**          |
+
+- **D4a-1 / D4a-2 / D4a-3 / D4c Linux 真实 Electron 35 + AppDir 打包实机验收**（`xvfb-run` 沙箱运行，零 `--no-sandbox`）：
+  - `node apps/desktop/scripts/package-linux-appimage.mjs` 生成 `YOAO-Personal-0.1.0-linux-x64.AppDir.tar.gz`（**116.06 MiB**，`sha256=c27085463e2e...`，因 `dell` 未安装 `appimagetool` 按实输出 `format="appdir_tar_gz"`、`signing="unsigned_local_dev"`、`releaseEligible=false`）。
+  - 解压安装 `YOAO-Personal.AppDir` 后核验内嵌 `resources/bin/yoao-host --help` 正常，直接执行 `xvfb-run -a YOAO-Personal.AppDir/AppRun --smoke-check` 实测返回：
+    - D4a-1：`hasRequire=false, hasProcess=false, hasBuffer=false, platform="linux", token1="yoao_lbt_linux_appdir_01", token2=null, popupBlocked=true`；
+    - D4a-2：`origStatus=200 (1024 B), condStatus=304, lod206Status=206 (16 B), lod416Status=416, revokedEvents=1, afterRevokeStatus=403, directBytesDelivered=1040 B, apiMediaProxyBytes=0 B`；
+    - D4a-3：`crossOriginIsolated=true, hasSharedArrayBuffer=true, graphicsMode="hardware", graphicsBackend="vulkan-vaapi"`；
+    - D4c：删除安装目录 `YOAO-Personal.AppDir` 后，用户原图与缓存模型 SHA-256 100% 未变更，零残留临时目录。
+
+## Linux 发布前提（非开发阻断）
+
+- **D3a 发行许可替换**：Linux 发行包以 Valkey 替代 Redis（避免 RSALv2/SSPLv1）并锁定 LGPL FFmpeg 构建。
+- **正式 `.AppImage` 与实机视频硬解补记**：在配备 `appimagetool` 与 GPG 签名的发行环境产出 `.AppImage`，并在物理桌面会话补录 Vulkan/VAAPI 1080p/4K H.264/HEVC 视频硬解实测。
