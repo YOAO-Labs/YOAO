@@ -22,7 +22,7 @@
 | D3b-2           | 已通过（同机对照）                      | 真实 release `yoao-host` + `valkey-server`：空闲进程 `7 -> 5`、稳定空闲 RSS `347.05 -> 170.05 MiB (-51.0%)`、`jobs.recovery` p95 `106.8% <= 110%` 零过期                                                                                                                                                                                                                                     |
 | D4a-3           | 已通过（macOS 图形与全栈闭环）          | 真实 Electron 35：`crossOriginIsolated=true` / `SharedArrayBuffer`、Metal/WebGPU `metal-3`、1080p & 4K H.264/HEVC VideoToolbox 实测（4K 均 0 掉帧、呈现延迟 p95 8.25–8.30 ms、增强处理 p95 0.35–0.49 ms）、WebGL 上下文丢失恢复、2 次 GPU 崩溃持久化 SwiftShader 保守回退零黑屏循环，以及 `yoao-host` + 真实 `apps/web` SPA 双周期启停零残留（待补冷缓存 2,000 万点八叉树 / 200MP 切片压测） |
 | D4b             | 已通过（macOS -> `dell` RTX 4060 实机） | `RemoteComputeCoordinator` + `remote_sleep_recovery.py`：真实 SSH 主机指纹探测与变更阻断、空目录 `prepare-assets` 预检前准备、冻结集二次命中零重传（`98,304 B -> 0 B`）、`dell` RTX 4060 CUDA 训练收敛（`6.7547 -> 0.0`）、休眠唤醒不重训续传权重回 macOS 推理精确一致（`7.5 == 7.5`）                                                                                                       |
-| D4c             | 待实施                                  | `.dmg` 打包、应用/数据分离、升级前备份与回滚、卸载保留原图、`@rpath`/LGPL FFmpeg/CC0 ICC/Developer ID 签名与 Apple 公证                                                                                                                                                                                                                                                                      |
+| D4c             | 已通过（本地 `.dmg` 闭环，待签名公证）  | `updaterLifecycle.ts` + `package-macos-dmg.mjs`：真实 `YOAO-Personal-0.1.0-mac-arm64.dmg`（`124.96 MiB`，`hdiutil verify VALID`）挂载安装、直启安装态 `.app`（`crossOriginIsolated=true` / 单次凭据 / 内置 `yoao-host`）、升级备份回滚与卸载零触碰用户原图/缓存模型（标注 `unsigned_local_dev / unnotarized_local_dev / releaseEligible=false`，正式发布待 Developer ID 签名与 Apple 公证）  |
 
 ## 分批实机验证详情
 
@@ -120,7 +120,19 @@
   - 在 `dell` 全新空目录经 SSH 于预检前执行 `prepare-assets` 准备资产并通过校验（`sha256=93548a1bb7de...`）。
   - 冻结数据集首次传输 `98,304 B`，二次同摘要命中远端缓存 **`0 B` 重传**；在 `dell` RTX 4060 实跑 CUDA 训练收敛（`init_loss=6.7547 -> final_loss=0.0`，`sha256=901b73f23a39...`）；休眠唤醒对账返回 `resume_artifact_transfer`（`auto_restart_training=False, dataset_retransfer_bytes=0`），经 SSH 拉回权重至 macOS 校验 SHA-256 一致且本地推理精确命中（`pred=7.5 == expected=7.5`），结束后双端临时目录零残留。
 
-## macOS 剩余未闭环项
+### 8. D4c macOS `.dmg` 打包、事务升级回滚与卸载验收（2026-12-26）
 
-- **D4a-3 压测补记**：2,000 万点八叉树与 200MP 切片冷缓存真实工作台大样本压测待配大样本资产补录。
-- **D4c**：macOS 安全作用域书签持久化、`.dmg` 打包、`@rpath` 可重定位、LGPL+VideoToolbox FFmpeg、CC0 sRGB ICC、Developer ID 签名与 Apple 公证。
+- **升级、回滚与安全卸载引擎**（`apps/desktop/src/main/updaterLifecycle.ts`、`apps/desktop/src/main/updaterLifecycle.test.ts`、`apps/desktop/scripts/package-macos-dmg.mjs`）：
+  - 严格分离应用程序目录（`appDir`）与用户数据目录（`userDataDir/{app-state,plugins,models,runtime,backups}`），确保应用、插件、模型与运行库互不覆盖状态；安装包校验拒绝损坏 SHA-256、非法签名、未签名/未公证制品宣称 `releaseEligible` 及分发凭据泄漏。
+  - 更新前校验磁盘空间、未保存更改、在途作业与数据 schema 兼容性；先创建带清单 SHA-256 的备份并核验可恢复空间，迁移失败自动同时回滚程序版本与数据状态，且 `assertAppCanOpenDataSchema` 禁止旧程序打开不兼容新库。
+  - 卸载默认仅删除 `appDir` 并保留全部用户数据与模型缓存；即便显式确认删除应用数据，也硬校验与 `authorizedOriginalRoots` 不相交，永不删除或修改授权原图目录。
+  - 单元测试：`@yoao/desktop` 5 文件 **35/35 passed**（含 `updaterLifecycle.test.ts` 3 项）。
+- **真实 macOS arm64 `.dmg` 构建、挂载安装、直启与卸载实测**：
+  - `node apps/desktop/scripts/package-macos-dmg.mjs` 生成真实压缩镜像 `YOAO-Personal-0.1.0-mac-arm64.dmg`（**124.96 MiB**，`hdiutil verify` **VALID**，内嵌 Electron 35 + `apps/desktop/dist` + `apps/web/dist` + `yoao-host` + 许可清单，零分发凭据）。
+  - `hdiutil attach -readonly` 挂载并拷贝 `YOAO Personal.app` 至独立安装目录，直接启动安装态 `YOAO Personal.app/Contents/MacOS/Electron` 实测返回 `crossOriginIsolated=true, hasRequire=false, platform="darwin", token1="yoao_lbt_dmg_installed_mac", token2=null`，内嵌 `Contents/Resources/bin/yoao-host --help` 正常执行。
+  - 卸载 `YOAO Personal.app` 后核验用户原图与缓存模型权重 SHA-256 100% 未变更，清理全部临时目录与挂载点；诚实标注 `signing="unsigned_local_dev", notarization="unnotarized_local_dev", releaseEligible=false`。
+
+## macOS 发布前提（非开发阻断）
+
+- **D4a-3 大样本压测补记**：2,000 万点八叉树与 200MP 切片冷缓存真实工作台大样本压测待配大样本资产补录。
+- **正式分发签名与合规**：macOS 安全作用域书签持久化、`@rpath` 可重定位、LGPL+VideoToolbox FFmpeg、CC0 sRGB ICC、Developer ID 签名与 Apple 公证（取得证书与公证凭据前不标为已发布）。

@@ -6,6 +6,7 @@
   "main": "dist/main/index.cjs",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "package:mac": "node scripts/package-macos-dmg.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
