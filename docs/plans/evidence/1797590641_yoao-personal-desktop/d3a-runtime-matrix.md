@@ -156,4 +156,4 @@
 3. **补齐 Windows x64 目标机实测**：拿到原生 Windows x64 目标机或原生 CI runner 后，按本表逐项回填实测数据。
 4. **macOS 与三端发行打包收口**：
    - 为 macOS 发行包制作 `@rpath` 可重定位的 PostgreSQL 16、Valkey、libvips 与 LGPL+VideoToolbox FFmpeg 二进制，附带 CC0 sRGB ICC，确认 RustFS 官方二进制是否可 strip（当前 macOS 685.2 MiB / Linux 720 MiB），并对全部 Mach-O 可执行文件与 `.dylib`/`.so` 完成 Developer ID 签名与公证；
-   - macOS D1a 原生监督器、跨平台进程原语与 Seatbelt 沙箱隔离均已修复并通过对抗性复核（详见 `desktop-run-ledger.md`）。
+   - macOS D1a 原生监督器、跨平台进程原语与 Seatbelt 沙箱隔离均已修复并通过对抗性复核（详见 [macos-arm64.md](macos-arm64.md)）。

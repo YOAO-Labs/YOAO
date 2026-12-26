@@ -1,0 +1,93 @@
+# YOAO-P 个人桌面版 — macOS arm64 实机验收证据
+
+- 对应计划：[1797590641_yoao-personal-desktop.md](../../1797590641_yoao-personal-desktop.md)
+- 关联证据：[平台无关](platform-agnostic.md) · [Linux x86_64](linux-x86_64.md) · [Windows x64](windows-x64.md) · [D3a 三端制品矩阵](d3a-runtime-matrix.md)
+- 验证主机：macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro 14 核 / 48 GiB，APFS）
+- 隔离原则：全部实机复验均在零 Docker 临时目录与独立回环端口执行，不触碰日常开发库与运行中的 8000 端口服务；结束后全部临时进程、端口、数据库与浏览器会话均已清理。
+
+## 阶段验收矩阵（macOS arm64）
+
+| 阶段            | 状态                        | 关键实机证据摘要                                                                                                                                                                                     |
+| --------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1a             | 已通过（含安全复核）        | Rust `yoao-host`/`yoao-os`、`kern.bootsessionuuid`、尾 `exec` 防护、`setsid` 孙进程回收、`kqueue` 父退出、Seatbelt 沙箱（宿主/格式适配器/uv 插件）、离线 `yoao_native` arm64 wheel 与沙箱内 `pyvips` |
+| D2a / K2a       | 已通过                      | 隔离 PG16 + Valkey + RustFS + `agent-browser`：0 次手输密码、零凭据泄漏、K2a 物理键位重启回读、匿名/跨源/重放全拒（`401/403`）                                                                       |
+| D3a             | 已通过（运行库）            | PG16.16、官方 RustFS 1.1.0、Valkey 9.2.2、Celery `prefork`/Beat（0 ObjC fork 崩溃）、FFmpeg VideoToolbox、libvips + ColorSync ICC、DuckDB、pycocotools                                               |
+| D1d / D2b / D2c | 已通过                      | SIP `/tmp,/var,/etc` 校验、真实 `hdiutil` 跨卷拒收与拔盘恢复、H.264/ICC 媒体零 `/proc/self/fd`、24 文件 224/224 DB 测试、Celery 免重启授撤权与 `agent-browser` 工作台/选样/模型默认可用与漂移复验    |
+| D1b             | 已通过（硬件探测与小训）    | `_probe_apple_mps()` 实测 M4 Pro 49152 MiB、PyTorch 2.12.0 CPU（`5.3669 -> 0.0062`）与 `mps:0`（`3.5494 -> 0.0144`）小训收敛                                                                         |
+| D3b-1           | 已通过（核心全栈）          | `yoao-host up` 单命令拉起 PG16 + Valkey + Alembic + FastAPI/SPA，逆序回收 `["api","queue","postgres"]` 零残留 + 失败自动逆序回滚                                                                     |
+| D1c             | 已通过（MPS 统一内存守卫）  | `sample_mps_unified_memory_pressure()` 实测 `total_mb=49152, available_mb=18413, normal`，`evaluate_mps_unified_memory_guard()` 通过                                                                 |
+| D1e             | 已通过（APFS CoW）          | APFS `clonefile(CLONE_NOFOLLOW)` 实测 `cow_clone=3`（异 inode、零硬链接）、`allocated_bytes=0`、`zip_builds/downloads/extracts=0`                                                                    |
+| D4a-1           | 已通过（Electron 冒烟）     | 真实 macOS arm64 Electron 35 二进制 `--smoke-check`：`hasRequire/Process/Buffer=false`、单次 token 消费、`window.open("file:///etc/passwd")` 拦截、退出码 `0`                                        |
+| D4a-2           | 已通过（Electron 直读实测） | 真实 Electron 35 `yoao-asset://` 实测 `200 (1024 B)`、`304`、`206 (bytes 16-31/32)`、`416`、撤权 `403`、`directBytesDelivered=1040 B`、`apiMediaProxyBytes=0 B`                                      |
+| D3b-2           | 已通过（同机对照）          | 真实 release `yoao-host` + `valkey-server`：空闲进程 `7 -> 5`、稳定空闲 RSS `347.05 -> 170.05 MiB (-51.0%)`、`jobs.recovery` p95 `106.8% <= 110%` 零过期                                             |
+| D4a-3           | 待实施                      | COOP/COEP `crossOriginIsolated`、Metal + VideoToolbox 1080p/4K H.264/HEVC 硬解、GPU 崩溃保守回退、冷缓存 2,000 万点/200MP 切片与完整桌面闭环                                                         |
+| D4b             | 待实施                      | macOS 客户端连接远端 Linux GPU 主机（`dell` RTX 4060）、配对/指纹变更、休眠唤醒恢复与远端推理/训练权重回流                                                                                           |
+| D4c             | 待实施                      | `.dmg` 打包、应用/数据分离、升级前备份与回滚、卸载保留原图、`@rpath`/LGPL FFmpeg/CC0 ICC/Developer ID 签名与 Apple 公证                                                                              |
+
+## 分批实机验证详情
+
+### 1. D1a / D2a / D3a 首轮实机发现与安全修复闭环（2026-12-25）
+
+- **修复的 6 项 macOS 缺陷/阻断**（经独立对抗性安全复核修复 11 项加固点后 `APPROVED`）：
+  1. `yoao-host` 尾 `exec` 竞态（`supervisor.rs::up` 改用 `inspect_process_no_reap` 并在宽限期后核验 `start_ticks` 不变再刷新 `exe_path`/`pgid`）。
+  2. `setsid` 孙进程回收与 `kqueue`（`EVFILT_PROC`/`NOTE_EXIT`）父退出监视（`yoao-os/src/process.rs`、`yoao-host watch-parent`）；`host_boot_id()` 改读 `kern.bootsessionuuid`（RFC 4122 小写 UUID）。
+  3. `yoao_host.py` 迁离 `/proc/{pid}/stat`，经 `os_primitives` 核对 `start_ticks`/`launch_id`。
+  4. 新增共享 macOS Seatbelt 沙箱模块 `macos_sandbox.py`（仅接受 SIP `/usr/bin/sandbox-exec`、离线验证文件拒读与回环 `EPERM`、`strict_allowlist` 禁 `/dev/ttys*` 与宽 `iokit-open`、`deny_secrets` 启用 `read_only_root=True` + 阻断 Docker `AF_UNIX` 与祖先目录 `os.rename`），接入宿主 Worker、`stdio_runner.py` 与 `_plugin_uv.py`。
+  5. `runtime_manifest.py` 镜像 `YOAO_DYLD_FALLBACK_LIBRARY_PATH` 并由沙箱内非 SIP Python `execvp` 恢复，跨越 SIP 剥离（沙箱化 `celery-worker-image-pyramid` 实测 `PYVIPS_IN_SANDBOX_OK 8 16`）。
+  6. `scripts/dev-bootstrap.py` 补齐 Homebrew `postgresql@16`/`valkey`/`lib` 与 `DYLD_FALLBACK_LIBRARY_PATH` 探测。
+- **复验结果**：
+  - Rust `cargo test --workspace --exclude yoao-native-py` **10/10 passed**；离线构建并实装 `yoao_native-0.1.0-cp312-cp312-macosx_11_0_arm64.whl`（`NATIVE_AVAILABLE=True`）。
+  - `test_d1a_native_and_host.py` **7/7**（native wheel 与纯 Python 回退双跑）、`test_yoao_host.py` **10/10**、`test_dev_bootstrap.py` **10/10**、`test_plugin_uv` + `test_plugin_artifact_cache` **24/24（0 skipped）**、`apps/training-executor` **5/5**、隔离 PG16 `test_format_adapter_stdio.py` **10/10（0 skipped）**。
+  - **D2a + K2a `agent-browser` 端到端**（隔离 PG16 `:15464` + Valkey `:16394` + RustFS 1.1.0 `:19014` + API `:18088` + Vite `:13088`）：无授权访问跳 `/login` 且 HTTP/WS `401/403`；单次凭据冷启动免密进入 `/overview`（`users=1`），重放返回 `401 bootstrap_token_replayed`；真实画布保存标注 `annotations=1`；K2a 改绑/停用并切物理键位，两次重启 API 后回读完好；`POST /auth/refresh` 轮换后旧令牌立即 `401`。
+  - **D3a 运行库**：`test_celery_app.py` + `test_worker_signals.py` **41/41**、`test_storage.py` **9/9**，详情见 [d3a-runtime-matrix.md](d3a-runtime-matrix.md)。
+
+### 2. D1d / D2b / D2c macOS 适配修复与实机复验（2026-12-25）
+
+- **修复的 5 项 macOS 缺陷**：
+  1. SIP 顶层符号链接校验（仅允许 `/` 下 `st_uid == 0` 且 `readlinkat` 精确指向 `private/{tmp,var,etc}`，`root_fd` 下一切符号链接与非法斜杠输入仍严格拒收）。
+  2. 纯 Python `roots.py::host_identity()` 补齐 Darwin `ctypes` `sysctlbyname("kern.bootsessionuuid")`，与 Rust wheel 逐字节一致。
+  3. `media_derivatives.py`、`exporting/video_probe.py`、`media_probe.py` 与 `workers/{media,media_frames,media_chunks}.py` 统一改走 `verified_media_input`，消除 `/proc/self/fd` 失败与空 `fds` 越界。
+  4. `image_pyramid.py::_resolve_srgb_profile()` 增补 `/System/Library/ColorSync/Profiles/sRGB Profile.icc` 并实测 `pyvips` `icc_transform` 通过。
+  5. 同步 `apps/api/openapi.snapshot.json`（含 macOS Seatbelt 格式适配器枚举）。
+- **自动化与内核级实测**：
+  - Rust workspace **16/16 passed**；真实 `hdiutil` 挂载两张 HFS+ 磁盘镜像验证跨卷符号链接 `path_boundary_rejected` 及拔盘 `paused_offline` -> 重挂 `active`；真实 H.264 MP4 与内嵌 ICC PNG 全链路通过且暂存 `quota.used_bytes == 0`。
+  - 隔离原生 PG16.16 数据库套件（24 文件）**224/224 passed**；非 DB 双跑套件全绿。
+  - **零 Docker 端到端**（PG16.16 `:15482` + Valkey `:16398` + RustFS 1.1.0 `:19028` + Protocol v2.2 模拟推理 `:18099` + FastAPI `:18082` + Celery `prefork` + Vite `:15182` + `agent-browser`）：
+    - D1d：免重启授/撤/重权、Valkey 心跳动态同步且零绝对路径泄漏、真实 Celery 目录扫描与视频分片派生（`10.0 fps / 12 frames / 11,140 B`）、RustFS 零原图副本；旧修订 `409 root_revision_changed`。
+    - D2b：5 步建项向导、工作台打开引用图/视频、模拟断网保存失败不假报完成、保存后完成写 `reviewer_id/reviewed_at/review_outcome = NULL`、重开幂等、`manager_confirmed` 负样本勾选预检通过。
+    - D2c：新老项目零批量绑定默认可用兼容图像服务并排除点云服务、单项目显式禁用后刷新保持 `0 / 2` 且不影响老项目、能力漂移后即时下线返回 `404`。
+
+### 3. D1b / D3b-1 macOS 实机验证（2026-12-25）
+
+- **测试**：Rust `yoao-host` 10/10 + `yoao-os` 12/12、SDK 42/42、训练执行器 34/34、宿主/D3b-1 59/59、隔离 PG16 8 文件 **139/139 passed**、Web PluginMarket 51/51。
+- **D1b 实机**：`_probe_apple_mps()` 返回 `{'mps_device_id': 'mps:0', 'mps_chip_name': 'Apple M4 Pro', 'unified_memory_mb': 49152}`；PyTorch 2.12.0（`mps_built=True, mps_available=True`）实跑 CPU（loss `5.3669 -> 0.0062`）与 `mps:0`（loss `3.5494 -> 0.0144`）小训均收敛。
+- **D3b-1 实机**：在空临时目录单条 `yoao-host up` 拉起 PG16.16（SSLRequest 探针）+ Valkey 9.2.2（RESP `AUTH+PING`）+ `create-db` + `alembic upgrade head` + FastAPI（`/health/db` `200 / 2.0ms`、`/health/redis` `200 / 1.9ms`、统一网关 SPA `/` `200`）；`yoao-host down` 按 `["api", "queue", "postgres"]` 精确逆序回收，`leftover_owned_processes=[]`；同步修复了 `/health` 启动死锁改 `/health/db` 与 HTTP 探针冷启动超时。
+
+### 4. D1c / D1e macOS 实机验证（2026-12-26）
+
+- **测试**：`apps/inference` 301/301、`apps/api` 8/8、`apps/training-executor` 12/12。
+- **D1c M4 Pro 统一内存**：`sample_mps_unified_memory_pressure()` 实测 `total_mb=49152, available_mb=18413, pressure_level='normal'`，`evaluate_mps_unified_memory_guard()` 返回 `(True, 'mps_unified_memory_ok')`。
+- **D1e APFS CoW**：`build_local_frozen_view` -> `load_frozen_dataset_view` 实测 `cow_clone=3`（与源文件 `st_ino` 不同、零硬链接）、`allocated_bytes=0`、`zip_builds=0 / zip_downloads=0 / zip_extracts=0`。
+
+### 5. D4a-1 / D4a-2 / D3b-2 macOS 实机验证（2026-12-26）
+
+- **D4a-1 Electron 35 实机冒烟**（`b43ba953a`）：编译 `apps/desktop` 并在临时回环 HTTP 服务下实跑 `--smoke-check`，沙箱渲染进程实测 `hasRequire=false, hasProcess=false, hasBuffer=false, platform="darwin", token1="yoao_lbt_smoke_mac_arm64", token2=null, popupBlocked=true`，退出码 `0` 且零残留。
+- **D4a-2 Electron 35 `yoao-asset://` 直读实测**（`ddb9391cd`）：沙箱渲染进程经 `yoao-asset://local/...` 实读磁盘受控资源，实测 `origStatus=200 (1024 B)`、`condStatus=304`、`lod206Status=206 (bytes 16-31/32, 16 B)`、`lod416Status=416`、撤权后 `revokedEventCount=1` 且 `afterRevokeStatus=403`，全程 `directBytesDelivered=1040 B`、`apiMediaProxyBytes=0 B`、`HTTP_API_PROXY_BYTES=0 B`，退出码 `0`。
+- **D3b-2 真实 `--compact` vs `--compact --on-demand` 同机对照**（`2ee33ac9e`，编译 release `yoao-host` + 真实 `valkey-server`）：
+
+| 指标                     |     `--compact`（常驻） | `--compact --on-demand` | 对比 / 门禁                            |
+| ------------------------ | ----------------------: | ----------------------: | -------------------------------------- |
+| 空闲进程数               |                       7 |                       5 | -2（`export` 与 `image-pyramid` 休眠） |
+| 稳定空闲 RSS             |              347.05 MiB |              170.05 MiB | **-177.00 MiB（-51.0%）— 通过**        |
+| 峰值 RSS（全部唤醒）     |              347.34 MiB |              346.97 MiB | 持平                                   |
+| 冷启动耗时               |               257.34 ms |               255.19 ms | -2.15 ms                               |
+| 首个导出任务             |                38.01 ms |               118.50 ms | +80.49 ms（含按需唤醒与宽限）          |
+| 首张金字塔瓦片           |                35.07 ms |               101.68 ms | +66.61 ms（含按需唤醒与宽限）          |
+| `gpu.control` 排队 p95   | 0.57 ms（中位 0.38 ms） | 0.71 ms（中位 0.36 ms） | 均 `<1 ms`（中位数改善）               |
+| `jobs.recovery` 排队 p95 | 0.59 ms（中位 0.32 ms） | 0.63 ms（中位 0.25 ms） | **106.8% <= 110% — 通过（零过期）**    |
+
+## macOS 剩余未闭环项
+
+- **D4a-3**：本地窗口 COOP/COEP `crossOriginIsolated`、Metal/VideoToolbox 1080p & 4K H.264/HEVC 硬解实测、GPU 崩溃保守配置回退、冷缓存 2,000 万点八叉树 / 200MP 切片及完整桌面闭环验收。
+- **D4b**：macOS 笔记本连远端 Linux GPU 主机（`dell` RTX 4060）配对/休眠恢复/断线续传。
+- **D4c**：macOS 安全作用域书签持久化、`.dmg` 打包、`@rpath` 可重定位、LGPL+VideoToolbox FFmpeg、CC0 sRGB ICC、Developer ID 签名与 Apple 公证。
