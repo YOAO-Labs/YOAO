@@ -31,6 +31,7 @@ import { buildLocalWindowSecurityHeaders, GpuProfileStore } from "./graphicsPoli
 import { HostRuntimeController } from "./hostBridge.js";
 import { DesktopLifecycleController } from "./lifecycle.js";
 import { buildDesktopMenuTemplate } from "./menu.js";
+import { RemoteComputeCoordinator } from "./remoteCompute.js";
 import {
   buildStrictWebPreferences,
   isAuthorizedSender,
@@ -422,7 +423,12 @@ async function runDesktopMain(): Promise<void> {
     }
   });
 
-  powerMonitor.on("suspend", () => lifecycle.handleSuspend());
+  const remoteCompute = new RemoteComputeCoordinator();
+
+  powerMonitor.on("suspend", () => {
+    remoteCompute.handleSystemSuspend();
+    lifecycle.handleSuspend();
+  });
   powerMonitor.on("resume", () => lifecycle.handleResume());
 
   app.on("second-instance", () => {
@@ -565,6 +571,23 @@ async function runDesktopMain(): Promise<void> {
       gpuFeatureStatus: app.getGPUFeatureStatus() as unknown as Record<string, string>,
     };
   });
+
+  ipcMain.handle(IPC_CHANNELS.getRemoteComputeSnapshot, (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, false);
+    return remoteCompute.getSnapshot();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.evaluateRemoteContinuity,
+    (event, payload?: { trigger?: "suspend" | "network_switch" | "quit" }) => {
+      assertAuthorizedIpc(event, authorizedOrigin, false);
+      const trigger =
+        payload?.trigger === "network_switch" || payload?.trigger === "quit"
+          ? payload.trigger
+          : "suspend";
+      return remoteCompute.evaluateContinuity(trigger);
+    },
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.showNotification,

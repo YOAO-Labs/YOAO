@@ -3,7 +3,7 @@
 > Status: **已拆分为四份独立验收证据，按「先完成 macOS arm64 全链路闭环 -> 再收口 Linux x86_64 -> 最后专项攻克 Windows x64」推进。**
 >
 > - **平台无关交付（D0–D4a-2、D3b-2）**：全部核心实现、Alembic 单头 `0004`、OpenAPI/SDK 契约与跨端单测均已完成合入 `dev`，详见 [平台无关证据](evidence/1797590641_yoao-personal-desktop/platform-agnostic.md)。
-> - **macOS arm64（Apple M4 Pro，优先闭环）**：D1a/D2a(K2a)/D3a、D1d/D2b/D2c、D1b/D3b-1/D3b-2、D1c/D1e 与 D4a-1/D4a-2/D4a-3 真实 Electron 35（含 `crossOriginIsolated`、Metal/WebGPU、1080p & 4K H.264/HEVC VideoToolbox、保守回退与 `yoao-host` + SPA 双周期零残留）实机复验均已通过；仅剩 **D4b（连远端 Linux GPU 与休眠恢复）-> D4c（`.dmg` 打包/升级/卸载）**，详见 [macOS arm64 证据](evidence/1797590641_yoao-personal-desktop/macos-arm64.md)。
+> - **macOS arm64（Apple M4 Pro，优先闭环）**：D1a/D2a(K2a)/D3a、D1d/D2b/D2c、D1b/D3b-1/D3b-2、D1c/D1e、D4a-1/D4a-2/D4a-3 与 D4b（macOS -> `dell` RTX 4060 SSH 指纹、空目录 `prepare-assets`、零重传缓存、远端 CUDA 训练与唤醒拉回权重推理）均已实机复验通过；仅剩最后一步 **D4c（macOS `.dmg` 打包、升级恢复与卸载）**，详见 [macOS arm64 证据](evidence/1797590641_yoao-personal-desktop/macos-arm64.md)。
 > - **Linux x86_64（`dell` RTX 4060 CUDA 12.8）**：D0、D1a/D2a(K2a)/D3a、D1d/D2b/D2c、D1b/D3b-1 与 D1c/D1e 实机复验均已通过；待 macOS 闭环后补齐 D3b-2 对照、D4a Electron、D4b 与 `.AppImage`，详见 [Linux x86_64 证据](evidence/1797590641_yoao-personal-desktop/linux-x86_64.md)。
 > - **Windows x64**：条件编译代码（Job Object、`NtCreateFile` 等）已就绪但尚未实机验证，存在原生队列发行版与 Celery 非 `prefork` 执行池阻断项，详见 [Windows x64 证据](evidence/1797590641_yoao-personal-desktop/windows-x64.md)。
 > - **关联矩阵与上游证据**：[D3a 三端制品矩阵](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md) · [W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验) · [U4a Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)（不代表 U4b 图形验收或任何平台安装包通过）。

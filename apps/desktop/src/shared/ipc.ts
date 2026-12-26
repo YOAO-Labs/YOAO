@@ -11,6 +11,8 @@ export const IPC_CHANNELS = {
   getAssetTelemetry: "yoao:asset:get-telemetry",
   getGraphicsProfile: "yoao:graphics:get-profile",
   resetGraphicsProfile: "yoao:graphics:reset-profile",
+  getRemoteComputeSnapshot: "yoao:remote:get-snapshot",
+  evaluateRemoteContinuity: "yoao:remote:evaluate-continuity",
   showNotification: "yoao:notifications:show",
   checkUnsavedResponse: "yoao:lifecycle:unsaved-response",
   eventStartupProgress: "yoao:event:startup-progress",
@@ -126,6 +128,83 @@ export interface DesktopGraphicsProfile {
   readonly gpuFeatureStatus?: Record<string, string>;
 }
 
+export type DesktopRemoteTransportMode =
+  | "bidirectional_lan"
+  | "outbound_ssh_only"
+  | "return_blocked";
+
+export type DesktopRemoteWakeAction =
+  | "attach_running"
+  | "resume_artifact_upload"
+  | "already_completed"
+  | "reauth_required"
+  | "guide_recovery"
+  | "ignored_stale_response"
+  | "ignored_cancelled"
+  | "cancelled";
+
+export interface DesktopRemoteNodeSnapshot {
+  readonly nodeId: string;
+  readonly label: string;
+  readonly host: string;
+  readonly port: number;
+  readonly pinnedFingerprint: string;
+  readonly observedFingerprint: string | null;
+  readonly pairingState: "paired" | "fingerprint_changed" | "unpaired" | "unpaired_pending_cleanup";
+  readonly managementSshConnected: boolean;
+  readonly dataGrantActive: boolean;
+  readonly pendingRemoteCleanup: boolean;
+  readonly localManagementExposed: false;
+}
+
+export interface DesktopRemoteTaskSnapshot {
+  readonly taskId: string;
+  readonly attemptId: string;
+  readonly attemptGeneration: number;
+  readonly nodeId: string;
+  readonly kind: "inference" | "training";
+  readonly transportMode: DesktopRemoteTransportMode;
+  readonly status:
+    | "running"
+    | "suspended_continuing"
+    | "suspended_paused"
+    | "completed"
+    | "cancelled";
+  readonly leaseExpiresAtMs: number;
+  readonly totalBytes: number;
+  readonly transferredBytes: number;
+  readonly datasetCacheHit: boolean;
+  readonly hasRemoteCheckpoint: boolean;
+  readonly hasPendingArtifacts: boolean;
+  readonly lastRecoveryAction: DesktopRemoteWakeAction | null;
+  readonly detail: string;
+}
+
+export interface DesktopRemoteContinuityNotice {
+  readonly taskId: string;
+  readonly nodeId: string;
+  readonly trigger: "suspend" | "network_switch" | "quit";
+  readonly canContinueOffline: boolean;
+  readonly preservesRemoteLogsAndCheckpoints: boolean;
+  readonly stopsUserManagedRemoteServices: false;
+  readonly blocksLocalAnnotation: false;
+  readonly summary: string;
+}
+
+export interface DesktopRemoteWakeOutcome {
+  readonly taskId: string;
+  readonly action: DesktopRemoteWakeAction;
+  readonly autoRestartedTraining: false;
+  readonly blocksLocalAnnotation: false;
+  readonly task: DesktopRemoteTaskSnapshot;
+}
+
+export interface DesktopRemoteComputeSnapshot {
+  readonly nodes: DesktopRemoteNodeSnapshot[];
+  readonly tasks: DesktopRemoteTaskSnapshot[];
+  readonly localAnnotationBlocked: false;
+}
+
 export interface YoaoDesktopBridge {
   readonly platform: string;
   getStartupState: () => Promise<StartupState>;
@@ -142,6 +221,10 @@ export interface YoaoDesktopBridge {
   getAssetTelemetry: () => Promise<DesktopAssetTelemetrySnapshot>;
   getGraphicsProfile: () => Promise<DesktopGraphicsProfile>;
   resetGraphicsProfile: () => Promise<DesktopGraphicsProfile>;
+  getRemoteComputeSnapshot: () => Promise<DesktopRemoteComputeSnapshot>;
+  evaluateRemoteContinuity: (
+    trigger: "suspend" | "network_switch" | "quit",
+  ) => Promise<DesktopRemoteContinuityNotice[]>;
   showNotification: (payload: DesktopNotificationRequest) => Promise<boolean>;
   onStartupProgress: (listener: (state: StartupState) => void) => () => void;
   onCommand: (listener: (commandId: DesktopCommandId) => void) => () => void;

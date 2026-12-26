@@ -9,6 +9,8 @@ import {
   type DesktopFocusStateEvent,
   type DesktopGraphicsProfile,
   type DesktopNotificationRequest,
+  type DesktopRemoteComputeSnapshot,
+  type DesktopRemoteContinuityNotice,
   type FolderGrantActionResult,
   type OpaqueFolderGrant,
   type StartupState,
@@ -64,6 +66,12 @@ const desktopBridge: YoaoDesktopBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.getGraphicsProfile),
   resetGraphicsProfile: (): Promise<DesktopGraphicsProfile> =>
     ipcRenderer.invoke(IPC_CHANNELS.resetGraphicsProfile),
+  getRemoteComputeSnapshot: (): Promise<DesktopRemoteComputeSnapshot> =>
+    ipcRenderer.invoke(IPC_CHANNELS.getRemoteComputeSnapshot),
+  evaluateRemoteContinuity: (
+    trigger: "suspend" | "network_switch" | "quit",
+  ): Promise<DesktopRemoteContinuityNotice[]> =>
+    ipcRenderer.invoke(IPC_CHANNELS.evaluateRemoteContinuity, { trigger }),
   showNotification: (payload: DesktopNotificationRequest): Promise<boolean> =>
     ipcRenderer.invoke(IPC_CHANNELS.showNotification, payload),
   onStartupProgress: (listener: (state: StartupState) => void): (() => void) => {
