@@ -13,7 +13,15 @@ use yoao_os::process::{
     inspect_process_no_reap, parse_start_ticks_u64, terminate_process_tree, wait_for_pid_exit,
 };
 
-use crate::plan::{DataOwnershipGuard, InitStepEntry, LaunchPlan, ServicePlanEntry};
+use crate::ondemand::{
+    clear_slot_wake, read_slot_state, signal_slot_wake, slot_lock_path, slot_state_path,
+    slot_wake_path, write_slot_state, OnDemandLifecycleState, OnDemandRegistry,
+    OnDemandServiceStatus, ReconcileReport, WakeReport, ONDEMAND_REGISTRY_SCHEMA_VERSION,
+};
+use crate::plan::{
+    ActivationMode, DataOwnershipGuard, InitStepEntry, LaunchPlan, PrivilegeManifest,
+    ServicePlanEntry,
+};
 use crate::probe::wait_for_readiness;
 use crate::receipt::{
     reconcile_process, FailureDiagnostics, ManagedProcessReceipt, ProcessReconcileState,
@@ -27,6 +35,7 @@ pub struct NativeSupervisor {
     receipt_path: PathBuf,
     lock_path: PathBuf,
     diagnostics_path: PathBuf,
+    ondemand_registry_path: PathBuf,
     service_slot: String,
 }
 
@@ -54,6 +63,7 @@ pub struct UpReport {
     pub launch_id: String,
     pub launch_generation: u64,
     pub started: Vec<String>,
+    pub dormant: Vec<String>,
     pub init_steps_completed: Vec<String>,
 }
 
@@ -80,6 +90,8 @@ pub struct StatusReport {
     pub locked_unverified: bool,
     pub locked_reason: Option<String>,
     pub services: BTreeMap<String, ServiceStatus>,
+    #[serde(default)]
+    pub on_demand: BTreeMap<String, OnDemandServiceStatus>,
     pub alive_count: usize,
 }
 
@@ -174,12 +186,14 @@ impl NativeSupervisor {
         let receipt_path = state_dir.join("receipt.json");
         let lock_path = state_dir.join("supervisor.lock");
         let diagnostics_path = state_dir.join("last-failure.json");
+        let ondemand_registry_path = state_dir.join("ondemand-specs.json");
         Ok(Self {
             state_dir,
             logs_dir,
             receipt_path,
             lock_path,
             diagnostics_path,
+            ondemand_registry_path,
             service_slot,
         })
     }
@@ -345,6 +359,8 @@ impl NativeSupervisor {
         let launch_id = uuid::Uuid::new_v4().simple().to_string();
         let mut started: BTreeMap<String, ManagedProcessReceipt> = BTreeMap::new();
         let mut started_order: Vec<String> = Vec::new();
+        let mut dormant_order: Vec<String> = Vec::new();
+        let mut ondemand_specs: BTreeMap<String, ServicePlanEntry> = BTreeMap::new();
         let mut children: BTreeMap<String, SpawnedChild> = BTreeMap::new();
         let mut init_completed: Vec<String> = Vec::new();
 
@@ -431,6 +447,11 @@ impl NativeSupervisor {
             }
 
             for svc in &plan.services {
+                if svc.activation == ActivationMode::OnDemand {
+                    dormant_order.push(svc.name.clone());
+                    ondemand_specs.insert(svc.name.clone(), svc.clone());
+                    continue;
+                }
                 spawn_and_probe(svc, "app")?;
             }
 
@@ -592,8 +613,24 @@ impl NativeSupervisor {
         };
         receipt.save(&self.receipt_path)?;
 
+        let registry = OnDemandRegistry {
+            schema_version: ONDEMAND_REGISTRY_SCHEMA_VERSION,
+            service_slot: self.service_slot.clone(),
+            bind_host: plan.bind_host.clone(),
+            privilege_manifest: plan.privilege_manifest.clone(),
+            specs: ondemand_specs,
+        };
+        if registry.specs.is_empty() {
+            let _ = std::fs::remove_file(&self.ondemand_registry_path);
+        } else {
+            registry.save(&self.ondemand_registry_path)?;
+            for name in &dormant_order {
+                write_slot_state(&self.state_dir, name, OnDemandLifecycleState::Dormant)?;
+                clear_slot_wake(&self.state_dir, name);
+            }
+        }
+
         let _ = std::fs::remove_file(&self.diagnostics_path);
-        let _ = &self.state_dir;
 
         Ok(UpReport {
             ok: true,
@@ -603,6 +640,7 @@ impl NativeSupervisor {
             launch_id,
             launch_generation,
             started: started_order,
+            dormant: dormant_order,
             init_steps_completed: init_completed,
         })
     }
@@ -640,6 +678,44 @@ impl NativeSupervisor {
             );
         }
 
+        let registry = OnDemandRegistry::load(&self.ondemand_registry_path, &self.service_slot)?;
+        let mut on_demand = BTreeMap::new();
+        for (name, spec) in &registry.specs {
+            let live_entry = services.get(name);
+            let alive = live_entry.map(|s| s.alive).unwrap_or(false);
+            let pid = live_entry.filter(|s| s.alive).map(|s| s.pid);
+            let file_state = read_slot_state(&self.state_dir, name);
+            let state = if alive {
+                if file_state == Some(OnDemandLifecycleState::Draining) {
+                    OnDemandLifecycleState::Draining
+                } else {
+                    OnDemandLifecycleState::Active
+                }
+            } else if file_state == Some(OnDemandLifecycleState::Starting) {
+                match FileLock::try_lock_exclusive(&slot_lock_path(&self.state_dir, name)) {
+                    Ok(lock) => {
+                        let _ = lock.unlock();
+                        OnDemandLifecycleState::Dormant
+                    }
+                    Err(_) => OnDemandLifecycleState::Starting,
+                }
+            } else {
+                OnDemandLifecycleState::Dormant
+            };
+            on_demand.insert(
+                name.clone(),
+                OnDemandServiceStatus {
+                    service: name.clone(),
+                    activation: spec.activation,
+                    state,
+                    pid,
+                    alive,
+                    queues: spec.queues.clone(),
+                    idle_timeout_secs: spec.idle_timeout_secs,
+                },
+            );
+        }
+
         Ok(StatusReport {
             supervisor: receipt.supervisor,
             service_slot: receipt.service_slot,
@@ -649,7 +725,345 @@ impl NativeSupervisor {
             locked_unverified: receipt.locked_unverified,
             locked_reason: receipt.locked_reason,
             services,
+            on_demand,
             alive_count,
+        })
+    }
+
+    pub fn wake(
+        &self,
+        requested_service: &str,
+        startup_grace_ms: u64,
+    ) -> Result<WakeReport, SupervisorError> {
+        let registry = OnDemandRegistry::load(&self.ondemand_registry_path, &self.service_slot)?;
+        let service_name = registry
+            .resolve_service_name(requested_service)
+            .ok_or_else(|| {
+                SupervisorError::PlanValidation(format!(
+                    "on-demand service {requested_service:?} is not registered in {}",
+                    self.ondemand_registry_path.display()
+                ))
+            })?
+            .to_string();
+        let spec = registry.specs.get(&service_name).cloned().ok_or_else(|| {
+            SupervisorError::PlanValidation(format!(
+                "missing spec for on-demand service {service_name:?}"
+            ))
+        })?;
+        verify_ondemand_spec_privileges(&spec, registry.privilege_manifest.as_ref())?;
+
+        let _slot_lock =
+            FileLock::lock_exclusive(&slot_lock_path(&self.state_dir, &service_name))
+                .map_err(SupervisorError::Os)?;
+
+        let cur_boot = host_boot_id();
+        let (active_launch_id, active_generation, draining_pid) = {
+            let _sup_lock =
+                FileLock::lock_exclusive(&self.lock_path).map_err(SupervisorError::Os)?;
+            let receipt = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
+            if receipt.locked_unverified {
+                return Err(SupervisorError::IdentityLocked(
+                    receipt
+                        .locked_reason
+                        .unwrap_or_else(|| "receipt is in locked_unverified state".to_string()),
+                ));
+            }
+            let launch_id = receipt.launch_id.clone().ok_or_else(|| {
+                SupervisorError::StartupFailed(
+                    "cannot wake on-demand service when supervisor is not running".to_string(),
+                )
+            })?;
+            if let Some(existing) = receipt.processes.get(&service_name) {
+                match reconcile_process(&receipt, existing, cur_boot.as_deref()) {
+                    ProcessReconcileState::AliveOwned => {
+                        let slot_state = read_slot_state(&self.state_dir, &service_name);
+                        if slot_state == Some(OnDemandLifecycleState::Draining) {
+                            signal_slot_wake(&self.state_dir, &service_name)?;
+                            (launch_id, receipt.launch_generation, Some(existing.pid))
+                        } else {
+                            return Ok(WakeReport {
+                                ok: true,
+                                service: service_name,
+                                action: "already_active".to_string(),
+                                state: OnDemandLifecycleState::Active,
+                                pid: Some(existing.pid),
+                                launch_id: Some(existing.launch_id.clone()),
+                                launch_generation: existing.launch_generation,
+                            });
+                        }
+                    }
+                    ProcessReconcileState::Unverifiable(reason) => {
+                        return Err(SupervisorError::IdentityLocked(reason));
+                    }
+                    ProcessReconcileState::ExitedOrRebooted | ProcessReconcileState::PidReused => {
+                        (launch_id, receipt.launch_generation, None)
+                    }
+                }
+            } else {
+                (launch_id, receipt.launch_generation, None)
+            }
+        };
+
+        if let Some(pid) = draining_pid {
+            let wait_deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < wait_deadline {
+                if !inspect_process(pid).alive {
+                    break;
+                }
+                if read_slot_state(&self.state_dir, &service_name)
+                    == Some(OnDemandLifecycleState::Active)
+                {
+                    return Ok(WakeReport {
+                        ok: true,
+                        service: service_name,
+                        action: "resumed_from_drain".to_string(),
+                        state: OnDemandLifecycleState::Active,
+                        pid: Some(pid),
+                        launch_id: Some(active_launch_id),
+                        launch_generation: active_generation,
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if inspect_process(pid).alive {
+                return Ok(WakeReport {
+                    ok: true,
+                    service: service_name,
+                    action: "wake_signaled_while_draining".to_string(),
+                    state: OnDemandLifecycleState::Draining,
+                    pid: Some(pid),
+                    launch_id: Some(active_launch_id),
+                    launch_generation: active_generation,
+                });
+            }
+        }
+
+        if let Some(port) = spec.port {
+            if !is_port_free(&registry.bind_host, port) {
+                return Err(SupervisorError::PortBusy(format!(
+                    "port {}:{} for on-demand service {} is already in use",
+                    registry.bind_host, port, service_name
+                )));
+            }
+        }
+
+        write_slot_state(&self.state_dir, &service_name, OnDemandLifecycleState::Starting)?;
+        clear_slot_wake(&self.state_dir, &service_name);
+
+        let mut spawn_spec = spec.clone();
+        spawn_spec.env.insert(
+            "YOAO_ONDEMAND_SERVICE_NAME".to_string(),
+            service_name.clone(),
+        );
+        spawn_spec.env.insert(
+            "YOAO_ONDEMAND_STATE_FILE".to_string(),
+            slot_state_path(&self.state_dir, &service_name)
+                .to_string_lossy()
+                .into_owned(),
+        );
+        spawn_spec.env.insert(
+            "YOAO_ONDEMAND_WAKE_FILE".to_string(),
+            slot_wake_path(&self.state_dir, &service_name)
+                .to_string_lossy()
+                .into_owned(),
+        );
+        if let Some(idle_secs) = spawn_spec.idle_timeout_secs {
+            spawn_spec.env.insert(
+                "YOAO_ONDEMAND_IDLE_TIMEOUT_SECS".to_string(),
+                idle_secs.to_string(),
+            );
+        }
+
+        std::fs::create_dir_all(&spawn_spec.cwd)?;
+        let log_path = self.logs_dir.join(format!("{service_name}.log"));
+        let log_path_str = log_path.to_string_lossy().into_owned();
+        let mut spawned =
+            match spawn_managed_service(&spawn_spec, &log_path, &active_launch_id) {
+                Ok(child) => child,
+                Err(err) => {
+                    let _ = write_slot_state(
+                        &self.state_dir,
+                        &service_name,
+                        OnDemandLifecycleState::Dormant,
+                    );
+                    return Err(err);
+                }
+            };
+        let pid = spawned.child.id();
+        let ident = inspect_process_no_reap(pid);
+        let mut rec = ManagedProcessReceipt {
+            name: service_name.clone(),
+            pid,
+            pgid: ident.pgid.or(Some(pid)),
+            start_ticks: ident.start_ticks,
+            exe_path: ident.exe_path,
+            argv: spawn_spec.argv.clone(),
+            log_path: log_path_str.clone(),
+            port: spawn_spec.port,
+            launch_id: active_launch_id.clone(),
+            launch_generation: active_generation,
+            host_boot_id: cur_boot,
+        };
+
+        if let Some(ref probe) = spawn_spec.readiness_probe {
+            if let Err(msg) = wait_for_readiness(
+                &service_name,
+                probe,
+                &mut spawned.child,
+                spawn_spec.readiness_timeout_ms,
+                50,
+                &log_path_str,
+            ) {
+                let _ = terminate_process_tree(rec.pid, rec.pgid, 2000);
+                let _ = spawned.child.wait();
+                let _ = write_slot_state(
+                    &self.state_dir,
+                    &service_name,
+                    OnDemandLifecycleState::Dormant,
+                );
+                return Err(SupervisorError::StartupFailed(msg));
+            }
+        }
+
+        let grace = Duration::from_millis(startup_grace_ms.max(50));
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            match spawned.child.try_wait() {
+                Ok(Some(status)) => {
+                    let _ = write_slot_state(
+                        &self.state_dir,
+                        &service_name,
+                        OnDemandLifecycleState::Dormant,
+                    );
+                    return Err(SupervisorError::StartupFailed(format!(
+                        "on-demand service {service_name:?} exited during wake startup (status={status}, log={log_path_str})"
+                    )));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                Err(err) => {
+                    let _ = terminate_process_tree(rec.pid, rec.pgid, 2000);
+                    let _ = write_slot_state(
+                        &self.state_dir,
+                        &service_name,
+                        OnDemandLifecycleState::Dormant,
+                    );
+                    return Err(SupervisorError::StartupFailed(format!(
+                        "on-demand service {service_name:?} wait error during wake ({err}, log={log_path_str})"
+                    )));
+                }
+            }
+        }
+
+        let settled = inspect_process_no_reap(rec.pid);
+        if !settled.alive {
+            let _ = write_slot_state(
+                &self.state_dir,
+                &service_name,
+                OnDemandLifecycleState::Dormant,
+            );
+            return Err(SupervisorError::StartupFailed(format!(
+                "on-demand service {service_name:?} exited before receipt snapshot (log={log_path_str})"
+            )));
+        }
+        match (rec.start_ticks.as_deref(), settled.start_ticks.as_deref()) {
+            (Some(initial), Some(current_ticks)) if initial == current_ticks => {}
+            (initial, current_ticks) => {
+                let _ = terminate_process_tree(rec.pid, rec.pgid, 2000);
+                let _ = write_slot_state(
+                    &self.state_dir,
+                    &service_name,
+                    OnDemandLifecycleState::Dormant,
+                );
+                return Err(SupervisorError::StartupFailed(format!(
+                    "on-demand service {service_name:?} process identity changed during wake (initial={initial:?}, settled={current_ticks:?})"
+                )));
+            }
+        }
+        rec.pgid = settled.pgid.or(rec.pgid);
+        rec.exe_path = settled.exe_path.or(rec.exe_path.take());
+
+        {
+            let _sup_lock =
+                FileLock::lock_exclusive(&self.lock_path).map_err(SupervisorError::Os)?;
+            let mut receipt = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
+            if receipt.launch_id.as_deref() != Some(active_launch_id.as_str()) {
+                let _ = terminate_process_tree(rec.pid, rec.pgid, 2000);
+                let _ = spawned.child.wait();
+                let _ = write_slot_state(
+                    &self.state_dir,
+                    &service_name,
+                    OnDemandLifecycleState::Dormant,
+                );
+                return Err(SupervisorError::StartupFailed(format!(
+                    "supervisor shut down while waking on-demand service {service_name:?}"
+                )));
+            }
+            receipt.processes.insert(service_name.clone(), rec);
+            if !receipt.startup_order.contains(&service_name) {
+                receipt.startup_order.push(service_name.clone());
+            }
+            receipt.save(&self.receipt_path)?;
+            write_slot_state(&self.state_dir, &service_name, OnDemandLifecycleState::Active)?;
+        }
+
+        Ok(WakeReport {
+            ok: true,
+            service: service_name,
+            action: "started".to_string(),
+            state: OnDemandLifecycleState::Active,
+            pid: Some(pid),
+            launch_id: Some(active_launch_id),
+            launch_generation: active_generation,
+        })
+    }
+
+    pub fn reconcile(
+        &self,
+        requested_service: &str,
+        pending: u64,
+        startup_grace_ms: u64,
+    ) -> Result<ReconcileReport, SupervisorError> {
+        let registry = OnDemandRegistry::load(&self.ondemand_registry_path, &self.service_slot)?;
+        let service_name = registry
+            .resolve_service_name(requested_service)
+            .ok_or_else(|| {
+                SupervisorError::PlanValidation(format!(
+                    "on-demand service {requested_service:?} is not registered"
+                ))
+            })?
+            .to_string();
+
+        if pending > 0 {
+            let wake = self.wake(&service_name, startup_grace_ms)?;
+            return Ok(ReconcileReport {
+                ok: wake.ok,
+                service: wake.service,
+                pending,
+                action: wake.action,
+                state: wake.state,
+                pid: wake.pid,
+            });
+        }
+
+        let st = self.status()?;
+        let current = st.on_demand.get(&service_name);
+        let state = current
+            .map(|entry| entry.state)
+            .unwrap_or(OnDemandLifecycleState::Dormant);
+        let pid = current.and_then(|entry| entry.pid);
+        let action = match state {
+            OnDemandLifecycleState::Dormant => "dormant",
+            OnDemandLifecycleState::Starting => "starting",
+            OnDemandLifecycleState::Active => "already_active",
+            OnDemandLifecycleState::Draining => "draining",
+        };
+        Ok(ReconcileReport {
+            ok: true,
+            service: service_name,
+            pending,
+            action: action.to_string(),
+            state,
+            pid,
         })
     }
 
@@ -780,6 +1194,14 @@ impl NativeSupervisor {
             let cleared =
                 SupervisorReceipt::empty(&self.service_slot, receipt.launch_generation);
             cleared.save(&self.receipt_path)?;
+            if let Ok(reg) = OnDemandRegistry::load(&self.ondemand_registry_path, &self.service_slot)
+            {
+                for name in reg.specs.keys() {
+                    let _ = std::fs::remove_file(slot_state_path(&self.state_dir, name));
+                    clear_slot_wake(&self.state_dir, name);
+                }
+            }
+            let _ = std::fs::remove_file(&self.ondemand_registry_path);
         } else if !unverifiable.is_empty() {
             let mut locked = receipt.clone();
             locked.locked_unverified = true;
@@ -810,6 +1232,30 @@ impl NativeSupervisor {
         wait_for_pid_exit(parent_pid, parent_start_ticks).map_err(SupervisorError::Os)?;
         self.down(timeout_ms)
     }
+}
+
+fn verify_ondemand_spec_privileges(
+    svc: &ServicePlanEntry,
+    manifest: Option<&PrivilegeManifest>,
+) -> Result<(), SupervisorError> {
+    if let Some(pm) = manifest {
+        let allowed_for_svc: std::collections::BTreeSet<&str> = pm
+            .service_allowed_env
+            .get(&svc.name)
+            .map(|list| list.iter().map(|s| s.as_str()).collect())
+            .unwrap_or_default();
+        for env_key in svc.env.keys() {
+            if pm.privileged_env_keys.iter().any(|k| k == env_key)
+                && !allowed_for_svc.contains(env_key.as_str())
+            {
+                return Err(SupervisorError::PlanValidation(format!(
+                    "on-demand service {:?} must not receive privileged env {:?} per runtime manifest",
+                    svc.name, env_key
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 struct SpawnedChild {
@@ -1089,6 +1535,9 @@ mod tests {
             depends_on,
             readiness_probe: probe,
             readiness_timeout_ms: 5_000,
+            activation: ActivationMode::Always,
+            idle_timeout_secs: None,
+            queues: vec![],
         }
     }
 
@@ -1669,6 +2118,199 @@ mod tests {
         .unwrap();
         let own_err = sup.up(&base_plan, 50).unwrap_err();
         assert!(matches!(own_err, SupervisorError::DataOwnership(_)));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_demand_slots_start_dormant_dedupe_concurrent_wake_reconcile_and_clean_down() {
+        let tmp = std::env::temp_dir().join(format!("yoao-host-od-{}", uuid::Uuid::new_v4()));
+        let state_dir = tmp.join("host");
+        let cwd = tmp.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let mut export_svc = simple_service(
+            "celery-worker-export",
+            vec!["/bin/sleep".to_string(), "30".to_string()],
+            &cwd,
+            None,
+            ServicePhase::App,
+            vec!["api".to_string()],
+            None,
+        );
+        export_svc.activation = ActivationMode::OnDemand;
+        export_svc.idle_timeout_secs = Some(30);
+        export_svc.queues = vec!["export".to_string()];
+
+        let mut pyramid_svc = simple_service(
+            "celery-worker-image-pyramid",
+            vec!["/bin/sleep".to_string(), "30".to_string()],
+            &cwd,
+            None,
+            ServicePhase::App,
+            vec!["api".to_string()],
+            None,
+        );
+        pyramid_svc.activation = ActivationMode::OnDemand;
+        pyramid_svc.idle_timeout_secs = Some(30);
+        pyramid_svc.queues = vec!["image-pyramid".to_string()];
+
+        let plan = LaunchPlan {
+            schema_version: 2,
+            service_slot: "od-slot".to_string(),
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            bind_host: "127.0.0.1".to_string(),
+            config_path: None,
+            allow_custom_service_names: false,
+            loopback_only: true,
+            data_ownership: None,
+            privilege_manifest: None,
+            infra_services: vec![],
+            init_steps: vec![],
+            services: vec![
+                simple_service(
+                    "api",
+                    vec!["/bin/sleep".to_string(), "30".to_string()],
+                    &cwd,
+                    None,
+                    ServicePhase::App,
+                    vec![],
+                    None,
+                ),
+                simple_service(
+                    "celery-worker-jobs-recovery",
+                    vec!["/bin/sleep".to_string(), "30".to_string()],
+                    &cwd,
+                    None,
+                    ServicePhase::App,
+                    vec!["api".to_string()],
+                    None,
+                ),
+                export_svc,
+                pyramid_svc,
+            ],
+        };
+
+        let sup = NativeSupervisor::new(state_dir.clone(), "od-slot".to_string()).unwrap();
+        let up = sup.up(&plan, 100).unwrap();
+        assert!(up.ok);
+        assert_eq!(up.started, vec!["api", "celery-worker-jobs-recovery"]);
+        assert_eq!(
+            up.dormant,
+            vec!["celery-worker-export", "celery-worker-image-pyramid"]
+        );
+
+        let st0 = sup.status().unwrap();
+        assert_eq!(st0.alive_count, 2);
+        assert_eq!(
+            st0.on_demand["celery-worker-export"].state,
+            OnDemandLifecycleState::Dormant
+        );
+        assert_eq!(
+            st0.on_demand["celery-worker-image-pyramid"].state,
+            OnDemandLifecycleState::Dormant
+        );
+
+        let rec0 = sup.reconcile("image-pyramid", 0, 100).unwrap();
+        assert_eq!(rec0.state, OnDemandLifecycleState::Dormant);
+        assert_eq!(rec0.pid, None);
+
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let sd = state_dir.clone();
+                std::thread::spawn(move || {
+                    let s = NativeSupervisor::new(sd, "od-slot".to_string()).unwrap();
+                    s.wake("export", 120).unwrap()
+                })
+            })
+            .collect();
+        let results: Vec<WakeReport> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let started_count = results.iter().filter(|r| r.action == "started").count();
+        let already_count = results
+            .iter()
+            .filter(|r| r.action == "already_active")
+            .count();
+        assert_eq!(started_count, 1, "concurrent wakes must start exactly one instance");
+        assert_eq!(already_count, 5);
+        let export_pid = results[0].pid.unwrap();
+        assert!(results.iter().all(|r| r.pid == Some(export_pid)));
+
+        let rec1 = sup.reconcile("image-pyramid", 3, 120).unwrap();
+        assert_eq!(rec1.action, "started");
+        assert_eq!(rec1.state, OnDemandLifecycleState::Active);
+        let pyramid_pid = rec1.pid.unwrap();
+
+        write_slot_state(
+            &state_dir,
+            "celery-worker-export",
+            OnDemandLifecycleState::Draining,
+        )
+        .unwrap();
+        let st_draining = sup.status().unwrap();
+        assert_eq!(
+            st_draining.on_demand["celery-worker-export"].state,
+            OnDemandLifecycleState::Draining
+        );
+        assert_eq!(
+            st_draining.on_demand["celery-worker-image-pyramid"].state,
+            OnDemandLifecycleState::Active
+        );
+        assert_eq!(st_draining.alive_count, 4);
+
+        let down = sup.down(3000).unwrap();
+        assert!(down.ok);
+        assert_eq!(down.stopped.len(), 4);
+        assert!(!inspect_process(export_pid).alive);
+        assert!(!inspect_process(pyramid_pid).alive);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_on_demand_for_always_on_critical_services() {
+        let tmp = std::env::temp_dir().join(format!("yoao-host-od-rej-{}", uuid::Uuid::new_v4()));
+        let state_dir = tmp.join("host");
+        let cwd = tmp.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        for forbidden in [
+            "api",
+            "celery-beat",
+            "celery-worker",
+            "celery-worker-gpu-control",
+            "celery-worker-jobs-recovery",
+        ] {
+            let mut svc = simple_service(
+                forbidden,
+                vec!["/bin/sleep".to_string(), "5".to_string()],
+                &cwd,
+                None,
+                ServicePhase::App,
+                vec![],
+                None,
+            );
+            svc.activation = ActivationMode::OnDemand;
+            svc.idle_timeout_secs = Some(30);
+            let plan = LaunchPlan {
+                schema_version: 2,
+                service_slot: "rej-slot".to_string(),
+                state_dir: state_dir.to_string_lossy().into_owned(),
+                bind_host: "127.0.0.1".to_string(),
+                config_path: None,
+                allow_custom_service_names: false,
+                loopback_only: true,
+                data_ownership: None,
+                privilege_manifest: None,
+                infra_services: vec![],
+                init_steps: vec![],
+                services: vec![svc],
+            };
+            assert!(
+                matches!(plan.validate(), Err(SupervisorError::PlanValidation(_))),
+                "service {forbidden} must not be allowed as on_demand"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -150,7 +150,38 @@ from yoao_runtime_config import (  # noqa: E402
 _DOCKER_NETWORK_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
 SupervisorKind = Literal["foreground", "systemd"]
+ActivationKind = Literal["always", "on_demand"]
 OPTIONAL_STANDALONE_SERVICES: tuple[str, ...] = OPTIONAL_SERVICES
+DEFAULT_ON_DEMAND_GROUPS: tuple[str, ...] = ("export", "image-pyramid")
+DEFAULT_ON_DEMAND_IDLE_TIMEOUT_SECS: int = 120
+ALLOWED_ON_DEMAND_SERVICES: frozenset[str] = frozenset(
+    {"celery-worker-export", "celery-worker-image-pyramid"}
+)
+
+
+def normalize_on_demand_services(
+    on_demand_groups: Sequence[str] | None,
+) -> frozenset[str]:
+    if not on_demand_groups:
+        return frozenset()
+    resolved: set[str] = set()
+    for raw in on_demand_groups:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        candidate = (
+            cleaned
+            if cleaned.startswith("celery-worker-")
+            else f"celery-worker-{cleaned}"
+        )
+        if candidate not in ALLOWED_ON_DEMAND_SERVICES:
+            raise HostSupervisorError(
+                "plan",
+                f"Service {raw!r} cannot use on_demand activation; only {sorted(ALLOWED_ON_DEMAND_SERVICES)} are permitted",
+            )
+        resolved.add(candidate)
+    return frozenset(resolved)
+
 
 _REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[REDACTED]"),
@@ -233,6 +264,9 @@ def build_native_launch_plan(
     include_infra: bool | None = None,
     include_init_steps: bool | None = None,
     bind_host: str | None = None,
+    on_demand: bool = False,
+    on_demand_groups: Sequence[str] | None = None,
+    on_demand_idle_timeout_secs: int = DEFAULT_ON_DEMAND_IDLE_TIMEOUT_SECS,
 ) -> dict[str, object]:
     import ipaddress
 
@@ -498,10 +532,17 @@ def build_native_launch_plan(
                 }
             )
 
+    effective_on_demand_groups = (
+        tuple(on_demand_groups)
+        if on_demand_groups is not None
+        else (DEFAULT_ON_DEMAND_GROUPS if on_demand else ())
+    )
     raw_plan = build_host_service_plan(
         cfg,
         compact=compact,
         standalone_services=standalone_services,
+        on_demand_groups=effective_on_demand_groups,
+        on_demand_idle_timeout_secs=on_demand_idle_timeout_secs,
     )
     standalone_cmds = [
         cmd for cmd in raw_plan if cmd.name in set(manifest.STANDALONE_SERVICE_SPECS)
@@ -544,6 +585,8 @@ def build_native_launch_plan(
                         cfg.managed_infra.spa_dist_dir
                     )
         scoped_env = build_service_env(cmd.name, effective_base, runtime_config=cfg)
+        if cmd.activation == "on_demand" and cmd.idle_timeout_secs is not None:
+            scoped_env["YOAO_ONDEMAND_IDLE_TIMEOUT_SECS"] = str(cmd.idle_timeout_secs)
         argv = service_argv(cmd, cfg, effective_base, scoped_env, detached=True)
 
         deps: list[str] = []
@@ -584,6 +627,9 @@ def build_native_launch_plan(
                 "depends_on": deps,
                 "readiness_probe": probe,
                 "readiness_timeout_ms": 30_000,
+                "activation": cmd.activation,
+                "idle_timeout_secs": cmd.idle_timeout_secs,
+                "queues": list(cmd.queues),
                 "env": scoped_env,
             }
         )
@@ -630,6 +676,9 @@ class HostServiceCommand:
     cwd: str
     port: int | None = None
     singleton: bool = False
+    activation: ActivationKind = "always"
+    idle_timeout_secs: int | None = None
+    queues: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1481,10 +1530,15 @@ def build_host_service_plan(
     compact: bool | None = None,
     standalone_services: tuple[str, ...] | None = None,
     include_plugin_deployer: bool | None = None,
+    on_demand_groups: Sequence[str] | None = None,
+    on_demand_idle_timeout_secs: int = DEFAULT_ON_DEMAND_IDLE_TIMEOUT_SECS,
 ) -> list[HostServiceCommand]:
     cfg = _require_runtime_config(runtime_config)
     manifest = load_runtime_manifest(cfg)
     use_compact = cfg.compact if compact is None else compact
+    on_demand_services = normalize_on_demand_services(on_demand_groups)
+    if on_demand_services and on_demand_idle_timeout_secs < 1:
+        raise HostSupervisorError("plan", "on_demand_idle_timeout_secs must be >= 1")
     py = str(cfg.python)
     work_dir = str(cfg.data_dir)
     api_port = cfg.ports["api"]
@@ -1547,11 +1601,17 @@ def build_host_service_plan(
             argv.append(f"--prefetch-multiplier={group.prefetch_multiplier}")
         if group.max_memory_per_child_kb is not None:
             argv.append(f"--max-memory-per-child={group.max_memory_per_child_kb}")
+        is_on_demand = group.service_name in on_demand_services
         plan.append(
             HostServiceCommand(
                 name=group.service_name,
                 argv=tuple(argv),
                 cwd=work_dir,
+                activation="on_demand" if is_on_demand else "always",
+                idle_timeout_secs=(
+                    on_demand_idle_timeout_secs if is_on_demand else None
+                ),
+                queues=tuple(group.queues),
             )
         )
 

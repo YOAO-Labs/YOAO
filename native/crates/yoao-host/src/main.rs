@@ -1,4 +1,5 @@
 mod grants;
+mod ondemand;
 mod plan;
 mod probe;
 mod receipt;
@@ -89,11 +90,31 @@ enum Commands {
     Check {
         #[arg(long)]
         compact: bool,
+        #[arg(long)]
+        on_demand: bool,
     },
     /// Start managed services under single-instance lock with durable receipts
     Up {
         #[arg(long)]
         compact: bool,
+        #[arg(long)]
+        on_demand: bool,
+        #[arg(long, default_value_t = 250)]
+        startup_grace_ms: u64,
+    },
+    #[command(about = "Wake an on-demand service slot under per-slot single-instance lock")]
+    Wake {
+        #[arg(long)]
+        service: String,
+        #[arg(long, default_value_t = 250)]
+        startup_grace_ms: u64,
+    },
+    #[command(about = "Reconcile an on-demand service slot against pending queue depth")]
+    Reconcile {
+        #[arg(long)]
+        service: String,
+        #[arg(long)]
+        pending: u64,
         #[arg(long, default_value_t = 250)]
         startup_grace_ms: u64,
     },
@@ -165,9 +186,14 @@ enum GrantCommands {
     },
 }
 
-fn load_plan(cli: &Cli, compact: bool) -> Result<LaunchPlan, SupervisorError> {
+fn load_plan(cli: &Cli, compact: bool, on_demand: bool) -> Result<LaunchPlan, SupervisorError> {
     if let Some(ref plan_path) = cli.plan {
-        return LaunchPlan::from_file(plan_path);
+        let mut plan = LaunchPlan::from_file(plan_path)?;
+        if on_demand {
+            plan.apply_default_on_demand_override();
+            plan.validate()?;
+        }
+        return Ok(plan);
     }
     if let Some(ref cfg_path) = cli.config {
         let py = cli.python.clone().ok_or_else(|| {
@@ -176,7 +202,7 @@ fn load_plan(cli: &Cli, compact: bool) -> Result<LaunchPlan, SupervisorError> {
         let script = cli.host_script.clone().ok_or_else(|| {
             SupervisorError::PlanValidation("--host-script is required with --config".to_string())
         })?;
-        return LaunchPlan::generate_via_python(cfg_path, &py, &script, compact);
+        return LaunchPlan::generate_via_python(cfg_path, &py, &script, compact, on_demand);
     }
     Err(SupervisorError::PlanValidation(
         "either --plan or --config must be supplied".to_string(),
@@ -201,8 +227,8 @@ fn resolve_state_dir(cli: &Cli, plan: Option<&LaunchPlan>) -> Result<(PathBuf, S
 
 fn run(cli: Cli) -> Result<i32, SupervisorError> {
     match cli.command {
-        Commands::Check { compact } => {
-            let plan = load_plan(&cli, compact)?;
+        Commands::Check { compact, on_demand } => {
+            let plan = load_plan(&cli, compact, on_demand)?;
             let sup = NativeSupervisor::new(plan.state_path(), plan.service_slot.clone())?;
             let report = sup.check(&plan);
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
@@ -210,13 +236,35 @@ fn run(cli: Cli) -> Result<i32, SupervisorError> {
         }
         Commands::Up {
             compact,
+            on_demand,
             startup_grace_ms,
         } => {
-            let plan = load_plan(&cli, compact)?;
+            let plan = load_plan(&cli, compact, on_demand)?;
             let sup = NativeSupervisor::new(plan.state_path(), plan.service_slot.clone())?;
             let report = sup.up(&plan, startup_grace_ms)?;
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
             Ok(0)
+        }
+        Commands::Wake {
+            ref service,
+            startup_grace_ms,
+        } => {
+            let (state_dir, slot) = resolve_state_dir(&cli, None)?;
+            let sup = NativeSupervisor::new(state_dir, slot)?;
+            let report = sup.wake(service, startup_grace_ms)?;
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            Ok(if report.ok { 0 } else { 1 })
+        }
+        Commands::Reconcile {
+            ref service,
+            pending,
+            startup_grace_ms,
+        } => {
+            let (state_dir, slot) = resolve_state_dir(&cli, None)?;
+            let sup = NativeSupervisor::new(state_dir, slot)?;
+            let report = sup.reconcile(service, pending, startup_grace_ms)?;
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            Ok(if report.ok { 0 } else { 1 })
         }
         Commands::Status => {
             let (state_dir, slot) = resolve_state_dir(&cli, None)?;
