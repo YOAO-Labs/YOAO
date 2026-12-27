@@ -346,6 +346,8 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 修复个人桌面版前端未在挂载前完成 `yoao-asset://` 桌面资产能力握手、TIFF 回退 Worker 缺少授权同步与迟到能力重同步、3D 点云清单元数据未校验桌面 `yoao-asset://` LOD 路径，以及已具备八叉树 LOD 时仍经 Python API 预取完整原始点云文件的问题，并将测试用资产夹具参数严格限定在未打包 `--smoke-check` 模式。
+- 修复 Windows 个人桌面版非管理员标准用户在只读运行时目录（通过有序原始 ACE 核验已具备 `ALL APPLICATION PACKAGES` 目录及继承读取执行权限且无拒绝或条件项）或无权创建 WindowStation 的会话中启动 AppContainer 格式适配器沙箱失败的问题，同时在交互式会话下严格禁止回退继承宿主桌面。
 - 修复 Windows 媒体工作进程在受限内存 Job Object 中读取小文件时因按最大上限预分配缓冲区引发 `MemoryError` 的问题，并补齐 Windows/macOS 系统 sRGB ICC 色彩配置文件定位与桌面 `storage-gateway` 角色凭据读取。
 - 修复 Windows 环境下训练执行器在目录刷盘、私有槽位环境文件读取、进程身份检查与本机只读冻结视图构建时依赖 POSIX 专属接口导致失败的问题。
 - 修复 `scripts/ci/fetch-python-artifacts.py` 在 Windows 下误将本地盘符路径识别为非法 URL scheme 的问题。
