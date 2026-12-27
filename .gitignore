@@ -29,6 +29,7 @@ test-results/
 /apps/web/e2e-api.log
 /apps/web/.visual-oracle-out/
 .artifacts/
+/.audit/
 .pytest_cache/
 .ruff_cache/
 

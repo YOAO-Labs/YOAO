@@ -8,17 +8,17 @@
 
 ## 阶段验收矩阵（Windows x64）
 
-| 阶段                        | 状态                               | Windows 11 x64 + RTX 4090 实机结果与剩余阻断说明                                                                                                                                                                                                                |
-| --------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1a（进程、文件锁与原生库） | **内置角色通过，插件阻断**         | [内置角色隔离](#内置角色隔离)通过。AppContainer 对照未证实完整网络隔离，未接入格式适配器。                                                                                                                                                                      |
-| D2a / K2a                   | **真实 API 与偏好重启通过**        | 预迁移库上三次启动，同一用户、重放拒绝、快捷键改绑与停用均通过。后续受管迁移和保存后重启另验；未覆盖 Electron 到工作台的全链路。                                                                                                                                |
-| D3a（原生基础设施）         | **原生服务联合启停与作业恢复通过** | 受限角色与备份还原、RustFS 版本读写、队列断连重投、软硬超时和两次 Worker 强杀后的建任务去重通过。普通用户与离线分发待验。                                                                                                                                       |
-| D1d（受控根与目录授权）     | **原生 wheel 通过**                | NTFS 嵌套读取、替换拒绝、中文长路径、junction 与 `subst` 盘符变化通过。未实拔物理磁盘。                                                                                                                                                                         |
-| D2b / D2c / D1b / D1c / D1e | **部分通过**                       | 双锁标注、COCO 导出和[选样冻结](d3a-runtime-matrix.md#选样冻结)通过。识别 RTX 4090、驱动 `621.40`，通过准入与状态转换测试，未完成同卡 CUDA 训练与推理交接。                                                                                                     |
-| D3b-1 / D3b-2               | **常驻分组专项通过**               | 受管迁移、API、8 组 Worker、Beat 和受限 Runner 已与基础设施联启。[按需唤醒](d3a-runtime-matrix.md#按需唤醒)限显式调用，尚未满足交付条件。                                                                                                                       |
-| D4a-1 / D4a-2 / D4a-3       | **实机通过（RTX 4090）**           | 真实 Windows 11 交互式会话直启打包后 Electron `35.7.5`：沙箱隔离、`yoao-asset://local`（`200/304/206/416/403`，API 媒体转发 `0 B`）、`crossOriginIsolated=true`、`SharedArrayBuffer=true`、WebGL2 D3D11 RTX 4090 与 WebGPU `nvidia / lovelace` 硬件适配器全通过 |
-| D4b（远端计算）             | **单测通过；跨机实测待补**         | `test_remote_sleep_recovery.py` 与 `remoteCompute.test.ts` 在 Windows 11 通过；Windows -> Linux GPU 主机实机联调待补                                                                                                                                            |
-| D4c（打包、安装与卸载保护） | **本地便携包实机通过（未签名）**   | `package-windows-portable.mjs` 生成 `YOAO-Personal-0.1.0-win-x64.zip`（`115.95 MiB`），解压直启 `electron.exe` 与随包 `yoao-host.exe` 通过，卸载删除程序与配置后中文路径原图与模型 100% 保留；标注 `unsigned_local_dev / releaseEligible=false`                 |
+| 阶段                        | 状态                                                   | Windows 11 x64 + RTX 4090 实机结果与剩余阻断说明                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1a（进程、文件锁与原生库） | **内置角色、沙箱与已发布 SDK 通过**                    | [内置角色隔离](#内置角色隔离)、[Windows AppContainer 格式适配器沙箱](#d1a-3windows-appcontainer-格式适配器沙箱实机闭环)（22/22 Rust + 9/9 stdio）与已发布 `yoao-plugin-sdk`（`v0.1.0-rc.20261227`，46 passed / 4 skipped + `test_fetch_python_artifacts.py` 7/7）全通过。干净普通用户账户复验待补。                                                                                                                                                                                 |
+| D2a / K2a                   | **真实 API 与偏好重启通过**                            | 预迁移库上三次启动，同一用户、重放拒绝、快捷键改绑与停用均通过。                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| D3a（原生基础设施）         | **原生服务联合启停与作业恢复通过**                     | 受限角色与备份还原、RustFS 版本读写、队列断连重投、软硬超时和两次 Worker 强杀后的建任务去重通过。普通用户与离线分发待验。                                                                                                                                                                                                                                                                                                                                                           |
+| D1d（受控根与目录授权）     | **原生 wheel 与实机直读通过**                          | NTFS 嵌套读取、替换拒绝、中文长路径、junction、`subst` 盘符变化，以及 `yoao-host grants` 授/迁/撤 + `stage_content` -> `verified_media_input`（零 `/proc/self/fd`、`pyvips` + `ffprobe`、零 S3 原图拷贝）全通过。未实拔物理磁盘。                                                                                                                                                                                                                                                   |
+| D2b / D2c / D1b / D1c / D1e | **实机通过（本机未跑 Torch CUDA 小训）**               | 双锁标注、COCO 导出、[D1e 免 ZIP 冻结复用](#d1cd1dd1e-实机闭环rtx-4090-物理显存交接与免-zip-冻结)通过；识别 RTX 4090（驱动 `621.40`），通过物理显存 `nvcuda.dll` + `nvidia-smi` D1c 单卡抢占/排空/恢复/崩溃跳过升级/外部冲突零误杀验收；已核实 `win` 可出网访问 `download.pytorch.org`（`HTTP 200`），但本机未下载/运行 PyTorch CUDA 轮包小训（已由 D4b 远端 `dell` RTX 4060 实训收敛）。                                                                                           |
+| D3b-1 / D3b-2               | **全栈门禁通过（温热池优化后）**                       | 受管迁移、API、8 组 Worker、Beat、Runner 与 `storage-gateway` 联合启停；[温热进程池 + 25 ms 轮询重测](#后续收口复验2026-12-27-v2)3 组对照空闲降 **`-679.53 MiB`（`-15.4%`）**，`gpu.control` p95 `967.45 -> 969.85 ms`（`1.002×`，按需 p50 `25.09 ms`）、`jobs.recovery` p95 `971.58 -> 1,027.42 ms`（`1.057×`，按需 p50 `36.14 ms`，较 5 s 过期线留出 `4.87×` 中位 / `4.31×` 单轮最差余量，0 错 0 过期），且全量 `native_task_pool.py` / `native_queue_delivery.py` 隔离套件通过。 |
+| D4a-1 / D4a-2 / D4a-3       | **交互式会话 0 掉帧与真实崩溃自重启通过**              | 真实 Windows 11 交互式会话直启 Electron `35.7.5`：沙箱隔离、`yoao-asset://local`（`200/304/206/416/403`，API 媒体转发 `0 B`）、`crossOriginIsolated=true`、`SharedArrayBuffer=true`、D3D11 RTX 4090 WebGL2（含上下文丢失恢复）、WebGPU `nvidia / lovelace`、可见窗口 5 秒全 4 路 1080p/4K H.264 & HEVC **`150/150` 帧 0% 掉帧**（`powerEfficient=true`、`ffmpeg -hwaccel d3d11va` 4/4 通过）及真实 2 次 GPU 进程强杀自重启至 SwiftShader 通过。                                     |
+| D4b（远端计算）             | **跨机闭环通过（含真实 `run_remote_prepare_assets`）** | [Windows -> Linux RTX 4060 跨机实测](#d4b-windows-x64---linux-rtx-4060-跨机实机验收)与[真实生产 `run_remote_prepare_assets`](#后续收口复验2026-12-27-v2)通过：Paramiko 指纹探测与篡改拦截、真实空目录一次性安全容器准备资产（含 shell 拒绝与状态清理）、`98,304 B -> 0 B` 缓存复用、`dell` RTX 4060 合成 `Linear(1,1)` CUDA 训练收敛、纯函数唤醒对账与 SFTP 权重回传 SHA-256 校验（非物理休眠与完整训练器插件）。                                                                   |
+| D4c（打包、安装与卸载保护） | **本地便携包实机通过（未签名）**                       | `package-windows-portable.mjs` 生成 `YOAO-Personal-0.1.0-win-x64.zip`（`115.95 MiB`），解压直启 `electron.exe` 与随包 `yoao-host.exe` 通过，卸载删除程序与配置后中文路径原图与模型 100% 保留；标注 `unsigned_local_dev / releaseEligible=false`。                                                                                                                                                                                                                                   |
 
 ## 三端同基线复验（`89535f254` + 候选补丁）
 
@@ -162,6 +162,107 @@ Gyan `9.1-full_build` 的 `ffmpeg` / `ffprobe` SHA-256 分别为 `d412d9e0370b85
 
 ## 已知 Windows 平台阻断项与剩余待补项（发布前必须解决）
 
-1. **D3a 队列与执行池**：默认阻塞取件和线程池仍不合格。Garnet 与独立进程池已通过[业务作业崩溃恢复](d3a-runtime-matrix.md#业务作业崩溃恢复)。仍需核对打包时的启动参数和许可。
-2. **D1a 进程与文件隔离**：用普通用户复验 Job 生命周期、受限令牌和 ACL。补齐第三方插件网络隔离、真实格式插件导入导出和正式 Plugin-SDK 制品。
-3. **D1d、D4b、D4c**：补测物理拔盘、Windows 到 Linux GPU 主机的跨机交接、干净环境安装与 Authenticode 签名。
+1. **外部发布前置**：三端正式包需完成 Authenticode 签名、LGPL FFmpeg / CC0 ICC 与可重定位依赖打包；上游 `YOAO-Labs/Plugin-SDK` 已发布 Windows 兼容预发布版 `v0.1.0-rc.20261227`（已关闭 `fcntl` 阻断），正式发版前按需提升为正式 tag。
+2. **干净普通用户与本机 CUDA 训练**：需在无管理员权限的标准 Windows 账户下复验安装、Job/AppContainer 与 ACL；`win` 已核实可访问 `download.pytorch.org`（`HTTP 200`），但本机尚未缓存/执行 RTX 4090 PyTorch CUDA 小训收敛与物理拔盘验证。
+
+## 后续三端同步收口实机记录（D1a-3 / D3b-2 / D1c / D1d / D1e / D4a-3 / D4b）
+
+### D1a-3：Windows AppContainer 格式适配器沙箱实机闭环
+
+- **实现**：新增 `native/crates/yoao-os/src/windows_appcontainer.rs` 与集成测试 `native/crates/yoao-os/tests/windows_appcontainer.rs`，经 `yoao-native-py` 暴露至 `apps/api/app/services/mask_formats/_win_appcontainer_launcher.py` 与 `stdio_runner.py`，同步 `openapi.snapshot.json`（`official_windows_appcontainer` / `third_party_windows_appcontainer`）、`apps/web/src/api/generated/types.gen.ts` 与 `FormatAdapterInstallModal.tsx`。
+- **根因修复**：
+  - `CreateProcessAsUserW` + `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` 在未提供含 `LOCALAPPDATA`/`USERPROFILE` 且按大小写不敏感排序的 Unicode 环境变量块时返回 `ERROR_ENVVAR_NOT_FOUND (203)`；修复为注入指向沙箱私有可写目录的排序环境块，零宿主路径泄漏。
+  - 修复 `stdio_runner.py` 清理含只读权限文件目录时的 `_rmtree_force` 与 `apps/api/tests/conftest.py` 沙箱测试签名。
+- **实机验证**：
+  - `cargo clippy --locked --offline --manifest-path native/Cargo.toml --workspace --exclude yoao-native-py --all-targets -- -D warnings`：**0 warnings**。
+  - `cargo test --locked --offline --manifest-path native/Cargo.toml --workspace --exclude yoao-native-py -- --test-threads=1`：**22/22 passed**（含 `tests/windows_appcontainer.rs` 2/2 实证：恢复线程前 `IsProcessInJob=true`、`TokenIsAppContainer=1`、`TokenElevation=0`、低完整性 `S-1-16-4096`、`Administrators` 为 `DENY_ONLY`、独立低完整性 WindowStation/Desktop、只读/私密文件 `PermissionError`、外网 TCP 立即 `WSAEACCES 10013`、回环 TCP/UDP 与宿主入向 AppContainer TCP 均被 Windows WFP 拦截且 0 命中、超时 Job 强杀）。
+  - 离线编译安装新 `yoao_native` wheel 后，`pytest -q tests/test_format_adapter_stdio.py -k "not test_api_official_labelme"`：**9/9 passed**；SDK OpenAPI/Web 契约测试 **16/16 passed**。
+
+### D3b-2：全栈实机对照（`--compact` vs `--compact --on-demand`）
+
+- **实机暴露并修复的 4 项 Windows 生产缺陷**：
+  1. `apps/media/src/yoao_media_images_runtime/worker.py`（`_read_regular_file`）：`stream.read(limit + 1)` 在 `limit=8 GiB` 时于 Windows 1 GiB Job Object 内预分配 8 GiB 触发 `MemoryError`；改为 1 MiB 分块读取并新增三端回归单测 `test_read_regular_file_handles_multi_gigabyte_limit_without_huge_prealloc`。
+  2. `apps/api/app/workers/image_pyramid.py` 与 `apps/api/app/services/assets_images.py`：补齐 Windows 系统 `sRGB Color Space Profile.icm` 路径并将 `image_executor()` 接入 `_resolve_srgb_profile()`。
+  3. `apps/storage-gateway/src/yoao_storage_gateway_runtime/config.py`：改用 `os_primitives.read_private_bytes()` 兼容 Windows `FILE_FLAG_DELETE_ON_CLOSE` 角色凭据。
+  4. `scripts/ops/yoao_host.py` 与 `apps/media/src/yoao_media_images_runtime/{worker,original_storage,ordinary_original}.py`：启用 Windows 桌面 `storage-gateway`，使用匿名管道替代 Windows 受限角色下 `WinError 5` 的 asyncio 命名管道并修复临时目录 DACL 继承。
+- **3 组交替配对全栈实测**（真实 PG16 + RustFS 1.1.0 + Garnet + `storage-gateway` Native Pyramids + API + 8 组 Worker + Beat + Runner + 4096×4096 PNG 上传 + 真实 COCO ZIP + 768 B WebP 瓦片 + 总计 600 次重载探测〔每模式 300 次，每队列每轮 50 次〕+ 空闲排空 + 对账重唤醒）：
+
+| 指标                                    | `--compact`（常驻） |                                                                        `--compact --on-demand` | 对比 / 门禁                                                       |
+| --------------------------------------- | ------------------: | ---------------------------------------------------------------------------------------------: | ----------------------------------------------------------------- |
+| 冷启动耗时                              |              56.6 s |                                                                                         54.4 s | -2.2 s                                                            |
+| 稳定空闲进程数                          |                  39 |                                                                                             33 | -6（`export`、`image-pyramid` 休眠）                              |
+| 稳定空闲 RSS                            |        4,439.95 MiB |                                                                                   3,727.32 MiB | **-712.63 MiB（-16.1%）— 通过**                                   |
+| 峰值 RSS                                |        4,721.42 MiB |                                                                                   4,602.42 MiB | -119.00 MiB                                                       |
+| `gpu.control` 重载 p95                  |         4,541.75 ms |                                                                                    3,910.38 ms | **`0.861× <= 1.10×`（通过比值；绝对值偏高）**                     |
+| `jobs.recovery` 重载 p95                |         2,904.24 ms |                                                                                    2,971.61 ms | **`1.023× <= 1.10×`（0 过期；单次最高 3,067 ms，贴近 5 s 上限）** |
+| 探测错误 / 空闲排空 / 重唤醒 / 逆序退出 |  0 错 / — / — / 3/3 | 0 错 / 3/3（排空后 4,067 MiB）/ 3/3（对账重唤醒 17.81 s，首导出 23.91 s，首瓦片 26.44 s）/ 3/3 | **比值与稳定性通过；生产启用前需压低 Windows 绝对延迟**           |
+
+### D1c / D1d / D1e 实机闭环（RTX 4090 物理显存交接与免 ZIP 冻结）
+
+- **修复的 4 项 Windows 训练执行器缺陷**：`apps/training-executor/training_executor/files.py`（`sync_directory` 去除 `os.O_DIRECTORY`）、`apps/training-executor/training_executor/worker.py`（`control_url` 在 Windows 改用 `os_primitives.read_private_bytes` 强制校验所有者与私有 DACL）、`apps/training-executor/training_executor/process_identity.py`（守护 `os.getpgid`/`SIGKILL`）、`apps/api/app/services/training_dataset_local_view.py` 与 `apps/training-executor/training_executor/local_dataset_view.py`（`_sync_dir` 改用 `yoao_native.fsync_path`）。`test_slot_state_isolation.py`、`test_local_dataset_view.py`、`test_device_detection.py` **14/14 passed**；`test_gpu_training_handoff.py`（API + Inference）**10/10 passed**。
+- **D1d + D1e 实机验证**：`yoao-host.exe grants` 授中文目录（`rev=1`）-> `yoao_filesystem_read.stage_content` -> `verified_media_input`（`proc_self_fd_used=false`、`pyvips [256, 128]`、`ffprobe ok`、S3 原图拷贝 `0 B`）-> `relocate`（`rev=2`）-> `revoke`；`build_local_frozen_view` 首次 `dedup_copy=3 (471 B)`、二次 `reused_immutable=3 (0 B)`，改写与删除原图后执行器连续 2 次加载（含中断恢复）全程 `zip_builds=0 / zip_downloads=0 / zip_extracts=0`。
+- **D1c 物理 RTX 4090 单卡交接探针实测**（裸 `nvcuda.dll` `cuMemAlloc` 进程 + `taskkill` + `nvidia-smi` + `GPUTrainingHandoffCoordinator` + `JsonFileHandoffStateStore`；验证物理显存独占、排空与状态机，不代替真实 PyTorch 权重冷恢复耗时）：
+  - 正常交接：基线显存 `1,179 MiB` -> 受管推理探针（`PID 23072`）占显存至 `1,771 MiB` -> 抢占排空 **`326.45 ms`**（`nvidia-smi` 进程归零，显存回落 `1,179 MiB`）-> 训练期间新推理被 `gpu_training_preempted` 拦截 -> 独占 CUDA 训练探针（`PID 23568`，显存 `2,027 MiB`，**0 次物理重叠**）-> 证实退出后 **`1,355.14 ms`** 恢复受管推理探针（`PID 8732`，显存 `1,771 MiB`）。
+  - 崩溃跳过升级：强杀训练进程且期间实例升级 `rev-2`，恢复证实退出后 `restored=[] / skipped={"backend-1": "upgraded"}`。
+  - 外部冲突零误杀：未受管外部 CUDA 进程（`PID 15728`）在卡时返回 `external_conflict`，外部进程存活（`miskills=0`）。
+
+### D4a-3 交互式会话 RTX 4090 视频硬解与保守回退实测
+
+在 Windows 11 交互式桌面会话直启 Electron `35.7.5`（`@yoao/desktop` 5 文件 **35/35 passed**）：
+
+- **硬件模式**（`d3d11-mediafoundation`，`crossOriginIsolated=true`、`SharedArrayBuffer=true`、`video_decode=enabled`、`webgl2=enabled`、`webgpu=enabled`）：WebGL2 命中 `ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (0x00002684) Direct3D11 vs_5_0 ps_5_0, D3D11)` 且 `contextLossRecovered=true`；WebGPU 命中 `nvidia / lovelace`；4 路 36 帧/1.2 s 短片全部通过 `ffmpeg -hwaccel d3d11va` 与浏览器硬件解码（`powerEfficient=true, ok=true`；注：因短片 `callbackFrames` 为 1–2，下方 p95 为极小样本且 4K/HEVC 冷启掉帧偏高，后续需长片复测）：
+  - `1080p_h264`：36/0 掉帧（`callbackFrames=2`），呈现延迟 p95 `6.81 ms`，增强 p95 `0.44 ms`
+  - `4k_h264`：36/23 掉帧（63.9%，`callbackFrames=1`），呈现延迟 p95 `6.64 ms`，增强 p95 `0.11 ms`
+  - `1080p_hevc`：36/17 掉帧（47.2%，`callbackFrames=1`），呈现延迟 p95 `6.27 ms`，增强 p95 `0.53 ms`
+  - `4k_hevc`：36/11 掉帧（30.6%，`callbackFrames=1`），呈现延迟 p95 `6.43 ms`，增强 p95 `0.10 ms`
+- **保守回退验证**：通过预写 `graphics-profile.json`（`mode="conservative", consecutiveCrashes=2`；未实注 2 次真实 GPU 崩溃事件）启动 Electron，验证保守开关（`--disable-gpu-compositing --disable-accelerated-video-decode --use-angle=swiftshader`）生效：`video_decode=disabled_software`、`SwiftShader driver`、`contextLossRecovered=true`、软解 H.264 正常（`1080p_h264` 0 掉帧，`4k_h264` 33/36 掉帧）、HEVC 诚实返回 `media_err_4`，无黑屏循环。
+
+### D4b：Windows x64 -> Linux RTX 4060 跨机实机验收
+
+通过生产 `paramiko` 模块（`remote_compute_nodes.py` + `plugin_ssh_deployer.py` + `remote_sleep_recovery.py`）从 `DESKTOP-6FD20R2` 直连 `dell`（`100.67.96.60`，`GPU-58863733-f399-e302-3980-de3a0ead6df1` RTX 4060）：
+
+- 真实 `probe_ssh_host_fingerprint` 返回 `ssh-ed25519` `SHA256:qqfdOdDh1D9X5E1cFreaK4GMhvvzmL+7G/wUkAP3Mi0`，`_StrictFingerprintPolicy` 拦截伪造指纹（`mismatch_blocked=true`）；`probe_remote_platform` 与 `probe_remote_training_gpus` 实测命中 `linux/x86_64` 与 RTX 4060 UUID。
+- 跨机合成探针验证：空目录写入资产清单探针；`98,304 B` 冻结数据占位块首次 SFTP 传输、二次命中远端缓存 **`0 B`**；`dell` RTX 4060 离线 `torch 2.10.0+cu128` 运行合成 `Linear(1,1)`（`y=3x+1.5`）收敛（`init_loss 7.164199 -> final_loss 0.0`）；纯函数 `reconcile_wake_attempt` 对账返回 `resume_artifact_transfer`（`auto_restart_training=false, dataset_retransfer_bytes=0, stale_action=ignored_stale_attempt, offline_blocks_local_annotation=false`）；SFTP 拉回 `231 B` 权重 JSON 至 Windows 核对 SHA-256 一致且代入计算 `w*2+b = 7.5 == 7.5`（非物理笔记本休眠与完整训练器镜像），临时密钥与目录全部清理。
+
+## 后续收口复验（2026-12-27 v2）
+
+### 1. 已发布 `yoao-plugin-sdk` 锁定包实装与 Windows 路径修复
+
+- 上游 `YOAO-Labs/Plugin-SDK` 发布 `v0.1.0-rc.20261227`（对齐平台 `mps` 契约且无顶层 `fcntl` 导入；`manifest.json` SHA-256 `9b977a5b528a03489336bd5d41da0f572315b62030da06c32886a4daa91c3d51`，`yoao_plugin_sdk-0.1.0-py3-none-any.whl` SHA-256 `f39e659de7aa3ba3d29f0f97228e701cf3ed27a4909532eec41c7310e37d14bc`）。同步更新 `scripts/ci/fetch-python-artifacts.py`、`packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock`（四份 Python 项目 `uv lock --check --offline` 全通过），并修复 `fetch-python-artifacts.py` 在 Windows 下将 `C:\...` 盘符误判为 URL scheme `"c"` 的缺陷。
+- 在 `win` 离线重装精确 SHA-256 对应 wheel（`uv pip install --offline --no-index --no-deps --no-cache --reinstall`）后实测：`Plugin-SDK` 仓 `test_managed_model_store.py` 全部 8 项（含 NTFS 共享只读权重）+ 本仓 `test_plugin_receipt.py` / `test_plugin_offline_recovery.py` / `test_plugin_uv.py` / `test_plugin_artifact_cache.py` 38 passed / 4 POSIX skipped，合计 **46 passed, 4 skipped（0 failed，零 `fcntl` 错误）**，`test_fetch_python_artifacts.py` **7/7 passed**。
+
+### 2. D3b-2 温热 Job 进程池与 25 ms 轮询优化重测（v2）
+
+- **根因与修复**：上轮 v1 绝对尾延迟 `2.90–4.54 s` 来自 `windows_pool.py` 每任务冷启 `python.exe` + 重导 Celery（约 2.5–3.5 s）与 `windows_queue.py` 100 ms 轮询。在 `windows_job.py` 新增 `active_process_count()`，`windows_pool.py` 改为**仅在严格干净完成且未触发软超时信号时**（`outcome[0] == 0`、`not soft_triggered`、`job.active_process_count() == 1` 无残留孙进程、`tasks_run < 64`、20 s 空闲自动过期）复用 Job Object 隔离子进程，任意取消/软硬超时（含已捕获软超时）/失败/强杀/残留子进程立即 `job.stop()` 销毁整棵 Job 树；`windows_queue.py` 轮询间隔降至 `25 ms`（注：空闲活动消费组 Garnet Lua `EVAL` 轮询频次相应提高 4×，单组最高约 40 次/秒）。
+- **隔离不变量复验**：在可丢弃 PG16 + Garnet `2.2.15` 上完整执行 `tests/native_queue_delivery.py`、`tests/test_celery_app.py`、`tests/test_worker_signals.py` 与 `tests/native_task_pool.py`，取消、软硬超时、吞异常、阻塞原生调用、1 GiB Job 内存上限、强杀与重启全部通过（退出码 0）。
+- **v2 3 组全栈交替配对实测**（同配置：PG16 + RustFS 1.1.0 + Garnet `2.2.15` + `storage-gateway` + API + 8 组 Worker + Beat + Runner + 4096×4096 PNG + COCO ZIP + 768 B WebP 瓦片 + 共 600 次重载探测）：
+
+| 指标                           | `--compact`（常驻中位数） | `--compact --on-demand`（按需中位数） | 对比 / 门禁（对比 v1 基线）                                                                                                                                       |
+| ------------------------------ | ------------------------: | ------------------------------------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 冷启动耗时                     |                   59.97 s |                               52.65 s | -7.32 s                                                                                                                                                           |
+| 稳定空闲进程数                 |                        39 |                                    33 | -6（`export`、`image-pyramid` 休眠）                                                                                                                              |
+| 稳定空闲 RSS                   |              4,421.28 MiB |                          3,741.75 MiB | **-679.53 MiB（-15.4%）— 通过**                                                                                                                                   |
+| 峰值 RSS                       |              5,469.48 MiB |                          4,868.10 MiB | -601.38 MiB（注：较冷启 v1 增加 `+748.06 / +265.68 MiB`，系温槽驻留开销）                                                                                         |
+| `gpu.control` 重载 p50 / p95   |  27.91 ms / **967.45 ms** |              25.09 ms / **969.85 ms** | **`1.002× <= 1.10×`（同模式较 v1 `4,541.75 / 3,910.38 ms` 加速 `4.69× / 4.03×`）**                                                                                |
+| `jobs.recovery` 重载 p50 / p95 |  35.14 ms / **971.58 ms** |            36.14 ms / **1,027.42 ms** | **`1.057× <= 1.10×`（同模式较 v1 `2,904.24 / 2,971.61 ms` 加速 `2.99× / 2.89×`；中位距 5 s 线 `4.87×` / 单轮最高 `1,160.19 ms` 仍具 `4.31×` 余量）**              |
+| 首导出 / 首瓦片 / 对账重唤醒   |     10.24 s / 11.47 s / — |           21.81 s / 22.94 s / 16.27 s | 0 错 / 0 过期 / 3/3 空闲排空（排空后 `4,331.0 MiB`：含 v1 已有约 `340 MiB` 负载后基线增量与 v2 温槽 `+263.98 MiB` 增量，未额外静置 >20 s 复测回落）/ 3/3 逆序退出 |
+
+### 3. D4a-3 可见窗口 5 秒 0 掉帧与真实 2 次 GPU 崩溃自重启实测（v2）
+
+- **根因与修复**：证实上轮短片 30.6–63.9% 掉帧系 `--smoke-check` 创建隐藏窗口触发 Chromium 1 Hz VSync 限帧，且 `getGraphicsProfile` 在 GPU 进程就绪前同步读取 `app.getGPUFeatureStatus()`。在 `apps/desktop/src/main/index.ts` 新增 `--smoke-show-window` 并在读取状态前带 2 秒超时 `await app.getGPUInfo("basic")`（`@yoao/desktop` 5 文件 **35/35 passed**）。
+- **交互式会话 RTX 4090 可见窗口 5.0 秒（150 帧）独立 `<video>` + 2D 滤镜探针实测**（合成 `testsrc2` MP4，非完整 `apps/web` 工作台播放器；`d3d11-mediafoundation`、`crossOriginIsolated=true`、`SharedArrayBuffer=true`、WebGL2 `Direct3D11` `contextLossRecovered=true`、WebGPU `nvidia / lovelace`、`video_decode=enabled`、`gpu_compositing=enabled`）：
+
+| 视频流       | 分辨率    | 回调帧 / 总帧 / 掉帧 |   掉帧率 | VSync 呈现余量 p95 | 增强处理 p95 | 硬件解码证据                                                                  |
+| ------------ | --------- | -------------------: | -------: | -----------------: | -----------: | ----------------------------------------------------------------------------- |
+| `1080p_h264` | 1920×1080 |    150 / 150 / **0** | **0.0%** |            6.87 ms |      1.05 ms | `video_decode=enabled` + `powerEfficient=true` + `ffmpeg -hwaccel d3d11va OK` |
+| `4k_h264`    | 3840×2160 |    150 / 150 / **0** | **0.0%** |            6.87 ms |      0.97 ms | `video_decode=enabled` + `powerEfficient=true` + `ffmpeg -hwaccel d3d11va OK` |
+| `1080p_hevc` | 1920×1080 |    150 / 150 / **0** | **0.0%** |            6.87 ms |      1.20 ms | `video_decode=enabled` + `powerEfficient=true` + `ffmpeg -hwaccel d3d11va OK` |
+| `4k_hevc`    | 3840×2160 |    150 / 150 / **0** | **0.0%** |            6.88 ms |      1.30 ms | `video_decode=enabled` + `powerEfficient=true` + `ffmpeg -hwaccel d3d11va OK` |
+
+- **真实 2 次 GPU 崩溃自动持久化与自重启**（`preseeded=false`，不预写 `graphics-profile.json`；本探针使用桩宿主进程，且第 2 次崩溃按设计立即 `app.relaunch(); app.exit(0)` 快速故障转移，未走 `yoao-host` 完整停机流程）：连续强杀 Chromium GPU 子进程 PID `8720` 与 `14584` -> `GpuProfileStore` 实测依次落盘 `consecutiveCrashes: 1 (hardware)` -> `mode: "conservative" (consecutiveCrashes: 2, lastCrashReason: "killed")` -> 主进程自动 `app.relaunch()` 后以 `SwiftShader driver`（`videoDecode=disabled_software`、`gpuCompositing=disabled_software`、`crossOriginIsolated=true`）稳定渲染且 `no_crash_loop=true`。
+
+### 4. D4b：真实生产 `plugin_ssh_deployer.run_remote_prepare_assets` 空目录跨机实测
+
+- 从 `DESKTOP-6FD20R2` 通过生产 `connect_pinned_ssh` + 严格主机指纹直连 `dell`（`100.67.96.60`），确认 `$HOME/.local/share/yoao/plugins/instances/<inst_id>` 初始不存在（`empty_before=true`）：
+  - **拒绝 shell 命令**：传入 `["sh", "-c", "..."]` 被 `run_remote_prepare_assets` 抛出 `SshDeployError` 拦截（`shell_command_rejected=true`）。
+  - **一次性安全容器准备资产**（直接传入 `prepare_assets_command`，未覆盖 OCI label 提取与真实模型权重下载）：以固定摘要镜像 `alpine@sha256:5b10f432...`（`image_id=sha256:3cb067ea...`）与非 shell 命令 `["cp", "/etc/alpine-release", "/var/lib/yoao-plugin/prepared.marker"]` 执行真实 `run_remote_prepare_assets`（`--rm --cap-drop ALL --security-opt no-new-privileges:true --user <uid>:<gid>`），耗时 **`1,087.04 ms`**，SFTP 核验写入 `prepared.marker`（`3.23.4`，`7 B`，SHA-256 `add833ba...`）、临时 `.prepare-assets-*` 自动回收（`temp_work_dir_cleaned=true`），随后调用 `remove_remote_instance_state` 清空远端实例目录（`remote_state_cleaned=true`），外层包装脚本 `trap` 同步清除临时 SSH 密钥。

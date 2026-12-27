@@ -52,7 +52,9 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
-- Windows 个人桌面版新增可选的 Celery 独立进程池，支持按任务强制取消、软超时、硬超时和进程树内存上限。任务可捕获软超时并清理资源；若仍未退出，到达已配置的硬期限后会终止整个任务进程树。
+- Windows 个人桌面版新增基于 Windows AppContainer 的格式适配器离线沙箱（低完整性、未提升令牌、管理员组仅拒绝、挂起入 Job Object、仅放行作业只读/输出目录且阻断外网与回环通信），支持官方与第三方格式插件按作业安全运行，隔离不可用时严格拒绝降级。
+- 桌面版 `export` 与 `image-pyramid` 专用 Worker 组接入生产按需唤醒、FastAPI 后台队列深度对账与 Celery 空闲排空退出机制（每服务独立沙箱槽位），并在三端完成满载对照验收：Linux x86_64 与 Windows x64（配合温热 Job 进程池与 25 ms 队列轮询优化）均通过 110% 尾部延迟门禁，macOS arm64 按拒收条款保留常驻 `--compact` 默认策略。
+- Windows 个人桌面版新增可选的 Celery 独立进程池，支持按任务强制取消、软超时、硬超时和进程树内存上限，并仅在严格干净退出、未触发软超时且零残留子进程时复热 Job Object 槽位（带 20 秒空闲自动过期与 25 ms 队列轮询），将重载下任务尾延迟降低约 2.9–4.7 倍而不放宽隔离边界。
 
 - `pnpm dev:worktree` 新增面向 Agent 与自动化的 CLI 能力：`up --detach --json` 后台就绪返回、`status [--all] --json` 本地快速状态查询、`logs [--service <name>] [--lines <n>] [--follow] [--json]` 脱敏日志查看、`cleanup-scenario --mode e2e` 手动筛选验收清理，以及全命令 `--json` 结构化错误/结果信封；`dev`/`test` 模式默认优先使用宿主机 `redis-server`（可通过 `--redis-backend native|docker` 切换），`test` 模式改为按需创建 Docker MinIO `fixture-store`（可通过 `--with-fixture-store` 显式开启）。
 - 新增统一本地开发环境引导命令 `pnpm setup` / `pnpm setup:check` / `pnpm setup:compose`（`scripts/dev-bootstrap.py`）与宿主机启停快捷命令（`pnpm dev:up` / `dev:status` / `dev:logs` / `dev:down`）：默认采用无 Docker 的本机直连模式（`--mode host`），自动校验前置工具、初始化 `TrackEval` 与 `Plugin-SDK` wheel、对齐 Python 3.12 同步 API/SDK 环境、初始化密钥与 6 个 PostgreSQL 受限角色、复用 `scripts.bootstrap_admin` 幂等注入默认本地超管（`admin` / `123456`，支持 `ADMIN_*` / `--skip-admin` 且与 `bootstrap_admin.py` 及 `seed.py` 兼容）并生成 `yoao-host.py` 配置；同时支持 `--mode compose` 兼容 Docker Compose 开发栈。
@@ -61,6 +63,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
+- 将推理插件运行时依赖 `yoao-plugin-sdk` 锁定至上游 `YOAO-Labs/Plugin-SDK` 预发布版 `v0.1.0-rc.20261227`（同步 `scripts/ci/fetch-python-artifacts.py`、`packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock`），对齐 Apple Silicon `mps` 清单契约并解除 Windows 平台受管模型存储的 `fcntl` 导入阻断。
 - 全量将默认对象存储容器与 CI 镜像从已停止维护的 MinIO 切换为 Apache-2.0 许可的 RustFS（固定摘要 `docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620`，`v1.1.0`）：`docker-compose.yml`、`docker-compose.prod.yml`、`infra/compose/docker-compose.hostvols.yml`、`infra/docker/nginx.conf` 与 `pnpm setup:compose` 均默认启用 `rustfs` 服务与独立命名卷 `rustfsdata`（`S3_DATA_DIR`，避免误挂不兼容的旧 `miniodata` 数据目录）；CI 与发布候选验证（`CI / S3`、`scripts/ci_s3_image.py`、`.github/e2e-s3.yml`、`.github/actions/start-test-s3`）及隔离夹具（`scripts/fixture_store.py`、`scripts/run_raster_fault_e2e.py`、`apps/api/tests/test_asset_cleanup_worker.py`）改用 RustFS 镜像与随附的 `rc` 管理客户端（保留 `mc` 回退），同时继续兼容任意标准 S3 后端。
 - 将平台通用对象存储环境变量从 `MINIO_*` 统一切换为 `S3_*`（`S3_ENDPOINT`、`S3_ENDPOINT_DOCKER`、`S3_USE_SSL`、`S3_PUBLIC_URL`、`S3_PROXY_TARGET`、`S3_ACCESS_KEY`、`S3_SECRET_KEY` 及各桶变量 `S3_BUCKET`、`S3_BUCKET_ANNOTATIONS`、`S3_DATASETS_BUCKET`、`S3_BUG_REPORTS_BUCKET`、`S3_MEDIA_CACHE_BUCKET`、`S3_AUDIT_ARCHIVE_BUCKET`、`S3_IMPORT_BUCKET`、`S3_EXPORT_BUCKET`、`S3_AVATARS_BUCKET`、`S3_TRAINING_BUCKET`、`S3_INPUTS_BUCKET`），并同步将后端 `Settings` 对应字段由 `settings.minio_*` 重命名为 `settings.s3_*`；不保留旧 `MINIO_*` 应用环境变量回退（仅保留 MinIO 容器自身使用的 `MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD`、`MINIO_DATA_DIR`），存量 `.env` 升级时需将 `MINIO_*` 键名替换为 `S3_*`。
 - 将 `infra/systemd/` 下 9 个历史 `aap-*` 单元与模板统一重命名为 `yoao-*`（`yoao-development-*`、`yoao-production-health.{service,timer}`），并将 `docker-compose.lan-prod.yml`（及 4 个叠加文件、`scripts/ops/production-health-recover.py`）的默认项目名、镜像名与环境变量从 `aap-production` / `AAP_{IMAGE_TAG,SHARED_NETWORK,PRODUCTION_STATE_DIR}` 统一切换为 `yoao-production` / `YOAO_*`；存量机升级前须先停用旧 `aap-*` systemd 单元并按需迁移或重建 `yoao-production` 命名卷。
@@ -343,6 +346,11 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 修复 Windows 媒体工作进程在受限内存 Job Object 中读取小文件时因按最大上限预分配缓冲区引发 `MemoryError` 的问题，并补齐 Windows/macOS 系统 sRGB ICC 色彩配置文件定位与桌面 `storage-gateway` 角色凭据读取。
+- 修复 Windows 环境下训练执行器在目录刷盘、私有槽位环境文件读取、进程身份检查与本机只读冻结视图构建时依赖 POSIX 专属接口导致失败的问题。
+- 修复 `scripts/ci/fetch-python-artifacts.py` 在 Windows 下误将本地盘符路径识别为非法 URL scheme 的问题。
+- 修复 Linux NVIDIA 环境下桌面壳因默认传入 `--use-angle=vulkan` 导致 WebGL2 不可用的问题（调整为 `--use-angle=gl`、`Vulkan,VaapiVideoDecodeLinuxGL` 与 `--enable-unsafe-webgpu`），并修复 `getGraphicsProfile()` 在 GPU 进程就绪前读取状态的竞态。
+- 清理个人版前端在搜索框、项目列表、筛选面板与项目设置中残留的团队文案（如成员、待审核、审计追溯与批次分派提示），保持团队版原有功能与文案不变。
 - 修复 Windows 个人桌面版在中文路径下迁移、执行后台任务和读取离线包可能失败的问题。内置服务退出后清除本次交付的临时凭据。
 - 修复 Windows 个人桌面版因后台进程无法写入临时目录而导致训练数据冻结失败的问题。
 - 修复图片上传等请求的预签名参数可能出现在 API 访问日志和上游请求日志中的问题。

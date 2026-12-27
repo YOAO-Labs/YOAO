@@ -79,9 +79,14 @@
 
 ### 按需唤醒
 
-- 三端以 `on_demand=True` 导出计划，`up` 启动 12 个服务，只有 `export`、`image-pyramid` 两组休眠。真实导出入队后，从验收进程并发调用六次 `OnDemandWorkerWakeClient.notify_enqueue`，一次 `started`、五次 `already_active`，同一 PID；导出产物通过上述 COCO 检查。
-- 金字塔组在零待办时保持休眠。向该队列发送带唯一参数的任务，不发通知，读取真实队列深度后显式调用 `reconcile_service`，核对回值。唤醒后验证 8 组实际订阅、全部 12 个队列、唯一 Beat、恢复任务、Runner、逆序退出和重启回读。
-- **不切换默认模式。** 这次由验收进程主动通知与对账，未证明生产发布方自动唤醒、空闲排空退出或真实首张瓦片生成。未取得同负载的稳定内存、冷启动、控制与恢复队列 p95 对照。未证明恢复任务在重载下均未过期。
+- **生产接线**：已完成生产链路接线，无需人工显式调用唤醒客户端。`apps/api/app/workers/celery_app.py` 经 `after_task_publish` 触发 `OnDemandPublisherWakeDispatcher` 唤醒 `export` 与 `image-pyramid`；FastAPI lifespan 后台周期运行 `OnDemandQueueReconciler` 兜底丢通知与重投；`yoao-host` 为每个按需服务分配独立沙箱槽位目录（`state_dir/slots/<service>/{state,wake}`）并修复退出竞态；Celery 消费端经 `OnDemandIdleDrainStep`（POSIX `asynloop` + Windows `synloop`）在空闲窗口排空并温和退出。单测与生命周期测试 Mac 35/35、`dell` 35/35、`win` 33/33（2 项 POSIX 跳过）全部通过。
+- **三端全栈交替配对对照**（真实 PG16 + RustFS 1.1.0 + Valkey/Garnet + `storage-gateway` Native Pyramids + API + 8 组 Worker + Beat + Runner + 4096×4096 PNG 上传 + COCO ZIP + 768 B WebP 瓦片 + 重载控制/恢复探测 + 空闲排空 + 对账重唤醒）：
+
+| 平台                   | 配对轮次                                |                               空闲 RSS（常驻 -> 按需） |                           `gpu.control` p95 比值 |                           `jobs.recovery` p95 比值 | 错误 / 过期 | 结论（110% 门禁）                                                                             |
+| ---------------------- | --------------------------------------- | -----------------------------------------------------: | -----------------------------------------------: | -------------------------------------------------: | ----------- | --------------------------------------------------------------------------------------------- |
+| Linux x86_64（`dell`） | 5 对（10 次，每队列 20 探针）           | `7,056.16 -> 5,817.85 MiB`（`-1,238.31 MiB / -17.5%`） |                      `0.992×`（62.25->61.74 ms） |                          `1.017×`（6.91->7.03 ms） | 0 / 0       | **通过（可启用按需）**                                                                        |
+| Windows x64（`win`）   | 3 对（6 次，每队列 50 探针；温热池 v2） |   `4,421.28 -> 3,741.75 MiB`（`-679.53 MiB / -15.4%`） | `1.002×`（967.45->969.85 ms，按需 p50 25.09 ms） | `1.057×`（971.58->1,027.42 ms，按需 p50 36.14 ms） | 0 / 0       | **通过（同模式较冷启 v1 提速 `4.03–4.69×` / `2.89–2.99×`，距 5 s 线留出 `4.31–4.87×` 余量）** |
+| macOS arm64（本机）    | 3 轮×5 对（30 次；下为主交替轮）        |   `4,391.94 -> 3,649.19 MiB`（`-742.75 MiB / -16.9%`） |             `1.227×`（另两轮 `1.094×`/`1.107×`） |               `1.227×`（另两轮 `1.313×`/`1.170×`） | 0 / 0       | **按条款保留 D3b-1 常驻默认**                                                                 |
 
 ### 计算与团队版边界
 
@@ -122,9 +127,9 @@
 - 分别在 `apps/api`、`apps/training-executor`、`apps/inference`（加 `--extra runtime`）以 `uv sync --frozen --offline --no-dev --no-editable` 安装到新的中文空格路径，另装本机原生 wheel。先按锁文件在独立环境补齐 Linux 的 `asyncpg` 与 Windows 的 `pillow` 缓存，未把下载过程算作离线验收。
 - API 项目在锁文件中为 `virtual`。另将 `app`、资源及 Runner 脚本放入临时环境，在仓库外以隔离模式执行。三端各加载 56 个 Worker 模块，识别 101 个已注册任务；执行 Runner `--help`、掩码 RLE 往返和 DuckDB 关库重开。训练与推理环境分别导入执行器、预览、文件和插件处理，以及 GPU 调度和管理模块。未发现 editable 安装。此项依赖预备缓存和现有 CPython，未验证无开发工具的干净安装或物理断网。
 - 用指向本地 wheel 的真实锁文件离线创建插件环境，从 `bin/python` 或 `Scripts\python.exe` 导入扩展；同锁复用，换用无效锁后原环境和标记未被替换。Windows 的执行隔离仍未放行。
-- **正式依赖阻断**：锁定的 `yoao_plugin_sdk` wheel（SHA-256 `c9dc5fc71b05b92852fbdde0d128cef0a3a1685c86421254c4764f33222b6e75`）在 `managed_models.py` 顶层导入 `fcntl`。使用该制品的回执、离线恢复和运行时证据测试在 Mac、Linux 各通过 17 项，Windows 通过 16 项，发布证据安装测试在导入时失败。
-- **候选包**：从独立 Plugin-SDK 工作区和本仓库分别构建 wheel，SHA-256 为 `c74e21a80d69e805a8f4d3d608f4bb5d22e865cc02291a82ab88cf0a60213fd8` 和 `610aef19cd04ddc5b9c5fc0e8b1f043c657a89b647450578b526808fc1fc8b87`。三端安装后各通过 8 项受管模型测试，覆盖安装、共享只读权重、损坏检测和修复。回执、恢复、运行时证据和 uv 合并测试 Mac、Linux 各 32 项通过，Windows 28 项通过、4 项 POSIX 专项跳过。未修改官方清单、已发布 wheel 或依赖摘要。
-- 下表是本次与候选包配套测试的原生扩展，区别于上方早期文件原语专项。摘要标识具体构建，不作可复现构建或发行签名证明。
+- **早期正式依赖阻断（已修复）**：旧锁定 `yoao_plugin_sdk` wheel（SHA-256 `c9dc5fc71b05b92852fbdde0d128cef0a3a1685c86421254c4764f33222b6e75`）在 `managed_models.py` 顶层导入 `fcntl`，导致 Windows 导入失败。
+- **上游已发布锁定包与三端实装复验**：上游 `YOAO-Labs/Plugin-SDK` 已提交 `2598fc9`（对齐平台 `mps` 契约）并发布预发布版 `v0.1.0-rc.20261227`（`manifest.json` SHA-256 `9b977a5b528a03489336bd5d41da0f572315b62030da06c32886a4daa91c3d51`，`yoao_plugin_sdk-0.1.0-py3-none-any.whl` SHA-256 `f39e659de7aa3ba3d29f0f97228e701cf3ed27a4909532eec41c7310e37d14bc`）。同步更新 `scripts/ci/fetch-python-artifacts.py`（并修复 Windows 盘符路径解析）、`packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock`（四份 Python 工程 `uv lock --check --offline` 全通过），三端以精确 SHA-256 离线重装后复测 `test_managed_model_store.py`（全部 8 项含 NTFS 只读共享权重）+ `test_plugin_receipt.py` + `test_plugin_offline_recovery.py` + `test_plugin_uv.py` + `test_plugin_artifact_cache.py` + `test_fetch_python_artifacts.py`：**Mac 43/43 + 7/7、Linux `dell` 43/43 + 7/7、Windows `win` 46 passed / 4 POSIX skipped + 7/7（零失败、零 `fcntl` 报错）**。
+- 下表保留早期候选包联测时配套的原生扩展摘要，不作可复现构建或发行签名证明。
 
 | 平台 | 字节数 | `yoao_native` SHA-256                                              |
 | ---- | -----: | ------------------------------------------------------------------ |

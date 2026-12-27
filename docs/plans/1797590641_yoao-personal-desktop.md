@@ -1,11 +1,11 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: **三端开发机已验证 14 个服务联合启停、作业恢复、标注重开、COCO 导出和重启回读。Windows 内置角色已在受限进程运行，使用候选 Plugin-SDK；正式锁定包仍无法在 Windows 导入。按需调度尚未达到切换条件，普通用户安装、完整桌面流程和发行验收未完成。**
+> Status: **三端开发机已完成 `YOAO-Labs/Plugin-SDK` 预发布版 `v0.1.0-rc.20261227`（对齐 `mps` 契约并移除 Windows `fcntl` 阻断）发布与三端实装验收、D3b-2 生产按需调度接入与同机满载对照（Linux x86_64 与经温热进程池优化的 Windows x64 均通过 110% 门禁，Windows `jobs.recovery` p95 降至 ~1.0 s〔较 5 s 过期线留出 `4.31–4.87×` / `3.84–3.97 s` 余量〕；macOS arm64 空闲降 742.75 MiB 但重载 p95 为 1.227×，按门禁保留 D3b-1 常驻默认）、D1a-3 Windows AppContainer 格式适配器沙箱闭环、D1d/D1e 三端实机原图直读与免 ZIP 冻结复用、Windows RTX 4090 物理显存 D1c 单卡交接、D2b 个人版界面清理与团队版不退化实机验证、可见窗口 5 秒 150 帧视频解码与真实 2 次 GPU 崩溃自重启保守回退（macOS 与 Windows 4 路 H.264/HEVC、Linux 1080p/4K H.264 均 0 掉帧，Linux RTX 4060 Xorg `:0` 硬件 WebGPU 已启用；Linux 缺 `nvidia-vaapi-driver` 故 `powerEfficient=false` 且 HEVC 为 `media_err_4`），以及 Windows -> Linux RTX 4060 跨机 D4b 闭环（含真实生产 `run_remote_prepare_assets` 空目录容器实测）。剩余外部发布阻断：Windows 干净普通用户账户验收、Windows 本机 RTX 4090 PyTorch CUDA 小训实跑（本机已核实可连 `download.pytorch.org` 但尚未在本地缓存/执行 PyTorch CUDA 轮包训练）、`Plugin-SDK` 正式版转正，以及三端代码签名/公证/可重定位发行依赖。**
 >
-> - [平台无关证据](evidence/1797590641_yoao-personal-desktop/platform-agnostic.md) · [D3a 三端制品矩阵](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md)。本轮基于同一 `dev` 提交和工作区补丁，按平台记录实测范围，不把既有桌面壳、便携包结果当作当前整栈复验。
-> - [macOS arm64（本机）](evidence/1797590641_yoao-personal-desktop/macos-arm64.md)：已复验原生 wheel、Valkey、`prefork` Worker 和 Beat。保留既有本地 DMG 验收；发行依赖重定位、Developer ID 签名公证与大样本验证尚未完成。
-> - [Linux x86_64（`dell`）](evidence/1797590641_yoao-personal-desktop/linux-x86_64.md)：已复验原生 wheel、Valkey、`prefork` Worker 和 Beat。发布后立即停机、结果回收期间停机和重新打开调度文件均通过。
-> - [Windows x64（`win`）](evidence/1797590641_yoao-personal-desktop/windows-x64.md)：SSH 父进程为提升权限会话。受管迁移、8 组 Worker、Beat 和 Runner 在独立角色下运行。Runner 只连控制面，不放行容器、未隔离的 uv 执行或第三方格式适配器。
+> - [平台无关证据](evidence/1797590641_yoao-personal-desktop/platform-agnostic.md) · [D3a 三端制品矩阵](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md)。三端源码与 Rust/Python/Web/Electron 补丁已对齐；全仓 `cargo clippy --locked --offline -- -D warnings` 三端 0 警告；已发布 `yoao-plugin-sdk`（`v0.1.0-rc.20261227`，SHA-256 `f39e659d...`）三端实装全绿。
+> - [macOS arm64（本机）](evidence/1797590641_yoao-personal-desktop/macos-arm64.md)：已完成 D1a/D1b/D1c/D1d/D1e/D2a/D2b/D2c/D3a/D3b-1/D4a/D4b/D4c 本地闭环与 Electron 35 界面实机验收（可见窗口 5 秒 4 路 1080p/4K H.264/HEVC 全部 `150/150` 帧 0 掉帧，真实 2 次 GPU 崩溃自动持久化重启至 SwiftShader）；D3b-2 30 轮满载实测保留 D3b-1 常驻默认。发行依赖重定位、Developer ID 签名公证与大样本压测待补。
+> - [Linux x86_64（`dell`）](evidence/1797590641_yoao-personal-desktop/linux-x86_64.md)：已完成全栈 D3b-2 5 组对照通过（空闲 `-1,238.31 MiB`、`0.992×`/`1.017×`）、物理 Xorg `:0` RTX 4060 `getGraphicsProfile` 竞态与 `--enable-unsafe-webgpu` 修复（`gpu_compositing`/`video_decode`/`webgl2`/`webgpu` 全为 `enabled`、`vulkan: enabled_on`、WebGL2 `OpenGL 4.5.0`、WebGPU `nvidia / lovelace`，可见窗口 5 秒 1080p/4K H.264 均 `150/150` 帧 0 掉帧；Ubuntu 22.04 缺 `nvidia-vaapi-driver` 故 `powerEfficient=false`，HEVC 为 `media_err_4`，`ffmpeg -hwaccel cuda` 4 路通过；真实 2 次 GPU 崩溃自重启至 SwiftShader），以及作为远端 RTX 4060 宿主通过 macOS 与 Windows 双端 D4b 联调。
+> - [Windows x64（`win`）](evidence/1797590641_yoao-personal-desktop/windows-x64.md)：已补齐已发布 `yoao-plugin-sdk` 实装通过（46 passed / 4 skipped，零 `fcntl` 报错）、D1a-3 AppContainer 格式适配器沙箱（内核级权限/网络/WFP 回环拦截实测）、D3b-2 温热进程池 + 25 ms 轮询 3 组全栈对照通过（空闲 `-679.53 MiB`、`gpu.control` p95 `967.45 -> 969.85 ms` `1.002×`、`jobs.recovery` p95 `971.58 -> 1,027.42 ms` `1.057×`，0 错 0 过期且较 5 s 恢复窗口留出 `4.31–4.87×` 余量；峰值 RSS 较冷启基线增加 `+265.68/+748.06 MiB`）、D1d/D1e 实机免 ZIP、RTX 4090 D1c `nvcuda.dll` 物理显存交接、交互式会话 RTX 4090 D4a-3 可见窗口 5 秒全 4 路 1080p/4K H.264/HEVC **`150/150` 帧 0 掉帧**（`powerEfficient=true`）与真实 2 次 GPU 崩溃自重启保守回退，及 Windows -> `dell` D4b 跨机闭环（含真实 `plugin_ssh_deployer.run_remote_prepare_assets` 空目录一次性容器实测）。SSH 父进程仍为管理员高完整性会话（`12288`），尚缺干净普通用户账户验收与本机 PyTorch CUDA 轮包小训。
 > - 上游：[W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验) · [U4a Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
@@ -91,7 +91,7 @@ flowchart TD
 - [ ] **D1a-3 迁移调用方并验证隔离。** 覆盖 `plugin_deploy_operations.py`、`backend_operations.py`、插件更新与缓存、[uv 插件](../../packages/python-sdk/src/yoao/_plugin_uv.py)、[格式 stdio](../../apps/api/app/services/mask_formats/stdio_runner.py) 和 `training_executor/{worker,preview_worker,files,plugin_runner}.py`。从安装环境导入 API、各 Worker、Runner、推理与训练入口，排除可达路径的 `fcntl`、`resource`、`geteuid`、`killpg`、`pass_fds` 和 `/proc` 假设。不以全仓 Linux 运维脚本零命中为目标。
   - 进程回收与权限隔离分开验。Linux 保留现有要求的 `bwrap`；Windows 验证受限令牌、ACL 与必要的 AppContainer，macOS 验证签名隔离助手和受限文件授权。用真实子进程证明拿不到未授权角色密钥、用户 SSH/Docker 凭据和越权目录，按插件信任级别验证网络限制。Job Object、进程组或过滤环境变量都不能单独充当沙箱。缺少必要隔离时拒绝该执行方式，必需路径不通过则阻断该平台。
   - [x] 三端复验[私有队列、回执与远端路径](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#私有队列与远端路径)。离线创建插件环境、复用和失败回滚通过；不代表 Windows 已允许执行插件。
-  - [x] [Windows 内置角色隔离](evidence/1797590641_yoao-personal-desktop/windows-x64.md#内置角色隔离)：子孙进程不能读取其他角色凭据和模拟用户私有文件，强杀启动器后临时凭据清除。第三方插件的网络隔离仍须单独验证。
+  - [x] [Windows 内置角色隔离与 AppContainer 格式适配器沙箱](evidence/1797590641_yoao-personal-desktop/windows-x64.md#内置角色隔离)：内置角色与 AppContainer（低完整性 `4096`、`TokenElevation=0`、管理员组 `DENY_ONLY`、挂起入 Job、只读/私密文件阻断、外网 `WSAEACCES 10013`、回环 TCP/UDP 与宿主入向 WFP 阻断）及已发布 `yoao-plugin-sdk`（`v0.1.0-rc.20261227`）三端实装均通过；干净普通用户账户复验待补。
 - [ ] 测试 `test_yoao_host.py`、`test_plugin_uv.py`、`test_host_supervisor_guards.py` 和 `test_assignment_state.py`。三端用普通用户启动 API、Runner、推理及训练监督器，不依赖系统服务。覆盖并发启动、PID 复用、子进程提前退出、强杀上级和崩溃重启。分别在重启前后核对实际进程树、锁及回执；多出 1 个同槽监督器、残留 1 个应退出的子进程、误杀 1 个无关进程或身份不明却放行即失败。
 
 ### D1b 按真实设备安装和运行模型
@@ -126,7 +126,7 @@ flowchart TD
 
 ### D1e 同机训练复用冻结数据
 
-- [x] [选样冻结](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#选样冻结)专项：三端核对已冻结训练包的原图、标签和摘要。Mac 和 Linux 另验只读视图与 ZIP 一致、重复冻结去重和源文件改删。尚未验证三端执行器全程免 ZIP。
+- [x] [选样冻结与三端免 ZIP 只读复用](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#选样冻结)专项：三端实机完成 `yoao-host grants` + `stage_content` + `verified_media_input`（`pyvips`/`ffprobe`，零 S3 原图拷贝），以及 `build_local_frozen_view` 二次复用、改删原图不变、执行器连续两次加载（含中断恢复）且全程 `zip_builds=0 / zip_downloads=0 / zip_extracts=0`。
 
 - [ ] 依赖 D1b、D1d、D2b。沿 [冻结构建](../../apps/api/app/workers/training_dataset.py)、`services/training_datasets.py`、`training_storage_io.py` 和执行器 `files.py` 增加同机只读视图。保留 `TrainingDatasetVersion`、选样、分区、逐文件摘要、原始成员关系和发布前复核。不能把可变原图的硬链接当成冻结副本。
 - [ ] 先复用已验证的不可变内容，其次用写时复制快照，否则按内容去重复制必要字节。只读视图不可用时可走已验证的归档路径。篡改、撤权、越根必须拒绝。跨机仍走 D0d。并发训练和恢复完成前不回收被引用的内容。
@@ -148,7 +148,7 @@ flowchart TD
 
 ### D2b 自动保存、一键完成和个人确认
 
-- [x] 三端真实 API [标注与导出](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#标注与导出)：抢锁、旧请求拒绝、保存重试、重开完成、COCO 下载、负样本显式确认和冻结后重启回读。界面切换和保存失败提示仍须单独验收。
+- [x] 三端真实 API [标注与导出](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#标注与导出)与个人版界面收口：抢锁、旧请求拒绝、保存重试、重开完成、COCO 下载、负样本显式确认与冻结后重启回读通过；个人版前端残留团队文案清理后经 Electron 35 + `agent-browser` 实机截图核验零嵌套卡片、零报错，且团队版登录/审核/成员/审计无退化。
 
 - [ ] 依赖 D2a。用[应用装配](../../apps/api/app/assembly/builders.py)已有的路由和 Beat `when` 条件关闭用户管理、组、邀请、审核、绩效和审计查询入口，移除仅服务这些入口的调度。保留用户自身资料、事务审计、必要维护和恢复任务。混合路由按操作鉴权，不整模块删除 ORM、迁移或共用任务。同步 `App.tsx`、导航、头像菜单、`CreateProjectWizard.tsx` 和 `ReviewPage.tsx` 的访问规则，直接访问也不能绕过。
 - [ ] 工作台只向用户显示待标注和已完成。沿 `useTaskLock.ts`、`useWorkbenchTaskFlow.ts`、`annotation_create.py`、[任务生命周期](../../apps/api/app/application/task_lifecycle.py) 维护内部锁、修订、保存确认和计数。完成前等写入成功，失败保留草稿和重试。重新打开回到可编辑状态。禁止伪造审核人或 `reviewed_at`。
@@ -188,7 +188,7 @@ flowchart TD
 - [x] 三端[监督器联合启停](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#监督器联合启停)专项：在独立工作区按依赖启动已初始化的 PostgreSQL、RustFS 和队列。逆序关闭，确认数据库干净关机，重启后核对数据库记录、历史对象版本和队列数据。
 - [x] 三端[常驻分组投递](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#常驻分组投递)专项：宿主同时拉起 14 个服务，核对 8 组 Worker、12 个队列的回值、唯一 Beat 的恢复任务与 Runner 心跳，再逆序停机。使用预建数据库角色，不计为从空目录安装。
 
-- [x] 三端[按需唤醒](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#按需唤醒)专项：显式并发唤醒同一导出组，按队列深度补唤醒金字塔组。未通过自动通知、持续对账、空闲回收和性能门槛，默认保留常驻方案。
+- [x] 三端[按需唤醒与满载对照](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#按需唤醒)专项：已接入生产发布端自动唤醒、FastAPI 队列深度对账、每服务独立沙箱槽位与 Celery `OnDemandIdleDrainStep` 空闲排空退出，并在三端全栈实测 `--compact` vs `--compact --on-demand`。Linux x86_64（`-1,238.31 MiB`、`0.992×`/`1.017×`）与 Windows x64（温热进程池 + 25 ms 轮询优化后 `-679.53 MiB`、`gpu.control` p95 `967.45 -> 969.85 ms` `1.002×`、`jobs.recovery` p95 `971.58 -> 1,027.42 ms` `1.057×`）均通过 110% 门禁；macOS arm64（`-742.75 MiB`，重载 p95 `1.227×`）按拒收条件诚实保留 D3b-1 常驻默认。
 
 依赖 D1a、D2a、D3a。默认计划创建 API、Beat 和 8 组常驻 Worker；`--compact` 只调并发，Runner 与独立服务另按配置加入。清单条目数既不是进程树大小，也不是空闲内存基线。
 
