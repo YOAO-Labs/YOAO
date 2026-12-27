@@ -31,7 +31,10 @@ async function withWorker() {
     "Worker",
     class {
       onmessage?: (message: { data: unknown }) => void;
-      postMessage(request: { id: number }) {
+      postMessage(request: { id?: number; type?: string }) {
+        if (request.type === "yoao:asset-auth-sync" || request.type === "yoao:asset-auth-revoke") {
+          return;
+        }
         decode(request);
         this.onmessage?.({ data: { ...request, op: "decodeTile", ok: true, bitmap: raster } });
       }

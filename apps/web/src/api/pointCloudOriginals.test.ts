@@ -76,6 +76,20 @@ describe("point-cloud original hydration", () => {
     );
     expect(other.point_cloud_lod_url).toBeNull();
     expect(other.point_cloud_url).toBe("/verified.pcd");
+    const desktopUrl = `yoao-asset://local/tasks/${task}/point-cloud/lod?source_content_id=${task}&source_sha256=${"a".repeat(64)}&permit=prm_lod`;
+    const desktopReady = await hydratePointCloudOriginals(
+      { ...raw, point_cloud_lod_url: desktopUrl },
+      task,
+    );
+    expect(desktopReady.point_cloud_lod_url).toBe(desktopUrl);
+    const foreignDesktop = await hydratePointCloudOriginals(
+      {
+        ...raw,
+        point_cloud_lod_url: `yoao-asset://local/tasks/${link}/point-cloud/lod?permit=prm`,
+      },
+      task,
+    );
+    expect(foreignDesktop.point_cloud_lod_url).toBeNull();
   });
   it("rejects mismatched tasks before identity I/O", async () => {
     await expect(hydratePointCloudOriginals(manifest(), link)).rejects.toThrow("identity_mismatch");

@@ -24,6 +24,7 @@ import {
   YOAO_ASSET_SCHEME,
   type DesktopAssetGrantRecord,
   type DesktopAssetResourceKind,
+  type ImagePyramidTileCoord,
   type PublishedLodNodeSpan,
 } from "./assetProtocol.js";
 import { FolderGrantBridge } from "./folderGrants.js";
@@ -229,9 +230,11 @@ async function runDesktopMain(): Promise<void> {
     },
   });
 
-  const smokeAssetFixture = parseArgValue("--smoke-asset-fixture");
-  if (smokeCheck && smokeAssetFixture) {
-    const rawFixture = JSON.parse(fs.readFileSync(smokeAssetFixture, "utf8")) as {
+  const assetFixturePath =
+    (smokeCheck ? parseArgValue("--smoke-asset-fixture") : null) ??
+    parseArgValue("--desktop-asset-fixture");
+  if (assetFixturePath) {
+    const rawFixture = JSON.parse(fs.readFileSync(assetFixturePath, "utf8")) as {
       roots?: Array<{ rootHandle: string; grantRevision: number }>;
       permits?: Array<{
         permitId: string;
@@ -248,6 +251,8 @@ async function runDesktopMain(): Promise<void> {
         taskId?: string;
         sourceContentId?: string;
         sourceSha256?: string;
+        generation?: number;
+        tileCoord?: ImagePyramidTileCoord;
         versionToken?: string;
         filePath?: string;
         lodManifest?: Record<string, unknown>;
@@ -266,7 +271,7 @@ async function runDesktopMain(): Promise<void> {
         sessionId: cap.sessionId,
         rootHandle: p.rootHandle,
         grantRevision: p.grantRevision,
-        expiresAtMs: Date.now() + (p.ttlMs ?? 60_000),
+        expiresAtMs: Date.now() + (p.ttlMs ?? 300_000),
         contentId: p.contentId,
         sha256: p.sha256,
         sizeBytes: p.sizeBytes,
@@ -275,6 +280,8 @@ async function runDesktopMain(): Promise<void> {
         taskId: p.taskId,
         sourceContentId: p.sourceContentId,
         sourceSha256: p.sourceSha256,
+        generation: p.generation,
+        tileCoord: p.tileCoord,
         versionToken: p.versionToken,
         lodManifest: p.lodManifest,
         publishedNodes: p.publishedNodes,
@@ -529,7 +536,7 @@ async function runDesktopMain(): Promise<void> {
 
   ipcMain.handle(IPC_CHANNELS.revokeFolder, async (event, payload?: { rootHandle?: unknown }) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
-    if (smokeCheck && smokeAssetFixture) {
+    if (assetFixturePath) {
       const handle = validateRootHandle(payload?.rootHandle);
       assetProtocol.revokeRootHandle(handle, "smoke_folder_grant_revoked");
       return {

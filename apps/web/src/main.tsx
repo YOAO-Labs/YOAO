@@ -10,6 +10,7 @@ import { mountOverlayScrollbars } from "./lib/overlayScrollbars";
 import { bindAuthQueryCache } from "./stores/authQueryCache";
 import { bindAuthStorage } from "./stores/authStore";
 import { bindSettingsHistoryGuard } from "./hooks/useUnsavedSettingsGuard";
+import { bootstrapDesktopAssetTransport } from "./api/desktopAssetBootstrap";
 import { bootstrapWorkbenchRoute } from "./utils/workbenchBootstrap";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
@@ -40,16 +41,32 @@ if (import.meta.hot)
   });
 
 void initializeErrorReporting();
-bootstrapWorkbenchRoute(queryClient);
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <App />
-        </BrowserRouter>
-      </QueryClientProvider>
-    </ErrorBoundary>
-  </React.StrictMode>,
-);
+async function mountApp(): Promise<void> {
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      bootstrapDesktopAssetTransport().catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = window.setTimeout(() => resolve(null), 1_500);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+  bootstrapWorkbenchRoute(queryClient);
+
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <App />
+          </BrowserRouter>
+        </QueryClientProvider>
+      </ErrorBoundary>
+    </React.StrictMode>,
+  );
+}
+
+void mountApp();

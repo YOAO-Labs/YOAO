@@ -100,11 +100,30 @@ export async function hydratePointCloudOriginals(
   ]);
   check(owner, signal);
   const lod = manifest.point_cloud_lod_url;
-  const lodPath = `/api/v1/tasks/${taskId}/point-cloud/lod`;
+  const webLodPath = `/api/v1/tasks/${taskId}/point-cloud/lod`;
+  const desktopLodPath = `/tasks/${taskId}/point-cloud/lod`;
+  let acceptedLodUrl: string | null = null;
+  if (pointCloudUrl && typeof lod === "string") {
+    if (lod.split("?", 1)[0] === webLodPath) {
+      acceptedLodUrl = lod;
+    } else if (/^yoao-asset:/i.test(lod)) {
+      try {
+        const parsed = new URL(lod);
+        if (
+          parsed.protocol === "yoao-asset:" &&
+          (parsed.pathname === desktopLodPath || parsed.pathname === webLodPath)
+        ) {
+          acceptedLodUrl = lod;
+        }
+      } catch {
+        acceptedLodUrl = null;
+      }
+    }
+  }
   return {
     ...manifest,
     point_cloud_url: pointCloudUrl,
-    point_cloud_lod_url: pointCloudUrl && lod?.split("?", 1)[0] === lodPath ? lod : null,
+    point_cloud_lod_url: acceptedLodUrl,
     cameras,
     expires_in: 0,
     original_error: pointCloudUrl ? null : "original_identity_unavailable",

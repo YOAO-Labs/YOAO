@@ -165,7 +165,11 @@ export function startWorkbenchRoutePrefetch(
         })
         .then((manifest) => {
           if (!active || !isOriginalOwnerCurrent(owner)) return;
-          if (manifest.point_cloud_url && isOriginalDownloadPath(manifest.point_cloud_url)) {
+          if (
+            !manifest.point_cloud_lod_url &&
+            manifest.point_cloud_url &&
+            isOriginalDownloadPath(manifest.point_cloud_url)
+          ) {
             void readOriginalBytes(manifest.point_cloud_url, {
               owner,
               priority: "active",

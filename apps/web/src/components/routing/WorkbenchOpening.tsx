@@ -108,7 +108,7 @@ export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
               staleTime: 60_000,
             })
             .then((manifest) => {
-              if (!active || !manifest.point_cloud_url) return;
+              if (!active || !manifest.point_cloud_url || manifest.point_cloud_lod_url) return;
               if (owner && isOriginalDownloadPath(manifest.point_cloud_url)) {
                 void readOriginalBytes(manifest.point_cloud_url, {
                   owner,

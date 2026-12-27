@@ -1,3 +1,4 @@
+import { syncWorkerAssetAuthorization } from "@/api/desktopAssetBootstrap";
 import { originalOwnerKey } from "@/api/originals";
 import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import type { DecodedImageTile } from "./imageTileScheduler";
@@ -10,6 +11,7 @@ import {
 } from "./clientTileFallback.protocol";
 
 let workerRef: Worker | null = null;
+let stopWorkerAuthSync: (() => void) | null = null;
 let workerFailed = false;
 let nextId = 1;
 const pending = new Map<number, (response: ClientTiffWorkerResponse | null) => void>();
@@ -21,6 +23,8 @@ function ensureWorker(): Worker | null {
     const worker = new Worker(new URL("./clientTileFallback.worker.ts", import.meta.url), {
       type: "module",
     });
+    stopWorkerAuthSync?.();
+    stopWorkerAuthSync = syncWorkerAssetAuthorization(worker);
     worker.onmessage = (event: MessageEvent<ClientTiffWorkerResponse>) => {
       const response = event.data;
       const finish = pending.get(response.id);
@@ -29,6 +33,8 @@ function ensureWorker(): Worker | null {
     };
     worker.onerror = () => {
       workerFailed = true;
+      stopWorkerAuthSync?.();
+      stopWorkerAuthSync = null;
       worker.terminate();
       workerRef = null;
       for (const finish of pending.values()) finish(null);
