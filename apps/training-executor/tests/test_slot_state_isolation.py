@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,10 +80,16 @@ def test_live_slot_switches_authenticated_claims_and_lease_renewals_to_new_chann
     )
 
     def set_url(address):
-        pending = env_file.with_suffix(".new")
-        pending.write_text(f"TRAINING_API_URL={address}/api/v1/internal/training\n")
-        pending.chmod(0o600)
-        pending.replace(env_file)
+        content = f"TRAINING_API_URL={address}/api/v1/internal/training\n"
+        if os.name == "nt":
+            from yoao_inference_contract import os_primitives
+
+            os_primitives.atomic_write_text(env_file, content, private=True)
+        else:
+            pending = env_file.with_suffix(".new")
+            pending.write_text(content)
+            pending.chmod(0o600)
+            pending.replace(env_file)
 
     calls = []
 

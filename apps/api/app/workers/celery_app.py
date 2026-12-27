@@ -20,7 +20,7 @@ import sys
 from typing import Any
 
 from celery import Celery
-from celery.signals import celeryd_init
+from celery.signals import after_task_publish, celeryd_init
 from app.modules.jobs.queue_contract import load_queue_configuration
 
 from app.assembly.builders import build_beat_schedule, collect_celery_includes
@@ -178,6 +178,25 @@ def _guard_prefork_only_settings(  # noqa: ARG001
     )
 
 
+@after_task_publish.connect
+def _notify_on_demand_worker_on_publish(  # noqa: ARG001
+    sender=None,
+    headers=None,
+    body=None,
+    exchange=None,
+    routing_key=None,
+    **kwargs,
+) -> None:
+    """Wake dormant on-demand Celery workers automatically when production tasks publish."""
+    if not routing_key:
+        return
+    from app.services.ondemand_worker_wake import notify_on_demand_publish
+
+    notify_on_demand_publish(str(routing_key))
+
+
 from app.workers.heartbeat import HeartbeatStep  # noqa: E402
+from app.workers.ondemand_lifecycle import OnDemandIdleDrainStep  # noqa: E402
 
 celery_app.steps["worker"].add(HeartbeatStep)
+celery_app.steps["worker"].add(OnDemandIdleDrainStep)

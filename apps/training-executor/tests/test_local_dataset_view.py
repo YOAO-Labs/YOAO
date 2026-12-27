@@ -123,9 +123,11 @@ def _create_frozen_view_and_archive(
     manifest["content_digest"] = _canonical_digest(manifest)
     manifest_json = json.dumps(manifest, sort_keys=True)
 
-    (view_dir / "data.yaml").write_text(data_yaml, encoding="utf-8")
-    (view_dir / "classes.json").write_text(classes_json, encoding="utf-8")
-    (view_dir / "manifest.json").write_text(manifest_json, encoding="utf-8")
+    (view_dir / "data.yaml").write_text(data_yaml, encoding="utf-8", newline="\n")
+    (view_dir / "classes.json").write_text(classes_json, encoding="utf-8", newline="\n")
+    (view_dir / "manifest.json").write_text(
+        manifest_json, encoding="utf-8", newline="\n"
+    )
     descriptor = {
         "schema": 1,
         "project_id": project_id,

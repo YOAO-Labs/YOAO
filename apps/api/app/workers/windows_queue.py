@@ -120,7 +120,7 @@ class _Poller(redis.MultiChannelPoller):
 class Transport(redis.Transport):
     Channel = _Channel
     implements = redis.Transport.implements.extend(asynchronous=False)
-    polling_interval = 0.1
+    polling_interval = 0.025
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

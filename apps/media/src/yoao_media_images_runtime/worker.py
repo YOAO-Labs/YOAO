@@ -5,15 +5,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import builtins
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack, contextmanager, suppress
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import random
+import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -611,15 +613,16 @@ class ImageExecutor:
                     height=dimensions[1],
                 )
             self._validate_metadata_probe_size(claim, source.object_identity)
-            with tempfile.TemporaryDirectory(prefix="image-dimensions-") as temporary:
-                workspace = Path(temporary)
-                workspace.chmod(0o700)
+            with _temp_workspace(prefix="image-dimensions-") as workspace:
                 source_path = workspace / _source_filename(source.file_name)
                 download = await self._download_source(
                     claim, source_path, heartbeat, source_storage
                 )
                 output_dir = workspace / "output"
-                output_dir.mkdir(mode=0o700)
+                if os.name == "nt":
+                    output_dir.mkdir()
+                else:
+                    output_dir.mkdir(mode=0o700)
                 dimensions = await self._probe_full_dimensions(
                     claim, source_path, output_dir, download.sha256, heartbeat
                 )
@@ -671,16 +674,17 @@ class ImageExecutor:
                 self._validate_thumbnail_dimensions(claim, thumbnail_dimensions)
                 self._validate_known_dimensions(source, thumbnail_dimensions)
 
-        with tempfile.TemporaryDirectory(prefix="image-job-") as temporary:
-            workspace = Path(temporary)
-            workspace.chmod(0o700)
+        with _temp_workspace(prefix="image-job-") as workspace:
             source_path = workspace / _source_filename(source.file_name)
             download = await self._download_source(
                 claim, source_path, heartbeat, source_storage
             )
             heartbeat.check()
             output_dir = workspace / "output"
-            output_dir.mkdir(mode=0o700)
+            if os.name == "nt":
+                output_dir.mkdir()
+            else:
+                output_dir.mkdir(mode=0o700)
             if isinstance(claim.spec, ThumbnailWorkSpec):
                 if thumbnail_dimensions is None:
                     thumbnail_dimensions = await self._probe_full_dimensions(
@@ -1670,6 +1674,14 @@ async def _run_child(
     if len(payload) > 8 * 1024 * 1024:
         raise ImageFailure("resource_budget_exceeded")
     environment = _child_environment()
+    if os.name == "nt":
+        return await _run_child_windows(
+            payload,
+            environment=environment,
+            workspace=workspace,
+            policy=policy,
+            heartbeat=heartbeat,
+        )
     try:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -1750,6 +1762,134 @@ async def _read_limited(reader: asyncio.StreamReader, limit: int) -> bytes:
             raise ImageFailure("resource_budget_exceeded")
 
 
+def _read_limited_sync(stream, limit: int) -> bytes:
+    output = bytearray()
+    while True:
+        chunk = stream.read(min(64 * 1024, limit - len(output) + 1))
+        if not chunk:
+            return bytes(output)
+        output.extend(chunk)
+        if len(output) > limit:
+            raise ImageFailure("resource_budget_exceeded")
+
+
+def _write_stdin_sync(stream, payload: bytes) -> None:
+    try:
+        stream.write(payload)
+        stream.flush()
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass
+    finally:
+        with suppress(OSError):
+            stream.close()
+
+
+async def _run_child_windows(
+    payload: bytes,
+    *,
+    environment: dict[str, str],
+    workspace: Path,
+    policy: ImagePolicy,
+    heartbeat: _LeaseHeartbeat,
+) -> dict[str, Any]:
+    """Use anonymous pipes (subprocess.Popen) on Windows so restricted role tokens succeed."""
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "yoao_media_images_runtime.processing"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environment,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    except OSError:
+        raise ImageFailure("generator_unavailable") from None
+    if process.stdin is None or process.stdout is None or process.stderr is None:
+        with suppress(OSError):
+            process.kill()
+        raise ImageFailure("generator_unavailable")
+    stdin_task = asyncio.create_task(
+        asyncio.to_thread(_write_stdin_sync, process.stdin, payload)
+    )
+    stdout_task = asyncio.create_task(
+        asyncio.to_thread(_read_limited_sync, process.stdout, _CHILD_STDOUT_LIMIT)
+    )
+    stderr_task = asyncio.create_task(
+        asyncio.to_thread(_read_limited_sync, process.stderr, _CHILD_STDERR_LIMIT)
+    )
+    wait_task = asyncio.create_task(asyncio.to_thread(process.wait))
+    try:
+        while not wait_task.done():
+            heartbeat.check()
+            if (
+                _directory_size(workspace, policy.max_temp_bytes, child_running=True)
+                > policy.max_temp_bytes
+            ):
+                raise ImageFailure("resource_limit")
+            for task in (stdout_task, stderr_task):
+                if task.done():
+                    task.result()
+            await asyncio.sleep(_CHILD_WATCH_INTERVAL)
+        await stdin_task
+        stdout, stderr = await asyncio.gather(stdout_task, stderr_task)
+        heartbeat.check()
+        if process.returncode != 0:
+            body = _load_json_unique(stderr.rstrip(b"\n"))
+            code = (
+                body.get("code")
+                if isinstance(body, dict) and set(body) == {"code"}
+                else None
+            )
+            if code in _CHILD_ERROR_CODES:
+                raise ImageFailure(code)
+            raise ImageFailure("encode_failed")
+        body = _load_json_unique(stdout.rstrip(b"\n"))
+        if not isinstance(body, dict):
+            raise ImageFailure("invalid_response")
+        if _directory_size(workspace, policy.max_temp_bytes) > policy.max_temp_bytes:
+            raise ImageFailure("resource_limit")
+        return body
+    except BaseException:
+        if process.poll() is None:
+            with suppress(OSError):
+                process.terminate()
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(process.wait),
+                    timeout=_CHILD_TERMINATE_GRACE_SECONDS,
+                )
+            except TimeoutError:
+                with suppress(OSError):
+                    process.kill()
+                with suppress(OSError):
+                    await asyncio.to_thread(process.wait)
+        for task in (stdin_task, stdout_task, stderr_task, wait_task):
+            if not task.done():
+                with suppress(BaseException):
+                    await task
+        raise
+
+
+@contextmanager
+def _temp_workspace(*, prefix: str):
+    if os.name == "nt":
+        temporary = Path(tempfile.gettempdir()) / f"{prefix}{uuid4().hex}"
+        temporary.mkdir()
+    else:
+        temporary = Path(tempfile.mkdtemp(prefix=prefix))
+        temporary.chmod(0o700)
+    try:
+        yield temporary
+    finally:
+        if os.name == "nt":
+            for current, dirs, files in os.walk(temporary):
+                cur_path = Path(current)
+                for name in (*files, *dirs):
+                    with suppress(OSError):
+                        os.chmod(cur_path / name, stat.S_IWRITE | stat.S_IREAD)
+        shutil.rmtree(temporary)
+
+
 def _child_environment() -> dict[str, str]:
     allowed = {
         "PATH",
@@ -1761,20 +1901,49 @@ def _child_environment() -> dict[str, str]:
         "LD_LIBRARY_PATH",
         "DYLD_LIBRARY_PATH",
         "DYLD_FALLBACK_LIBRARY_PATH",
+        "VIPS_CONCURRENCY",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
     }
+    if os.name == "nt":
+        allowed.update(
+            {
+                "SYSTEMROOT",
+                "WINDIR",
+                "TEMP",
+                "TMP",
+                "COMSPEC",
+                "PATHEXT",
+                "LOCALAPPDATA",
+                "USERPROFILE",
+                "NUMBER_OF_PROCESSORS",
+                "PROCESSOR_ARCHITECTURE",
+            }
+        )
+        return {
+            key: value for key, value in os.environ.items() if key.upper() in allowed
+        }
     return {key: value for key, value in os.environ.items() if key in allowed}
 
 
 async def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
-    with suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGTERM)
+    if os.name == "nt":
+        with suppress(ProcessLookupError):
+            process.terminate()
+    else:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
     try:
         await asyncio.wait_for(process.wait(), timeout=_CHILD_TERMINATE_GRACE_SECONDS)
     except TimeoutError:
-        with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+        if os.name == "nt":
+            with suppress(ProcessLookupError):
+                process.kill()
+        else:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
         await process.wait()
 
 
@@ -1851,11 +2020,21 @@ def _read_regular_file(path: Path, limit: int) -> bytes:
     size = _regular_file_size(path)
     if size > limit:
         raise ImageFailure("resource_limit")
+    chunks: list[bytes] = []
+    total = 0
     try:
         with path.open("rb") as stream:
-            data = stream.read(limit + 1)
+            while True:
+                chunk = stream.read(min(1024 * 1024, limit - total + 1))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > limit:
+                    raise ImageFailure("invalid_response")
     except OSError:
         raise ImageFailure("invalid_response") from None
+    data = b"".join(chunks)
     if len(data) != size or len(data) > limit:
         raise ImageFailure("invalid_response")
     return data

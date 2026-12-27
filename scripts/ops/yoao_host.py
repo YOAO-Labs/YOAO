@@ -707,6 +707,9 @@ def build_native_launch_plan(
             elif last_infra_name:
                 deps.append(last_infra_name)
 
+        readiness_timeout_ms = (
+            90_000 if (_windows_desktop(cfg) and cmd.name == "api") else 30_000
+        )
         service_entries.append(
             {
                 "name": cmd.name,
@@ -717,7 +720,7 @@ def build_native_launch_plan(
                 "phase": "app",
                 "depends_on": deps,
                 "readiness_probe": probe,
-                "readiness_timeout_ms": 30_000,
+                "readiness_timeout_ms": readiness_timeout_ms,
                 "activation": cmd.activation,
                 "idle_timeout_secs": cmd.idle_timeout_secs,
                 "queues": list(cmd.queues),
@@ -1077,6 +1080,18 @@ def _worker_mounts(
         if schedule_dir.is_symlink() or cfg.state_dir.is_symlink():
             raise HostSupervisorError(command.name, "Invalid Beat schedule directory")
         args.extend(("--bind", str(schedule_dir), str(schedule_dir)))
+    if command.activation == "on_demand":
+        slots_root = cfg.state_dir / "slots"
+        slot_dir = slots_root / command.name
+        if (
+            cfg.state_dir.is_symlink()
+            or slots_root.is_symlink()
+            or slot_dir.is_symlink()
+        ):
+            raise HostSupervisorError(command.name, "Invalid on-demand slot directory")
+        slots_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        slot_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        args.extend(("--bind", str(slot_dir), str(slot_dir)))
     for name in ("analytics", "control/backend-manager", "media"):
         path = data_dir / name
         if path.parent.is_symlink() or path.is_symlink():
@@ -1183,6 +1198,20 @@ def _macos_service_argv(
                 )
             schedule_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             allow_write.append(schedule_dir)
+        if command.activation == "on_demand":
+            slots_root = cfg.state_dir / "slots"
+            slot_dir = slots_root / command.name
+            if (
+                cfg.state_dir.is_symlink()
+                or slots_root.is_symlink()
+                or slot_dir.is_symlink()
+            ):
+                raise HostSupervisorError(
+                    command.name, "Invalid on-demand slot directory"
+                )
+            slots_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            slot_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            allow_write.append(slot_dir)
 
         for name in ("analytics", "control/backend-manager", "media"):
             path = cfg.data_dir / name
@@ -1258,7 +1287,7 @@ def service_argv(
         return command.argv
     if _windows_desktop(cfg):
         manifest = load_runtime_manifest(cfg)
-        supported = {"migrate", "celery-beat", "plugin-deployer"}
+        supported = {"migrate", "celery-beat", "plugin-deployer", "storage-gateway"}
         supported.update(group.service_name for group in manifest.RUNTIME_WORKER_GROUPS)
         if command.name not in supported or command.argv[0] != str(cfg.python):
             raise HostSupervisorError(

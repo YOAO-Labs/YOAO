@@ -3,12 +3,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
 import threading
 import time
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 ON_DEMAND_QUEUE_TO_SERVICE: Mapping[str, str] = {
     "export": "celery-worker-export",
@@ -234,7 +237,7 @@ class OnDemandWorkerWakeClient:
             with self._lock:
                 self._last_wake_at[service] = now
 
-        return self._run_host_json(
+        result = self._run_host_json(
             [
                 "wake",
                 "--service",
@@ -244,6 +247,10 @@ class OnDemandWorkerWakeClient:
             ],
             service=service,
         )
+        if not result.ok:
+            with self._lock:
+                self._last_wake_at.pop(service, None)
+        return result
 
     def reconcile_service(
         self,
@@ -292,3 +299,280 @@ class OnDemandWorkerWakeClient:
                     total_pending += max(0, int(pending_jobs_probe(queue_name)))
             results[service] = self.reconcile_service(service, pending=total_pending)
         return results
+
+
+def configured_on_demand_services(
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    source = os.environ if env is None else env
+    raw = source.get("YOAO_ONDEMAND_SERVICES", "").strip()
+    if not raw:
+        return ()
+    resolved: list[str] = []
+    for item in raw.split(","):
+        service = resolve_on_demand_service_for_queue(item)
+        if service and service not in resolved:
+            resolved.append(service)
+    return tuple(resolved)
+
+
+class OnDemandPublisherWakeDispatcher:
+    """Non-blocking, coalescing wake dispatcher for production Celery publishers."""
+
+    def __init__(
+        self,
+        client: OnDemandWorkerWakeClient,
+        *,
+        allowed_services: Sequence[str] | None = None,
+    ) -> None:
+        self.client = client
+        self.allowed_services: frozenset[str] = (
+            frozenset(allowed_services)
+            if allowed_services is not None
+            else frozenset(ON_DEMAND_SERVICE_TO_QUEUES.keys())
+        )
+        self._cond = threading.Condition()
+        self._pending: set[str] = set()
+        self._stopped = False
+        self._thread: threading.Thread | None = None
+
+    def _ensure_thread_locked(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stopped = False
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name="yoao-ondemand-wake",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def notify_queue_published(self, queue_or_service: str) -> bool:
+        service = resolve_on_demand_service_for_queue(queue_or_service)
+        if service is None or service not in self.allowed_services:
+            return False
+        with self._cond:
+            if self._stopped:
+                return False
+            self._pending.add(service)
+            self._ensure_thread_locked()
+            self._cond.notify()
+        return True
+
+    def stop(self, *, timeout_secs: float = 2.0) -> None:
+        with self._cond:
+            self._stopped = True
+            self._pending.clear()
+            self._cond.notify_all()
+            thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout_secs)
+
+    def _run_loop(self) -> None:
+        while True:
+            with self._cond:
+                while not self._pending and not self._stopped:
+                    self._cond.wait(timeout=1.0)
+                if self._stopped:
+                    return
+                batch = sorted(self._pending)
+                self._pending.clear()
+            for service in batch:
+                result = self.client.notify_enqueue(service)
+                if result is not None and not result.ok:
+                    log.warning(
+                        "on-demand wake failed for %s: %s",
+                        service,
+                        result.error or result.action,
+                    )
+
+
+_DISPATCHER_LOCK = threading.Lock()
+_DISPATCHER_KEY: tuple[str, str, str, str] | None = None
+_DISPATCHER: OnDemandPublisherWakeDispatcher | None = None
+
+
+def get_publisher_wake_dispatcher(
+    env: Mapping[str, str] | None = None,
+) -> OnDemandPublisherWakeDispatcher | None:
+    global _DISPATCHER, _DISPATCHER_KEY
+    source = os.environ if env is None else env
+    raw_bin = source.get("YOAO_HOST_BIN", "").strip()
+    raw_state = source.get("YOAO_HOST_STATE_DIR", "").strip()
+    if not raw_bin or not raw_state:
+        return None
+    slot = source.get("YOAO_HOST_SERVICE_SLOT", "default").strip() or "default"
+    raw_services = source.get("YOAO_ONDEMAND_SERVICES", "").strip()
+    key = (raw_bin, raw_state, slot, raw_services)
+    with _DISPATCHER_LOCK:
+        if _DISPATCHER is not None and _DISPATCHER_KEY == key:
+            return _DISPATCHER
+        if _DISPATCHER is not None:
+            _DISPATCHER.stop(timeout_secs=0.5)
+        client = OnDemandWorkerWakeClient(
+            host_bin=Path(raw_bin),
+            state_dir=Path(raw_state),
+            service_slot=slot,
+            cooldown_secs=0.5,
+        )
+        services = configured_on_demand_services(source)
+        _DISPATCHER = OnDemandPublisherWakeDispatcher(
+            client,
+            allowed_services=services if services else None,
+        )
+        _DISPATCHER_KEY = key
+        return _DISPATCHER
+
+
+def reset_publisher_wake_dispatcher() -> None:
+    global _DISPATCHER, _DISPATCHER_KEY
+    with _DISPATCHER_LOCK:
+        if _DISPATCHER is not None:
+            _DISPATCHER.stop(timeout_secs=1.0)
+        _DISPATCHER = None
+        _DISPATCHER_KEY = None
+
+
+def notify_on_demand_publish(
+    queue_or_service: str | None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    if not queue_or_service:
+        return False
+    if resolve_on_demand_service_for_queue(queue_or_service) is None:
+        return False
+    dispatcher = get_publisher_wake_dispatcher(env)
+    if dispatcher is None:
+        return False
+    return dispatcher.notify_queue_published(queue_or_service)
+
+
+class OnDemandQueueReconciler:
+    """Periodic broker-depth reconciler covering startup backlog, missed wakes, and redelivery."""
+
+    def __init__(
+        self,
+        client: OnDemandWorkerWakeClient,
+        *,
+        broker_url: str,
+        services: Sequence[str] = (
+            "celery-worker-export",
+            "celery-worker-image-pyramid",
+        ),
+        interval_secs: float = 1.0,
+        broker_depth_probe: Callable[[str], int] | None = None,
+    ) -> None:
+        self.client = client
+        self.broker_url = broker_url
+        self.services = tuple(
+            s
+            for s in (resolve_on_demand_service_for_queue(item) for item in services)
+            if s is not None
+        )
+        self.interval_secs = max(0.2, min(30.0, float(interval_secs)))
+        self._custom_probe = broker_depth_probe
+        self._redis = None
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        broker_url: str,
+        env: Mapping[str, str] | None = None,
+    ) -> OnDemandQueueReconciler | None:
+        source = os.environ if env is None else env
+        client = OnDemandWorkerWakeClient.from_env(source)
+        services = configured_on_demand_services(source)
+        if client is None or not services:
+            return None
+        raw_interval = source.get(
+            "YOAO_ONDEMAND_RECONCILE_INTERVAL_SECS", "1.0"
+        ).strip()
+        try:
+            interval = float(raw_interval)
+        except ValueError:
+            interval = 1.0
+        return cls(
+            client,
+            broker_url=broker_url,
+            services=services,
+            interval_secs=interval,
+        )
+
+    def _probe_queue_depth(self, queue_name: str) -> int:
+        if self._custom_probe is not None:
+            return max(0, int(self._custom_probe(queue_name)))
+        import redis  # noqa: PLC0415
+
+        if self._redis is None:
+            self._redis = redis.Redis.from_url(
+                self.broker_url,
+                socket_connect_timeout=1.5,
+                socket_timeout=1.5,
+            )
+        return max(0, int(self._redis.llen(queue_name)))
+
+    def reconcile_once(self) -> dict[str, WakeCommandResult]:
+        results: dict[str, WakeCommandResult] = {}
+        for service in self.services:
+            queues = ON_DEMAND_SERVICE_TO_QUEUES.get(service, ())
+            depth = 0
+            for queue_name in queues:
+                try:
+                    depth += self._probe_queue_depth(queue_name)
+                except Exception as exc:
+                    log.debug(
+                        "on-demand queue depth probe failed for %s: %s", queue_name, exc
+                    )
+                    if self._redis is not None:
+                        try:
+                            self._redis.close()
+                        except Exception:
+                            pass
+                        self._redis = None
+                    depth = -1
+                    break
+            if depth > 0:
+                res = self.client.reconcile_service(service, pending=depth)
+                results[service] = res
+                if not res.ok:
+                    log.warning(
+                        "on-demand reconcile failed for %s (pending=%d): %s",
+                        service,
+                        depth,
+                        res.error or res.action,
+                    )
+        return results
+
+    def start(self) -> None:
+        if not self.services:
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name="yoao-ondemand-reconciler",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self, *, timeout_secs: float = 2.0) -> None:
+        self._stop_event.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=timeout_secs)
+        if self._redis is not None:
+            try:
+                self._redis.close()
+            except Exception:
+                pass
+            self._redis = None
+
+    def _run_loop(self) -> None:
+        if not self._stop_event.wait(0.2):
+            self.reconcile_once()
+        while not self._stop_event.wait(self.interval_secs):
+            self.reconcile_once()

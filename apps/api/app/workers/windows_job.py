@@ -103,19 +103,22 @@ class ProcessJob:
             self.close()
             raise
 
+    def active_process_count(self) -> int:
+        info = _Accounting()
+        _query(
+            self.handle,
+            _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+            ct.byref(info),
+            ct.sizeof(info),
+            None,
+        )
+        return int(info.active)
+
     def stop(self) -> None:
         _terminate(self.handle, 1)
-        info = _Accounting()
         deadline = monotonic() + 5
         while True:
-            _query(
-                self.handle,
-                _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
-                ct.byref(info),
-                ct.sizeof(info),
-                None,
-            )
-            if not info.active:
+            if not self.active_process_count():
                 return
             if monotonic() >= deadline:
                 raise TimeoutError("Windows job still contains live task processes")

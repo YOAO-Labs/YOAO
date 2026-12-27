@@ -43,7 +43,15 @@ def digest_file(path: Path) -> str:
 
 
 def sync_directory(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    if os.name == "nt":
+        try:
+            import yoao_native
+
+            yoao_native.fsync_path(str(path))
+        except Exception:
+            pass
+        return
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
         os.fsync(descriptor)
     finally:

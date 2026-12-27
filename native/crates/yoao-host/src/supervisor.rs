@@ -465,13 +465,44 @@ impl NativeSupervisor {
                 init_completed.push(step.name.clone());
             }
 
+            let ondemand_service_names: Vec<String> = plan
+                .services
+                .iter()
+                .filter(|svc| svc.activation == ActivationMode::OnDemand)
+                .map(|svc| svc.name.clone())
+                .collect();
+            let current_host_exe = std::env::current_exe().ok();
+
             for svc in &plan.services {
                 if svc.activation == ActivationMode::OnDemand {
                     dormant_order.push(svc.name.clone());
                     ondemand_specs.insert(svc.name.clone(), svc.clone());
                     continue;
                 }
-                spawn_and_probe(svc, "app")?;
+                if svc.name == "api" && !ondemand_service_names.is_empty() {
+                    let mut api_svc = svc.clone();
+                    if let Some(ref exe) = current_host_exe {
+                        api_svc
+                            .env
+                            .entry("YOAO_HOST_BIN".to_string())
+                            .or_insert_with(|| exe.to_string_lossy().into_owned());
+                    }
+                    api_svc
+                        .env
+                        .entry("YOAO_HOST_STATE_DIR".to_string())
+                        .or_insert_with(|| self.state_dir.to_string_lossy().into_owned());
+                    api_svc
+                        .env
+                        .entry("YOAO_HOST_SERVICE_SLOT".to_string())
+                        .or_insert_with(|| self.service_slot.clone());
+                    api_svc
+                        .env
+                        .entry("YOAO_ONDEMAND_SERVICES".to_string())
+                        .or_insert_with(|| ondemand_service_names.join(","));
+                    spawn_and_probe(&api_svc, "app")?;
+                } else {
+                    spawn_and_probe(svc, "app")?;
+                }
             }
 
             let grace = Duration::from_millis(startup_grace_ms.max(50));
@@ -786,7 +817,7 @@ impl NativeSupervisor {
                 .map_err(SupervisorError::Os)?;
 
         let cur_boot = host_boot_id();
-        let (active_launch_id, active_generation, draining_pid) = {
+        let (active_launch_id, active_generation, exiting_or_draining) = {
             let _sup_lock =
                 FileLock::lock_exclusive(&self.lock_path).map_err(SupervisorError::Os)?;
             let receipt = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
@@ -808,7 +839,9 @@ impl NativeSupervisor {
                         let slot_state = read_slot_state(&self.state_dir, &service_name);
                         if slot_state == Some(OnDemandLifecycleState::Draining) {
                             signal_slot_wake(&self.state_dir, &service_name)?;
-                            (launch_id, receipt.launch_generation, Some(existing.pid))
+                            (launch_id, receipt.launch_generation, Some((existing.pid, true)))
+                        } else if slot_state == Some(OnDemandLifecycleState::Dormant) {
+                            (launch_id, receipt.launch_generation, Some((existing.pid, false)))
                         } else {
                             return Ok(WakeReport {
                                 ok: true,
@@ -833,14 +866,16 @@ impl NativeSupervisor {
             }
         };
 
-        if let Some(pid) = draining_pid {
-            let wait_deadline = Instant::now() + Duration::from_millis(500);
+        if let Some((pid, is_draining)) = exiting_or_draining {
+            let wait_ms = if is_draining { 500 } else { 5000 };
+            let wait_deadline = Instant::now() + Duration::from_millis(wait_ms);
             while Instant::now() < wait_deadline {
                 if !inspect_process(pid).alive {
                     break;
                 }
-                if read_slot_state(&self.state_dir, &service_name)
-                    == Some(OnDemandLifecycleState::Active)
+                if is_draining
+                    && read_slot_state(&self.state_dir, &service_name)
+                        == Some(OnDemandLifecycleState::Active)
                 {
                     return Ok(WakeReport {
                         ok: true,
@@ -858,7 +893,11 @@ impl NativeSupervisor {
                 return Ok(WakeReport {
                     ok: true,
                     service: service_name,
-                    action: "wake_signaled_while_draining".to_string(),
+                    action: if is_draining {
+                        "wake_signaled_while_draining".to_string()
+                    } else {
+                        "waiting_for_exiting_worker".to_string()
+                    },
                     state: OnDemandLifecycleState::Draining,
                     pid: Some(pid),
                     launch_id: Some(active_launch_id),

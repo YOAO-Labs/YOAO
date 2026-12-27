@@ -95,9 +95,14 @@ def execute_image_media(self, job_id: str | None = None) -> None:
         if asyncio.run(_execute_image_media(job_id)):
             execute_image_media.delay(None)
     except Exception as exc:  # noqa: BLE001 - celery boundary hides source details
+        frames = [
+            f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+            for frame in traceback.extract_tb(exc.__traceback__)[-4:]
+        ]
         logger.warning(
-            "accepted image job wake deferred (%s)",
+            "accepted image job wake deferred (%s at %s)",
             type(exc).__name__,
+            " -> ".join(frames),
         )
         raise self.retry(exc=exc) from None
 
@@ -191,13 +196,23 @@ def _hash_file(path: Path) -> str:
 
 
 def _resolve_srgb_profile() -> str:
-    candidates = (
+    candidates = [
         Path(settings.image_pyramid_srgb_profile),
         Path("/usr/share/color/icc/colord/sRGB.icc"),
         Path("/usr/share/color/icc/sRGB.icc"),
         Path("/usr/share/color/icc/ghostscript/srgb.icc"),
         Path("/System/Library/ColorSync/Profiles/sRGB Profile.icc"),
-    )
+    ]
+    if sys.platform == "win32":
+        system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        candidates.append(
+            system_root
+            / "System32"
+            / "spool"
+            / "drivers"
+            / "color"
+            / "sRGB Color Space Profile.icm"
+        )
     for candidate in candidates:
         if candidate.is_file():
             return str(candidate)

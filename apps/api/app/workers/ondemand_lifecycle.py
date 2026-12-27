@@ -3,12 +3,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+import logging
 import os
 from pathlib import Path
 import signal
 import threading
 import time
 from typing import Any
+
+from celery import bootsteps
+from celery.signals import worker_ready
+from celery.worker import state as celery_worker_state
+
+log = logging.getLogger(__name__)
 
 
 class OnDemandConsumerState(str, Enum):
@@ -89,7 +96,7 @@ def _atomic_write_state(path: Path | None, label: str) -> None:
         return
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         tmp.write_text(f"{label}\n", encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
@@ -109,6 +116,7 @@ class OnDemandConsumerLifecycle:
         cancel_consumer: Callable[[], None] | None = None,
         resume_consumer: Callable[[], None] | None = None,
         pending_backlog_probe: Callable[[], int] | None = None,
+        in_flight_probe: Callable[[], int] | None = None,
         re_wake_callback: Callable[[str], Any] | None = None,
         allow_resume_from_drain: bool = True,
     ) -> None:
@@ -123,6 +131,7 @@ class OnDemandConsumerLifecycle:
         self._cancel_consumer = cancel_consumer
         self._resume_consumer = resume_consumer
         self._pending_backlog_probe = pending_backlog_probe
+        self._in_flight_probe = in_flight_probe
         self._re_wake_callback = re_wake_callback
         self._allow_resume_from_drain = allow_resume_from_drain
 
@@ -150,9 +159,16 @@ class OnDemandConsumerLifecycle:
     @property
     def in_flight_count(self) -> int:
         with self._lock:
-            return len(
+            tracked = len(
                 self._active_tasks | self._prefetched_tasks | self._unacked_tasks
             )
+            probed = 0
+            if self._in_flight_probe is not None:
+                try:
+                    probed = max(0, int(self._in_flight_probe()))
+                except Exception:
+                    probed = 0
+            return max(tracked, probed)
 
     @property
     def re_wake_count(self) -> int:
@@ -275,7 +291,12 @@ class OnDemandConsumerLifecycle:
             if self._state == OnDemandConsumerState.EXITED:
                 return DrainDecision(action="exited", state=self._state)
             if self._state == OnDemandConsumerState.ACTIVE:
-                return DrainDecision(action="busy", state=self._state)
+                if self.in_flight_count > 0:
+                    self._idle_since = None
+                    return DrainDecision(action="busy", state=self._state)
+                self._idle_since = self._clock()
+                self._transition(OnDemandConsumerState.READY)
+                return DrainDecision(action="idle_waiting", state=self._state)
 
             if self._state == OnDemandConsumerState.READY:
                 if self.in_flight_count > 0:
@@ -376,6 +397,7 @@ def build_lifecycle_from_env(
     cancel_consumer: Callable[[], None] | None = None,
     resume_consumer: Callable[[], None] | None = None,
     pending_backlog_probe: Callable[[], int] | None = None,
+    in_flight_probe: Callable[[], int] | None = None,
     re_wake_callback: Callable[[str], Any] | None = None,
     allow_resume_from_drain: bool = True,
 ) -> OnDemandConsumerLifecycle | None:
@@ -397,10 +419,192 @@ def build_lifecycle_from_env(
         cancel_consumer=cancel_consumer,
         resume_consumer=resume_consumer,
         pending_backlog_probe=pending_backlog_probe,
+        in_flight_probe=in_flight_probe,
         re_wake_callback=re_wake_callback,
         allow_resume_from_drain=allow_resume_from_drain,
     )
 
 
-def request_warm_worker_shutdown() -> None:
-    os.kill(os.getpid(), signal.SIGTERM)
+def request_warm_worker_shutdown(consumer: Any = None) -> None:
+    """Trigger Celery's cooperative warm shutdown across both POSIX asynloop and Windows synloop."""
+    celery_worker_state.should_stop = 0
+    hub = getattr(consumer, "hub", None)
+    if hub is not None:
+        try:
+            hub.call_soon(celery_worker_state.maybe_shutdown)
+            return
+        except Exception:
+            pass
+    if os.name == "posix":
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _dispatch_on_consumer_loop(
+    consumer: Any,
+    fn: Callable[[], None],
+    *,
+    timeout_secs: float = 2.0,
+) -> None:
+    if consumer is None:
+        return
+    done = threading.Event()
+
+    def _wrapped() -> None:
+        try:
+            fn()
+        except Exception as exc:
+            log.warning("on-demand consumer loop callback failed: %s", exc)
+        finally:
+            done.set()
+
+    hub = getattr(consumer, "hub", None)
+    if hub is not None:
+        hub.call_soon(_wrapped)
+        done.wait(timeout=timeout_secs)
+    elif hasattr(consumer, "add_pending_operation"):
+        consumer.add_pending_operation(_wrapped)
+        done.wait(timeout=timeout_secs)
+    else:
+        _wrapped()
+
+
+class OnDemandIdleDrainStep(bootsteps.StartStopStep):
+    """Celery worker bootstep that drains and exits on-demand workers when idle."""
+
+    requires = {"celery.worker.components:Timer"}
+
+    def __init__(self, worker, **kwargs) -> None:
+        super().__init__(worker, **kwargs)
+        self._lifecycle: OnDemandConsumerLifecycle | None = None
+        self._controller: OnDemandIdleDrainController | None = None
+        self._redis = None
+        self._ready_handler = None
+        self._worker = worker
+
+    def include_if(self, worker) -> bool:  # noqa: ARG002
+        return bool(os.environ.get("YOAO_ONDEMAND_IDLE_TIMEOUT_SECS", "").strip())
+
+    def start(self, worker) -> None:
+        from app.config import settings  # noqa: PLC0415
+        from app.workers.heartbeat import extract_worker_metadata  # noqa: PLC0415
+
+        meta = extract_worker_metadata(worker)
+        queues = tuple(meta.get("queues") or ())
+        if not queues:
+            return
+
+        def _in_flight_count() -> int:
+            return len(
+                celery_worker_state.reserved_requests
+                | celery_worker_state.active_requests
+            )
+
+        def _pending_backlog() -> int:
+            import redis  # noqa: PLC0415
+
+            if self._redis is None:
+                self._redis = redis.Redis.from_url(
+                    settings.effective_celery_broker,
+                    socket_connect_timeout=1.5,
+                    socket_timeout=1.5,
+                )
+            try:
+                return sum(max(0, int(self._redis.llen(q))) for q in queues)
+            except Exception as exc:
+                log.debug("on-demand backlog probe failed: %s", exc)
+                try:
+                    self._redis.close()
+                except Exception:
+                    pass
+                self._redis = None
+                return 0
+
+        def _cancel_consumer() -> None:
+            consumer = getattr(worker, "consumer", None)
+            if consumer is None:
+                return
+
+            def _do_cancel() -> None:
+                for q in queues:
+                    try:
+                        consumer.cancel_task_queue(q)
+                    except Exception as exc:
+                        log.debug("cancel_task_queue(%s) error: %s", q, exc)
+
+            _dispatch_on_consumer_loop(consumer, _do_cancel)
+
+        def _resume_consumer() -> None:
+            consumer = getattr(worker, "consumer", None)
+            if consumer is None:
+                return
+
+            def _do_resume() -> None:
+                for q in queues:
+                    try:
+                        consumer.add_task_queue(q)
+                    except Exception as exc:
+                        log.debug("add_task_queue(%s) error: %s", q, exc)
+
+            _dispatch_on_consumer_loop(consumer, _do_resume)
+
+        lifecycle = build_lifecycle_from_env(
+            queues=queues,
+            cancel_consumer=_cancel_consumer,
+            resume_consumer=_resume_consumer,
+            pending_backlog_probe=_pending_backlog,
+            in_flight_probe=_in_flight_count,
+            allow_resume_from_drain=True,
+        )
+        if lifecycle is None:
+            return
+        self._lifecycle = lifecycle
+
+        def _on_ready(sender=None, **kwargs) -> None:  # noqa: ARG001
+            if lifecycle.state != OnDemandConsumerState.SUBSCRIBING:
+                return
+            current_queues = set(
+                extract_worker_metadata(worker).get("queues") or queues
+            )
+            try:
+                lifecycle.confirm_subscriptions_ready(current_queues)
+            except Exception as exc:
+                log.warning("on-demand confirm_subscriptions_ready failed: %s", exc)
+
+        self._ready_handler = _on_ready
+        worker_ready.connect(_on_ready, weak=False)
+
+        def _on_exit(decision: DrainDecision) -> None:
+            log.info(
+                "on-demand worker %s idle-draining exit (%s)",
+                lifecycle.service_name,
+                decision.action,
+            )
+            request_warm_worker_shutdown(getattr(worker, "consumer", None))
+
+        poll_interval = max(0.1, min(0.5, lifecycle.idle_timeout_secs / 4.0))
+        self._controller = OnDemandIdleDrainController(
+            lifecycle,
+            poll_interval_secs=poll_interval,
+            on_exit=_on_exit,
+        )
+        self._controller.start()
+
+    def stop(self, worker) -> None:  # noqa: ARG002
+        if self._ready_handler is not None:
+            try:
+                worker_ready.disconnect(self._ready_handler)
+            except Exception:
+                pass
+            self._ready_handler = None
+        if self._controller is not None:
+            self._controller.stop()
+            self._controller = None
+        if self._lifecycle is not None:
+            _atomic_write_state(self._lifecycle.state_file, "dormant")
+            self._lifecycle = None
+        if self._redis is not None:
+            try:
+                self._redis.close()
+            except Exception:
+                pass
+            self._redis = None

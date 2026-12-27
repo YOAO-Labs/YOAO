@@ -124,16 +124,34 @@ pub fn slots_dir(state_dir: &Path) -> Result<PathBuf, SupervisorError> {
     Ok(dir)
 }
 
+pub fn slot_service_dir(state_dir: &Path, service_name: &str) -> Result<PathBuf, SupervisorError> {
+    let dir = slots_dir(state_dir)?.join(service_name);
+    if !dir.exists() {
+        ensure_private_dir(&dir).map_err(SupervisorError::Os)?;
+    } else {
+        let meta = std::fs::symlink_metadata(&dir).map_err(SupervisorError::Io)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(SupervisorError::Receipt(format!(
+                "invalid on-demand slot directory {}",
+                dir.display()
+            )));
+        }
+        #[cfg(unix)]
+        yoao_os::fs::check_private_path(&dir, true).map_err(SupervisorError::Os)?;
+    }
+    Ok(dir)
+}
+
 pub fn slot_lock_path(state_dir: &Path, service_name: &str) -> PathBuf {
     state_dir.join("slots").join(format!("{service_name}.lock"))
 }
 
 pub fn slot_state_path(state_dir: &Path, service_name: &str) -> PathBuf {
-    state_dir.join("slots").join(format!("{service_name}.state"))
+    state_dir.join("slots").join(service_name).join("state")
 }
 
 pub fn slot_wake_path(state_dir: &Path, service_name: &str) -> PathBuf {
-    state_dir.join("slots").join(format!("{service_name}.wake"))
+    state_dir.join("slots").join(service_name).join("wake")
 }
 
 pub fn write_slot_state(
@@ -141,15 +159,23 @@ pub fn write_slot_state(
     service_name: &str,
     state: OnDemandLifecycleState,
 ) -> Result<(), SupervisorError> {
-    let _ = slots_dir(state_dir)?;
+    let _ = slot_service_dir(state_dir, service_name)?;
     let label = match state {
         OnDemandLifecycleState::Dormant => "dormant\n",
         OnDemandLifecycleState::Starting => "starting\n",
         OnDemandLifecycleState::Active => "active\n",
         OnDemandLifecycleState::Draining => "draining\n",
     };
-    atomic_write_bytes(&slot_state_path(state_dir, service_name), label.as_bytes(), true)
-        .map_err(SupervisorError::Os)?;
+    #[cfg(windows)]
+    let private_file = false;
+    #[cfg(not(windows))]
+    let private_file = true;
+    atomic_write_bytes(
+        &slot_state_path(state_dir, service_name),
+        label.as_bytes(),
+        private_file,
+    )
+    .map_err(SupervisorError::Os)?;
     Ok(())
 }
 
@@ -165,10 +191,18 @@ pub fn read_slot_state(state_dir: &Path, service_name: &str) -> Option<OnDemandL
 }
 
 pub fn signal_slot_wake(state_dir: &Path, service_name: &str) -> Result<(), SupervisorError> {
-    let _ = slots_dir(state_dir)?;
+    let _ = slot_service_dir(state_dir, service_name)?;
     let token = format!("{}\n", uuid::Uuid::new_v4().simple());
-    atomic_write_bytes(&slot_wake_path(state_dir, service_name), token.as_bytes(), true)
-        .map_err(SupervisorError::Os)?;
+    #[cfg(windows)]
+    let private_file = false;
+    #[cfg(not(windows))]
+    let private_file = true;
+    atomic_write_bytes(
+        &slot_wake_path(state_dir, service_name),
+        token.as_bytes(),
+        private_file,
+    )
+    .map_err(SupervisorError::Os)?;
     Ok(())
 }
 

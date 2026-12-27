@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import hashlib
+import os
 from pathlib import Path
 import re
 
@@ -215,16 +216,22 @@ class OrdinaryImageOriginal:
         except asyncio.CancelledError:
             if created_destination:
                 with suppress(OSError):
+                    if os.name == "nt":
+                        destination.chmod(0o600)
                     destination.unlink(missing_ok=True)
             raise
         except ImageFailure:
             if created_destination:
                 with suppress(OSError):
+                    if os.name == "nt":
+                        destination.chmod(0o600)
                     destination.unlink(missing_ok=True)
             raise
         except Exception:
             if created_destination:
                 with suppress(OSError):
+                    if os.name == "nt":
+                        destination.chmod(0o600)
                     destination.unlink(missing_ok=True)
             raise ImageFailure("storage_unavailable") from None
 

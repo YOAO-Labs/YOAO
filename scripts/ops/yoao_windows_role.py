@@ -89,6 +89,30 @@ def main() -> int:
         os.environ.pop("PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", None)
         args.append("--allowed-build-roots=")
         os.environ.pop("PLUGIN_DEPLOY_OPERATIONS_DIR", None)
+    raw_slot_state = os.environ.get("YOAO_ONDEMAND_STATE_FILE", "").strip()
+    if raw_slot_state:
+        if service not in {"celery-worker-export", "celery-worker-image-pyramid"}:
+            raise PermissionError(
+                f"Service {service!r} cannot access on-demand slot dir"
+            )
+        state_file = Path(raw_slot_state)
+        slot_dir = state_file.parent
+        slots_root = slot_dir.parent
+        if (
+            slot_dir.name != service
+            or slots_root.name != "slots"
+            or slots_root.is_symlink()
+            or slot_dir.is_symlink()
+        ):
+            raise PermissionError(f"Unexpected on-demand slot directory: {slot_dir}")
+        yoao_native.check_private_path(str(slots_root), True)
+        yoao_native.create_windows_role_dir(slot_dir, role)
+        for slot_entry in (state_file, slot_dir / "wake"):
+            if slot_entry.is_file() and not slot_entry.is_symlink():
+                payload = slot_entry.read_bytes()
+                rebuilt = slot_dir / f".{slot_entry.name}.role.tmp"
+                rebuilt.write_bytes(payload)
+                os.replace(rebuilt, slot_entry)
     for key in tuple(os.environ):
         if key in (
             "YOAO_RUNTIME_CONFIG",

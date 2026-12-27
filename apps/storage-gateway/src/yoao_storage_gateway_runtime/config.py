@@ -46,6 +46,14 @@ _NATIVE_SIGNER_SECRETS = (
 _NATIVE_ROLE_SECRETS = _NATIVE_SIGNER_SECRETS[:3]
 
 
+def _read_secret_file(secret_file: str) -> str:
+    if os.name == "nt":
+        from yoao_inference_contract.os_primitives import read_private_bytes
+
+        return read_private_bytes(secret_file, 65536).decode("utf-8").strip()
+    return Path(secret_file).read_text(encoding="utf-8").strip()
+
+
 def _required_secret(environment: Mapping[str, str], name: str) -> str:
     file_name = f"{name}_FILE"
     direct = environment.get(name)
@@ -56,7 +64,7 @@ def _required_secret(environment: Mapping[str, str], name: str) -> str:
         value = direct
     elif secret_file is not None:
         try:
-            value = Path(secret_file).read_text(encoding="utf-8").strip()
+            value = _read_secret_file(secret_file)
         except OSError as exc:
             raise ConfigurationError(
                 f"Cannot read configured secret file {file_name}"
@@ -81,7 +89,7 @@ def _optional_secret(environment: Mapping[str, str], name: str) -> str:
     if not file_value:
         return ""
     try:
-        value = Path(file_value).read_text(encoding="utf-8").strip()
+        value = _read_secret_file(file_value)
     except OSError as exc:
         raise ConfigurationError(
             f"Cannot read configured secret file {file_name}"

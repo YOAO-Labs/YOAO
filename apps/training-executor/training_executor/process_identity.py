@@ -64,9 +64,13 @@ def capture_process_identity(
         started_at = psutil.Process(int(pid)).create_time()
     except (psutil.Error, OSError):
         started_at = time.time()
-    try:
-        pgid = os.getpgid(int(pid))
-    except OSError:
+    getpgid = getattr(os, "getpgid", None)
+    if getpgid is not None:
+        try:
+            pgid = getpgid(int(pid))
+        except OSError:
+            pgid = proc_stat[1] if proc_stat is not None else int(pid)
+    else:
         pgid = proc_stat[1] if proc_stat is not None else int(pid)
     record: dict[str, Any] = {
         "pid": int(pid),
@@ -106,11 +110,14 @@ def _live_group_members_matching(
                 continue
             matches.append(cand_pid)
         return matches
+    getpgid = getattr(os, "getpgid", None)
+    if getpgid is None:
+        return matches
     for proc in psutil.process_iter(["pid", "status"]):
         try:
             if (
                 proc.info["status"] != psutil.STATUS_ZOMBIE
-                and os.getpgid(proc.info["pid"]) == pgid
+                and getpgid(proc.info["pid"]) == pgid
             ):
                 matches.append(int(proc.info["pid"]))
         except (psutil.Error, OSError):
@@ -226,7 +233,12 @@ def terminate_verified_process(
     raw_pgid = recorded.get("pgid")
     pgid = int(raw_pgid) if isinstance(raw_pgid, int) and raw_pgid > 1 else pid
 
-    for sig, wait_sec in ((signal.SIGTERM, grace_seconds), (signal.SIGKILL, 1.0)):
+    sig_steps: list[tuple[int, float]] = [(signal.SIGTERM, grace_seconds)]
+    sigkill = getattr(signal, "SIGKILL", None)
+    if sigkill is not None:
+        sig_steps.append((sigkill, 1.0))
+
+    for sig, wait_sec in sig_steps:
         if (
             verify_physical_process(recorded, expected_attempt_id=expected_attempt_id)
             != "alive_same_process"
@@ -241,12 +253,15 @@ def terminate_verified_process(
             and pid not in targets
         ):
             targets.append(pid)
+        elif stat_info is None and not _PROC_ROOT.is_dir() and pid not in targets:
+            targets.append(pid)
         for target_pid in targets:
             try:
-                os.kill(target_pid, sig)
-            except ProcessLookupError:
-                continue
-            except PermissionError:
+                if os.name == "nt":
+                    psutil.Process(target_pid).terminate()
+                else:
+                    os.kill(target_pid, sig)
+            except (ProcessLookupError, PermissionError, psutil.Error, OSError):
                 continue
         deadline = time.monotonic() + max(0.05, wait_sec)
         while time.monotonic() < deadline:

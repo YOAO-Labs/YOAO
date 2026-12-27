@@ -530,11 +530,13 @@ def test_video_derivatives_and_export_probe_use_verified_staging_without_proc_fd
 
 def test_image_pyramid_resolve_srgb_profile_includes_macos_colorsync(monkeypatch):
     import platform
+    from app.services import assets_images
     from app.workers import image_pyramid
 
     if platform.system() == "Darwin":
         resolved = image_pyramid._resolve_srgb_profile()
         assert Path(resolved).is_file()
+        assert Path(assets_images._executor_srgb_profile()).is_file()
     else:
         seen: list[str] = []
 
@@ -547,4 +549,25 @@ def test_image_pyramid_resolve_srgb_profile_includes_macos_colorsync(monkeypatch
             image_pyramid._resolve_srgb_profile()
             == "/System/Library/ColorSync/Profiles/sRGB Profile.icc"
         )
+        assert (
+            assets_images._executor_srgb_profile()
+            == "/System/Library/ColorSync/Profiles/sRGB Profile.icc"
+        )
         assert "/System/Library/ColorSync/Profiles/sRGB Profile.icc" in seen
+
+
+def test_image_pyramid_resolve_srgb_profile_includes_windows_system_color(monkeypatch):
+    from app.workers import image_pyramid
+
+    monkeypatch.setattr(image_pyramid.sys, "platform", "win32")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    expected = str(
+        Path(r"C:\Windows")
+        / "System32"
+        / "spool"
+        / "drivers"
+        / "color"
+        / "sRGB Color Space Profile.icm"
+    )
+    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == expected)
+    assert image_pyramid._resolve_srgb_profile() == expected

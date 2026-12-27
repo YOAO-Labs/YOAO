@@ -321,3 +321,214 @@ def test_wake_client_scope_reconcile_and_training_executor_separation(
         attempt_log_verified=True,
         lease_recovery_completed=True,
     ).require_ready_for_transition()
+
+
+def test_publisher_dispatcher_coalesces_retries_failed_wake_and_ignores_always_on(
+    tmp_path: Path,
+) -> None:
+    from app.services.ondemand_worker_wake import OnDemandPublisherWakeDispatcher
+
+    calls: list[list[str]] = []
+    done = threading.Event()
+    fail_first = {"remaining": 1}
+
+    def fake_runner(argv, _timeout):
+        calls.append(list(argv))
+        service = argv[argv.index("--service") + 1]
+        if fail_first["remaining"] > 0:
+            fail_first["remaining"] -= 1
+            return 1, "", "supervisor busy"
+        if len(calls) >= 2:
+            done.set()
+        return (
+            0,
+            json.dumps(
+                {
+                    "ok": True,
+                    "service": service,
+                    "action": "started",
+                    "state": "active",
+                    "pid": 8888,
+                }
+            ),
+            "",
+        )
+
+    client = OnDemandWorkerWakeClient(
+        host_bin=tmp_path / "yoao-host",
+        state_dir=tmp_path / "state",
+        cooldown_secs=30.0,
+        runner=fake_runner,
+    )
+    dispatcher = OnDemandPublisherWakeDispatcher(
+        client, allowed_services=("celery-worker-export",)
+    )
+    try:
+        assert dispatcher.notify_queue_published("default") is False
+        assert dispatcher.notify_queue_published("jobs.recovery") is False
+        assert dispatcher.notify_queue_published("image-pyramid") is False
+        assert dispatcher.notify_queue_published("export") is True
+        deadline = 2.0
+        while not calls and deadline > 0:
+            threading.Event().wait(0.02)
+            deadline -= 0.02
+        assert len(calls) == 1
+        assert dispatcher.notify_queue_published("export") is True
+        assert done.wait(timeout=2.0)
+        assert len(calls) == 2
+    finally:
+        dispatcher.stop()
+
+
+def test_queue_reconciler_skips_idle_and_wakes_on_backlog(tmp_path: Path) -> None:
+    from app.services.ondemand_worker_wake import OnDemandQueueReconciler
+
+    reconcile_calls: list[tuple[str, int]] = []
+
+    def fake_runner(argv, _timeout):
+        service = argv[argv.index("--service") + 1]
+        pending = int(argv[argv.index("--pending") + 1])
+        reconcile_calls.append((service, pending))
+        return (
+            0,
+            json.dumps(
+                {
+                    "ok": True,
+                    "service": service,
+                    "pending": pending,
+                    "action": "started",
+                    "state": "active",
+                    "pid": 5555,
+                }
+            ),
+            "",
+        )
+
+    depths = {"export": 0, "image-pyramid": 0}
+    client = OnDemandWorkerWakeClient(
+        host_bin=tmp_path / "yoao-host",
+        state_dir=tmp_path / "state",
+        runner=fake_runner,
+    )
+    reconciler = OnDemandQueueReconciler(
+        client,
+        broker_url="redis://127.0.0.1:6379/0",
+        broker_depth_probe=lambda q: depths[q],
+    )
+
+    assert reconciler.reconcile_once() == {}
+    assert reconcile_calls == []
+
+    depths["image-pyramid"] = 3
+    res = reconciler.reconcile_once()
+    assert "celery-worker-image-pyramid" in res
+    assert res["celery-worker-image-pyramid"].ok is True
+    assert reconcile_calls == [("celery-worker-image-pyramid", 3)]
+
+
+def test_lifecycle_in_flight_probe_tracks_prefork_main_process_requests(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock()
+    state_file = tmp_path / "slots" / "celery-worker-export" / "state"
+    in_flight = {"count": 0}
+    cancelled: list[bool] = []
+    lc = OnDemandConsumerLifecycle(
+        service_name="celery-worker-export",
+        queues=("export",),
+        idle_timeout_secs=10.0,
+        state_file=state_file,
+        clock=clock,
+        cancel_consumer=lambda: cancelled.append(True),
+        in_flight_probe=lambda: in_flight["count"],
+    )
+    lc.confirm_subscriptions_ready({"export"})
+    assert lc.state == OnDemandConsumerState.READY
+
+    in_flight["count"] = 1
+    assert lc.poll_idle().action == "busy"
+    assert lc.state == OnDemandConsumerState.ACTIVE
+
+    clock.advance(25.0)
+    assert lc.poll_idle().action == "busy"
+    assert cancelled == []
+
+    in_flight["count"] = 0
+    assert lc.poll_idle().action == "idle_waiting"
+    assert lc.state == OnDemandConsumerState.READY
+
+    clock.advance(11.0)
+    decision = lc.poll_idle()
+    assert decision.action == "exited_clean"
+    assert decision.state == OnDemandConsumerState.EXITED
+    assert state_file.read_text(encoding="utf-8").strip() == "dormant"
+
+
+def test_celery_after_task_publish_hook_wakes_only_on_demand_queues(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from celery.signals import after_task_publish
+    import app.workers.celery_app  # noqa: F401
+    from app.services import ondemand_worker_wake
+
+    woken: list[str] = []
+    done = threading.Event()
+
+    def fake_runner(argv, _timeout):
+        service = argv[argv.index("--service") + 1]
+        woken.append(service)
+        if len(woken) >= 2:
+            done.set()
+        return (
+            0,
+            json.dumps(
+                {
+                    "ok": True,
+                    "service": service,
+                    "action": "started",
+                    "state": "active",
+                    "pid": 7777,
+                }
+            ),
+            "",
+        )
+
+    client = OnDemandWorkerWakeClient(
+        host_bin=tmp_path / "yoao-host",
+        state_dir=tmp_path / "state",
+        runner=fake_runner,
+    )
+    dispatcher = ondemand_worker_wake.OnDemandPublisherWakeDispatcher(
+        client,
+        allowed_services=("celery-worker-export", "celery-worker-image-pyramid"),
+    )
+    monkeypatch.setattr(
+        ondemand_worker_wake,
+        "get_publisher_wake_dispatcher",
+        lambda env=None: dispatcher,
+    )
+    try:
+        after_task_publish.send(
+            sender="app.workers.jobs_dispatch.recover_job_dispatches",
+            routing_key="jobs.recovery",
+        )
+        after_task_publish.send(
+            sender="app.workers.tasks.example",
+            routing_key="default",
+        )
+        after_task_publish.send(
+            sender="app.workers.export.run_project_export",
+            routing_key="export",
+        )
+        after_task_publish.send(
+            sender="app.workers.image_pyramid.generate_image_pyramid",
+            routing_key="image-pyramid",
+        )
+        assert done.wait(timeout=2.0)
+        assert sorted(woken) == [
+            "celery-worker-export",
+            "celery-worker-image-pyramid",
+        ]
+    finally:
+        dispatcher.stop()

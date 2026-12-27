@@ -413,3 +413,17 @@ def test_build_pyramid_rejects_source_sha_before_loading_vips(tmp_path):
             expected_source_sha256="0" * 64,
         )
     assert captured.value.code == "source_changed"
+
+
+def test_read_regular_file_handles_multi_gigabyte_limit_without_huge_prealloc(tmp_path):
+    from yoao_media_images_runtime.worker import ImageFailure, _read_regular_file
+
+    manifest = tmp_path / "manifest.json"
+    payload = b'{"ok":true}'
+    manifest.write_bytes(payload)
+
+    assert _read_regular_file(manifest, 8 * 1024 * 1024 * 1024) == payload
+
+    with pytest.raises(ImageFailure) as oversized:
+        _read_regular_file(manifest, len(payload) - 1)
+    assert oversized.value.code == "resource_limit"

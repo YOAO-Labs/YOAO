@@ -110,13 +110,26 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.warning("env ML backend sync failed at startup", exc_info=True)
     from app.services.original_playback_registry import PlaybackRegistry
+    from app.services.ondemand_worker_wake import (
+        OnDemandQueueReconciler,
+        reset_publisher_wake_dispatcher,
+    )
 
     playback_registry = PlaybackRegistry()
     app.state.original_playback_registry = playback_registry
     playback_registry.start_reaper()
+    ondemand_reconciler = OnDemandQueueReconciler.from_env(
+        broker_url=settings.effective_celery_broker,
+    )
+    if ondemand_reconciler is not None:
+        ondemand_reconciler.start()
+    app.state.ondemand_reconciler = ondemand_reconciler
     try:
         yield
     finally:
+        if ondemand_reconciler is not None:
+            ondemand_reconciler.stop()
+        reset_publisher_wake_dispatcher()
         try:
             await playback_registry.shutdown()
             remaining = playback_registry.diagnostics()

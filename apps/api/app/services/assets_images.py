@@ -357,6 +357,15 @@ def image_gateway(db: AsyncSession | None = None, *, caller_transaction: bool = 
     return ImageGateway(provider)
 
 
+def _executor_srgb_profile() -> str:
+    from app.workers.image_pyramid import ImagePyramidError, _resolve_srgb_profile
+
+    try:
+        return _resolve_srgb_profile()
+    except ImagePyramidError:
+        return settings.image_pyramid_srgb_profile
+
+
 def image_executor(*, session_factory):
     from yoao_media_images_runtime.worker import ImageExecutor
 
@@ -371,7 +380,7 @@ def image_executor(*, session_factory):
         _IndependentImageDatabase(capture_session),
         image_storage(native_capture_lane=native_capture_lane),
         worker_id=uuid4(),
-        srgb_profile=settings.image_pyramid_srgb_profile,
+        srgb_profile=_executor_srgb_profile(),
     )
 
 

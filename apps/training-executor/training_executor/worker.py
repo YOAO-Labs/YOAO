@@ -755,20 +755,37 @@ class Supervisor:
         """Resolve each request independently, including concurrent lease renewals."""
         if self._slot_env_file is None:
             return endpoint
-        fd = os.open(self._slot_env_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding="utf-8") as handle:
-            info = os.fstat(fd)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or not check_owner_matches_current_user(info)
-                or not check_private_mode(info)
-            ):
-                raise ValueError("Unsafe training slot environment file")
+        if os.name == "nt":
+            from yoao_inference_contract import os_primitives
+
+            try:
+                raw_text = os_primitives.read_private_bytes(self._slot_env_file).decode(
+                    "utf-8"
+                )
+            except Exception as exc:
+                raise ValueError("Unsafe training slot environment file") from exc
             urls = [
-                line.removeprefix("TRAINING_API_URL=").rstrip("\n")
-                for line in handle
+                line.removeprefix("TRAINING_API_URL=").rstrip("\r\n")
+                for line in raw_text.splitlines()
                 if line.startswith("TRAINING_API_URL=")
             ]
+        else:
+            fd = os.open(
+                self._slot_env_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            )
+            with os.fdopen(fd, encoding="utf-8") as handle:
+                info = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or not check_owner_matches_current_user(info)
+                    or not check_private_mode(info)
+                ):
+                    raise ValueError("Unsafe training slot environment file")
+                urls = [
+                    line.removeprefix("TRAINING_API_URL=").rstrip("\n")
+                    for line in handle
+                    if line.startswith("TRAINING_API_URL=")
+                ]
         if len(urls) != 1:
             raise ValueError("Expected one TRAINING_API_URL in slot environment")
         url = urls[0]

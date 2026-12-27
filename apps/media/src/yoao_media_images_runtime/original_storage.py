@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+from contextlib import suppress
 import hashlib
+import os
 from pathlib import Path
 
 from yoao_media_images.contract import (
@@ -311,6 +313,9 @@ class BoundImageOriginal:
         except BaseException as exc:
             if created:
                 try:
+                    if os.name == "nt":
+                        with suppress(OSError):
+                            destination.chmod(0o600)
                     destination.unlink(missing_ok=True)
                 except BaseException as cleanup_error:
                     combined = builtins.BaseExceptionGroup(
