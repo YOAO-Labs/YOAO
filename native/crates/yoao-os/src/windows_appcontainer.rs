@@ -565,7 +565,9 @@ struct PrivateDesktop {
 
 impl PrivateDesktop {
     fn new(sa: &SECURITY_ATTRIBUTES) -> io::Result<Self> {
-        let station_name = format!("YOAO-AC-{}", uuid::Uuid::new_v4().simple());
+        let unique = uuid::Uuid::new_v4().simple().to_string();
+        let station_name = format!("YOAO-AC-{unique}");
+        let desktop_name = format!("YOAO-AC-Desk-{unique}");
         let mut scope = Self {
             station: null_mut(),
             desktop: null_mut(),
@@ -578,25 +580,48 @@ impl PrivateDesktop {
             }
             scope.station =
                 CreateWindowStationW(wide(station_name)?.as_ptr(), 0, GENERIC_ALL, sa);
-            if scope.station.is_null() {
-                return Err(io::Error::last_os_error());
+            if !scope.station.is_null() {
+                check(SetProcessWindowStation(scope.station))?;
+                scope.desktop = CreateDesktopW(
+                    windows_sys::core::w!("Sandbox"),
+                    null(),
+                    null(),
+                    0,
+                    GENERIC_ALL,
+                    sa,
+                );
+                let error = io::Error::last_os_error();
+                check(SetProcessWindowStation(previous))?;
+                if scope.desktop.is_null() {
+                    return Err(error);
+                }
+                return Ok(scope);
             }
-            check(SetProcessWindowStation(scope.station))?;
-            scope.desktop = CreateDesktopW(
-                windows_sys::core::w!("Sandbox"),
-                null(),
-                null(),
-                0,
-                GENERIC_ALL,
-                sa,
-            );
-            let error = io::Error::last_os_error();
-            check(SetProcessWindowStation(previous))?;
-            if scope.desktop.is_null() {
-                return Err(error);
+            let ws_err = io::Error::last_os_error();
+            if ws_err.kind() != io::ErrorKind::PermissionDenied {
+                return Err(ws_err);
             }
+            let desk_w = wide(&desktop_name)?;
+            scope.desktop = CreateDesktopW(desk_w.as_ptr(), null(), null(), 0, GENERIC_ALL, sa);
+            if !scope.desktop.is_null() {
+                scope.name = desk_w;
+                return Ok(scope);
+            }
+            let desk_err = io::Error::last_os_error();
+            if desk_err.kind() != io::ErrorKind::PermissionDenied {
+                return Err(desk_err);
+            }
+            scope.name.clear();
         }
         Ok(scope)
+    }
+
+    fn lp_desktop_ptr(&mut self) -> *mut u16 {
+        if self.name.is_empty() {
+            null_mut()
+        } else {
+            self.name.as_mut_ptr()
+        }
     }
 }
 
@@ -886,7 +911,7 @@ fn spawn_and_wait(
     startup.StartupInfo.hStdInput = stdio[0];
     startup.StartupInfo.hStdOutput = stdio[1];
     startup.StartupInfo.hStdError = stdio[2];
-    startup.StartupInfo.lpDesktop = desktop.name.as_mut_ptr();
+    startup.StartupInfo.lpDesktop = desktop.lp_desktop_ptr();
     startup.lpAttributeList = attrs.0.as_mut_ptr().cast();
 
     let exe_w = wide(&spec.executable)?;
