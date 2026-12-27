@@ -20,9 +20,9 @@ use crate::ondemand::{
 };
 use crate::plan::{
     ActivationMode, DataOwnershipGuard, InitStepEntry, LaunchPlan, PrivilegeManifest,
-    ServicePlanEntry,
+    QueueBackend, ServicePlanEntry,
 };
-use crate::probe::wait_for_readiness;
+use crate::probe::{wait_for_readiness, ReadinessProbe};
 use crate::receipt::{
     reconcile_process, FailureDiagnostics, ManagedProcessReceipt, ProcessReconcileState,
     SupervisorReceipt, NATIVE_SUPERVISOR_KIND, RECEIPT_SCHEMA_VERSION,
@@ -95,7 +95,7 @@ pub struct StatusReport {
     pub alive_count: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct DownReport {
     pub ok: bool,
     pub stopped: Vec<String>,
@@ -355,6 +355,25 @@ impl NativeSupervisor {
             }
         }
 
+        if let Some(guard) = &plan.data_ownership {
+            if !plan.infra_services.is_empty() {
+                // A directory inherited from an elevated Windows process can
+                // otherwise be owned by Administrators, not the pg_ctl user.
+                let infra = Path::new(&guard.data_dir).join("infra");
+                if !infra.try_exists()? {
+                    ensure_private_dir(&infra)?;
+                } else {
+                    yoao_os::fs::check_private_path(&infra, true)?;
+                }
+            }
+        }
+
+        // The bootstrap CLI and API are separate processes. Never export or
+        // persist this per-launch key with the plan or the receipt.
+        let session_key = plan.data_ownership.as_ref()
+            .filter(|guard| guard.edition == "personal")
+            .filter(|_| plan.init_steps.iter().any(|step| step.name == "personal-bootstrap"))
+            .map(|_| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
         let launch_generation = current.launch_generation.saturating_add(1);
         let launch_id = uuid::Uuid::new_v4().simple().to_string();
         let mut started: BTreeMap<String, ManagedProcessReceipt> = BTreeMap::new();
@@ -378,7 +397,7 @@ impl NativeSupervisor {
                     let log_path = self.logs_dir.join(format!("{}.log", svc.name));
                     let log_path_str = log_path.to_string_lossy().into_owned();
                     let mut spawned =
-                        spawn_managed_service(svc, &log_path, &launch_id).map_err(|err| {
+                        spawn_managed_service(svc, &log_path, &launch_id, session_key.as_deref()).map_err(|err| {
                             Box::new(LaunchFailure {
                                 phase: phase_label.to_string(),
                                 target: svc.name.clone(),
@@ -435,7 +454,7 @@ impl NativeSupervisor {
             for step in &plan.init_steps {
                 let log_path = self.logs_dir.join(format!("init-{}.log", step.name));
                 let log_path_str = log_path.to_string_lossy().into_owned();
-                run_init_step(step, &log_path, &launch_id).map_err(|err| {
+                run_init_step(step, &log_path, &launch_id, session_key.as_deref()).map_err(|err| {
                     Box::new(LaunchFailure {
                         phase: "init".to_string(),
                         target: step.name.clone(),
@@ -627,6 +646,16 @@ impl NativeSupervisor {
             for name in &dormant_order {
                 write_slot_state(&self.state_dir, name, OnDemandLifecycleState::Dormant)?;
                 clear_slot_wake(&self.state_dir, name);
+            }
+        }
+
+        #[cfg(windows)]
+        for spawned in children.values() {
+            if let Err(err) = spawned.job.bind_lifetime(&spawned.child) {
+                for name in started_order.iter().rev() {
+                    children[name].job.stop(3000)?;
+                }
+                return Err(SupervisorError::Io(err));
             }
         }
 
@@ -878,7 +907,7 @@ impl NativeSupervisor {
         let log_path = self.logs_dir.join(format!("{service_name}.log"));
         let log_path_str = log_path.to_string_lossy().into_owned();
         let mut spawned =
-            match spawn_managed_service(&spawn_spec, &log_path, &active_launch_id) {
+            match spawn_managed_service(&spawn_spec, &log_path, &active_launch_id, None) {
                 Ok(child) => child,
                 Err(err) => {
                     let _ = write_slot_state(
@@ -1004,6 +1033,8 @@ impl NativeSupervisor {
             }
             receipt.save(&self.receipt_path)?;
             write_slot_state(&self.state_dir, &service_name, OnDemandLifecycleState::Active)?;
+            #[cfg(windows)]
+            spawned.job.bind_lifetime(&spawned.child)?;
         }
 
         Ok(WakeReport {
@@ -1091,6 +1122,14 @@ impl NativeSupervisor {
     }
 
     pub fn down(&self, timeout_ms: u64) -> Result<DownReport, SupervisorError> {
+        self.down_if_current(timeout_ms, None)
+    }
+
+    fn down_if_current(
+        &self,
+        timeout_ms: u64,
+        watched: Option<&SupervisorReceipt>,
+    ) -> Result<DownReport, SupervisorError> {
         let _lock = FileLock::try_lock_exclusive(&self.lock_path).map_err(|_| {
             SupervisorError::LockHeld(format!(
                 "another supervisor holds {}",
@@ -1099,6 +1138,16 @@ impl NativeSupervisor {
         })?;
 
         let receipt = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
+        if let Some(previous) = watched {
+            if previous.launch_id != receipt.launch_id
+                || previous.launch_generation != receipt.launch_generation
+            {
+                return Ok(DownReport {
+                    ok: true,
+                    ..Default::default()
+                });
+            }
+        }
         let cur_boot = host_boot_id();
 
         let mut stopped_order = Vec::new();
@@ -1129,6 +1178,18 @@ impl NativeSupervisor {
             }
         }
 
+        if !unverifiable.is_empty() {
+            let mut locked = receipt;
+            locked.locked_unverified = true;
+            locked.locked_reason = Some(unverifiable.join("; "));
+            locked.save(&self.receipt_path)?;
+            return Ok(DownReport {
+                unverifiable_processes: unverifiable,
+                skipped_pid_reused,
+                ..Default::default()
+            });
+        }
+
         let owned_pids: Vec<u32> = owned_alive.iter().map(|(_, rec)| rec.pid).collect();
         let owned_pgids: Vec<u32> = owned_alive
             .iter()
@@ -1143,6 +1204,9 @@ impl NativeSupervisor {
         }
 
         for (name, rec) in owned_alive {
+            #[cfg(windows)]
+            let gone = crate::windows_job::stop_owned(rec, timeout_ms)?;
+            #[cfg(unix)]
             let gone = terminate_process_tree(rec.pid, rec.pgid, timeout_ms)
                 .map_err(SupervisorError::Os)?;
             if gone {
@@ -1190,7 +1254,7 @@ impl NativeSupervisor {
             && leftover_descendants.is_empty()
             && unverifiable.is_empty();
 
-        if unverifiable.is_empty() && leftover_owned.is_empty() && leftover_descendants.is_empty() {
+        if ok {
             let cleared =
                 SupervisorReceipt::empty(&self.service_slot, receipt.launch_generation);
             cleared.save(&self.receipt_path)?;
@@ -1229,8 +1293,9 @@ impl NativeSupervisor {
         parent_start_ticks: Option<&str>,
         timeout_ms: u64,
     ) -> Result<DownReport, SupervisorError> {
+        let watched = SupervisorReceipt::load(&self.receipt_path, &self.service_slot)?;
         wait_for_pid_exit(parent_pid, parent_start_ticks).map_err(SupervisorError::Os)?;
-        self.down(timeout_ms)
+        self.down_if_current(timeout_ms, Some(&watched))
     }
 }
 
@@ -1261,13 +1326,21 @@ fn verify_ondemand_spec_privileges(
 struct SpawnedChild {
     child: Child,
     #[cfg(windows)]
-    _job_handle: Option<isize>,
+    job: crate::windows_job::Job,
+}
+
+fn apply_session_key(cmd: &mut Command, key: Option<&str>) {
+    if let Some(key) = key {
+        cmd.env_remove("LOCAL_SESSION_BOOTSTRAP_SECRET_FILE");
+        cmd.env("LOCAL_SESSION_BOOTSTRAP_SECRET", key);
+    }
 }
 
 fn run_init_step(
     step: &InitStepEntry,
     log_path: &Path,
     launch_id: &str,
+    session_key: Option<&str>,
 ) -> Result<(), SupervisorError> {
     std::fs::create_dir_all(&step.cwd)?;
     let log_file = OpenOptions::new()
@@ -1285,6 +1358,9 @@ fn run_init_step(
     cmd.env_clear();
     for (k, v) in &step.env {
         cmd.env(k, v);
+    }
+    if step.name == "personal-bootstrap" {
+        apply_session_key(&mut cmd, session_key);
     }
     cmd.env("YOAO_SUPERVISOR_LAUNCH_ID", launch_id);
     cmd.stdin(Stdio::null());
@@ -1304,14 +1380,25 @@ fn run_init_step(
         }
     }
 
+    #[cfg(unix)]
     let mut child = cmd.spawn()?;
+    #[cfg(windows)]
+    let (mut child, job) = crate::windows_job::Job::spawn(&mut cmd, launch_id, &step.name)?;
+    #[cfg(unix)]
     let pid = child.id();
+    #[cfg(unix)]
     let pgid = inspect_process_no_reap(pid).pgid.or(Some(pid));
     let deadline = Instant::now() + Duration::from_millis(step.timeout_ms.max(100));
 
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                #[cfg(windows)]
+                if !job.stop(2000)? {
+                    return Err(SupervisorError::StartupFailed(format!(
+                        "init step {:?} left running descendants", step.name
+                    )));
+                }
                 if status.success() {
                     return Ok(());
                 }
@@ -1323,7 +1410,10 @@ fn run_init_step(
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = terminate_process_tree(pid, pgid, 2000);
+                    #[cfg(windows)]
+                    job.stop(2000)?;
+                    #[cfg(unix)]
+                    terminate_process_tree(pid, pgid, 2000)?;
                     let _ = child.wait();
                     return Err(SupervisorError::StartupFailed(format!(
                         "init step {:?} timed out after {}ms (log={})",
@@ -1335,7 +1425,10 @@ fn run_init_step(
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(err) => {
-                let _ = terminate_process_tree(pid, pgid, 2000);
+                #[cfg(windows)]
+                job.stop(2000)?;
+                #[cfg(unix)]
+                terminate_process_tree(pid, pgid, 2000)?;
                 let _ = child.wait();
                 return Err(SupervisorError::StartupFailed(format!(
                     "init step {:?} wait error: {err} (log={})",
@@ -1351,21 +1444,51 @@ fn spawn_managed_service(
     svc: &ServicePlanEntry,
     log_path: &Path,
     launch_id: &str,
+    session_key: Option<&str>,
 ) -> Result<SpawnedChild, SupervisorError> {
+    if let (Some(backend), Some(ReadinessProbe::Redis { password: Some(pw), .. })) =
+        (svc.queue_backend, &svc.readiness_probe)
+    {
+        // Materialize only after acquiring the workspace lock; argv is persisted.
+        let directory = Path::new(&svc.cwd);
+        ensure_private_dir(directory).map_err(SupervisorError::Os)?;
+        let config = match backend {
+            QueueBackend::Valkey => format!("requirepass {}\n", serde_json::json!(pw)),
+            QueueBackend::Garnet => serde_json::json!({
+                "AuthenticationMode": "Password", "Password": pw,
+            })
+            .to_string(),
+        };
+        atomic_write_bytes(&directory.join("queue-auth.conf"), config.as_bytes(), true)
+            .map_err(SupervisorError::Os)?;
+    }
     let log_file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(log_path)?;
     let stderr_file = log_file.try_clone()?;
 
+    #[cfg(windows)]
+    let mut cmd = if svc.name == "postgres"
+        && matches!(svc.readiness_probe, Some(ReadinessProbe::Postgres { .. }))
+        && Path::new(&svc.argv[0]).file_name() == Some("pg_ctl.exe".as_ref())
+    {
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.arg("postgres-child").arg(&svc.argv[0]);
+        cmd
+    } else {
+        Command::new(&svc.argv[0])
+    };
+    #[cfg(unix)]
     let mut cmd = Command::new(&svc.argv[0]);
-    if svc.argv.len() > 1 {
-        cmd.args(&svc.argv[1..]);
-    }
+    cmd.args(&svc.argv[1..]);
     cmd.current_dir(&svc.cwd);
     cmd.env_clear();
     for (k, v) in &svc.env {
         cmd.env(k, v);
+    }
+    if svc.name == "api" {
+        apply_session_key(&mut cmd, session_key);
     }
     cmd.env("YOAO_SUPERVISOR_LAUNCH_ID", launch_id);
     cmd.stdin(Stdio::null());
@@ -1389,56 +1512,8 @@ fn spawn_managed_service(
 
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        };
-        use windows_sys::Win32::System::Threading::{
-            CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED,
-        };
-
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
-        let child = cmd.spawn()?;
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if !job.is_null() {
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let ok_set = unsafe {
-                SetInformationJobObject(
-                    job,
-                    JobObjectExtendedLimitInformation,
-                    &info as *const _ as *const _,
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                )
-            };
-            let ok_assign = if ok_set != 0 {
-                unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as _) }
-            } else {
-                0
-            };
-            if ok_assign == 0 {
-                unsafe {
-                    CloseHandle(job);
-                }
-                return Err(SupervisorError::StartupFailed(format!(
-                    "failed to assign service {:?} to Windows Job Object (nested job or permission failure)",
-                    svc.name
-                )));
-            }
-            return Ok(SpawnedChild {
-                child,
-                _job_handle: Some(job as isize),
-            });
-        }
-        let _ = CREATE_SUSPENDED;
-        Ok(SpawnedChild {
-            child,
-            _job_handle: None,
-        })
+        let (child, job) = crate::windows_job::Job::spawn(&mut cmd, launch_id, &svc.name)?;
+        Ok(SpawnedChild { child, job })
     }
 }
 
@@ -1537,6 +1612,7 @@ mod tests {
             phase,
             depends_on,
             readiness_probe: probe,
+            queue_backend: None,
             readiness_timeout_ms: 5_000,
             activation: ActivationMode::Always,
             idle_timeout_secs: None,
@@ -1609,9 +1685,18 @@ mod tests {
         assert!(logs.contains("Bearer [REDACTED]"));
         assert!(!logs.contains("secret_live_token_9999999"));
 
+        let watched = SupervisorReceipt::load(&sup.receipt_path, "test-slot").unwrap();
         let down = sup.down(3000).unwrap();
         assert!(down.ok);
         assert_eq!(down.stopped, vec!["api".to_string()]);
+
+        let replacement = sup.up(&plan, 150).unwrap();
+        let stale = sup.down_if_current(500, Some(&watched)).unwrap();
+        assert!(stale.ok && stale.stopped.is_empty());
+        let current = sup.status().unwrap();
+        assert_eq!(current.launch_generation, replacement.launch_generation);
+        assert_eq!(current.alive_count, 1);
+        assert!(sup.down(3000).unwrap().ok);
 
         let st_after = sup.status().unwrap();
         assert_eq!(st_after.alive_count, 0);

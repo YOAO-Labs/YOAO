@@ -15,7 +15,12 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from yoao_inference_contract.os_primitives import FileLockHandle, acquire_file_lock
+from yoao_inference_contract.os_primitives import (
+    FileLockHandle,
+    acquire_file_lock,
+    atomic_write_text,
+    ensure_private_state_dir,
+)
 import hashlib
 import ipaddress
 import json
@@ -24,7 +29,6 @@ from pathlib import Path
 import re
 import secrets
 import socket
-import tempfile
 from typing import Any, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
@@ -235,19 +239,10 @@ class InferenceDataChannelStore:
         self.channels_dir = self.root / "channels"
         self.grants_dir = self.root / "grants"
 
-    def _ensure_private_dir(self, target: Path) -> None:
-        target.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if target.is_symlink():
-            raise RuntimeError(f"Refusing symlinked data-channel directory: {target}")
-        try:
-            os.chmod(target, 0o700)
-        except OSError:
-            pass
-
     def prepare(self) -> None:
-        self._ensure_private_dir(self.root)
-        self._ensure_private_dir(self.channels_dir)
-        self._ensure_private_dir(self.grants_dir)
+        ensure_private_state_dir(self.root)
+        ensure_private_state_dir(self.channels_dir)
+        ensure_private_state_dir(self.grants_dir)
 
     class _LockContext:
         def __init__(self, path: Path) -> None:
@@ -268,17 +263,7 @@ class InferenceDataChannelStore:
         return self._LockContext(self.root / "state.lock")
 
     def _write_atomic(self, target: Path, payload: Mapping[str, Any]) -> None:
-        self._ensure_private_dir(target.parent)
-        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, indent=2, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, target)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        atomic_write_text(target, json.dumps(payload, indent=2, ensure_ascii=False))
 
     def _read_json(self, target: Path) -> dict[str, Any] | None:
         if not target.is_file() or target.is_symlink():

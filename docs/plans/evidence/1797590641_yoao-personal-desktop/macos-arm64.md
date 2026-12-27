@@ -5,6 +5,28 @@
 - 验证主机：macOS 27.2.1（Darwin 27.2.0 `arm64`，Apple M4 Pro 14 核 / 48 GiB，APFS）
 - 隔离原则：全部实机复验均在零 Docker 临时目录与独立回环端口执行，不触碰日常开发库与运行中的 8000 端口服务；结束后全部临时进程、端口、数据库与浏览器会话均已清理。
 
+## 三端同基线复验（`89535f254` + 候选补丁）
+
+- **D3b-1**：[监督器联合启停](d3a-runtime-matrix.md#监督器联合启停)和[常驻分组投递](d3a-runtime-matrix.md#常驻分组投递)通过。宿主执行迁移，API 使用受限账户。8 组 Worker 消费 12 个队列，Beat 调度恢复任务，Runner 通过认证；14 个服务逆序停止。
+
+- **D2b / D1e**：[标注与导出](d3a-runtime-matrix.md#标注与导出)通过。确认负样本后冻结，重新下载核对训练包原图和标签。另验本机只读视图与 ZIP 内容一致、二次冻结复用和原图改删；未在 MPS 上训练。
+
+- **D1a / D2a / D4**：[会话与快捷键](d3a-runtime-matrix.md#会话与快捷键)跨重启保留改绑与停用项。[离线环境](d3a-runtime-matrix.md#离线环境与候选依赖)导入 API、Worker、训练和推理模块。真实 Seatbelt 子进程隔离测试通过；桌面 35 项为契约测试，未重签或公证 DMG。
+
+- [PostgreSQL 独立集群恢复](d3a-runtime-matrix.md#postgresql-独立集群恢复)与[监督器托管队列](d3a-runtime-matrix.md#监督器托管队列)通过。Homebrew PostgreSQL `16.16`、Valkey `9.2.2`，未用容器替代。Celery、订阅与建任务崩溃恢复 29 项通过。
+
+- **D3a 单任务控制**：`prefork` + Valkey + 私有 PostgreSQL 的[三端专项](d3a-runtime-matrix.md#单任务控制与数据库终态)共 45 项通过。取消、硬超时、强杀分别确认 PID `60987`、`60990`、`60994` 退出。对照进程 `60988` 完成任务，重启后复查结果和数据库终态一致。
+
+- **D1a-2**：`yoao-host` 的 3 项命令行进程树测试、8 项监督器测试与 4 项 Python 调用方用例通过。验证重复启动拒绝、按需唤醒、初始化超时、错误服务槽与代次拒绝、父进程退出和脱离进程组的孙进程回收。启动失败用例直接运行系统 shell，避免临时脚本首次执行耗尽 400 ms 的观察窗口；核对逆序回滚和日志脱敏。
+- **跨代实测**：独立 Python 孙进程持续写文件并监听随机端口。主动停机、终止受监视父进程均在第 12 次写入后停止，端口可重新绑定。第一代父进程退出时第二代继续写入；无关进程存活。对照任务写完 80 次，原任务没有追加写入。
+- **D3a 停机恢复**：桌面 Beat 在空闲、取到消息后、结果析构期间、重启首轮调度和打开调度文件时收到 `SIGTERM`，5 次均以 0 退出。重开 41 条记录，`recover-job-dispatches` 的计数仍为 1，时间戳未变。`test_celery_app.py` 的 24 项通过，包括 `SIGINT` 和 `SIGTERM`。
+
+- **D1d**：Apple M4 Pro，CPython `3.12.12`。在仓库根运行 `apps/api/.venv/bin/python scripts/verify_native_filesystem.py`，从新环境的 `site-packages` 加载两个 wheel，8 项通过。`yoao_native`（`macosx_11_0_arm64`）SHA-256 `b9641a0172db981245e02b4691fd095f9797a6ac2e70e4cf94f511a1ed2526c6`。`yoao-os` 的 `safe_root::tests` 5 项、API `tests/test_filesystem_storage.py` 5 项通过。
+- **D3a**：Homebrew Valkey `9.2.2` 可执行文件 SHA-256 `9ddae604c7099a9e4b011abe623905e2fdd15038646c822261118fde03d675f2`。强停并重启后待消费消息保留，确认的消息未重现。独立 `prefork` 子进程返回指定随机值，Worker 心跳包含 `default`，Beat 投递带过期时间的 `jobs.recovery` 消息。未消费该数据库作业。动态库重定位与签名仍待验。
+- **D1a-3 对照**：仅在探针进程中禁用可选隔离后端，官方与第三方格式的导入、导出均返回 `503 format_adapter_isolation_unavailable`，未启动适配器。这仅验证拒绝降级，不是签名隔离助手验收。
+
+- **D1a-1、D3a**：[安装后复验](d3a-runtime-matrix.md#私有文件与安装后复验)通过。Valkey + `prefork` 经历[两次整 Worker 强杀](d3a-runtime-matrix.md#业务作业崩溃恢复)，重投后数据库中只有原来的 5 个任务和 1 条完成通知。
+
 ## 阶段验收矩阵（macOS arm64）
 
 | 阶段            | 状态                                    | 关键实机证据摘要                                                                                                                                                                                                                                                                                                                                                                             |

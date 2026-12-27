@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +110,18 @@ def test_celeryd_init_guard_clears_prefork_memory_limit_on_win32(caplog):
     assert "platform=win32" in caplog.text
 
 
+def test_windows_pool_requires_explicit_job_memory_limit():
+    from app.workers.windows_pool import TaskPool
+
+    conf = SimpleNamespace(worker_max_memory_per_child=512_000)
+    options = {"pool_cls": TaskPool, "max_memory_per_child": 1_048_576}
+    celery_module._guard_prefork_only_settings(
+        conf=conf, options=options, platform="win32"
+    )
+    assert conf.worker_max_memory_per_child is None
+    assert options["max_memory_per_child"] == 1_048_576
+
+
 def test_celeryd_init_guard_keeps_prefork_memory_limit_on_posix_prefork(caplog):
     conf = SimpleNamespace(
         worker_max_memory_per_child=512_000,
@@ -132,3 +147,50 @@ def test_celery_app_defaults_are_non_eager_and_include_heartbeat():
     assert celery_module.celery_app.conf.worker_direct is True
     assert celery_module.celery_app.conf.timezone == "UTC"
     assert celery_module.HeartbeatStep in celery_module.celery_app.steps["worker"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX Beat termination signals")
+@pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT"])
+def test_desktop_beat_stop_in_finalizer_preserves_dispatched_entry(
+    tmp_path, signal_name
+):
+    program = """
+import shelve
+import signal
+import sys
+from celery.beat import PersistentScheduler, Service
+from app.workers.celery_app import celery_app
+
+path, signum = sys.argv[1], getattr(signal, sys.argv[2])
+entry = 'recover-job-dispatches'
+
+class Result:
+    def __del__(self):
+        signal.raise_signal(signum)
+
+class StopDuringTick(PersistentScheduler):
+    def tick(self):
+        self.reserve(self.schedule[entry])
+        result = Result()
+        del result
+        assert self.schedule[entry].total_run_count == 1
+        return 0
+
+service = Service(app=celery_app, schedule_filename=path, scheduler_cls=StopDuringTick)
+celery_app.Beat().install_sync_handler(service)
+service.start()
+with shelve.open(path, flag='r') as db:
+    assert db['entries'][entry].total_run_count == 1
+"""
+    subprocess.run(
+        [sys.executable, "-c", program, str(tmp_path / "schedule"), signal_name],
+        check=True,
+        timeout=10,
+        env={
+            **os.environ,
+            "YOAO_DISABLE_DOTENV": "1",
+            "YOAO_EDITION": "personal",
+            "YOAO_RUNTIME": "desktop",
+            "YOAO_DATA_DIR": str(tmp_path),
+        },
+    )

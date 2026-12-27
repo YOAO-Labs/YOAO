@@ -7,10 +7,14 @@ use pyo3::exceptions::{PyBlockingIOError, PyOSError, PyPermissionError, PyValueE
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 
-use yoao_os::env::{build_minimal_role_env as os_build_minimal_role_env, find_tool as os_find_tool, is_unix_root as os_is_unix_root};
+use yoao_os::env::{
+    build_minimal_role_env as os_build_minimal_role_env, find_tool as os_find_tool,
+    is_unix_root as os_is_unix_root,
+};
 use yoao_os::fs::{
-    atomic_write_bytes as os_atomic_write_bytes, check_private_path as os_check_private_path,
-    ensure_private_dir as os_ensure_private_dir, fsync_path as os_fsync_path,
+    atomic_create_private as os_atomic_create_private, atomic_write_bytes as os_atomic_write_bytes,
+    check_private_path as os_check_private_path, ensure_private_dir as os_ensure_private_dir,
+    fsync_path as os_fsync_path,
 };
 use yoao_os::lock::{FileLock, LockMode, LockOptions};
 use yoao_os::process::{
@@ -26,8 +30,8 @@ use yoao_os::safe_root::{
     probe_directory as os_safe_probe_directory, scan_directory as os_safe_scan_directory,
     validate_absolute_root as os_validate_absolute_root,
     validate_absolute_root_posix as os_validate_absolute_root_posix,
-    validate_absolute_root_windows as os_validate_absolute_root_windows, Anchor,
-    PinnedContentFile, RootSpec, SafeDirHandle, SafeRootError as OsSafeRootError,
+    validate_absolute_root_windows as os_validate_absolute_root_windows, Anchor, PinnedContentFile,
+    RootSpec, SafeDirHandle, SafeRootError as OsSafeRootError,
 };
 use yoao_os::OsError;
 
@@ -48,7 +52,10 @@ fn anchor_to_py<'py>(py: Python<'py>, anchor: &Anchor) -> PyResult<Bound<'py, Py
 fn py_to_u64_pair(obj: &Bound<'_, PyAny>) -> PyResult<[u64; 2]> {
     let pair: Vec<u64> = obj.extract()?;
     if pair.len() != 2 {
-        return Err(SafeRootError::new_err(("invalid_root_spec", Option::<String>::None)));
+        return Err(SafeRootError::new_err((
+            "invalid_root_spec",
+            Option::<String>::None,
+        )));
     }
     Ok([pair[0], pair[1]])
 }
@@ -105,6 +112,11 @@ impl PyFileLock {
         Ok(self.inner.as_ref().and_then(|l| l.raw_fd()))
     }
 
+    #[cfg(windows)]
+    fn win_handle(&self) -> Option<usize> {
+        self.inner.as_ref().and_then(FileLock::raw_handle)
+    }
+
     fn unlock(&mut self) -> PyResult<()> {
         if let Some(lock) = self.inner.take() {
             lock.unlock().map_err(map_os_err)?;
@@ -131,18 +143,21 @@ impl PyFileLock {
     }
 }
 
-#[pyfunction]
-#[pyo3(signature = (path, blocking = true, inheritable = false))]
-fn lock_exclusive(path: String, blocking: bool, inheritable: bool) -> PyResult<PyFileLock> {
-    let lock = FileLock::acquire(
-        &PathBuf::from(&path),
-        LockMode::Exclusive,
-        LockOptions {
-            blocking,
-            inheritable,
-        },
-    )
-    .map_err(map_os_err)?;
+fn acquire_lock(
+    py: Python<'_>,
+    path: String,
+    mode: LockMode,
+    blocking: bool,
+    inheritable: bool,
+) -> PyResult<PyFileLock> {
+    let opts = LockOptions {
+        blocking,
+        inheritable,
+    };
+    // A Python thread holding this lock must be able to run unlock().
+    let lock = py
+        .allow_threads(|| FileLock::acquire(std::path::Path::new(&path), mode, opts))
+        .map_err(map_os_err)?;
     Ok(PyFileLock {
         inner: Some(lock),
         path,
@@ -150,26 +165,38 @@ fn lock_exclusive(path: String, blocking: bool, inheritable: bool) -> PyResult<P
 }
 
 #[pyfunction]
+#[pyo3(signature = (path, blocking = true, inheritable = false))]
+fn lock_exclusive(
+    py: Python<'_>,
+    path: String,
+    blocking: bool,
+    inheritable: bool,
+) -> PyResult<PyFileLock> {
+    acquire_lock(py, path, LockMode::Exclusive, blocking, inheritable)
+}
+
+#[pyfunction]
 #[pyo3(signature = (path, inheritable = false))]
-fn try_lock_exclusive(path: String, inheritable: bool) -> PyResult<PyFileLock> {
-    lock_exclusive(path, false, inheritable)
+fn try_lock_exclusive(py: Python<'_>, path: String, inheritable: bool) -> PyResult<PyFileLock> {
+    lock_exclusive(py, path, false, inheritable)
 }
 
 #[pyfunction]
 #[pyo3(signature = (path, blocking = true, inheritable = false))]
-fn lock_shared(path: String, blocking: bool, inheritable: bool) -> PyResult<PyFileLock> {
-    let lock = FileLock::acquire(
-        &PathBuf::from(&path),
-        LockMode::Shared,
-        LockOptions {
-            blocking,
-            inheritable,
-        },
-    )
-    .map_err(map_os_err)?;
-    Ok(PyFileLock {
-        inner: Some(lock),
-        path,
+fn lock_shared(
+    py: Python<'_>,
+    path: String,
+    blocking: bool,
+    inheritable: bool,
+) -> PyResult<PyFileLock> {
+    acquire_lock(py, path, LockMode::Shared, blocking, inheritable)
+}
+
+#[pyfunction]
+fn atomic_create_private(path: String, data: &[u8]) -> PyResult<()> {
+    os_atomic_create_private(&PathBuf::from(path), data).map_err(|err| match err {
+        OsError::Io(io) => io.into(),
+        other => map_os_err(other),
     })
 }
 
@@ -199,6 +226,94 @@ fn ensure_private_dir(path: String) -> PyResult<()> {
 #[pyo3(signature = (path, expect_dir = false))]
 fn check_private_path(path: String, expect_dir: bool) -> PyResult<()> {
     os_check_private_path(&PathBuf::from(&path), expect_dir).map_err(map_os_err)
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn create_windows_runtime_dir(path: PathBuf) -> PyResult<()> {
+    yoao_os::windows_role::create_runtime_dir(&path)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn create_windows_role_dir(path: PathBuf, role: [u32; 4]) -> PyResult<()> {
+    if let Err(error) = yoao_os::windows_role::create_role_dir(&path, role) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(error.into());
+        }
+        yoao_os::fs::check_role_dir(&path, role).map_err(map_os_err)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn windows_task_pipe() -> PyResult<(usize, usize)> {
+    use std::os::windows::io::IntoRawHandle;
+    let (parent, child) = yoao_os::windows_role::task_pipe()?;
+    Ok((
+        parent.into_raw_handle() as usize,
+        child.into_raw_handle() as usize,
+    ))
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn run_windows_role(
+    python: PathBuf,
+    command_line: String,
+    cwd: PathBuf,
+    role: [u32; 4],
+    inputs: Vec<(PathBuf, PathBuf)>,
+) -> PyResult<u32> {
+    let _leases = inputs
+        .iter()
+        .map(|(source, target)| yoao_os::fs::stage_role_input(source, target, role))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_os_err)?;
+    Ok(yoao_os::windows_role::run(
+        &python,
+        &command_line,
+        &cwd,
+        role,
+    )?)
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn publish_staged(source: String, destination: String, seal_blob: bool) -> PyResult<()> {
+    yoao_os::fs::publish_staged(
+        std::path::Path::new(&source),
+        std::path::Path::new(&destination),
+        seal_blob,
+    )
+    .map_err(map_os_err)
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn open_regular_handle(path: PathBuf, write: bool) -> PyResult<usize> {
+    use std::os::windows::io::IntoRawHandle;
+    let file = yoao_os::fs::open_regular_file(&path, write).map_err(map_os_err)?;
+    Ok(file.into_raw_handle() as usize)
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn read_private_bytes<'py>(
+    py: Python<'py>,
+    path: String,
+    limit: u64,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let file =
+        yoao_os::fs::open_private_file(std::path::Path::new(&path)).map_err(|err| match err {
+            OsError::Io(e) => PyErr::from(e),
+            other => map_os_err(other),
+        })?;
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok(PyBytes::new(py, &bytes))
 }
 
 #[pyfunction]
@@ -334,10 +449,9 @@ struct PySafeContentFile {
 #[pymethods]
 impl PySafeContentFile {
     fn observation<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let pinned = self
-            .inner
-            .as_ref()
-            .ok_or_else(|| SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None)))?;
+        let pinned = self.inner.as_ref().ok_or_else(|| {
+            SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None))
+        })?;
         let obs = pinned.observation();
         let d = PyDict::new(py);
         d.set_item("identity", vec![obs.identity[0], obs.identity[1]])?;
@@ -358,21 +472,21 @@ impl PySafeContentFile {
 
     #[pyo3(signature = (size = -1))]
     fn read<'py>(&mut self, py: Python<'py>, size: isize) -> PyResult<Bound<'py, PyBytes>> {
-        let pinned = self
-            .inner
-            .as_mut()
-            .ok_or_else(|| SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None)))?;
+        let pinned = self.inner.as_mut().ok_or_else(|| {
+            SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None))
+        })?;
         let file = pinned.file_mut().map_err(map_safe_root_err)?;
         let mut buf = Vec::new();
         if size < 0 {
-            file.read_to_end(&mut buf)
-                .map_err(|_| SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None)))?;
+            file.read_to_end(&mut buf).map_err(|_| {
+                SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None))
+            })?;
         } else {
             let cap = size as usize;
             buf.resize(cap, 0);
-            let n = file
-                .read(&mut buf)
-                .map_err(|_| SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None)))?;
+            let n = file.read(&mut buf).map_err(|_| {
+                SafeRootError::new_err(("filesystem_unavailable", Option::<String>::None))
+            })?;
             buf.truncate(n);
         }
         Ok(PyBytes::new(py, &buf))
@@ -397,11 +511,9 @@ impl PySafeContentFile {
 #[pyo3(signature = (root, platform_name = None))]
 fn safe_root_validate_absolute_root(root: String, platform_name: Option<String>) -> PyResult<()> {
     match platform_name.as_deref() {
-        Some("Windows") | Some("windows") | Some("nt") => {
-            os_validate_absolute_root_windows(&root)
-                .map(|_| ())
-                .map_err(map_safe_root_err)
-        }
+        Some("Windows") | Some("windows") | Some("nt") => os_validate_absolute_root_windows(&root)
+            .map(|_| ())
+            .map_err(map_safe_root_err),
         Some("Linux") | Some("Darwin") | Some("posix") => {
             os_validate_absolute_root_posix(&root).map_err(map_safe_root_err)
         }
@@ -582,7 +694,12 @@ fn safe_root_open_content_file(
         .map_err(map_safe_root_err)?;
     let anchor = match expected_anchor {
         Some(obj) => py_to_anchor(obj)?,
-        None => return Err(SafeRootError::new_err(("root_identity_changed", Option::<String>::None))),
+        None => {
+            return Err(SafeRootError::new_err((
+                "root_identity_changed",
+                Option::<String>::None,
+            )))
+        }
     };
     let exp_src = match expected_source_identity {
         Some(obj) => Some(py_to_u64_pair(obj)?),
@@ -604,11 +721,22 @@ fn yoao_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lock_exclusive, m)?)?;
     m.add_function(wrap_pyfunction!(try_lock_exclusive, m)?)?;
     m.add_function(wrap_pyfunction!(lock_shared, m)?)?;
+    m.add_function(wrap_pyfunction!(atomic_create_private, m)?)?;
     m.add_function(wrap_pyfunction!(atomic_write_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(atomic_write_text, m)?)?;
     m.add_function(wrap_pyfunction!(fsync_path, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_private_dir, m)?)?;
     m.add_function(wrap_pyfunction!(check_private_path, m)?)?;
+    #[cfg(windows)]
+    {
+        m.add_function(wrap_pyfunction!(open_regular_handle, m)?)?;
+        m.add_function(wrap_pyfunction!(read_private_bytes, m)?)?;
+        m.add_function(wrap_pyfunction!(create_windows_runtime_dir, m)?)?;
+        m.add_function(wrap_pyfunction!(create_windows_role_dir, m)?)?;
+        m.add_function(wrap_pyfunction!(run_windows_role, m)?)?;
+        m.add_function(wrap_pyfunction!(windows_task_pipe, m)?)?;
+        m.add_function(wrap_pyfunction!(publish_staged, m)?)?;
+    }
     m.add_function(wrap_pyfunction!(is_unix_root, m)?)?;
     m.add_function(wrap_pyfunction!(build_minimal_role_env, m)?)?;
     m.add_function(wrap_pyfunction!(find_tool, m)?)?;

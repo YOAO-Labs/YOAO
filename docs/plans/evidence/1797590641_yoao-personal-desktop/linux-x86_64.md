@@ -5,6 +5,28 @@
 - 验证主机：Linux x86_64（本机 / `dell` Ubuntu 22.04，NVIDIA GeForce RTX 4060 Laptop GPU `GPU-58863733-f399-e302-3980-de3a0ead6df1` / 8188 MiB / Driver 580.196.07 / CUDA 12.8，ext4 非 CoW 分区）
 - 隔离原则：全部实机复验均在零 Docker 独立临时目录与隔离端口执行，不触碰常驻 5432/6379/9000/8000 服务；结束后全部临时进程、端口与目录均已清理。
 
+## 三端同基线复验（`89535f254` + 候选补丁）
+
+- **D3b-1**：[监督器联合启停](d3a-runtime-matrix.md#监督器联合启停)和[常驻分组投递](d3a-runtime-matrix.md#常驻分组投递)通过。`dell` 使用 `bwrap` 运行迁移，受限应用账户可兑换本次启动凭据。8 组 Worker 消费 12 个队列，Beat 调度恢复任务，Runner 通过认证；14 个服务逆序停止。
+
+- **D2b / D1e**：[标注与导出](d3a-runtime-matrix.md#标注与导出)通过。确认负样本后冻结，重新下载核对训练包原图和标签。另验本机只读视图与 ZIP 内容一致、二次冻结复用和原图改删；未在本轮执行跨机训练。
+
+- **D1a / D2a / D4**：[会话与快捷键](d3a-runtime-matrix.md#会话与快捷键)跨重启保留改绑与停用项。[离线环境](d3a-runtime-matrix.md#离线环境与候选依赖)导入 API、Worker、训练和推理模块。真实 `bwrap` 子进程与同用户挂载隔离测试通过；桌面 35 项为契约测试，不代替 AppImage 安装和跨机 GPU 训练。
+
+- [PostgreSQL 独立集群恢复](d3a-runtime-matrix.md#postgresql-独立集群恢复)与[监督器托管队列](d3a-runtime-matrix.md#监督器托管队列)通过。使用 PGDG `16.16` 私有目录和 Valkey `9.2.2`，未使用系统服务。Celery、订阅与建任务崩溃恢复 29 项通过。
+
+- **D3a 单任务控制**：`dell` 原生 `prefork` + Valkey + 私有 PostgreSQL 的[三端专项](d3a-runtime-matrix.md#单任务控制与数据库终态)共 45 项通过。取消、硬超时、强杀分别确认 PID `2137057`、`2137061`、`2137130` 退出。对照进程 `2136974` 完成任务，重启后复查结果和数据库终态一致。未使用常驻团队队列。
+
+- **D1a-2**：`dell` 原生执行 `yoao-host`，3 项命令行进程树测试、8 项监督器测试与 4 项 Python 调用方用例通过。验证启动、按需唤醒、超时回滚、拒绝错误服务槽与代次，以及回收独立会话中的孙进程。主动停机和受监视父进程退出分别在第 12、13 次写入后停止，端口可重新绑定。旧监视器未中断第二代写入，无关进程存活；对照任务完成 80 次写入，原任务未再写入。
+
+- **D1d**：SSH 直连 `dell`，CPython `3.12.13`。补齐缺失的 pytest 离线缓存后运行 `apps/api/.venv/bin/python scripts/verify_native_filesystem.py`，新虚拟环境从 `site-packages` 加载两个 wheel，7 项通过，跳过 1 项 macOS 专项。`yoao_native`（`manylinux_2_34_x86_64`）SHA-256 `652ac4a9169f7a52e7a129cc2aee65e0c78e5cb35c6aab050840cce1534c112d`。`yoao-os` 的 `safe_root::tests` 4 项、API `tests/test_filesystem_storage.py` 5 项通过。
+- **D3a**：Valkey `9.2.2` 的 AOF 恢复、重投和 ACK 通过。真实 `annotation_worker` 在 `default` 写入心跳，独立 `prefork` 子进程返回指定随机值，队列和未确认计数归零；独立 Beat 发出带过期时间的 `app.workers.jobs_dispatch.recover_job_dispatches`，只核对路由和消息，未执行数据库作业。
+- **D3a 停机恢复**：旧版 Beat 在取到消息后立即收到 `SIGTERM` 时以 1 退出。在 `AsyncResult.__del__` 内复现：处理信号时先关闭调度文件，析构函数内的 `SystemExit` 被忽略，下一轮调度报 `invalid operation on closed shelf`。桌面版改为请求退出，由当前轮次结束后统一关闭文件。
+- **修复后实测**：空闲、取到消息后、结果析构期间、重启首轮调度和打开调度文件时分别发送 `SIGTERM`，5 次均以 0 退出。析构中的任务 ID 与 `jobs.recovery` 消息一致。重启后 41 条调度记录可读，`recover-job-dispatches` 运行次数仍为 1，最后运行时间未变。`test_celery_app.py` 的 24 项通过，包含 `SIGINT` 和 `SIGTERM`。未改动常驻团队服务。
+- **D1a-3 对照**：隔离探针中关闭 `bwrap` 和远端 Runner，并令 `PATH` 指向空目录。官方与第三方的导入、导出均返回 `503 format_adapter_isolation_unavailable`，未启动适配器。
+
+- **D1a-1、D3a**：`dell` 的 [wheel 复验](d3a-runtime-matrix.md#私有文件与安装后复验)和 [Valkey + prefork 业务恢复](d3a-runtime-matrix.md#业务作业崩溃恢复)通过。两次强杀后只产生 1 条完成通知和 1 条投递记录。
+
 ## 阶段验收矩阵（Linux x86_64）
 
 | 阶段                  | 状态                                    | 关键实机证据摘要                                                                                                                                                                                                                             |

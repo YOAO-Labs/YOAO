@@ -36,12 +36,6 @@ log = logging.getLogger(__name__)
 DEFAULT_PREFORK_MAX_MEMORY_PER_CHILD_KB = 512_000
 PREFORK_POOL_NAMES = frozenset({"prefork", "processes"})
 
-_PLUGIN_UPDATE_WORKER_INCLUDE = "app.workers.plugin_updates"
-_PLUGIN_UPDATE_TASK_NAME = (
-    "app.workers.plugin_updates.check_and_apply_idle_plugin_updates"
-)
-_PLUGIN_UPDATE_BEAT_NAME = "check-and-apply-idle-plugin-updates"
-
 
 def normalize_worker_pool_name(pool: object) -> str | None:
     """Normalize a Celery pool option (alias, dotted path, or class) to a short name."""
@@ -94,47 +88,46 @@ def build_worker_runtime_conf(
     }
 
 
-def _collect_worker_includes() -> list[str]:
-    includes = list(collect_celery_includes())
-    if _PLUGIN_UPDATE_WORKER_INCLUDE not in includes:
-        includes.append(_PLUGIN_UPDATE_WORKER_INCLUDE)
-    return includes
-
-
 celery_app = Celery(
     "annotation_worker",
     broker=settings.effective_celery_broker,
     backend=settings.effective_celery_broker,
-    include=_collect_worker_includes(),
+    include=collect_celery_includes(),
 )
-
-
-def _build_beat_schedule():
-    from celery.schedules import crontab
-
-    schedule = dict(build_beat_schedule(settings))
-    schedule.setdefault(
-        _PLUGIN_UPDATE_BEAT_NAME,
-        {
-            "task": _PLUGIN_UPDATE_TASK_NAME,
-            "schedule": crontab(minute="*/10"),
-            "options": {"expires": 290, "queue": "default"},
-        },
-    )
-    return schedule
-
-
-_queue_conf = dict(load_queue_configuration())
-_task_routes = dict(_queue_conf.get("task_routes") or {})
-_task_routes.setdefault(_PLUGIN_UPDATE_TASK_NAME, {"queue": "default"})
-_queue_conf["task_routes"] = _task_routes
 
 _configured_pool = os.environ.get("CELERY_WORKER_POOL") or None
 celery_app.conf.update(
-    **_queue_conf,
+    **load_queue_configuration(),
     **build_worker_runtime_conf(pool=_configured_pool),
-    beat_schedule=_build_beat_schedule(),
+    beat_schedule=build_beat_schedule(settings),
 )
+
+if (
+    sys.platform == "win32"
+    and settings.yoao_edition == "personal"
+    and settings.yoao_runtime == "desktop"
+    and settings.effective_celery_broker.startswith("redis://")
+):
+    celery_app.conf.broker_transport = "app.workers.windows_queue:Transport"
+
+if os.name == "posix" and settings.yoao_runtime == "desktop":
+    from celery import platforms
+    from celery.beat import Service
+
+    class _DesktopBeat(celery_app.Beat):
+        def install_sync_handler(self, service: Service) -> None:
+            stopping = False
+
+            def request_stop(signum, frame):
+                nonlocal stopping
+                if not stopping:
+                    stopping = True
+                    service.stop(wait=False)
+
+            platforms.signals.update(SIGTERM=request_stop, SIGINT=request_stop)
+
+    celery_app.Beat = _DesktopBeat
+    celery_app.conf.beat_max_loop_interval = 1
 
 
 @celeryd_init.connect
@@ -152,10 +145,19 @@ def _guard_prefork_only_settings(  # noqa: ARG001
     Does not silently substitute ``--pool=threads`` or synchronous eager execution.
     """
     effective_pool = None
-    if isinstance(options, dict) and options.get("pool") is not None:
-        effective_pool = options.get("pool")
-    elif conf is not None:
+    if isinstance(options, dict):
+        effective_pool = options.get("pool") or options.get("pool_cls")
+    if effective_pool is None and conf is not None:
         effective_pool = getattr(conf, "worker_pool", None)
+
+    if (platform or sys.platform) == "win32":
+        from app.workers.windows_pool import TaskPool
+
+        if effective_pool is TaskPool:
+            if conf is not None:
+                conf.worker_proc_alive_timeout = 30
+                conf.worker_max_memory_per_child = None
+            return
 
     if supports_prefork_memory_limit(platform=platform, pool=effective_pool):
         return

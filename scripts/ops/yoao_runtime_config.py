@@ -75,6 +75,8 @@ class ManagedInfraConfig:
     postgres_bin_dir: Path | None = None
     s3_bin: Path | None = None
     queue_bin: Path | None = None
+    queue_dotnet_root: Path | None = None
+    windows_task_memory_kib: int = 1_048_576
     spa_dist_dir: Path | None = None
     s3_proxy_prefix: str = "/s3"
 
@@ -91,6 +93,10 @@ class ManagedInfraConfig:
             else None,
             "s3_bin": str(self.s3_bin) if self.s3_bin else None,
             "queue_bin": str(self.queue_bin) if self.queue_bin else None,
+            "queue_dotnet_root": str(self.queue_dotnet_root)
+            if self.queue_dotnet_root
+            else None,
+            "windows_task_memory_kib": self.windows_task_memory_kib,
             "spa_dist_dir": str(self.spa_dist_dir) if self.spa_dist_dir else None,
             "s3_proxy_prefix": self.s3_proxy_prefix,
         }
@@ -443,6 +449,17 @@ def _parse_managed_infra(
         raise RuntimeConfigError(
             f"managed_infra.runtime_mode must be 'desktop' or 'host', got {runtime_mode!r}"
         )
+    memory = raw.get(
+        "windows_task_memory_kib", ManagedInfraConfig.windows_task_memory_kib
+    )
+    if (
+        isinstance(memory, bool)
+        or not isinstance(memory, int)
+        or not 0 < memory <= sys.maxsize // 1024
+    ):
+        raise RuntimeConfigError(
+            "managed_infra.windows_task_memory_kib must be a positive KiB limit"
+        )
     parsed_ports: dict[str, int | None] = {}
     for key in ("postgres_port", "s3_port", "queue_port"):
         val = raw.get(key)
@@ -486,6 +503,12 @@ def _parse_managed_infra(
         queue_bin=_absolute(
             raw.get("queue_bin"), "managed_infra.queue_bin", optional=True
         ),
+        queue_dotnet_root=_absolute(
+            raw.get("queue_dotnet_root"),
+            "managed_infra.queue_dotnet_root",
+            optional=True,
+        ),
+        windows_task_memory_kib=memory,
         spa_dist_dir=_absolute(
             raw.get("spa_dist_dir"), "managed_infra.spa_dist_dir", optional=True
         ),
@@ -665,13 +688,13 @@ def extract_config_arg(
 
 def write_runtime_config(config: RuntimeConfig) -> Path:
     validated = runtime_config_from_mapping(config.path, config.to_mapping())
-    validated.path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = validated.path.with_name(f".{validated.path.name}.{os.getpid()}.tmp")
-    tmp.write_text(
-        json.dumps(validated.to_mapping(), indent=2) + "\n", encoding="utf-8"
+    from yoao_inference_contract.os_primitives import atomic_write_text
+
+    atomic_write_text(
+        validated.path,
+        json.dumps(validated.to_mapping(), indent=2) + "\n",
+        private=validated.managed_infra.enabled,
     )
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, validated.path)
     return validated.path
 
 
@@ -806,7 +829,12 @@ def ensure_runtime_dirs(config: RuntimeConfig) -> None:
         config.runner_state_root,
         config.runner_package_root,
     ):
-        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if os.name == "nt" and not directory.exists():
+            from yoao_inference_contract.os_primitives import ensure_private_dir
+
+            ensure_private_dir(directory)
+        else:
+            directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     materialize_tool_shims(config)
 
 

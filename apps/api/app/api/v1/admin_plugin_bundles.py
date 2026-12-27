@@ -34,6 +34,7 @@ from app.services.plugin_offline_bundle import (
     OfflineBundleExportStore,
     STREAM_CHUNK_BYTES,
     TargetArch,
+    bundle_file_opener,
     iter_disk_file_chunks,
     resolve_plugin_delivery_target,
 )
@@ -568,12 +569,7 @@ async def runner_stream_upload_offline_bundle(
         )
 
     try:
-        fd = os.open(
-            staged_path,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-            0o600,
-        )
-        with os.fdopen(fd, "wb") as dst:
+        with open(staged_path, "wb", opener=bundle_file_opener) as dst:
             async for chunk in request.stream():
                 if not chunk:
                     continue

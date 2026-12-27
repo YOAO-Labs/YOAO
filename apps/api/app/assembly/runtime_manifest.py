@@ -487,41 +487,24 @@ def export_subscription_and_privilege_plan(
 
     beat_schedule_summary: dict[str, dict[str, str]] = {}
     beat_queues: set[str] = set()
-    try:
-        from app.assembly.builders import build_beat_schedule
+    from app.assembly.builders import build_beat_schedule
 
-        effective_settings = settings_obj
-        if effective_settings is None:
-            from types import SimpleNamespace
+    if settings_obj is None:
+        from app.config import settings
 
-            from app.config import settings as default_settings
-
-            if edition is not None and edition != getattr(
-                default_settings, "yoao_edition", "team"
-            ):
-                attrs = {
-                    field_name: getattr(default_settings, field_name)
-                    for field_name in type(default_settings).model_fields
-                }
-                attrs["yoao_edition"] = edition
-                effective_settings = SimpleNamespace(**attrs)
-            else:
-                effective_settings = default_settings
-        raw_schedule = build_beat_schedule(effective_settings)
-        for name, entry in sorted(raw_schedule.items()):
-            task_name = str(entry.get("task", ""))
-            options = entry.get("options") or {}
-            explicit_q = options.get("queue") if isinstance(options, Mapping) else None
-            route_entry = task_routes.get(task_name)
-            routed_q = (
-                route_entry.get("queue") if isinstance(route_entry, Mapping) else None
-            )
-            queue_name = str(explicit_q or routed_q or default_queue)
-            beat_schedule_summary[name] = {"task": task_name, "queue": queue_name}
-            beat_queues.add(queue_name)
-    except Exception:
-        beat_schedule_summary = {}
-        beat_queues = set()
+        settings_obj = (
+            settings.model_copy(update={"yoao_edition": edition})
+            if edition
+            else settings
+        )
+    raw_schedule = build_beat_schedule(settings_obj)
+    for name, entry in sorted(raw_schedule.items()):
+        task_name = entry["task"]
+        explicit_queue = entry.get("options", {}).get("queue")
+        routed_queue = task_routes.get(task_name, {}).get("queue")
+        queue_name = explicit_queue or routed_queue or default_queue
+        beat_schedule_summary[name] = {"task": task_name, "queue": queue_name}
+        beat_queues.add(queue_name)
 
     beat_uncovered_queues = sorted(beat_queues - subscribed_queues)
     allowed_services = sorted(

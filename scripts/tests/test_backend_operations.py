@@ -169,7 +169,7 @@ class QueueTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.store = JobStore(Path(self.temp.name) / "queue")
+        self.store = JobStore(Path(self.temp.name).resolve() / "queue")
         self.runner = FakeRunner(self.store)
 
     def test_private_atomic_queue_and_duplicate_conflict(self):
@@ -183,10 +183,15 @@ class QueueTests(unittest.TestCase):
             else self.runner_id,
         )
         self.assertFalse(job["submitted"])
-        self.assertEqual(self.store.directory.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(
-            (self.store.directory / f"{job['id']}.json").stat().st_mode & 0o777, 0o600
-        )
+        document = self.store.directory / f"{job['id']}.json"
+        if os.name == "nt":
+            from yoao_inference_contract.os_primitives import check_private_path
+
+            check_private_path(self.store.directory, expect_dir=True)
+            check_private_path(document)
+        else:
+            self.assertEqual(self.store.directory.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(document.stat().st_mode & 0o777, 0o600)
         with self.assertRaises(OperationConflict):
             self.store.reserve(
                 "yolo",
@@ -235,11 +240,19 @@ class QueueTests(unittest.TestCase):
         path.chmod(0o600)
         self.assertFalse(self.store.status()["available"])
         path.unlink()
-        (self.store.directory / "queue.lock").symlink_to("heartbeat.json")
+        lock_path = self.store.directory / "queue.lock"
+        if os.name == "nt":
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", lock_path, self.temp.name],
+                check=True,
+            )
+        else:
+            lock_path.symlink_to("heartbeat.json")
         with self.assertRaises(OSError):
             with self.store.lock():
                 pass
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFO support")
     def test_fifo_lock_never_blocks(self):
         os.mkfifo(self.store.directory / "queue.lock", 0o600)
         with self.assertRaises(PermissionError):
@@ -574,7 +587,7 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         self.api = api
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.store = JobStore(Path(self.temp.name) / "queue")
+        self.store = JobStore(Path(self.temp.name).resolve() / "queue")
         self.runner = FakeRunner(self.store)
         self.user = SimpleNamespace(role="super_admin", id=uuid.uuid4())
         self.payload = {

@@ -32,6 +32,7 @@ _SDK_SRC = Path(__file__).resolve().parents[2] / "packages" / "python-sdk" / "sr
 if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
     sys.path.insert(0, str(_SDK_SRC))
 
+from yoao_inference_contract import os_primitives  # noqa: E402
 from yoao_inference_contract.master_key import (  # noqa: E402
     MasterKeyError,
     compute_master_key_fingerprint,
@@ -41,49 +42,11 @@ from yoao_inference_contract.master_key import (  # noqa: E402
     resolve_master_key_bytes,
 )
 
-try:
-    from yoao_inference_contract.os_primitives import (  # noqa: E402
-        acquire_file_lock,
-        current_uid,
-        is_unix_root,
-    )
-except ImportError:
-
-    def current_uid() -> int | None:
-        geteuid = getattr(os, "geteuid", None)
-        return int(geteuid()) if geteuid is not None else None
-
-    def is_unix_root() -> bool:
-        uid = current_uid()
-        return uid == 0
-
-    def acquire_file_lock(
-        path: Path | str,
-        *,
-        exclusive: bool = True,
-        blocking: bool = True,
-        inheritable: bool = False,
-    ):  # type: ignore[misc]
-        import fcntl as _fcntl
-
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
-        op = (_fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH) | (
-            0 if blocking else _fcntl.LOCK_NB
-        )
-        _fcntl.flock(fd, op)
-
-        class _FallbackLock:
-            def close(self) -> None:
-                try:
-                    _fcntl.flock(fd, _fcntl.LOCK_UN)
-                finally:
-                    os.close(fd)
-
-        return _FallbackLock()
-
-
+from yoao_inference_contract.os_primitives import (  # noqa: E402
+    acquire_file_lock,
+    current_uid,
+    is_unix_root,
+)
 from yoao_inference_contract.paths import YoaoPaths  # noqa: E402
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
@@ -616,20 +579,12 @@ def _atomic_write_bytes(
     target: Path, data: bytes, *, mode: int = 0o600, replace: bool = True
 ) -> None:
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if replace:
-            os.replace(tmp_path, target)
-        else:
-            os.link(tmp_path, target)
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    if replace:
+        os_primitives.atomic_write_bytes(
+            target, data, private=os.name == "nt" or mode == 0o600
+        )
+    else:
+        os_primitives.atomic_create_private(target, data)
 
 
 def validate_allowed_build_roots_config(
@@ -688,13 +643,18 @@ def ensure_private_dir(path: Path, *, create: bool) -> list[str]:
         if not create:
             issues.append(f"Secrets directory does not exist: {path}")
             return issues
-        path.mkdir(parents=True, mode=0o700, exist_ok=True)
-        os.chmod(path, 0o700)
+        os_primitives.ensure_private_dir(path)
         return issues
     if not path.is_dir() or path.is_symlink():
         issues.append(
             f"Secrets path must be a real directory, not a symlink/file: {path}"
         )
+        return issues
+    if os.name == "nt":
+        try:
+            os_primitives.check_private_path(path, expect_dir=True)
+        except OSError as exc:
+            issues.append(f"Expected a private directory {path}: {exc}")
         return issues
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
@@ -710,6 +670,12 @@ def check_secret_file_permissions(path: Path) -> str | None:
         return f"Configured secret file is missing: {path}"
     if path.is_symlink() or not path.is_file():
         return f"Configured secret path must be a regular file: {path}"
+    if os.name == "nt":
+        try:
+            os_primitives.check_private_path(path)
+        except OSError as exc:
+            return f"Expected a private file {path}: {exc}"
+        return None
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
         return (
@@ -1660,7 +1626,8 @@ def initialize_credentials(
     root = _master_root(env_file, secrets_dir, parse_env_file(env_file), cfg, mode)
     lock = None
     if not dry_run:
-        root.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not root.data_dir.exists():
+            os_primitives.ensure_private_dir(root.data_dir)
         lock = acquire_file_lock(
             root.data_dir.parent / f".{root.data_dir.name}.yoao-init.lock",
             blocking=True,
@@ -1724,8 +1691,8 @@ def _initialize(
             "Refusing to create a new master key for existing data. Restore the original master key."
         )
     master = None if fresh and dry_run else root.read(create=fresh)
-    if not dry_run:
-        secrets_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if not dry_run and not secrets_dir.exists():
+        os_primitives.ensure_private_dir(secrets_dir)
     updates: dict[str, str] = {}
     if env_map.get("YOAO_DATA_DIR") != str(root.data_dir):
         updates["YOAO_DATA_DIR"] = str(root.data_dir)
@@ -1908,16 +1875,21 @@ def _initialize(
             and not env_map.get("GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE", "").strip()
         ):
             updates["GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"] = str(gpu_pub_path)
-        host_runner_units = render_plugin_deployer_systemd_units(
-            runtime_config=cfg,
-            program_dir=program_dir,
-            env_file=env_file,
-            runtime_dir=root.data_dir,
-            runner_user=runner_user,
-            runner_group=runner_group,
-            docker_group=docker_group,
-            write_files=not dry_run,
-        )
+        if not (
+            cfg
+            and cfg.managed_infra.enabled
+            and cfg.managed_infra.runtime_mode == "desktop"
+        ):
+            host_runner_units = render_plugin_deployer_systemd_units(
+                runtime_config=cfg,
+                program_dir=program_dir,
+                env_file=env_file,
+                runtime_dir=root.data_dir,
+                runner_user=runner_user,
+                runner_group=runner_group,
+                docker_group=docker_group,
+                write_files=not dry_run,
+            )
 
     if updates and not dry_run:
         write_env_file_atomic(env_file, updates)
@@ -2135,7 +2107,8 @@ def backup_credentials(
     backup_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=backup_dir.parent) as tmp:
         staging = Path(tmp)
-        (staging / "secrets").mkdir(mode=0o700)
+        os_primitives.ensure_private_dir(staging)
+        os_primitives.ensure_private_dir(staging / "secrets")
         for name, data in files.items():
             _atomic_write_bytes(staging / name, data)
         _atomic_write_bytes(
@@ -2327,8 +2300,10 @@ def restore_credentials(
         targets[target] = data
 
     if install_root:
+        os_primitives.ensure_private_dir(root.path.parent)
         _atomic_write_bytes(root.path, files["master.key"], replace=False)
-    secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not secrets_dir.exists():
+        os_primitives.ensure_private_dir(secrets_dir)
     public_keys = secrets_dir / "gpu_lifecycle_verify_public_keys.json"
     for target, data in targets.items():
         public = target == public_keys and target != env_file

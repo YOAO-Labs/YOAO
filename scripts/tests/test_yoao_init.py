@@ -439,6 +439,59 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         with patch.dict(os.environ, YOAO_MASTER_KEY=generate_master_key()):
             self.assertFalse(check_credentials(**options)["ok"])
 
+    def test_desktop_init_keeps_one_private_root_across_restarts_and_restore(
+        self,
+    ) -> None:
+        from yoao_inference_contract.os_primitives import check_private_path
+        from yoao_runtime_config import (
+            ManagedInfraConfig,
+            configure_runtime,
+            ensure_runtime_dirs,
+        )
+
+        def configure(name: str):
+            base = self.root / name
+            cfg = configure_runtime(
+                path=base / "runtime.json",
+                program_dir=ROOT,
+                data_dir=base / "数据 目录",
+                cache_dir=base / "cache",
+                tmp_dir=base / "tmp",
+                python=Path(sys.executable),
+                managed_infra=ManagedInfraConfig(enabled=True),
+            )
+            ensure_runtime_dirs(cfg)
+            return cfg
+
+        cfg = configure("初始 目录")
+        first = initialize_credentials(runtime_config=cfg, allow_no_docker=True)
+        self.assertTrue(first["ok"], first["errors"])
+        self.assertNotIn("user_unit_path", first["host_runner"])
+        key = cfg.data_dir / "keys" / "master.key"
+        original = key.read_bytes()
+        cap = cfg.deployer_cap_file.read_bytes()
+        for path in (cfg.path, cfg.env_file, key, cfg.deployer_cap_file):
+            check_private_path(path)
+        second = initialize_credentials(runtime_config=cfg, allow_no_docker=True)
+        self.assertEqual(second["created"], [])
+        self.assertEqual(key.read_bytes(), original)
+        self.assertEqual(cfg.deployer_cap_file.read_bytes(), cap)
+        snapshot = self.root / "备份"
+        backup_credentials(runtime_config=cfg, backup_dir=snapshot)
+        restored = configure("恢复 目录")
+        restore_credentials(runtime_config=restored, backup_dir=snapshot)
+        report = check_credentials(runtime_config=restored, existing_data=True)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(
+            (restored.data_dir / "keys" / "master.key").read_bytes(), original
+        )
+        self.assertEqual(restored.deployer_cap_file.read_bytes(), cap)
+        self.assertTrue(restored.deployer_cap_file.is_relative_to(restored.data_dir))
+        key.unlink()
+        with self.assertRaisesRegex(CredentialInitError, "existing data"):
+            initialize_credentials(runtime_config=cfg, allow_no_docker=True)
+        self.assertFalse(key.exists())
+
     def test_cli_uses_host_config_for_init_snapshot_and_restore(self) -> None:
         from yoao_runtime_config import configure_runtime
 

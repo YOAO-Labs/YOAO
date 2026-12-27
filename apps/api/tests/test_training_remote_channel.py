@@ -966,7 +966,7 @@ def test_training_channel_fences_grants_and_blocks_ambient_lan_fallback(
     tmp_path, monkeypatch, direction
 ):
     monkeypatch.setattr(settings, "ml_backend_storage_host", "10.88.1.1:9000")
-    store = remote_channel.TrainingRemoteChannelStore(tmp_path)
+    store = remote_channel.TrainingRemoteChannelStore(tmp_path / "channels")
     node_id = "remote-gpu"
     resource_id = f"{node_id}/gpu-0"
     store.configure_direct_storage_host(node_id, target_storage_host="10.88.1.2:9000")

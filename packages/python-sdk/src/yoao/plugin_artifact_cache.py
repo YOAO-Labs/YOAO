@@ -861,7 +861,7 @@ class PluginArtifactCache:
         self,
         cache_root: Path,
         *,
-        statvfs_fn: Callable[[os.PathLike[str] | str], Any] = os.statvfs,
+        statvfs_fn: Callable[[os.PathLike[str] | str], Any] | None = None,
         disk_safety_margin_bytes: int = _DEFAULT_DISK_SAFETY_MARGIN_BYTES,
         chunk_size: int = _DEFAULT_CHUNK_BYTES,
     ) -> None:
@@ -955,8 +955,11 @@ class PluginArtifactCache:
         self._ensure_layout()
         remaining = max(0, int(required_bytes) - max(0, int(existing_part_bytes)))
         needed = remaining + self._disk_safety_margin_bytes
-        st = self._statvfs_fn(self.staging_dir)
-        available = int(st.f_bavail) * int(st.f_frsize)
+        if self._statvfs_fn is None:
+            available = shutil.disk_usage(self.staging_dir).free
+        else:
+            st = self._statvfs_fn(self.staging_dir)
+            available = int(st.f_bavail) * int(st.f_frsize)
         if available < needed:
             raise InsufficientDiskSpaceError(
                 f"缓存目录可用磁盘空间不足：需要 {needed} 字节（含预留安全余量），当前仅剩 {available} 字节。",

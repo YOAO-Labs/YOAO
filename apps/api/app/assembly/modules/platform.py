@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from app.assembly.contracts import (
+    BeatScheduleSpec,
     BuiltinModuleManifest,
     ComposeOverlaySpec,
+    CronSpec,
     MigrationSurface,
     RouterMount,
 )
@@ -57,6 +59,15 @@ MANIFEST = BuiltinModuleManifest(
     celery_includes=(
         "app.workers.signals",
         "app.workers.heartbeat",
+        "app.workers.plugin_updates",
+    ),
+    beat_schedules=(
+        BeatScheduleSpec(
+            name="check-and-apply-idle-plugin-updates",
+            task="app.workers.plugin_updates.check_and_apply_idle_plugin_updates",
+            schedule=CronSpec(minute="*/10"),
+            options=(("expires", 290), ("queue", "default")),
+        ),
     ),
     migrations=MigrationSurface(
         orm_models=(

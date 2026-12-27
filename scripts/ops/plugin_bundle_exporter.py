@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import email.parser
 import hashlib
 from html.parser import HTMLParser
@@ -47,7 +47,9 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
     OfflineBundleExportStore,
     STREAM_CHUNK_BYTES,
     TargetArch,
+    bundle_file_opener,
     candidate_uv_package_relpaths,
+    iter_disk_file_chunks,
     normalize_oci_architecture,
     stream_hash_and_scan_file,
     validate_bundle_relpath,
@@ -160,13 +162,10 @@ class LocalBundleExportTransport:
     ) -> dict[str, Any]:
         staged = self.store.staging_path(export_id)
         try:
-            src_fd = os.open(archive_path, os.O_RDONLY | os.O_NOFOLLOW)
-            dst_fd = os.open(
-                staged,
-                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-                0o600,
-            )
-            with os.fdopen(src_fd, "rb") as src, os.fdopen(dst_fd, "wb") as dst:
+            with (
+                open(archive_path, "rb", opener=bundle_file_opener) as src,
+                open(staged, "wb", opener=bundle_file_opener) as dst,
+            ):
                 while True:
                     if self.store.is_cancel_requested(export_id):
                         raise BundleExportCancelledError("离线包导出已取消")
@@ -316,15 +315,6 @@ class HttpBundleExportTransport:
         archive_path: Path,
         sha256: str,
     ) -> dict[str, Any]:
-        def _chunk_stream() -> Iterator[bytes]:
-            fd = os.open(archive_path, os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, "rb") as handle:
-                while True:
-                    chunk = handle.read(STREAM_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    yield chunk
-
         headers = self._auth_headers(
             {
                 "Content-Type": "application/gzip",
@@ -336,11 +326,13 @@ class HttpBundleExportTransport:
         url = f"/api/v1/admin/plugin-bundles/runners/exports/{export_id}/upload"
         if self._external_client is not None:
             resp = self._external_client.put(
-                url, content=_chunk_stream(), headers=headers
+                url, content=iter_disk_file_chunks(archive_path), headers=headers
             )
         else:
             with self._client() as client:
-                resp = client.put(url, content=_chunk_stream(), headers=headers)
+                resp = client.put(
+                    url, content=iter_disk_file_chunks(archive_path), headers=headers
+                )
         if resp.status_code == 409:
             raise BundleExportCancelledError("离线包导出在上传期间已取消")
         if resp.status_code >= 400:
@@ -768,12 +760,7 @@ def _stream_fetch_wheel_to_disk(
                         raise OfflineBundleError(
                             f"下载离线 wheel 失败（HTTP {resp.status_code}）：{source_url_or_path}"
                         )
-                    fd = os.open(
-                        dest_file,
-                        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-                        0o600,
-                    )
-                    with os.fdopen(fd, "wb") as dst:
+                    with open(dest_file, "wb", opener=bundle_file_opener) as dst:
                         for chunk in resp.iter_bytes(chunk_size=STREAM_CHUNK_BYTES):
                             if cancel_check():
                                 raise BundleExportCancelledError("离线包导出已取消")
@@ -795,13 +782,10 @@ def _stream_fetch_wheel_to_disk(
                 raise OfflineBundleError(
                     f"本地 wheel 必须为非符号链接普通文件：{local_src}"
                 )
-            src_fd = os.open(local_src, os.O_RDONLY | os.O_NOFOLLOW)
-            dst_fd = os.open(
-                dest_file,
-                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-                0o600,
-            )
-            with os.fdopen(src_fd, "rb") as src, os.fdopen(dst_fd, "wb") as dst:
+            with (
+                open(local_src, "rb", opener=bundle_file_opener) as src,
+                open(dest_file, "wb", opener=bundle_file_opener) as dst,
+            ):
                 while True:
                     if cancel_check():
                         raise BundleExportCancelledError("离线包导出已取消")

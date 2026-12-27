@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 
 import pytest
 
@@ -14,8 +15,14 @@ def test_receipt_is_private_and_survives_reopen(tmp_path):
     with store.locked(create=True):
         assert store.load() is None
         store.save({"installation_id": "one", "token": "secret"})
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(store.directory.stat().st_mode) == 0o700
+    if os.name == "nt":
+        from yoao_inference_contract.os_primitives import check_private_path
+
+        check_private_path(store.path)
+        check_private_path(store.directory, expect_dir=True)
+    else:
+        assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(store.directory.stat().st_mode) == 0o700
     with ReceiptStore(store.directory).locked() as reopened:
         loaded = reopened.load()
         assert loaded is not None
@@ -31,14 +38,23 @@ def test_receipt_refuses_unsafe_permissions_and_symlinks(tmp_path):
     store = ReceiptStore(directory)
     with store.locked(create=True):
         store.save({"installation_id": "one"})
-    os.chmod(store.path, 0o644)
+    if os.name == "nt":
+        subprocess.run(["icacls", store.path, "/grant", "*S-1-1-0:R"], check=True)
+    else:
+        os.chmod(store.path, 0o644)
     with store.locked(), pytest.raises(SDKError):
         store.load()
     store.path.unlink()
     target = tmp_path / "other"
-    target.write_text("{}")
-    os.chmod(target, 0o600)
-    store.path.symlink_to(target)
+    if os.name == "nt":
+        target.mkdir()
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", store.path, target], check=True
+        )
+    else:
+        target.write_text("{}")
+        target.chmod(0o600)
+        store.path.symlink_to(target)
     with store.locked(), pytest.raises(SDKError):
         store.load()
 

@@ -85,6 +85,12 @@ impl FileLock {
         None
     }
 
+    #[cfg(windows)]
+    pub fn raw_handle(&self) -> Option<usize> {
+        use std::os::windows::io::AsRawHandle;
+        self.file.as_ref().map(|file| file.as_raw_handle() as usize)
+    }
+
     pub fn unlock(mut self) -> Result<(), OsError> {
         self.unlock_in_place()
     }
@@ -188,11 +194,12 @@ fn unlock_impl(file: &File) -> Result<(), OsError> {
 #[cfg(windows)]
 fn acquire_impl(path: &Path, mode: LockMode, opts: LockOptions) -> Result<FileLock, OsError> {
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, LockFileEx, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        CreateFileW, LockFileEx, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
         FILE_SHARE_WRITE, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, OPEN_ALWAYS,
     };
     use windows_sys::Win32::System::IO::OVERLAPPED;
@@ -215,10 +222,10 @@ fn acquire_impl(path: &Path, mode: LockMode, opts: LockOptions) -> Result<FileLo
         CreateFileW(
             wide.as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
             &sa,
             OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
+            FILE_FLAG_OPEN_REPARSE_POINT,
             std::ptr::null_mut(),
         )
     };
@@ -227,6 +234,13 @@ fn acquire_impl(path: &Path, mode: LockMode, opts: LockOptions) -> Result<FileLo
     }
 
     let file = unsafe { File::from_raw_handle(handle as RawHandle) };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(OsError::PermissionViolation {
+            path: path.to_path_buf(),
+            detail: "expected a regular lock file".into(),
+        });
+    }
 
     let mut flags = 0u32;
     if mode == LockMode::Exclusive {

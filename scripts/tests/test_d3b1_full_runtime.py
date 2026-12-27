@@ -23,6 +23,7 @@ for p in (OPS_DIR, SDK_SRC, API_DIR):
 from app.assembly import runtime_manifest  # noqa: E402
 from yoao_host import (  # noqa: E402
     HostSupervisorError,
+    build_host_service_plan,
     build_native_launch_plan,
     build_service_env,
     check_no_dev_defaults,
@@ -173,9 +174,107 @@ class D3b1SingleSourceOfTruthTests(unittest.TestCase):
         self.assertEqual(data["edition"], "personal")
         self.assertIn("privilege_manifest", data)
         self.assertIn("worker_queues", data)
+        self.assertEqual(
+            data["beat_schedule"]["check-and-apply-idle-plugin-updates"],
+            {
+                "task": "app.workers.plugin_updates.check_and_apply_idle_plugin_updates",
+                "queue": "default",
+            },
+        )
+        self.assertEqual(
+            data["beat_schedule"]["recover-job-dispatches"]["queue"], "jobs.recovery"
+        )
 
 
 class D3b1GuardrailsAndPlanTests(unittest.TestCase):
+    def test_managed_queue_scope_and_worker_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            cfg = configure_runtime(
+                path=root / "runtime.json",
+                program_dir=ROOT,
+                data_dir=root / "data",
+                cache_dir=root / "cache",
+                tmp_dir=root / "tmp",
+                python=Path(sys.executable),
+                bind_host="127.0.0.1",
+                ports={"api": 28080},
+                services=(),
+                managed_infra=ManagedInfraConfig(
+                    enabled=True,
+                    queue_port=26379,
+                    queue_bin=root / "broker",
+                    queue_dotnet_root=root / "dotnet",
+                    windows_task_memory_kib=1_200_000,
+                ),
+            )
+            base = {
+                "REDIS_URL": "redis://:random%40password@127.0.0.1:26379/0",
+                "CELERY_BROKER_URL": "redis://unmanaged.invalid:6379/0",
+                "Celery_Result_Backend": "redis://unmanaged.invalid:6379/1",
+                "celery_worker_pool": "solo",
+                "celery_custom_worker_pool": "ambient.invalid:Pool",
+                "CELERY_CUSTOM_WORKER_POOL": "ambient.invalid:Pool",
+                "CORS_ALLOW_ORIGINS": "https://unmanaged.invalid",
+                "local_session_allowed_hosts": "unmanaged.invalid",
+                "SECRET_KEY": "test-secret-from-private-env-file",
+            }
+
+            def export(url: str):
+                return build_native_launch_plan(
+                    cfg,
+                    base_env={**base, "REDIS_URL": url},
+                    include_init_steps=False,
+                    selected_services={"api"},
+                )
+
+            for url in (
+                "redis://127.0.0.1:26379/0",
+                "redis://:pw@127.0.0.1:26378/0",
+                "redis://:pw@external.invalid:26379/0",
+                "redis://:pw@127.0.0.1:26379/1",
+                "redis://:bad%0Aconfig@127.0.0.1:26379/0",
+            ):
+                with self.subTest(url=url), self.assertRaises(HostSupervisorError):
+                    export(url)
+            plan = export(base["REDIS_URL"])
+            (queue,) = plan["infra_services"]
+            self.assertEqual(queue["readiness_probe"]["password"], "random@password")
+            self.assertNotIn("password", " ".join(queue["argv"]))
+            self.assertFalse({"REDIS_URL", "SECRET_KEY"} & queue["env"].keys())
+            (api,) = plan["services"]
+            self.assertEqual(api["env"]["REDIS_URL"], base["REDIS_URL"])
+            self.assertEqual(api["env"]["CORS_ALLOW_ORIGINS"], cfg.api_url)
+            self.assertEqual(api["env"]["LOCAL_SESSION_ALLOWED_ORIGINS"], cfg.api_url)
+            self.assertEqual(
+                api["env"]["LOCAL_SESSION_ALLOWED_HOSTS"], "127.0.0.1:28080"
+            )
+            self.assertNotIn("local_session_allowed_hosts", api["env"])
+            self.assertNotIn("CELERY_BROKER_URL", api["env"])
+            for role in ("plugin-deployer", "migrate"):
+                scoped = build_service_env(role, base, runtime_config=cfg)
+                self.assertNotIn("REDIS_URL", scoped)
+                self.assertNotIn("CELERY_BROKER_URL", scoped)
+                self.assertFalse([k for k in scoped if k.upper().startswith("CELERY_")])
+            self.assertNotIn("CELERY_CUSTOM_WORKER_POOL", api["env"])
+            for command in build_host_service_plan(cfg):
+                env = build_service_env(command.name, base, runtime_config=cfg)
+                if sys.platform == "win32" and command.name.startswith("celery-worker"):
+                    self.assertIn("--pool=custom", command.argv)
+                    self.assertEqual(
+                        env["CELERY_CUSTOM_WORKER_POOL"],
+                        "app.workers.windows_pool:TaskPool",
+                    )
+                    expected = (
+                        1572864
+                        if command.name == "celery-worker-image-pyramid"
+                        else 1200000
+                    )
+                    self.assertIn(f"--max-memory-per-child={expected}", command.argv)
+                else:
+                    self.assertNotIn("--pool=custom", command.argv)
+                    self.assertNotIn("CELERY_CUSTOM_WORKER_POOL", env)
+
     def test_rejects_dev_defaults_non_loopback_and_team_ownership(self) -> None:
         self.assertEqual(
             check_no_dev_defaults(
@@ -319,6 +418,14 @@ class D3b1GuardrailsAndPlanTests(unittest.TestCase):
             }
             with self.assertRaises(HostSupervisorError):
                 build_native_launch_plan(cfg, base_env=bad_env)
+            for key, value in (
+                ("S3_ACCESS_KEY", ""),
+                ("S3_SECRET_KEY", "rustfsadmin"),
+                ("S3_ENDPOINT", f"external.invalid:{s3_port}"),
+                ("S3_USE_SSL", "true"),
+            ):
+                with self.subTest(key=key), self.assertRaises(HostSupervisorError):
+                    build_native_launch_plan(cfg, base_env={**env_map, key: value})
 
 
 class D3b1NativeBinaryLifecycleTests(unittest.TestCase):
@@ -804,13 +911,6 @@ while True:
     c.close()
 """,
             )
-            crash_worker = root / "bin" / "worker-crash"
-            crash_worker.parent.mkdir(parents=True, exist_ok=True)
-            crash_worker.write_text(
-                "#!/bin/sh\necho 'Bearer crash_secret_token_000111222'\nexit 1\n",
-                encoding="utf-8",
-            )
-            crash_worker.chmod(0o755)
             crash_plan = {
                 "schema_version": 2,
                 "service_slot": "d3b1-crash",
@@ -838,7 +938,11 @@ while True:
                     },
                     {
                         "name": "celery-worker",
-                        "argv": [str(crash_worker)],
+                        "argv": [
+                            "/bin/sh",
+                            "-c",
+                            "echo 'Bearer crash_secret_token_000111222'; exit 1",
+                        ],
                         "cwd": str(cwd),
                         "port": None,
                         "singleton": False,
@@ -864,7 +968,14 @@ while True:
                 text=True,
                 check=False,
             )
-            self.assertNotEqual(up_crash.returncode, 0)
+            if up_crash.returncode == 0:
+                subprocess.run(
+                    [str(host_bin), "--plan", str(crash_path), "down"],
+                    cwd=str(cwd),
+                    capture_output=True,
+                    check=True,
+                )
+                self.fail("host accepted a worker that exited during startup")
             diag_raw = (state_dir / "last-failure.json").read_text(encoding="utf-8")
             self.assertNotIn("crash_secret_token_000111222", diag_raw)
             diag = json.loads(diag_raw)

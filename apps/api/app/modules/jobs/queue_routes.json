@@ -135,6 +135,9 @@
     "app.workers.notification_delivery.relay_identity_notifications": {
       "queue": "default"
     },
+    "app.workers.plugin_updates.check_and_apply_idle_plugin_updates": {
+      "queue": "default"
+    },
     "app.workers.point_cloud_quality.run": {
       "queue": "media"
     },

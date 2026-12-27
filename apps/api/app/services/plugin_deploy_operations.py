@@ -3,24 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import contextmanager
 import copy
 from datetime import UTC, datetime
-from yoao_inference_contract.os_primitives import (
-    check_owner_matches_current_user,
-    is_unix_root,
-    lock_fd,
-)
-import json
-import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
-import stat
-import tempfile
 import time
 from typing import Any, Literal, get_args
 from urllib.parse import urlparse
 import uuid
+
+from app.services.private_queue import PrivateJobStore
 
 DeployAction = Literal[
     "open_inference_data_channel",
@@ -185,33 +177,30 @@ def _validate_safe_relative_path(raw: str, label: str) -> str:
     return posix.as_posix()
 
 
-def _normalize_absolute_posix(raw: str) -> PurePosixPath | None:
+def _build_path(raw: str) -> PurePosixPath | PureWindowsPath | None:
     cleaned = raw.strip()
-    if (
-        not cleaned
-        or "\x00" in cleaned
-        or "\\" in cleaned
-        or not cleaned.startswith("/")
-    ):
+    if not cleaned or "\x00" in cleaned or cleaned.startswith("//"):
         return None
-    posix = PurePosixPath(cleaned)
-    if any(part == ".." for part in posix.parts):
+    if re.match(r"^[A-Za-z]:[\\/]", cleaned):
+        path = PureWindowsPath(cleaned)
+        if any(":" in part or part.endswith((" ", ".")) for part in path.parts[1:]):
+            return None
+    elif cleaned.startswith("/") and "\\" not in cleaned:
+        path = PurePosixPath(cleaned)
+    else:
         return None
-    return posix
+    if not path.name or ".." in path.parts:
+        return None
+    return path
 
 
 def _validate_build_source_path(raw_path: str, allowed_roots: Sequence[str]) -> str:
-    target = _normalize_absolute_posix(raw_path)
-    if target is None or target.as_posix() == "/":
+    target = _build_path(raw_path)
+    if target is None:
         raise DeployerValidationError(
             "源码目录必须为合法绝对路径且不能为根目录或包含 .."
         )
-    valid_roots: list[PurePosixPath] = []
-    for root in allowed_roots:
-        root_path = _normalize_absolute_posix(root)
-        if root_path is None or root_path.as_posix() == "/":
-            continue
-        valid_roots.append(root_path)
+    valid_roots = [path for root in allowed_roots if (path := _build_path(root))]
     if not valid_roots:
         raise DeployerValidationError(
             "目标部署节点未配置受控本地包目录（--allowed-build-roots），拒绝在未授权目录执行"
@@ -640,9 +629,9 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
     if isinstance(build_roots_raw, list):
         for item in build_roots_raw[:32]:
             if isinstance(item, str):
-                normalized = _normalize_absolute_posix(item)
-                if normalized is not None and normalized.as_posix() != "/":
-                    allowed_build_roots.append(normalized.as_posix())
+                normalized = _build_path(item)
+                if normalized is not None:
+                    allowed_build_roots.append(str(normalized))
 
     git_hosts_raw = hb.get("allowed_git_hosts")
     allowed_git_hosts = (
@@ -1084,97 +1073,14 @@ def _record_result(
         job["requires_inspection"] = True
 
 
-class PluginDeployJobStore:
-    """0700 no-symlink flock-serialized private queue supporting local and remote HTTP runners."""
-
-    def __init__(self, directory: str | Path) -> None:
-        self.directory = Path(directory).absolute()
-
+class PluginDeployJobStore(PrivateJobStore):
     @property
     def nodes_directory(self) -> Path:
         return self.directory / "nodes"
 
-    def _ensure_private_dir(self, target: Path) -> None:
-        if target.resolve() != target:
-            raise ValueError("Private plugin deploy queue must not use symlinks")
-        target.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            info = os.fstat(fd)
-            if not check_owner_matches_current_user(info, allow_root=True):
-                raise PermissionError("Private queue owner mismatch")
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o700)
-        finally:
-            os.close(fd)
-
     def prepare(self) -> None:
-        self._ensure_private_dir(self.directory)
+        super().prepare()
         self._ensure_private_dir(self.nodes_directory)
-
-    @contextmanager
-    def lock(self, name: str = "queue.lock", blocking: bool = True):
-        self.prepare()
-        fd = os.open(
-            self.directory / name,
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-            0o600,
-        )
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise PermissionError("Queue lock must be a regular file")
-            if is_unix_root() and hasattr(os, "fchown"):
-                info = self.directory.stat()
-                os.fchown(fd, info.st_uid, info.st_gid)
-            lock_fd(fd, exclusive=True, blocking=blocking)
-            yield
-        finally:
-            os.close(fd)
-
-    def _read_path(self, target: Path) -> dict[str, Any]:
-        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_mode & 0o077
-                or info.st_uid != self.directory.stat().st_uid
-            ):
-                raise PermissionError("Unsafe private queue file")
-            raw = stream.read(1048577)
-            if len(raw) > 1048576:
-                raise ValueError("Queue document exceeds limit")
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                raise ValueError("Queue document must be a JSON object")
-            return data
-
-    def _write_path(self, target: Path, value: Mapping[str, Any]) -> None:
-        self.prepare()
-        parent = target.parent
-        fd, path = tempfile.mkstemp(prefix=".write-", dir=parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                if is_unix_root() and hasattr(os, "fchown"):
-                    info = self.directory.stat()
-                    os.fchown(stream.fileno(), info.st_uid, info.st_gid)
-                json.dump(value, stream, ensure_ascii=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(path, target)
-            directory_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        finally:
-            Path(path).unlink(missing_ok=True)
-
-    def read(self, name: str) -> dict[str, Any]:
-        return self._read_path(self.directory / name)
-
-    def write(self, name: str, value: Mapping[str, Any]) -> None:
-        self._write_path(self.directory / name, value)
 
     def _save_progress(self, job: dict[str, Any]) -> None:
         self.write(f"{job['id']}.json", job)

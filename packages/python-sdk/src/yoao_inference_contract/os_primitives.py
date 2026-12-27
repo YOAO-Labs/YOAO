@@ -135,16 +135,21 @@ def check_private_mode(st: os.stat_result) -> bool:
     return (stat.S_IMODE(st.st_mode) & 0o077) == 0
 
 
+def _require_posix_permissions() -> None:
+    if os.name != "posix":
+        raise PermissionError("Private Windows paths require the yoao_native wheel")
+
+
 def ensure_private_dir(path: Path | str) -> Path:
     target = Path(path)
     if _native is not None:
         _native.ensure_private_dir(str(target))
         return target
+    _require_posix_permissions()
     if target.is_symlink():
         raise PermissionError(f"Private directory must not be a symlink: {target}")
     target.mkdir(parents=True, mode=0o700, exist_ok=True)
-    if os.name == "posix":
-        os.chmod(target, 0o700)
+    os.chmod(target, 0o700)
     return target
 
 
@@ -153,6 +158,7 @@ def check_private_path(path: Path | str, *, expect_dir: bool = False) -> None:
     if _native is not None:
         _native.check_private_path(str(target), expect_dir)
         return
+    _require_posix_permissions()
     st = target.lstat()
     if stat.S_ISLNK(st.st_mode):
         raise PermissionError(f"Path must not be a symlink: {target}")
@@ -166,24 +172,78 @@ def check_private_path(path: Path | str, *, expect_dir: bool = False) -> None:
         )
 
 
-def atomic_write_bytes(path: Path | str, data: bytes, *, private: bool = True) -> None:
-    target = Path(path)
+def ensure_private_state_dir(target: Path) -> None:
+    if os.name == "nt":
+        if target.resolve() != target.absolute():
+            raise ValueError("Private state must not use symlinks")
+        if target.exists():
+            check_private_path(target, expect_dir=True)
+            return
+        if not target.parent.exists():
+            ensure_private_dir(target.parent)
+    ensure_private_dir(target)
+
+
+def read_private_bytes(
+    path: Path | str, limit: int | None = None, *, owner_uid: int | None = None
+) -> bytes:
+    """Check ownership on the open file, never on a path reopened for reading."""
+    if os.name == "nt":
+        if _native is None:
+            raise PermissionError("Private Windows paths require the yoao_native wheel")
+        return _native.read_private_bytes(
+            str(path), sys.maxsize if limit is None else limit
+        )
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or not check_private_mode(info)
+            or info.st_uid != (os.geteuid() if owner_uid is None else owner_uid)
+        ):
+            raise PermissionError(f"Unsafe private file: {path}")
+        return stream.read(limit)
+
+
+def atomic_create_private(path: Path | str, data: bytes) -> None:
+    """Publish private bytes once, raising FileExistsError if another writer won."""
     if _native is not None:
-        _native.atomic_write_bytes(str(target), data, private)
+        _native.atomic_create_private(str(path), data)
         return
+    _require_posix_permissions()
+    _write_temp_file(Path(path), data, private=True, replace=False)
+
+
+def atomic_write_bytes(path: Path | str, data: bytes, *, private: bool = True) -> None:
+    if _native is not None:
+        _native.atomic_write_bytes(str(path), data, private)
+        return
+    if private:
+        _require_posix_permissions()
+    _write_temp_file(Path(path), data, private=private, replace=True)
+
+
+def _write_temp_file(
+    target: Path, data: bytes, *, private: bool, replace: bool
+) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
     tmp_path = Path(tmp_name)
     try:
-        if os.name == "posix":
-            os.chmod(fd, 0o600 if private else 0o644)
         with os.fdopen(fd, "wb") as stream:
+            if os.name == "posix":
+                os.fchmod(fd, 0o600 if private else 0o644)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp_path, target)
+        if replace:
+            os.replace(tmp_path, target)
+        else:
+            os.link(tmp_path, target)
+            tmp_path.unlink()
         if os.name == "posix":
             dir_fd = os.open(target.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
             try:
@@ -663,6 +723,8 @@ def host_boot_id() -> str | None:
 def process_identity(pid: int) -> dict[str, Any]:
     if _native is not None:
         return dict(_native.process_identity(int(pid)))
+    if os.name == "nt":
+        raise RuntimeError("Windows process identity requires the yoao_native wheel")
     if pid < 1:
         return {
             "pid": pid,

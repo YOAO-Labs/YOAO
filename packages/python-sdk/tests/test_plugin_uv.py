@@ -49,7 +49,7 @@ from yoao_inference_contract.plugin import (
 def _write_valid_uv_package(pkg_dir: Path, *, device: str = "cpu") -> Path:
     pkg_dir.mkdir(parents=True, exist_ok=True)
     (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
-    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
+    (pkg_dir / "requirements.lock").write_bytes(b"httpx==0.28.1\n")
     manifest = {
         "manifest_schema": "yoao-extension-manifest/v1",
         "extension_point": "inference",
@@ -226,6 +226,15 @@ def test_spawn_uses_selected_package_relative_lockfile(
     assert (state / "data/started").read_text() == "ready"
 
 
+_VENV_INTERPRETER = Path("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _stage_interpreter(target: Path) -> None:
+    executable = target / _VENV_INTERPRETER
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    executable.touch()
+
+
 def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
     tmp_path, monkeypatch
 ):
@@ -239,9 +248,7 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
     def fake_run(cmd, **_kwargs):
         calls.append(list(cmd))
         if cmd[1] == "venv":
-            target = Path(cmd[-1])
-            (target / "bin").mkdir(parents=True, exist_ok=True)
-            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+            _stage_interpreter(Path(cmd[-1]))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     py1, rebuilt1 = ensure_isolated_venv(
@@ -253,7 +260,7 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
         run_fn=fake_run,
     )
     assert rebuilt1 is True
-    assert py1 == venv_dir / "bin" / "python"
+    assert py1 == venv_dir / _VENV_INTERPRETER
     assert len(calls) == 2
 
     py2, rebuilt2 = ensure_isolated_venv(
@@ -270,9 +277,7 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
 
     def failing_install(cmd, **_kwargs):
         if cmd[1] == "venv":
-            target = Path(cmd[-1])
-            (target / "bin").mkdir(parents=True, exist_ok=True)
-            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+            _stage_interpreter(Path(cmd[-1]))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return SimpleNamespace(returncode=1, stdout="", stderr="hash mismatch in lock")
 
@@ -291,7 +296,6 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
 
     from yoao import _plugin_uv as plugin_uv_mod
 
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(plugin_uv_mod, "is_unix_root", lambda: True)
     with pytest.raises(UvPluginError, match="非 root"):
         ensure_isolated_venv(
@@ -437,7 +441,7 @@ def test_process_exit_requires_absent_leader_and_group_on_same_boot():
         proc.communicate(timeout=5)
     assert not uv_process_group_exited(launch, str(uuid4()))
     assert not uv_process_group_exited(launch.model_copy(update={"pgid": None}), boot)
-    assert uv_process_group_exited(launch, boot)
+    assert uv_process_group_exited(launch, boot) is (os.name == "posix")
 
 
 def test_uv_venv_contract_and_redacted_logs(tmp_path):
@@ -513,7 +517,13 @@ def test_p2b_controlled_allowed_roots_never_allows_empty_or_outside(tmp_path):
         )
 
     symlink_escape = controlled_root / "escape-link"
-    symlink_escape.symlink_to(outside_pkg)
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", symlink_escape, outside_pkg],
+            check=True,
+        )
+    else:
+        symlink_escape.symlink_to(outside_pkg)
     with pytest.raises(UvPluginError, match="非符号链接目录"):
         validate_uv_package_source(
             symlink_escape, source_tier="official", allowed_roots=(controlled_root,)
@@ -555,9 +565,7 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
     def fake_run(cmd, **_kwargs):
         uv_calls.append(list(cmd))
         if cmd[1] == "venv":
-            target = Path(cmd[-1])
-            (target / "bin").mkdir(parents=True, exist_ok=True)
-            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+            _stage_interpreter(Path(cmd[-1]))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     _, rebuilt1 = ensure_isolated_venv(
@@ -942,6 +950,10 @@ def test_safe_macos_runtime_ro_paths_excludes_home_local_and_homebrew_var(tmp_pa
     from yoao_inference_contract.macos_sandbox import safe_macos_runtime_ro_paths
 
     fake_home_bin = Path.home() / "bin" / "custom-tool"
+    if os.name == "nt":
+        with pytest.raises(ValueError, match="Unsafe resolved path"):
+            safe_macos_runtime_ro_paths(fake_home_bin)
+        return
     ro_home = [str(p) for p in safe_macos_runtime_ro_paths(fake_home_bin)]
     assert str(Path.home().resolve()) not in ro_home
 

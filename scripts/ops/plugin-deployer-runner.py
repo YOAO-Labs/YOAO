@@ -41,6 +41,8 @@ from yoao_runtime_config import (
 
 bootstrap_runner_imports(Path(__file__))
 
+from yoao_inference_contract import os_primitives  # noqa: E402
+
 if TYPE_CHECKING:
     from plugin_data_channel import RestrictedSshChannelSession
 
@@ -1662,6 +1664,9 @@ def _default_image_puller(image: str, on_log: LogCallback | None = None) -> None
 
 def _safe_private_dir(path: Path) -> Path:
     abs_path = path.absolute()
+    if os.name == "nt":
+        os_primitives.ensure_private_state_dir(abs_path)
+        return abs_path
     if abs_path.resolve() != abs_path:
         raise ValueError(f"Directory must not contain symlinks: {abs_path}")
     abs_path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -2062,31 +2067,50 @@ class PluginDeployerRunner:
         self._bundle_export_available = True
 
         normalized_build_roots: set[str] = set()
+        remote_roots: set[str] = set()
         for raw_root in allowed_build_roots:
             if not isinstance(raw_root, str) or not raw_root.strip():
+                continue
+            if os.name == "nt" and raw_root.strip().startswith("/"):
+                remote = PurePosixPath(raw_root.strip())
+                if (
+                    not remote.name
+                    or ".." in remote.parts
+                    or "\\" in raw_root
+                    or remote.anchor != "/"
+                ):
+                    raise ValueError(f"Invalid remote build root: {raw_root!r}")
+                remote_roots.add(str(remote))
                 continue
             candidate = Path(raw_root.strip()).expanduser()
             if not candidate.is_absolute():
                 raise ValueError(
                     f"allowed_build_roots entry must be an absolute path: {raw_root!r}"
                 )
-            if candidate == Path("/"):
+            if candidate.parent == candidate:
                 raise ValueError(
                     "allowed_build_roots must not include filesystem root '/'"
                 )
             if candidate.exists():
                 st = candidate.lstat()
-                if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                if not stat.S_ISDIR(st.st_mode) or (
+                    os.name == "nt"
+                    and st.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
                     raise ValueError(
                         f"allowed_build_roots entry must be a real non-symlink directory: {candidate}"
                     )
             resolved_root = candidate.resolve()
-            if resolved_root == Path("/"):
+            if resolved_root.parent == resolved_root:
                 raise ValueError(
                     f"allowed_build_roots entry resolves to filesystem root '/': {raw_root!r}"
                 )
             normalized_build_roots.add(str(resolved_root))
         self.allowed_build_roots = tuple(sorted(normalized_build_roots))
+        self._remote_build_roots = (
+            tuple(sorted(remote_roots)) if os.name == "nt" else self.allowed_build_roots
+        )
+        self._advertised_build_roots = sorted(normalized_build_roots | remote_roots)
         self.allowed_git_hosts = tuple(
             sorted(
                 {
@@ -2333,7 +2357,7 @@ class PluginDeployerRunner:
         if self._uv_prober is not None:
             uv_ok = bool(self._uv_prober())
         else:
-            uv_ok = bool(shutil.which("uv"))
+            uv_ok = os.name != "nt" and bool(shutil.which("uv"))
         modes: list[str] = []
         if docker_ok:
             modes.append("container")
@@ -2619,7 +2643,7 @@ class PluginDeployerRunner:
             "uv_available": uv_ok,
             "execution_modes": execution_modes,
             "build_enabled": bool(docker_ok and self.build_enabled),
-            "allowed_build_roots": list(self.allowed_build_roots),
+            "allowed_build_roots": self._advertised_build_roots,
             "allowed_git_hosts": list(self.allowed_git_hosts),
             "build_push_registries": list(self.build_push_registries),
             "catalog_images": catalog_images,
@@ -4478,16 +4502,9 @@ class PluginDeployerRunner:
 
     def _save_uv_receipt(self, state_dir: Path, receipt: Mapping[str, Any]) -> None:
         target = state_dir / "receipt.json"
-        fd, tmp = tempfile.mkstemp(prefix=".uv-receipt-", dir=state_dir)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(dict(receipt), handle, ensure_ascii=False, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, target)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        os_primitives.atomic_write_text(
+            target, json.dumps(dict(receipt), ensure_ascii=False, indent=2)
+        )
 
     def _fetch_uv_archive(
         self, url: str, sha256: str, reporter: _JobProgressReporter
@@ -6254,16 +6271,9 @@ class PluginDeployerRunner:
             }
         }
         target_path = targets_dir / f"{installation_id}.json"
-        fd, tmp = tempfile.mkstemp(dir=targets_dir, prefix=".ssh-target-")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(safe_record, handle, indent=2, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, target_path)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        os_primitives.atomic_write_text(
+            target_path, json.dumps(safe_record, indent=2, ensure_ascii=False)
+        )
 
     def _probe_remote_plugin_endpoints(
         self,
@@ -6592,24 +6602,16 @@ class PluginDeployerRunner:
         q_report = dict(q_res["report"])
         q_sha = str(q_res["sha256"])
         q_path = state_dir / "qualification.json"
-        fd, tmp = tempfile.mkstemp(prefix=".qual-", dir=str(state_dir))
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(
-                    json.dumps(
-                        q_report,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                        ensure_ascii=True,
-                        allow_nan=False,
-                    ).encode("utf-8")
-                )
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, q_path)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        os_primitives.atomic_write_text(
+            q_path,
+            json.dumps(
+                q_report,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ),
+        )
         receipt["qualification"] = {
             "sha256": q_sha,
             "image_id": image_id,
@@ -6622,8 +6624,10 @@ class PluginDeployerRunner:
 
     def _require_remote_package_root(self, path: str) -> None:
         remote = PurePosixPath(path)
-        if ".." in remote.parts or not any(
-            remote.is_relative_to(root) for root in self.allowed_build_roots
+        if (
+            not remote.is_absolute()
+            or ".." in remote.parts
+            or not any(remote.is_relative_to(root) for root in self._remote_build_roots)
         ):
             raise DeployerRunnerError(
                 "远端 uv 插件包不在受控根目录内", rolled_back=True
@@ -8609,21 +8613,9 @@ class PluginDeployerRunner:
             "job_id": job_id,
             "updated_at": _utc_now_iso(),
         }
-        fd, tmp = tempfile.mkstemp(dir=ledger_dir, prefix=".upd-ledger-")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(merged, handle, indent=2, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, target)
-            directory_fd = os.open(ledger_dir, os.O_DIRECTORY | os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        os_primitives.atomic_write_text(
+            target, json.dumps(merged, indent=2, ensure_ascii=False)
+        )
         return merged
 
     def _clear_update_job_ledger(self, job_id: str) -> None:
@@ -12065,12 +12057,19 @@ def _load_json_file(path: str | None) -> Any:
 
 def _read_private_token(token_file: Path) -> str:
     target = token_file.absolute()
-    st = target.lstat()
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o077):
-        raise PermissionError(
-            f"Token file must be a 0600 regular non-symlink file: {target}"
-        )
-    token = target.read_text(encoding="utf-8").strip()
+    if os.name == "nt":
+        token = os_primitives.read_private_bytes(target).decode("utf-8").strip()
+    else:
+        st = target.lstat()
+        if (
+            stat.S_ISLNK(st.st_mode)
+            or not stat.S_ISREG(st.st_mode)
+            or (st.st_mode & 0o077)
+        ):
+            raise PermissionError(
+                f"Token file must be a 0600 regular non-symlink file: {target}"
+            )
+        token = target.read_text(encoding="utf-8").strip()
     if not token:
         raise ValueError("Token file is empty")
     return token
@@ -12314,7 +12313,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     keyring_path = args.gpu_verify_keyring_file or os.environ.get(
         "GPU_LIFECYCLE_VERIFY_PUBLIC_KEYS_FILE"
     )
-    if not keyring_path:
+    windows_role = os.name == "nt" and os.environ.get("YOAO_RUNTIME") == "desktop"
+    if not keyring_path and not windows_role:
         for candidate in (
             credential_file.parent / "gpu_lifecycle_verify_public_keys.json",
             credential_file.parent.parent.parent
@@ -12329,7 +12329,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if candidate.is_file():
                 keyring_path = str(candidate)
                 break
-    keyring = _load_json_file(keyring_path) or {}
+    if windows_role and keyring_path:
+        keyring = json.loads(os_primitives.read_private_bytes(keyring_path))
+    else:
+        keyring = _load_json_file(keyring_path) or {}
     client = _build_api_client(args.api_url, token)
 
     use_http = args.transport == "http" or (

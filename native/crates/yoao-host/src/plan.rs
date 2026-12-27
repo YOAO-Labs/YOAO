@@ -75,6 +75,13 @@ fn default_readiness_timeout_ms() -> u64 {
     30_000
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueBackend {
+    Valkey,
+    Garnet,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServicePlanEntry {
     pub name: String,
@@ -92,6 +99,8 @@ pub struct ServicePlanEntry {
     pub depends_on: Vec<String>,
     #[serde(default)]
     pub readiness_probe: Option<ReadinessProbe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_backend: Option<QueueBackend>,
     #[serde(default = "default_readiness_timeout_ms")]
     pub readiness_timeout_ms: u64,
     #[serde(default)]
@@ -410,6 +419,18 @@ impl LaunchPlan {
                 )));
             }
             validate_argv_and_cwd("infra service", &svc.name, &svc.argv, &svc.cwd)?;
+            if svc.queue_backend.is_some()
+                && (svc.name != "queue"
+                    || !matches!(
+                        &svc.readiness_probe,
+                        Some(ReadinessProbe::Redis { password: Some(pw), .. })
+                            if !pw.is_empty() && !pw.chars().any(char::is_control)
+                    ))
+            {
+                return Err(SupervisorError::PlanValidation(
+                    "managed queue requires password authentication".into(),
+                ));
+            }
             if reject_dev_defaults {
                 check_forbidden_dev_defaults(&svc.name, &svc.argv, &svc.env)?;
             }
@@ -503,6 +524,11 @@ impl LaunchPlan {
                 deployer_count += 1;
             }
             validate_argv_and_cwd("service", &svc.name, &svc.argv, &svc.cwd)?;
+            if svc.queue_backend.is_some() {
+                return Err(SupervisorError::PlanValidation(
+                    "queue_backend is only valid on the queue infrastructure service".into(),
+                ));
+            }
             if reject_dev_defaults {
                 check_forbidden_dev_defaults(&svc.name, &svc.argv, &svc.env)?;
             }

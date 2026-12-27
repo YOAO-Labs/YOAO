@@ -828,3 +828,12 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+if (
+    os.name == "nt"
+    and settings.yoao_edition == "personal"
+    and settings.yoao_runtime == "desktop"
+):
+    import locale
+
+    locale.setlocale(locale.LC_CTYPE, ".UTF8")

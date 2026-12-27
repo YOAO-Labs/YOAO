@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
+from yoao_inference_contract import os_primitives
 from yoao_inference_contract.paths import (
     YoaoPaths,
     default_data_dir,
@@ -119,10 +120,20 @@ def _decode_master_key_material(raw_text: str, *, source_label: str) -> bytes:
     return decoded
 
 
+def _read_credential_bytes(path: Path) -> bytes:
+    if os.name == "nt":
+        return os_primitives.read_private_bytes(path, _MAX_MASTER_KEY_FILE_BYTES + 1)
+    with path.open("rb") as handle:
+        return handle.read(_MAX_MASTER_KEY_FILE_BYTES + 1)
+
+
 def _read_key_file(path: Path, *, source_label: str) -> bytes:
     try:
-        with path.open("rb") as handle:
-            raw = handle.read(_MAX_MASTER_KEY_FILE_BYTES + 1)
+        raw = _read_credential_bytes(path)
+    except PermissionError as exc:
+        raise MasterKeyConfigError(
+            f"Expected a private master key file: {path}"
+        ) from exc
     except OSError as exc:
         raise MasterKeyConfigError(f"Cannot read {source_label}: {path}") from exc
     if len(raw) > _MAX_MASTER_KEY_FILE_BYTES:
@@ -135,36 +146,21 @@ def _read_key_file(path: Path, *, source_label: str) -> bytes:
 
 
 def _read_persisted_master_key(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file() or not verify_key_file_permissions(path):
+    if os.name != "nt" and (
+        path.is_symlink() or not path.is_file() or not verify_key_file_permissions(path)
+    ):
         raise MasterKeyConfigError(f"Expected a private master key file: {path}")
     return _read_key_file(path, source_label=str(path))
 
 
 def _atomic_create_master_key_file(path: Path) -> bytes:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        os_primitives.ensure_private_dir(path.parent)
     generated = generate_master_key()
-    payload = f"{generated}\n".encode("ascii")
-    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(tmp_path, flags, 0o600)
     try:
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        try:
-            os.link(tmp_path, path)
-        except FileExistsError:
-            return _read_persisted_master_key(path)
-    finally:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        os_primitives.atomic_create_private(path, f"{generated}\n".encode("ascii"))
+    except FileExistsError:
+        return _read_persisted_master_key(path)
     return _decode_master_key_material(generated, source_label=str(path))
 
 
@@ -227,6 +223,12 @@ def resolve_master_key_bytes(
 
 
 def verify_key_file_permissions(path: Path) -> bool:
+    if os.name == "nt":
+        try:
+            os_primitives.check_private_path(path)
+        except OSError:
+            return False
+        return True
     mode = stat.S_IMODE(path.stat().st_mode)
     return (mode & 0o077) == 0
 
@@ -311,6 +313,10 @@ def write_derived_credential_file(
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent.is_symlink() or path.parent.parent.is_symlink():
         raise MasterKeyConfigError(f"Refusing symbolic link in credential path: {path}")
+    if os.name == "nt":
+        os_primitives.ensure_private_dir(path.parent)
+        os_primitives.atomic_write_bytes(path, f"{value.strip()}\n".encode("ascii"))
+        return path
     tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     if hasattr(os, "O_NOFOLLOW"):
@@ -350,8 +356,7 @@ def read_derived_credential_file(
         raise MasterKeyConfigError(f"{env_var} is not configured")
     target = Path(resolved)
     try:
-        with target.open("rb") as handle:
-            raw = handle.read(_MAX_MASTER_KEY_FILE_BYTES + 1)
+        raw = _read_credential_bytes(target)
     except OSError as exc:
         raise MasterKeyConfigError(f"Cannot read {env_var}: {target}") from exc
     if len(raw) > _MAX_MASTER_KEY_FILE_BYTES:

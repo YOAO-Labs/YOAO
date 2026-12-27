@@ -35,6 +35,7 @@ from yoao_inference_contract.macos_sandbox import (
     wrap_macos_strict_allowlist,
 )
 from yoao_inference_contract.os_primitives import (
+    build_minimal_role_env,
     host_boot_id as _native_host_boot_id,
     is_unix_root,
     is_valid_start_ticks as _is_valid_start_ticks,
@@ -112,7 +113,7 @@ def read_host_boot_id() -> str | None:
 
 
 def _reap_zombie_child(pid: int) -> None:
-    if pid < 1:
+    if os.name != "posix" or pid < 1:
         return
     try:
         os.waitpid(pid, os.WNOHANG)
@@ -195,6 +196,13 @@ def _check_non_root_runtime() -> None:
         raise UvPluginError("uv_venv 插件必须以非 root 受限用户身份运行")
 
 
+def _is_redirect(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or (
+        os.name == "nt"
+        and bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    )
+
+
 def validate_package_within_allowed_roots(
     package_dir: Path,
     allowed_roots: Sequence[str | Path],
@@ -220,15 +228,15 @@ def validate_package_within_allowed_roots(
         pkg_st = abs_dir.lstat()
     except OSError as exc:
         raise UvPluginError(f"插件包目录不存在：{abs_dir}") from exc
-    if stat.S_ISLNK(pkg_st.st_mode) or not stat.S_ISDIR(pkg_st.st_mode):
+    if _is_redirect(pkg_st) or not stat.S_ISDIR(pkg_st.st_mode):
         raise UvPluginError(f"插件包路径必须为非符号链接目录：{abs_dir}")
 
     valid_roots: list[tuple[Path, Path]] = []
     for root_candidate in normalized_inputs:
+        if root_candidate.root and root_candidate.parent == root_candidate:
+            raise UvPluginError("受控插件包根目录禁止配置为文件系统根目录 /")
         if not root_candidate.is_absolute():
             raise UvPluginError(f"受控插件包根目录必须为绝对路径：{root_candidate}")
-        if root_candidate == Path("/"):
-            raise UvPluginError("受控插件包根目录禁止配置为文件系统根目录 /")
         if root_candidate.exists():
             try:
                 rst = root_candidate.lstat()
@@ -236,12 +244,12 @@ def validate_package_within_allowed_roots(
                 raise UvPluginError(
                     f"无法检查受控插件包根目录：{root_candidate}"
                 ) from exc
-            if stat.S_ISLNK(rst.st_mode) or not stat.S_ISDIR(rst.st_mode):
+            if _is_redirect(rst) or not stat.S_ISDIR(rst.st_mode):
                 raise UvPluginError(
                     f"受控插件包根目录必须为真实目录（非符号链接）：{root_candidate}"
                 )
         resolved_root = root_candidate.resolve()
-        if resolved_root == Path("/"):
+        if resolved_root.parent == resolved_root:
             raise UvPluginError("受控插件包根目录解析后禁止为文件系统根目录 /")
         valid_roots.append((root_candidate.absolute(), resolved_root))
 
@@ -257,7 +265,7 @@ def validate_package_within_allowed_roots(
             except OSError:
                 symlink_escaped = True
                 break
-            if stat.S_ISLNK(cst.st_mode):
+            if _is_redirect(cst):
                 symlink_escaped = True
                 break
             if cursor == root_abs or cursor.resolve() == resolved_root:
@@ -437,7 +445,7 @@ def validate_uv_package_source(
         st = abs_dir.lstat()
     except OSError as exc:
         raise UvPluginError(f"插件包目录不存在：{abs_dir}") from exc
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+    if _is_redirect(st) or not stat.S_ISDIR(st.st_mode):
         raise UvPluginError(f"插件包路径必须为非符号链接目录：{abs_dir}")
     if allowed_roots is not None:
         validate_package_within_allowed_roots(abs_dir, allowed_roots)
@@ -608,6 +616,8 @@ def verify_entrypoint_unchanged(
 
 
 def venv_python_path(venv_dir: Path) -> Path:
+    if os.name == "nt":
+        return venv_dir / "Scripts" / "python.exe"
     return venv_dir / "bin" / "python"
 
 
@@ -644,7 +654,7 @@ def _can_reuse_existing_venv(
     lockfile_sha256: str,
     interpreter: str,
 ) -> bool:
-    if not venv_dir.is_dir() or venv_dir.is_symlink():
+    if not venv_dir.is_dir() or _is_redirect(venv_dir.lstat()):
         return False
     py_exe = venv_python_path(venv_dir)
     if not py_exe.is_file():
@@ -703,12 +713,10 @@ def ensure_isolated_venv(
     staging_dir = venv_dir.parent / f".{venv_dir.name}.staging-{os.getpid()}"
     if staging_dir.exists():
         shutil.rmtree(staging_dir, ignore_errors=True)
-    clean_env = {
-        key: os.environ[key]
-        for key in (
-            "HOME",
-            "PATH",
-            "TMPDIR",
+    clean_env = build_minimal_role_env(
+        os.environ,
+        {"UV_PROJECT_ENVIRONMENT": str(staging_dir), "UV_PYTHON": interpreter},
+        allow_keys=(
             "XDG_CACHE_HOME",
             "XDG_DATA_HOME",
             "UV_CACHE_DIR",
@@ -718,16 +726,10 @@ def ensure_isolated_venv(
             "UV_FIND_LINKS",
             "UV_INDEX_URL",
             "UV_DEFAULT_INDEX",
-            "SSL_CERT_FILE",
             "HTTPS_PROXY",
             "HTTP_PROXY",
-            "NO_PROXY",
-        )
-        if key in os.environ
-    }
-    clean_env["UV_PROJECT_ENVIRONMENT"] = str(staging_dir)
-
-    clean_env["UV_PYTHON"] = interpreter
+        ),
+    )
     venv_cmd = [
         resolved_uv,
         "venv",
@@ -753,6 +755,8 @@ def ensure_isolated_venv(
             )
 
         staging_python = venv_python_path(staging_dir)
+        if not staging_python.is_file():
+            raise UvPluginError(f"独立虚拟环境缺少 Python 解释器：{staging_python}")
         if (
             lockfile_path.name == "uv.lock"
             and (package_dir / "pyproject.toml").is_file()
@@ -975,6 +979,8 @@ def spawn_uv_plugin_process(
     popen_fn: Any = subprocess.Popen,
 ) -> tuple[PluginProcessLaunchReceipt, str | None]:
     _check_non_root_runtime()
+    if os.name == "nt":
+        raise UvPluginError("本机 uv 插件缺少 Windows 凭据隔离，拒绝启动")
     if launch_generation < 1:
         raise UvPluginError("launch_generation 必须为正整数")
     verify_entrypoint_unchanged(package_dir, entrypoint, entrypoint_sha256)
@@ -1116,22 +1122,16 @@ def verify_process_identity(
     current_boot = read_host_boot_id()
     if expected_host_boot_id and current_boot and expected_host_boot_id != current_boot:
         return False, "host_rebooted"
-    if Path("/proc").is_dir() or sys.platform == "darwin":
-        if not _is_valid_start_ticks(expected_start_ticks):
-            return False, "missing_start_ticks"
-        actual_ticks = read_proc_start_ticks(pid)
-        if actual_ticks is None:
-            return False, "exited"
-        if actual_ticks != expected_start_ticks:
-            return False, "pid_reused"
-    else:
-        if expected_start_ticks is not None and not _is_valid_start_ticks(
-            expected_start_ticks
-        ):
-            return False, "invalid_start_ticks"
-        if not is_pid_alive(pid):
-            return False, "exited"
+    if not _is_valid_start_ticks(expected_start_ticks):
+        return False, "missing_start_ticks"
+    actual_ticks = read_proc_start_ticks(pid)
+    if actual_ticks is None:
+        return False, "identity_unavailable" if os.name == "nt" else "exited"
+    if actual_ticks != expected_start_ticks:
+        return False, "pid_reused"
     if pgid is not None:
+        if os.name != "posix":
+            return False, "pgid_mismatch"
         try:
             actual_pgid = os.getpgid(pid)
         except ProcessLookupError:
@@ -1141,6 +1141,8 @@ def verify_process_identity(
         if actual_pgid != pgid:
             return False, "pgid_mismatch"
     cmdline = read_proc_cmdline(pid)
+    if os.name == "nt" and not cmdline and expected_venv_path:
+        return False, "identity_unavailable"
     if cmdline and expected_venv_path:
         joined = " ".join(cmdline)
         if expected_venv_path not in joined:
@@ -1178,7 +1180,8 @@ def uv_process_group_exited(
     launch: PluginProcessLaunchReceipt, host_boot_id: str | None
 ) -> bool:
     if (
-        not host_boot_id
+        os.name != "posix"
+        or not host_boot_id
         or read_host_boot_id() != host_boot_id
         or launch.pid <= 1
         or launch.pgid != launch.pid
@@ -1186,11 +1189,7 @@ def uv_process_group_exited(
     ):
         return False
     _reap_zombie_child(launch.pid)
-    probes = [os.kill]
-    killpg = getattr(os, "killpg", None)
-    if killpg is not None:
-        probes.append(killpg)
-    for probe in probes:
+    for probe in (os.kill, os.killpg):
         try:
             probe(launch.pid, 0)
         except ProcessLookupError:
@@ -1221,6 +1220,10 @@ def stop_uv_plugin_process(
     active_launch_generation: int | None = None,
     timeout: float = 10.0,
 ) -> str:
+    if os.name == "nt":
+        raise UvProcessIdentityMismatch(
+            "缺少 Windows Job 归属证明，禁止按 PID 终止插件"
+        )
     alive, reason = verify_process_identity(
         pid=pid,
         pgid=pgid,

@@ -88,6 +88,11 @@ impl OnDemandRegistry {
                 path.display()
             ))
         })?;
+        if reg.service_slot != service_slot {
+            return Err(SupervisorError::IdentityLocked(format!(
+                "service slot {service_slot:?} does not own this on-demand registry"
+            )));
+        }
         Ok(reg)
     }
 

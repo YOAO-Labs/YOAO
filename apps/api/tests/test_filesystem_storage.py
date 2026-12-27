@@ -80,7 +80,11 @@ def test_end_to_end_safe_read_and_symlink_rejection(monkeypatch, tmp_path):
             pass
     assert exc_info.value.code == "symlink_rejected"
 
-    obs = fs.file_observation(sample.stat())
+    sample_entry = next(e for e in manifest["entries"] if e["name"] == sample.name)
+    obs = {
+        key: sample_entry[key]
+        for key in ("identity", "size", "mode", "mtime_ns", "ctime_ns")
+    }
     with fs.content_file(
         config, "batch", "sample.bin", expected_anchor=anchor, expected=obs
     ) as (body, _):

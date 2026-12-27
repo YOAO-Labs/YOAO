@@ -94,6 +94,22 @@ impl SupervisorReceipt {
         let receipt: Self = serde_json::from_str(&raw).map_err(|e| {
             SupervisorError::Receipt(format!("corrupt receipt JSON {}: {e}", path.display()))
         })?;
+        if receipt.service_slot != service_slot {
+            return Err(SupervisorError::IdentityLocked(format!(
+                "service slot {service_slot:?} does not own this workspace"
+            )));
+        }
+        for (name, process) in &receipt.processes {
+            if process.name != *name
+                || Some(&process.launch_id) != receipt.launch_id.as_ref()
+                || process.launch_generation != receipt.launch_generation
+                || process.host_boot_id != receipt.host_boot_id
+            {
+                return Err(SupervisorError::IdentityLocked(format!(
+                    "service {name:?} does not belong to the recorded launch"
+                )));
+            }
+        }
         Ok(receipt)
     }
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 
@@ -98,8 +99,13 @@ class GPUAdmissionTokenSigner:
             )
 
         try:
-            with Path(path).open("rb") as stream:
-                raw_bytes = stream.read(_MAX_SIGNING_KEY_FILE_BYTES + 1)
+            if os.name == "nt" and os.environ.get("YOAO_RUNTIME") == "desktop":
+                from yoao_inference_contract.os_primitives import read_private_bytes
+
+                raw_bytes = read_private_bytes(path, _MAX_SIGNING_KEY_FILE_BYTES + 1)
+            else:
+                with Path(path).open("rb") as stream:
+                    raw_bytes = stream.read(_MAX_SIGNING_KEY_FILE_BYTES + 1)
         except OSError as exc:
             raise GPUAdmissionSignerConfigError(
                 "GPU lifecycle signing key file is unavailable"

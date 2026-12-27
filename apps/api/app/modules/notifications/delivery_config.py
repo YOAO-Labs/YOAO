@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -10,8 +11,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 def _read_secret_file(path: str) -> SecretStr:
     try:
-        with Path(path).open("rb") as stream:
-            raw = stream.read(4097)
+        if os.name == "nt" and os.environ.get("YOAO_RUNTIME") == "desktop":
+            from yoao_inference_contract.os_primitives import read_private_bytes
+
+            raw = read_private_bytes(path, 4097)
+        else:
+            with Path(path).open("rb") as stream:
+                raw = stream.read(4097)
         if len(raw) > 4096:
             raise ValueError()
         value = raw.decode("utf-8").strip()

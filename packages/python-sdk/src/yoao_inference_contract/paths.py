@@ -11,7 +11,8 @@ DATA_DIR_ENV_VAR = "YOAO_DATA_DIR"
 CACHE_DIR_ENV_VAR = "YOAO_CACHE_DIR"
 CONTAINER_DATA_DIR = Path("/var/lib/yoao")
 REMOTE_DATA_REL = ".local/share/yoao"
-DEFAULT_TRAINING_STATE_ROOT = str(CONTAINER_DATA_DIR / "training" / "state")
+DEFAULT_TRAINING_STATE_ROOT = (CONTAINER_DATA_DIR / "training" / "state").as_posix()
+DEFAULT_TRAINING_SLOT_ENV_DIR = (CONTAINER_DATA_DIR / "training" / "slots").as_posix()
 
 
 def default_data_dir(environ: Mapping[str, str] | None = None) -> Path:

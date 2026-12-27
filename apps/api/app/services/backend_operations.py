@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import UTC, datetime
-from yoao_inference_contract.os_primitives import (
-    check_owner_matches_current_user,
-    is_unix_root,
-    lock_fd,
-)
-import json
-import os
 from pathlib import Path
-import stat
-import tempfile
 import time
 import uuid
+
+from app.services.private_queue import PrivateJobStore
 
 PROVIDERS = {
     "gsam2": "grounded-sam2-backend",
@@ -50,78 +42,7 @@ class TargetChanged(Exception):
     pass
 
 
-class JobStore:
-    def __init__(self, directory):
-        self.directory = Path(directory).absolute()
-
-    def prepare(self):
-        if self.directory.resolve() != self.directory:
-            raise ValueError("Private queue must not use symlinks")
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            info = os.fstat(fd)
-            if not check_owner_matches_current_user(info, allow_root=True):
-                raise PermissionError("Private queue owner mismatch")
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o700)
-        finally:
-            os.close(fd)
-
-    @contextmanager
-    def lock(self, name="queue.lock", blocking=True):
-        self.prepare()
-        fd = os.open(
-            self.directory / name,
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-            0o600,
-        )
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise PermissionError("Queue lock must be a regular file")
-            if is_unix_root() and hasattr(os, "fchown"):
-                info = self.directory.stat()
-                os.fchown(fd, info.st_uid, info.st_gid)
-            lock_fd(fd, exclusive=True, blocking=blocking)
-            yield
-        finally:
-            os.close(fd)
-
-    def read(self, name):
-        fd = os.open(self.directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_mode & 0o077
-                or info.st_uid != self.directory.stat().st_uid
-            ):
-                raise PermissionError("Unsafe private queue file")
-            raw = stream.read(1048577)
-            if len(raw) > 1048576:
-                raise ValueError("Queue document exceeds limit")
-            return json.loads(raw)
-
-    def write(self, name, value):
-        self.prepare()
-        fd, path = tempfile.mkstemp(prefix=".write-", dir=self.directory)
-        try:
-            with os.fdopen(fd, "w") as stream:
-                if is_unix_root() and hasattr(os, "fchown"):
-                    info = self.directory.stat()
-                    os.fchown(stream.fileno(), info.st_uid, info.st_gid)
-                json.dump(value, stream, ensure_ascii=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(path, self.directory / name)
-            directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        finally:
-            Path(path).unlink(missing_ok=True)
-
+class JobStore(PrivateJobStore):
     def jobs(self):
         if not self.directory.exists():
             return []

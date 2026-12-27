@@ -1567,55 +1567,41 @@ mod imp {
         dir: &SafeDirHandle,
         deadline: Instant,
     ) -> Result<Vec<(String, FileObservation, &'static str)>, SafeRootError> {
+        use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
         use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandleEx, FileFullDirectoryInfo,
+            FileIdBothDirectoryInfo, GetFileInformationByHandleEx, FILE_ID_BOTH_DIR_INFO,
         };
-        // Enumerate via GetFileInformationByHandleEx(FileFullDirectoryInfo) directly on the
-        // pinned directory handle — never re-opening by string path!
-        #[repr(C)]
-        struct FileFullDirInfo {
-            next_entry_offset: u32,
-            file_index: u32,
-            creation_time: i64,
-            last_access_time: i64,
-            last_write_time: i64,
-            change_time: i64,
-            end_of_file: i64,
-            allocation_size: i64,
-            file_attributes: u32,
-            file_name_length: u32,
-            ea_size: u32,
-            file_name: [u16; 1],
-        }
 
-        let mut buf = vec![0u8; 64 * 1024];
+        // FILE_ID_BOTH_DIR_INFO records require eight-byte alignment.
+        let mut buf = vec![0u64; 8192];
         let mut results = Vec::new();
         loop {
             let ok = unsafe {
                 GetFileInformationByHandleEx(
                     dir.handle.as_raw_handle() as HANDLE,
-                    FileFullDirectoryInfo,
-                    buf.as_mut_ptr() as *mut c_void,
-                    buf.len() as u32,
+                    FileIdBothDirectoryInfo,
+                    buf.as_mut_ptr().cast(),
+                    std::mem::size_of_val(buf.as_slice()) as u32,
                 )
             };
             if ok == 0 {
                 let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-                // ERROR_NO_MORE_FILES (18)
-                if err == 18 {
+                if err == ERROR_NO_MORE_FILES as i32 {
                     break;
                 }
                 return Err(SafeRootError::new("filesystem_unavailable"));
             }
-            let mut offset = 0usize;
+            let mut record = buf.as_ptr().cast::<FILE_ID_BOTH_DIR_INFO>();
             loop {
                 if Instant::now() > deadline {
                     return Err(SafeRootError::new("directory_budget_exceeded"));
                 }
-                let entry = unsafe { &*(buf.as_ptr().add(offset) as *const FileFullDirInfo) };
-                let char_len = (entry.file_name_length as usize) / 2;
+                let entry = unsafe { &*record };
                 let name_slice = unsafe {
-                    std::slice::from_raw_parts(entry.file_name.as_ptr(), char_len)
+                    std::slice::from_raw_parts(
+                        std::ptr::addr_of!((*record).FileName).cast::<u16>(),
+                        entry.FileNameLength as usize / 2,
+                    )
                 };
                 let name = String::from_utf16(name_slice)
                     .map_err(|_| SafeRootError::new("unsupported_path_encoding"))?;
@@ -1623,8 +1609,8 @@ mod imp {
                     if results.len() >= MAX_ENTRIES {
                         return Err(SafeRootError::new("directory_too_large"));
                     }
-                    let is_reparse = (entry.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-                    let is_dir = (entry.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    let is_reparse = (entry.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                    let is_dir = (entry.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
                     let kind = if is_reparse {
                         "symlink"
                     } else if is_dir {
@@ -1641,26 +1627,26 @@ mod imp {
                     };
                     const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
                     let mtime_ns = entry
-                        .last_write_time
+                        .LastWriteTime
                         .saturating_sub(EPOCH_DIFF_100NS)
                         .saturating_mul(100);
                     let ctime_ns = entry
-                        .creation_time
+                        .CreationTime
                         .saturating_sub(EPOCH_DIFF_100NS)
                         .saturating_mul(100);
                     let obs = FileObservation {
-                        identity: [dir.info.dwVolumeSerialNumber as u64, entry.file_index as u64],
-                        size: entry.end_of_file.max(0) as u64,
+                        identity: [dir.info.dwVolumeSerialNumber as u64, entry.FileId as u64],
+                        size: entry.EndOfFile.max(0) as u64,
                         mode,
                         mtime_ns,
                         ctime_ns,
                     };
                     results.push((name, obs, kind));
                 }
-                if entry.next_entry_offset == 0 {
+                if entry.NextEntryOffset == 0 {
                     break;
                 }
-                offset += entry.next_entry_offset as usize;
+                record = unsafe { record.byte_add(entry.NextEntryOffset as usize) };
             }
         }
         Ok(results)

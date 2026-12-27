@@ -52,6 +52,8 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- Windows 个人桌面版新增可选的 Celery 独立进程池，支持按任务强制取消、软超时、硬超时和进程树内存上限。任务可捕获软超时并清理资源；若仍未退出，到达已配置的硬期限后会终止整个任务进程树。
+
 - `pnpm dev:worktree` 新增面向 Agent 与自动化的 CLI 能力：`up --detach --json` 后台就绪返回、`status [--all] --json` 本地快速状态查询、`logs [--service <name>] [--lines <n>] [--follow] [--json]` 脱敏日志查看、`cleanup-scenario --mode e2e` 手动筛选验收清理，以及全命令 `--json` 结构化错误/结果信封；`dev`/`test` 模式默认优先使用宿主机 `redis-server`（可通过 `--redis-backend native|docker` 切换），`test` 模式改为按需创建 Docker MinIO `fixture-store`（可通过 `--with-fixture-store` 显式开启）。
 - 新增统一本地开发环境引导命令 `pnpm setup` / `pnpm setup:check` / `pnpm setup:compose`（`scripts/dev-bootstrap.py`）与宿主机启停快捷命令（`pnpm dev:up` / `dev:status` / `dev:logs` / `dev:down`）：默认采用无 Docker 的本机直连模式（`--mode host`），自动校验前置工具、初始化 `TrackEval` 与 `Plugin-SDK` wheel、对齐 Python 3.12 同步 API/SDK 环境、初始化密钥与 6 个 PostgreSQL 受限角色、复用 `scripts.bootstrap_admin` 幂等注入默认本地超管（`admin` / `123456`，支持 `ADMIN_*` / `--skip-admin` 且与 `bootstrap_admin.py` 及 `seed.py` 兼容）并生成 `yoao-host.py` 配置；同时支持 `--mode compose` 兼容 Docker Compose 开发栈。
 - 工作台新增交互模式预设选择、路由绑定与会话隔离（同步更新 `YOAO-Docs`）：标注员可在左侧 `ToolDock`「AI 预设」子菜单或 `InteractiveToolBar`「模式预设」选择器中选用推理后端声明的 `ui_modes[]`（如 SAM3「框选分割」），在当前项目内原子绑定声明后端、模式、目标模型、提示工具、临时参数与有效输出几何，候选继续走原生确认与撤销/重做流程；按图片/视频、原生 Mask 精修前提与 Exemplar 实际输出形态动态筛选可见预设；参数遵循「Schema 默认 < 个人偏好 < 预设默认 < 预设内临时编辑」四层覆盖，支持「恢复预设默认」与退出预设后原样恢复个人偏好；切换预设/有效参数、后端停用、能力失效或切换项目时立即递增会话代次并作废在途请求与旧候选（即便同后端同模型也丢弃迟到响应），后端不可用或失去目标模型时安全退出并提示而不静默回退；托管单色 SVG 图标以 `mask-image` + `currentColor` 渲染并带失败回退，`suggested_hotkey` 仅在无冲突时生效。
@@ -341,6 +343,19 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 修复 Windows 个人桌面版在中文路径下迁移、执行后台任务和读取离线包可能失败的问题。内置服务退出后清除本次交付的临时凭据。
+- 修复 Windows 个人桌面版因后台进程无法写入临时目录而导致训练数据冻结失败的问题。
+- 修复图片上传等请求的预签名参数可能出现在 API 访问日志和上游请求日志中的问题。
+- 修复 Windows 加载插件缓存时因缺少 `os.statvfs` 导致本地 API 无法导入的问题。下载前仍会检查缓存盘可用空间并预留安全余量。
+- 修复从 Windows 配对 Linux 计算节点时，远端路径被写成 Windows 格式、首次建立通道后部署队列因权限不符而无法读取的问题。
+- 修复 Windows 桌面工作区无法可靠创建、检查和恢复私有凭据的问题。初始化时需要配套的原生扩展；缺少扩展或其他用户可读取密钥时会拒绝继续。
+- 修复桌面启动计划可能漏报定时任务、误用外部队列配置的问题。受管队列密码不再通过进程命令行传递。
+- 修复新工作区中对象存储显示健康却无法建桶，以及 Windows 的 PostgreSQL 在提升权限会话下拒绝启动的问题。数据库仍以受限权限运行。
+- 修复个人桌面版初始化程序与 API 分进程启动后无法兑换本地会话的问题。重启后，未使用的旧启动凭据也会失效。
+- 修复 Windows 个人桌面版在后台任务进程异常退出后，紧接着提交的任务可能一直等待的问题。使用 Garnet 时需启用 Lua 事务模式。
+- 修复 Windows 本机服务在启动命令返回后提前退出、启动失败后仍有子进程运行的问题。重启服务后，旧的退出监视器不再停止新服务。
+- 修复 macOS 和 Linux 桌面版在定时任务刚发出时退出，调度器可能报错的问题。
+- 修复 Windows 原地引用目录时，未改动的子目录或原图在扫描后可能被误判为已替换的问题。同名替换的文件仍会被拒绝。
 - 修复 `pnpm dev:worktree` 三项关键缺陷：`destroy` 遗漏清理 `assets-*-credentials.json` 与 `cache/` 导致后续 `doctor`/`init` 永久报错阻断；`up --mode e2e --scenario filtering` 停机后遗留 `fixture_inference_services.py` 与未封存 `seed-request.py` 孤儿进程导致 `stop`/`exec`/`reset`/`destroy` 死锁；以及 `DEBUG=true` 开发模式下 `botocore`/`urllib3` 向终端倾倒大量包含 AWS SigV4 签名头的调试日志。同时补齐 `dev`/`test` 模式下 `isolated_module_environment()` 遗漏的外部服务与推理变量隔离。
 - 修复受限 PostgreSQL 运行角色与模块 `NOLOGIN` owner 分离部署下插件图标存储函数权限缺失与跨模块读表越界问题（Alembic 迁移 `0004`）：将 `delete_unreferenced_plugin_icon` 中的跨模块引用检查下沉至各属主模块只读谓词（`yoao_{inference_topology,labeling,learning,identity}_v1.plugin_icon_referenced(text)`），并在 `pg-module-owners-grants.sql`、`pg-ordinary-runtime-grants.sql` 与 `pg-ordinary-runtime-verify.sql` 中补齐 `yoao_settings_v1.plugin_icons` 表归属及 4 个 `*plugin_icon*` 函数授权与核验。
 - 修复远端 SSH 容器部署与升级（`deploy_inference_ssh` / `update_inference_plugin`）在预检和启动前未执行镜像声明的 `io.yoao.plugin.prepare-assets-command` 的问题：依赖预拉取权重清单（如 `rapidocr`）的 CUDA/CPU 镜像现可直接经 SSH 首次部署到空状态目录；同步补齐失败回滚时的远端状态目录清理、官方资产摘要核验与自动批准、以及部署弹窗与接口的 `prepare_assets` 开关透传。

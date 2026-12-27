@@ -12,11 +12,14 @@ from pathlib import Path
 import re
 import secrets
 import shlex
-import tempfile
 from typing import Any, Literal
 
+from yoao_inference_contract.os_primitives import (
+    atomic_write_text,
+    ensure_private_state_dir,
+)
 from yoao_inference_contract.paths import (
-    CONTAINER_DATA_DIR,
+    DEFAULT_TRAINING_SLOT_ENV_DIR,
     DEFAULT_TRAINING_STATE_ROOT,
 )
 
@@ -313,7 +316,7 @@ def render_training_executor_systemd_unit(
     *,
     repo_root: str = "/opt/yoao",
     state_root: str = DEFAULT_TRAINING_STATE_ROOT,
-    slot_env_dir: str = str(CONTAINER_DATA_DIR / "training" / "slots"),
+    slot_env_dir: str = DEFAULT_TRAINING_SLOT_ENV_DIR,
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
 ) -> str:
     template = resolve_training_systemd_template().read_text(encoding="utf-8")
@@ -331,13 +334,11 @@ def render_manual_node_setup_command(
     api_base_url: str,
     issued_slots: Sequence[Mapping[str, Any]],
     state_root: str = DEFAULT_TRAINING_STATE_ROOT,
-    slot_env_dir: str = str(CONTAINER_DATA_DIR / "training" / "slots"),
+    slot_env_dir: str = DEFAULT_TRAINING_SLOT_ENV_DIR,
     repo_root: str = "/opt/yoao",
     executor_python: str = "/opt/yoao/apps/training-executor/.venv/bin/python",
 ) -> str:
-    cleaned_slot_env_dir = slot_env_dir.rstrip("/") or str(
-        CONTAINER_DATA_DIR / "training" / "slots"
-    )
+    cleaned_slot_env_dir = slot_env_dir.rstrip("/") or DEFAULT_TRAINING_SLOT_ENV_DIR
     if not issued_slots:
         return (
             f"# 训练节点 {node_id} 已配置，复用现有槽位监督器与唯一 CPU 预览服务。\n"
@@ -475,17 +476,8 @@ class TrainingNodeRegistry:
         return data
 
     def _write_raw(self, data: Mapping[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".tn-reg-")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, indent=2, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, self.path)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        ensure_private_state_dir(self.path.parent)
+        atomic_write_text(self.path, json.dumps(data, indent=2, ensure_ascii=False))
 
     @staticmethod
     def _sanitize_node(
@@ -901,11 +893,19 @@ class TrainingNodeRegistry:
         if install_mode not in {"local", "ssh", "manual"}:
             raise TrainingNodeError(f"不支持的节点安装方式：{install_mode!r}")
 
+        cleaned_state_root = state_root.strip() or DEFAULT_TRAINING_STATE_ROOT
+        local_drive = (
+            os.name == "nt"
+            and install_mode == "local"
+            and re.match(r"^[a-zA-Z]:[\\/]", cleaned_state_root) is not None
+        )
+        if local_drive:
+            cleaned_state_root = cleaned_state_root.replace("\\", "/")
         cleaned_state_root = (
-            state_root.strip().rstrip("/") or DEFAULT_TRAINING_STATE_ROOT
+            cleaned_state_root.rstrip("/") or DEFAULT_TRAINING_STATE_ROOT
         )
         if (
-            not cleaned_state_root.startswith("/")
+            not (local_drive or cleaned_state_root.startswith("/"))
             or ".." in cleaned_state_root.split("/")
             or _CONTROL_CHAR_RE.search(cleaned_state_root)
         ):

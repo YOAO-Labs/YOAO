@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
+import os
 import stat
+import subprocess
 
 import pytest
 from fastapi import HTTPException
@@ -48,7 +50,8 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
     assert all(item == first for item in results)
     key_file = data_dir / "keys" / "master.key"
     assert key_file.is_file()
-    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
     assert verify_key_file_permissions(key_file)
 
     reloaded = resolve_master_key_bytes(
@@ -88,15 +91,19 @@ def test_master_key_concurrent_creation_permissions_hkdf_separation_and_mismatch
             }
         )
 
-    key_file.chmod(0o644)
+    if os.name == "nt":
+        subprocess.run(["icacls", key_file, "/grant", "*S-1-1-0:R"], check=True)
+    else:
+        key_file.chmod(0o644)
     with pytest.raises(MasterKeyConfigError, match="private"):
         _init_once(0)
-    key_file.chmod(0o600)
-    original = key_file.rename(data_dir / "original.key")
-    key_file.symlink_to(original)
-    with pytest.raises(MasterKeyConfigError, match="private"):
-        _init_once(0)
-    assert original.read_bytes() == key_file.read_bytes()
+    if os.name == "posix":
+        key_file.chmod(0o600)
+        original = key_file.rename(data_dir / "original.key")
+        key_file.symlink_to(original)
+        with pytest.raises(MasterKeyConfigError, match="private"):
+            _init_once(0)
+        assert original.read_bytes() == key_file.read_bytes()
 
     inf_k = derive_fernet_key(first, "inference_credentials")
     notif_k = derive_fernet_key(first, "notification_credentials")
@@ -166,7 +173,7 @@ def test_concurrent_api_startup_with_empty_compose_mounts(tmp_path, monkeypatch)
             pool.map(lambda _: resolve_app_master_key(auto_create=True), range(16))
         )
     assert set(keys) == {resolve_app_master_key()}
-    assert stat.S_IMODE((tmp_path / "keys" / "master.key").stat().st_mode) == 0o600
+    assert verify_key_file_permissions(tmp_path / "keys" / "master.key")
 
 
 def test_cross_role_capabilities_cannot_impersonate(monkeypatch):

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from yoao_inference_contract.os_primitives import lock_fd
 import hashlib
 import json
 import os
@@ -27,6 +25,7 @@ from app.services.plugin_image_resolver import (
     TargetUnsupportedImageError,
     resolve_oci_image_reference,
 )
+from app.services.private_queue import PrivateJobStore
 from yoao.plugin_artifact_cache import (
     TargetMachineSpec,
     UnsupportedTargetError,
@@ -255,6 +254,26 @@ def _scan_text_for_secrets(text: str, *, relpath_label: str) -> None:
             )
 
 
+def bundle_file_opener(path: str, flags: int) -> int:
+    """Open a bundle input or staging file without following the final link."""
+    if os.name != "nt":
+        return os.open(path, flags | os.O_NOFOLLOW, 0o600)
+
+    import _winapi
+    import msvcrt
+    import yoao_native
+
+    write = bool(flags & os.O_WRONLY)
+    handle = yoao_native.open_regular_handle(path, write)
+    try:
+        return msvcrt.open_osfhandle(
+            handle, os.O_BINARY | (os.O_WRONLY if write else os.O_RDONLY)
+        )
+    except OSError:
+        _winapi.CloseHandle(handle)
+        raise
+
+
 def stream_hash_and_scan_file(
     file_path: Path,
     *,
@@ -277,8 +296,7 @@ def stream_hash_and_scan_file(
     hasher = hashlib.sha256()
     total_bytes = 0
     tail = b""
-    fd = os.open(file_path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as handle:
+    with open(file_path, "rb", opener=bundle_file_opener) as handle:
         while True:
             if cancel_check is not None and cancel_check():
                 raise BundleExportCancelledError("离线包导出已取消")
@@ -301,8 +319,7 @@ def iter_disk_file_chunks(
     chunk_size: int = STREAM_CHUNK_BYTES,
 ) -> Iterator[bytes]:
     """Stream a verified disk file in fixed-size chunks for HTTP responses or uploads."""
-    fd = os.open(file_path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as handle:
+    with open(file_path, "rb", opener=bundle_file_opener) as handle:
         while True:
             chunk = handle.read(chunk_size)
             if not chunk:
@@ -1887,8 +1904,7 @@ def _add_disk_file_to_tar(
     info.uname = ""
     info.gname = ""
     info.type = tarfile.REGTYPE
-    fd = os.open(source_path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as handle:
+    with open(source_path, "rb", opener=bundle_file_opener) as handle:
         tar.addfile(info, fileobj=handle)
     if cancel_check is not None and cancel_check():
         raise BundleExportCancelledError("离线包导出已取消")
@@ -2453,48 +2469,25 @@ class ExportRunnerMismatchError(OfflineBundleError):
     pass
 
 
-class OfflineBundleExportStore:
-    """0700 flock-serialized disk store for Runner-delegated offline bundle export jobs & archives."""
+class OfflineBundleExportStore(PrivateJobStore):
+    """Private queue and archives for Runner-delegated offline exports."""
+
+    _lock_name = "exports.lock"
+    _max_document_bytes = 2 << 20
 
     def __init__(self, operations_root: str | Path) -> None:
         self.operations_root = Path(operations_root).expanduser().absolute()
-        self.root = self.operations_root / "offline-bundles"
-        self.jobs_dir = self.root / "jobs"
-        self.staging_dir = self.root / "staging"
-        self.archives_dir = self.root / "archives"
-
-    def _ensure_private_dir(self, target: Path) -> None:
-        if target.exists() and target.is_symlink():
-            raise PermissionError(f"离线导出私有目录禁止为符号链接：{target}")
-        target.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fchmod(fd, 0o700)
-        finally:
-            os.close(fd)
+        super().__init__(self.operations_root / "offline-bundles")
+        self.jobs_dir = self.directory / "jobs"
+        self.staging_dir = self.directory / "staging"
+        self.archives_dir = self.directory / "archives"
 
     def prepare(self) -> None:
         self._ensure_private_dir(self.operations_root)
-        self._ensure_private_dir(self.root)
+        super().prepare()
         self._ensure_private_dir(self.jobs_dir)
         self._ensure_private_dir(self.staging_dir)
         self._ensure_private_dir(self.archives_dir)
-
-    @contextmanager
-    def lock(self) -> Iterator[None]:
-        self.prepare()
-        fd = os.open(
-            self.root / "exports.lock",
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-            0o600,
-        )
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise PermissionError("Export lock must be a regular file")
-            lock_fd(fd, exclusive=True, blocking=True)
-            yield
-        finally:
-            os.close(fd)
 
     def _normalize_id(self, export_id: str) -> str:
         try:
@@ -2522,34 +2515,18 @@ class OfflineBundleExportStore:
             stray.unlink(missing_ok=True)
 
     def _read_job_unlocked(self, normalized_id: str) -> dict[str, Any]:
-        target = self._job_path(normalized_id)
-        if not target.exists():
-            raise ExportJobNotFoundError(f"离线包导出任务不存在：{normalized_id}")
-        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or (info.st_mode & 0o077):
-                raise PermissionError("Unsafe offline export job file permissions")
-            raw = handle.read(2 * 1024 * 1024)
-        doc = json.loads(raw.decode("utf-8"))
-        if not isinstance(doc, dict) or doc.get("id") != normalized_id:
+        try:
+            doc = self._read_path(self._job_path(normalized_id))
+        except FileNotFoundError:
+            raise ExportJobNotFoundError(
+                f"离线包导出任务不存在：{normalized_id}"
+            ) from None
+        if doc.get("id") != normalized_id:
             raise ValueError("Corrupted offline bundle export job document")
         return doc
 
     def _write_job_unlocked(self, normalized_id: str, doc: Mapping[str, Any]) -> None:
-        self.prepare()
-        target = self._job_path(normalized_id)
-        fd, tmp_name = tempfile.mkstemp(prefix=".job-", dir=self.jobs_dir)
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                os.fchmod(handle.fileno(), 0o600)
-                json.dump(dict(doc), handle, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_path, target)
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        self._write_path(self._job_path(normalized_id), doc)
 
     def create_job(
         self,
@@ -2628,7 +2605,6 @@ class OfflineBundleExportStore:
     def claim_next_job(
         self, *, deployment: str, runner_id: str
     ) -> dict[str, Any] | None:
-        self.prepare()
         with self.lock():
             candidates: list[dict[str, Any]] = []
             for job_file in self.jobs_dir.glob("*.json"):

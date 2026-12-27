@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from pathlib import Path
 import sys
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from yoao_inference_contract.os_primitives import atomic_write_text
 
 from app.config import settings
 from app.services.personal_local_session import (
@@ -26,19 +27,6 @@ from app.services.personal_local_session import (
     ensure_personal_local_user,
     issue_launch_bootstrap_token,
 )
-
-
-def _write_private_file(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, content.encode("utf-8"))
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.chmod(tmp_path, 0o600)
-    os.replace(tmp_path, path)
 
 
 async def _run(token_file: Path | None) -> int:
@@ -70,7 +58,7 @@ async def _run(token_file: Path | None) -> int:
             )
             return 2
         token = issue_launch_bootstrap_token()
-        _write_private_file(token_file, token + "\n")
+        atomic_write_text(token_file, token + "\n")
         print(f"[bootstrap_personal_local] wrote one-time launch token to {token_file}")
     return 0
 

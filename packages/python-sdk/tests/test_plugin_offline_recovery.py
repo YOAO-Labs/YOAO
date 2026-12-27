@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,6 +14,7 @@ from yoao._plugin_docker import ContainerConfig, InspectedPluginImage
 from yoao.container_runtime import ContainerInspection, ContainerStateInfo
 from yoao.errors import SDKError
 from yoao.plugin_deployment import LocalPluginDeployment
+from yoao_inference_contract.os_primitives import atomic_write_text, ensure_private_dir
 from yoao_inference_contract.plugin import (
     PluginInstallationResponse,
     PluginLaunchReceipt,
@@ -335,8 +335,7 @@ def _seed_deployment(
         }
     )
     state_dir = tmp_path / str(inst_id)
-    state_dir.mkdir(parents=True, mode=0o700)
-    os.chmod(state_dir, 0o700)
+    ensure_private_dir(state_dir)
     _, canonical, digest = _make_qual_report(
         registry_id=str(inst_id),
         image_id=image_id,
@@ -345,8 +344,7 @@ def _seed_deployment(
         gpu_uuid=gpu_uuid,
     )
     qual_path = state_dir / "qualification.json"
-    qual_path.write_text(canonical, encoding="utf-8")
-    os.chmod(qual_path, 0o600)
+    atomic_write_text(qual_path, canonical)
 
     pubkey = base64.urlsafe_b64encode(b"\x01" * 32).decode("ascii").rstrip("=")
     receipt = {
@@ -382,8 +380,7 @@ def _seed_deployment(
         },
     }
     rpath = state_dir / "receipt.json"
-    rpath.write_text(json.dumps(receipt), encoding="utf-8")
-    os.chmod(rpath, 0o600)
+    atomic_write_text(rpath, json.dumps(receipt))
 
     plugins_api = _FakePluginsAPI(inst, launch)
     docker = _FakeDocker(

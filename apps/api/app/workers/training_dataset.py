@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import traceback
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -846,6 +847,18 @@ async def _build_dataset_contents(
                 known = isinstance(
                     exc, (TrainingDatasetError, DatasetContractError, ContentError)
                 )
+                if not known and not cancelled:
+                    log.error(
+                        "Training dataset %s failed: %s errno=%s winerror=%s at %s",
+                        version_id,
+                        type(exc).__name__,
+                        getattr(exc, "errno", None),
+                        getattr(exc, "winerror", None),
+                        [
+                            (frame.f_globals.get("__name__"), line)
+                            for frame, line in traceback.walk_tb(exc.__traceback__)
+                        ],
+                    )
                 message = str(exc) if known else "训练数据构建失败，请检查素材或重试"
                 if not await data.fail_version(
                     db,

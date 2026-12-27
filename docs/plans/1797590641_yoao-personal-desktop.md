@@ -1,12 +1,12 @@
 # YOAO-P 个人桌面版实施计划
 
-> Status: **已拆分为四份独立验收证据，按「先完成 macOS arm64 全链路闭环 -> 再收口 Linux x86_64 -> 最后专项攻克 Windows x64」推进。**
+> Status: **三端开发机已验证 14 个服务联合启停、作业恢复、标注重开、COCO 导出和重启回读。Windows 内置角色已在受限进程运行，使用候选 Plugin-SDK；正式锁定包仍无法在 Windows 导入。按需调度尚未达到切换条件，普通用户安装、完整桌面流程和发行验收未完成。**
 >
-> - **平台无关交付（D0–D4a-2、D3b-2）**：全部核心实现、Alembic 单头 `0004`、OpenAPI/SDK 契约与跨端单测均已完成合入 `dev`，详见 [平台无关证据](evidence/1797590641_yoao-personal-desktop/platform-agnostic.md)。
-> - **macOS arm64（Apple M4 Pro，工程闭环已完成）**：D1a/D2a(K2a)/D3a、D1d/D2b/D2c、D1b/D3b-1/D3b-2、D1c/D1e、D4a-1/D4a-2/D4a-3、D4b（macOS -> `dell` RTX 4060）与 D4c（本地 `.dmg` 124.96 MiB 构建/挂载安装/直启/回滚与卸载保护，标注未签名公证 `releaseEligible=false`）均已实机复验通过；macOS 侧仅留正式发布前的 Developer ID 签名公证与大样本压测补记，详见 [macOS arm64 证据](evidence/1797590641_yoao-personal-desktop/macos-arm64.md)。下一步可转入 **Linux x86_64（`dell`）** 专项收口。
-> - **Linux x86_64（`dell` RTX 4060 CUDA 12.8，工程闭环已完成）**：D0、D1a/D2a(K2a)/D3a、D1d/D2b/D2c、D1b/D3b-1/D3b-2（空闲 RSS `324.76 -> 156.71 MiB` 降 `51.7%`、`jobs.recovery` 零过期）、D1c/D1e、D4a-1/D4a-2/D4a-3（真实 `xvfb-run` Linux Electron 35 沙箱 + `yoao-asset://` 0 B API 转发 + `crossOriginIsolated`）、D4b 远端宿主与 D4c（`116.06 MiB` `AppDir.tar.gz` 直启与卸载保护，标注 `unsigned_local_dev / releaseEligible=false`）均已实机复验通过，详见 [Linux x86_64 证据](evidence/1797590641_yoao-personal-desktop/linux-x86_64.md)。下一步仅剩 **Windows x64** 专项。
-> - **Windows x64（`win` Windows 11 + RTX 4090，核心与桌面壳实机已验，留 D3a 原生队列/Celery 池与 D1a-3 沙箱阻断项）**：已完成 Rust（clippy 0 告警、14/14 测试通过、`yoao-host.exe` release）、`@yoao/desktop`（35/35）、Python 核心（33/33）、RTX 4090 探测、PG `16.16` + Alembic `0004` + 崩溃恢复、RustFS `1.1.0` 版本/Range/崩溃恢复、`pyvips 8.19`/`duckdb 1.5.2`/`ffmpeg 9.1`，以及真实交互式会话 Electron `35.7.5` D4a-1/D4a-2/D4a-3（`crossOriginIsolated=true`、WebGL2 D3D11 RTX 4090、WebGPU `nvidia / lovelace`、`yoao-asset://` 0 B API 转发）与 D4c 便携包（`115.95 MiB` `YOAO-Personal-0.1.0-win-x64.zip`，`unsigned_local_dev / releaseEligible=false`，卸载保护原图与模型）实机复验；仍明确保留原生 Redis/Valkey 发行版缺失、Celery 非 `prefork` 池、AppContainer 隔离与 Authenticode 签名等平台阻断项，详见 [Windows x64 证据](evidence/1797590641_yoao-personal-desktop/windows-x64.md)。
-> - **关联矩阵与上游证据**：[D3a 三端制品矩阵](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md) · [W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验) · [U4a Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)（不代表 U4b 图形验收或任何平台安装包通过）。
+> - [平台无关证据](evidence/1797590641_yoao-personal-desktop/platform-agnostic.md) · [D3a 三端制品矩阵](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md)。本轮基于同一 `dev` 提交和工作区补丁，按平台记录实测范围，不把既有桌面壳、便携包结果当作当前整栈复验。
+> - [macOS arm64（本机）](evidence/1797590641_yoao-personal-desktop/macos-arm64.md)：已复验原生 wheel、Valkey、`prefork` Worker 和 Beat。保留既有本地 DMG 验收；发行依赖重定位、Developer ID 签名公证与大样本验证尚未完成。
+> - [Linux x86_64（`dell`）](evidence/1797590641_yoao-personal-desktop/linux-x86_64.md)：已复验原生 wheel、Valkey、`prefork` Worker 和 Beat。发布后立即停机、结果回收期间停机和重新打开调度文件均通过。
+> - [Windows x64（`win`）](evidence/1797590641_yoao-personal-desktop/windows-x64.md)：SSH 父进程为提升权限会话。受管迁移、8 组 Worker、Beat 和 Runner 在独立角色下运行。Runner 只连控制面，不放行容器、未隔离的 uv 执行或第三方格式适配器。
+> - 上游：[W3 交接台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3-个人版本机交接补齐linux-x86_64零-docker-断网复验) · [U4a Web 侧验收](evidence/1797818587_webgpu-unified-rendering-and-desktop-readiness/unify-run-ledger.md)。
 
 用户双击打开应用，选择本机文件夹就能标注、保存、完成和导出。已有本地数据和模型时，断网也能工作。需要 AI 时，用户可以在本机安装模型，或把推理和训练交给实验室的 Linux GPU 主机。整个流程不要求注册账号、分配成员、安装 Docker 或维护服务配置。
 
@@ -84,12 +84,14 @@ flowchart TD
 
 依赖 D0。按基线 `5dc984eb5` 扫描，现有运行时跨平台阻塞远不止启动脚本：除 [CLI](../../scripts/ops/yoao-host.py) 与 [yoao_host.py](../../scripts/ops/yoao_host.py)（缺 `/proc` 时回退裸 `os.kill(pid, 0)`）和 [凭据工具](../../scripts/ops/yoao_credentials.py) 外，运行时共有 19 处 `fcntl`（含 SDK 制品缓存与回执、训练契约资产、`plugin_update_service.py`、`plugin_offline_bundle.py`、`inference_data_channel.py`、`training_node_provisioner.py`、`training_remote_channel.py`、`storage_migration_copy.py`、`fixture_native_runtime.py`、`migration_flights.py`）、11 处 `setsid/killpg`、20 处 `getuid/pwd/grp/resource` 与 17 处 `/proc/*` 读取。特别地，[格式 stdio](../../apps/api/app/services/mask_formats/stdio_runner.py) 顶层导入 `resource` 且当前仅实现 Linux `unshare`/`bwrap` 或 Docker 隔离，而 W1a 禁止无隔离裸跑，Windows/macOS 无 Docker 下的官方格式插件隔离必须在 D1a-3 明确方案。只替换启动脚本，Windows 仍无法走通 API、SDK、格式插件和训练执行器。
 
-- [ ] **D1a-1 文件锁、私有目录和工具定位。** 从已安装的 wheel 验证互斥锁及非阻塞冲突、子进程继承锁、原子替换、刷盘和私有目录权限。覆盖中文空格路径、日志被占用和中断写入。[运行配置](../../scripts/ops/yoao_runtime_config.py)不再假定普通用户可建符号链接或工具都在 `bin/`。按角色构建最小环境，Windows 保留必需的 `SYSTEMROOT`、`USERPROFILE`、`TEMP`，不把管理员组等同于 Unix root。
+- [x] **D1a-1 文件锁、私有目录和工具定位。** 三端从[已安装的 wheel](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#私有文件与安装后复验)验证互斥锁及非阻塞冲突、子进程继承锁、原子替换、刷盘和私有目录权限。覆盖中文空格路径、日志被占用和中断写入。[运行配置](../../scripts/ops/yoao_runtime_config.py)不再假定普通用户可建符号链接或工具都在 `bin/`。按角色构建最小环境，Windows 保留必需的 `SYSTEMROOT`、`USERPROFILE`、`TEMP`，不把管理员组等同于 Unix root。
 - [ ] **D1a-2 原生监督器。** 复用 `RuntimeConfig`、`build_host_service_plan` 和[运行清单](../../apps/api/app/assembly/runtime_manifest.py)。由随包 Python 一次性生成受约束的启动计划，Rust 校验受管服务、程序位置和参数，按角色交付凭据，持有单实例锁、进程句柄和持久回执。先用真实单服务验证 `check/up/status/logs/down`。桌面只由一个监督器管理，不能再启动 Python `HostSupervisor` 套管；团队 Host/systemd 保持原入口。
   - Windows 挂起创建，加入设置 `KILL_ON_JOB_CLOSE` 的 Job Object 后再运行；限制句柄继承和脱离，验证嵌套 Job 失败与最后一个句柄关闭。macOS 核对创建时间、可执行文件和进程组，验证父进程退出监视与清理。Linux 保留启动时钟、启动代次和进程组，可用时用 `pidfd` 固定目标。单个父进程死亡信号不能证明孙进程退出。
   - 重启核对机器启动身份、服务槽、启动代次和进程创建身份。对齐 [插件启动回执](../../packages/python-sdk/src/yoao_inference_contract/plugin.py) 和 GPU 退出证明；不把应用重启伪装成机器重启，不用 PID 存活代替归属。不能核实时保留锁定状态，禁止重放启动或释放训练租约。
 - [ ] **D1a-3 迁移调用方并验证隔离。** 覆盖 `plugin_deploy_operations.py`、`backend_operations.py`、插件更新与缓存、[uv 插件](../../packages/python-sdk/src/yoao/_plugin_uv.py)、[格式 stdio](../../apps/api/app/services/mask_formats/stdio_runner.py) 和 `training_executor/{worker,preview_worker,files,plugin_runner}.py`。从安装环境导入 API、各 Worker、Runner、推理与训练入口，排除可达路径的 `fcntl`、`resource`、`geteuid`、`killpg`、`pass_fds` 和 `/proc` 假设。不以全仓 Linux 运维脚本零命中为目标。
   - 进程回收与权限隔离分开验。Linux 保留现有要求的 `bwrap`；Windows 验证受限令牌、ACL 与必要的 AppContainer，macOS 验证签名隔离助手和受限文件授权。用真实子进程证明拿不到未授权角色密钥、用户 SSH/Docker 凭据和越权目录，按插件信任级别验证网络限制。Job Object、进程组或过滤环境变量都不能单独充当沙箱。缺少必要隔离时拒绝该执行方式，必需路径不通过则阻断该平台。
+  - [x] 三端复验[私有队列、回执与远端路径](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#私有队列与远端路径)。离线创建插件环境、复用和失败回滚通过；不代表 Windows 已允许执行插件。
+  - [x] [Windows 内置角色隔离](evidence/1797590641_yoao-personal-desktop/windows-x64.md#内置角色隔离)：子孙进程不能读取其他角色凭据和模拟用户私有文件，强杀启动器后临时凭据清除。第三方插件的网络隔离仍须单独验证。
 - [ ] 测试 `test_yoao_host.py`、`test_plugin_uv.py`、`test_host_supervisor_guards.py` 和 `test_assignment_state.py`。三端用普通用户启动 API、Runner、推理及训练监督器，不依赖系统服务。覆盖并发启动、PID 复用、子进程提前退出、强杀上级和崩溃重启。分别在重启前后核对实际进程树、锁及回执；多出 1 个同槽监督器、残留 1 个应退出的子进程、误杀 1 个无关进程或身份不明却放行即失败。
 
 ### D1b 按真实设备安装和运行模型
@@ -101,6 +103,8 @@ flowchart TD
 - [ ] 对照 D0b 制品记录。重复下载同一权重正文 1 次、发生 1 次未告知的降级或把未验证组合显示为可用即失败。
 
 ### D1c 单卡训练优先，结束后恢复推理
+
+- [x] 三端复验 [GPU 准入、状态切换与终态重放](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#计算与团队版边界)。未以数据库测试替代物理显存和训练交接验收。
 
 - [ ] 依赖 D1b。修改 [GPU 准入](../../apps/inference/src/yoao_inference/gpu/dispatch.py)、`gpu/manager.py`、`services/training_runs.py` 和执行器启动路径。用现有物理设备身份、GPU 账本、训练租约与启动记录互斥，不另建调度服务。只管理身份可证的实例，外部直连或用户自行启动的进程冲突时提示处理。
 - [ ] 训练请求先阻止同卡新推理，保存原实例和修订，排空批量、交互、跟踪及本地执行。核对卸载或进程退出与实际资源回收后才允许独占训练。结束、取消和崩溃都先证明训练已退出，再恢复仍应启用的原实例并试跑。期间被用户停用或升级的实例不得按旧状态复活。
@@ -122,6 +126,8 @@ flowchart TD
 
 ### D1e 同机训练复用冻结数据
 
+- [x] [选样冻结](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#选样冻结)专项：三端核对已冻结训练包的原图、标签和摘要。Mac 和 Linux 另验只读视图与 ZIP 一致、重复冻结去重和源文件改删。尚未验证三端执行器全程免 ZIP。
+
 - [ ] 依赖 D1b、D1d、D2b。沿 [冻结构建](../../apps/api/app/workers/training_dataset.py)、`services/training_datasets.py`、`training_storage_io.py` 和执行器 `files.py` 增加同机只读视图。保留 `TrainingDatasetVersion`、选样、分区、逐文件摘要、原始成员关系和发布前复核。不能把可变原图的硬链接当成冻结副本。
 - [ ] 先复用已验证的不可变内容，其次用写时复制快照，否则按内容去重复制必要字节。只读视图不可用时可走已验证的归档路径。篡改、撤权、越根必须拒绝。跨机仍走 D0d。并发训练和恢复完成前不回收被引用的内容。
 - [ ] 测试 `test_training_datasets.py`、`test_training_dataset_references.py` 及执行器输入校验。冻结后改写、删除原图，验证旧版本字节不变。比较本地进程、容器和远端归档实际加载的成员与分区。
@@ -132,7 +138,7 @@ flowchart TD
 
 ### D2a 自动进入工作区，保留真实认证
 
-- [x] 按[共享快捷键计划](1797769957_yoao-personal-hotkeys.md) K2a，用同一本地账号验证默认字符模式、切换物理键位、离线重启后回读、恢复字符模式。切换前后核对改绑和停用项。复用 `workbench.shortcuts.matchMode`，不另存桌面偏好。
+- [x] 按[共享快捷键计划](1797769957_yoao-personal-hotkeys.md) K2a，用同一本地账号验证默认字符模式、切换物理键位、离线重启后回读、恢复字符模式。三端通过[会话与快捷键 API 复验](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#会话与快捷键)，切换前后核对改绑和停用项。复用 `workbench.shortcuts.matchMode`，不另存桌面偏好。
 
 - [x] 依赖 D0。由宿主初始化唯一持久的本地 `super_admin`。通过仅本次启动可用的私有凭据换取短期会话。沿 `config.py`、`deps.py`、`api/v1/auth.py`、`api/v1/ws.py`、`authStore.ts`、[RequireAuth](../../apps/web/src/components/routing/RequireAuth.tsx) 和 `api/originals.ts` 复用身份、续期和失效逻辑。宿主阶段先用受限启动入口验证，D4a 接入桌面主进程。
 - [x] API、WebSocket 和媒体入口只接受已授权的本地会话，验证来源和 Host。不因请求来自回环就授予超管权限。启动凭据不进 URL、日志或渲染进程持久存储。插件、Runner、训练执行器继续用各自凭据。新建个人库使用平台默认出站策略，不切换安全档位，不改变团队环境。
@@ -141,6 +147,8 @@ flowchart TD
 - [x] 对照用户表和登录流程。手输密码超过 0 次、重启新增 1 个用户或匿名请求获准 1 次即失败。
 
 ### D2b 自动保存、一键完成和个人确认
+
+- [x] 三端真实 API [标注与导出](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#标注与导出)：抢锁、旧请求拒绝、保存重试、重开完成、COCO 下载、负样本显式确认和冻结后重启回读。界面切换和保存失败提示仍须单独验收。
 
 - [ ] 依赖 D2a。用[应用装配](../../apps/api/app/assembly/builders.py)已有的路由和 Beat `when` 条件关闭用户管理、组、邀请、审核、绩效和审计查询入口，移除仅服务这些入口的调度。保留用户自身资料、事务审计、必要维护和恢复任务。混合路由按操作鉴权，不整模块删除 ORM、迁移或共用任务。同步 `App.tsx`、导航、头像菜单、`CreateProjectWizard.tsx` 和 `ReviewPage.tsx` 的访问规则，直接访问也不能绕过。
 - [ ] 工作台只向用户显示待标注和已完成。沿 `useTaskLock.ts`、`useWorkbenchTaskFlow.ts`、`annotation_create.py`、[任务生命周期](../../apps/api/app/application/task_lifecycle.py) 维护内部锁、修订、保存确认和计数。完成前等写入成功，失败保留草稿和重试。重新打开回到可编辑状态。禁止伪造审核人或 `reviewed_at`。
@@ -164,15 +172,25 @@ flowchart TD
 依赖 D0，不等 Electron。[开发引导](../../scripts/dev-bootstrap.py)已有无 Docker 启动、本机回环对象存储端点配置和分角色授权流程，但依赖源码、开发工具、默认凭据和已有端口探测，不能直接替代打包运行时。[Compose](../../docker-compose.yml)、CI（`CI / S3`）与开发引导已默认使用 PostgreSQL 16、Redis 7 与 RustFS 1.1.0（并完成 `MINIO_* -> S3_*` 重命名），但这不代表三端已有可再分发的原生二进制、许可审阅与 Windows/macOS 语义通过。
 
 - [ ] 先按 Windows x64、macOS arm64、Linux x64 各交一份制品清单，列来源、版本、架构、摘要或签名、动态库、许可与再分发条件、离线启动和恢复结果。区分通过、拒绝和未验证。先验证最可能阻断交付的 Windows 原生队列与 Celery 执行池（当前 `celery_app.py` 存在仅限 prefork 的 `worker_max_memory_per_child=512_000`），再做完整读写对照。RustFS 1.1.0 已为 Linux 默认 S3 实现并优先验证三端原生发行，Valkey 与 Redis 是队列候选，不能把任一候选写成三端已随包交付。
-- [ ] PostgreSQL 16 验证 `initdb`、`pgcrypto`、`btree_gist`、受限角色、迁移、新旧数据、备份恢复与异常关机。RustFS 1.1.0 须在 Windows/macOS/Linux 原生形态下复核精确 `VersionId`、条件写、预签名、Range、分片上传、生命周期、覆盖后旧版本读取与清理。
-- [ ] 用真实 [Celery 应用](../../apps/api/app/workers/celery_app.py)验证发布、确认、重投、恢复和调度。Windows 原生执行长任务，再取消、超时、杀进程、重启，核对物理退出、内存限制与作业最终状态。不能把 `--pool=threads` 当作 `prefork` 等价替换；若没有合格的原生组合，报告阻塞并另评执行方式，不静默改同步执行。
+- [x] 三端原生 PostgreSQL 16 验证 `initdb`、`pgcrypto`、`btree_gist`、受限角色、迁移、新旧数据、备份恢复与异常关机。见[独立集群恢复](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#postgresql-独立集群恢复)。Windows 操作系统普通用户安装另验。
+- [ ] RustFS 1.1.0 须在 Windows/macOS/Linux 原生形态下复核精确 `VersionId`、条件写、预签名、Range、分片上传、生命周期、覆盖后旧版本读取与清理。Windows 已验[版本、分片和重启](evidence/1797590641_yoao-personal-desktop/windows-x64.md#d3arustfs-原生读写与恢复)，尚未观察按天执行的清理。
+- [x] 用真实 [Celery 应用](../../apps/api/app/workers/celery_app.py)和可丢弃 PostgreSQL 在三端执行[长任务探针](../../apps/api/tests/native_task_pool.py)。验证单任务强制取消、硬超时、强杀任务进程、并发任务不受影响和 Worker 重启后的数据库终态。Windows 另验任务树退出与内存上限。
+- [x] 验证[消费者断连后立即发布](../../apps/api/tests/native_queue_delivery.py)、在途消息重投和 ACK 后重启。Windows 另验强杀整个 Worker 后的新旧任务恢复、取件响应丢失和迟到确认。通过的是[原子取件](../../apps/api/app/workers/windows_queue.py)，不是 Garnet 原生 `BRPOP`。
+- [x] 三端验证[软超时](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#任务软超时)：任务能捕获异常并清理，未处理的异常落为失败，继续运行时硬期限不延长。Windows 另验真实存储探测、不可中断的原生等待和进程树回收。
+- [x] 联合验证业务队列与执行池的调度和恢复。三端执行[真实建任务作业](../../apps/api/tests/native_job_recovery.py)，分别在分块提交后和终态已提交但未 ACK 时强杀整个 Worker；重投后核对原任务 ID、项目计数、完成时间、通知和投递记录。见[崩溃恢复](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#业务作业崩溃恢复)。未使用线程池或同步替代。
 - [ ] 按 API、推理、训练和媒体的实际依赖锁验证可分发 Python、uv、PyO3 wheel、FFmpeg/ffprobe、libvips、ICC、pycocotools 和 DuckDB。D3a 可独立验证工具链，D3b 汇合 D1a 的真实制品。锁定 Rust 工具链与依赖，离线非 editable 安装后检查入口和动态库加载；共享包变更同验 Linux API 与 Agent 镜像、现有 Linux arm64 读取支持。目标机不要求 WSL、编译器、Python 或包管理器。
+  - [x] [离线环境与候选依赖](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#离线环境与候选依赖)：三端按锁文件从预备缓存安装非 editable 依赖，导入 API、Worker、推理和训练入口，执行 Runner 帮助命令。API 应用文件单独放入临时环境，未验无开发工具的整包。
 - [ ] 测试可丢弃数据库迁移、`apps/storage-gateway/tests/test_storage.py`、`test_worker_signals.py` 与媒体解码。实机三端在离线干净用户环境中启动候选二进制，用真实客户端读写、杀进程、恢复并复核版本和数据。任何存储语义或分发许可未通过，阻断对应平台，不能关闭校验换取启动。
 - [ ] 对照现有服务记录各组件包体积、冷启动、空闲内存和恢复时间。缺失 1 个必需组件、静默访问外网 1 次或恢复丢失 1 份已确认数据即失败。选型以三端结果为准。
 
 ### D3b 一条命令启动并回收完整运行时
 
-依赖 D1a、D2a、D3a。当前 `build_host_service_plan` 固定创建 API、Beat 和 8 组 Worker；`--compact` 只调并发，Runner 与独立服务另按配置加入。清单条目数既不是进程树大小，也不是空闲内存基线。
+- [x] 三端[监督器联合启停](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#监督器联合启停)专项：在独立工作区按依赖启动已初始化的 PostgreSQL、RustFS 和队列。逆序关闭，确认数据库干净关机，重启后核对数据库记录、历史对象版本和队列数据。
+- [x] 三端[常驻分组投递](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#常驻分组投递)专项：宿主同时拉起 14 个服务，核对 8 组 Worker、12 个队列的回值、唯一 Beat 的恢复任务与 Runner 心跳，再逆序停机。使用预建数据库角色，不计为从空目录安装。
+
+- [x] 三端[按需唤醒](evidence/1797590641_yoao-personal-desktop/d3a-runtime-matrix.md#按需唤醒)专项：显式并发唤醒同一导出组，按队列深度补唤醒金字塔组。未通过自动通知、持续对账、空闲回收和性能门槛，默认保留常驻方案。
+
+依赖 D1a、D2a、D3a。默认计划创建 API、Beat 和 8 组常驻 Worker；`--compact` 只调并发，Runner 与独立服务另按配置加入。清单条目数既不是进程树大小，也不是空闲内存基线。
 
 - [ ] **D3b-1 完整分组对照。** `yoao-host up` 先锁定独立工作区，核对制品、数据归属、密钥与端口，再按依赖启动 PostgreSQL、对象存储和队列。以真实协议检查就绪，按现有顺序完成角色授权、迁移、[存储检查](../../apps/api/app/services/storage.py)和个人初始化，再启动 API、必需独立服务、Worker、唯一 Beat 与 Runner。只绑定回环，统一提供 SPA、`/api`、`/ws` 与媒体代理，保留预签名请求的签名主机和路径。不能直接运行开发引导、复用开发默认密码或接管已占端口的服务。
   - 由 `runtime_manifest.py`、[队列路由](../../apps/api/app/modules/jobs/queue_routes.json)和最终生效的 Beat 计划导出订阅及权限。验实际注册任务、订阅、受限数据库角色、凭据文件可见性和反向拒绝；Rust 与 Electron 不维护第二张服务权限表。失败按逆序排空并仅回收本次拥有的资源，保留数据和脱敏诊断。

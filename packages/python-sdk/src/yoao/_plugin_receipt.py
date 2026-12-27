@@ -19,10 +19,15 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from yoao.errors import SDKError
 from yoao_inference_contract.os_primitives import (
+    atomic_create_private,
     atomic_write_text,
     check_owner_matches_current_user,
     check_private_mode,
+    check_private_path,
+    ensure_private_dir,
+    exclusive_file_lock,
     lock_fd,
+    read_private_bytes,
 )
 
 RECEIPT_SCHEMA_VERSION = 2
@@ -110,16 +115,12 @@ def normalize_receipt(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_private(path: Path, *, directory: bool) -> None:
-    st = path.lstat()
-    expected = stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)
-    if (
-        not expected
-        or not check_owner_matches_current_user(st)
-        or not check_private_mode(st)
-    ):
+    try:
+        check_private_path(path, expect_dir=directory)
+    except PermissionError as exc:
         raise SDKError(
             f"Installation state must be private and owned by this user: {path}"
-        )
+        ) from exc
 
 
 def atomic_write_private(path: Path, content: str, *, prefix: str = ".tmp-") -> None:
@@ -141,9 +142,23 @@ class ReceiptStore:
                 self.directory.mkdir(mode=0o700)
             except FileExistsError:
                 pass
+            else:
+                if os.name == "nt":
+                    ensure_private_dir(self.directory)
         _check_private(self.directory, directory=True)
-        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(self.directory / ".lock", flags, 0o600)
+        lock = self.directory / ".lock"
+        if os.name == "nt":
+            if not lock.exists():
+                try:
+                    atomic_create_private(lock, b"")
+                except FileExistsError:
+                    pass
+            with exclusive_file_lock(lock):
+                _check_private(lock, directory=False)
+                yield self
+            return
+        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(lock, flags, 0o600)
         try:
             st = os.fstat(fd)
             if (
@@ -161,9 +176,7 @@ class ReceiptStore:
 
     def load(self) -> dict[str, Any] | None:
         try:
-            _check_private(self.path, directory=False)
-            with self.path.open("r", encoding="utf-8") as stream:
-                value = json.load(stream)
+            value = json.loads(read_private_bytes(self.path))
         except FileNotFoundError:
             return None
         except (ValueError, OSError) as exc:

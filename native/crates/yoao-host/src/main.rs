@@ -4,6 +4,8 @@ mod plan;
 mod probe;
 mod receipt;
 mod supervisor;
+#[cfg(windows)]
+mod windows_job;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -86,6 +88,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    #[cfg(windows)]
+    #[command(hide = true)]
+    PostgresChild {
+        pg_ctl: PathBuf,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<String>,
+    },
     /// Validate launch plan, executables, lock, and ports
     Check {
         #[arg(long)]
@@ -227,6 +236,11 @@ fn resolve_state_dir(cli: &Cli, plan: Option<&LaunchPlan>) -> Result<(PathBuf, S
 
 fn run(cli: Cli) -> Result<i32, SupervisorError> {
     match cli.command {
+        #[cfg(windows)]
+        Commands::PostgresChild { pg_ctl, args } => {
+            windows_job::run_postgres(&pg_ctl, &args)?;
+            Ok(0)
+        }
         Commands::Check { compact, on_demand } => {
             let plan = load_plan(&cli, compact, on_demand)?;
             let sup = NativeSupervisor::new(plan.state_path(), plan.service_slot.clone())?;

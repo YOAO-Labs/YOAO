@@ -30,6 +30,7 @@ from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
     RuntimeConfigError,
     ServiceDependencies,
+    build_minimal_role_env,
     configure_runtime,
     ensure_runtime_dirs,
     load_optional_runtime_config,
@@ -325,6 +326,28 @@ def main(argv: list[str] | None = None) -> int:
         if cfg is not None and args.env_file is not None:
             cfg = replace(cfg, env_file=args.env_file.expanduser().absolute())
 
+        if args.command in {"export-plan", "export-subscriptions", "check-storage"}:
+            roots = (
+                cfg.python_paths if cfg else (SCRIPT_DIR.parents[1] / "apps" / "api",)
+            )
+            for py_root in reversed(roots):
+                if str(py_root) not in sys.path:
+                    sys.path.insert(0, str(py_root))
+
+        if args.command in {"export-plan", "export-subscriptions"}:
+            if cfg:
+                ambient = (
+                    build_minimal_role_env(os.environ)
+                    if cfg.managed_infra.enabled
+                    or (args.command == "export-plan" and args.with_infra)
+                    else os.environ
+                )
+                env_map = {**ambient, **parse_env_file(cfg.env_file)}
+                beat_env = build_service_env("celery-beat", env_map, runtime_config=cfg)
+                os.environ.clear()
+                os.environ.update(beat_env)
+            os.environ["YOAO_DISABLE_DOTENV"] = "1"
+
         if args.command == "check":
             report = check_host_environment(
                 runtime_config=cfg,
@@ -438,7 +461,6 @@ def main(argv: list[str] | None = None) -> int:
                 raise HostSupervisorError(
                     "export-plan", "--config (or YOAO_RUNTIME_CONFIG) is required"
                 )
-            env_map = {**os.environ, **parse_env_file(args.env_file or cfg.env_file)}
             standalone = (
                 tuple(s.strip() for s in args.standalone.split(",") if s.strip())
                 if args.standalone is not None
@@ -471,9 +493,6 @@ def main(argv: list[str] | None = None) -> int:
                     "check-storage", "--config (or YOAO_RUNTIME_CONFIG) is required"
                 )
             ensure_runtime_dirs(cfg)
-            for py_root in reversed(cfg.python_paths):
-                if str(py_root) not in sys.path:
-                    sys.path.insert(0, str(py_root))
             env_map = {**os.environ, **parse_env_file(args.env_file or cfg.env_file)}
             scoped = build_service_env("api", env_map, runtime_config=cfg)
             os.environ.update(scoped)

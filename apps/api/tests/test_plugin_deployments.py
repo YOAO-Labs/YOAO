@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -77,11 +78,18 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
     queue_dir = tmp_path / "queue"
     store = PluginDeployJobStore(queue_dir)
     store.prepare()
-    mode = stat.S_IMODE(os.lstat(queue_dir).st_mode)
-    assert mode == 0o700
-
     symlink_dir = tmp_path / "queue-link"
-    symlink_dir.symlink_to(queue_dir)
+    if os.name == "nt":
+        from yoao_inference_contract.os_primitives import check_private_path
+
+        check_private_path(queue_dir, expect_dir=True)
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", symlink_dir, queue_dir],
+            check=True,
+        )
+    else:
+        assert stat.S_IMODE(os.lstat(queue_dir).st_mode) == 0o700
+        symlink_dir.symlink_to(queue_dir)
     with pytest.raises(ValueError, match="symlinks"):
         PluginDeployJobStore(symlink_dir).prepare()
 

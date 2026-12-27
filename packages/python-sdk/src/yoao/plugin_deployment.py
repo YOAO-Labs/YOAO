@@ -12,7 +12,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import hashlib
 import json
-import os
 import re
 import secrets
 import shutil
@@ -40,6 +39,11 @@ from yoao._plugin_docker import (
 from yoao._plugin_receipt import ReceiptStore, _check_private, atomic_write_private
 from yoao.container_runtime import ContainerRuntimePort
 from yoao.errors import SDKError, APIStatusError, InstallError
+from yoao_inference_contract.os_primitives import (
+    atomic_create_private,
+    ensure_private_dir,
+    read_private_bytes,
+)
 from yoao_inference_contract.plugin import (
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
     PluginActivateRequest,
@@ -550,23 +554,20 @@ class LocalPluginDeployment:
 
     @staticmethod
     def _private_file(path: Path, content: str) -> None:
+        expected = content.encode("utf-8")
         try:
-            fd = os.open(
-                path,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
+            atomic_create_private(path, expected)
         except FileExistsError:
-            _check_private(path, directory=False)
-            if path.read_text(encoding="utf-8") != content:
+            try:
+                actual = read_private_bytes(path, len(expected) + 1)
+            except OSError as exc:
+                raise SDKError(
+                    f"Unable to read private deployment file: {path}"
+                ) from exc
+            if actual != expected:
                 raise SDKError(
                     "Existing deployment file does not match the installation receipt"
                 )
-            return
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
 
     def _container(
         self,
@@ -579,8 +580,10 @@ class LocalPluginDeployment:
     ) -> ContainerConfig:
         config = LocalPluginConfig.model_validate(receipt["config"])
         data = self.store.directory / "data"
-        data.mkdir(mode=0o700, exist_ok=True)
-        _check_private(data, directory=True)
+        if data.exists():
+            _check_private(data, directory=True)
+        else:
+            ensure_private_dir(data)
         data_target = _DATA_TARGET
         if provision:
             self._private_file(data / "token", receipt["token"])
@@ -655,7 +658,6 @@ class LocalPluginDeployment:
         if provision:
             if overwrite_env:
                 atomic_write_private(env_file, env_content, prefix=".env-")
-                os.chmod(env_file, 0o600)
             else:
                 self._private_file(env_file, env_content)
         elif env_file.exists():
@@ -1005,11 +1007,9 @@ class LocalPluginDeployment:
             raise SDKError("Invalid newline in qualification environment")
 
         work_dir = Path(tempfile.mkdtemp(prefix=".qualify-", dir=self.store.directory))
-        os.chmod(work_dir, 0o700)
         try:
-            output_dir = work_dir / "output"
-            output_dir.mkdir(mode=0o700)
-            os.chmod(output_dir, 0o700)
+            ensure_private_dir(work_dir)
+            output_dir = ensure_private_dir(work_dir / "output")
             context_file = work_dir / "context.json"
             self._private_file(
                 context_file,
@@ -1063,7 +1063,6 @@ class LocalPluginDeployment:
             qual_path = self.store.directory / "qualification.json"
             if allow_driver_requalify:
                 atomic_write_private(qual_path, canonical, prefix=".qual-")
-                os.chmod(qual_path, 0o600)
             else:
                 self._private_file(qual_path, canonical)
             driver_version = (

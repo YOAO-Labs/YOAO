@@ -5,6 +5,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import io
+import os
+from pathlib import Path
+import subprocess
 import threading
 
 import pytest
@@ -168,8 +171,63 @@ def test_cross_platform_root_and_relative_path_validation():
         assert exc.value.code == "invalid_relative_path"
 
 
-def test_safe_roots_chinese_long_paths_midpath_swap_and_macos_walk(tmp_path):
-    import os
+def test_scan_identities_survive_nested_reads_and_reject_replacements(tmp_path):
+    from yoao_filesystem_read import (
+        RootSpec,
+        capture_anchor,
+        content_file,
+        scan_directory,
+    )
+
+    root = tmp_path / "原图 目录"
+    batch = root / "批次 01"
+    batch.mkdir(parents=True)
+    image = batch / "帧.bin"
+    image.write_bytes(b"old")
+    spec = RootSpec("frames", str(root))
+    anchor = capture_anchor(spec)
+    parent = scan_directory(spec, "", expected_anchor=anchor)
+    [directory] = parent["entries"]
+    listing = scan_directory(
+        spec,
+        batch.name,
+        expected_anchor=anchor,
+        expected_identity=directory["identity"],
+    )
+    [entry] = listing["entries"]
+
+    def open_scanned():
+        return content_file(
+            spec,
+            batch.name,
+            image.name,
+            expected_anchor=anchor,
+            expected_source_identity=directory["identity"],
+            expected={"identity": entry["identity"]},
+        )
+
+    with open_scanned() as (body, _):
+        assert body.read() == b"old"
+    image.rename(batch / "retained.bin")
+    image.write_bytes(b"new")
+    with pytest.raises(FilesystemStorageError) as exc:
+        with open_scanned():
+            pytest.fail("a replacement file was accepted")
+    assert exc.value.code == "source_changed"
+
+    batch.rename(root / "retained")
+    batch.mkdir()
+    with pytest.raises(FilesystemStorageError) as exc:
+        scan_directory(
+            spec,
+            batch.name,
+            expected_anchor=anchor,
+            expected_identity=directory["identity"],
+        )
+    assert exc.value.code == "directory_identity_changed"
+
+
+def test_safe_roots_chinese_long_paths_and_midpath_swap(tmp_path):
     from yoao_filesystem_read import (
         RootSpec,
         browse_directory,
@@ -178,10 +236,12 @@ def test_safe_roots_chinese_long_paths_midpath_swap_and_macos_walk(tmp_path):
         probe_directory,
         scan_directory,
     )
-    from yoao_filesystem_read.roots import _open_beneath_macos_walk
 
     root = tmp_path / "数据集根目录_中文测试"
-    deep = root / "批次_一" / ("子目录_" + "长路径" * 20) / "前视相机"
+    deep = root.joinpath("批次_一", *(["子目录_" + "长路径" * 20] * 4), "前视相机")
+    rel_dir = deep.relative_to(root).as_posix()
+    if os.name == "nt":
+        deep = Path("\\\\?\\" + str(deep))
     deep.mkdir(parents=True)
     sample = deep / "样本_001.bin"
     payload = b"0123456789abcdef-chinese-verified-bytes"
@@ -189,10 +249,15 @@ def test_safe_roots_chinese_long_paths_midpath_swap_and_macos_walk(tmp_path):
 
     outside = tmp_path / "outside.bin"
     outside.write_bytes(b"secret")
-    (deep / "escape.bin").symlink_to(outside)
-    (root / "escape_dir").symlink_to(tmp_path)
-
-    rel_dir = f"批次_一/{'子目录_' + '长路径' * 20}/前视相机"
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", "escape_dir", ".."],
+            cwd=root,
+            check=True,
+        )
+    else:
+        (deep / "escape.bin").symlink_to(outside)
+        (root / "escape_dir").symlink_to(tmp_path)
     spec = RootSpec("cn_root", str(root))
     anchor = capture_anchor(spec)
 
@@ -208,7 +273,13 @@ def test_safe_roots_chinese_long_paths_midpath_swap_and_macos_walk(tmp_path):
 
     manifest = scan_directory(spec, rel_dir, expected_anchor=anchor)
     kinds = {entry["name"]: entry["kind"] for entry in manifest["entries"]}
-    assert kinds == {"escape.bin": "symlink", "样本_001.bin": "file"}
+    assert kinds["样本_001.bin"] == "file"
+    if os.name != "nt":
+        assert kinds["escape.bin"] == "symlink"
+    with pytest.raises(FilesystemStorageError) as exc:
+        with content_file(spec, "escape_dir", "outside.bin", expected_anchor=anchor):
+            pytest.fail("a link outside the controlled root was accepted")
+    assert exc.value.code == "symlink_rejected"
 
     stage_dir = tmp_path / "stage_state"
     stage_dir.mkdir(mode=0o700)
@@ -227,17 +298,30 @@ def test_safe_roots_chinese_long_paths_midpath_swap_and_macos_walk(tmp_path):
     swap_dir = root / "swap_dir"
     swap_dir.mkdir()
     (swap_dir / "item.bin").write_bytes(b"before-swap")
+    moved = root / "swap_dir_moved"
+    if os.name == "nt":
+        with content_file(spec, "swap_dir", "item.bin", expected_anchor=anchor) as (
+            body,
+            _,
+        ):
+            with pytest.raises(PermissionError):
+                swap_dir.rename(moved)
+            assert body.read() == b"before-swap"
+        swap_dir.rename(moved)
+        return
+
     with pytest.raises(FilesystemStorageError) as exc:
         with content_file(spec, "swap_dir", "item.bin", expected_anchor=anchor) as (
             body,
             _,
         ):
             assert body.read() == b"before-swap"
-            moved = root / "swap_dir_moved"
             swap_dir.rename(moved)
             swap_dir.mkdir()
             (swap_dir / "item.bin").write_bytes(b"before-swap")
     assert exc.value.code == "source_changed"
+
+    from yoao_filesystem_read.roots import _open_beneath_macos_walk
 
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
@@ -276,7 +360,6 @@ def test_unsupported_platform_never_falls_back_to_plain_open(monkeypatch, tmp_pa
 
 
 def test_macos_sip_root_prefix_and_host_identity_parity(monkeypatch, tmp_path):
-    import os
     import platform
     import tempfile
 

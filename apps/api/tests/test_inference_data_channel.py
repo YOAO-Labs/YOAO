@@ -165,7 +165,7 @@ def _connect(
 
 
 def test_only_owner_can_report_verified_inference_consumer_in_this_epoch(tmp_path):
-    store = InferenceDataChannelStore(tmp_path)
+    store = InferenceDataChannelStore(tmp_path / "channels")
     registry_id = uuid.uuid4()
     auth = store.authorize_channel(
         registry_id,
@@ -229,7 +229,7 @@ def test_only_owner_can_report_verified_inference_consumer_in_this_epoch(tmp_pat
 def test_inference_lease_fences_existing_and_new_grants(
     tmp_path, monkeypatch, seconds, expected_state
 ):
-    store = InferenceDataChannelStore(tmp_path)
+    store = InferenceDataChannelStore(tmp_path / "channels")
     registry_id = uuid.uuid4()
     auth = store.authorize_channel(
         registry_id, remote_bind_port=18940, owner_runner_id="runner-1", ttl_seconds=60

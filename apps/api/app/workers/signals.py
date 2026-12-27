@@ -25,16 +25,8 @@ import asyncio
 import logging
 
 from celery.signals import task_failure, task_revoked
-from sqlalchemy.ext.asyncio import (
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
 
-from app.application.job_terminal import apply_signal_terminal, signal_training_dataset
 from app.config import settings
-from app.services import jobs_lifecycle_data as async_job_svc
-from app.services.async_job_notify import notify_job_terminal
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +40,18 @@ async def _apply_terminal(
     task_kwargs=None,
 ) -> None:
     """Run the shared fallback skeleton for one celery task id."""
+    from sqlalchemy.ext.asyncio import (
+        AsyncSession,
+        async_sessionmaker,
+        create_async_engine,
+    )
+
+    from app.application.job_terminal import (
+        apply_signal_terminal,
+        signal_training_dataset,
+    )
+    from app.services import jobs_lifecycle_data as async_job_svc
+    from app.services.async_job_notify import notify_job_terminal
 
     engine = create_async_engine(settings.database_url, echo=False)
     SessionLocal = async_sessionmaker(

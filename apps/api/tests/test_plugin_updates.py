@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import text
 from yoao_inference_contract.master_key import generate_master_key
+from yoao_inference_contract.os_primitives import ensure_private_dir
 from yoao_inference_contract.plugin import (
     PluginActivateRequest,
     PluginInstallation,
@@ -1497,9 +1498,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     plugins_api.launches[str(uv_old_id)] = uv_old_launch.model_dump(mode="json")
 
     uv_old_dir = state_root / "uv-old"
-    uv_old_dir.mkdir(parents=True, exist_ok=True)
-    __import__("os").chmod(state_root, 0o700)
-    __import__("os").chmod(uv_old_dir, 0o700)
+    ensure_private_dir(state_root)
+    ensure_private_dir(uv_old_dir)
     (uv_old_dir / "receipt.json").write_text(
         json.dumps(
             {

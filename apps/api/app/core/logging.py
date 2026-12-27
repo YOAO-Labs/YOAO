@@ -21,6 +21,16 @@ def _add_request_id(logger, method, event_dict):
     return event_dict
 
 
+def _strip_request_query(record: logging.LogRecord) -> bool:
+    index = 2 if record.name == "uvicorn.access" else 1
+    args = record.args
+    if isinstance(args, tuple) and len(args) > index:
+        url = str(args[index])
+        if "?" in url:
+            record.args = (*args[:index], url.split("?", 1)[0], *args[index + 1 :])
+    return True
+
+
 def setup_logging(level: str = "INFO") -> None:
     shared_processors = [
         merge_contextvars,
@@ -58,6 +68,8 @@ def setup_logging(level: str = "INFO") -> None:
     root.setLevel(level)
 
     logging.getLogger("uvicorn.access").propagate = False
+    for name in ("uvicorn.access", "httpx"):
+        logging.getLogger(name).addFilter(_strip_request_query)
     for name in (
         "botocore",
         "boto3",

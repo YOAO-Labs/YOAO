@@ -139,6 +139,7 @@ from yoao_runtime_config import (  # noqa: E402
     OPTIONAL_SERVICES,
     RuntimeConfig,
     RuntimeConfigError,
+    build_minimal_role_env,
     deployer_cap_path,
     ensure_runtime_dirs,
     load_optional_runtime_config,
@@ -244,13 +245,103 @@ def verify_workspace_ownership(
     return True, f"clean workspace for edition={expected_edition}"
 
 
-def _extract_redis_password(redis_url: str) -> str | None:
-    if not redis_url:
-        return None
-    from urllib.parse import urlsplit
+def _windows_desktop(cfg: RuntimeConfig) -> bool:
+    infra = cfg.managed_infra
+    return (
+        sys.platform == "win32"
+        and infra.enabled
+        and infra.edition == "personal"
+        and infra.runtime_mode == "desktop"
+    )
 
-    parsed = urlsplit(redis_url)
-    return parsed.password or None
+
+def _managed_queue(
+    cfg: RuntimeConfig, host: str, port: int, redis_url: str, env: dict[str, str]
+) -> dict[str, object]:
+    from urllib.parse import unquote, urlsplit
+
+    try:
+        endpoint = urlsplit(redis_url)
+        matches = (
+            endpoint.scheme == "redis"
+            and endpoint.hostname == host
+            and endpoint.port == port
+            and not endpoint.username
+            and endpoint.path in ("", "/", "/0")
+            and not endpoint.query
+            and not endpoint.fragment
+        )
+        password = unquote(endpoint.password or "", errors="strict")
+    except ValueError:
+        raise HostSupervisorError("queue", "Malformed managed REDIS_URL") from None
+    if not matches or not password or not password.isprintable():
+        raise HostSupervisorError(
+            "queue",
+            "Managed REDIS_URL must use a password and the allocated loopback endpoint on database 0",
+        )
+    infra = cfg.managed_infra
+    if infra.queue_bin is None:
+        raise HostSupervisorError("queue", "Managed queue requires queue_bin")
+    common = ["--bind", host, "--port", str(port)]
+    if _windows_desktop(cfg):
+        if infra.queue_dotnet_root is None:
+            raise HostSupervisorError(
+                "queue", "Garnet requires a private queue_dotnet_root"
+            )
+        env["DOTNET_ROOT_X64"] = env["DOTNET_ROOT"] = str(infra.queue_dotnet_root)
+        backend = "garnet"
+        args = [
+            "--config-import-path",
+            "queue-auth.conf",
+            *common,
+            "--checkpointdir",
+            str(cfg.queue_data_dir),
+            "--aof",
+            "--aof-commit-freq",
+            "0",
+            "--aof-commit-wait",
+            "--recover",
+            "--fail-on-recovery-error",
+            "--lua",
+            "--lua-transaction-mode",
+            "--memory",
+            "128m",
+            "--index",
+            "8m",
+            "--aof-segment-size",
+            "128m",
+        ]
+    else:
+        backend = "valkey"
+        args = [
+            "queue-auth.conf",
+            *common,
+            "--dir",
+            str(cfg.queue_data_dir),
+            "--save",
+            "",
+            "--appendonly",
+            "yes",
+            "--appendfsync",
+            "always",
+        ]
+    return {
+        "name": "queue",
+        "queue_backend": backend,
+        "argv": [str(infra.queue_bin), *args],
+        "cwd": str(cfg.queue_data_dir),
+        "port": port,
+        "singleton": True,
+        "phase": "infra",
+        "readiness_probe": {
+            "kind": "redis",
+            "host": host,
+            "port": port,
+            "password": password,
+        },
+        "readiness_timeout_ms": 30_000,
+        "env": env,
+    }
 
 
 def build_native_launch_plan(
@@ -331,31 +422,43 @@ def build_native_launch_plan(
     last_infra_name: str | None = None
     if use_infra:
         infra = cfg.managed_infra
-        minimal_base = {
-            k: v
-            for k, v in base_env.items()
-            if k in {"PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ", "TMPDIR"}
-        }
+        minimal_base = build_minimal_role_env(base_env)
         if infra.postgres_port is not None:
-            pg_bin = (
-                infra.postgres_bin_dir / "postgres"
-                if infra.postgres_bin_dir is not None
-                else Path(shutil.which("postgres") or "/nonexistent/postgres")
-            )
+            if infra.postgres_bin_dir is None:
+                raise HostSupervisorError(
+                    "export-plan", "Managed postgres requires postgres_bin_dir"
+                )
+            pg_args = [
+                "-h",
+                effective_bind_host,
+                "-p",
+                str(infra.postgres_port),
+                "-c",
+                "unix_socket_directories=",
+            ]
+            pg_env = dict(minimal_base)
+            if sys.platform == "win32":
+                pg_env["PGDATA"] = str(cfg.postgres_data_dir)
+                pg_argv = [
+                    str(infra.postgres_bin_dir / "pg_ctl.exe"),
+                    "start",
+                    "-w",
+                    "-t",
+                    "25",
+                    "-o",
+                    " ".join(pg_args),
+                ]
+            else:
+                pg_argv = [
+                    str(infra.postgres_bin_dir / "postgres"),
+                    "-D",
+                    str(cfg.postgres_data_dir),
+                    *pg_args,
+                ]
             infra_entries.append(
                 {
                     "name": "postgres",
-                    "argv": [
-                        str(pg_bin),
-                        "-D",
-                        str(cfg.postgres_data_dir),
-                        "-h",
-                        effective_bind_host,
-                        "-p",
-                        str(infra.postgres_port),
-                        "-k",
-                        str(cfg.tmp_dir),
-                    ],
+                    "argv": pg_argv,
                     "cwd": str(cfg.data_dir),
                     "port": infra.postgres_port,
                     "singleton": True,
@@ -367,31 +470,54 @@ def build_native_launch_plan(
                         "port": infra.postgres_port,
                     },
                     "readiness_timeout_ms": 30_000,
-                    "env": dict(minimal_base),
+                    "env": pg_env,
                 }
             )
             last_infra_name = "postgres"
 
         if infra.s3_port is not None:
-            s3_bin = infra.s3_bin or Path(
-                shutil.which("rustfs") or "/nonexistent/rustfs"
-            )
+            if infra.s3_bin is None:
+                raise HostSupervisorError(
+                    "object-storage", "Managed storage requires s3_bin"
+                )
+            address = f"[{connect_host}]" if ":" in connect_host else connect_host
+            endpoint = f"{address}:{infra.s3_port}"
+            api_env = build_service_env("api", base_env, runtime_config=cfg)
+            if api_env.get("S3_ENDPOINT") != endpoint or api_env.get(
+                "S3_USE_SSL", "false"
+            ).lower() not in {"0", "false", "no", "off"}:
+                raise HostSupervisorError(
+                    "object-storage",
+                    "S3_ENDPOINT must match the allocated loopback HTTP endpoint",
+                )
+            access = api_env.get("S3_ACCESS_KEY", "")
+            secret = api_env.get("S3_SECRET_KEY", "")
+            if any(
+                key.strip() in {"", "minioadmin", "rustfsadmin"}
+                for key in (access, secret)
+            ):
+                raise HostSupervisorError(
+                    "object-storage", "Managed storage requires private S3 credentials"
+                )
             s3_env = {
                 **minimal_base,
-                "RUSTFS_ACCESS_KEY": base_env.get("S3_ACCESS_KEY", ""),
-                "RUSTFS_SECRET_KEY": base_env.get("S3_SECRET_KEY", ""),
-                "RUSTFS_ADDRESS": f"{effective_bind_host}:{infra.s3_port}",
+                "RUSTFS_ACCESS_KEY": access,
+                "RUSTFS_SECRET_KEY": secret,
+                "RUSTFS_CONSOLE_ENABLE": "false",
             }
             infra_entries.append(
                 {
                     "name": "object-storage",
                     "argv": [
-                        str(s3_bin),
+                        str(infra.s3_bin),
+                        "server",
                         "--address",
-                        f"{effective_bind_host}:{infra.s3_port}",
-                        str(cfg.s3_data_dir),
+                        endpoint,
+                        "--region",
+                        "us-east-1",
+                        ".",
                     ],
-                    "cwd": str(cfg.data_dir),
+                    "cwd": str(cfg.s3_data_dir),
                     "port": infra.s3_port,
                     "singleton": True,
                     "phase": "infra",
@@ -401,7 +527,7 @@ def build_native_launch_plan(
                         "host": connect_host,
                         "port": infra.s3_port,
                         "path": "/health",
-                        "expected_statuses": [200, 403, 404],
+                        "expected_statuses": [200],
                     },
                     "readiness_timeout_ms": 30_000,
                     "env": s3_env,
@@ -410,46 +536,12 @@ def build_native_launch_plan(
             last_infra_name = "object-storage"
 
         if infra.queue_port is not None:
-            q_bin = infra.queue_bin or Path(
-                shutil.which("valkey-server")
-                or shutil.which("redis-server")
-                or "/nonexistent/valkey-server"
+            broker = cfg.dependencies.redis_url or base_env.get("REDIS_URL", "")
+            queue = _managed_queue(
+                cfg, connect_host, infra.queue_port, broker, dict(minimal_base)
             )
-            redis_pw = _extract_redis_password(
-                base_env.get("REDIS_URL", "") or cfg.dependencies.redis_url
-            )
-            q_argv = [
-                str(q_bin),
-                "--bind",
-                effective_bind_host,
-                "--port",
-                str(infra.queue_port),
-                "--dir",
-                str(cfg.queue_data_dir),
-                "--save",
-                "",
-            ]
-            if redis_pw:
-                q_argv.extend(["--requirepass", redis_pw])
-            infra_entries.append(
-                {
-                    "name": "queue",
-                    "argv": q_argv,
-                    "cwd": str(cfg.data_dir),
-                    "port": infra.queue_port,
-                    "singleton": True,
-                    "phase": "infra",
-                    "depends_on": [last_infra_name] if last_infra_name else [],
-                    "readiness_probe": {
-                        "kind": "redis",
-                        "host": connect_host,
-                        "port": infra.queue_port,
-                        "password": redis_pw,
-                    },
-                    "readiness_timeout_ms": 30_000,
-                    "env": dict(minimal_base),
-                }
-            )
+            queue["depends_on"] = [last_infra_name] if last_infra_name else []
+            infra_entries.append(queue)
             last_infra_name = "queue"
 
     init_steps: list[dict[str, object]] = []
@@ -474,12 +566,11 @@ def build_native_launch_plan(
                         "--allow-no-docker",
                     ],
                     "cwd": str(cfg.data_dir),
-                    "env": {
-                        "PATH": api_scoped_env.get("PATH", ""),
-                        "PYTHONPATH": api_scoped_env.get("PYTHONPATH", ""),
-                        "HOME": base_env.get("HOME", ""),
-                        "YOAO_RUNTIME_CONFIG": str(cfg.path),
-                    },
+                    "env": build_minimal_role_env(
+                        api_scoped_env,
+                        {"YOAO_RUNTIME_CONFIG": str(cfg.path)},
+                        allow_keys=("PYTHONPATH",),
+                    ),
                     "timeout_ms": 60_000,
                 },
                 {
@@ -866,12 +957,51 @@ def build_service_env(
     launch_id: str | None = None,
 ) -> dict[str, str]:
     manifest = load_runtime_manifest(runtime_config)
-    return manifest.build_manifest_service_env(
+    env = manifest.build_manifest_service_env(
         service_name,
         base_env,
         runtime_config=runtime_config,
         launch_id=launch_id,
     )
+    if runtime_config and runtime_config.managed_infra.enabled:
+        env["YOAO_EDITION"] = runtime_config.managed_infra.edition
+        env["YOAO_RUNTIME"] = runtime_config.managed_infra.runtime_mode
+        managed_keys = {"CELERY_CUSTOM_WORKER_POOL", "CELERY_WORKER_POOL"}
+        if (
+            service_name == "api"
+            and runtime_config.managed_infra.edition == "personal"
+            and runtime_config.managed_infra.runtime_mode == "desktop"
+        ):
+            from urllib.parse import urlsplit
+
+            origin = runtime_config.api_url
+            local = {
+                "CORS_ALLOW_ORIGINS": origin,
+                "FRONTEND_BASE_URL": origin,
+                "LOCAL_SESSION_ALLOWED_ORIGINS": origin,
+                "LOCAL_SESSION_ALLOWED_HOSTS": urlsplit(origin).netloc,
+            }
+            for key in tuple(env):
+                if key.upper() in local:
+                    del env[key]
+            env.update(local)
+            if _windows_desktop(runtime_config):
+                env.setdefault("AUDIT_ASYNC", "false")
+        if runtime_config.managed_infra.queue_port is not None:
+            managed_keys.update(("CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"))
+            if "REDIS_URL" in env:
+                env["REDIS_URL"] = (
+                    runtime_config.dependencies.redis_url
+                    or base_env.get("REDIS_URL", "")
+                )
+        for key in tuple(env):
+            if key.upper() in managed_keys:
+                del env[key]
+        if _windows_desktop(runtime_config) and service_name.startswith(
+            "celery-worker"
+        ):
+            env["CELERY_CUSTOM_WORKER_POOL"] = "app.workers.windows_pool:TaskPool"
+    return env
 
 
 def _private_home_dirs(env: Mapping[str, str]) -> set[Path]:
@@ -1120,7 +1250,30 @@ def service_argv(
     *,
     detached: bool = False,
 ) -> tuple[str, ...]:
-    if cfg is None or command.name == "api" or not _needs_private_mounts(cfg, base_env):
+    if cfg is None:
+        return command.argv
+    if command.name == "api":
+        if _windows_desktop(cfg) and cfg.python.parent == cfg.program_dir:
+            return (command.argv[0], "-IB", "-X", "utf8", *command.argv[1:])
+        return command.argv
+    if _windows_desktop(cfg):
+        manifest = load_runtime_manifest(cfg)
+        supported = {"migrate", "celery-beat", "plugin-deployer"}
+        supported.update(group.service_name for group in manifest.RUNTIME_WORKER_GROUPS)
+        if command.name not in supported or command.argv[0] != str(cfg.python):
+            raise HostSupervisorError(
+                command.name, "No Windows isolation for this service"
+            )
+        launcher = Path(__file__).with_name("yoao_windows_role.py")
+        return (
+            str(cfg.python),
+            "-IB",
+            str(launcher),
+            str(cfg.path),
+            command.name,
+            *command.argv[1:],
+        )
+    if not _needs_private_mounts(cfg, base_env):
         return command.argv
     if sys.platform == "darwin":
         return _macos_service_argv(command, cfg, base_env, scoped_env)
@@ -1308,9 +1461,15 @@ def verify_plugin_deployer_preflight(
             record("deployer_token", True, f"node_credential={node_file}")
         else:
             cap_file = deployer_cap_path(env_map, runtime_config)
-            if perm_err := check_secret_file_permissions(cap_file):
-                raise ValueError(perm_err)
-            if len(cap_file.read_text(encoding="utf-8").strip()) < 16:
+            if os.name == "nt":
+                from yoao_inference_contract.os_primitives import read_private_bytes
+
+                capability = read_private_bytes(cap_file).decode("utf-8")
+            else:
+                if perm_err := check_secret_file_permissions(cap_file):
+                    raise ValueError(perm_err)
+                capability = cap_file.read_text(encoding="utf-8")
+            if len(capability.strip()) < 16:
                 raise ValueError(f"Deployer capability too short or empty: {cap_file}")
             record("deployer_token", True, f"file={cap_file}")
     except (OSError, ValueError) as exc:
@@ -1320,17 +1479,27 @@ def verify_plugin_deployer_preflight(
     if raw_state_root:
         sr_path = Path(raw_state_root)
         if sr_path.exists():
-            sr_ok = (
-                sr_path.is_dir()
-                and not sr_path.is_symlink()
-                and (stat.S_IMODE(sr_path.stat().st_mode) & 0o077) == 0
-            )
+            if os.name == "nt":
+                from yoao_inference_contract.os_primitives import check_private_path
+
+                try:
+                    check_private_path(sr_path, expect_dir=True)
+                except OSError:
+                    sr_ok = False
+                else:
+                    sr_ok = True
+            else:
+                sr_ok = (
+                    sr_path.is_dir()
+                    and not sr_path.is_symlink()
+                    and (stat.S_IMODE(sr_path.stat().st_mode) & 0o077) == 0
+                )
             record(
                 "deployer_state_root",
                 sr_ok,
                 str(sr_path)
                 if sr_ok
-                else f"State root {sr_path} must be a 0700 non-symlink directory",
+                else f"State root {sr_path} must be a private non-symlink directory",
             )
 
     raw_build_roots = env_map.get("PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS", "").strip()
@@ -1599,8 +1768,12 @@ def build_host_service_plan(
         ]
         if group.prefetch_multiplier is not None:
             argv.append(f"--prefetch-multiplier={group.prefetch_multiplier}")
-        if group.max_memory_per_child_kb is not None:
-            argv.append(f"--max-memory-per-child={group.max_memory_per_child_kb}")
+        memory_limit = group.max_memory_per_child_kb
+        if _windows_desktop(cfg):
+            argv.append("--pool=custom")
+            memory_limit = memory_limit or cfg.managed_infra.windows_task_memory_kib
+        if memory_limit is not None:
+            argv.append(f"--max-memory-per-child={memory_limit}")
         is_on_demand = group.service_name in on_demand_services
         plan.append(
             HostServiceCommand(

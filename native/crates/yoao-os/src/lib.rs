@@ -3,6 +3,8 @@ pub mod fs;
 pub mod lock;
 pub mod process;
 pub mod safe_root;
+#[cfg(windows)]
+pub mod windows_role;
 
 use std::path::PathBuf;
 use thiserror::Error;

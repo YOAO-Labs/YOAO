@@ -9,6 +9,12 @@
 
 ## 跨端阶段总览（平台无关实现状态）
 
+以下表格记录已有实现，不等同于三端安装与场景验收。当前候选的实测结果以[三端矩阵](d3a-runtime-matrix.md)和各平台本轮记录为准。
+
+- [会话与快捷键](d3a-runtime-matrix.md#会话与快捷键)、[私有队列与远端路径](d3a-runtime-matrix.md#私有队列与远端路径)和[离线环境与候选依赖](d3a-runtime-matrix.md#离线环境与候选依赖)分别验证重启持久化、首次建立通道及独立安装入口。
+- 三端运行 `apps/desktop` 的 `desktop`、`assetProtocol`、`graphicsPolicy`、`remoteCompute` 和 `updaterLifecycle` 五份 Vitest 文件，各 35 项通过。没有据此更新实际图形后端、跨机训练、物理休眠、安装或签名结论。
+- 早期宿主权限、隔离和回环网关专项：Mac 5 项通过、2 项跳过，Linux 6 项通过、1 项跳过，Windows 4 项通过、3 项跳过。三端均验证代理保留签名主机和原始路径。后续已在 macOS Seatbelt、Linux `bwrap` 和 [Windows 内置角色](windows-x64.md#内置角色隔离)下运行实际受管进程；Windows 的第三方插件隔离仍未通过。
+
 | 阶段      | 核心交付与提交                                                                                                                                                | Alembic / OpenAPI / SDK 契约           | 平台无关实现状态                       |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------- |
 | D0        | 本机前置（P0/D0a/D0b/W3）、`active_removal_installation_ids` 共用守卫                                                                                         | 单头 `0004`，OpenAPI 一致              | 已完成                                 |
@@ -59,6 +65,8 @@
 - **D3b-2**：`ondemand.rs` + `plan.rs` + `supervisor.rs` 仅放行 `export`/`image-pyramid` 按需（拒绝关键常驻服务、零角色合并）、单槽锁防重复启动、发布唤醒 + 队列深度对账、`OnDemandConsumerLifecycle`（`SUBSCRIBING -> READY -> ACTIVE -> DRAINING -> EXITED`）+ `PublicationFence` + `TrainingExecutorLeaseGuard`；`test_ondemand_worker_lifecycle.py` + `test_d3b2_ondemand_workers.py` + `test_d3b1_full_runtime.py` **18/18 passed**。
 
 ## 平台无关待补项
+
+- 核验独立 Plugin-SDK 发布件与原生扩展配套后，再由维护者同步依赖清单。当前仅验证候选包；锁定的发布件在 Windows 导入失败。
 
 - `YOAO-Plugins` 外部仓库 `.github/actions/stage-inference-wheels/manifest.json` 跨仓同步与官方插件逐组合矩阵公布（D1b）。
 - 个人版界面个别非阻塞残留团队文案清理（全局搜索占位符含「成员」、筛选下拉含「待审核」、基本信息页「审计追溯」链接——路由已拦截，留待后续清理）。
