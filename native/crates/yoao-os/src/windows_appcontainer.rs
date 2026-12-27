@@ -23,13 +23,14 @@ use std::time::Duration;
 use windows_sys::core::{HRESULT, PCWSTR};
 use windows_sys::Win32::Foundation::{
     DuplicateHandle, LocalFree, SetHandleInformation, DUPLICATE_SAME_ACCESS, ERROR_SUCCESS,
-    GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
-    EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SDDL_REVISION_1,
-    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    ConvertStringSidToSidW, GetExplicitEntriesFromAclW, GetNamedSecurityInfoW, SetEntriesInAclW,
+    SetNamedSecurityInfoW, DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
+    REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
     CreateRestrictedToken, EqualSid, FreeSid, GetSecurityDescriptorDacl, GetTokenInformation,
@@ -69,6 +70,7 @@ use windows_sys::Win32::System::Threading::{
 
 const LOW_INTEGRITY_SID: &str = "S-1-16-4096";
 const ADMIN_GROUP_SID: &str = "S-1-5-32-544";
+const ALL_APP_PACKAGES_SID: &str = "S-1-15-2-1";
 const RX_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 const MODIFY_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
 const MAX_ACTIVE_PROCESSES: u32 = 16;
@@ -398,6 +400,67 @@ fn modify_dacl(path: &Path, sid: PSID, access_mode: i32, permissions: u32) -> io
     Ok(())
 }
 
+fn dacl_grants_all_app_packages_rx(path: &Path) -> io::Result<bool> {
+    let all_app_pkg = OwnedSid::parse(ALL_APP_PACKAGES_SID)?;
+    let path_w = wide(path)?;
+    let mut old_dacl: *mut ACL = null_mut();
+    let mut sd: *mut c_void = null_mut();
+    let err = unsafe {
+        GetNamedSecurityInfoW(
+            path_w.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut old_dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if err != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+    let _sd_guard = Local(sd);
+    if old_dacl.is_null() {
+        return Ok(false);
+    }
+    let mut count: u32 = 0;
+    let mut raw_entries: *mut EXPLICIT_ACCESS_W = null_mut();
+    let err = unsafe { GetExplicitEntriesFromAclW(old_dacl, &mut count, &mut raw_entries) };
+    if err != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+    let _entries_guard = Local(raw_entries.cast());
+    if count == 0 || raw_entries.is_null() {
+        return Ok(false);
+    }
+    let entries = unsafe { std::slice::from_raw_parts(raw_entries, count as usize) };
+    let mut granted = false;
+    for ea in entries {
+        if ea.Trustee.TrusteeForm != TRUSTEE_IS_SID || ea.Trustee.ptstrName.is_null() {
+            continue;
+        }
+        if !all_app_pkg.matches(ea.Trustee.ptstrName.cast()) {
+            continue;
+        }
+        let perm = ea.grfAccessPermissions;
+        if ea.grfAccessMode == DENY_ACCESS
+            && (perm & (RX_MASK | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL)) != 0
+        {
+            return Ok(false);
+        }
+        let has_rx = (perm & RX_MASK) == RX_MASK
+            || (perm & GENERIC_ALL) != 0
+            || (perm & (GENERIC_READ | GENERIC_EXECUTE)) == (GENERIC_READ | GENERIC_EXECUTE);
+        let inherits =
+            (ea.grfInheritance & SUB_CONTAINERS_AND_OBJECTS_INHERIT) == SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+        if ea.grfAccessMode == GRANT_ACCESS && has_rx && inherits {
+            granted = true;
+        }
+    }
+    Ok(granted)
+}
+
 struct AclGrants {
     ac_sid: OwnedSid,
     granted_paths: Vec<PathBuf>,
@@ -420,6 +483,25 @@ impl AclGrants {
             self.granted_paths.push(path);
         }
         Ok(())
+    }
+
+    fn grant_runtime(&mut self, path: PathBuf) -> io::Result<()> {
+        match modify_dacl(&path, self.ac_sid.raw(), GRANT_ACCESS, RX_MASK) {
+            Ok(()) => {
+                if !self.granted_paths.contains(&path) {
+                    self.granted_paths.push(path);
+                }
+                Ok(())
+            }
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                if dacl_grants_all_app_packages_rx(&path).unwrap_or(false) {
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            }
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -748,7 +830,9 @@ fn spawn_and_wait(
     }
     for dir in &spec.runtime_dirs {
         let norm = normalize_acl_path(dir).map_err(|e| with_step("norm_rt", e))?;
-        acl_grants.grant(norm, None, RX_MASK).map_err(|e| with_step("grant_rt", e))?;
+        acl_grants
+            .grant_runtime(norm)
+            .map_err(|e| with_step("grant_rt", e))?;
     }
     for dir in &spec.read_write_dirs {
         let norm = normalize_acl_path(dir).map_err(|e| with_step("norm_rw", e))?;
