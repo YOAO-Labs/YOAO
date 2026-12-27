@@ -1,1 +1,1 @@
-yoao-plugin-sdk[inference-runtime]==0.1.0 --hash=sha256:c9dc5fc71b05b92852fbdde0d128cef0a3a1685c86421254c4764f33222b6e75
+yoao-plugin-sdk[inference-runtime]==0.1.0 --hash=sha256:f39e659de7aa3ba3d29f0f97228e701cf3ed27a4909532eec41c7310e37d14bc

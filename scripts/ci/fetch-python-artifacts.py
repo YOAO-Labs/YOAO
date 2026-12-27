@@ -40,7 +40,11 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
             with urlopen(url, timeout=120) as response:
                 return response.read()
 
-    elif not parsed.scheme:
+    elif not parsed.scheme or (
+        len(parsed.scheme) == 1
+        and manifest[1:2] == ":"
+        and manifest[2:3] in ("/", "\\")
+    ):
         source = Path(manifest)
 
         def read_artifact(name=None):
@@ -102,11 +106,11 @@ def fetch(manifest, sha256, output, packages=(), *, keep_manifest=False):
 
 
 PLUGIN_MANIFEST_SHA256 = (
-    "49025b462c64d58b38a637b1af15f6d646c6af4de412743cb8398801f3f55f0f"
+    "9b977a5b528a03489336bd5d41da0f572315b62030da06c32886a4daa91c3d51"
 )
 DEFAULT_PLUGIN_MANIFEST_URL = (
     "https://github.com/YOAO-Labs/Plugin-SDK/releases/download/"
-    "v0.1.0-rc.20261224/manifest.json"
+    "v0.1.0-rc.20261227/manifest.json"
 )
 
 
