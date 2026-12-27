@@ -2,10 +2,10 @@
 //!
 //! Combines a non-elevated `LUA_TOKEN` (disabling `BUILTIN\Administrators` while
 //! preserving `SeChangeNotifyPrivilege`), a zero-capability ephemeral AppContainer
-//! profile (Low Mandatory Level `S-1-16-4096`), a private Low-IL WindowStation and
-//! Desktop, an explicit `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, and a `KILL_ON_JOB_CLOSE`
-//! Job Object. All kernel invariants are verified on the suspended child BEFORE
-//! `ResumeThread`; temporary path ACEs and the ephemeral profile are cleaned up via RAII.
+//! profile (Low Mandatory Level `S-1-16-4096`), fail-closed desktop isolation
+//! (private WindowStation+Desktop, private Desktop on current station, or non-interactive
+//! station when `WSF_VISIBLE` is unset), `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, and a
+//! `KILL_ON_JOB_CLOSE` Job Object, verified on the suspended child before `ResumeThread`.
 use std::collections::BTreeMap;
 use std::ffi::{c_void, OsStr};
 use std::io::{self, Read};
@@ -28,15 +28,17 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    ConvertStringSidToSidW, GetExplicitEntriesFromAclW, GetNamedSecurityInfoW, SetEntriesInAclW,
-    SetNamedSecurityInfoW, DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
-    REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SDDL_REVISION_1,
+    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    CreateRestrictedToken, EqualSid, FreeSid, GetSecurityDescriptorDacl, GetTokenInformation,
-    SetTokenInformation, TokenAppContainerSid, TokenDefaultDacl, TokenElevation, TokenGroups,
-    TokenIntegrityLevel, TokenIsAppContainer, TokenUser, ACL, DACL_SECURITY_INFORMATION,
-    LUA_TOKEN, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+    AclSizeInformation, CreateRestrictedToken, EqualSid, FreeSid, GetAce, GetAclInformation,
+    GetSecurityDescriptorDacl, GetTokenInformation, SetTokenInformation, TokenAppContainerSid,
+    TokenDefaultDacl, TokenElevation, TokenGroups, TokenIntegrityLevel, TokenIsAppContainer,
+    TokenUser, ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION,
+    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, LUA_TOKEN,
+    OBJECT_INHERIT_ACE, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
     SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_ADJUST_DEFAULT, TOKEN_APPCONTAINER_INFORMATION,
     TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_GROUPS,
     TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
@@ -56,9 +58,15 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CloseWindowStation, CreateDesktopW, CreateWindowStationW,
-    GetProcessWindowStation, SetProcessWindowStation, HDESK, HWINSTA,
+    GetProcessWindowStation, GetUserObjectInformationW, SetProcessWindowStation, HDESK, HWINSTA,
+    UOI_FLAGS, USEROBJECTFLAGS,
 };
-use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SE_GROUP_USE_FOR_DENY_ONLY};
+use windows_sys::Win32::System::SystemServices::{
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+    ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE, ACCESS_DENIED_ACE_TYPE,
+    ACCESS_DENIED_CALLBACK_ACE_TYPE, ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE, SE_GROUP_ENABLED,
+    SE_GROUP_USE_FOR_DENY_ONLY,
+};
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
     InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread, TerminateProcess,
@@ -71,6 +79,8 @@ use windows_sys::Win32::System::Threading::{
 const LOW_INTEGRITY_SID: &str = "S-1-16-4096";
 const ADMIN_GROUP_SID: &str = "S-1-5-32-544";
 const ALL_APP_PACKAGES_SID: &str = "S-1-15-2-1";
+const EVERYONE_SID: &str = "S-1-1-0";
+const WSF_VISIBLE: u32 = 0x0001;
 const RX_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 const MODIFY_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
 const MAX_ACTIVE_PROCESSES: u32 = 16;
@@ -107,6 +117,7 @@ pub struct AppContainerOutcome {
     pub exit_code: u32,
     pub timed_out: bool,
     pub profile_name: String,
+    pub desktop_isolation: &'static str,
 }
 
 fn wide(text: impl AsRef<OsStr>) -> io::Result<Vec<u16>> {
@@ -402,6 +413,7 @@ fn modify_dacl(path: &Path, sid: PSID, access_mode: i32, permissions: u32) -> io
 
 fn dacl_grants_all_app_packages_rx(path: &Path) -> io::Result<bool> {
     let all_app_pkg = OwnedSid::parse(ALL_APP_PACKAGES_SID)?;
+    let everyone = OwnedSid::parse(EVERYONE_SID)?;
     let path_w = wide(path)?;
     let mut old_dacl: *mut ACL = null_mut();
     let mut sd: *mut c_void = null_mut();
@@ -424,41 +436,69 @@ fn dacl_grants_all_app_packages_rx(path: &Path) -> io::Result<bool> {
     if old_dacl.is_null() {
         return Ok(false);
     }
-    let mut count: u32 = 0;
-    let mut raw_entries: *mut EXPLICIT_ACCESS_W = null_mut();
-    let err = unsafe { GetExplicitEntriesFromAclW(old_dacl, &mut count, &mut raw_entries) };
-    if err != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(err as i32));
+    let mut size_info: ACL_SIZE_INFORMATION = unsafe { zeroed() };
+    unsafe {
+        check(GetAclInformation(
+            old_dacl,
+            (&raw mut size_info).cast(),
+            size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        ))?;
     }
-    let _entries_guard = Local(raw_entries.cast());
-    if count == 0 || raw_entries.is_null() {
-        return Ok(false);
-    }
-    let entries = unsafe { std::slice::from_raw_parts(raw_entries, count as usize) };
-    let mut granted = false;
-    for ea in entries {
-        if ea.Trustee.TrusteeForm != TRUSTEE_IS_SID || ea.Trustee.ptstrName.is_null() {
-            continue;
-        }
-        if !all_app_pkg.matches(ea.Trustee.ptstrName.cast()) {
-            continue;
-        }
-        let perm = ea.grfAccessPermissions;
-        if ea.grfAccessMode == DENY_ACCESS
-            && (perm & (RX_MASK | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL)) != 0
-        {
+    let mut grants_self = false;
+    let mut grants_descendants = false;
+    let oi_ci = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+    for idx in 0..size_info.AceCount {
+        let mut ace_ptr: *mut c_void = null_mut();
+        unsafe { check(GetAce(old_dacl, idx, &mut ace_ptr))? };
+        if ace_ptr.is_null() {
             return Ok(false);
         }
-        let has_rx = (perm & RX_MASK) == RX_MASK
-            || (perm & GENERIC_ALL) != 0
-            || (perm & (GENERIC_READ | GENERIC_EXECUTE)) == (GENERIC_READ | GENERIC_EXECUTE);
-        let inherits =
-            (ea.grfInheritance & SUB_CONTAINERS_AND_OBJECTS_INHERIT) == SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-        if ea.grfAccessMode == GRANT_ACCESS && has_rx && inherits {
-            granted = true;
+        let header = unsafe { *(ace_ptr as *const ACE_HEADER) };
+        let ace_type = u32::from(header.AceType);
+        let flags = u32::from(header.AceFlags);
+        match ace_type {
+            ACCESS_ALLOWED_CALLBACK_ACE_TYPE
+            | ACCESS_DENIED_CALLBACK_ACE_TYPE
+            | ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE
+            | ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE => {
+                return Ok(false);
+            }
+            ACCESS_DENIED_ACE_TYPE => {
+                let ace = ace_ptr as *const ACCESS_DENIED_ACE;
+                let mask = unsafe { (*ace).Mask };
+                let sid_ptr = unsafe { (&raw const (*ace).SidStart).cast::<c_void>().cast_mut() };
+                let denies_rx =
+                    (mask & (RX_MASK | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL)) != 0;
+                if denies_rx && (all_app_pkg.matches(sid_ptr) || everyone.matches(sid_ptr)) {
+                    return Ok(false);
+                }
+            }
+            ACCESS_ALLOWED_ACE_TYPE => {
+                let ace = ace_ptr as *const ACCESS_ALLOWED_ACE;
+                let mask = unsafe { (*ace).Mask };
+                let sid_ptr = unsafe { (&raw const (*ace).SidStart).cast::<c_void>().cast_mut() };
+                if !all_app_pkg.matches(sid_ptr) {
+                    continue;
+                }
+                let has_rx = (mask & RX_MASK) == RX_MASK
+                    || (mask & GENERIC_ALL) != 0
+                    || (mask & (GENERIC_READ | GENERIC_EXECUTE))
+                        == (GENERIC_READ | GENERIC_EXECUTE);
+                if !has_rx {
+                    continue;
+                }
+                if (flags & INHERIT_ONLY_ACE) == 0 {
+                    grants_self = true;
+                }
+                if (flags & oi_ci) == oi_ci {
+                    grants_descendants = true;
+                }
+            }
+            _ => {}
         }
     }
-    Ok(granted)
+    Ok(grants_self && grants_descendants)
 }
 
 struct AclGrants {
@@ -557,10 +597,43 @@ fn lua_restricted_token(default_dacl_sd: &Local) -> io::Result<OwnedHandle> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesktopIsolationTier {
+    PrivateWindowStation,
+    PrivateDesktop,
+    NonInteractiveInherited,
+}
+
+impl DesktopIsolationTier {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::PrivateWindowStation => "private_window_station",
+            Self::PrivateDesktop => "private_desktop",
+            Self::NonInteractiveInherited => "non_interactive_station",
+        }
+    }
+}
+
+fn is_non_interactive_station(station: HWINSTA) -> bool {
+    let mut flags: USEROBJECTFLAGS = unsafe { zeroed() };
+    let mut needed = 0u32;
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            station,
+            UOI_FLAGS,
+            (&raw mut flags).cast(),
+            size_of::<USEROBJECTFLAGS>() as u32,
+            &mut needed,
+        )
+    };
+    ok != 0 && (flags.dwFlags & WSF_VISIBLE) == 0
+}
+
 struct PrivateDesktop {
     station: HWINSTA,
     desktop: HDESK,
     name: Vec<u16>,
+    tier: DesktopIsolationTier,
 }
 
 impl PrivateDesktop {
@@ -572,6 +645,7 @@ impl PrivateDesktop {
             station: null_mut(),
             desktop: null_mut(),
             name: wide(format!("{station_name}\\Sandbox"))?,
+            tier: DesktopIsolationTier::PrivateWindowStation,
         };
         unsafe {
             let previous = GetProcessWindowStation();
@@ -605,13 +679,17 @@ impl PrivateDesktop {
             scope.desktop = CreateDesktopW(desk_w.as_ptr(), null(), null(), 0, GENERIC_ALL, sa);
             if !scope.desktop.is_null() {
                 scope.name = desk_w;
+                scope.tier = DesktopIsolationTier::PrivateDesktop;
                 return Ok(scope);
             }
             let desk_err = io::Error::last_os_error();
-            if desk_err.kind() != io::ErrorKind::PermissionDenied {
+            if desk_err.kind() != io::ErrorKind::PermissionDenied
+                || !is_non_interactive_station(previous)
+            {
                 return Err(desk_err);
             }
             scope.name.clear();
+            scope.tier = DesktopIsolationTier::NonInteractiveInherited;
         }
         Ok(scope)
     }
@@ -983,6 +1061,7 @@ fn spawn_and_wait(
             exit_code: 124,
             timed_out: true,
             profile_name: profile.name.clone(),
+            desktop_isolation: desktop.tier.as_str(),
         });
     }
     if wait_rc != WAIT_OBJECT_0 {
@@ -1003,6 +1082,7 @@ fn spawn_and_wait(
         exit_code,
         timed_out: false,
         profile_name: profile.name.clone(),
+        desktop_isolation: desktop.tier.as_str(),
     })
 }
 
@@ -1202,7 +1282,10 @@ pub fn probe_windows_appcontainer(
                 return (false, "AppContainer probe timed out".into());
             }
             if outcome.exit_code == 0 && stdout.contains("PROBE_OK_ISOLATED") {
-                (true, "ok".into())
+                (
+                    true,
+                    format!("ok:desktop_isolation={}", outcome.desktop_isolation),
+                )
             } else {
                 (
                     false,
@@ -1216,5 +1299,41 @@ pub fn probe_windows_appcontainer(
             }
         }
         Err(err) => (false, format!("AppContainer probe failed: {err}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn dacl_check_accepts_split_program_files_and_rejects_inherit_only_or_deny() {
+        let program_files =
+            PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()));
+        assert!(dacl_grants_all_app_packages_rx(&program_files).unwrap());
+
+        let dir = std::env::temp_dir().join(format!(
+            "yoao-dacl-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let icacls = |args: &[&str]| {
+            let status = Command::new("icacls").arg(&dir).args(args).status().unwrap();
+            assert!(status.success(), "icacls {:?} failed", args);
+        };
+        let (_, user_sid) = current_user_sid().unwrap();
+        let owner_grant = format!("*{user_sid}:(OI)(CI)F");
+        icacls(&["/inheritance:r", "/grant:r", &owner_grant]);
+        icacls(&["/grant", "*S-1-15-2-1:(OI)(CI)(IO)RX"]);
+        assert!(!dacl_grants_all_app_packages_rx(&dir).unwrap());
+
+        icacls(&["/grant", "*S-1-15-2-1:(RX)"]);
+        assert!(dacl_grants_all_app_packages_rx(&dir).unwrap());
+
+        icacls(&["/deny", "*S-1-15-2-1:(OI)(CI)RX"]);
+        assert!(!dacl_grants_all_app_packages_rx(&dir).unwrap());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

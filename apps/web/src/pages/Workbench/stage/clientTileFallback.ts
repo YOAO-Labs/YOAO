@@ -19,11 +19,13 @@ const pending = new Map<number, (response: ClientTiffWorkerResponse | null) => v
 function ensureWorker(): Worker | null {
   if (workerFailed || typeof window === "undefined" || typeof Worker === "undefined") return null;
   if (workerRef) return workerRef;
+  let worker: Worker | null = null;
   try {
-    const worker = new Worker(new URL("./clientTileFallback.worker.ts", import.meta.url), {
+    worker = new Worker(new URL("./clientTileFallback.worker.ts", import.meta.url), {
       type: "module",
     });
     stopWorkerAuthSync?.();
+    stopWorkerAuthSync = null;
     stopWorkerAuthSync = syncWorkerAssetAuthorization(worker);
     worker.onmessage = (event: MessageEvent<ClientTiffWorkerResponse>) => {
       const response = event.data;
@@ -35,13 +37,16 @@ function ensureWorker(): Worker | null {
       workerFailed = true;
       stopWorkerAuthSync?.();
       stopWorkerAuthSync = null;
-      worker.terminate();
+      worker?.terminate();
       workerRef = null;
       for (const finish of pending.values()) finish(null);
     };
     workerRef = worker;
     return worker;
   } catch {
+    stopWorkerAuthSync?.();
+    stopWorkerAuthSync = null;
+    worker?.terminate();
     workerFailed = true;
     return null;
   }

@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  clearDesktopAssetCapability,
+  registerDesktopAssetCapability,
+  resetAssetTransportForTests,
+} from "./assetTransport";
 import type { TaskPointCloudManifestResponse } from "./generated";
 const describeOriginal = vi.hoisted(() => vi.fn());
 const authority = vi.hoisted(() => ({ current: true }));
@@ -36,6 +41,12 @@ describe("point-cloud original hydration", () => {
   beforeEach(() => {
     authority.current = true;
     describeOriginal.mockReset();
+    clearDesktopAssetCapability();
+    resetAssetTransportForTests();
+  });
+  afterEach(() => {
+    clearDesktopAssetCapability();
+    resetAssetTransportForTests();
   });
   it("uses typed task/link identities and preserves camera metadata if primary is unavailable", async () => {
     describeOriginal.mockImplementation(async (resource) => {
@@ -77,19 +88,37 @@ describe("point-cloud original hydration", () => {
     expect(other.point_cloud_lod_url).toBeNull();
     expect(other.point_cloud_url).toBe("/verified.pcd");
     const desktopUrl = `yoao-asset://local/tasks/${task}/point-cloud/lod?source_content_id=${task}&source_sha256=${"a".repeat(64)}&permit=prm_lod`;
+    const withoutCapability = await hydratePointCloudOriginals(
+      { ...raw, point_cloud_lod_url: desktopUrl },
+      task,
+    );
+    expect(withoutCapability.point_cloud_lod_url).toBeNull();
+    registerDesktopAssetCapability({
+      protocol: "yoao-asset:",
+      host: "local",
+      allowedOrigin: window.location.origin,
+      rootHandleRevision: 1,
+      capabilityToken: "desktop-cap-token",
+      verifier: () => true,
+    });
     const desktopReady = await hydratePointCloudOriginals(
       { ...raw, point_cloud_lod_url: desktopUrl },
       task,
     );
     expect(desktopReady.point_cloud_lod_url).toBe(desktopUrl);
-    const foreignDesktop = await hydratePointCloudOriginals(
-      {
-        ...raw,
-        point_cloud_lod_url: `yoao-asset://local/tasks/${link}/point-cloud/lod?permit=prm`,
-      },
-      task,
-    );
-    expect(foreignDesktop.point_cloud_lod_url).toBeNull();
+    for (const invalidDesktopUrl of [
+      `yoao-asset://local/tasks/${link}/point-cloud/lod?source_content_id=${task}&source_sha256=${"a".repeat(64)}&permit=prm`,
+      `yoao-asset://evil.com/tasks/${task}/point-cloud/lod?source_content_id=${task}&source_sha256=${"a".repeat(64)}&permit=prm`,
+      `yoao-asset://local/tasks/abc/../${task}/point-cloud/lod?source_content_id=${task}&source_sha256=${"a".repeat(64)}&permit=prm`,
+      `yoao-asset://local/api/v1/tasks/${task}/point-cloud/lod?source_content_id=${task}&source_sha256=${"a".repeat(64)}&permit=prm`,
+      `yoao-asset://local/tasks/${task}/point-cloud/lod?permit=prm`,
+    ]) {
+      const rejected = await hydratePointCloudOriginals(
+        { ...raw, point_cloud_lod_url: invalidDesktopUrl },
+        task,
+      );
+      expect(rejected.point_cloud_lod_url).toBeNull();
+    }
   });
   it("rejects mismatched tasks before identity I/O", async () => {
     await expect(hydratePointCloudOriginals(manifest(), link)).rejects.toThrow("identity_mismatch");

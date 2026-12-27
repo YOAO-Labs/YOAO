@@ -1,3 +1,4 @@
+import { isVerifiedDesktopAssetUrl } from "./assetTransport";
 import type {
   OriginalIdentity,
   PointCloudCameraOut,
@@ -106,12 +107,14 @@ export async function hydratePointCloudOriginals(
   if (pointCloudUrl && typeof lod === "string") {
     if (lod.split("?", 1)[0] === webLodPath) {
       acceptedLodUrl = lod;
-    } else if (/^yoao-asset:/i.test(lod)) {
+    } else if (/^yoao-asset:/i.test(lod) && isVerifiedDesktopAssetUrl(lod)) {
       try {
         const parsed = new URL(lod);
         if (
-          parsed.protocol === "yoao-asset:" &&
-          (parsed.pathname === desktopLodPath || parsed.pathname === webLodPath)
+          parsed.pathname === desktopLodPath &&
+          Boolean(parsed.searchParams.get("source_content_id")) &&
+          Boolean(parsed.searchParams.get("source_sha256")) &&
+          Boolean(parsed.searchParams.get("permit"))
         ) {
           acceptedLodUrl = lod;
         }

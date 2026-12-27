@@ -32,8 +32,13 @@ const queryClient = new QueryClient({
 const unbindAuthQueryCache = bindAuthQueryCache(queryClient);
 const unbindAuthStorage = bindAuthStorage();
 const unbindSettingsHistoryGuard = bindSettingsHistoryGuard();
+let desktopBootstrapCleanup: (() => void) | null = null;
+let hotDisposed = false;
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
+    hotDisposed = true;
+    desktopBootstrapCleanup?.();
+    desktopBootstrapCleanup = null;
     destroyDocumentScrollbars?.();
     unbindAuthQueryCache();
     unbindAuthStorage();
@@ -43,10 +48,20 @@ if (import.meta.hot)
 void initializeErrorReporting();
 
 async function mountApp(): Promise<void> {
+  const bootstrapPromise = bootstrapDesktopAssetTransport()
+    .then((result) => {
+      if (hotDisposed) {
+        result.cleanup();
+      } else {
+        desktopBootstrapCleanup = result.cleanup;
+      }
+      return result;
+    })
+    .catch(() => null);
   let timer: number | undefined;
   try {
     await Promise.race([
-      bootstrapDesktopAssetTransport().catch(() => null),
+      bootstrapPromise,
       new Promise<null>((resolve) => {
         timer = window.setTimeout(() => resolve(null), 1_500);
       }),
@@ -54,6 +69,7 @@ async function mountApp(): Promise<void> {
   } finally {
     if (timer !== undefined) window.clearTimeout(timer);
   }
+  if (hotDisposed) return;
   bootstrapWorkbenchRoute(queryClient);
 
   ReactDOM.createRoot(document.getElementById("root")!).render(

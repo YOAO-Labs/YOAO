@@ -220,4 +220,51 @@ describe("desktopAssetBootstrap", () => {
     stopSync();
     bootstrapped.cleanup();
   });
+
+  it("resyncs an already-running worker when desktop capability resolves late or principal switches", async () => {
+    const origin = window.location.origin;
+    const posted: WorkerAssetAuthorizationMessage[] = [];
+    const fakeWorker = {
+      postMessage: (msg: unknown) => {
+        posted.push(msg as WorkerAssetAuthorizationMessage);
+      },
+    };
+
+    const stopSync = syncWorkerAssetAuthorization(fakeWorker);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ type: "yoao:asset-auth-sync", desktopCapability: null });
+
+    const bridge: DesktopAssetBridgeLike = {
+      getAssetCapability: async () => ({
+        protocol: "yoao-asset:",
+        host: "local",
+        allowedOrigin: origin,
+        rootHandleRevision: 1,
+        capabilityToken: "late-cap-token",
+        sessionId: "desktop-session-late",
+      }),
+    };
+
+    const bootstrapped = await bootstrapDesktopAssetTransport({ bridge, runtimeOrigin: origin });
+    const lastAfterBootstrap = posted[posted.length - 1];
+    expect(lastAfterBootstrap).toMatchObject({
+      type: "yoao:asset-auth-sync",
+      desktopCapability: { capabilityToken: "late-cap-token" },
+    });
+
+    syncAssetTransportPrincipal({ ownerKey: "bob", sessionId: "session-2", rootHandleRevision: 2 });
+    const lastAfterSwitch = posted[posted.length - 1];
+    expect(lastAfterSwitch).toMatchObject({
+      type: "yoao:asset-auth-sync",
+      principal: { ownerKey: "bob", sessionId: "session-2", rootHandleRevision: 2 },
+    });
+
+    bootstrapped.cleanup();
+    const lastAfterCleanup = posted[posted.length - 1];
+    expect(lastAfterCleanup).toMatchObject({
+      type: "yoao:asset-auth-sync",
+      desktopCapability: null,
+    });
+    stopSync();
+  });
 });

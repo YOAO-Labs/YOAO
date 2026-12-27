@@ -164,6 +164,14 @@ export function syncWorkerAssetAuthorization(worker: WorkerMessageTarget): () =>
       clearCaches: event.clearCaches,
     };
     worker.postMessage(revokeMessage);
+    if (
+      event.reason === "desktop_capability_updated" ||
+      event.reason === "desktop_capability_revoked" ||
+      event.reason === "desktop_capability_cleared" ||
+      event.reason === "principal_changed"
+    ) {
+      postCurrentState();
+    }
   });
 }
 

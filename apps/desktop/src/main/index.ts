@@ -230,11 +230,10 @@ async function runDesktopMain(): Promise<void> {
     },
   });
 
-  const assetFixturePath =
-    (smokeCheck ? parseArgValue("--smoke-asset-fixture") : null) ??
-    parseArgValue("--desktop-asset-fixture");
-  if (assetFixturePath) {
-    const rawFixture = JSON.parse(fs.readFileSync(assetFixturePath, "utf8")) as {
+  const smokeAssetFixture =
+    !app.isPackaged && smokeCheck ? parseArgValue("--smoke-asset-fixture") : undefined;
+  if (smokeAssetFixture) {
+    const rawFixture = JSON.parse(fs.readFileSync(smokeAssetFixture, "utf8")) as {
       roots?: Array<{ rootHandle: string; grantRevision: number }>;
       permits?: Array<{
         permitId: string;
@@ -271,7 +270,7 @@ async function runDesktopMain(): Promise<void> {
         sessionId: cap.sessionId,
         rootHandle: p.rootHandle,
         grantRevision: p.grantRevision,
-        expiresAtMs: Date.now() + (p.ttlMs ?? 300_000),
+        expiresAtMs: Date.now() + Math.min(Math.max(p.ttlMs ?? 60_000, 1_000), 300_000),
         contentId: p.contentId,
         sha256: p.sha256,
         sizeBytes: p.sizeBytes,
@@ -536,7 +535,7 @@ async function runDesktopMain(): Promise<void> {
 
   ipcMain.handle(IPC_CHANNELS.revokeFolder, async (event, payload?: { rootHandle?: unknown }) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
-    if (assetFixturePath) {
+    if (smokeAssetFixture) {
       const handle = validateRootHandle(payload?.rootHandle);
       assetProtocol.revokeRootHandle(handle, "smoke_folder_grant_revoked");
       return {

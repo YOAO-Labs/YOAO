@@ -657,13 +657,9 @@ export function registerDesktopAssetCapability(
     ...declaration,
     host: declaration.host.toLowerCase(),
   };
-  const previousRevision = rootHandleRevision;
-  const previousCapability = activeDesktopCapability;
   activeDesktopCapability = normalized;
   rootHandleRevision = normalized.rootHandleRevision;
-  if (previousCapability !== null || previousRevision !== normalized.rootHandleRevision) {
-    bumpGenerationAndInvalidate("desktop_capability_updated", true);
-  }
+  bumpGenerationAndInvalidate("desktop_capability_updated", true);
   return () => {
     if (activeDesktopCapability === normalized) {
       activeDesktopCapability = null;
