@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { useProjectsInfinite, useProjectStats } from "@/hooks/useProjects";
+import { usePermissions } from "@/hooks/usePermissions";
 import type { ProjectResponse } from "@/api/projects";
 import { CreateProjectWizard } from "@/components/projects/LazyCreateProjectWizard";
 import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
@@ -34,6 +35,11 @@ const FILTER_STATUS_MAP: Record<string, DashboardStatus | undefined> = {
 export function AdminProjectsDashboard() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const { isPersonal } = usePermissions();
+  const visibleFilters = useMemo(
+    () => (isPersonal ? FILTERS.filter((item) => item !== "待审核") : FILTERS),
+    [isPersonal],
+  );
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const urlState = useUrlFilterState({
@@ -218,7 +224,7 @@ export function AdminProjectsDashboard() {
             }}
             className="flex-wrap bg-card"
           >
-            {FILTERS.map((option) => (
+            {visibleFilters.map((option) => (
               <SegmentedControlItem className="text-xs" key={option} value={option}>
                 {option}
               </SegmentedControlItem>

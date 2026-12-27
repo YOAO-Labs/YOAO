@@ -6,6 +6,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { listStyles } from "@/components/ui/listStyles";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { usePermissions } from "@/hooks/usePermissions";
 import { projectDisplayType } from "@/utils/projectDisplay";
 import { buildProjectEntryUrl } from "@/utils/workbenchNavigation";
 import { ProjectActionsMenu } from "./ProjectActionsMenu";
@@ -77,6 +78,7 @@ export function ProjectStatus({ status }: { status: string }) {
 }
 
 export function ProjectProgress({ project, canManage }: ProjectIdentityProps) {
+  const { isPersonal } = usePermissions();
   const total = project.total_tasks || 1;
   const completed = Math.round((project.completed_tasks / total) * 100);
   const inProgress = project.in_progress_tasks ?? 0;
@@ -99,10 +101,10 @@ export function ProjectProgress({ project, canManage }: ProjectIdentityProps) {
         inProgressValue={started}
         color="var(--sc-status-info-alt)"
       />
-      {(inProgress > 0 || project.review_tasks > 0) && (
+      {(inProgress > 0 || (!isPersonal && project.review_tasks > 0)) && (
         <div className="mt-1 flex flex-wrap gap-x-2">
           {inProgress > 0 && <span>{inProgress} 进行中</span>}
-          {project.review_tasks > 0 && <span>{project.review_tasks} 待审</span>}
+          {!isPersonal && project.review_tasks > 0 && <span>{project.review_tasks} 待审</span>}
         </div>
       )}
       {canManage && (
@@ -110,15 +112,15 @@ export function ProjectProgress({ project, canManage }: ProjectIdentityProps) {
           {batch?.total ? (
             <div className="mt-1">
               {batch.total} 个批次
-              {batch.assigned ? <> · {batch.assigned} 已分派</> : null}
-              {batch.in_review ? <> · {batch.in_review} 审核中</> : null}
+              {!isPersonal && batch.assigned ? <> · {batch.assigned} 已分派</> : null}
+              {!isPersonal && batch.in_review ? <> · {batch.in_review} 审核中</> : null}
             </div>
           ) : null}
           <Link
             to={`/projects/${project.id}/settings/batches`}
             className="inline-flex min-h-6 items-center rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground"
           >
-            查看批次分派
+            {isPersonal ? "查看批次" : "查看批次分派"}
           </Link>
         </>
       )}
@@ -167,25 +169,28 @@ export function ProjectDirectoryRow({
   returnTo,
   onSettings,
 }: ProjectDirectoryActionProps) {
+  const { isPersonal } = usePermissions();
   return (
     <tr>
       <td>
         <ProjectIdentity project={project} canManage={canManage} />
       </td>
-      <td>
-        <div className="flex items-center gap-2">
-          <UserAvatar
-            size="sm"
-            user={{ name: project.owner_name, avatar_ref: project.owner_avatar_ref }}
-          />
-          <div className="min-w-0 wrap-anywhere">
-            <div className="text-sm">{project.owner_name ?? "—"}</div>
-            <div className="text-xs text-muted-foreground">
-              {(project.member_count ?? 0) > 0 ? `${project.member_count} 名成员` : "暂无成员"}
+      {!isPersonal && (
+        <td>
+          <div className="flex items-center gap-2">
+            <UserAvatar
+              size="sm"
+              user={{ name: project.owner_name, avatar_ref: project.owner_avatar_ref }}
+            />
+            <div className="min-w-0 wrap-anywhere">
+              <div className="text-sm">{project.owner_name ?? "—"}</div>
+              <div className="text-xs text-muted-foreground">
+                {(project.member_count ?? 0) > 0 ? `${project.member_count} 名成员` : "暂无成员"}
+              </div>
             </div>
           </div>
-        </div>
-      </td>
+        </td>
+      )}
       <td>
         <ProjectProgress project={project} canManage={canManage} />
       </td>

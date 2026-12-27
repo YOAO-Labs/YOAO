@@ -3,6 +3,7 @@ import { Card } from "@/components/ui/Card";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { VirtualGridViewport } from "@/components/ui/VirtualGridViewport";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import type { ProjectResponse } from "@/api/projects";
 import {
@@ -40,6 +41,7 @@ export function ProjectGrid({
   onFetchNextPage,
   resetKey,
 }: Props) {
+  const { isPersonal } = usePermissions();
   const scrollElementRef = useRef<HTMLDivElement | null>(null);
   const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
     itemCount: projects.length,
@@ -77,14 +79,16 @@ export function ProjectGrid({
               </div>
               <ProjectProgress project={project} canManage={manage} />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <UserAvatar
-                    size="sm"
-                    user={{ name: project.owner_name, avatar_ref: project.owner_avatar_ref }}
-                  />
-                  <span className="wrap-anywhere">{project.owner_name ?? "—"}</span>
-                  <span className="shrink-0">· {project.member_count ?? 0} 成员</span>
-                </div>
+                {!isPersonal && (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <UserAvatar
+                      size="sm"
+                      user={{ name: project.owner_name, avatar_ref: project.owner_avatar_ref }}
+                    />
+                    <span className="wrap-anywhere">{project.owner_name ?? "—"}</span>
+                    <span className="shrink-0">· {project.member_count ?? 0} 成员</span>
+                  </div>
+                )}
                 <span>截止 {project.due_date ?? "—"}</span>
               </div>
               <div className="mt-auto">

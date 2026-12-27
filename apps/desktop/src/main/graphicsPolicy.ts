@@ -45,8 +45,9 @@ export function getVerifiedChromiumSwitches(
   }
   if (platform === "linux") {
     return [
-      { name: "use-angle", value: "vulkan" },
-      { name: "enable-features", value: "Vulkan,VaapiVideoDecoder" },
+      { name: "use-angle", value: "gl" },
+      { name: "enable-features", value: "Vulkan,VaapiVideoDecodeLinuxGL" },
+      { name: "enable-unsafe-webgpu" },
     ];
   }
   return [];

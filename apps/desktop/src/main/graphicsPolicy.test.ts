@@ -67,8 +67,9 @@ describe("D4a-3 verified GPU switches and crash-loop conservative fallback", () 
       { name: "enable-features", value: "D3D11VideoDecoder,MediaFoundationVideoDecoder" },
     ]);
     expect(getVerifiedChromiumSwitches("linux", "hardware")).toEqual([
-      { name: "use-angle", value: "vulkan" },
-      { name: "enable-features", value: "Vulkan,VaapiVideoDecoder" },
+      { name: "use-angle", value: "gl" },
+      { name: "enable-features", value: "Vulkan,VaapiVideoDecodeLinuxGL" },
+      { name: "enable-unsafe-webgpu" },
     ]);
     const conservative = getVerifiedChromiumSwitches("darwin", "conservative");
     expect(conservative.map((s) => s.name)).toContain("disable-gpu-compositing");

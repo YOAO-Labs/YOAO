@@ -6,6 +6,7 @@ import { Switch as ShadcnSwitch } from "@/components/shadcn/ui/switch";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useUpdateProject } from "@/hooks/useProjects";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
 import { useUnsavedWarning } from "@/hooks/useUnsavedWarning";
 import { cn } from "@/lib/utils";
@@ -44,7 +45,13 @@ function toDraft(project: ProjectResponse): GeneralDraft {
   };
 }
 
-function ProgressOverview({ project }: { project: ProjectResponse }) {
+function ProgressOverview({
+  project,
+  isPersonal,
+}: {
+  project: ProjectResponse;
+  isPersonal: boolean;
+}) {
   const totalTasks = project.total_tasks ?? 0;
   const denom = totalTasks || 1;
   const inProgress = project.in_progress_tasks ?? 0;
@@ -76,7 +83,9 @@ function ProgressOverview({ project }: { project: ProjectResponse }) {
           <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
           <div className="flex flex-wrap gap-1.5">
             <span className={PROGRESS_CHIP_CLASS}>{inProgress} 进行中</span>
-            <span className={PROGRESS_CHIP_CLASS}>{review} 待审核</span>
+            {(!isPersonal || review > 0) && (
+              <span className={PROGRESS_CHIP_CLASS}>{review} 待审核</span>
+            )}
             {project.ai_enabled && (
               <span className={cn(PROGRESS_CHIP_CLASS, "text-status-info")}>
                 {aiCompleted} AI 完成
@@ -98,7 +107,15 @@ export function GeneralSection({
   canChangeOwner?: boolean;
 }) {
   const idPrefix = useId();
+  const { isPersonal } = usePermissions();
   const update = useUpdateProject(project.id);
+  const statusOptions = useMemo(
+    () =>
+      isPersonal && project.status !== "pending_review"
+        ? STATUS_OPTIONS.filter((o) => o.value !== "pending_review")
+        : STATUS_OPTIONS,
+    [isPersonal, project.status],
+  );
   const confirmed = useMemo(() => toDraft(project), [project]);
   const [draft, setDraft] = useState<GeneralDraft>(() => toDraft(project));
   const [localError, setLocalError] = useState("");
@@ -194,7 +211,7 @@ export function GeneralSection({
               value={draft.status}
               onChange={(e) => patch({ status: e.target.value })}
             >
-              {STATUS_OPTIONS.map((o) => (
+              {statusOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -268,13 +285,15 @@ export function GeneralSection({
         />
       </PageSection>
 
-      <ProgressOverview project={project} />
+      <ProgressOverview project={project} isPersonal={isPersonal} />
 
-      <OwnerSection
-        project={project}
-        canTransfer={canChangeOwner}
-        className="border-t border-border pt-6"
-      />
+      {!isPersonal && (
+        <OwnerSection
+          project={project}
+          canTransfer={canChangeOwner}
+          className="border-t border-border pt-6"
+        />
+      )}
 
       <DangerSection project={project} className="border-t border-border pt-6" />
     </div>

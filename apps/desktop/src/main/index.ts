@@ -136,6 +136,7 @@ function assertAuthorizedIpc(
 
 async function runDesktopMain(): Promise<void> {
   const smokeCheck = process.argv.includes("--smoke-check");
+  const smokeShowWindow = process.argv.includes("--smoke-show-window");
   if (!smokeCheck && !app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -214,7 +215,7 @@ async function runDesktopMain(): Promise<void> {
     height: 880,
     minWidth: 960,
     minHeight: 640,
-    show: !smokeCheck,
+    show: !smokeCheck || smokeShowWindow,
     title: "YOAO Personal",
     webPreferences: buildStrictWebPreferences(preloadPath),
   });
@@ -562,16 +563,32 @@ async function runDesktopMain(): Promise<void> {
     return assetProtocol.getTelemetry();
   });
 
-  ipcMain.handle(IPC_CHANNELS.getGraphicsProfile, (event) => {
+  const waitGpuBasicInfo = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        app.getGPUInfo("basic").catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 2000);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+
+  ipcMain.handle(IPC_CHANNELS.getGraphicsProfile, async (event) => {
     assertAuthorizedIpc(event, authorizedOrigin, true);
+    await waitGpuBasicInfo();
     return {
       ...graphicsStore.getProfile(),
       gpuFeatureStatus: app.getGPUFeatureStatus() as unknown as Record<string, string>,
     };
   });
 
-  ipcMain.handle(IPC_CHANNELS.resetGraphicsProfile, (event) => {
+  ipcMain.handle(IPC_CHANNELS.resetGraphicsProfile, async (event) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
+    await waitGpuBasicInfo();
     return {
       ...graphicsStore.resetToHardware(),
       gpuFeatureStatus: app.getGPUFeatureStatus() as unknown as Record<string, string>,

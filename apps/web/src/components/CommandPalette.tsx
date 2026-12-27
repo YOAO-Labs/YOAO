@@ -14,6 +14,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { useGlobalSearch } from "@/hooks/useGlobalSearch";
+import { usePermissions } from "@/hooks/usePermissions";
 import styles from "./CommandPalette.module.css";
 
 interface Props {
@@ -23,11 +24,13 @@ interface Props {
 
 export function CommandPalette({ opener, onClose }: Props) {
   const navigate = useNavigate();
+  const { isPersonal } = usePermissions();
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(true);
   const [query, setQuery] = useState("");
   const { data, isLoading } = useGlobalSearch(open ? query : "");
   const requestClose = () => setOpen(false);
+  const searchLabel = isPersonal ? "搜索项目、任务、数据集" : "搜索项目、任务、数据集、成员";
   const groups = useMemo(
     () => [
       {
@@ -54,17 +57,21 @@ export function CommandPalette({ opener, onClose }: Props) {
           detail: d.data_type,
         })),
       },
-      {
-        label: "成员",
-        avatar: true,
-        rows: data.members.map((m) => ({
-          href: `/users?focus=${m.id}`,
-          name: m.name,
-          detail: `${m.role} · ${m.email}`,
-        })),
-      },
+      ...(isPersonal
+        ? []
+        : [
+            {
+              label: "成员",
+              avatar: true,
+              rows: data.members.map((m) => ({
+                href: `/users?focus=${m.id}`,
+                name: m.name,
+                detail: `${m.role} · ${m.email}`,
+              })),
+            },
+          ]),
     ],
-    [data],
+    [data, isPersonal],
   );
 
   return (
@@ -102,8 +109,8 @@ export function CommandPalette({ opener, onClose }: Props) {
       >
         <CommandInput
           ref={inputRef}
-          aria-label="搜索项目、任务、数据集、成员"
-          placeholder="搜索项目、任务、数据集、成员…"
+          aria-label={searchLabel}
+          placeholder={`${searchLabel}…`}
           className={styles.input}
         />
         <CommandStatus>

@@ -11,6 +11,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useToastStore } from "@/components/ui/Toast";
 import { useProjectPage } from "@/hooks/useProjects";
+import { usePermissions } from "@/hooks/usePermissions";
 import { projectDisplayType } from "@/utils/projectDisplay";
 import { buildProjectEntryUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
 import type { ProjectResponse } from "@/api/projects";
@@ -86,6 +87,7 @@ export function OverviewProjectsSection({
 }: OverviewProjectsSectionProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { isPersonal } = usePermissions();
   const pushToast = useToastStore((s) => s.push);
   const {
     data: projectPage,
@@ -105,14 +107,18 @@ export function OverviewProjectsSection({
       dotClass: "bg-chart-1",
       filterStatus: "in_progress",
     },
-    {
-      key: "pending_review",
-      label: "待审核",
-      count: pendingReview,
-      barClass: "bg-chart-3",
-      dotClass: "bg-chart-3",
-      filterStatus: "pending_review",
-    },
+    ...(!isPersonal || pendingReview > 0
+      ? [
+          {
+            key: "pending_review",
+            label: "待审核",
+            count: pendingReview,
+            barClass: "bg-chart-3",
+            dotClass: "bg-chart-3",
+            filterStatus: "pending_review" as const,
+          },
+        ]
+      : []),
     {
       key: "completed",
       label: "已完成",
@@ -232,7 +238,7 @@ export function OverviewProjectsSection({
               <thead>
                 <tr>
                   <th className="pl-4">项目</th>
-                  <th>负责人</th>
+                  {!isPersonal && <th>负责人</th>}
                   <th>任务进度</th>
                   <th>状态</th>
                   <th className="pr-4 text-right">操作</th>
@@ -280,22 +286,24 @@ export function OverviewProjectsSection({
                           </div>
                         </div>
                       </td>
-                      <td>
-                        <div className="flex min-w-0 items-center gap-2">
-                          <UserAvatar
-                            size="sm"
-                            user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }}
-                          />
-                          <div className="min-w-0">
-                            <div className="max-w-[140px] truncate text-sm">
-                              {p.owner_name ?? "—"}
-                            </div>
-                            <div className="text-xs tabular-nums text-muted-foreground">
-                              {p.member_count} 名成员
+                      {!isPersonal && (
+                        <td>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <UserAvatar
+                              size="sm"
+                              user={{ name: p.owner_name, avatar_ref: p.owner_avatar_ref }}
+                            />
+                            <div className="min-w-0">
+                              <div className="max-w-[140px] truncate text-sm">
+                                {p.owner_name ?? "—"}
+                              </div>
+                              <div className="text-xs tabular-nums text-muted-foreground">
+                                {p.member_count} 名成员
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
+                      )}
                       <td className="min-w-[160px]">
                         <div className="max-w-[200px]">
                           <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />

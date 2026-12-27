@@ -18,6 +18,7 @@ import { TableSkeleton } from "@/components/ui/TableSkeleton";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { cn } from "@/lib/utils";
 import { currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
@@ -225,6 +226,10 @@ function ProjectTable({
   onSettings: (project: ProjectResponse) => void;
   returnTo: string;
 }) {
+  const { isPersonal } = usePermissions();
+  const columns = isPersonal
+    ? PROJECT_COLUMNS.filter((col) => col.label !== "负责人")
+    : PROJECT_COLUMNS;
   const scrollElementRef = useRef<HTMLDivElement | null>(null);
   const { sentinelRef, handleVisibleRange } = useVirtualInfiniteList({
     itemCount: projects.length,
@@ -251,7 +256,7 @@ function ProjectTable({
       <VirtualTableViewport
         items={busy ? [] : projects}
         getItemKey={(project) => project.id}
-        columnCount={PROJECT_COLUMNS.length}
+        columnCount={columns.length}
         estimateSize={56}
         tableAriaLabel="项目表格"
         tableAriaBusy={busy}
@@ -265,16 +270,14 @@ function ProjectTable({
         )}
         header={
           <tr className="border-b border-border">
-            {PROJECT_COLUMNS.map(({ label, className }) => (
+            {columns.map(({ label, className }) => (
               <th key={label} scope="col" className={className}>
                 {label}
               </th>
             ))}
           </tr>
         }
-        empty={
-          busy ? <TableSkeleton rows={skeletonRows} columns={PROJECT_COLUMNS.length} /> : undefined
-        }
+        empty={busy ? <TableSkeleton rows={skeletonRows} columns={columns.length} /> : undefined}
         renderRow={(project) => (
           <ProjectDirectoryRow
             key={project.id}

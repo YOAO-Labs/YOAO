@@ -6,6 +6,7 @@ import { Button } from "@/components/shadcn/ui/button";
 import { Input } from "@/components/shadcn/ui/input";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useDeleteProject } from "@/hooks/useProjects";
 import { FORM_HINT_CLASS, FORM_LABEL_CLASS } from "./settingsPrimitives";
 
@@ -16,6 +17,7 @@ export function DangerSection({
   project: ProjectResponse;
   className?: string;
 }) {
+  const { isPersonal } = usePermissions();
   const inputId = useId();
   const hintId = useId();
   const pushToast = useToastStore((s) => s.push);
@@ -48,13 +50,18 @@ export function DangerSection({
     <>
       <PageSection
         title="危险操作"
-        description="永久移除本项目及关联任务、标注、AI 预测和成员关系，此操作不可撤销。"
+        description={
+          isPersonal
+            ? "永久移除本项目及关联任务、标注与 AI 预测，此操作不可撤销。"
+            : "永久移除本项目及关联任务、标注、AI 预测和成员关系，此操作不可撤销。"
+        }
         hints={[
           {
             kind: "caution",
             label: "查看删除影响范围",
-            content:
-              "不会删除已注册的数据集本体与原始文件，但本项目内产生的所有标注成果、批次记录和质检反馈将被永久清空。",
+            content: isPersonal
+              ? "不会删除已注册的数据集本体与原始文件，但本项目内产生的所有标注成果和批次记录将被永久清空。"
+              : "不会删除已注册的数据集本体与原始文件，但本项目内产生的所有标注成果、批次记录和质检反馈将被永久清空。",
           },
         ]}
         className={className}

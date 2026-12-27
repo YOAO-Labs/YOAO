@@ -8,6 +8,7 @@ import { useAppMotion } from "@/components/motion/MotionRuntimeContext";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useTheme, type Resolved } from "@/hooks/useTheme";
+import { usePermissions } from "@/hooks/usePermissions";
 import type { IconName } from "@/components/ui/Icon";
 import { HistoryNavigation } from "./HistoryNavigation";
 import { useWhatsNewStore } from "./WhatsNewDialog";
@@ -58,6 +59,7 @@ export function TopBar({
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const [searchOpener, setSearchOpener] = useState<HTMLElement | null>(null);
   const { resolved, setTheme } = useTheme();
+  const { isPersonal } = usePermissions();
   const appMotion = useAppMotion();
   const [themeSwap, setThemeSwap] = useState<{
     prev: Resolved;
@@ -212,7 +214,9 @@ export function TopBar({
             <Icon name="search" size={showHamburger ? 16 : 14} />
             {!showHamburger && (
               <>
-                <span className="flex-1 truncate text-left">搜索项目、任务、数据集、成员…</span>
+                <span className="flex-1 truncate text-left">
+                  {isPersonal ? "搜索项目、任务、数据集…" : "搜索项目、任务、数据集、成员…"}
+                </span>
                 <kbd className="inline-flex h-5 items-center rounded border border-border bg-muted px-1.5 font-mono text-xs leading-none">
                   Ctrl/⌘ K
                 </kbd>

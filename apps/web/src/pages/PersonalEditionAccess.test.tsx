@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { RequirePagePermission } from "@/components/routing/RequirePagePermission";
@@ -8,13 +10,17 @@ import {
   getVisibleSystemDestinations,
 } from "@/components/shell/navigation";
 import { getAllowedPagesForEdition } from "@/constants/permissions";
+import { server } from "@/mocks/server";
+import { ProjectDirectorySummary } from "@/pages/Dashboard/ProjectDirectorySummary";
+import { ProjectFilterPanel } from "@/pages/Dashboard/ProjectFilterPanel";
+import { EMPTY_FILTERS } from "@/pages/Dashboard/dashboardUrlState";
 import {
   getProjectSettingsNavigation,
   projectWorkbenchEntries,
 } from "@/pages/Projects/projectSettingsNavigation";
 import { ReviewPage } from "@/pages/Review/ReviewPage";
 import { useAuthStore } from "@/stores/authStore";
-import type { ProjectCapability, ProjectResponse } from "@/api/projects";
+import type { ProjectCapability, ProjectResponse, ProjectStatsResponse } from "@/api/projects";
 
 const personalUser = {
   id: "u-personal",
@@ -164,5 +170,62 @@ describe("D2b personal edition frontend access rules", () => {
 
     const teamWb = projectWorkbenchEntries(project, caps, loc, { isPersonal: false });
     expect(teamWb.map((entry) => entry.role)).toEqual(["annotator", "reviewer"]);
+  });
+
+  it("omits pending-review cards and member filters in personal edition while keeping them in team edition", () => {
+    const stats = {
+      total_data: 40,
+      completed: 12,
+      pending_review: 3,
+      ai_rate: 25,
+    } as ProjectStatsResponse;
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    let usersFetchCount = 0;
+    server.use(
+      http.get("*/api/v1/users", () => {
+        usersFetchCount += 1;
+        return HttpResponse.json([]);
+      }),
+    );
+
+    useAuthStore.setState({ user: personalUser, token: "tok" });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ProjectDirectorySummary stats={stats} />
+        <ProjectFilterPanel
+          open
+          onOpenChange={() => {}}
+          initial={EMPTY_FILTERS}
+          onApply={() => {}}
+          count={0}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("任务总量")).toBeVisible();
+    expect(screen.queryByText("待审核任务")).not.toBeInTheDocument();
+    expect(screen.queryByText("待审核")).not.toBeInTheDocument();
+    expect(screen.queryByText("成员")).not.toBeInTheDocument();
+    expect(usersFetchCount).toBe(0);
+    unmount();
+
+    useAuthStore.setState({ user: teamUser, token: "tok" });
+    render(
+      <QueryClientProvider client={qc}>
+        <ProjectDirectorySummary stats={stats} />
+        <ProjectFilterPanel
+          open
+          onOpenChange={() => {}}
+          initial={EMPTY_FILTERS}
+          onApply={() => {}}
+          count={0}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("待审核任务")).toBeVisible();
+    expect(screen.getByText("待审核")).toBeVisible();
+    expect(screen.getByText("成员")).toBeVisible();
   });
 });

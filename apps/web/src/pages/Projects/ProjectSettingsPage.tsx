@@ -118,7 +118,7 @@ export function ProjectSettingsPage() {
         actions={
           section === "general" ? (
             <>
-              {superAdmin && (
+              {superAdmin && !isPersonal && (
                 <Link
                   to={`/audit?target_type=project&target_id=${project.id}`}
                   title="查看该项目的完整审计时间线"

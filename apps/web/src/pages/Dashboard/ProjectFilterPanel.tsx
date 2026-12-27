@@ -7,6 +7,7 @@ import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Input } from "@/components/shadcn/ui/input";
 import { Button } from "@/components/ui/Button";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useUsers } from "@/hooks/useUsers";
 import { useAuthStore } from "@/stores/authStore";
 import { PROJECT_DATA_TYPES } from "@/constants/toolUnits";
@@ -35,9 +36,13 @@ type Props = {
 
 export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count }: Props) {
   const [draft, setDraft] = useState(initial);
+  const { isPersonal } = usePermissions();
   const currentUser = useAuthStore((state) => state.user);
-  const usersQuery = useUsers();
+  const usersQuery = useUsers(undefined, !isPersonal);
   const users = usersQuery.data ?? [];
+  const statusOptions = isPersonal
+    ? STATUS_OPTIONS.filter((status) => status.value !== "pending_review")
+    : STATUS_OPTIONS;
   const invalidDateRange = Boolean(
     draft.created_from && draft.created_to && draft.created_from > draft.created_to,
   );
@@ -91,7 +96,7 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
             }}
             className="flex-wrap"
           >
-            {STATUS_OPTIONS.map((status) => (
+            {statusOptions.map((status) => (
               <SegmentedControlItem key={status.value} value={status.value}>
                 {status.label}
               </SegmentedControlItem>
@@ -113,53 +118,55 @@ export function ProjectFilterPanel({ open, onOpenChange, initial, onApply, count
             className="w-full"
           />
         </FilterSection>
-        <FilterSection title="成员">
-          <SegmentedControl
-            aria-label="成员范围"
-            value={!draft.member_id ? "all" : draft.member_id === currentUser?.id ? "mine" : null}
-            onValueChange={(next) => {
-              if (next !== null)
-                setDraft({ ...draft, member_id: next === "mine" ? currentUser?.id : undefined });
-            }}
-          >
-            <SegmentedControlItem value="mine" disabled={!currentUser}>
-              我参与的
-            </SegmentedControlItem>
-            <SegmentedControlItem value="all">不限</SegmentedControlItem>
-          </SegmentedControl>
-          <FilterCombobox
-            label="搜索成员"
-            placeholder="搜索成员姓名或邮箱"
-            emptyText="没有匹配成员"
-            options={users.map((user) => ({
-              value: user.id,
-              label: user.name,
-              description: ROLE_LABELS[user.role as keyof typeof ROLE_LABELS] ?? user.role,
-              keywords: [user.email ?? "", user.name],
-            }))}
-            value={draft.member_id ?? null}
-            emptyValue={null}
-            selectedFallbackLabel={draft.member_id ? "指定成员" : undefined}
-            onValueChange={(next) => setDraft({ ...draft, member_id: next ?? undefined })}
-            className="w-full"
-          />
-          {usersQuery.isError && (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-2 rounded-md bg-status-danger-soft p-2.5 text-xs text-status-danger"
+        {!isPersonal && (
+          <FilterSection title="成员">
+            <SegmentedControl
+              aria-label="成员范围"
+              value={!draft.member_id ? "all" : draft.member_id === currentUser?.id ? "mine" : null}
+              onValueChange={(next) => {
+                if (next !== null)
+                  setDraft({ ...draft, member_id: next === "mine" ? currentUser?.id : undefined });
+              }}
             >
-              成员加载失败，已选条件仍保留。
-              <Button size="xs" onClick={() => void usersQuery.refetch()}>
-                重试
-              </Button>
-            </div>
-          )}
-          {usersQuery.isLoading && (
-            <div role="status" className="text-xs text-muted-foreground">
-              加载成员…
-            </div>
-          )}
-        </FilterSection>
+              <SegmentedControlItem value="mine" disabled={!currentUser}>
+                我参与的
+              </SegmentedControlItem>
+              <SegmentedControlItem value="all">不限</SegmentedControlItem>
+            </SegmentedControl>
+            <FilterCombobox
+              label="搜索成员"
+              placeholder="搜索成员姓名或邮箱"
+              emptyText="没有匹配成员"
+              options={users.map((user) => ({
+                value: user.id,
+                label: user.name,
+                description: ROLE_LABELS[user.role as keyof typeof ROLE_LABELS] ?? user.role,
+                keywords: [user.email ?? "", user.name],
+              }))}
+              value={draft.member_id ?? null}
+              emptyValue={null}
+              selectedFallbackLabel={draft.member_id ? "指定成员" : undefined}
+              onValueChange={(next) => setDraft({ ...draft, member_id: next ?? undefined })}
+              className="w-full"
+            />
+            {usersQuery.isError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-md bg-status-danger-soft p-2.5 text-xs text-status-danger"
+              >
+                成员加载失败，已选条件仍保留。
+                <Button size="xs" onClick={() => void usersQuery.refetch()}>
+                  重试
+                </Button>
+              </div>
+            )}
+            {usersQuery.isLoading && (
+              <div role="status" className="text-xs text-muted-foreground">
+                加载成员…
+              </div>
+            )}
+          </FilterSection>
+        )}
         <FilterSection title="创建时间">
           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
             <Input

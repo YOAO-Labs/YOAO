@@ -1,8 +1,10 @@
 import type { ProjectStatsResponse } from "@/api/projects";
 import { Sparkline } from "@/components/ui/Sparkline";
+import { usePermissions } from "@/hooks/usePermissions";
 import { statSeriesHint, statSparkValues, statTrendFromSeries } from "@/utils/projectStatsSeries";
 
 export function ProjectDirectorySummary({ stats }: { stats: ProjectStatsResponse | undefined }) {
+  const { isPersonal } = usePermissions();
   const completionRate = stats?.total_data
     ? Math.round((stats.completed / stats.total_data) * 100)
     : undefined;
@@ -26,19 +28,27 @@ export function ProjectDirectorySummary({ stats }: { stats: ProjectStatsResponse
       series: stats?.ai_rate_series,
       color: "var(--sc-chart-4)",
     },
-    {
-      label: "待审核任务",
-      value: stats?.pending_review.toLocaleString(),
-      series: stats?.pending_review_series,
-      color: "var(--sc-caution)",
-    },
+    ...(isPersonal
+      ? []
+      : [
+          {
+            label: "待审核任务",
+            value: stats?.pending_review.toLocaleString(),
+            series: stats?.pending_review_series,
+            color: "var(--sc-caution)",
+          },
+        ]),
   ];
 
   return (
     <dl
       aria-label="可访问项目的任务概览"
       data-slot="stat-strip"
-      className="mb-3.5 grid grid-cols-2 gap-3 md:grid-cols-4"
+      className={
+        isPersonal
+          ? "mb-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3"
+          : "mb-3.5 grid grid-cols-2 gap-3 md:grid-cols-4"
+      }
     >
       {cards.map(({ label, value, detail, series, color }) => {
         const values = statSparkValues(series);
