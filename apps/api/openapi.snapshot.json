@@ -23803,9 +23803,11 @@
             "enum": [
               "official_unshare_net",
               "official_macos_sandbox",
+              "official_windows_appcontainer",
               "official_restricted_subprocess",
               "third_party_bwrap",
               "third_party_macos_sandbox",
+              "third_party_windows_appcontainer",
               "third_party_runner_container",
               "unavailable"
             ],
@@ -23841,9 +23843,11 @@
             "enum": [
               "official_unshare_net",
               "official_macos_sandbox",
+              "official_windows_appcontainer",
               "official_restricted_subprocess",
               "third_party_bwrap",
               "third_party_macos_sandbox",
+              "third_party_windows_appcontainer",
               "third_party_runner_container",
               "unavailable"
             ],
@@ -66165,9 +66169,11 @@
             "enum": [
               "official_unshare_net",
               "official_macos_sandbox",
+              "official_windows_appcontainer",
               "official_restricted_subprocess",
               "third_party_bwrap",
               "third_party_macos_sandbox",
+              "third_party_windows_appcontainer",
               "third_party_runner_container",
               "unavailable"
             ],

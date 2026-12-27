@@ -73,7 +73,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
         0x5be0cd19,
     ];
     let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(((data.len() + 9 + 63) / 64) * 64);
+    let mut padded = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
     padded.extend_from_slice(data);
     padded.push(0x80);
     while (padded.len() % 64) != 56 {
@@ -81,10 +81,10 @@ pub fn sha256_hex(data: &[u8]) -> String {
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in padded.chunks_exact(64) {
+    for chunk in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -210,10 +210,8 @@ pub fn validate_relative_path_for_os(path: &str, windows_rules: bool) -> Result<
         if parts > 32 || part.is_empty() || part == "." || part == ".." {
             return Err(SafeRootError::new("invalid_relative_path"));
         }
-        if windows_rules {
-            if part.contains(':') || is_windows_reserved_name(part) {
-                return Err(SafeRootError::new("invalid_relative_path"));
-            }
+        if windows_rules && (part.contains(':') || is_windows_reserved_name(part)) {
+            return Err(SafeRootError::new("invalid_relative_path"));
         }
     }
     Ok(path)
@@ -521,10 +519,12 @@ mod imp {
         Ok(st)
     }
 
+    #[allow(clippy::unnecessary_cast)]
     fn stat_identity(st: &libc::stat) -> [u64; 2] {
         [st.st_dev as u64, st.st_ino as u64]
     }
 
+    #[allow(clippy::unnecessary_cast)]
     fn stat_times_ns(st: &libc::stat) -> (i64, i64) {
         let mtime = (st.st_mtime as i64)
             .saturating_mul(1_000_000_000)
@@ -535,6 +535,7 @@ mod imp {
         (mtime, ctime)
     }
 
+    #[allow(clippy::unnecessary_cast)]
     fn stat_observation(st: &libc::stat) -> FileObservation {
         let (mtime_ns, ctime_ns) = stat_times_ns(st);
         FileObservation {
@@ -1015,13 +1016,14 @@ mod imp {
             }
             let st = lstat_at(dir.as_raw_fd(), &name)?;
             let (mtime_ns, _) = stat_times_ns(&st);
+            #[allow(clippy::unnecessary_cast)]
             raw.push((name.clone(), st.st_ino as u64, st.st_mode as u32, mtime_ns));
             if (st.st_mode & libc::S_IFMT) == libc::S_IFDIR {
                 dir_names.push(name);
             }
         }
         drop(reader);
-        raw.sort_by(|a, b| a.cmp(b));
+        raw.sort();
         let digest = browse_snapshot_digest(identity, &raw);
         if let Some(expected_snap) = snapshot {
             if expected_snap != digest {
@@ -1716,7 +1718,7 @@ mod imp {
                 dir_names.push(name);
             }
         }
-        raw.sort_by(|a, b| a.cmp(b));
+        raw.sort();
         let digest = browse_snapshot_digest(identity, &raw);
         if let Some(expected_snap) = snapshot {
             if expected_snap != digest {

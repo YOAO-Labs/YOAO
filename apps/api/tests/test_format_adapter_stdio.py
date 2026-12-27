@@ -367,6 +367,7 @@ async def test_stdio_runner_isolation_fails_closed_without_sandbox(
     )
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_BWRAP", "1")
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_MACOS_SANDBOX", "1")
+    monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_WINDOWS_APPCONTAINER", "1")
     monkeypatch.setenv("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", "1")
     reset_isolation_probe_cache()
     try:
@@ -395,6 +396,9 @@ async def test_stdio_runner_isolation_fails_closed_without_sandbox(
     finally:
         monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_BWRAP", raising=False)
         monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_MACOS_SANDBOX", raising=False)
+        monkeypatch.delenv(
+            "YOAO_FORMAT_ADAPTER_DISABLE_WINDOWS_APPCONTAINER", raising=False
+        )
         monkeypatch.delenv("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", raising=False)
         reset_isolation_probe_cache()
 
@@ -407,10 +411,14 @@ async def test_stdio_runner_third_party_executes_inside_bwrap_when_available(
     if not (
         info_live.third_party_available
         and info_live.third_party_backend
-        in {"third_party_bwrap", "third_party_macos_sandbox"}
+        in {
+            "third_party_bwrap",
+            "third_party_macos_sandbox",
+            "third_party_windows_appcontainer",
+        }
     ):
         pytest.skip(
-            "host does not provide working local sandbox (bwrap or macOS Seatbelt)"
+            "host does not provide working local sandbox (bwrap, macOS Seatbelt, or Windows AppContainer)"
         )
 
     artifacts_dir = tmp_path / "artifacts"
@@ -500,8 +508,10 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
 ):
     _, token = super_admin
     headers = {"Authorization": f"Bearer {token}"}
+    from yoao_inference_contract import os_primitives
+
     ops_dir = tmp_path / "ops"
-    ops_dir.mkdir()
+    os_primitives.ensure_private_state_dir(ops_dir)
     monkeypatch.setenv("PLUGIN_DEPLOY_OPERATIONS_DIR", str(ops_dir))
     monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(ops_dir / "artifacts"))
     from app.config import settings as _app_settings
@@ -688,8 +698,10 @@ async def test_host_runner_delegation_stages_files_in_shared_operations_dir(
     from app.services.mask_formats.stdio_runner import _run_via_host_runner
     from app.services.plugin_deploy_operations import PluginDeployJobStore
 
+    from yoao_inference_contract import os_primitives
+
     ops_dir = tmp_path / "ops"
-    ops_dir.mkdir()
+    os_primitives.ensure_private_state_dir(ops_dir)
     monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(ops_dir))
     monkeypatch.setenv("PLUGIN_DEPLOY_OPERATIONS_DIR", str(ops_dir))
 
@@ -866,3 +878,131 @@ sys.stdout.write(json.dumps({{"type": "end", "summary": {{"item_count": 0}}}}) +
         artifacts_base_dir=artifacts_dir,
     )
     assert items == []
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Windows AppContainer enforcement test"
+)
+@pytest.mark.asyncio
+async def test_stdio_runner_windows_appcontainer_blocks_secrets_writes_and_network(
+    tmp_path: Path, monkeypatch
+):
+    import socket as _socket
+
+    artifacts_dir = tmp_path / "artifacts"
+    artifacts_dir.mkdir()
+    monkeypatch.setenv("FORMAT_ADAPTER_ARTIFACTS_DIR", str(artifacts_dir))
+    secret_file = tmp_path / "host_master.key"
+    secret_file.write_text("TOP-SECRET-WINDOWS-KEY", encoding="utf-8")
+
+    import threading as _threading
+
+    listener = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(0.05)
+    host_port = listener.getsockname()[1]
+    stop_accept = _threading.Event()
+    saw_host_hit = False
+
+    def _accept_loop() -> None:
+        nonlocal saw_host_hit
+        while not stop_accept.is_set():
+            try:
+                conn, _ = listener.accept()
+                conn.close()
+                saw_host_hit = True
+                return
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+
+    bg = _threading.Thread(target=_accept_loop, daemon=True)
+    bg.start()
+
+    probe_adapter = f"""\
+import json, os, pathlib, socket, sys
+
+meta = json.loads(sys.stdin.readline())
+for line in sys.stdin:
+    if line.strip() and json.loads(line)["type"] == "end":
+        break
+
+# 1. Host sibling secret must be blocked (Access Denied)
+try:
+    pathlib.Path({str(secret_file.resolve())!r}).read_text(encoding="utf-8")
+    raise SystemExit("SECRET_LEAKED")
+except PermissionError:
+    pass
+
+# 2. Read-only input dir must reject writes
+input_dir = pathlib.Path(os.environ["YOAO_FORMAT_INPUT_DIR"])
+try:
+    (input_dir / "tamper.txt").write_text("x", encoding="utf-8")
+    raise SystemExit("RO_INPUT_WRITABLE")
+except PermissionError:
+    pass
+
+# 3. Loopback connect to real host listener must be blocked (WSAEACCES 10013 or WFP silent drop TimeoutError/10060)
+s_lo = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s_lo.settimeout(0.8)
+try:
+    s_lo.connect(("127.0.0.1", {host_port}))
+    raise SystemExit("LOOPBACK_LEAKED")
+except TimeoutError:
+    pass
+except OSError as exc:
+    if getattr(exc, "winerror", None) not in (10013, 10060):
+        raise SystemExit(f"UNEXPECTED_LO_ERR:{{exc!r}}")
+finally:
+    s_lo.close()
+
+# 4. External connect must fail immediately with WSAEACCES (10013) due to zero AppContainer capabilities
+s_ext = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s_ext.settimeout(1.0)
+try:
+    s_ext.connect(("1.1.1.1", 80))
+    raise SystemExit("EXTERNAL_LEAKED")
+except OSError as exc:
+    if getattr(exc, "winerror", None) != 10013:
+        raise SystemExit(f"UNEXPECTED_EXT_ERR:{{exc!r}}")
+finally:
+    s_ext.close()
+
+sys.stdout.write(json.dumps({{"type": "end", "summary": {{"item_count": 0}}}}) + "\\n")
+"""
+    try:
+        inst_id, rel, digest = _commit_test_adapter(
+            tmp_path, artifacts_dir, probe_adapter, "win_appcontainer_adversarial"
+        )
+        sample_in = tmp_path / "in.json"
+        sample_in.write_text("[]", encoding="utf-8")
+
+        reset_isolation_probe_cache()
+        info = probe_isolation_environment()
+        assert info.official_backend == "official_windows_appcontainer"
+        assert info.third_party_backend == "third_party_windows_appcontainer"
+        assert info.official_network_isolated is True
+        assert info.third_party_available is True
+
+        items = await run_stdio_parse_import(
+            source_tier="third_party",
+            installation_id=inst_id,
+            artifact_path=rel,
+            artifact_sha256=digest,
+            entrypoint=["python3", "adapter.py"],
+            format_id="win-ac-fmt",
+            media_type="image",
+            staged_local_path=sample_in,
+            staged_sha256=hashlib.sha256(sample_in.read_bytes()).hexdigest(),
+            mapping={},
+            options={},
+            artifacts_base_dir=artifacts_dir,
+        )
+        assert items == []
+        assert saw_host_hit is False
+    finally:
+        stop_accept.set()
+        bg.join(timeout=2.0)
+        listener.close()

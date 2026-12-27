@@ -158,17 +158,14 @@ fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        (meta.permissions().mode() & 0o111) != 0
+        meta.is_file() && (meta.permissions().mode() & 0o111) != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        meta.is_file()
     }
 }
 
@@ -209,7 +206,7 @@ mod tests {
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
-        let found = find_tool("yoao-dummy-tool", &[root.clone()], Some(OsStr::new("")));
+        let found = find_tool("yoao-dummy-tool", std::slice::from_ref(&root), Some(OsStr::new("")));
         assert_eq!(found.as_deref(), Some(tool.as_path()));
         let _ = std::fs::remove_dir_all(&root);
     }

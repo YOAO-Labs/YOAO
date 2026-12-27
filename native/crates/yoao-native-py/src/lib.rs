@@ -282,6 +282,50 @@ fn run_windows_role(
 
 #[cfg(windows)]
 #[pyfunction]
+#[pyo3(signature = (executable, command_line, cwd, read_only_dirs, read_write_dirs, runtime_dirs, env, timeout_ms = 60_000, memory_limit_bytes = 1_073_741_824))]
+#[allow(clippy::too_many_arguments)]
+fn run_windows_appcontainer(
+    py: Python<'_>,
+    executable: PathBuf,
+    command_line: String,
+    cwd: PathBuf,
+    read_only_dirs: Vec<PathBuf>,
+    read_write_dirs: Vec<PathBuf>,
+    runtime_dirs: Vec<PathBuf>,
+    env: BTreeMap<String, String>,
+    timeout_ms: u32,
+    memory_limit_bytes: usize,
+) -> PyResult<(u32, bool)> {
+    let spec = yoao_os::windows_appcontainer::AppContainerSpec {
+        executable,
+        command_line,
+        cwd,
+        read_only_dirs,
+        read_write_dirs,
+        runtime_dirs,
+        env,
+        timeout_ms,
+        memory_limit_bytes,
+    };
+    let outcome = py
+        .allow_threads(|| yoao_os::windows_appcontainer::run_inherited_stdio(&spec))?;
+    Ok((outcome.exit_code, outcome.timed_out))
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn probe_windows_appcontainer(
+    py: Python<'_>,
+    python_exe: PathBuf,
+    runtime_dirs: Vec<PathBuf>,
+) -> (bool, String) {
+    py.allow_threads(|| {
+        yoao_os::windows_appcontainer::probe_windows_appcontainer(&python_exe, &runtime_dirs)
+    })
+}
+
+#[cfg(windows)]
+#[pyfunction]
 fn publish_staged(source: String, destination: String, seal_blob: bool) -> PyResult<()> {
     yoao_os::fs::publish_staged(
         std::path::Path::new(&source),
@@ -734,6 +778,8 @@ fn yoao_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(create_windows_runtime_dir, m)?)?;
         m.add_function(wrap_pyfunction!(create_windows_role_dir, m)?)?;
         m.add_function(wrap_pyfunction!(run_windows_role, m)?)?;
+        m.add_function(wrap_pyfunction!(run_windows_appcontainer, m)?)?;
+        m.add_function(wrap_pyfunction!(probe_windows_appcontainer, m)?)?;
         m.add_function(wrap_pyfunction!(windows_task_pipe, m)?)?;
         m.add_function(wrap_pyfunction!(publish_staged, m)?)?;
     }

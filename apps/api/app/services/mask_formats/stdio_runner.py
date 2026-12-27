@@ -55,9 +55,11 @@ from app.services.format_adapter_artifacts import (
 IsolationBackendKind = Literal[
     "official_unshare_net",
     "official_macos_sandbox",
+    "official_windows_appcontainer",
     "official_restricted_subprocess",
     "third_party_bwrap",
     "third_party_macos_sandbox",
+    "third_party_windows_appcontainer",
     "third_party_runner_container",
     "unavailable",
 ]
@@ -116,13 +118,16 @@ class IsolationEnvironmentInfo:
 _PROBED_UNSHARE_NET: bool | None = None
 _PROBED_BWRAP: bool | None = None
 _PROBED_MACOS_SANDBOX: bool | None = None
+_PROBED_WINDOWS_APPCONTAINER: bool | None = None
 
 
 def reset_isolation_probe_cache() -> None:
     global _PROBED_UNSHARE_NET, _PROBED_BWRAP, _PROBED_MACOS_SANDBOX
+    global _PROBED_WINDOWS_APPCONTAINER
     _PROBED_UNSHARE_NET = None
     _PROBED_BWRAP = None
     _PROBED_MACOS_SANDBOX = None
+    _PROBED_WINDOWS_APPCONTAINER = None
     _reset_shared_macos_sandbox_cache()
 
 
@@ -299,6 +304,50 @@ def _macos_sandbox_args(
         ) from None
 
 
+def _windows_base_python() -> tuple[Path, list[Path]] | None:
+    if os.name != "nt":
+        return None
+    base_dir = Path(os.path.realpath(sys.base_prefix))
+    candidate = base_dir / "python.exe"
+    if candidate.is_file():
+        return candidate, [base_dir]
+    fallback = Path(os.path.realpath(sys.executable))
+    if fallback.is_file():
+        return fallback, [fallback.parent]
+    return None
+
+
+def _probe_windows_appcontainer() -> bool:
+    global _PROBED_WINDOWS_APPCONTAINER
+    if _PROBED_WINDOWS_APPCONTAINER is not None:
+        return _PROBED_WINDOWS_APPCONTAINER
+    if os.name != "nt":
+        _PROBED_WINDOWS_APPCONTAINER = False
+        return False
+    if os.environ.get(
+        "YOAO_FORMAT_ADAPTER_DISABLE_WINDOWS_APPCONTAINER", ""
+    ).strip().lower() in {"1", "true", "yes"}:
+        _PROBED_WINDOWS_APPCONTAINER = False
+        return False
+    base = _windows_base_python()
+    if base is None:
+        _PROBED_WINDOWS_APPCONTAINER = False
+        return False
+    try:
+        import yoao_native
+
+        probe_fn = getattr(yoao_native, "probe_windows_appcontainer", None)
+        if probe_fn is None:
+            _PROBED_WINDOWS_APPCONTAINER = False
+            return False
+        py_exe, runtime_dirs = base
+        ok, _detail = probe_fn(py_exe, runtime_dirs)
+        _PROBED_WINDOWS_APPCONTAINER = bool(ok)
+    except Exception:
+        _PROBED_WINDOWS_APPCONTAINER = False
+    return _PROBED_WINDOWS_APPCONTAINER
+
+
 def _find_online_docker_runner() -> tuple[str, str] | None:
     if os.environ.get("YOAO_FORMAT_ADAPTER_DISABLE_RUNNER", "").strip().lower() in {
         "1",
@@ -329,6 +378,7 @@ def probe_isolation_environment() -> IsolationEnvironmentInfo:
     unshare_ok = _probe_unshare_net()
     bwrap_ok = _probe_bwrap()
     macos_sbx_ok = _probe_macos_sandbox()
+    win_ac_ok = _probe_windows_appcontainer()
     runner = _find_online_docker_runner()
     if unshare_ok:
         official_backend: IsolationBackendKind = "official_unshare_net"
@@ -338,6 +388,9 @@ def probe_isolation_environment() -> IsolationEnvironmentInfo:
         official_network_isolated = True
     elif macos_sbx_ok:
         official_backend = "official_macos_sandbox"
+        official_network_isolated = True
+    elif win_ac_ok:
+        official_backend = "official_windows_appcontainer"
         official_network_isolated = True
     elif runner is not None:
         official_backend = "third_party_runner_container"
@@ -368,13 +421,20 @@ def probe_isolation_environment() -> IsolationEnvironmentInfo:
             third_party_backend="third_party_macos_sandbox",
             third_party_available=True,
         )
+    if win_ac_ok:
+        return IsolationEnvironmentInfo(
+            official_backend=official_backend,
+            official_network_isolated=official_network_isolated,
+            third_party_backend="third_party_windows_appcontainer",
+            third_party_available=True,
+        )
     return IsolationEnvironmentInfo(
         official_backend=official_backend,
         official_network_isolated=official_network_isolated,
         third_party_backend="unavailable",
         third_party_available=False,
         third_party_unavailable_reason=(
-            "格式插件需要受控无网隔离环境（unshare/bwrap/macOS 沙箱或在线宿主 Runner 容器均不可用），"
+            "格式插件需要受控无网隔离环境（unshare/bwrap/macOS 沙箱/Windows AppContainer 或在线宿主 Runner 容器均不可用），"
             "宿主已拒绝降级为裸进程执行。"
         ),
     )
@@ -382,6 +442,10 @@ def probe_isolation_environment() -> IsolationEnvironmentInfo:
 
 def _resolve_entrypoint_executable(head: str) -> Path:
     if head in {"python", "python3"}:
+        if os.name == "nt":
+            base = _windows_base_python()
+            if base is not None:
+                return base[0]
         return Path(os.path.realpath(sys.executable))
     found = shutil.which(head)
     if not found:
@@ -541,6 +605,326 @@ def _safe_output_handle_path(output_dir: Path, handle: str) -> Path:
     return resolved
 
 
+def _build_windows_adapter_env(
+    *,
+    package_dir: str,
+    input_dir: str,
+    output_dir: str,
+    resolved_exe: Path,
+) -> dict[str, str]:
+    sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    path_parts = [str(resolved_exe.parent), f"{sys_root}\\System32"]
+    return {
+        "PATH": os.pathsep.join(dict.fromkeys(path_parts)),
+        "SYSTEMROOT": sys_root,
+        "WINDIR": sys_root,
+        "HOME": output_dir,
+        "USERPROFILE": output_dir,
+        "TEMP": output_dir,
+        "TMP": output_dir,
+        "TMPDIR": output_dir,
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONUNBUFFERED": "1",
+        "NODE_NO_WARNINGS": "1",
+        "YOAO_FORMAT_PROTOCOL": FORMAT_ADAPTER_PROTOCOL_STDIO_V1,
+        "YOAO_FORMAT_PACKAGE_DIR": package_dir,
+        "YOAO_FORMAT_INPUT_DIR": input_dir,
+        "YOAO_FORMAT_OUTPUT_DIR": output_dir,
+    }
+
+
+def _prepare_windows_appcontainer_command(
+    *,
+    package_dir: Path,
+    input_dir: Path,
+    output_dir: Path,
+    resolved_exe: Path,
+    validated: list[str],
+    is_node: bool,
+    timeout_seconds: float,
+) -> tuple[list[str], dict[str, str], Path]:
+    real_pkg = Path(os.path.realpath(package_dir))
+    real_in = Path(os.path.realpath(input_dir))
+    real_out = Path(os.path.realpath(output_dir))
+    real_exe = Path(os.path.realpath(resolved_exe))
+
+    runtime_dirs: list[str] = []
+    if validated[0] in {"python", "python3"}:
+        base = _windows_base_python()
+        if base is not None:
+            runtime_dirs = [str(d) for d in base[1]]
+    if not runtime_dirs:
+        runtime_dirs = [str(real_exe.parent)]
+
+    adapter_env = _build_windows_adapter_env(
+        package_dir=str(real_pkg),
+        input_dir=str(real_in),
+        output_dir=str(real_out),
+        resolved_exe=real_exe,
+    )
+    adapter_argv = [str(real_exe)]
+    if validated[0] in {"python", "python3"}:
+        adapter_argv.extend(["-IB", "-X", "utf8"])
+    adapter_argv.extend(validated[1:])
+
+    spec_path = real_out.parent / "win-ac-spec.json"
+    spec_payload = {
+        "executable": str(real_exe),
+        "command_line": subprocess.list2cmdline(adapter_argv),
+        "cwd": str(real_pkg),
+        "read_only_dirs": [str(real_pkg), str(real_in)],
+        "read_write_dirs": [str(real_out)],
+        "runtime_dirs": runtime_dirs,
+        "env": adapter_env,
+        "timeout_ms": max(1_000, int(timeout_seconds * 1000)),
+        "memory_limit_bytes": 0 if is_node else 1024 * 1024 * 1024,
+    }
+    spec_path.write_text(json.dumps(spec_payload, ensure_ascii=False), encoding="utf-8")
+    launcher = Path(__file__).with_name("_win_appcontainer_launcher.py")
+    launcher_env = dict(os.environ)
+    launcher_env["PYTHONUTF8"] = "1"
+    launcher_env["PYTHONUNBUFFERED"] = "1"
+    return (
+        [sys.executable, "-B", "-X", "utf8", str(launcher), str(spec_path)],
+        launcher_env,
+        real_pkg,
+    )
+
+
+def _read_bounded_stderr_sync(stream) -> str:
+    if stream is None:
+        return ""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = stream.read(4096)
+        if not chunk:
+            break
+        if total < MAX_STDIO_STDERR_BYTES:
+            keep = chunk[: MAX_STDIO_STDERR_BYTES - total]
+            chunks.append(keep)
+            total += len(keep)
+    return b"".join(chunks).decode("utf-8", errors="replace").strip()
+
+
+def _read_ndjson_lines_sync(stream) -> Iterable[bytes]:
+    while True:
+        line = stream.readline(MAX_STDIO_RECORD_BYTES + 2)
+        if not line:
+            break
+        if len(line) > MAX_STDIO_RECORD_BYTES:
+            raise StdioFormatAdapterError(
+                "format_adapter_budget_exceeded",
+                f"单条 stdio NDJSON 记录超过 {MAX_STDIO_RECORD_BYTES} 字节上限。",
+                status_code=422,
+            )
+        yield line
+
+
+def _run_windows_popen_parse_import(
+    *,
+    cmd: list[str],
+    env: dict[str, str],
+    cwd: Path,
+    stdin_payload: str,
+    timeout_seconds: float,
+) -> list[FormatAdapterParsedItem]:
+    import threading
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(cwd),
+        env=env,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+    )
+    assert (
+        proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    )
+    stderr_box: list[str] = [""]
+
+    def _drain_err() -> None:
+        stderr_box[0] = _read_bounded_stderr_sync(proc.stderr)
+
+    err_thread = threading.Thread(target=_drain_err, daemon=True)
+    err_thread.start()
+
+    def _feed_in() -> None:
+        try:
+            proc.stdin.write(stdin_payload.encode("utf-8"))
+            proc.stdin.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    in_thread = threading.Thread(target=_feed_in, daemon=True)
+    in_thread.start()
+
+    try:
+        items = _parse_import_stdout_lines(_read_ndjson_lines_sync(proc.stdout))
+        try:
+            rc = proc.wait(timeout=max(5.0, timeout_seconds + 5.0))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            err_thread.join(timeout=2.0)
+            raise StdioFormatAdapterError(
+                "format_adapter_timeout",
+                f"格式插件解析超时（>{int(timeout_seconds)}s），已终止子进程。",
+                status_code=504,
+                stderr_excerpt=stderr_box[0],
+            ) from None
+        in_thread.join(timeout=2.0)
+        err_thread.join(timeout=2.0)
+        if rc == 124:
+            raise StdioFormatAdapterError(
+                "format_adapter_timeout",
+                f"格式插件解析超时（>{int(timeout_seconds)}s），已终止子进程。",
+                status_code=504,
+                stderr_excerpt=stderr_box[0],
+            )
+        if rc != 0:
+            raise StdioFormatAdapterError(
+                "format_adapter_process_failed",
+                f"格式插件进程异常退出（exit={rc}）：{stderr_box[0][:400]}",
+                status_code=502,
+                stderr_excerpt=stderr_box[0],
+            )
+        return items
+    except StdioFormatAdapterError:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        err_thread.join(timeout=2.0)
+        if proc.returncode == 124:
+            raise StdioFormatAdapterError(
+                "format_adapter_timeout",
+                f"格式插件解析超时（>{int(timeout_seconds)}s），已终止子进程。",
+                status_code=504,
+                stderr_excerpt=stderr_box[0],
+            ) from None
+        raise
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def _run_windows_popen_render_export(
+    *,
+    cmd: list[str],
+    env: dict[str, str],
+    cwd: Path,
+    stdin_lines: list[str],
+    assembler: _ExportStreamAssembler,
+    temp_root: Path,
+    timeout_seconds: float,
+) -> StagedExportOutput:
+    import threading
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(cwd),
+        env=env,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+    )
+    assert (
+        proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    )
+    stderr_box: list[str] = [""]
+
+    def _drain_err() -> None:
+        stderr_box[0] = _read_bounded_stderr_sync(proc.stderr)
+
+    err_thread = threading.Thread(target=_drain_err, daemon=True)
+    err_thread.start()
+
+    def _feed_in() -> None:
+        try:
+            for line in stdin_lines:
+                proc.stdin.write(line.encode("utf-8"))
+            proc.stdin.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    in_thread = threading.Thread(target=_feed_in, daemon=True)
+    in_thread.start()
+
+    try:
+        for raw_line in _read_ndjson_lines_sync(proc.stdout):
+            if not raw_line.strip():
+                continue
+            assembler.consume_frame(_parse_ndjson_frame(raw_line))
+        try:
+            rc = proc.wait(timeout=max(5.0, timeout_seconds + 5.0))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            err_thread.join(timeout=2.0)
+            raise StdioFormatAdapterError(
+                "format_adapter_timeout",
+                f"格式插件导出超时（>{int(timeout_seconds)}s），已终止子进程并丢弃未完成导出。",
+                status_code=504,
+                stderr_excerpt=stderr_box[0],
+            ) from None
+        in_thread.join(timeout=2.0)
+        err_thread.join(timeout=2.0)
+        if rc == 124:
+            raise StdioFormatAdapterError(
+                "format_adapter_timeout",
+                f"格式插件导出超时（>{int(timeout_seconds)}s），已终止子进程并丢弃未完成导出。",
+                status_code=504,
+                stderr_excerpt=stderr_box[0],
+            )
+        if rc != 0:
+            raise StdioFormatAdapterError(
+                "format_adapter_process_failed",
+                f"格式插件导出进程异常退出（exit={rc}）：{stderr_box[0][:400]}",
+                status_code=502,
+                stderr_excerpt=stderr_box[0],
+            )
+        return assembler.finalize(temp_root)
+    except StdioFormatAdapterError:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        err_thread.join(timeout=2.0)
+        if proc.returncode == 124:
+            raise StdioFormatAdapterError(
+                "format_adapter_timeout",
+                f"格式插件导出超时（>{int(timeout_seconds)}s），已终止子进程并丢弃未完成导出。",
+                status_code=504,
+                stderr_excerpt=stderr_box[0],
+            ) from None
+        raise
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
 def _prepare_command_and_env(
     *,
     source_tier: Literal["official", "third_party"],
@@ -548,6 +932,7 @@ def _prepare_command_and_env(
     input_dir: Path,
     output_dir: Path,
     entrypoint: Sequence[str],
+    timeout_seconds: float = DEFAULT_STDIO_TIMEOUT_SECONDS,
 ) -> tuple[list[str], dict[str, str], Path, bool]:
     validated = validate_entrypoint(list(entrypoint))
     resolved_exe = _resolve_entrypoint_executable(validated[0])
@@ -603,9 +988,20 @@ def _prepare_command_and_env(
                 argv=[str(resolved_exe), *validated[1:]],
             )
             return sbx_cmd, env, real_pkg, is_node
+        if env_info.official_backend == "official_windows_appcontainer":
+            cmd, env, cwd = _prepare_windows_appcontainer_command(
+                package_dir=package_dir,
+                input_dir=input_dir,
+                output_dir=output_dir,
+                resolved_exe=resolved_exe,
+                validated=validated,
+                is_node=is_node,
+                timeout_seconds=timeout_seconds,
+            )
+            return cmd, env, cwd, is_node
         raise StdioFormatAdapterError(
             "format_adapter_isolation_unavailable",
-            "官方格式插件需要无网隔离环境（unshare/bwrap/macOS 沙箱或宿主 Runner 均不可用），拒绝裸进程执行。",
+            "官方格式插件需要无网隔离环境（unshare/bwrap/macOS 沙箱/Windows AppContainer 或宿主 Runner 均不可用），拒绝裸进程执行。",
             status_code=503,
         )
 
@@ -649,6 +1045,17 @@ def _prepare_command_and_env(
             argv=[str(resolved_exe), *validated[1:]],
         )
         return sbx_cmd, env, real_pkg, is_node
+    if env_info.third_party_backend == "third_party_windows_appcontainer":
+        cmd, env, cwd = _prepare_windows_appcontainer_command(
+            package_dir=package_dir,
+            input_dir=input_dir,
+            output_dir=output_dir,
+            resolved_exe=resolved_exe,
+            validated=validated,
+            is_node=is_node,
+            timeout_seconds=timeout_seconds,
+        )
+        return cmd, env, cwd, is_node
 
     raise StdioFormatAdapterError(
         "format_adapter_isolation_unavailable",
@@ -792,7 +1199,25 @@ async def _run_via_host_runner(
                 pass
             raise
     finally:
-        shutil.rmtree(run_root, ignore_errors=True)
+        _rmtree_force(run_root)
+
+
+def _rmtree_force(path: Path) -> None:
+    def _on_exc(func, target, _exc):
+        try:
+            os.chmod(target, 0o700)
+            func(target)
+        except OSError:
+            pass
+
+    if not path.exists():
+        return
+    try:
+        shutil.rmtree(path, onexc=_on_exc)
+    except TypeError:
+        shutil.rmtree(path, onerror=_on_exc)
+    except OSError:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _parse_import_stdout_lines(
@@ -876,7 +1301,7 @@ class StagedExportOutput:
     media_refs: list[FormatAdapterExportMediaRef]
 
     def cleanup(self) -> None:
-        shutil.rmtree(self.temp_root, ignore_errors=True)
+        _rmtree_force(self.temp_root)
 
 
 class _ExportStreamAssembler:
@@ -1171,17 +1596,22 @@ async def run_stdio_parse_import(
 
     with tempfile.TemporaryDirectory(prefix="yoao-fa-imp-") as tmp_str:
         tmp_root = Path(tmp_str)
-        os.chmod(tmp_root, 0o700)
         input_dir = tmp_root / "input"
         output_dir = tmp_root / "output"
-        input_dir.mkdir(mode=0o700)
-        output_dir.mkdir(mode=0o700)
+        if os.name == "nt":
+            input_dir.mkdir()
+            output_dir.mkdir()
+        else:
+            os.chmod(tmp_root, 0o700)
+            input_dir.mkdir(mode=0o700)
+            output_dir.mkdir(mode=0o700)
         dest_input = input_dir / input_handle
         shutil.copy2(staged_local_path, dest_input)
-        try:
-            os.chmod(dest_input, 0o444)
-        except OSError:
-            pass
+        if os.name != "nt":
+            try:
+                os.chmod(dest_input, 0o444)
+            except OSError:
+                pass
 
         meta_frame = {
             "type": "meta",
@@ -1234,7 +1664,17 @@ async def run_stdio_parse_import(
             input_dir=input_dir,
             output_dir=output_dir,
             entrypoint=entrypoint,
+            timeout_seconds=timeout_seconds,
         )
+        if os.name == "nt":
+            return await asyncio.to_thread(
+                _run_windows_popen_parse_import,
+                cmd=cmd,
+                env=env,
+                cwd=cwd,
+                stdin_payload=stdin_payload,
+                timeout_seconds=timeout_seconds,
+            )
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
@@ -1390,13 +1830,18 @@ async def run_stdio_render_export(
         ) from None
 
     temp_root = Path(tempfile.mkdtemp(prefix="yoao-fa-exp-"))
-    os.chmod(temp_root, 0o700)
     input_dir = temp_root / "input"
     output_dir = temp_root / "output"
     staged_dir = temp_root / "staged"
-    input_dir.mkdir(mode=0o700)
-    output_dir.mkdir(mode=0o700)
-    staged_dir.mkdir(mode=0o700)
+    if os.name == "nt":
+        input_dir.mkdir()
+        output_dir.mkdir()
+        staged_dir.mkdir()
+    else:
+        os.chmod(temp_root, 0o700)
+        input_dir.mkdir(mode=0o700)
+        output_dir.mkdir(mode=0o700)
+        staged_dir.mkdir(mode=0o700)
     assembler = _ExportStreamAssembler(staged_dir=staged_dir, output_dir=output_dir)
 
     meta_frame = {
@@ -1459,7 +1904,19 @@ async def run_stdio_render_export(
             input_dir=input_dir,
             output_dir=output_dir,
             entrypoint=entrypoint,
+            timeout_seconds=timeout_seconds,
         )
+        if os.name == "nt":
+            return await asyncio.to_thread(
+                _run_windows_popen_render_export,
+                cmd=cmd,
+                env=env,
+                cwd=cwd,
+                stdin_lines=list(_iter_stdin_lines()),
+                assembler=assembler,
+                temp_root=temp_root,
+                timeout_seconds=timeout_seconds,
+            )
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
@@ -1546,5 +2003,5 @@ async def run_stdio_render_export(
             _kill_process_group(proc)
     except BaseException:
         assembler.close_open_handles()
-        shutil.rmtree(temp_root, ignore_errors=True)
+        _rmtree_force(temp_root)
         raise

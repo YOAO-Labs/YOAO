@@ -688,6 +688,7 @@ def official_stdio_test_sandbox(monkeypatch):
         input_dir,
         output_dir,
         entrypoint,
+        **kwargs,
     ):
         if source_tier != "official":
             return orig_prepare(
@@ -696,6 +697,7 @@ def official_stdio_test_sandbox(monkeypatch):
                 input_dir=input_dir,
                 output_dir=output_dir,
                 entrypoint=entrypoint,
+                **kwargs,
             )
         validated = validate_entrypoint(list(entrypoint))
         resolved_exe = stdio_runner._resolve_entrypoint_executable(validated[0])
