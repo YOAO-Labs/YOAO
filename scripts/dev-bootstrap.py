@@ -1026,19 +1026,6 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_python:
         uv_bin = _which("uv", env)
         assert uv_bin is not None
-        _run(
-            [
-                uv_bin,
-                "run",
-                "--no-project",
-                "--python",
-                ">=3.11",
-                "--",
-                "python",
-                str(REPO_ROOT / "scripts" / "ci" / "fetch-python-artifacts.py"),
-            ],
-            env=env,
-        )
         api_venv = REPO_ROOT / "apps" / "api" / ".venv"
         sdk_venv = REPO_ROOT / "packages" / "python-sdk" / ".venv"
         _run(
