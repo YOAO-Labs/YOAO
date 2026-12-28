@@ -504,7 +504,9 @@ test.describe("project-scoped employee roles", () => {
     await seed.injectToken(page, data.employee_email);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dashboard");
-    await expect(page.locator('a[href="/dashboard?mode=annotate"]')).toBeVisible({
+    await expect(
+      page.locator('a[data-sidebar="menu-sub-button"][href="/dashboard?mode=annotate"]'),
+    ).toBeVisible({
       timeout: 20_000,
     });
 
@@ -515,7 +517,7 @@ test.describe("project-scoped employee roles", () => {
     await expect(page.getByText(names.b, { exact: true })).toHaveCount(0);
     await expect(page.getByText(names.c, { exact: true })).toHaveCount(0);
 
-    await page.locator('a[href="/dashboard?mode=review"]').click();
+    await page.locator('a[data-sidebar="menu-sub-button"][href="/dashboard?mode=review"]').click();
     await expect(page).toHaveURL(/\/dashboard\?mode=review/);
     await expect(page.getByText(names.b, { exact: true })).toBeVisible({
       timeout: 20_000,
