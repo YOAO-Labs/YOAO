@@ -52,6 +52,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- Linux 个人桌面版 `.AppImage` 启用自动化 GPG 分离签名与验签闭环（Ed25519 发布公钥存放在 `apps/desktop/packaging/keys/yoao-release-signing-key.asc`，指纹 `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`），打包产物随附 `.AppImage.asc` 与 `YOAO-RELEASE-KEY.asc` 并在 CI 中以干净密钥环完成 `gpg --verify` 与 `releaseEligible=true` 门禁。
 - 个人桌面版在「插件市场」与「训练队列」页面接入远端 GPU 计算状态区（`DesktopRemoteComputeSection`）：直接展示已配对远端目标机、管理 SSH 与数据授权分离状态、主机指纹变更停用告警、实时传输进度与数据集缓存命中、唤醒恢复结果，以及休眠/退出前离线续行影响评估。
 - 个人桌面版前端接入 Electron 原生桥接闭环：支持经原生菜单或「登记目录」弹窗动态授权、重新定位与撤销本机文件夹（全程仅传递不透明句柄，不向页面暴露磁盘路径），经菜单或账户菜单查看脱敏运行诊断、图形模式重置、HTTPS 更新源检查与卸载数据保护说明；工作台与设置页同步接入窗口失焦/原生对话框/系统挂起清键及关闭退出未保存拦截。
 - 个人桌面版（`apps/desktop`）补齐三端自包含整包运行时装配、打包合规门禁与更新/卸载 IPC 闭环：支持打包时自动装配并重定位 PostgreSQL 16、strip 后 RustFS 1.1.0、Valkey 9.2.2（Linux/macOS）或 Garnet + 私有 .NET（Windows）、LGPL FFmpeg、`libvips`、CC0 sRGB ICC 与独立 CPython 3.12 运行时；首次启动自动完成主密钥/角色凭据初始化、PostgreSQL 建库与 14 服务受管拉起，并在主进程接入系统验签、HTTPS 更新清单校验与保护授权原图的安全卸载接口。
