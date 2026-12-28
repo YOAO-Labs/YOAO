@@ -28,7 +28,7 @@ on:
         default: false
         type: boolean
       bundle_runtime:
-        description: "Assemble and embed full self-contained backend runtime (PG16, RustFS, Valkey/Garnet, Python, LGPL FFmpeg, libvips)"
+        description: "Embed the backend runtime (PG16, Valkey/Garnet, Python, LGPL FFmpeg, libvips)"
         required: false
         default: true
         type: boolean
@@ -206,7 +206,7 @@ jobs:
           pnpm --filter @yoao/desktop typecheck
           pnpm --filter @yoao/desktop test
           pnpm --filter @yoao/desktop build
-      - name: Assemble self-contained runtime bundle
+      - name: Assemble desktop runtime bundle
         if: ${{ inputs.bundle_runtime != false }}
         shell: bash
         env:

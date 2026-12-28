@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -6,7 +5,6 @@ import {
   buildThirdPartyNotices,
   copyTree,
   desktopDir,
-  hasCommand,
   hasFlag,
   inspectFfmpegLicense,
   parseArg,
@@ -23,7 +21,6 @@ const outDir = path.resolve(
 const strictRelease = hasFlag("--strict-release");
 
 const postgresDir = parseArg("--postgres-dir");
-const rustfsBin = parseArg("--rustfs-bin");
 const queueBin = parseArg("--queue-bin");
 const dotnetDir = parseArg("--dotnet-dir");
 const pythonDir = parseArg("--python-dir");
@@ -33,7 +30,6 @@ const ffprobeBin = parseArg("--ffprobe-bin");
 const libvipsDir = parseArg("--libvips-dir");
 const iccFile = parseArg("--icc-file", path.join(desktopDir, "assets", "icc", "sRGB-CC0.icc"));
 const opsDir = parseArg("--ops-dir", path.join(repoRoot, "scripts", "ops"));
-const stripRustfs = hasFlag("--strip-rustfs");
 
 function exeName(base) {
   return platform === "win32" ? `${base}.exe` : base;
@@ -51,11 +47,6 @@ function registerFileComponent(key, srcPath, relDst, license, opts = {}) {
   fs.copyFileSync(srcPath, dstPath);
   if (platform !== "win32" && opts.executable) {
     fs.chmodSync(dstPath, 0o755);
-  }
-  if (opts.strip && platform !== "win32" && hasCommand("strip")) {
-    try {
-      execFileSync("strip", [dstPath], { stdio: "ignore" });
-    } catch {}
   }
   const reloc = opts.auditRelocatable
     ? auditBinaryRelocatability(dstPath, platform)
@@ -97,26 +88,6 @@ if (postgresDir && fs.existsSync(postgresDir)) {
   }
 } else {
   blockers.push("missing_postgres_bundle");
-}
-
-if (rustfsBin && fs.existsSync(rustfsBin)) {
-  const dst = registerFileComponent(
-    "rustfs",
-    rustfsBin,
-    path.join("infra", "rustfs", exeName("rustfs")),
-    "Apache-2.0",
-    { executable: true, strip: stripRustfs, auditRelocatable: true },
-  );
-  if (platform !== "win32" && hasCommand("file")) {
-    try {
-      const desc = execFileSync("file", [dst], { encoding: "utf8" });
-      if (/with debug_info|not stripped/i.test(desc)) {
-        blockers.push("rustfs_binary_contains_debug_symbols");
-      }
-    } catch {}
-  }
-} else {
-  blockers.push("missing_rustfs_bundle");
 }
 
 if (queueBin && fs.existsSync(queueBin)) {

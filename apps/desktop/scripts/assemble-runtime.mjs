@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  auditBinaryRelocatability,
   buildThirdPartyNotices,
   copyTree,
   desktopDir,
@@ -433,51 +432,6 @@ try {
       license: "PostgreSQL License",
       relocatable: pgReloc.ok,
       relocatedLibCount: pgReloc.copiedCount,
-    };
-  }
-
-  const explicitRustfs = parseArg("--rustfs-bin", process.env.YOAO_RUSTFS_BIN);
-  const localRustfs = path.join(os.homedir(), ".local/share/yoao-dev-infra/bin", exeName("rustfs"));
-  let rustfsSrc = explicitRustfs && fs.existsSync(explicitRustfs) ? explicitRustfs : null;
-  if (!rustfsSrc && fs.existsSync(localRustfs)) {
-    rustfsSrc = localRustfs;
-  }
-  if (!rustfsSrc && platformSources.rustfs?.url) {
-    const zipPath = ensureDownloaded("rustfs", platformSources.rustfs);
-    const extractDir = path.join(workTmp, "rustfs");
-    extractArchive(zipPath, extractDir);
-    rustfsSrc = findFileRecursive(extractDir, (n) => n === exeName("rustfs"));
-  }
-  if (!rustfsSrc) {
-    blockers.push("missing_rustfs_binary");
-  } else {
-    console.error(`[assemble-runtime] Staging RustFS from ${rustfsSrc}`);
-    const rustfsDst = path.join(outDir, "infra", "rustfs", exeName("rustfs"));
-    fs.mkdirSync(path.dirname(rustfsDst), { recursive: true });
-    fs.copyFileSync(fs.realpathSync(rustfsSrc), rustfsDst);
-    if (platform !== "win32") {
-      fs.chmodSync(rustfsDst, 0o755);
-      if (platformSources.rustfs?.strip && hasCommand("strip")) {
-        try {
-          execFileSync("strip", [rustfsDst], { stdio: "ignore" });
-        } catch {}
-      }
-      if (platform === "darwin" && hasCommand("codesign")) {
-        execFileSync("codesign", ["-f", "-s", "-", rustfsDst], { stdio: "ignore" });
-      }
-    }
-    const reloc = auditBinaryRelocatability(rustfsDst, platform);
-    if (!reloc.relocatable) {
-      blockers.push(...reloc.issues.map((i) => `rustfs:${i}`));
-    }
-    components.rustfs = {
-      name: "rustfs",
-      version: platformSources.rustfs.version,
-      relativePath: path.join("infra", "rustfs", exeName("rustfs")),
-      sha256: sha256File(rustfsDst),
-      sizeBytes: fs.statSync(rustfsDst).size,
-      license: "Apache-2.0",
-      relocatable: reloc.relocatable,
     };
   }
 

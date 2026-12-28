@@ -302,7 +302,6 @@ export function buildThirdPartyNotices(platform, runtimeManifest = null) {
     "- YOAO Personal / yoao-host: Repository LICENSE",
     "- sRGB-CC0.icc: CC0 1.0 Universal (Public Domain Dedication)",
     "- PostgreSQL 16: PostgreSQL License (when bundled)",
-    "- RustFS 1.1.0: Apache License 2.0 (when bundled)",
     platform === "win32"
       ? "- Microsoft Garnet: MIT License + .NET Runtime redistribution terms (when bundled)"
       : "- Valkey 9: BSD-3-Clause License (when bundled)",

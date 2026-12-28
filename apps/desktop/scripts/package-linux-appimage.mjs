@@ -165,7 +165,6 @@ fs.writeFileSync(
         icc: "CC0-1.0",
         postgresql: "PostgreSQL License",
         valkey: "BSD-3-Clause",
-        rustfs: "Apache-2.0",
       },
     },
     null,

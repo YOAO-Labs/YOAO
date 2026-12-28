@@ -166,7 +166,6 @@ fs.writeFileSync(
         yoao: "Repository LICENSE",
         icc: "CC0-1.0",
         postgresql: "PostgreSQL License",
-        rustfs: "Apache-2.0",
         garnet: "MIT + Microsoft .NET Runtime",
       },
     },
