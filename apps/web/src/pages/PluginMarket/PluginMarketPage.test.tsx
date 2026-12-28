@@ -215,6 +215,14 @@ describe("PluginMarketPage", () => {
       requires_inspection: false,
       jobs: [],
     });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [],
+      checked_at: null,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "checkUpstreamUpdates").mockResolvedValue({
+      items: [],
+      checked_at: null,
+    });
   });
 
   afterEach(() => {
@@ -1514,7 +1522,7 @@ describe("PluginMarketPage", () => {
             catalog_id: "rapidocr",
             source_mode: "official_catalog",
             target_registry: "127.0.0.1:5050",
-            image_repo: "aap/rapidocr",
+            image_repo: "yoao/rapidocr",
             device: "cuda",
           }),
         }),
@@ -4600,5 +4608,163 @@ describe("PluginMarketPage", () => {
     renderMarket("/plugins?view=enabled");
 
     expect(await screen.findByText("ACME VOC Custom")).toBeInTheDocument();
+  });
+
+  it("shows 可更新 badge and 一键更新 button on catalog card and chains instance update check on top 更新", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const baseInst = buildInstallation("inst-yolo-upd", 1, "active");
+    const inst = {
+      ...baseInst,
+      installation: {
+        ...baseInst.installation,
+        plugin_id: "ultralytics-yolo",
+        display_name: "Ultralytics YOLO",
+        version: "0.1.0",
+        manifest: {
+          ...baseInst.installation.manifest,
+          plugin_id: "ultralytics-yolo",
+          display_name: "Ultralytics YOLO",
+          version: "0.1.0",
+          resource: { ...baseInst.installation.manifest.resource, device: "cpu" as const },
+        },
+      },
+    };
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([inst]);
+    vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([
+      {
+        extension_point: "inference",
+        plugin_id: "ultralytics-yolo",
+        version: "0.1.0",
+        display_name: "Ultralytics YOLO",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        status: "active",
+        capabilities: ["detect"],
+      },
+    ]);
+    const updateItem = buildStatus({
+      installation_id: "inst-yolo-upd",
+      plugin_id: "ultralytics-yolo",
+      execution_mode: "container",
+      installed_version: "0.1.0",
+      running_version: "0.1.0",
+      upstream_available_version: "0.2.0",
+      update_available: true,
+      change_classification: "new_version",
+      compatible: true,
+      requires_reconfirmation: false,
+      requires_approval: false,
+      can_platform_update: true,
+      recommended_strategy: "blue_green",
+      interruption_expected: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:00:00Z",
+    });
+    const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkUpstreamUpdates").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:05:00Z",
+    });
+    vi.spyOn(pluginsApi, "syncRemoteCatalog").mockResolvedValue({
+      source_repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      commit_sha: "abcdef1234567890",
+      synced_at: "2026-12-28T08:05:00Z",
+      cached: false,
+      items: [],
+      warnings: [],
+      added_ids: [],
+      updated_ids: ["ultralytics-yolo"],
+      removed_ids: [],
+      unchanged_count: 0,
+    });
+    const applySpy = vi.spyOn(adminPluginDeploymentsApi, "applyUpdate").mockResolvedValue({
+      id: "job-upd-1",
+      action: "update_inference_plugin",
+      deployment: "ultralytics-yolo",
+      status: "queued",
+      phase: "queued",
+      created_at: "2026-12-28T08:06:00Z",
+      updated_at: "2026-12-28T08:06:00Z",
+      log_tail: "",
+    } as never);
+
+    renderMarket("/plugins");
+
+    expect(await screen.findByText("可更新")).toBeInTheDocument();
+    const oneClickBtn = screen.getByRole("button", { name: /^一键更新：Ultralytics YOLO/ });
+    expect(oneClickBtn).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^更新$/ }));
+    await waitFor(() => expect(checkSpy).toHaveBeenCalledWith({ sync_catalog: false }));
+    expect(await screen.findByText(/发现 1 个运行实例可更新/)).toBeInTheDocument();
+
+    fireEvent.click(oneClickBtn);
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(
+        "inst-yolo-upd",
+        expect.objectContaining({
+          cutover_strategy: "blue_green",
+          defer_when_busy: true,
+        }),
+      ),
+    );
+  });
+
+  it("shows 可更新 badge, 检查上游更新 button, and row-level 一键更新 on installed instances table", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const baseInst = buildInstallation("inst-yolo-gov", 1, "active");
+    const inst = {
+      ...baseInst,
+      installation: {
+        ...baseInst.installation,
+        plugin_id: "ultralytics-yolo",
+        display_name: "Ultralytics YOLO Gov",
+        version: "0.1.0",
+        manifest: {
+          ...baseInst.installation.manifest,
+          plugin_id: "ultralytics-yolo",
+          display_name: "Ultralytics YOLO Gov",
+          version: "0.1.0",
+          resource: { ...baseInst.installation.manifest.resource, device: "cpu" as const },
+        },
+      },
+    };
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([inst]);
+    const updateItem = buildStatus({
+      installation_id: "inst-yolo-gov",
+      plugin_id: "ultralytics-yolo",
+      execution_mode: "container",
+      installed_version: "0.1.0",
+      running_version: "0.1.0",
+      upstream_available_version: "0.2.0",
+      update_available: true,
+      change_classification: "new_version",
+      compatible: true,
+      requires_reconfirmation: false,
+      requires_approval: false,
+      can_platform_update: true,
+      recommended_strategy: "blue_green",
+      interruption_expected: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:00:00Z",
+    });
+    const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkUpstreamUpdates").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:05:00Z",
+    });
+
+    renderMarket("/plugins?tab=instances");
+
+    expect(await screen.findByText("Ultralytics YOLO Gov")).toBeInTheDocument();
+    expect(screen.getByText("v0.2.0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^一键更新：Ultralytics YOLO Gov/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "检查上游更新" }));
+    await waitFor(() => expect(checkSpy).toHaveBeenCalledWith({ sync_catalog: true }));
   });
 });

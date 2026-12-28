@@ -1,3 +1,4 @@
+import { ArrowUpCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -25,6 +26,7 @@ import {
   type StaticCatalogPluginManifest,
   type UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
+import type { CatalogPluginUpdateSummary } from "./pluginUpdateHelpers";
 
 function PluginCapabilities({
   item,
@@ -77,6 +79,9 @@ export function CatalogPluginCard({
   onEnableOfficialFormatAdapter,
   enablingOfficialFormat = false,
   onInstallFormatAdapter,
+  updateSummary = null,
+  updatingPlugin = false,
+  onUpdatePlugin,
 }: {
   item: StaticCatalogPluginManifest;
   categoryLabel: string;
@@ -96,6 +101,9 @@ export function CatalogPluginCard({
   onInstallFormatAdapter?: (
     item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
   ) => void;
+  updateSummary?: CatalogPluginUpdateSummary | null;
+  updatingPlugin?: boolean;
+  onUpdatePlugin?: () => void;
 }): ReactNode {
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
@@ -189,8 +197,54 @@ export function CatalogPluginCard({
     );
   }
 
+  const hasActiveUpdate = Boolean(updateSummary && updateSummary.activeUpdateCount > 0);
+  const hasPendingInspectionUpdate = Boolean(
+    updateSummary && updateSummary.pendingInspectionCount > 0,
+  );
+  const updatableCount = updateSummary?.updatableCount ?? 0;
+  const hasAvailableUpdate = updatableCount > 0;
+  const updateTargetTitle = updateSummary?.targetVersionLabel
+    ? updatableCount > 1
+      ? `${updatableCount} 个运行实例可更新（${updateSummary.targetVersionLabel}）`
+      : `运行实例可更新至 ${updateSummary.targetVersionLabel}`
+    : updatableCount > 1
+      ? `${updatableCount} 个运行实例发现上游更新`
+      : "运行实例发现上游更新";
+
   let usageAction: ReactNode = null;
-  if (isFormatAdapter) {
+  if (
+    isSuperAdmin &&
+    (hasAvailableUpdate || hasActiveUpdate || hasPendingInspectionUpdate) &&
+    onUpdatePlugin
+  ) {
+    usageAction = (
+      <Button
+        type="button"
+        size="xs"
+        variant={updateSummary?.canDirectUpdateSingle && !hasActiveUpdate ? "primary" : "default"}
+        disabled={updatingPlugin || hasActiveUpdate}
+        aria-label={`${
+          updatingPlugin || hasActiveUpdate
+            ? "更新中"
+            : updateSummary?.canDirectUpdateSingle
+              ? "一键更新"
+              : "查看更新"
+        }：${item.displayName}`}
+        onClick={onUpdatePlugin}
+      >
+        {updatingPlugin || hasActiveUpdate ? (
+          <Spinner className="size-3" />
+        ) : (
+          <ArrowUpCircle size={12} aria-hidden="true" />
+        )}
+        {updatingPlugin || hasActiveUpdate
+          ? "更新中…"
+          : updateSummary?.canDirectUpdateSingle
+            ? "一键更新"
+            : "查看更新"}
+      </Button>
+    );
+  } else if (isFormatAdapter) {
     if (isSuperAdmin) {
       if (backendActive) {
         usageAction = (
@@ -325,7 +379,28 @@ export function CatalogPluginCard({
         </span>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-0.5 text-xs [&_[data-slot=badge]]:gap-0.5 [&_[data-slot=badge]]:px-1">
-        {statusBadge}
+        <div className="flex flex-wrap items-center gap-1">
+          {statusBadge}
+          {isSuperAdmin && hasActiveUpdate ? (
+            <Badge variant="accent" title="实例正在执行受控更新">
+              <Spinner className="size-2.5" />
+              更新中
+            </Badge>
+          ) : isSuperAdmin && hasPendingInspectionUpdate ? (
+            <Badge variant="warning" title="原更新任务待核查，请打开详情查看">
+              <ArrowUpCircle size={11} aria-hidden="true" />
+              待核查
+            </Badge>
+          ) : isSuperAdmin && hasAvailableUpdate ? (
+            <Badge
+              variant={updateSummary?.hasIncompatibleUpdate ? "warning" : "accent"}
+              title={updateTargetTitle}
+            >
+              <ArrowUpCircle size={11} aria-hidden="true" />
+              可更新
+            </Badge>
+          ) : null}
+        </div>
         <div className="relative flex min-h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1 text-body">
           {powerSwitch.label}
           <Switch

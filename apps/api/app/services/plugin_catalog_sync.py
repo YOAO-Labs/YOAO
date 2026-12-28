@@ -1291,6 +1291,15 @@ async def _sync_single_plugin(
         )
 
         content_hash = _compute_content_hash(hashed_files)
+        builtin_aliases = (
+            BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.get(catalog_id, {}).get(
+                "match_plugin_ids"
+            )
+            or ()
+        )
+        merged_match_plugin_ids = list(
+            dict.fromkeys([*match_plugin_ids, *builtin_aliases])
+        )
         return (
             RemoteCatalogPluginItemOut(
                 catalog_id=catalog_id,
@@ -1329,7 +1338,7 @@ async def _sync_single_plugin(
                 models=catalog_models,
                 files=files,
                 theme_tokens=theme_tokens,
-                match_plugin_ids=match_plugin_ids,
+                match_plugin_ids=merged_match_plugin_ids,
             ),
             " ; ".join(aux_parse_warnings) if aux_parse_warnings else None,
             sanitized_icon,

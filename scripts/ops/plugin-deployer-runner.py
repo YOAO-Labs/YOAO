@@ -1603,6 +1603,80 @@ def detect_nvidia_gpus(node_name: str) -> list[dict[str, Any]]:
     return slots
 
 
+_PIP_INDEX_CANDIDATES: tuple[str, ...] = (
+    "https://pypi.org/simple",
+    "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple",
+    "https://mirrors.aliyun.com/pypi/simple",
+)
+_PIP_INDEX_CACHE: tuple[float, str | None] | None = None
+_PIP_INDEX_CACHE_TTL_SECONDS = 1800.0
+
+
+def _resolve_fastest_pip_index_url() -> str | None:
+    """Return an explicit or fastest reachable PyPI simple index URL.
+
+    Safe with ``--require-hashes`` lockfiles because pip/uv verify SHA-256
+    digests regardless of mirror origin. Set ``YOAO_AUTO_PIP_MIRROR=0`` to
+    disable probing or ``YOAO_PIP_INDEX_URL`` / ``PIP_INDEX_URL`` to override.
+    """
+    global _PIP_INDEX_CACHE
+    explicit = (
+        os.environ.get("YOAO_PIP_INDEX_URL") or os.environ.get("PIP_INDEX_URL") or ""
+    ).strip()
+    if explicit:
+        return explicit
+    if os.environ.get("YOAO_AUTO_PIP_MIRROR", "1").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return None
+    now = time.monotonic()
+    if (
+        _PIP_INDEX_CACHE is not None
+        and now - _PIP_INDEX_CACHE[0] < _PIP_INDEX_CACHE_TTL_SECONDS
+    ):
+        return _PIP_INDEX_CACHE[1]
+
+    import concurrent.futures
+    import urllib.request
+
+    def _probe(url: str) -> tuple[float, str] | None:
+        start = time.monotonic()
+        req = urllib.request.Request(
+            f"{url.rstrip('/')}/",
+            method="HEAD",
+            headers={"User-Agent": "yoao-plugin-deployer/1"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                if 200 <= getattr(resp, "status", 0) < 400:
+                    return (time.monotonic() - start, url)
+        except Exception:
+            return None
+        return None
+
+    fastest: str | None = None
+    try:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=len(_PIP_INDEX_CANDIDATES)
+        ) as pool:
+            results = [
+                r for r in pool.map(_probe, _PIP_INDEX_CANDIDATES) if r is not None
+            ]
+        if results:
+            results.sort(key=lambda item: item[0])
+            best_url = results[0][1]
+            if best_url != _PIP_INDEX_CANDIDATES[0]:
+                fastest = best_url
+    except Exception:
+        fastest = None
+
+    _PIP_INDEX_CACHE = (now, fastest)
+    return fastest
+
+
 def _stream_command(
     cmd: Sequence[str],
     *,
@@ -1833,9 +1907,23 @@ class _CatalogIdentity:
         )
 
         if previous is not None and manifest.plugin_id != previous.plugin_id:
-            raise DeployerRunnerError(
-                "候选制品 plugin_id 与当前安装插件不一致", rolled_back=True
+            prev_id = str(previous.plugin_id).strip().lower()
+            next_id = str(manifest.plugin_id).strip().lower()
+            expected_ids = {
+                str(pid).strip().lower()
+                for pid in (self.expected.get("expected_plugin_ids") or ())
+                if str(pid).strip()
+            }
+            alias_groups = (
+                frozenset({"ultralytics-yolo", "yolo", "yoao.yolo", "yolo-backend"}),
             )
+            allowed_rename = (
+                prev_id in expected_ids and next_id in expected_ids
+            ) or any(prev_id in group and next_id in group for group in alias_groups)
+            if not allowed_rename:
+                raise DeployerRunnerError(
+                    "候选制品 plugin_id 与当前安装插件不一致", rolled_back=True
+                )
         if (
             previous is not None
             and uv_package is not None
@@ -8489,6 +8577,15 @@ class PluginDeployerRunner:
             reporter.event(
                 "building", f"正在构建插件 OCI 镜像：{full_repo_tag}（device={device}）"
             )
+            pip_index_url = _resolve_fastest_pip_index_url()
+            if pip_index_url:
+                build_args.setdefault("PIP_INDEX_URL", pip_index_url)
+                build_args.setdefault("UV_DEFAULT_INDEX", pip_index_url)
+                reporter.log(
+                    f"自动选用较快的 PyPI 索引源：{pip_index_url}",
+                    stream="system",
+                    phase="building",
+                )
             build_cmd = [
                 "docker",
                 "--context",

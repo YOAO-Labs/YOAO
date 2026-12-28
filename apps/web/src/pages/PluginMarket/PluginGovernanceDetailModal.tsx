@@ -127,6 +127,9 @@ export interface GovernanceInstanceDetailModalProps {
   pendingInference?: { installationId: string; loading: boolean } | null;
   onSuperseded?: (newInstallationId: string) => void;
   onRefreshInference?: () => void;
+  focusUpdateSection?: boolean;
+  onUpdateStatusChanged?: () => void;
+  onOpenBuildImage?: (catalogId?: string, displayName?: string) => void;
   onApproveInferenceAssets: (
     installationId: string,
     selectedKeys: Array<{ model_id: string; variants: Record<string, string> }>,
@@ -478,6 +481,9 @@ export function GovernanceInstanceDetailModal({
   pendingInference,
   onSuperseded,
   onRefreshInference,
+  focusUpdateSection = false,
+  onUpdateStatusChanged,
+  onOpenBuildImage,
   onApproveInferenceAssets,
   onUpdateChannel,
   onEnableEntry,
@@ -1138,9 +1144,16 @@ export function GovernanceInstanceDetailModal({
           <InferenceUpdateSection
             installationId={entry.primaryId}
             readOnly={isRetired}
+            autoScroll={focusUpdateSection}
             onSuperseded={followSuccessor}
             onWritableChange={setWritableInstallation}
             onRefresh={onRefreshInference}
+            onStatusChanged={onUpdateStatusChanged}
+            onOpenBuildImage={
+              onOpenBuildImage
+                ? (catalogId) => onOpenBuildImage(catalogId, entry.displayName)
+                : undefined
+            }
             isGpuInstance={
               Boolean(entry.raw.summary?.locally_arbitrated_gpu) ||
               entry.raw.installation.manifest.resource.device === "cuda"

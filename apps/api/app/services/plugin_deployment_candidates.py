@@ -258,6 +258,15 @@ async def check_update_candidate(
                     ),
                 )
             else:
+                if mode == "container" and (
+                    entry is None
+                    or not any(
+                        t.execution_mode == "container" for t in entry.target_artifacts
+                    )
+                ):
+                    raise ImageResolveError(
+                        "官方目录不再预发容器镜像；请在下方配置自建或本地仓库的「跟踪镜像引用」（例如 127.0.0.1:5050/yoao/<插件>:latest）后再检查更新。"
+                    )
                 if entry is None:
                     raise ImageResolveError(f"官方目录未发布 {plugin_id} 的目标制品。")
                 proof = await images.resolve_official_candidate(

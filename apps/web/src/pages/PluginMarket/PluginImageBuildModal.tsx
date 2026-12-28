@@ -72,7 +72,7 @@ export function PluginImageBuildModal({
     prefill?.targetRegistry ?? initialRegistries[0] ?? "",
   );
   const [imageRepo, setImageRepo] = useState(
-    prefill?.imageRepo ?? `aap/${initialDefaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`,
+    prefill?.imageRepo ?? `yoao/${initialDefaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`,
   );
   const [imageTag, setImageTag] = useState(
     prefill?.imageTag ?? `plugin-${initialDefaultDevice}-v1`,
@@ -103,7 +103,7 @@ export function PluginImageBuildModal({
     setSubdir(prefill?.subdir ?? "");
     setDockerfile(prefill?.dockerfile ?? "Dockerfile");
     setDevice(defaultDevice);
-    setImageRepo(prefill?.imageRepo ?? `aap/${defaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`);
+    setImageRepo(prefill?.imageRepo ?? `yoao/${defaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`);
     setImageTag(prefill?.imageTag ?? `plugin-${defaultDevice}-v1`);
     setBaseImage(prefill?.baseImage ?? "");
     setPush(prefill?.push ?? true);
@@ -440,7 +440,7 @@ export function PluginImageBuildModal({
                   value={imageRepo}
                   onChange={(e) => setImageRepo(e.target.value)}
                   className="font-mono"
-                  placeholder="aap/rapidocr"
+                  placeholder="yoao/rapidocr"
                   required
                 />
               </div>

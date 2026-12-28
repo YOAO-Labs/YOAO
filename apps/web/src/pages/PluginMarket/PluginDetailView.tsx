@@ -1,9 +1,13 @@
-import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
+import { ArrowUpCircle, Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
-import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPluginDeployments";
+import type {
+  PluginDeployerStatusOut,
+  PluginDeployJobOut,
+  PluginInstallationUpdateStatusOut,
+} from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -28,6 +32,7 @@ import { useElementStyle } from "@/components/ui/useElementStyle";
 
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
 import { resolveBuiltinNotificationIconSrc } from "./officialPluginCatalog";
+import type { CatalogPluginUpdateSummary } from "./pluginUpdateHelpers";
 import { PluginBrandMark } from "./PluginBrandMark";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
 import { PluginInferenceRuntimeSection } from "./PluginInferenceRuntimeSection";
@@ -406,6 +411,13 @@ export interface PluginDetailViewProps {
   onRefreshInferenceRuntime?: () => void;
   onRefreshRemotePlugin?: () => void;
   refreshingRemotePlugin?: boolean;
+  updateSummary?: CatalogPluginUpdateSummary | null;
+  updateStatusByInstallationId?: ReadonlyMap<string, PluginInstallationUpdateStatusOut>;
+  updatingInstallationId?: string | null;
+  onQuickUpdateEntry?: (entry: InstalledPluginEntry) => void;
+  onQuickUpdateInstallation?: (installationId: string, displayName: string) => void;
+  onOpenUpdateDetail?: (entry: InstalledPluginEntry) => void;
+  onOpenUpdateInstallation?: (installationId: string) => void;
 }
 
 export function PluginDetailView({
@@ -461,6 +473,13 @@ export function PluginDetailView({
   onRefreshInferenceRuntime,
   onRefreshRemotePlugin,
   refreshingRemotePlugin = false,
+  updateSummary = null,
+  updateStatusByInstallationId,
+  updatingInstallationId = null,
+  onQuickUpdateEntry,
+  onQuickUpdateInstallation,
+  onOpenUpdateDetail,
+  onOpenUpdateInstallation,
 }: PluginDetailViewProps): ReactNode {
   const inspection = useMemo(() => resolveCatalogPluginInspection(item), [item]);
   const [docLocale, setDocLocale] = useState<PluginDocLocale>("zh-CN");
@@ -873,6 +892,82 @@ export function PluginDetailView({
             {primaryCta}
           </div>
         </div>
+
+        {isSuperAdmin &&
+          updateSummary &&
+          (updateSummary.updatableCount > 0 ||
+            updateSummary.activeUpdateCount > 0 ||
+            updateSummary.pendingInspectionCount > 0) && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-status-info bg-status-info-soft px-3 py-2 text-xs text-status-info"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                {updateSummary.activeUpdateCount > 0 ? (
+                  <Spinner className="size-3" />
+                ) : (
+                  <ArrowUpCircle size={13} aria-hidden="true" />
+                )}
+                {updateSummary.activeUpdateCount > 0 ? (
+                  <span className="tabular-nums">
+                    有 {updateSummary.activeUpdateCount} 个实例正在执行受控更新
+                  </span>
+                ) : updateSummary.pendingInspectionCount > 0 ? (
+                  <span className="tabular-nums">
+                    有 {updateSummary.pendingInspectionCount} 个实例的原更新任务待核查
+                  </span>
+                ) : (
+                  <span className="tabular-nums">
+                    有 {updateSummary.updatableCount} 个运行实例发现上游更新
+                    {updateSummary.targetVersionLabel && (
+                      <>
+                        （目标版本{" "}
+                        <span className="font-mono">{updateSummary.targetVersionLabel}</span>）
+                      </>
+                    )}
+                  </span>
+                )}
+              </span>
+              {updateSummary.primaryInstallationId && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={updateSummary.canDirectUpdateSingle ? "primary" : "default"}
+                  disabled={
+                    updateSummary.activeUpdateCount > 0 ||
+                    updatingInstallationId === updateSummary.primaryInstallationId
+                  }
+                  onClick={() => {
+                    const instId = updateSummary.primaryInstallationId!;
+                    if (updateSummary.canDirectUpdateSingle && onQuickUpdateInstallation) {
+                      onQuickUpdateInstallation(instId, item.displayName);
+                    } else if (updateSummary.updatableCount > 1) {
+                      onTabChange("configure");
+                    } else if (onOpenUpdateInstallation) {
+                      onOpenUpdateInstallation(instId);
+                    } else {
+                      onTabChange("configure");
+                    }
+                  }}
+                >
+                  {updateSummary.activeUpdateCount > 0 ||
+                  updatingInstallationId === updateSummary.primaryInstallationId ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <ArrowUpCircle size={12} aria-hidden="true" />
+                  )}
+                  {updateSummary.activeUpdateCount > 0 ||
+                  updatingInstallationId === updateSummary.primaryInstallationId
+                    ? "更新中…"
+                    : updateSummary.canDirectUpdateSingle
+                      ? "一键更新"
+                      : updateSummary.updatableCount > 1
+                        ? "查看全部实例更新"
+                        : "查看更新与确认"}
+                </Button>
+              )}
+            </div>
+          )}
 
         {isBuiltinFormat && builtinRequiredBy.length > 0 && (
           <div
@@ -1502,7 +1597,11 @@ export function PluginDetailView({
                       deployerStatus={deployerStatus}
                       removalJobsByInstallation={removalJobsByInstallation}
                       recheckingRemovalId={recheckingRemovalId}
+                      updateStatusByInstallationId={updateStatusByInstallationId}
+                      updatingInstallationId={updatingInstallationId}
                       onOpenDetail={onOpenEntryDetail}
+                      onQuickUpdate={onQuickUpdateEntry}
+                      onOpenUpdateDetail={onOpenUpdateDetail}
                       onDeploy={
                         onOpenDeploy
                           ? () =>
@@ -1939,9 +2038,15 @@ export function PluginDetailView({
                 {item.backendBinding.cliInstallCommand && (
                   <details className="border-t border-border pt-3">
                     <summary className="w-fit cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                      宿主机 CLI 部署命令参考
+                      宿主机 CLI 部署命令参考（自建镜像）
                     </summary>
                     <div className="mt-2 flex flex-col gap-2">
+                      <p className="m-0 text-xs text-muted-foreground">
+                        官方不再预发公共容器镜像。请先点击上方「构建容器镜像」或在插件源码目录通过{" "}
+                        <span className="font-mono text-foreground">docker compose</span>{" "}
+                        自行构建并推送到本地/私有镜像仓库，再将下方命令中的镜像摘要替换为实际构建结果（或优先使用官方{" "}
+                        <span className="font-mono text-foreground">uv_venv</span> 一键安装）。
+                      </p>
                       <div className="flex justify-end">
                         <CopyValueButton
                           value={item.backendBinding.cliInstallCommand}

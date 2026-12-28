@@ -1,5 +1,5 @@
-import { ArrowUpCircle, RefreshCw } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
+import { ArrowUpCircle, Hammer, RefreshCw } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   adminPluginDeploymentsApi,
@@ -82,6 +82,19 @@ function formatApplyError(err: unknown): string {
   return err instanceof Error ? err.message : "提交更新任务失败。";
 }
 
+function suggestTrackedImageRef(
+  installedArtifact?: string | null,
+  runningArtifact?: string | null,
+): string {
+  const raw = (runningArtifact || installedArtifact || "").trim();
+  if (!raw) return "127.0.0.1:5050/yoao/<plugin>:latest";
+  const withoutDigest = raw.includes("@sha256:") ? raw.split("@sha256:", 1)[0] : raw;
+  const lastSlash = withoutDigest.lastIndexOf("/");
+  const lastColon = withoutDigest.lastIndexOf(":");
+  const repoOnly = lastColon > lastSlash ? withoutDigest.slice(0, lastColon) : withoutDigest;
+  return `${repoOnly}:latest`;
+}
+
 function renderVersionWithDigest(version?: string | null, digest?: string | null): ReactNode {
   return (
     <>
@@ -122,9 +135,12 @@ export interface InferenceUpdateSectionProps {
   installationId: string;
   isGpuInstance: boolean;
   readOnly?: boolean;
+  autoScroll?: boolean;
   onSuperseded?: (newInstallationId: string) => void;
   onWritableChange?: (installationId: string | null) => void;
   onRefresh?: () => void;
+  onStatusChanged?: () => void;
+  onOpenBuildImage?: (catalogId?: string, displayName?: string) => void;
 }
 
 export function InferenceUpdateSection(props: InferenceUpdateSectionProps): ReactNode {
@@ -135,11 +151,15 @@ function InstallationUpdates({
   installationId,
   isGpuInstance,
   readOnly,
+  autoScroll = false,
   onSuperseded,
   onWritableChange,
   onRefresh,
+  onStatusChanged,
+  onOpenBuildImage,
 }: InferenceUpdateSectionProps): ReactNode {
   const idPrefix = useId();
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [view, setView] = useState<UpdateView>({ kind: "loading" });
   const [action, setAction] = useState<"check" | "policy" | "apply" | null>(null);
   const checking = action === "check";
@@ -149,6 +169,8 @@ function InstallationUpdates({
   const [confirmReconfirm, setConfirmReconfirm] = useState(false);
   const [allowIncompatible, setAllowIncompatible] = useState(false);
   const [confirmStrictApproval, setConfirmStrictApproval] = useState(false);
+  const [trackedRefDraft, setTrackedRefDraft] = useState("");
+  const [trackedRefDirty, setTrackedRefDirty] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -167,6 +189,19 @@ function InstallationUpdates({
     onWritableChange?.(writable ? installationId : null);
     return () => onWritableChange?.(null);
   }, [installationId, writable, onWritableChange]);
+
+  useEffect(() => {
+    if (!autoScroll || !sectionRef.current) return;
+    if (typeof sectionRef.current.scrollIntoView !== "function") return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    sectionRef.current.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  }, [autoScroll, installationId]);
 
   useEffect(() => {
     if (successor) onSuperseded?.(successor);
@@ -231,6 +266,7 @@ function InstallationUpdates({
       });
       const next = resolveUpdateView(installationId, res.items);
       setView(next);
+      onStatusChanged?.();
       if (next.kind !== "current") return;
       if (next.status.offline) {
         setNotice("上游仓库当前不可达，已保留上次成功检查结果。");
@@ -260,6 +296,40 @@ function InstallationUpdates({
     }
   };
 
+  const handleSaveTrackedImageRef = async () => {
+    if (!status) return;
+    setAction("policy");
+    setErrorMsg(null);
+    setNotice(null);
+    const trimmed = trackedRefDraft.trim();
+    try {
+      const updated = await adminPluginDeploymentsApi.setUpdatePolicy(installationId, {
+        policy: status.policy,
+        tracked_image_ref: trimmed || null,
+      });
+      setTrackedRefDirty(false);
+      if (trimmed) {
+        const checked = await adminPluginDeploymentsApi.checkUpstreamUpdates({
+          installation_id: installationId,
+          sync_catalog: false,
+        });
+        const nextView = resolveUpdateView(installationId, checked.items);
+        setView(nextView);
+        onStatusChanged?.();
+        setNotice("已保存跟踪镜像引用并完成仓库摘要检查。");
+      } else {
+        const nextView = resolveUpdateView(installationId, [updated]);
+        setView(nextView);
+        onStatusChanged?.();
+        setNotice("已清除自定义跟踪镜像引用。");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "保存跟踪镜像引用失败。");
+    } finally {
+      setAction(null);
+    }
+  };
+
   const effectiveStrategy =
     status?.recommended_strategy ?? (isGpuInstance ? "drain_and_replace" : "blue_green");
   const needsInterruptionConfirm =
@@ -281,6 +351,7 @@ function InstallationUpdates({
       };
 
       const job = await adminPluginDeploymentsApi.applyUpdate(installationId, payload);
+      onStatusChanged?.();
       if (job.status !== "queued" && job.status !== "running") {
         setView({ kind: "loading" });
         return;
@@ -308,6 +379,13 @@ function InstallationUpdates({
 
   const policySelectId = `${idPrefix}-policy-select`;
   const policyHintId = `${idPrefix}-policy-hint`;
+  const trackedRefInputId = `${idPrefix}-tracked-image-ref`;
+  const trackedRefHintId = `${idPrefix}-tracked-image-hint`;
+  const displayedTrackedRef = trackedRefDirty ? trackedRefDraft : (status?.tracked_image_ref ?? "");
+  const suggestedTrackedRef = suggestTrackedImageRef(
+    status?.installed_digest,
+    status?.tracked_image_ref,
+  );
   const blockedReasons = status && status.blocked_reasons.length > 0 && (
     <ul className="m-0 list-disc pl-4 text-xs text-status-caution">
       {status.blocked_reasons.map((reason) => (
@@ -404,7 +482,7 @@ function InstallationUpdates({
   };
 
   return (
-    <section className="flex flex-col gap-3 border-t border-border pt-4">
+    <section ref={sectionRef} className="flex flex-col gap-3 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 className="m-0 text-sm font-semibold text-foreground">版本与上游更新</h3>
@@ -447,7 +525,7 @@ function InstallationUpdates({
             }
           }}
         >
-          {checking ? <Spinner className="size-3.5" /> : <RefreshCw size={12} />}
+          {checking ? <Spinner className="size-3.5" /> : <RefreshCw size={12} aria-hidden="true" />}
           {checking ? "检查中…" : needsRefresh ? "刷新实例详情" : "检查上游更新"}
         </Button>
       </div>
@@ -583,6 +661,58 @@ function InstallationUpdates({
               <span id={policyHintId} className="text-xs text-muted-foreground">
                 {POLICY_HINTS[status.policy]}
               </span>
+              {status.execution_mode === "container" && (
+                <div className="mt-2 flex flex-col gap-1">
+                  <label
+                    htmlFor={trackedRefInputId}
+                    className="text-xs font-medium text-foreground"
+                  >
+                    跟踪镜像引用（自建 / Compose 容器）
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id={trackedRefInputId}
+                      type="text"
+                      value={displayedTrackedRef}
+                      disabled={!writable}
+                      aria-describedby={trackedRefHintId}
+                      placeholder={suggestedTrackedRef}
+                      onChange={(e) => {
+                        setTrackedRefDirty(true);
+                        setTrackedRefDraft(e.target.value);
+                      }}
+                      className="h-(--sc-ctrl-h-sm) min-w-0 flex-1 rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      disabled={!writable}
+                      onClick={() => void handleSaveTrackedImageRef()}
+                    >
+                      {action === "policy" ? <Spinner className="size-3.5" /> : null}
+                      保存并检查
+                    </Button>
+                    {onOpenBuildImage && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!writable}
+                        onClick={() => onOpenBuildImage(status.plugin_id)}
+                      >
+                        <Hammer size={13} aria-hidden="true" />
+                        重新构建镜像
+                      </Button>
+                    )}
+                  </div>
+                  <span id={trackedRefHintId} className="text-xs text-muted-foreground">
+                    填写本地或私有镜像仓库标签（如{" "}
+                    <span className="font-mono">127.0.0.1:5050/yoao/sam3-plugin:latest</span>
+                    ）；推送新镜像或点击「重新构建镜像」后再点「检查上游更新」即可一键切流升级。
+                  </span>
+                </div>
+              )}
               {blockedReasons}
             </div>
           )}
@@ -650,7 +780,11 @@ function InstallationUpdates({
                 }
                 onClick={() => void handleApplyUpdate()}
               >
-                {applying ? <Spinner className="size-3.5" /> : <ArrowUpCircle size={14} />}
+                {applying ? (
+                  <Spinner className="size-3.5" />
+                ) : (
+                  <ArrowUpCircle size={14} aria-hidden="true" />
+                )}
                 {applying
                   ? "提交更新中…"
                   : isJobPendingInspection

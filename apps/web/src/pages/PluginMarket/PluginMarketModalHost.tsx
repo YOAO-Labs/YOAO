@@ -103,6 +103,8 @@ export interface PluginMarketModalHostProps {
   onCloseGovernanceDetail: () => void;
   onSupersededInference: (installationId: string) => void;
   onRefreshInferenceDetail: () => void;
+  focusUpdateSection?: boolean;
+  onUpdateStatusChanged?: () => void;
   onViewContainerLogs: (entry: InstalledPluginEntry) => void;
   onApproveInferenceAssets: (
     installationId: string,
@@ -240,6 +242,9 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onClose={props.onCloseGovernanceDetail}
           onSuperseded={props.onSupersededInference}
           onRefreshInference={props.onRefreshInferenceDetail}
+          focusUpdateSection={props.focusUpdateSection}
+          onUpdateStatusChanged={props.onUpdateStatusChanged}
+          onOpenBuildImage={props.onOpenBuildImage}
           onApproveInferenceAssets={props.onApproveInferenceAssets}
           onUpdateChannel={props.onUpdateChannel}
           onEnableEntry={props.onEnableEntry}
