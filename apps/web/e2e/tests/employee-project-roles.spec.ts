@@ -142,11 +142,9 @@ test.describe("project-scoped employee roles", () => {
       if (mode === "annotate") {
         await expect(page.getByRole("radio", { name: "待重做" })).toBeChecked();
         await page.getByRole("radio", { name: "全部", exact: true }).click();
-        await page
-          .getByText(/\d+ 个标注 · \d+ 个预测/)
-          .first()
-          .click();
-        await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
+        await expect(page.getByText(/\d+ 个标注 · \d+ 个预测/).first()).toBeVisible();
+        await expect(page.getByRole("button", { name: /^打开 / }).first()).toBeDisabled();
+        await expect(page.getByRole("button", { name: "打开画布" })).toHaveCount(0);
         const batchFilters = page.getByRole("complementary", { name: "项目与批次" });
         await batchFilters.locator("summary").click();
         await batchFilters.getByRole("button", { name: "全部批次" }).click();
@@ -155,7 +153,8 @@ test.describe("project-scoped employee roles", () => {
         const taskCheckbox = page.getByRole("checkbox", { name: /^选择任务 / }).first();
         await taskCheckbox.check();
         await expect(page.getByRole("button", { name: "批量通过 (1)" })).toBeEnabled();
-        await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^打开 / }).first()).toBeDisabled();
+        await expect(page.getByRole("button", { name: "打开画布" })).toHaveCount(0);
         await page.setViewportSize({ width: 768, height: 900 });
         await expect(page.getByRole("button", { name: "打开画布" })).toBeEnabled();
         await expect(taskCheckbox).toBeChecked();

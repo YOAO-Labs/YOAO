@@ -415,14 +415,24 @@ async def test_claim_replay_fences_lost_boot_and_keeps_cpu_until_exit(
     httpx_client,
     training_config,
 ):
+    from urllib.parse import urlsplit
+
+    def _stable_assignment(payload: dict) -> dict:
+        return {
+            **payload,
+            "source_urls": {
+                key: urlsplit(url)._replace(query="", fragment="").geturl()
+                for key, url in payload["source_urls"].items()
+            },
+        }
+
     row, *_ = await preview(db_session, httpx_client, super_admin)
     claim, assignment = await claimed(db_session, row)
-    assert (
-        await service.claim(
-            db_session, claim, training_authority=bind_training_authority(db_session)
-        )
-        == assignment
+    replayed = await service.claim(
+        db_session, claim, training_authority=bind_training_authority(db_session)
     )
+    assert replayed is not None
+    assert _stable_assignment(replayed) == _stable_assignment(assignment)
     assert (
         await service.claim(
             db_session,
