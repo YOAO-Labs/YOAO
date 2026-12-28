@@ -1,4 +1,6 @@
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -56,6 +58,16 @@ def github(path: str, **data):
     return json.loads(response)
 
 
+def trainer_dockerfile(source: str, manifest: str, lock: str) -> str:
+    pattern = r"^LABEL io\.yoao\.plugin\.manifest='([^'\n]+)'$"
+    (label,) = re.finditer(pattern, source, re.M)
+    digest = hashlib.sha256(lock.encode()).hexdigest()
+    updated = re.sub(r'(?<="lockfile_sha256":")[0-9a-f]{64}(?=")', digest, label[1])
+    if json.loads(updated) != json.loads(manifest):
+        raise ValueError("Trainer label still differs after updating uv.lock hashes")
+    return source[: label.start(1)] + updated + source[label.end(1) :]
+
+
 def propose(repo: str, base_sha: str, files: dict[str, str], pair: str) -> str | None:
     if not files:
         return None
@@ -67,6 +79,16 @@ def propose(repo: str, base_sha: str, files: dict[str, str], pair: str) -> str |
     if current["sha"] != base_sha:
         raise ValueError(f"{repo}/{base} advanced. Refresh against the current head.")
     base_tree = current["commit"]["tree"]["sha"]
+    trainer = "plugins/trainer/ultralytics-yolo"
+    if f"{trainer}/manifest.json" in files:
+        path = f"{trainer}/Dockerfile"
+        original = github(f"{api}/contents/{path}?ref={base_sha}")
+        dockerfile = trainer_dockerfile(
+            base64.b64decode(original["content"]).decode(),
+            files[f"{trainer}/manifest.json"],
+            files[f"{trainer}/uv.lock"],
+        )
+        files = {**files, path: dockerfile}
     tree = github(
         f"{api}/git/trees",
         base_tree=base_tree,
