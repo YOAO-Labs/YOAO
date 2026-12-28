@@ -7,6 +7,7 @@ import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { DesktopRemoteComputeSection } from "@/components/desktop/DesktopRemoteComputeSection";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
@@ -138,6 +139,7 @@ export function TrainingPage() {
         }
       />
       <div className={tab === "queue" || tab === "start" ? listStyles.pane : "min-w-0 shrink-0"}>
+        <DesktopRemoteComputeSection scope="training" />
         {catalog.error && (
           <TrainingError message={catalog.error.message} onRetry={() => void catalog.refetch()} />
         )}

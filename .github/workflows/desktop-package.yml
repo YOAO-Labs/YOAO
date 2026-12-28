@@ -162,7 +162,6 @@ jobs:
           PACKAGE_SCRIPT: ${{ matrix.package_script }}
           OUT_DIR: ${{ matrix.out_dir }}
         run: |
-          mkdir -p "apps/desktop/${OUT_DIR}"
           args=(--out-dir "apps/desktop/${OUT_DIR}" --version "$PACKAGE_VERSION")
           if [[ "$BUNDLE_RUNTIME" != "false" && -d "apps/desktop/assembled-runtime-${TARGET}" ]]; then
             args+=(--runtime-dir "apps/desktop/assembled-runtime-${TARGET}")
@@ -170,7 +169,10 @@ jobs:
           if [[ "$STRICT_RELEASE" == "true" ]]; then
             args+=(--strict-release)
           fi
-          node "apps/desktop/scripts/${PACKAGE_SCRIPT}" "${args[@]}" | tee "apps/desktop/${OUT_DIR}/package-receipt.json"
+          tmp_receipt="${RUNNER_TEMP}/package-receipt-${TARGET}.json"
+          node "apps/desktop/scripts/${PACKAGE_SCRIPT}" "${args[@]}" | tee "$tmp_receipt"
+          mkdir -p "apps/desktop/${OUT_DIR}"
+          cp "$tmp_receipt" "apps/desktop/${OUT_DIR}/package-receipt.json"
       - name: Verify package integrity and leak checks
         shell: bash
         env:

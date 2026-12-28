@@ -251,3 +251,16 @@ The source comment review removed 12 standalone explanatory lines from the initi
   - `pnpm --filter web build`, `pnpm --filter web size` (all 6 bundle budgets OK), `pnpm --filter @yoao/desktop typecheck`, `pnpm --filter @yoao/desktop test` (`43/43`), and `pnpm --filter @yoao/desktop build` passed.
   - Live Electron 35 + `agent-browser` check (`xvfb-run`, built `apps/web/dist` + real `apps/desktop` preload): verified single-use bootstrap token login, `?desktopGrant=` auto-opening the `登记目录` modal with `"授权本机文件夹…"` and personal-mode hiding of team access fields, clicking `账户菜单 -> 桌面诊断与信息` to render `DesktopDiagnosticsModal` with zero console/page errors and zero nested cards.
 - **Remaining outside this slice**: Live host offline-restart/API-outage retry verification for K4, cross-OS native menu conflict table verification on macOS/Windows (K5), and packaged three-platform installer + real IME / physical suspend verification (K6).
+
+### K4 isolated personal host end-to-end verification (2026-12-28)
+
+- **Environment**: Disposable `postgres:16-alpine` (two isolated DBs: `yoao_k4_personal` & `yoao_k4_team`), `redis:7-alpine`, `rustfs/rustfs:1.1.0`, real `alembic upgrade head` (`0001 -> 0004`), real `bootstrap_personal_local.py`, real `uvicorn app.main:app` (`YOAO_EDITION=personal YOAO_RUNTIME=host`), real built `apps/web/dist` served on loopback, and headless Chromium via `agent-browser`. All containers and temp files retired on exit.
+- **Verified results**:
+  - One-time launch token exchange authenticated the single local `super_admin` (`user_id=6f419245-1d38-4834-a920-3f212448ede2`) with zero passwords.
+  - Real personal Workbench `HotkeyCheatSheet` rendered `"AI 辅助"` with zero `"AI 与审核"` or `"提交质检"` rows; switching to `physical` mode and rebinding `image.tool.box` to `Shift+G` persisted in PostgreSQL.
+  - Pressing `E` in normal image mode kept the task `in_progress` (did not complete).
+  - After killing and restarting the personal FastAPI process and re-running `bootstrap_personal_local.py`: same `user_id` reused, `COUNT(users) = 1` (zero extra users), and both `matchMode="physical"` and `Shift+G` read back cleanly.
+  - Saving a real `person` bbox annotation, completing the task (`reviewer_id=None`, `reviewed_at=None`, zero fake review records), reopening (`reopened_count=1`, `status="in_progress"`), re-completing, and exporting synchronous Pascal VOC ZIP (`HTTP 200`, `Annotations/k4-sample.xml` containing `<name>person</name>`) all passed.
+  - Stopping the personal API mid-session and switching matchMode in the UI showed visible error alert (`模式未保存`) with `重试`; restarting the API and clicking `重试` persisted `matchMode="character"` while retaining `Shift+G`.
+  - Booting a separate team-edition API (`YOAO_EDITION=team`) with a same-named project (`K4 Shared Name`) confirmed zero cross-edition leakage of shortcuts or task state.
+- **Remaining**: Cross-OS native menu conflict table verification on macOS/Windows (K5) and packaged three-platform installer + real IME / physical suspend verification (K6).

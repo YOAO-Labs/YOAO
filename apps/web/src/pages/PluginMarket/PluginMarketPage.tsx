@@ -54,6 +54,7 @@ import { Spinner } from "@/components/shadcn/ui/spinner";
 import { getPluginMarketNavigation } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { DesktopRemoteComputeSection } from "@/components/desktop/DesktopRemoteComputeSection";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
@@ -2795,6 +2796,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           </div>
         }
       />
+
+      <DesktopRemoteComputeSection scope="inference" />
 
       {isManager && topView === "instances" ? (
         <Suspense
