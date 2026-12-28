@@ -704,37 +704,60 @@ def _stream_fetch_wheel_to_disk(
         raise
 
 
-def _build_requirements(package_dir: Path, lock: Mapping[str, Any]) -> list[str]:
-    requirements: set[str] = set()
+def _build_requirements(
+    package_dir: Path, lock: Mapping[str, Any]
+) -> list[tuple[str, ...]]:
+    def read_project_file(path: Path) -> dict[str, Any]:
+        path = path.resolve()
+        if not path.is_relative_to(package_dir):
+            raise OfflineBundleError("本地构建依赖越出源码快照")
+        if not path.is_file():
+            return {}
+        with path.open("rb") as stream:
+            return tomllib.load(stream)
+
+    root_project = package_dir / "pyproject.toml"
+    root = read_project_file(root_project)
+    config = package_dir / "uv.toml"
+    settings = (
+        read_project_file(config)
+        if config.is_file()
+        else root.get("tool", {}).get("uv", {})
+    )
+    if settings.get("no-build-isolation"):
+        return []
+    shared = {
+        canonicalize_name(name)
+        for name in settings.get("no-build-isolation-package", [])
+    }
+    extras = {
+        canonicalize_name(name): deps
+        for name, deps in settings.get("extra-build-dependencies", {}).items()
+    }
+    environments: set[tuple[str, ...]] = set()
     for package in lock["package"]:
         source = package["source"]
-        for field in ("editable", "directory", "virtual"):
-            if field not in source:
-                continue
-            project = (package_dir / source[field] / "pyproject.toml").resolve()
-            if not project.is_relative_to(package_dir):
-                raise OfflineBundleError("本地构建依赖越出源码快照")
-            if project.is_file():
-                doc = tomllib.loads(project.read_text(encoding="utf-8"))
-                requirements.update(doc.get("build-system", {}).get("requires", []))
-                for deps in (
-                    doc.get("tool", {})
-                    .get("uv", {})
-                    .get("extra-build-dependencies", {})
-                    .values()
-                ):
-                    for dep in deps:
-                        requirements.add(
-                            dep if isinstance(dep, str) else dep["requirement"]
-                        )
-            if field != "virtual" and not project.is_file():
-                requirements.add("setuptools>=40.8.0")
-    for spec in requirements:
-        if Requirement(spec).url:
-            raise OfflineBundleError(
-                f"离线构建依赖必须从受控索引或 wheel 目录解析：{spec}"
-            )
-    return sorted(requirements)
+        path = source.get("editable", source.get("directory"))
+        if path is None:
+            continue
+        name = canonicalize_name(package["name"])
+        if name in shared:
+            continue
+        project = package_dir / path / "pyproject.toml"
+        doc = root if project == root_project else read_project_file(project)
+        requirements = set(
+            doc.get("build-system", {}).get("requires", ["setuptools>=40.8.0"])
+        )
+        for dep in extras.get(name, ()):
+            requirements.add(dep if isinstance(dep, str) else dep["requirement"])
+        for spec in requirements:
+            if Requirement(spec).url:
+                raise OfflineBundleError(
+                    f"离线构建依赖必须从受控索引或 wheel 目录解析：{spec}"
+                )
+        if requirements:
+            environments.add(tuple(sorted(requirements)))
+    return sorted(environments)
 
 
 def _export_uv_wheelhouse(
@@ -893,10 +916,9 @@ def _export_uv_wheelhouse(
     )
     reports = [runtime]
     lock = tomllib.loads((package_dir / "uv.lock").read_text(encoding="utf-8"))
-    requirements = _build_requirements(package_dir, lock)
-    if requirements:
-        build = work_dir / "pylock.build.toml"
-        req_file = work_dir / "build.in"
+    for index, requirements in enumerate(_build_requirements(package_dir, lock)):
+        build = work_dir / f"pylock.build-{index}.toml"
+        req_file = work_dir / f"build-{index}.in"
         req_file.write_text("\n".join(requirements) + "\n", encoding="utf-8")
         _run_cancellable_command(
             [

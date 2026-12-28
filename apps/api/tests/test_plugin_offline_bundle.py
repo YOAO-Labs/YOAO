@@ -2018,3 +2018,82 @@ def test_container_weight_cache_bundle_enforces_authorization(
     c2 = runner.artifact_cache.release_owner_refs(f"installation:{inst_b}")
     assert w_public_sha in c2.deleted_digests
     assert not runner.artifact_cache.blob_path(w_public_sha).exists()
+
+
+def test_offline_wheelhouse_resolves_each_isolated_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not shutil.which("uv"):
+        pytest.skip("uv CLI not installed in test environment")
+
+    project = tmp_path / "project"
+    upstream = tmp_path / "upstream"
+    wheels = tmp_path / "bundle" / "wheels"
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "venv"))
+    for directory, name, version in (
+        (project, "root", "1"),
+        (project / "child", "local-child", "2"),
+        (project / "shared", "shared-child", None),
+    ):
+        directory.mkdir()
+        module = name.replace("-", "_")
+        backend = (
+            _OFFLINE_BACKEND.replace("yoao_rapidocr_fixture", module)
+            .replace("yoao-rapidocr-fixture", name)
+            .replace("fixture_app", module)
+        )
+        metadata = f'[project]\nname = "{name}"\nversion = "1.2.0"\nrequires-python = ">=3.11"\n'
+        if directory == project:
+            metadata += (
+                'dependencies = ["local-child", "shared-child"]\n'
+                '[tool.uv]\nno-build-isolation-package = ["shared_child"]\n'
+                '[tool.uv.sources]\nlocal-child = { path = "child" }\n'
+                'shared-child = { path = "shared" }\n'
+                '[tool.uv.extra-build-dependencies]\nroot = ["build-tool==1"]\n'
+                'local_child = [{ requirement = "build-tool==2", match-runtime = false }]\n'
+            )
+        metadata += '[build-system]\nbuild-backend = "fixture_backend"\n'
+        if version is None:
+            metadata += 'requires = ["in-tree-backend"]\nbackend-path = ["."]\n'
+            (directory / "fixture_backend.py").write_text(backend, encoding="utf-8")
+        else:
+            metadata += f'requires = ["fixture-backend=={version}"]\n'
+            _build_pure_python_wheel(
+                upstream,
+                dist_name="fixture_backend",
+                version=version,
+                module_source="import build_tool\n" + backend,
+            )
+            _build_pure_python_wheel(upstream, dist_name="build_tool", version=version)
+        (directory / "pyproject.toml").write_text(metadata, encoding="utf-8")
+
+    offline = ["--offline", "--no-index", "--no-python-downloads"]
+    subprocess.run(
+        ["uv", "lock", *offline, "--no-build"], cwd=project, check=True, timeout=15
+    )
+    specs = plugin_bundle_exporter._export_uv_wheelhouse(
+        package_dir=project,
+        plan={
+            "python_requirement": ">=3.11",
+            "runtime_prerequisites": {"python_runtime": {}},
+            "target_arch": "amd64",
+            "offline_export_only": True,
+            "selected_extras": [],
+            "plugin_license": "MIT",
+        },
+        dest_wheels_dir=wheels,
+        wheel_search_dirs=[upstream],
+        cancel_check=lambda: False,
+    )
+    assert {spec.bundle_path for spec in specs} == {
+        f"wheels/{name}-{version}-py3-none-any.whl"
+        for name in ("fixture_backend", "build_tool")
+        for version in ("1", "2")
+    }
+    subprocess.run(
+        ["uv", "sync", *offline, "--locked", "--no-cache", "--find-links", str(wheels)],
+        cwd=project,
+        check=True,
+        timeout=15,
+    )
