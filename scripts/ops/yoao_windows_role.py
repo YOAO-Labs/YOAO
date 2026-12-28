@@ -122,8 +122,22 @@ def main() -> int:
         ) or key.startswith(("SSH_", "DOCKER_")):
             del os.environ[key]
     tools = [cfg.python.parent, Path(os.environ["SYSTEMROOT"]) / "System32"]
-    if cfg.uv and cfg.uv.is_relative_to(cfg.program_dir):
-        tools.insert(0, cfg.uv.parent)
+    for tool_bin in (cfg.uv, cfg.ffmpeg, cfg.ffprobe):
+        if (
+            tool_bin
+            and tool_bin.is_relative_to(cfg.program_dir)
+            and tool_bin.parent not in tools
+        ):
+            tools.insert(0, tool_bin.parent)
+    raw_libvips = os.environ.get("YOAO_LIBVIPS_DIR", "").strip()
+    if raw_libvips:
+        libvips_dir = Path(raw_libvips)
+        if (
+            libvips_dir.is_dir()
+            and libvips_dir.is_relative_to(cfg.program_dir)
+            and libvips_dir not in tools
+        ):
+            tools.insert(0, libvips_dir)
     os.environ.update(
         PATH=os.pathsep.join(map(str, tools)),
         HOME=str(scratch),

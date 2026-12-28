@@ -238,9 +238,12 @@ def _native(call):
 
 @_native
 def _normalized_image(source: Path):
+    from app.services.media_process import prepare_windows_libvips_dll_path
+
     os.environ.setdefault(
         "VIPS_CONCURRENCY", str(settings.image_pyramid_vips_concurrency)
     )
+    prepare_windows_libvips_dll_path()
     try:
         import pyvips
     except (ImportError, OSError) as exc:

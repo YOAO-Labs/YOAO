@@ -41,6 +41,31 @@ _POLICY_OPTIONS = {
 _STAGE_CHUNK_BYTES = 256 * 1024
 _STAGE_PREFIX = "yoao-media-stage-"
 MEDIA_STAGE_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
+_WINDOWS_DLL_DIR_HANDLES: list[object] = []
+_WINDOWS_DLL_DIRS_REGISTERED: set[str] = set()
+_WINDOWS_DLL_LOCK = threading.Lock()
+
+
+def prepare_windows_libvips_dll_path() -> None:
+    """Register YOAO_LIBVIPS_DIR for ctypes/cffi pyvips DLL loading on Windows."""
+    if sys.platform != "win32":
+        return
+    raw_dir = os.environ.get("YOAO_LIBVIPS_DIR", "").strip()
+    if not raw_dir:
+        return
+    resolved = os.path.abspath(raw_dir)
+    if not os.path.isdir(resolved):
+        return
+    norm = os.path.normcase(resolved)
+    with _WINDOWS_DLL_LOCK:
+        if norm not in _WINDOWS_DLL_DIRS_REGISTERED:
+            add_dll_directory = getattr(os, "add_dll_directory", None)
+            if callable(add_dll_directory):
+                _WINDOWS_DLL_DIR_HANDLES.append(add_dll_directory(resolved))
+            _WINDOWS_DLL_DIRS_REGISTERED.add(norm)
+        existing = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+        if not any(os.path.normcase(p) == norm for p in existing):
+            os.environ["PATH"] = os.pathsep.join([resolved, *existing])
 
 
 class _MediaInputQuota:

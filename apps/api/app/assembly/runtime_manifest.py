@@ -435,6 +435,19 @@ def build_manifest_service_env(
         dyld_fallback = env.get("DYLD_FALLBACK_LIBRARY_PATH", "").strip()
         if dyld_fallback:
             env["YOAO_DYLD_FALLBACK_LIBRARY_PATH"] = dyld_fallback
+    elif sys.platform == "win32":
+        libvips_dir = env.get("YOAO_LIBVIPS_DIR", "").strip()
+        if libvips_dir:
+            env["YOAO_LIBVIPS_DIR"] = libvips_dir
+            path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+            existing_entries = [
+                entry for entry in env.get(path_key, "").split(";") if entry
+            ]
+            if not any(
+                os.path.normcase(entry) == os.path.normcase(libvips_dir)
+                for entry in existing_entries
+            ):
+                env[path_key] = ";".join([libvips_dir, *existing_entries])
     env["YOAO_SUPERVISOR_SERVICE"] = service_name
     if launch_id:
         env["YOAO_SUPERVISOR_LAUNCH_ID"] = launch_id

@@ -177,7 +177,9 @@ export function relocateLinuxTree({
         dep.resolved.includes("/conda") ||
         dep.resolved.includes("/home/")
       ) {
-        if (!dep.resolved.startsWith(path.resolve(targetLibDir))) {
+        const resolvedDep = path.resolve(dep.resolved);
+        const resolvedTarget = path.resolve(targetLibDir);
+        if (resolvedDep !== resolvedTarget && !resolvedDep.startsWith(resolvedTarget + path.sep)) {
           leakedHostPaths.push(`${path.basename(target)}:${dep.resolved}`);
         }
       }

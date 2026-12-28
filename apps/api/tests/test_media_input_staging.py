@@ -571,3 +571,52 @@ def test_image_pyramid_resolve_srgb_profile_includes_windows_system_color(monkey
     )
     monkeypatch.setattr(Path, "is_file", lambda self: str(self) == expected)
     assert image_pyramid._resolve_srgb_profile() == expected
+
+
+def test_prepare_windows_libvips_dll_path_registers_and_prepends_path_idempotently(
+    monkeypatch, tmp_path
+):
+    dll_dir = tmp_path / "media-lib"
+    dll_dir.mkdir()
+    handles: list[object] = []
+    registered: set[str] = set()
+    added: list[str] = []
+
+    def fake_add_dll_directory(path_str: str):
+        added.append(path_str)
+        return ("cookie", path_str)
+
+    monkeypatch.setattr(media_process.sys, "platform", "win32")
+    monkeypatch.setattr(media_process, "_WINDOWS_DLL_DIR_HANDLES", handles)
+    monkeypatch.setattr(media_process, "_WINDOWS_DLL_DIRS_REGISTERED", registered)
+    monkeypatch.setattr(
+        media_process.os, "add_dll_directory", fake_add_dll_directory, raising=False
+    )
+    monkeypatch.setenv("YOAO_LIBVIPS_DIR", str(dll_dir))
+    monkeypatch.setenv("PATH", f"/usr/bin{os.pathsep}/bin")
+
+    media_process.prepare_windows_libvips_dll_path()
+    media_process.prepare_windows_libvips_dll_path()
+
+    resolved = os.path.abspath(str(dll_dir))
+    assert added == [resolved]
+    assert handles == [("cookie", resolved)]
+    path_parts = os.environ["PATH"].split(os.pathsep)
+    assert path_parts[0] == resolved
+    assert path_parts.count(resolved) == 1
+
+
+def test_runtime_manifest_propagates_windows_libvips_dir_into_path(monkeypatch):
+    from app.assembly import runtime_manifest
+
+    monkeypatch.setattr(runtime_manifest.sys, "platform", "win32")
+    env = runtime_manifest.build_manifest_service_env(
+        "celery-worker-image-pyramid",
+        {
+            "PATH": r"C:\Windows\System32;C:\Windows",
+            "YOAO_LIBVIPS_DIR": r"C:\YOAO\runtime\media\lib",
+        },
+    )
+    assert env["YOAO_LIBVIPS_DIR"] == r"C:\YOAO\runtime\media\lib"
+    assert env["PATH"].startswith(r"C:\YOAO\runtime\media\lib;")
+    assert env["PATH"].split(";").count(r"C:\YOAO\runtime\media\lib") == 1

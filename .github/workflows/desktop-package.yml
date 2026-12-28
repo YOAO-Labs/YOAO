@@ -112,7 +112,7 @@ jobs:
             out_dir: release-macos
             resources_subdir: dmg-staging/YOAO Personal.app/Contents/Resources
           - target: linux-amd64
-            runner: ubuntu-24.04
+            runner: ubuntu-22.04
             package_script: package-linux-appimage.mjs
             out_dir: release-linux
             resources_subdir: YOAO-Personal.AppDir/resources
@@ -125,12 +125,74 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          submodules: true
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "pnpm"
       - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v5
+      - name: Provision standalone runtime dependencies
+        if: ${{ inputs.bundle_runtime != false }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          uv python install 3.12
+          echo "UV_PYTHON_PREFERENCE=only-managed" >> "$GITHUB_ENV"
+
+          if [[ "$TARGET" == "windows-amd64" ]]; then
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://pixi.sh/install.ps1 | iex"
+            PIXI="$(cygpath -u "$USERPROFILE")/.pixi/bin/pixi.exe"
+          else
+            curl -fsSL https://pixi.sh/install.sh | PIXI_NO_PATH_UPDATE=1 bash
+            PIXI="${HOME}/.pixi/bin/pixi"
+          fi
+
+          deps_dir="${RUNNER_TEMP}/yoao-runtime-deps"
+          mkdir -p "$deps_dir"
+          cd "$deps_dir"
+          "$PIXI" init .
+
+          if [[ "$TARGET" == "linux-amd64" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq patchelf
+            "$PIXI" add "postgresql>=16,<17" "libvips>=8.15"
+            pixi_env="${deps_dir}/.pixi/envs/default"
+            echo "YOAO_POSTGRES_PREFIX=${pixi_env}" >> "$GITHUB_ENV"
+            echo "YOAO_LIBVIPS_DIR=${pixi_env}/lib" >> "$GITHUB_ENV"
+
+            ait_dir="${RUNNER_TEMP}/appimagetool"
+            mkdir -p "$ait_dir"
+            curl -fsSL --retry 3 -o "${ait_dir}/appimagetool.AppImage" \
+              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+            chmod +x "${ait_dir}/appimagetool.AppImage"
+            (cd "$ait_dir" && ./appimagetool.AppImage --appimage-extract >/dev/null)
+            echo "APPIMAGETOOL_BIN=${ait_dir}/squashfs-root/AppRun" >> "$GITHUB_ENV"
+          elif [[ "$TARGET" == "macos-arm64" ]]; then
+            brew install valkey
+            "$PIXI" add "postgresql>=16,<17" "libvips>=8.15" "ffmpeg=*=lgpl_*"
+            pixi_env="${deps_dir}/.pixi/envs/default"
+            echo "YOAO_POSTGRES_PREFIX=${pixi_env}" >> "$GITHUB_ENV"
+            echo "YOAO_LIBVIPS_DIR=${pixi_env}/lib" >> "$GITHUB_ENV"
+            echo "YOAO_FFMPEG_LGPL_BIN=${pixi_env}/bin/ffmpeg" >> "$GITHUB_ENV"
+            echo "YOAO_FFPROBE_LGPL_BIN=${pixi_env}/bin/ffprobe" >> "$GITHUB_ENV"
+            echo "YOAO_QUEUE_BIN=/opt/homebrew/opt/valkey/bin/valkey-server" >> "$GITHUB_ENV"
+          elif [[ "$TARGET" == "windows-amd64" ]]; then
+            "$PIXI" add "postgresql>=16,<17" vs2015_runtime
+            pixi_env="$(cygpath -w "${deps_dir}/.pixi/envs/default")"
+            echo "YOAO_POSTGRES_PREFIX=${pixi_env}\\Library" >> "$GITHUB_ENV"
+
+            vips_dir="${RUNNER_TEMP}/libvips-win"
+            mkdir -p "$vips_dir"
+            curl -fsSL --retry 3 -o "${vips_dir}/vips.zip" \
+              "https://github.com/libvips/build-win64-mxe/releases/download/v8.19.0/vips-dev-x64-web-8.19.0.zip"
+            /c/Windows/System32/tar.exe -xf "${vips_dir}/vips.zip" -C "$vips_dir"
+            vips_bin="$(find "$vips_dir" -name "libvips-42.dll" -printf '%h\n' | head -n 1)"
+            echo "YOAO_LIBVIPS_DIR=$(cygpath -w "$vips_bin")" >> "$GITHUB_ENV"
+          fi
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
       - name: Build native yoao-host binary

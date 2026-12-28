@@ -9,6 +9,8 @@ import {
   ensureBundledRuntimeConfig,
   readBundledReleaseMetadata,
   resolveBundledHostBinary,
+  resolveDefaultDesktopUserDataDir,
+  resolveDesktopResourcesDir,
   writePersistedDataSchemaVersion,
 } from "./runtimeBundle.js";
 
@@ -35,6 +37,45 @@ afterEach(() => {
 });
 
 describe("D4c bundled runtime discovery and startup bootstrap", () => {
+  it("resolves packaged resourcesDir even when Electron executable keeps default name (isPackaged=false)", () => {
+    const resourcesDir = makeTempDir("yoao-mac-res-");
+    expect(
+      resolveDesktopResourcesDir({
+        processResourcesPath: resourcesDir,
+        isPackaged: false,
+        platform: "darwin",
+      }),
+    ).toBeUndefined();
+
+    touch(path.join(resourcesDir, "bin", "yoao-host"));
+    expect(
+      resolveDesktopResourcesDir({
+        processResourcesPath: resourcesDir,
+        isPackaged: false,
+        platform: "darwin",
+      }),
+    ).toBe(resourcesDir);
+
+    const winRes = makeTempDir("yoao-win-res-");
+    touch(path.join(winRes, "release-metadata.json"), "{}");
+    expect(
+      resolveDesktopResourcesDir({
+        processResourcesPath: winRes,
+        isPackaged: false,
+        platform: "win32",
+      }),
+    ).toBe(winRes);
+
+    expect(
+      resolveDesktopResourcesDir({
+        explicitArg: "/explicit/res",
+        envValue: "/env/res",
+        processResourcesPath: resourcesDir,
+        isPackaged: true,
+      }),
+    ).toBe("/explicit/res");
+  });
+
   it("resolves bundled yoao-host binary by platform while honoring explicit overrides", () => {
     const resourcesDir = makeTempDir("yoao-res-");
     touch(path.join(resourcesDir, "bin", "yoao-host"));
@@ -143,23 +184,118 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
     expect(envText).toContain("YOAO_EDITION=personal");
     expect(envText).toContain("YOAO_RUNTIME=desktop");
     expect(envText).toContain(`IMAGE_PYRAMID_SRGB_PROFILE=${discovered!.iccProfilePath}`);
+
+    fs.appendFileSync(
+      bootstrapped.envFilePath,
+      "NOTIFICATION_PUBLICATION_TOKEN_FILE=/tmp/notify.tok\nPLUGIN_DEPLOYER_ALLOW_NO_DOCKER=true\n",
+    );
+    ensureBundledRuntimeConfig({
+      runtime: discovered!,
+      appDir,
+      userDataDir,
+    });
+    const envAfterRestart = fs.readFileSync(bootstrapped.envFilePath, "utf8");
+    expect(envAfterRestart).toContain("NOTIFICATION_PUBLICATION_TOKEN_FILE=/tmp/notify.tok");
+    expect(envAfterRestart).toContain("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER=true");
+    expect(envAfterRestart).toContain("YOAO_EDITION=personal");
   });
 
-  it("requires dotnet runtime alongside Garnet on Windows", () => {
+  it("requires dotnet runtime alongside Garnet on Windows and discovers net10.0 or manifest queue path", () => {
     const resourcesDir = makeTempDir("yoao-win-res-");
     touch(path.join(resourcesDir, "bin", "yoao-host.exe"));
     touch(path.join(resourcesDir, "web-dist", "index.html"));
-    touch(path.join(resourcesDir, "runtime", "python", "Scripts", "python.exe"));
+    touch(path.join(resourcesDir, "runtime", "python", "python.exe"));
     touch(path.join(resourcesDir, "runtime", "infra", "postgres", "bin", "postgres.exe"));
     touch(path.join(resourcesDir, "runtime", "infra", "rustfs", "rustfs.exe"));
-    touch(path.join(resourcesDir, "runtime", "infra", "queue", "GarnetServer.exe"));
+    touch(path.join(resourcesDir, "runtime", "infra", "queue", "net10.0", "GarnetServer.exe"));
 
     const withoutDotnet = discoverBundledRuntime(resourcesDir, "win32");
+    expect(withoutDotnet!.queueBinary).toBe(
+      path.join(resourcesDir, "runtime", "infra", "queue", "net10.0", "GarnetServer.exe"),
+    );
     expect(withoutDotnet!.isCompleteManagedRuntime).toBe(false);
 
     fs.mkdirSync(path.join(resourcesDir, "runtime", "infra", "dotnet"), { recursive: true });
     const withDotnet = discoverBundledRuntime(resourcesDir, "win32");
     expect(withDotnet!.isCompleteManagedRuntime).toBe(true);
+
+    const customQueue = path.join(
+      resourcesDir,
+      "runtime",
+      "infra",
+      "queue",
+      "net11.0",
+      "GarnetServer.exe",
+    );
+    touch(customQueue);
+    fs.writeFileSync(
+      path.join(resourcesDir, "runtime", "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: "win32",
+        arch: "x64",
+        generatedAt: "2026-12-28T00:00:00Z",
+        components: {
+          queue: {
+            name: "garnet",
+            relativePath: "infra\\queue\\net11.0\\GarnetServer.exe",
+            license: "MIT",
+            relocatable: true,
+          },
+        },
+        compliance: { ok: true, blockers: [] },
+      }),
+    );
+    const fromManifest = discoverBundledRuntime(resourcesDir, "win32");
+    expect(fromManifest!.queueBinary).toBe(customQueue);
+
+    fs.writeFileSync(
+      path.join(resourcesDir, "runtime", "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: "win32",
+        arch: "x64",
+        generatedAt: "2026-12-28T00:00:00Z",
+        components: {
+          queue: {
+            name: "garnet",
+            relativePath: "..\\..\\bin\\yoao-host.exe",
+            license: "MIT",
+            relocatable: true,
+          },
+        },
+        compliance: { ok: true, blockers: [] },
+      }),
+    );
+    const traversalBlocked = discoverBundledRuntime(resourcesDir, "win32");
+    expect(traversalBlocked!.queueBinary).toBe(
+      path.join(resourcesDir, "runtime", "infra", "queue", "net10.0", "GarnetServer.exe"),
+    );
+  });
+
+  it("aligns default Windows userData directory with NSIS LOCALAPPDATA\\YOAO Personal unless overridden", () => {
+    expect(
+      resolveDefaultDesktopUserDataDir({
+        platform: "win32",
+        localAppData: "C:\\Users\\alice\\AppData\\Local",
+        appData: "C:\\Users\\alice\\AppData\\Roaming",
+      }),
+    ).toBe(path.join("C:\\Users\\alice\\AppData\\Local", "YOAO Personal"));
+
+    expect(
+      resolveDefaultDesktopUserDataDir({
+        platform: "win32",
+        explicitUserDataArg: "C:\\Temp\\custom-ud",
+        localAppData: "C:\\Users\\alice\\AppData\\Local",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveDefaultDesktopUserDataDir({
+        platform: "darwin",
+        localAppData: "/tmp/ignored",
+      }),
+    ).toBeUndefined();
   });
 
   it("enforces data schema compatibility guard and reads release metadata safely", () => {

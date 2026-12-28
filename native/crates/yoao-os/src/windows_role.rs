@@ -33,7 +33,8 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CloseWindowStation, CreateDesktopW, CreateWindowStationW,
-    GetProcessWindowStation, SetProcessWindowStation, HDESK, HWINSTA,
+    GetProcessWindowStation, GetUserObjectInformationW, SetProcessWindowStation, HDESK, HWINSTA,
+    UOI_NAME,
 };
 use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows_sys::Win32::System::Threading::{
@@ -48,6 +49,7 @@ use windows_sys::Win32::System::Threading::{
 const RUNTIME: &str = "S-1-9-1498366287-1";
 const ROLE_PREFIX: &str = "S-1-9-1498366287-2-";
 const MEDIUM: &str = "S-1-16-8192";
+const RESTRICTED_CODE: &str = "S-1-5-12";
 
 fn wide(text: impl AsRef<OsStr>) -> io::Result<Vec<u16>> {
     let mut value: Vec<_> = text.as_ref().encode_wide().collect();
@@ -221,7 +223,7 @@ pub fn create_role_dir(path: &Path, role: [u32; 4]) -> io::Result<()> {
     create_directory(path, Sid::role(role)?, true)
 }
 
-fn reduced_token(role: &Sid, sd: &Local) -> io::Result<OwnedHandle> {
+fn reduced_token(role: &Sid, sd: &Local, shared_station: bool) -> io::Result<OwnedHandle> {
     let source = token(
         unsafe { GetCurrentProcess() },
         TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY,
@@ -230,12 +232,20 @@ fn reduced_token(role: &Sid, sd: &Local) -> io::Result<OwnedHandle> {
     let users = Sid::parse("S-1-5-32-545")?;
     let everyone = Sid::parse("S-1-1-0")?;
     let runtime = Sid::parse(RUNTIME)?;
-    let allowed = [
+    let restricted = if shared_station {
+        Some(Sid::parse(RESTRICTED_CODE)?)
+    } else {
+        None
+    };
+    let mut allowed = vec![
         role.entry(),
         runtime.entry(),
         users.entry(),
         everyone.entry(),
     ];
+    if let Some(ref rc) = restricted {
+        allowed.push(rc.entry());
+    }
     let mut raw = null_mut();
     unsafe {
         check(CreateRestrictedToken(
@@ -283,45 +293,91 @@ fn reduced_token(role: &Sid, sd: &Local) -> io::Result<OwnedHandle> {
     }
 }
 
+fn current_station_name(station: HWINSTA) -> io::Result<String> {
+    let mut needed = 0u32;
+    unsafe {
+        GetUserObjectInformationW(station, UOI_NAME, null_mut(), 0, &mut needed);
+    }
+    if needed == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buf = vec![0u16; (needed as usize).div_ceil(size_of::<u16>())];
+    unsafe {
+        check(GetUserObjectInformationW(
+            station,
+            UOI_NAME,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * size_of::<u16>()) as u32,
+            &mut needed,
+        ))?;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Ok(String::from_utf16_lossy(&buf[..len]))
+}
+
 struct Desktop {
     station: HWINSTA,
     desktop: HDESK,
     name: Vec<u16>,
+    shared_station: bool,
 }
 
 impl Desktop {
     fn new(sa: &SECURITY_ATTRIBUTES) -> io::Result<Self> {
         let station_name = format!("YOAO-{}", uuid::Uuid::new_v4());
-        let mut scope = Self {
-            station: null_mut(),
-            desktop: null_mut(),
-            name: wide(format!("{station_name}\\Service"))?,
-        };
         unsafe {
             let previous = GetProcessWindowStation();
             if previous.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            scope.station = CreateWindowStationW(wide(station_name)?.as_ptr(), 0, GENERIC_ALL, sa);
-            if scope.station.is_null() {
-                return Err(io::Error::last_os_error());
+            let station = CreateWindowStationW(wide(&station_name)?.as_ptr(), 0, GENERIC_ALL, sa);
+            if !station.is_null() {
+                let mut scope = Self {
+                    station,
+                    desktop: null_mut(),
+                    name: wide(format!("{station_name}\\Service"))?,
+                    shared_station: false,
+                };
+                check(SetProcessWindowStation(scope.station))?;
+                scope.desktop = CreateDesktopW(
+                    windows_sys::core::w!("Service"),
+                    null(),
+                    null(),
+                    0,
+                    GENERIC_ALL,
+                    sa,
+                );
+                let error = io::Error::last_os_error();
+                check(SetProcessWindowStation(previous))?;
+                if scope.desktop.is_null() {
+                    return Err(error);
+                }
+                return Ok(scope);
             }
-            check(SetProcessWindowStation(scope.station))?;
-            scope.desktop = CreateDesktopW(
-                windows_sys::core::w!("Service"),
+            let ws_error = io::Error::last_os_error();
+            if ws_error.kind() != io::ErrorKind::PermissionDenied {
+                return Err(ws_error);
+            }
+            let current_station = current_station_name(previous)?;
+            let desktop_name = format!("YOAO-{}", uuid::Uuid::new_v4());
+            let desktop = CreateDesktopW(
+                wide(&desktop_name)?.as_ptr(),
                 null(),
                 null(),
                 0,
                 GENERIC_ALL,
                 sa,
             );
-            let error = io::Error::last_os_error();
-            check(SetProcessWindowStation(previous))?;
-            if scope.desktop.is_null() {
-                return Err(error);
+            if desktop.is_null() {
+                return Err(io::Error::last_os_error());
             }
+            Ok(Self {
+                station: null_mut(),
+                desktop,
+                name: wide(format!("{current_station}\\{desktop_name}"))?,
+                shared_station: true,
+            })
         }
-        Ok(scope)
     }
 }
 
@@ -494,8 +550,8 @@ pub fn run(python: &Path, command: &str, cwd: &Path, id: [u32; 4]) -> io::Result
         sid_text(role.raw())?
     ))?)?;
     let sa = security(&sd);
-    let reduced = reduced_token(&role, &sd)?;
     let mut desktop = Desktop::new(&sa)?;
+    let reduced = reduced_token(&role, &sd, desktop.shared_station)?;
     let job = job()?;
     let jobs = [job.as_raw_handle()];
     let streams = [

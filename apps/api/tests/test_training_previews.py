@@ -5,7 +5,9 @@ import hashlib
 import io
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.db.models.async_job import AsyncJob
@@ -220,6 +222,107 @@ def evidence(row, objects, *, change=None):
     return inventory
 
 
+_EPHEMERAL_PRESIGN_PARAMS = frozenset(
+    {"Expires", "Signature", "X-Amz-Date", "X-Amz-Signature", "X-Amz-Credential"}
+)
+
+
+def _assert_presigned_url_equivalent(
+    actual_url: str,
+    expected_url: str,
+    *,
+    expected_media_key: str | None = None,
+    require_signed: bool = True,
+) -> None:
+    actual_parts = urlsplit(actual_url)
+    expected_parts = urlsplit(expected_url)
+    assert actual_parts.scheme in {"http", "https"}
+    assert actual_parts.netloc
+    assert (
+        actual_parts.scheme,
+        actual_parts.netloc,
+        actual_parts.path,
+        actual_parts.fragment,
+    ) == (
+        expected_parts.scheme,
+        expected_parts.netloc,
+        expected_parts.path,
+        expected_parts.fragment,
+    )
+    if expected_media_key is not None:
+        assert actual_parts.path.endswith("/" + expected_media_key)
+
+    actual_query = parse_qs(actual_parts.query, strict_parsing=bool(actual_parts.query))
+    expected_query = parse_qs(
+        expected_parts.query, strict_parsing=bool(expected_parts.query)
+    )
+    if require_signed:
+        for label, query in (("actual", actual_query), ("expected", expected_query)):
+            is_sigv2 = {"AWSAccessKeyId", "Expires", "Signature"} <= query.keys()
+            is_sigv4 = {
+                "X-Amz-Algorithm",
+                "X-Amz-Credential",
+                "X-Amz-Date",
+                "X-Amz-Expires",
+                "X-Amz-SignedHeaders",
+                "X-Amz-Signature",
+            } <= query.keys()
+            assert is_sigv2 or is_sigv4, (
+                f"{label} presigned URL missing signature parameters: {query!r}"
+            )
+            if is_sigv2:
+                assert len(query["Expires"]) == 1 and int(query["Expires"][0]) > 0
+                assert len(query["Signature"]) == 1 and query["Signature"][0]
+            if is_sigv4:
+                assert (
+                    len(query["X-Amz-Expires"]) == 1
+                    and int(query["X-Amz-Expires"][0]) > 0
+                )
+                assert (
+                    len(query["X-Amz-Signature"]) == 1 and query["X-Amz-Signature"][0]
+                )
+        if "Expires" in actual_query and "Expires" in expected_query:
+            delta = int(actual_query["Expires"][0]) - int(expected_query["Expires"][0])
+            assert 0 <= delta <= 60, (
+                f"presigned URL Expires drift out of bounds: {delta}s"
+            )
+
+    actual_stable_query = {
+        k: v for k, v in actual_query.items() if k not in _EPHEMERAL_PRESIGN_PARAMS
+    }
+    expected_stable_query = {
+        k: v for k, v in expected_query.items() if k not in _EPHEMERAL_PRESIGN_PARAMS
+    }
+    assert actual_stable_query == expected_stable_query
+
+
+def assert_equivalent_preview_assignment(
+    actual: dict | None,
+    expected: dict,
+    *,
+    require_signed: bool = True,
+) -> None:
+    assert isinstance(actual, dict)
+    assert actual.keys() == expected.keys()
+    for key in expected:
+        if key != "source_urls":
+            assert actual[key] == expected[key], f"mismatch on assignment[{key!r}]"
+
+    expected_sources = {
+        source["task_id"]: source["media_key"] for source in expected["spec"]["sources"]
+    }
+    expected_keys = set() if expected["stop"] else set(expected_sources)
+    assert set(actual["source_urls"]) == expected_keys
+    assert set(expected["source_urls"]) == expected_keys
+    for task_id, expected_url in expected["source_urls"].items():
+        _assert_presigned_url_equivalent(
+            actual["source_urls"][task_id],
+            expected_url,
+            expected_media_key=expected_sources[task_id],
+            require_signed=require_signed,
+        )
+
+
 async def claimed(db, row):
     claim = claim_body()
     assignment = await service.claim(
@@ -316,7 +419,10 @@ async def test_old_runtime_recovery_preserves_active_preview_ownership(
     recovered = await service.claim(
         db_session, old_claim, training_authority=bind_training_authority(db_session)
     )
-    assert recovered == (assignment if same_owner else None)
+    if same_owner:
+        assert_equivalent_preview_assignment(recovered, assignment)
+    else:
+        assert recovered is None
     assert lease.preview_id == row.id and row.status == "running"
     assert (
         lease.executor_id,
@@ -415,24 +521,12 @@ async def test_claim_replay_fences_lost_boot_and_keeps_cpu_until_exit(
     httpx_client,
     training_config,
 ):
-    from urllib.parse import urlsplit
-
-    def _stable_assignment(payload: dict) -> dict:
-        return {
-            **payload,
-            "source_urls": {
-                key: urlsplit(url)._replace(query="", fragment="").geturl()
-                for key, url in payload["source_urls"].items()
-            },
-        }
-
     row, *_ = await preview(db_session, httpx_client, super_admin)
     claim, assignment = await claimed(db_session, row)
     replayed = await service.claim(
         db_session, claim, training_authority=bind_training_authority(db_session)
     )
-    assert replayed is not None
-    assert _stable_assignment(replayed) == _stable_assignment(assignment)
+    assert_equivalent_preview_assignment(replayed, assignment)
     assert (
         await service.claim(
             db_session,
@@ -545,9 +639,6 @@ async def test_internal_preview_http_responses_preserve_idle_lost_stop_and_recei
     assert config["validation_digest"] == dataset.manifest["validation_digest"]
     assert "input_contract" not in config
     assert assignment["spec"]["dataset_snapshot_digest"] == dataset.snapshot_digest
-    assert set(assignment["source_urls"]) == {
-        source["task_id"] for source in row.spec["sources"]
-    }
     assert assignment["source_urls"] == {
         source["task_id"]: ("http://owned-storage/get_object/" + source["media_key"])
         for source in row.spec["sources"]
@@ -791,7 +882,6 @@ async def test_deadline_and_revocation_stop_without_releasing_unknown_process(
     assert done.status == "cancelled" and lease.preview_id is None
 
 
-@pytest.mark.asyncio
 async def test_api_expiry_keeps_queued_terminal_cancellation(
     db_session, super_admin, httpx_client, training_config
 ):
@@ -811,7 +901,6 @@ async def test_api_expiry_keeps_queued_terminal_cancellation(
     assert result.json()["status"] == "expired"
 
 
-@pytest.mark.asyncio
 async def test_api_expiry_requests_running_cancellation_without_releasing_cpu(
     db_session, super_admin, httpx_client, training_config
 ):
@@ -842,7 +931,6 @@ async def test_api_expiry_requests_running_cancellation_without_releasing_cpu(
     )["stop"]
 
 
-@pytest.mark.asyncio
 async def test_expiry_and_terminal_cancellation_roll_back_together(
     db_session, super_admin, httpx_client, training_config
 ):
@@ -969,60 +1057,23 @@ async def test_api_key_scopes_and_revocation_are_rechecked_during_execution(
 
 async def test_slow_expired_storage_cleanup_does_not_block_active_cpu_heartbeat(
     test_engine,
+    training_config,
     monkeypatch,
-    tmp_path,
 ):
     import asyncio
-    import hashlib
     import threading
 
     from sqlalchemy import delete, text
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from app.config import settings
     from app.db.models.async_job import AsyncJob
     from app.db.models.project import Project
     from app.db.models.training_dataset import TrainingDatasetVersion
     from app.db.models.user import User
     from app.schemas.training_preview import TrainingPreviewCreate
-    from app.services import training_node_registry as node_registry_mod
-    from app.services import training_runs as training_service
     from tests.factory import create_user
     from tests.trainer_plugin_fixtures import seed_enabled_trainer_plugin
-    from tests.training_consumer_fixtures import mock_legacy_transport
     from tests.test_training_runs import executor_claim
-
-    mock_legacy_transport(monkeypatch)
-    monkeypatch.setattr(settings, "training_enabled", True)
-    monkeypatch.setattr(settings, "training_gpu_uuid", GPU)
-    monkeypatch.setattr(settings, "training_node_id", "test")
-    reg_path = tmp_path / "training_nodes.json"
-    monkeypatch.setattr(
-        node_registry_mod,
-        "training_nodes_registry_path",
-        lambda base_dir=None: reg_path,
-    )
-    reg = node_registry_mod.TrainingNodeRegistry()
-    reg.provision_node(
-        node_id="test",
-        host="127.0.0.1",
-        install_mode="local",
-        api_base_url="http://127.0.0.1:8000",
-        gpus=[{"physical_gpu_uuid": GPU, "name": "Test GPU"}],
-        cpu_slots=0,
-        state_root=str(tmp_path / "state"),
-    )
-    state = reg._read_raw()
-    for slot in state["nodes"]["test"]["slots"]:
-        token = {"training": TOKEN, "preview": PREVIEW_TOKEN}[slot["purpose"]]
-        slot["token_sha256"] = hashlib.sha256(token.encode("ascii")).hexdigest()
-        slot["installed"] = True
-    reg._write_raw(state)
-    monkeypatch.setattr(
-        training_service,
-        "internal_download",
-        lambda bucket, key, **kw: f"https://internal.test/{bucket}/{key}",
-    )
 
     maker = async_sessionmaker(test_engine, expire_on_commit=False)
     seeded_plugin = False
@@ -1162,7 +1213,70 @@ async def test_slow_expired_storage_cleanup_does_not_block_active_cpu_heartbeat(
             await db.commit()
 
 
-@pytest.mark.asyncio
+async def test_claim_replay_and_recovery_tolerate_presign_second_boundary(
+    db_session,
+    super_admin,
+    httpx_client,
+    training_config,
+    monkeypatch,
+):
+    import botocore.auth
+
+    frozen_timestamp = [1_798_446_200.0]
+    monkeypatch.setattr(
+        botocore.auth, "time", SimpleNamespace(time=lambda: frozen_timestamp[0])
+    )
+    monkeypatch.setattr(
+        botocore.auth,
+        "get_current_datetime",
+        lambda: datetime.fromtimestamp(frozen_timestamp[0], tz=timezone.utc),
+    )
+
+    row, *_ = await preview(db_session, httpx_client, super_admin)
+    original, assignment = await claimed(db_session, row)
+
+    frozen_timestamp[0] += 1.0
+    replayed = await service.claim(
+        db_session, original, training_authority=bind_training_authority(db_session)
+    )
+    assert replayed is not None
+    assert replayed["source_urls"] != assignment["source_urls"]
+    assert_equivalent_preview_assignment(replayed, assignment)
+
+    lease = await db_session.get(TrainingPreviewResourceLease, service.resource_id())
+    old_runtime = {**original.runtime, "image_digest": "sha256:" + "0" * 64}
+    row.runtime = lease.runtime = old_runtime
+    await db_session.flush()
+    frozen_timestamp[0] += 1.0
+    recovered = await service.claim(
+        db_session,
+        original.model_copy(update={"runtime": old_runtime, "recover_only": True}),
+        training_authority=bind_training_authority(db_session),
+    )
+    assert recovered is not None
+    assert recovered["source_urls"] != assignment["source_urls"]
+    assert_equivalent_preview_assignment(recovered, assignment)
+
+    task_id = next(iter(assignment["source_urls"]))
+    wrong_path = copy.deepcopy(replayed)
+    parts = urlsplit(wrong_path["source_urls"][task_id])
+    wrong_path["source_urls"][task_id] = parts._replace(
+        path=parts.path + "-tampered"
+    ).geturl()
+    with pytest.raises(AssertionError):
+        assert_equivalent_preview_assignment(wrong_path, assignment)
+
+    unsigned = copy.deepcopy(replayed)
+    unsigned["source_urls"][task_id] = parts._replace(query="").geturl()
+    with pytest.raises(AssertionError):
+        assert_equivalent_preview_assignment(unsigned, assignment)
+
+    wrong_ownership = copy.deepcopy(replayed)
+    wrong_ownership["dataset_ownership"]["manifest_digest"] = "0" * 64
+    with pytest.raises(AssertionError):
+        assert_equivalent_preview_assignment(wrong_ownership, assignment)
+
+
 async def test_training_preview_persists_lost_forbids_lost_to_cancelling_and_supports_recover_and_force_release(
     db_session, super_admin, httpx_client, training_config, preview_objects
 ):

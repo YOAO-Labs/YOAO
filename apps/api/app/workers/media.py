@@ -56,9 +56,13 @@ def _pyramid_dimensions_from_stage(stage) -> tuple[int, int]:
     import gc
 
     from app.services.image_pyramid import ImagePyramidError, validate_dimensions
-    from app.services.media_process import verified_media_input
+    from app.services.media_process import (
+        prepare_windows_libvips_dll_path,
+        verified_media_input,
+    )
     from app.services.storage_access import failure_unsettled, mark_unsettled
 
+    prepare_windows_libvips_dll_path()
     try:
         import pyvips
     except (ImportError, OSError) as exc:
