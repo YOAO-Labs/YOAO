@@ -233,13 +233,19 @@ build_editable = build_wheel
 
 
 def _lock_uv_fixture(
-    pkg_dir: Path, index: str, monkeypatch: pytest.MonkeyPatch, *, build: bool = False
+    pkg_dir: Path,
+    index: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    build: bool = False,
+    cpu_dependencies: tuple[str, ...] = (),
 ) -> None:
     project = pkg_dir / "pyproject.toml"
+    cpu = ["offline-helper-dep==0.2.1", *cpu_dependencies]
     project.write_text(
         '[project]\nname = "yoao-rapidocr-fixture"\nversion = "1.2.0"\n'
         'requires-python = ">=3.11"\ndependencies = []\n'
-        '[project.optional-dependencies]\ncpu = ["offline-helper-dep==0.2.1"]\n'
+        f"[project.optional-dependencies]\ncpu = {json.dumps(cpu)}\n"
         '[[tool.uv.index]]\nname = "fixture"\ndefault = true\n'
         f'url = "{index}/simple"\n'
         + (
@@ -1027,7 +1033,13 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
         pytest.skip("uv CLI not installed in test environment")
 
     wheel_repo_dir = tmp_path / "upstream-wheel-repo"
-    built_wheel_path, built_wheel_sha = _build_pure_python_wheel(wheel_repo_dir)
+    built_wheel_path, built_wheel_sha = _build_pure_python_wheel(
+        wheel_repo_dir, module_source="from cpu_banner import OFFLINE_DEP_BANNER\n"
+    )
+    banner, banner_sha = _build_pure_python_wheel(
+        wheel_repo_dir, dist_name="cpu_banner", version="0.2.1+cpu"
+    )
+    windows = _build_pure_python_wheel(wheel_repo_dir, dist_name="windows_only")
 
     build_root = tmp_path / "controlled-packages"
     pkg_dir, weight_file, weight_sha = _create_official_uv_plugin_fixture(
@@ -1084,9 +1096,18 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
         module_source=_OFFLINE_BACKEND,
     )
     with _serve_pep503_wheel_index(
-        (built_wheel_path, built_wheel_sha), backend
+        (built_wheel_path, built_wheel_sha), backend, (banner, banner_sha), windows
     ) as idx_base:
-        _lock_uv_fixture(pkg_dir, idx_base, monkeypatch, build=True)
+        _lock_uv_fixture(
+            pkg_dir,
+            idx_base,
+            monkeypatch,
+            build=True,
+            cpu_dependencies=(
+                f"cpu-banner @ {idx_base}/files/{banner.name} ; sys_platform == 'linux'",
+                f"windows-only @ {idx_base}/files/{windows[0].name} ; sys_platform == 'win32'",
+            ),
+        )
         monkeypatch.setattr(settings, "plugin_security_profile", "strict")
 
         async def resolve(*weights):
@@ -1191,6 +1212,16 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
             )
         entry.write_bytes(original)
 
+    banner.write_bytes(b"tampered wheel")
+    with pytest.raises(OfflineBundleError, match="SHA-256 校验失败"):
+        plugin_bundle_exporter._export_uv_wheelhouse(
+            package_dir=pkg_dir,
+            plan=plan,
+            dest_wheels_dir=tmp_path / "bad-bundle" / "wheels",
+            wheel_search_dirs=[wheel_repo_dir],
+            cancel_check=lambda: False,
+        )
+
     _, archive_path = export_store.archive_path_for_download(job["id"])
     verified = verify_offline_bundle_tar_gz_path(archive_path, expected_arch=host_arch)
     assert verified["execution_mode"] == "uv_venv"
@@ -1205,6 +1236,8 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
     assert wheel_rel in included_paths
     assert included_paths[wheel_rel]["sha256"] == built_wheel_sha
     assert included_paths[wheel_rel]["license"] == "BSD-3-Clause"
+    assert included_paths[f"wheels/{banner.name}"]["sha256"] == banner_sha
+    assert f"wheels/{windows[0].name}" not in included_paths
 
     assert included_paths[f"wheels/{backend[0].name}"]["sha256"] == backend[1]
     target = TargetMachineSpec(

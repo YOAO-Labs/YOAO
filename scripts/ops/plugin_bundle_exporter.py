@@ -820,13 +820,17 @@ def _export_uv_wheelhouse(
 
     def collect_wheel(package: Mapping[str, Any], *, build_dependency: bool) -> None:
         choices: list[tuple[int, str, str, str]] = []
-        for wheel in package.get("wheels", ()):
+        archive = package.get("archive")
+        wheels = (archive,) if archive else package.get("wheels", ())
+        for wheel in wheels:
             ref = wheel.get("url") or wheel.get("path")
             digest = wheel.get("hashes", {}).get("sha256", "")
             if not ref:
                 continue
             parsed = urlsplit(ref)
             name = PurePosixPath(unquote(parsed.path)).name
+            if archive and (parsed.scheme != "https" or not name.endswith(".whl")):
+                continue
             if parsed.scheme == "file":
                 local = Path(unquote(parsed.path))
                 if (

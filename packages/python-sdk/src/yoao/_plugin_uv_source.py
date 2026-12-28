@@ -628,6 +628,16 @@ def _offline_python(wheels: Path) -> str:
     return version
 
 
+def _offline_requirements(requirements: str, wheels_dir: Path) -> str:
+    def local_wheel(match: re.Match[str]) -> str:
+        name = Path(unquote(urlsplit(match[2]).path)).name
+        if not name.endswith(".whl"):
+            return match[0]
+        return match[1] + (wheels_dir / name).as_uri()
+
+    return re.sub(r"^(\S+ @ )(https://\S+)", local_wheel, requirements, flags=re.M)
+
+
 def ensure_isolated_venv(
     venv_dir: Path,
     package_dir: Path,
@@ -707,7 +717,7 @@ def ensure_isolated_venv(
     for extra in normalized_extras:
         locked.extend(("--extra", extra))
 
-    def run(*args: str) -> None:
+    def run(*args: str) -> str:
         cmd = [uv, *args]
         if offline:
             cmd.append("--offline")
@@ -723,6 +733,7 @@ def ensure_isolated_venv(
         if result.returncode:
             detail = (result.stderr or result.stdout or "").strip()[-1200:]
             raise UvPluginError(f"安装锁定依赖失败（uv {args[0]}）：{detail}")
+        return result.stdout
 
     with tempfile.TemporaryDirectory(prefix=".yoao-venv-", dir=venv_dir.parent) as tmp:
         staging = Path(tmp) / "venv"
@@ -731,17 +742,13 @@ def ensure_isolated_venv(
         if wheels_dir is None:
             run("sync", *locked)
         else:
-            exported = Path(tmp) / "locked.txt"
-            run(
-                "export",
-                *locked,
-                "--no-emit-local",
-                "--no-header",
-                "--output-file",
-                str(exported),
-            )
+            requirements = run("export", *locked, "--no-emit-local", "--no-header")
             links = ["--find-links", str(wheels_dir)]
-            if exported.stat().st_size:
+            if requirements:
+                exported = Path(tmp) / "locked.txt"
+                exported.write_text(
+                    _offline_requirements(requirements, wheels_dir), encoding="utf-8"
+                )
                 run(
                     "pip",
                     "install",
