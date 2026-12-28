@@ -27,6 +27,8 @@ const appVersion = parseArg(
   "--version",
   JSON.parse(fs.readFileSync(path.join(desktopDir, "package.json"), "utf8")).version,
 );
+const releaseArch = normalizeReleaseArch(process.arch);
+const shortBundleVersion = appVersion.split("-")[0];
 const runtimeDirArg = parseArg("--runtime-dir", process.env.YOAO_DESKTOP_RUNTIME_DIR);
 const strictRelease = hasFlag("--strict-release");
 const signingIdentity = parseArg("--sign-identity", process.env.APPLE_SIGNING_IDENTITY) || "";
@@ -151,7 +153,7 @@ execFileSync("/usr/libexec/PlistBuddy", [
 ]);
 execFileSync("/usr/libexec/PlistBuddy", [
   "-c",
-  `Set :CFBundleShortVersionString ${appVersion}`,
+  `Set :CFBundleShortVersionString ${shortBundleVersion}`,
   plistPath,
 ]);
 execFileSync("/usr/libexec/PlistBuddy", ["-c", `Set :CFBundleVersion ${appVersion}`, plistPath]);
@@ -172,7 +174,7 @@ function writeReleaseMetadata() {
     name: "YOAO Personal",
     version: appVersion,
     platform: "darwin",
-    arch: process.arch,
+    arch: releaseArch,
     signing,
     notarization,
     releaseEligible,
@@ -241,7 +243,6 @@ if (signing === "verified_developer_id") {
 
 fs.symlinkSync("/Applications", path.join(stagingDir, "Applications"));
 
-const releaseArch = normalizeReleaseArch(process.arch);
 const dmgPath = path.join(outDir, `yoao-desktop-${appVersion}-macos-${releaseArch}.dmg`);
 execFileSync("hdiutil", [
   "create",

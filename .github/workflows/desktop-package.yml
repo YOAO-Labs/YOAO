@@ -1,13 +1,27 @@
 name: Desktop package
 
 on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]"
+      - "v[0-9]+.[0-9]+.[0-9]+-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]+"
   workflow_dispatch:
     inputs:
       version:
-        description: "Desktop package version override (defaults to apps/desktop/package.json)"
+        description: "Base SemVer override (defaults to apps/desktop/package.json, e.g. 0.26.2)"
         required: false
         default: ""
         type: string
+      release_tag:
+        description: "Optional pre-release tag override (blank defaults to v<version>-YYYYMMDD)"
+        required: false
+        default: ""
+        type: string
+      publish_prerelease:
+        description: "Publish packaged installers as a top-of-list GitHub Pre-release"
+        required: false
+        default: false
+        type: boolean
       strict_release:
         description: "Fail if runtime bundle, signing, notarization, or compliance checks are incomplete"
         required: false
@@ -23,12 +37,70 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-package-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-package-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  meta:
+    name: Resolve desktop tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      package-version: ${{ steps.resolve.outputs.package-version }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Resolve desktop version and pre-release tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          PUBLISH_PRE: ${{ inputs.publish_prerelease }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          base_ver="${INPUT_VERSION:-$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("apps/desktop/package.json","utf8")).version)')}"
+          base_ver="${base_ver#v}"
+          should_publish="false"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            should_publish="true"
+            tag="$GITHUB_REF_NAME"
+            pkg_ver="${tag#v}"
+          elif [[ "$PUBLISH_PRE" == "true" ]]; then
+            should_publish="true"
+            if [[ -n "$INPUT_RELEASE_TAG" ]]; then
+              tag="$INPUT_RELEASE_TAG"
+            else
+              base_tag="v${base_ver}-$(date -u +%Y%m%d)"
+              tag="$base_tag"
+              suffix=2
+              existing=$(git ls-remote --tags origin "refs/tags/${base_tag}*" | awk '{print $2}' | sed 's#^refs/tags/##')
+              while printf '%s\n' "$existing" | grep -Fxq "$tag"; do
+                tag="${base_tag}.${suffix}"
+                suffix=$((suffix + 1))
+              done
+            fi
+            if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9]{8}(\.[1-9][0-9]*)?$ ]]; then
+              echo "::error::Desktop pre-release tag must match vX.Y.Z-YYYYMMDD(.N), got '$tag'"
+              exit 1
+            fi
+            pkg_ver="${tag#v}"
+          else
+            tag=""
+            pkg_ver="$base_ver"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "package-version=$pkg_ver" >> "$GITHUB_OUTPUT"
+          echo "publish=$should_publish" >> "$GITHUB_OUTPUT"
+
   package:
     name: Package ${{ matrix.target }}
+    needs: meta
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -81,19 +153,16 @@ jobs:
       - name: Package desktop artifact
         shell: bash
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          PACKAGE_VERSION: ${{ needs.meta.outputs.package-version }}
           STRICT_RELEASE: ${{ inputs.strict_release }}
           BUNDLE_RUNTIME: ${{ inputs.bundle_runtime }}
           TARGET: ${{ matrix.target }}
           PACKAGE_SCRIPT: ${{ matrix.package_script }}
           OUT_DIR: ${{ matrix.out_dir }}
         run: |
-          args=(--out-dir "apps/desktop/${OUT_DIR}")
+          args=(--out-dir "apps/desktop/${OUT_DIR}" --version "$PACKAGE_VERSION")
           if [[ "$BUNDLE_RUNTIME" != "false" && -d "apps/desktop/assembled-runtime-${TARGET}" ]]; then
             args+=(--runtime-dir "apps/desktop/assembled-runtime-${TARGET}")
-          fi
-          if [[ -n "$INPUT_VERSION" ]]; then
-            args+=(--version "$INPUT_VERSION")
           fi
           if [[ "$STRICT_RELEASE" == "true" ]]; then
             args+=(--strict-release)
@@ -152,3 +221,67 @@ jobs:
             apps/desktop/${{ matrix.out_dir }}/SHA256SUMS
             apps/desktop/${{ matrix.out_dir }}/package-receipt.json
           retention-days: 14
+
+  publish:
+    name: Publish preview release
+    needs: [meta, package]
+    if: needs.meta.outputs.publish == 'true' && github.repository == 'YOAO-Labs/YOAO'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-package-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/desktop-release
+      - name: Assemble SHA256SUMS and publish Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PKG_VER: ${{ needs.meta.outputs.package-version }}
+          TARGET_SHA: ${{ needs.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/desktop-release"
+          rm -f "$assets/package-receipt.json" "$assets/SHA256SUMS"
+          cd "$assets"
+          files=()
+          for f in *; do
+            [[ -f "$f" && "$f" != *.sha256 && "$f" != *.asc ]] || continue
+            files+=("$f")
+          done
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::No desktop installer artifacts found to publish"
+            exit 1
+          fi
+          sha256sum "${files[@]}" | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refuse to overwrite immutable preview release."
+            exit 1
+          fi
+
+          notes=$(printf '%s\n' \
+            "YOAO Desktop 预览版（Pre-release）：\`${TAG}\`。" \
+            "" \
+            "> 当前桌面端仍处于预览阶段，尚未正式 GA；本 Pre-release 置顶于 Releases 列表顶部，不影响正式版 \`Latest\` 标记。" \
+            "" \
+            "### 交付产物" \
+            "- **macOS (arm64)**：\`yoao-desktop-${PKG_VER}-macos-arm64.dmg\`" \
+            "- **Linux (amd64)**：\`yoao-desktop-${PKG_VER}-linux-amd64.AppImage\`（或 \`.AppDir.tar.gz\`）" \
+            "- **Windows (amd64)**：\`yoao-desktop-${PKG_VER}-windows-amd64-setup.exe\` / \`yoao-desktop-${PKG_VER}-windows-amd64-portable.zip\`" \
+            "" \
+            "- **来源提交**：\`${TARGET_SHA}\`" \
+            "- **完整性校验**：\`sha256sum -c SHA256SUMS\`")
+
+          gh release create "$TAG" \
+            "$assets"/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$TARGET_SHA" \
+            --title "YOAO Desktop ${TAG}" \
+            --prerelease \
+            --latest=false \
+            --notes "$notes"

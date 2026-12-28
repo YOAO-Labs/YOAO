@@ -26,9 +26,9 @@ on:
         default: true
         type: boolean
       include_desktop:
-        description: "Build and attach macOS, Linux, and Windows desktop packages"
+        description: "Build and attach macOS, Linux, and Windows desktop packages (opt-in while desktop is in pre-release)"
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -240,7 +240,7 @@ jobs:
   package-desktop:
     name: Desktop ${{ matrix.target }}
     needs: verify
-    if: github.event_name == 'push' || inputs.include_desktop != false
+    if: inputs.include_desktop == true
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
