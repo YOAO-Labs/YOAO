@@ -5,7 +5,8 @@ import hashlib
 import io
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -1219,23 +1220,22 @@ async def test_claim_replay_and_recovery_tolerate_presign_second_boundary(
     training_config,
     monkeypatch,
 ):
-    real_generate = service.storage.client.generate_presigned_url
-    clock_shift_seconds = [0]
+    import botocore.auth
 
-    def shifted_presign(operation, **kwargs):
-        adjusted = dict(kwargs)
-        if "ExpiresIn" in adjusted and clock_shift_seconds[0]:
-            adjusted["ExpiresIn"] = int(adjusted["ExpiresIn"]) + clock_shift_seconds[0]
-        return real_generate(operation, **adjusted)
-
+    frozen_timestamp = [1_798_446_200.0]
     monkeypatch.setattr(
-        service.storage.client, "generate_presigned_url", shifted_presign
+        botocore.auth, "time", SimpleNamespace(time=lambda: frozen_timestamp[0])
+    )
+    monkeypatch.setattr(
+        botocore.auth,
+        "get_current_datetime",
+        lambda: datetime.fromtimestamp(frozen_timestamp[0], tz=timezone.utc),
     )
 
     row, *_ = await preview(db_session, httpx_client, super_admin)
     original, assignment = await claimed(db_session, row)
 
-    clock_shift_seconds[0] = 1
+    frozen_timestamp[0] += 1.0
     replayed = await service.claim(
         db_session, original, training_authority=bind_training_authority(db_session)
     )
@@ -1247,7 +1247,7 @@ async def test_claim_replay_and_recovery_tolerate_presign_second_boundary(
     old_runtime = {**original.runtime, "image_digest": "sha256:" + "0" * 64}
     row.runtime = lease.runtime = old_runtime
     await db_session.flush()
-    clock_shift_seconds[0] = 2
+    frozen_timestamp[0] += 1.0
     recovered = await service.claim(
         db_session,
         original.model_copy(update={"runtime": old_runtime, "recover_only": True}),
