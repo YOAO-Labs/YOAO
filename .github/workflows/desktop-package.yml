@@ -108,17 +108,17 @@ jobs:
         include:
           - target: macos-arm64
             runner: macos-15
-            package_script: package:mac
+            package_script: package-macos-dmg.mjs
             out_dir: release-macos
             resources_subdir: dmg-staging/YOAO Personal.app/Contents/Resources
           - target: linux-amd64
             runner: ubuntu-24.04
-            package_script: package:linux
+            package_script: package-linux-appimage.mjs
             out_dir: release-linux
             resources_subdir: YOAO-Personal.AppDir/resources
           - target: windows-amd64
             runner: windows-2022
-            package_script: package:win
+            package_script: package-windows-portable.mjs
             out_dir: release-win
             resources_subdir: ""
     steps:
@@ -136,6 +136,8 @@ jobs:
       - name: Build native yoao-host binary
         run: cargo build --release --locked --manifest-path native/Cargo.toml -p yoao-host
       - name: Build Web SPA
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
         run: pnpm --filter web build
       - name: Verify and build Electron shell
         run: |
@@ -148,7 +150,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          pnpm --filter @yoao/desktop run assemble:runtime -- \
+          node apps/desktop/scripts/assemble-runtime.mjs \
             --out-dir "apps/desktop/assembled-runtime-${TARGET}"
       - name: Package desktop artifact
         shell: bash
@@ -160,6 +162,7 @@ jobs:
           PACKAGE_SCRIPT: ${{ matrix.package_script }}
           OUT_DIR: ${{ matrix.out_dir }}
         run: |
+          mkdir -p "apps/desktop/${OUT_DIR}"
           args=(--out-dir "apps/desktop/${OUT_DIR}" --version "$PACKAGE_VERSION")
           if [[ "$BUNDLE_RUNTIME" != "false" && -d "apps/desktop/assembled-runtime-${TARGET}" ]]; then
             args+=(--runtime-dir "apps/desktop/assembled-runtime-${TARGET}")
@@ -167,7 +170,7 @@ jobs:
           if [[ "$STRICT_RELEASE" == "true" ]]; then
             args+=(--strict-release)
           fi
-          pnpm --filter @yoao/desktop run "$PACKAGE_SCRIPT" -- "${args[@]}" | tee "apps/desktop/${OUT_DIR}/package-receipt.json"
+          node "apps/desktop/scripts/${PACKAGE_SCRIPT}" "${args[@]}" | tee "apps/desktop/${OUT_DIR}/package-receipt.json"
       - name: Verify package integrity and leak checks
         shell: bash
         env:
@@ -187,7 +190,7 @@ jobs:
           if [[ "$STRICT_RELEASE" == "true" ]]; then
             verify_args+=(--require-release-eligible)
           fi
-          pnpm --filter @yoao/desktop run verify:package -- "${verify_args[@]}"
+          node apps/desktop/scripts/verify-desktop-package.mjs "${verify_args[@]}"
       - name: Generate target SHA256SUMS
         shell: bash
         env:

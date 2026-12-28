@@ -103,21 +103,33 @@ function ensureDownloaded(name, spec) {
   return filePath;
 }
 
+function windowsSystemTar() {
+  return path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+}
+
 function extractArchive(archivePath, dstDir) {
   fs.rmSync(dstDir, { recursive: true, force: true });
   fs.mkdirSync(dstDir, { recursive: true });
   if (archivePath.endsWith(".zip")) {
     if (platform === "win32") {
-      execFileSync("tar.exe", ["-xf", archivePath, "-C", dstDir]);
+      execFileSync(windowsSystemTar(), ["-xf", archivePath, "-C", dstDir]);
     } else if (hasCommand("unzip")) {
       execFileSync("unzip", ["-q", archivePath, "-d", dstDir]);
     } else {
       execFileSync("python3", ["-m", "zipfile", "-e", archivePath, dstDir]);
     }
   } else if (archivePath.endsWith(".tar.xz")) {
-    execFileSync("tar", ["-xJf", archivePath, "-C", dstDir]);
+    if (platform === "win32") {
+      execFileSync(windowsSystemTar(), ["-xJf", archivePath, "-C", dstDir]);
+    } else {
+      execFileSync("tar", ["-xJf", archivePath, "-C", dstDir]);
+    }
   } else if (archivePath.endsWith(".tar.gz") || archivePath.endsWith(".tgz")) {
-    execFileSync("tar", ["-xzf", archivePath, "-C", dstDir]);
+    if (platform === "win32") {
+      execFileSync(windowsSystemTar(), ["-xzf", archivePath, "-C", dstDir]);
+    } else {
+      execFileSync("tar", ["-xzf", archivePath, "-C", dstDir]);
+    }
   } else {
     throw new Error(`Unsupported archive format: ${archivePath}`);
   }

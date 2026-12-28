@@ -176,7 +176,8 @@ fs.writeFileSync(
 );
 
 const zipPath = path.join(outDir, `${stageName}-portable.zip`);
-execFileSync("tar.exe", ["-a", "-cf", zipPath, "-C", outDir, stageName]);
+const winTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+execFileSync(winTar, ["-a", "-cf", zipPath, "-C", outDir, stageName]);
 const zipDigest = sha256File(zipPath);
 const zipSha256Path = writeSha256Sidecar(zipPath, zipDigest);
 
