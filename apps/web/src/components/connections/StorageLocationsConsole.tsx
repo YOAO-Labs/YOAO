@@ -127,7 +127,15 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
   const storageParams = new URLSearchParams(location.search);
   storageParams.delete("returnTo");
   const storageContext = `${location.pathname}${storageParams.size ? `?${storageParams}` : ""}`;
-  const [createKind, setCreateKind] = useState<"filesystem" | "connection" | null>(null);
+  const desktopGrantParam = params.get("desktopGrant");
+  const [createKind, setCreateKind] = useState<"filesystem" | "connection" | null>(
+    desktopGrantParam && role === "super_admin" && tab === "locations" ? "filesystem" : null,
+  );
+  useEffect(() => {
+    if (desktopGrantParam && role === "super_admin" && tab === "locations") {
+      setCreateKind("filesystem");
+    }
+  }, [desktopGrantParam, role, tab]);
   const dialogTrigger = useRef<HTMLElement | null>(null);
   const locationsScrollRef = useRef<HTMLDivElement | null>(null);
   const [now, setNow] = useState(Date.now);

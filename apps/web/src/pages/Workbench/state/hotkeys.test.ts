@@ -111,6 +111,15 @@ describe("dispatchKey · 单键", () => {
     expect(dispatch({ key: "u" })).toEqual({ type: "smartNext", mode: "uncertain" });
     expect(dispatch({ key: "e" })).toEqual({ type: "submit" });
   });
+  it("个人版默认不将 E 绑定为完成（团队版保留 E 提交质检）", () => {
+    expect(dispatch({ key: "e" }, { isPersonal: true })).toBeNull();
+    expect(dispatch({ key: "E" }, { isPersonal: true })).toBeNull();
+    expect(dispatch({ key: "e" }, { isPersonal: false })).toEqual({ type: "submit" });
+    expect(dispatch({ key: "e" }, { isPersonal: true, videoMode: true })).toEqual({
+      type: "setVideoTool",
+      tool: "exemplar",
+    });
+  });
   it("Tab / Shift+Tab → imageCycleInCategory (同类流转); ` → imageStepCategory (跨类)", () => {
     expect(dispatch({ key: "Tab" })).toEqual({ type: "imageCycleInCategory", dir: 1 });
     expect(dispatch({ key: "Tab", shiftKey: true })).toEqual({

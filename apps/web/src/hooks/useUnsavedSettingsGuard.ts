@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef } from "react";
 import { UNSAFE_NavigationContext } from "react-router-dom";
+import { registerDesktopUnsavedGuard } from "@/api/desktopBridge";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 
 let activeTraversalGuard: ((event: PopStateEvent) => void) | undefined;
@@ -90,8 +91,10 @@ export function useUnsavedSettingsGuard(
       currentIndex = nextIndex;
     };
     activeTraversalGuard = onPopState;
+    const unregisterDesktop = registerDesktopUnsavedGuard(() => true);
     return () => {
       active = false;
+      unregisterDesktop();
       if (navigator.push === guardedPush) navigator.push = originalPush;
       if (navigator.replace === guardedReplace) navigator.replace = originalReplace;
       if (activeTraversalGuard === onPopState) activeTraversalGuard = undefined;

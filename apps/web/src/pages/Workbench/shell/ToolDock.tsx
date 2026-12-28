@@ -68,7 +68,7 @@ interface ToolDockProps {
   sceneMode?: boolean;
   sceneTemporalScope?: SceneTemporalScope;
   onSetSceneTemporalScope?: (scope: SceneTemporalScope) => void;
-  toolHotkeys?: Record<string, { label: string; alt?: string } | null>;
+  toolHotkeys?: Record<string, { label: string; alt?: string; aria?: string } | null>;
   interactivePresets?: readonly ProjectInteractivePreset[];
   activeInteractivePreset?: ActiveInteractivePreset | null;
   presetHotkeys?: Readonly<Record<string, string>>;
@@ -295,6 +295,7 @@ export interface DockTool extends ToolDockEntry {
   glyph: WorkbenchToolIconId | null;
   description: string;
   hotkey?: string;
+  ariaKeyShortcuts?: string;
   disabledReason?: string;
   testId: string;
   onSelect: () => void;
@@ -342,6 +343,7 @@ function DockToolButton({
       onBlur={() => setHovered(false)}
       aria-label={tool.label}
       aria-pressed={active}
+      aria-keyshortcuts={tool.disabledReason ? undefined : tool.ariaKeyShortcuts}
       aria-disabled={!!tool.disabledReason || undefined}
       disabled={!!tool.disabledReason}
       data-testid={tool.testId}
@@ -902,7 +904,7 @@ export function ToolDock({
 }: ToolDockProps) {
   const effectiveHotkey = (
     commandId: string | undefined,
-  ): { label: string; alt?: string } | null => {
+  ): { label: string; alt?: string; aria?: string } | null => {
     if (!commandId) return null;
     if (!toolHotkeys || !Object.prototype.hasOwnProperty.call(toolHotkeys, commandId)) return null;
     return toolHotkeys[commandId] ?? { label: "" };
@@ -1013,6 +1015,11 @@ export function ToolDock({
         icon: t.icon,
         glyph: isWorkbenchToolIconId(t.id) ? t.id : null,
         hotkey: effectiveHotkey(VIDEO_TOOL_COMMAND[t.id])?.label ?? t.hotkey,
+        ariaKeyShortcuts: (() => {
+          const h = effectiveHotkey(VIDEO_TOOL_COMMAND[t.id]);
+          if (h) return h.aria;
+          return t.hotkey ? t.hotkey.toUpperCase() : undefined;
+        })(),
         description: (() => {
           const h = effectiveHotkey(VIDEO_TOOL_COMMAND[t.id]);
           if (h?.alt) return `${t.desc} · 备用 ${h.alt}`;
@@ -1151,6 +1158,7 @@ export function ToolDock({
             ? t.id
             : null,
       hotkey: h ? h.label : t.hotkey.toUpperCase(),
+      ariaKeyShortcuts: h ? h.aria : t.hotkey ? t.hotkey.toUpperCase() : undefined,
       description: h?.alt
         ? `${desc} · 备用 ${h.alt}`
         : !h && descriptor?.altDigit

@@ -11,7 +11,7 @@ import type { ClassPickerAttrEditing } from "../../shell/ClassPickerPopover";
 import type { FloatingPanelRect } from "../../shell/FloatingPanelShell";
 import type { PetSelectionSourceKind } from "../../shell/pet/usePetState";
 import { isVideoBbox, isVideoTrack, resolveTrackAtFrame } from "../../stage/videoStageGeometry";
-import { bindingKeyLabels } from "../hotkeyBindings";
+import { bindingKeyLabels, formatAriaKeyShortcuts } from "../hotkeyBindings";
 import type { AiBox } from "../transforms";
 import { attributeSchemaForUnit } from "../useToolBindings";
 import { useWorkbenchShortcutPreferences } from "../useWorkbenchShortcutPreferences";
@@ -132,20 +132,21 @@ export function useWorkbenchWorkspaceUi({
 
   const shortcutPrefs = useWorkbenchShortcutPreferences();
   const toolHotkeyHints = useMemo(() => {
-    const out: Record<string, { label: string; alt?: string } | null> = {};
+    const out: Record<string, { label: string; alt?: string; aria?: string } | null> = {};
     for (const [id, state] of shortcutPrefs.effective) {
       if (!id.startsWith("image.tool.") && !id.startsWith("video.tool.")) continue;
       const bindings =
         shortcutPrefs.matchMode === "physical"
           ? state.bindings.filter(hasPhysicalKey)
           : state.bindings;
-      if (state.disabled || bindings.length === 0) {
+      if (state.disabled || state.conflictsWith.length > 0 || bindings.length === 0) {
         out[id] = null;
         continue;
       }
       out[id] = {
         label: bindingKeyLabels(bindings[0]).join("+"),
         alt: bindings.length > 1 ? bindingKeyLabels(bindings[1]).join("+") : undefined,
+        aria: formatAriaKeyShortcuts(bindings, shortcutPrefs.matchMode),
       };
     }
     return out;

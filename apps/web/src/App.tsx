@@ -278,6 +278,7 @@ import {
 } from "@/utils/workbenchNavigation";
 import { DiscussionDraftProvider } from "@/pages/Workbench/state/DiscussionDraftProvider";
 import { useAuthenticatedDiscussionSession } from "@/pages/Workbench/state/useAuthenticatedDiscussionSession";
+import { DesktopBridgeHost } from "@/components/desktop/DesktopBridgeHost";
 import styles from "./App.module.css";
 
 function DashboardRouter() {
@@ -459,6 +460,7 @@ export function App() {
   return (
     <DiscussionDraftProvider {...discussionSession}>
       <DecisionQueueAuthBoundary />
+      <DesktopBridgeHost />
       <Suspense fallback={null}>
         <WhatsNewDialog />
         <ActiveThemePluginHost />

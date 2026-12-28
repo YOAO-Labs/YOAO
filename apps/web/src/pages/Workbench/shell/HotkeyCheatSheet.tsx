@@ -69,6 +69,7 @@ interface HotkeyCheatSheetProps {
   attributeSchema?: AttributeSchema;
   stageKind?: "image" | "video" | "3d";
   shortcuts?: WorkbenchShortcutPreferencesState;
+  isPersonal?: boolean;
 }
 
 type StageFilter = "current" | "all";
@@ -154,6 +155,7 @@ export function HotkeyCheatSheet({
   attributeSchema,
   stageKind,
   shortcuts,
+  isPersonal = false,
 }: HotkeyCheatSheetProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("common");
@@ -242,8 +244,13 @@ export function HotkeyCheatSheet({
     [attributeSchema],
   );
 
+  const categoryLabel = (cat: HotkeyCategory) =>
+    isPersonal && cat === "ai" ? "AI 辅助" : HOTKEY_CATEGORY_LABEL[cat];
+
+  const isVisibleForEdition = (h: HotkeyDef) => !(isPersonal && h.id === "task.submit");
+
   const matchesStage = (h: HotkeyDef) =>
-    stageFilter === "all" || rowStages(h).includes(currentStage);
+    isVisibleForEdition(h) && (stageFilter === "all" || rowStages(h).includes(currentStage));
 
   const rowSearchText = (h: HotkeyDef) => {
     const bindings = effective?.get(h.id)?.bindings;
@@ -253,14 +260,7 @@ export function HotkeyCheatSheet({
     const stageText = rowStages(h)
       .map((s) => HOTKEY_STAGE_LABEL[s])
       .join(" ");
-    return [
-      h.desc,
-      h.applies ?? "",
-      h.note ?? "",
-      keysText,
-      stageText,
-      HOTKEY_CATEGORY_LABEL[h.category],
-    ]
+    return [h.desc, h.applies ?? "", h.note ?? "", keysText, stageText, categoryLabel(h.category)]
       .join(" ")
       .toLowerCase();
   };
@@ -294,7 +294,7 @@ export function HotkeyCheatSheet({
     canvas: "缩放、适应视口与视图重置。",
     ai: "AI 工具、候选采纳与置信度。",
     playback: "视频播放、帧与关键帧导航、轨迹状态。",
-    task: "切题、提交与系统入口。",
+    task: isPersonal ? "切题、完成与系统入口。" : "切题、提交与系统入口。",
     mouse: "滚轮、拖拽与组合点击手势。",
   };
 
@@ -827,7 +827,7 @@ export function HotkeyCheatSheet({
                   }}
                   className="justify-start px-3 transition-none"
                 >
-                  {HOTKEY_CATEGORY_LABEL[item]}
+                  {categoryLabel(item)}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -846,7 +846,7 @@ export function HotkeyCheatSheet({
             <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-panel-bar-y)">
               <div className="flex min-w-0 flex-col gap-1">
                 <h2 className="text-sm font-semibold">
-                  {q ? "搜索结果" : (HOTKEY_CATEGORY_LABEL[category as HotkeyCategory] ?? category)}
+                  {q ? "搜索结果" : categoryLabel(category as HotkeyCategory)}
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {q ? "在所选类型范围内搜索全部分类。" : (categoryDescriptions[category] ?? "")}
@@ -969,7 +969,7 @@ export function HotkeyCheatSheet({
                     return [
                       <section key={cat} className="mb-4">
                         <div className={SECTION_TITLE_CLASS}>
-                          <HighlightText text={HOTKEY_CATEGORY_LABEL[cat]} query={query} />
+                          <HighlightText text={categoryLabel(cat)} query={query} />
                         </div>
                         {rows.map(renderRow)}
                       </section>,

@@ -456,3 +456,101 @@ it("dispatches non-conflicting preset hotkeys in character and physical modes wi
   expect(onSelectPreset).toHaveBeenCalledTimes(2);
   expect(onSelectPreset).toHaveBeenLastCalledWith("backend-a", "mode-alt-p");
 });
+
+it("personal mode keeps E unbound for task completion while preserving Mask eraser E", () => {
+  const handleSubmitTask = vi.fn();
+  const setMode = vi.fn();
+  const baseArgs = (overrides: Partial<UseWorkbenchHotkeysArgs> = {}) =>
+    ({
+      s: { tool: "select", selectedIds: [], selectedId: null },
+      history: { undo: vi.fn(), redo: vi.fn() },
+      classes: [],
+      annotationsRef: { current: [] },
+      aiBoxes: [],
+      nudges: { apply: vi.fn(), flush: vi.fn() },
+      polygonDraftPoints: [],
+      stage: "image",
+      handleSubmitTask,
+      isPersonal: true,
+      ...overrides,
+    }) as unknown as UseWorkbenchHotkeysArgs;
+
+  const hook = renderHook(
+    (props: Partial<UseWorkbenchHotkeysArgs>) => useWorkbenchHotkeys(baseArgs(props)),
+    { initialProps: {} as Partial<UseWorkbenchHotkeysArgs> },
+  );
+
+  fireEvent.keyDown(window, { key: "e" });
+  expect(handleSubmitTask).not.toHaveBeenCalled();
+
+  hook.rerender({ isPersonal: false });
+  fireEvent.keyDown(window, { key: "e" });
+  expect(handleSubmitTask).toHaveBeenCalledTimes(1);
+
+  hook.rerender({
+    isPersonal: true,
+    s: {
+      tool: "mask",
+      selectedIds: [],
+      selectedId: null,
+    } as unknown as UseWorkbenchHotkeysArgs["s"],
+    maskEditor: {
+      active: true,
+      mode: "brush",
+      setMode,
+      dirty: false,
+      phase: "ready",
+      canUndo: false,
+      canRedo: false,
+    } as unknown as UseWorkbenchHotkeysArgs["maskEditor"],
+  });
+  fireEvent.keyDown(window, { key: "e" });
+  expect(setMode).toHaveBeenCalledWith("erase");
+  expect(handleSubmitTask).toHaveBeenCalledTimes(1);
+});
+
+it("clears held Space pan and flushes arrow nudges on desktop dialog_open and suspend focus events", () => {
+  const focusListeners: Array<
+    (event: { focused: boolean; visible: boolean; inNativeDialog: boolean; reason: string }) => void
+  > = [];
+  (globalThis as { __YOAO_DESKTOP__?: unknown }).__YOAO_DESKTOP__ = {
+    onFocusState: (
+      listener: (event: {
+        focused: boolean;
+        visible: boolean;
+        inNativeDialog: boolean;
+        reason: string;
+      }) => void,
+    ) => {
+      focusListeners.push(listener);
+      return () => {};
+    },
+  };
+  try {
+    const { result, playback, unmount } = setup("video");
+    down(" ");
+    expect(result.current.spacePan).toBe(true);
+    act(() => {
+      focusListeners.forEach((fn) =>
+        fn({ focused: true, visible: true, inNativeDialog: true, reason: "dialog_open" }),
+      );
+    });
+    expect(result.current.spacePan).toBe(false);
+    up(" ");
+    expect(playback).not.toHaveBeenCalled();
+
+    down(" ");
+    expect(result.current.spacePan).toBe(true);
+    act(() => {
+      focusListeners.forEach((fn) =>
+        fn({ focused: false, visible: false, inNativeDialog: false, reason: "suspend" }),
+      );
+    });
+    expect(result.current.spacePan).toBe(false);
+    up(" ");
+    expect(playback).not.toHaveBeenCalled();
+    unmount();
+  } finally {
+    delete (globalThis as { __YOAO_DESKTOP__?: unknown }).__YOAO_DESKTOP__;
+  }
+});

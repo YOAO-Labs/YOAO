@@ -1442,6 +1442,7 @@ export interface DispatchCtx {
   attributeHotkey?: (digit: string) => AttributeHotkeyHit | null;
   videoMode?: boolean;
   sceneMode?: boolean;
+  isPersonal?: boolean;
   hasSelectedSceneTrack?: boolean;
   stage?: HotkeyStage;
   multimodalSurface?: "3d" | "camera-2d";
@@ -1786,7 +1787,9 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
   if ((e.key === "Delete" || e.key === "Backspace") && !e.shiftKey) {
     return { type: "deleteSelected" };
   }
-  if ((e.key === "e" || e.key === "E") && !e.shiftKey) return { type: "submit" };
+  if (!ctx.isPersonal && (e.key === "e" || e.key === "E") && !e.shiftKey) {
+    return { type: "submit" };
+  }
 
   if ((e.key === "a" || e.key === "A") && !e.shiftKey && ctx.hasSelection) {
     return { type: "acceptAi" };

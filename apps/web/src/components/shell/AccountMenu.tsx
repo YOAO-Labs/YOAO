@@ -6,6 +6,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/shadcn/ui/dropdown-menu";
+import { getDesktopBridge, requestOpenDesktopDiagnostics } from "@/api/desktopBridge";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { ROLE_LABELS } from "@/constants/roles";
@@ -44,6 +45,7 @@ export function AccountMenu() {
     active: false,
   };
   const isPersonal = user.edition === "personal";
+  const hasDesktopDiagnostics = Boolean(getDesktopBridge()?.openRedactedDiagnostics);
   const avatar = <UserAvatar user={user} size="sm" />;
   const identity = (
     <div className="flex min-w-0 items-center gap-2.5 px-2 py-1.5">
@@ -80,6 +82,20 @@ export function AccountMenu() {
                   <span>{label}</span>
                 </NavLink>
               ))}
+              {hasDesktopDiagnostics && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    dismissNavigation();
+                    requestOpenDesktopDiagnostics();
+                  }}
+                  className={DRAWER_ITEM}
+                >
+                  <Icon name="activity" size={16} className="shrink-0 text-muted-foreground" />
+                  <span>桌面诊断与信息</span>
+                </button>
+              )}
               {shortcuts.length > 0 && (
                 <div aria-hidden="true" className="my-1.5 h-px bg-border/70" />
               )}
@@ -127,6 +143,19 @@ export function AccountMenu() {
                   <span>{label}</span>
                 </DropdownMenuItem>
               ))}
+              {hasDesktopDiagnostics && (
+                <DropdownMenuItem
+                  value="desktop-diagnostics"
+                  onClick={() => {
+                    setOpen(false);
+                    dismissNavigation();
+                    requestOpenDesktopDiagnostics();
+                  }}
+                >
+                  <Icon name="activity" size={15} className="text-muted-foreground" />
+                  <span>桌面诊断与信息</span>
+                </DropdownMenuItem>
+              )}
             </>
           )}
           <DropdownMenuSeparator />

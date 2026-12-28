@@ -1649,6 +1649,7 @@ export function buildWorkbenchLayoutProps(
       attributeSchema: toolView.attributeSchema,
       stageKind,
       shortcuts: workspaceUi.shortcutPrefs,
+      isPersonal,
     },
     offlineQueue: {
       open: offlineQ.drawerOpen,

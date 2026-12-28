@@ -7,6 +7,7 @@ import {
   eventMatchesBinding,
   createCommandEventMatcher,
   findBindingConflicts,
+  formatAriaKeyShortcuts,
   getEditableCommand,
   normalizeRecordedEvent,
   parseStoredShortcutOverrides,
@@ -581,5 +582,26 @@ describe("explicit layout mode", () => {
       expect(normalizeRecordedEvent(ev({ key, code, ctrlKey: true }), "physical").reason).toBe(
         "browser",
       );
+  });
+
+  it("formats aria-keyshortcuts only in character mode and keeps E reserved as fixed", () => {
+    expect(formatAriaKeyShortcuts([bind("v"), bind("4", "alt")], "character")).toBe("V Alt+4");
+    expect(formatAriaKeyShortcuts([bind("arrowright", "mod")], "character")).toBe(
+      "Control+ArrowRight Meta+ArrowRight",
+    );
+    expect(formatAriaKeyShortcuts([bind("v")], "physical")).toBeUndefined();
+    expect(formatAriaKeyShortcuts([], "character")).toBeUndefined();
+
+    const effective = resolveEffectiveCommands({
+      common: {},
+      image: {},
+      video: {},
+    });
+    const conflicts = findBindingConflicts({
+      commandId: "image.tool.select",
+      bindings: [bind("e")],
+      effective,
+    });
+    expect(conflicts.some((c) => c.targetId === "fixed.image.submit")).toBe(true);
   });
 });

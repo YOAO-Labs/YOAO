@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuthStore } from "@/stores/authStore";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
 import { useApproveTask, useRejectTask, type ReviewClaimState } from "@/hooks/useTasks";
 import { ReviewerMiniPanel } from "@/pages/Review/ReviewerMiniPanel";
@@ -193,8 +194,10 @@ export function useReviewMode({
   const handleApproveTask = useCallback(() => handleDecision("approve"), [handleDecision]);
   const handleRejectTask = useCallback(() => handleDecision("reject"), [handleDecision]);
 
+  const isPersonal = useAuthStore((state) => state.user?.edition === "personal");
+
   useEffect(() => {
-    if (mode !== "review") return;
+    if (mode !== "review" || isPersonal) return;
     const handler = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -215,7 +218,7 @@ export function useReviewMode({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, handleApproveTask, handleRejectTask]);
+  }, [mode, isPersonal, handleApproveTask, handleRejectTask]);
 
   const pendingDecision =
     reviewAvailable && decision?.session === reviewSessionRef.current ? decision : null;

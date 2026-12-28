@@ -52,6 +52,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- 个人桌面版前端接入 Electron 原生桥接闭环：支持经原生菜单或「登记目录」弹窗动态授权、重新定位与撤销本机文件夹（全程仅传递不透明句柄，不向页面暴露磁盘路径），经菜单或账户菜单查看脱敏运行诊断、图形模式重置、HTTPS 更新源检查与卸载数据保护说明；工作台与设置页同步接入窗口失焦/原生对话框/系统挂起清键及关闭退出未保存拦截。
 - 个人桌面版（`apps/desktop`）补齐三端自包含整包运行时装配、打包合规门禁与更新/卸载 IPC 闭环：支持打包时自动装配并重定位 PostgreSQL 16、strip 后 RustFS 1.1.0、Valkey 9.2.2（Linux/macOS）或 Garnet + 私有 .NET（Windows）、LGPL FFmpeg、`libvips`、CC0 sRGB ICC 与独立 CPython 3.12 运行时；首次启动自动完成主密钥/角色凭据初始化、PostgreSQL 建库与 14 服务受管拉起，并在主进程接入系统验签、HTTPS 更新清单校验与保护授权原图的安全卸载接口。
 - Windows 个人桌面版新增基于 Windows AppContainer 的格式适配器离线沙箱（低完整性、未提升令牌、管理员组仅拒绝、挂起入 Job Object、仅放行作业只读/输出目录且阻断外网与回环通信），支持官方与第三方格式插件按作业安全运行，隔离不可用时严格拒绝降级。
 - 桌面版 `export` 与 `image-pyramid` 专用 Worker 组接入生产按需唤醒、FastAPI 后台队列深度对账与 Celery 空闲排空退出机制（每服务独立沙箱槽位），并在三端完成满载对照验收：Linux x86_64 与 Windows x64（配合温热 Job 进程池与 25 ms 队列轮询优化）均通过 110% 尾部延迟门禁，macOS arm64 按拒收条款保留常驻 `--compact` 默认策略。
@@ -64,6 +65,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
+- 个人版工作台快捷键默认不再将单键 `E` 绑定为任务完成（保留按钮触发，避免沿用团队版提交质检肌肉记忆误完成），同时保留 Mask 橡皮 `E` 与视频 `E` 行为、在个人版速查表隐藏团队审核与提交质检条目，并为工作台工具栏按有效字符模式绑定补充 `aria-keyshortcuts` 无障碍声明。
 - 将推理插件运行时依赖 `yoao-plugin-sdk` 锁定至上游 `YOAO-Labs/Plugin-SDK` 预发布版 `v0.1.0-rc.20261227`（同步 `scripts/ci/fetch-python-artifacts.py`、`packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock`），对齐 Apple Silicon `mps` 清单契约并解除 Windows 平台受管模型存储的 `fcntl` 导入阻断。
 - 全量将默认对象存储容器与 CI 镜像从已停止维护的 MinIO 切换为 Apache-2.0 许可的 RustFS（固定摘要 `docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620`，`v1.1.0`）：`docker-compose.yml`、`docker-compose.prod.yml`、`infra/compose/docker-compose.hostvols.yml`、`infra/docker/nginx.conf` 与 `pnpm setup:compose` 均默认启用 `rustfs` 服务与独立命名卷 `rustfsdata`（`S3_DATA_DIR`，避免误挂不兼容的旧 `miniodata` 数据目录）；CI 与发布候选验证（`CI / S3`、`scripts/ci_s3_image.py`、`.github/e2e-s3.yml`、`.github/actions/start-test-s3`）及隔离夹具（`scripts/fixture_store.py`、`scripts/run_raster_fault_e2e.py`、`apps/api/tests/test_asset_cleanup_worker.py`）改用 RustFS 镜像与随附的 `rc` 管理客户端（保留 `mc` 回退），同时继续兼容任意标准 S3 后端。
 - 将平台通用对象存储环境变量从 `MINIO_*` 统一切换为 `S3_*`（`S3_ENDPOINT`、`S3_ENDPOINT_DOCKER`、`S3_USE_SSL`、`S3_PUBLIC_URL`、`S3_PROXY_TARGET`、`S3_ACCESS_KEY`、`S3_SECRET_KEY` 及各桶变量 `S3_BUCKET`、`S3_BUCKET_ANNOTATIONS`、`S3_DATASETS_BUCKET`、`S3_BUG_REPORTS_BUCKET`、`S3_MEDIA_CACHE_BUCKET`、`S3_AUDIT_ARCHIVE_BUCKET`、`S3_IMPORT_BUCKET`、`S3_EXPORT_BUCKET`、`S3_AVATARS_BUCKET`、`S3_TRAINING_BUCKET`、`S3_INPUTS_BUCKET`），并同步将后端 `Settings` 对应字段由 `settings.minio_*` 重命名为 `settings.s3_*`；不保留旧 `MINIO_*` 应用环境变量回退（仅保留 MinIO 容器自身使用的 `MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD`、`MINIO_DATA_DIR`），存量 `.env` 升级时需将 `MINIO_*` 键名替换为 `S3_*`。

@@ -112,6 +112,7 @@ export interface UseWorkbenchHotkeysArgs {
   ignoredKeys?: Set<string>;
   videoMode?: boolean;
   sceneMode?: boolean;
+  isPersonal?: boolean;
   hasSelectedSceneTrack?: boolean;
   onToggleScenePlayback?: () => void;
   stage?: HotkeyStage;
@@ -213,6 +214,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     ignoredKeys,
     videoMode = false,
     sceneMode = false,
+    isPersonal = false,
     hasSelectedSceneTrack = false,
     onToggleScenePlayback,
     stage = videoMode ? "video" : "image",
@@ -482,6 +484,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
         attributeHotkey,
         videoMode,
         sceneMode,
+        isPersonal,
         hasSelectedSceneTrack,
         stage,
         multimodalSurface,
@@ -918,6 +921,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
         }
 
         case "submit":
+          if (isPersonal) return;
           handleSubmitTask();
           return;
 
@@ -993,6 +997,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     ignoredKeys,
     videoMode,
     sceneMode,
+    isPersonal,
     hasSelectedSceneTrack,
     onToggleScenePlayback,
     stage,

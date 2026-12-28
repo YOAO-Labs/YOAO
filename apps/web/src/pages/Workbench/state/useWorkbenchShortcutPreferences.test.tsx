@@ -162,3 +162,16 @@ it("selects physical mode, records a position, and restores character mode in th
   await waitFor(() => expect(character).toHaveAttribute("aria-checked", "true"));
   expect(save.mock.calls[2][0]).toEqual({ workbench: { shortcuts: { matchMode: "character" } } });
 });
+
+it("hides team review submit shortcut and wording in personal mode cheatsheet", async () => {
+  function PersonalSheet() {
+    const shortcuts = useWorkbenchShortcutPreferences();
+    return <HotkeyCheatSheet open isPersonal onClose={() => {}} shortcuts={shortcuts} />;
+  }
+  render(<PersonalSheet />, { wrapper });
+  expect(await screen.findByRole("tab", { name: "AI 辅助" })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "AI 与审核" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "任务与系统" }));
+  expect(document.querySelector('[data-hotkey-command="task.submit"]')).toBeNull();
+  expect(screen.queryByText("提交质检")).toBeNull();
+});

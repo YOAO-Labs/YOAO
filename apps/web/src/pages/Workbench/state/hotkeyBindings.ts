@@ -1309,3 +1309,40 @@ export function bindingKeyLabels(b: ShortcutBinding): string[] {
   labels.push(key);
   return labels;
 }
+
+const ARIA_KEY_NAMES: Record<string, string> = {
+  " ": "Space",
+  arrowup: "ArrowUp",
+  arrowdown: "ArrowDown",
+  arrowleft: "ArrowLeft",
+  arrowright: "ArrowRight",
+  escape: "Escape",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  backspace: "Backspace",
+  delete: "Delete",
+  insert: "Insert",
+  home: "Home",
+  end: "End",
+  "+": "Plus",
+};
+
+function bindingToAriaTokens(b: ShortcutBinding): string[] {
+  const key = ARIA_KEY_NAMES[b.key] ?? (b.key.length === 1 ? b.key.toUpperCase() : b.key);
+  const rest: string[] = [];
+  if (b.modifiers.includes("alt")) rest.push("Alt");
+  if (b.modifiers.includes("shift")) rest.push("Shift");
+  if (b.modifiers.includes("mod")) {
+    return [`Control+${[...rest, key].join("+")}`, `Meta+${[...rest, key].join("+")}`];
+  }
+  return [[...rest, key].join("+")];
+}
+
+export function formatAriaKeyShortcuts(
+  bindings: readonly ShortcutBinding[],
+  mode: ShortcutMatchMode = "character",
+): string | undefined {
+  if (mode === "physical" || bindings.length === 0) return undefined;
+  const tokens = bindings.flatMap(bindingToAriaTokens);
+  return tokens.length > 0 ? tokens.join(" ") : undefined;
+}

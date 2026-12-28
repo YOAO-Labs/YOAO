@@ -11,6 +11,7 @@ import {
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useToastStore } from "@/components/ui/Toast";
+import { registerDesktopUnsavedGuard } from "@/api/desktopBridge";
 import { annotationSlicesApi, type PolygonSliceCommitRequest } from "@/api/annotationSlices";
 import type { AnnotationCommentAnchor } from "@/api/comments";
 import type { MaskQcIssue } from "@/api/maskQc";
@@ -1971,13 +1972,19 @@ export function useWorkbenchShellModel({
   requestIssueFrameRef.current = requestVideoIssueFrame;
   videoLeaveGuardRef.current = isVideoTask ? requestVideoLeave : async () => true;
   useEffect(() => {
+    const isDirty = () =>
+      maskMutations.transitionBusy || (maskEditor.active && hasPendingMaskDraft);
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!maskMutations.transitionBusy && (!maskEditor.active || !hasPendingMaskDraft)) return;
+      if (!isDirty()) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    const unregisterDesktop = registerDesktopUnsavedGuard(isDirty);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      unregisterDesktop();
+    };
   }, [hasPendingMaskDraft, maskEditor.active, maskMutations.transitionBusy]);
 
   const imageActions = useImageAnnotationActions({
@@ -2278,21 +2285,28 @@ export function useWorkbenchShellModel({
   };
 
   useEffect(() => {
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+    const hasUnsavedWork = () => {
       const state = pendingSaveStateRef.current;
-      const hasUnsavedWork =
+      return (
         state.pendingAnnotationWrites > 0 ||
         state.nudgePending ||
         state.nudgeFailed ||
         state.hasManualDraft ||
         state.queueCount > 0 ||
-        Boolean(state.syncError);
-      if (!hasUnsavedWork) return;
+        Boolean(state.syncError)
+      );
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsavedWork()) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    const unregisterDesktop = registerDesktopUnsavedGuard(hasUnsavedWork);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      unregisterDesktop();
+    };
   }, []);
 
   const waitForPendingSaves = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
@@ -2721,6 +2735,7 @@ export function useWorkbenchShellModel({
       stageKind === "3d" ? handleMultimodalSwitchSplitSurface : undefined,
     videoMode: isVideoTask,
     sceneMode: stageKind === "image" && Boolean(sceneHeaderContext),
+    isPersonal,
     hasSelectedSceneTrack:
       stageKind === "image" &&
       Boolean(sceneHeaderContext) &&
