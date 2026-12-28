@@ -75,17 +75,6 @@ def main(reports: Path) -> int:
         def run(*args, cwd=work):
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
-        staged = subprocess.run(
-            [sys.executable, ROOT / "scripts/ci/fetch-python-artifacts.py"],
-            cwd=work,
-            env=env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        (plugin_sdk_wheel,) = [
-            Path(line.strip()) for line in staged.stdout.splitlines() if line.strip()
-        ]
         run("uv", "build", "--python", sys.executable, "--out-dir", dist, SDK)
         with (reports / "distributions.sha256").open("w") as sums:
             for artifact in sorted((*dist.glob("*.whl"), *dist.glob("*.tar.gz"))):
@@ -147,7 +136,7 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
         )
         run(
             *install,
-            f"yoao-plugin-sdk[inference-runtime] @ {plugin_sdk_wheel.as_uri()}",
+            "yoao-plugin-sdk[inference-runtime]",
         )
         run("uv", "pip", "check", "--python", python)
         run(

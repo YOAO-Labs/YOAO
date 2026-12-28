@@ -132,8 +132,6 @@ if [ "$share_dependencies" != true ]; then
 fi
 
 bash scripts/ensure-api-vendor.sh
-uv run --no-project --python '>=3.11' -- python scripts/ci/fetch-python-artifacts.py \
-  --cache-from "$root/.artifacts/python/plugin-sdk"
 UV_PROJECT_ENVIRONMENT="$PWD/apps/api/.venv" uv sync --project apps/api --locked --extra test
 UV_PROJECT_ENVIRONMENT="$PWD/packages/python-sdk/.venv" uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol --group plugin-tests
 pnpm codegen

@@ -1,20 +1,14 @@
 """Run with python3 scripts/tests/test-orca-worktree-setup.py (no installs or services)."""
 
-import hashlib
-import json
 import os
-import runpy
 import shutil
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import tomllib
 
 
 script = (Path(__file__).resolve().parents[1] / "orca-worktree-setup.sh").resolve()
-artifact_script = script.parent / "ci" / "fetch-python-artifacts.py"
-pinned_manifest = runpy.run_path(str(artifact_script))["PLUGIN_MANIFEST_SHA256"]
 for lock_path, dependencies in (
     (script.parent.parent / "apps/api/uv.lock", {"numpy", "shapely"}),
     (
@@ -140,42 +134,11 @@ def test_setup(launcher):
         )
         trackeval.parent.mkdir(parents=True)
         trackeval.write_text("# initialized fixture\n")
-        wheel_path = Path(
-            ".artifacts/python/plugin-sdk/yoao_plugin_sdk-0.2.0-py3-none-any.whl"
-        )
-        wheel_bytes = b"locked Plugin-SDK wheel\n"
-        wheel_hash = hashlib.sha256(wheel_bytes).hexdigest()
-        manifest = json.dumps(
-            {"files": [{"file": wheel_path.name, "sha256": wheel_hash}]}
-        ).encode()
-        (worktree / "scripts" / "ci").mkdir(parents=True)
-        (worktree / "scripts" / "ci" / artifact_script.name).write_text(
-            artifact_script.read_text().replace(
-                pinned_manifest, hashlib.sha256(manifest).hexdigest()
-            )
-        )
-        primary_wheel = root / wheel_path
-        local_wheel = worktree / wheel_path
-        primary_wheel.parent.mkdir(parents=True)
-        primary_wheel.write_bytes(wheel_bytes)
-        (primary_wheel.parent / "manifest.json").write_bytes(manifest)
         calls = base / "calls"
         (binaries / "pnpm").write_text(
             '#!/bin/sh\nprintf "pnpm %s\\n" "$*" >> "$CALLS"\n'
         )
-        (binaries / "uv").write_text(
-            "#!/bin/sh\n"
-            'if [ "$1" = run ]; then\n'
-            '    while [ "$1" != -- ]; do shift; done\n'
-            "    shift 2\n"
-            '    exec "$TEST_PYTHON" "$@"\n'
-            "fi\n"
-            'if [ "$3" = packages/python-sdk ] && [ ! -f "$LOCKED_WHEEL" ]; then\n'
-            '    echo "uv sync cannot open locked wheel: $LOCKED_WHEEL" >&2\n'
-            "    exit 1\n"
-            "fi\n"
-            'printf "uv %s\\n" "$*" >> "$CALLS"\n'
-        )
+        (binaries / "uv").write_text('#!/bin/sh\nprintf "uv %s\\n" "$*" >> "$CALLS"\n')
         for name in ("pnpm", "uv"):
             (binaries / name).chmod(0o755)
         env = dict(
@@ -184,8 +147,6 @@ def test_setup(launcher):
             ORCA_ROOT_PATH=str(root),
             ORCA_WORKTREE_PATH=str(worktree),
             CALLS=str(calls),
-            LOCKED_WHEEL=str(wheel_path),
-            TEST_PYTHON=sys.executable,
             CODEX_SOURCE_TREE_PATH=str(root),
             CODEX_WORKTREE_PATH=str(worktree),
             YOAO_THIRD_PARTY_GIT_BASE_URL=remotes.as_uri(),
@@ -205,8 +166,6 @@ def test_setup(launcher):
 
         result = run()
         assert result.returncode == 0, result.stderr
-        assert local_wheel.read_bytes() == wheel_bytes
-        assert local_wheel.resolve() == local_wheel
         for name in (".env", *dependencies):
             assert (worktree / name).is_symlink()
             assert (worktree / name).resolve() == (root / name).resolve()
@@ -226,31 +185,12 @@ def test_setup(launcher):
         env["YOAO_THIRD_PARTY_GIT_BASE_URL"] = (base / "missing-remotes").as_uri()
         (worktree / ".env").write_text("LOCAL_VALUE=preserve\n")
         assert (worktree / ".env.example").read_text() == "EXAMPLE=preserve\n"
-        primary_wheel.unlink()
         result = run()
         assert result.returncode == 0, result.stderr
         assert (root / ".env").read_text() == "LOCAL_VALUE=preserve\n"
         assert (docs_checkout / "README.md").read_text() == "local edit\n"
         assert (docs_checkout / "untracked.txt").read_text() == "keep untracked\n"
         env["YOAO_THIRD_PARTY_GIT_BASE_URL"] = remotes.as_uri()
-
-        local_wheel.unlink()
-        (local_wheel.parent / "manifest.json").unlink()
-        previous_calls = calls.read_text()
-        primary_wheel.write_bytes(b"not the locked wheel\n")
-        result = run()
-        assert result.returncode != 0
-        assert "artifact hash mismatch" in result.stderr
-        assert not local_wheel.exists()
-        assert calls.read_text() == previous_calls
-        primary_wheel.write_bytes(wheel_bytes)
-        local_wheel.parent.rmdir()
-        local_wheel.parent.symlink_to(primary_wheel.parent, target_is_directory=True)
-        result = run()
-        assert result.returncode != 0
-        assert "must be local to this checkout" in result.stderr
-        assert calls.read_text() == previous_calls
-        local_wheel.parent.unlink()
 
         (worktree / ".env").unlink()
         (worktree / ".env").write_text("WORKTREE_VALUE=preserve\n")

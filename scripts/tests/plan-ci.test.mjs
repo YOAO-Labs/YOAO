@@ -102,7 +102,6 @@ test("SDK markdown and protocol paths trigger Python SDK and ML CPU, never docs-
   });
   assert.equal(mdPlan.mode, "selective");
   assert.equal(mdPlan.jobs.python_sdk_pytest, true);
-  assert.equal(mdPlan.jobs.plugin_sdk, true);
   assert.equal(mdPlan.jobs.e2e_suites, false);
   assert.equal(mdPlan.e2e_required.classification, "non-browser");
 
@@ -127,7 +126,6 @@ test("contract snapshot expands to API schema, Web, Vitest, and Python SDK", () 
   assert.equal(plan.jobs.web, true);
   assert.equal(plan.jobs.vitest, true);
   assert.equal(plan.jobs.python_sdk_pytest, true);
-  assert.equal(plan.jobs.plugin_sdk, true);
   assert.ok(plan.high_risk_warnings.length > 0);
 });
 

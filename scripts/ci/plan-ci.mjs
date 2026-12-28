@@ -239,7 +239,6 @@ export function planCi({
         lint_scope: "full",
         web: true,
         vitest: true,
-        plugin_sdk: true,
         test_s3: true,
         pytest: true,
         pytest_shard_count: 4,
@@ -618,7 +617,6 @@ export function planCi({
   const runE2eSuites = e2e.matrix.include.length > 0;
   const runE2eBuild = runE2eSuites;
   const runTestS3 = needsPytest || needsWorktree || runE2eSuites;
-  const runPluginSdk = needsSdk;
 
   const ownerMatrix = buildOwnerMatrix(registry, allOwners ? null : selectedOwners);
   const mlCpuMatrix = buildMlCpuMatrix(registry, allMlCpu ? null : selectedMlCpu);
@@ -653,7 +651,6 @@ export function planCi({
       lint_scope: docsOnly ? "docs" : "full",
       web: needsWeb,
       vitest: needsVitest,
-      plugin_sdk: runPluginSdk,
       test_s3: runTestS3,
       pytest: needsPytest,
       pytest_shard_count: needsPytest ? 3 : 0,
@@ -772,7 +769,6 @@ export function formatGithubOutputs(plan, planPath) {
     ["lint-scope", j.lint_scope],
     ["run-web", String(j.web)],
     ["run-vitest", String(j.vitest)],
-    ["run-plugin-sdk", String(j.plugin_sdk)],
     ["run-test-s3", String(j.test_s3)],
     ["run-pytest", String(j.pytest)],
     ["pytest-shard-count", String(j.pytest_shard_count)],

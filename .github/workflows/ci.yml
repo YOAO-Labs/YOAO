@@ -47,7 +47,6 @@ jobs:
       lint-scope: ${{ steps.ci.outputs.lint-scope }}
       run-web: ${{ steps.ci.outputs.run-web }}
       run-vitest: ${{ steps.ci.outputs.run-vitest }}
-      run-plugin-sdk: ${{ steps.ci.outputs.run-plugin-sdk }}
       run-test-s3: ${{ steps.ci.outputs.run-test-s3 }}
       run-pytest: ${{ steps.ci.outputs.run-pytest }}
       pytest-shard-count: ${{ steps.ci.outputs.pytest-shard-count }}
@@ -295,21 +294,6 @@ jobs:
           name: vitest-results-${{ matrix.shard }}
           path: apps/web/vitest-results-${{ matrix.shard }}.json
           retention-days: 7
-
-  plugin-sdk:
-    name: Runtime wheel
-    needs: plan
-    if: needs.plan.outputs.run-plugin-sdk == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Stage verified Plugin-SDK artifacts
-        run: python3 scripts/ci/fetch-python-artifacts.py --output "$RUNNER_TEMP/plugin-sdk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: plugin-sdk-runtime
-          path: ${{ runner.temp }}/plugin-sdk/
-          if-no-files-found: error
 
   test-s3:
     name: S3
@@ -699,7 +683,7 @@ jobs:
 
   python-sdk-pytest:
     name: Python SDK
-    needs: [plan, plugin-sdk]
+    needs: plan
     if: needs.plan.outputs.run-python-sdk-pytest == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -709,10 +693,6 @@ jobs:
           python-version: "3.11"
       - name: Install uv
         run: pip install uv
-      - uses: actions/download-artifact@v4
-        with:
-          name: plugin-sdk-runtime
-          path: .artifacts/python/plugin-sdk
       - name: Test repository contracts and installed SDK distributions
         id: sdk-tests
         run: python scripts/ci/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports"
@@ -1086,7 +1066,6 @@ jobs:
       - lint
       - web
       - vitest
-      - plugin-sdk
       - test-s3
       - pytest
       - backend-migration-checks
