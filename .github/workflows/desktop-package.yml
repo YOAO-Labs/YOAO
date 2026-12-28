@@ -214,6 +214,56 @@ jobs:
         run: |
           node apps/desktop/scripts/assemble-runtime.mjs \
             --out-dir "apps/desktop/assembled-runtime-${TARGET}"
+      - name: Import Linux GPG signing key
+        if: matrix.target == 'linux-amd64'
+        shell: bash
+        env:
+          YOAO_GPG_PRIVATE_KEY: ${{ secrets.YOAO_GPG_PRIVATE_KEY }}
+          YOAO_GPG_PASSPHRASE: ${{ secrets.YOAO_GPG_PASSPHRASE }}
+          YOAO_GPG_KEY_ID: ${{ secrets.YOAO_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${YOAO_GPG_PRIVATE_KEY:-}" ]]; then
+            echo "YOAO_GPG_PRIVATE_KEY is not configured; Linux artifact will remain unsigned."
+            exit 0
+          fi
+          gpg_home="${RUNNER_TEMP}/yoao-gnupg"
+          rm -rf "$gpg_home"
+          mkdir -p "$gpg_home"
+          chmod 700 "$gpg_home"
+          export GNUPGHOME="$gpg_home"
+
+          import_args=(--batch --pinentry-mode loopback)
+          pass_file="${RUNNER_TEMP}/yoao-gpg-passphrase"
+          rm -f "$pass_file"
+          if [[ -n "${YOAO_GPG_PASSPHRASE:-}" ]]; then
+            umask 077
+            printf '%s' "$YOAO_GPG_PASSPHRASE" > "$pass_file"
+            import_args+=(--passphrase-file "$pass_file")
+            echo "YOAO_GPG_PASSPHRASE_FILE=${pass_file}" >> "$GITHUB_ENV"
+          fi
+          printf '%s' "$YOAO_GPG_PRIVATE_KEY" | gpg "${import_args[@]}" --import
+
+          key_id="${YOAO_GPG_KEY_ID:-}"
+          if [[ -z "$key_id" ]]; then
+            key_id=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/{print $10; exit}')
+          fi
+          if [[ -z "$key_id" ]]; then
+            echo "::error::Failed to resolve imported Linux GPG signing key fingerprint"
+            exit 1
+          fi
+
+          repo_pub="apps/desktop/packaging/keys/yoao-release-signing-key.asc"
+          if [[ -f "$repo_pub" ]]; then
+            repo_fpr=$(gpg --batch --with-colons --show-keys "$repo_pub" | awk -F: '/^fpr:/{print $10; exit}')
+            if [[ -n "$repo_fpr" && "$repo_fpr" != "$key_id" ]]; then
+              echo "::error::Imported GPG key fingerprint ($key_id) does not match $repo_pub ($repo_fpr)"
+              exit 1
+            fi
+          fi
+
+          echo "GNUPGHOME=${gpg_home}" >> "$GITHUB_ENV"
+          echo "YOAO_GPG_KEY_ID=${key_id}" >> "$GITHUB_ENV"
       - name: Package desktop artifact
         shell: bash
         env:
@@ -239,11 +289,14 @@ jobs:
         shell: bash
         env:
           STRICT_RELEASE: ${{ inputs.strict_release }}
+          BUNDLE_RUNTIME: ${{ inputs.bundle_runtime }}
           OUT_DIR: ${{ matrix.out_dir }}
           RESOURCES_SUBDIR: ${{ matrix.resources_subdir }}
+          TARGET: ${{ matrix.target }}
         run: |
           receipt="apps/desktop/${OUT_DIR}/package-receipt.json"
           artifact=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(r.dmgPath || r.artifactPath || "");' "$receipt")
+          signature=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(r.signaturePath || "");' "$receipt")
           if [[ -n "$RESOURCES_SUBDIR" ]]; then
             res_dir="apps/desktop/${OUT_DIR}/${RESOURCES_SUBDIR}"
           else
@@ -251,10 +304,28 @@ jobs:
             res_dir="${stage_dir}/resources"
           fi
           verify_args=(--resources-dir "$res_dir" --artifact "$artifact")
-          if [[ "$STRICT_RELEASE" == "true" ]]; then
+          if [[ -n "$signature" ]]; then
+            verify_args+=(--signature "$signature")
+          fi
+          if [[ "$STRICT_RELEASE" == "true" || ( "$TARGET" == "linux-amd64" && -n "$signature" && "$BUNDLE_RUNTIME" != "false" ) ]]; then
             verify_args+=(--require-release-eligible)
           fi
           node apps/desktop/scripts/verify-desktop-package.mjs "${verify_args[@]}"
+
+          if [[ "$TARGET" == "linux-amd64" && -n "$signature" ]]; then
+            clean_gpg="${RUNNER_TEMP}/yoao-gpg-public-verify"
+            rm -rf "$clean_gpg"
+            mkdir -p "$clean_gpg"
+            chmod 700 "$clean_gpg"
+            GNUPGHOME="$clean_gpg" gpg --batch --import "apps/desktop/packaging/keys/yoao-release-signing-key.asc"
+            GNUPGHOME="$clean_gpg" gpg --batch --verify "$signature" "$artifact"
+            rm -rf "$clean_gpg"
+          fi
+      - name: Clean Linux GPG temporary keyring
+        if: always() && matrix.target == 'linux-amd64'
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/yoao-gnupg" "${RUNNER_TEMP}/yoao-gpg-passphrase" "${RUNNER_TEMP}/yoao-gpg-public-verify"
       - name: Generate target SHA256SUMS
         shell: bash
         env:
@@ -338,11 +409,12 @@ jobs:
             "" \
             "### 交付产物" \
             "- **macOS (arm64)**：\`yoao-desktop-${PKG_VER}-macos-arm64.dmg\`" \
-            "- **Linux (amd64)**：\`yoao-desktop-${PKG_VER}-linux-amd64.AppImage\`（或 \`.AppDir.tar.gz\`）" \
+            "- **Linux (amd64)**：\`yoao-desktop-${PKG_VER}-linux-amd64.AppImage\`（附 \`.asc\` GPG 分离签名与 \`YOAO-RELEASE-KEY.asc\` 公钥）" \
             "- **Windows (amd64)**：\`yoao-desktop-${PKG_VER}-windows-amd64-setup.exe\` / \`yoao-desktop-${PKG_VER}-windows-amd64-portable.zip\`" \
             "" \
             "- **来源提交**：\`${TARGET_SHA}\`" \
-            "- **完整性校验**：\`sha256sum -c SHA256SUMS\`")
+            "- **完整性校验**：\`sha256sum -c SHA256SUMS\`" \
+            "- **Linux GPG 验签**：\`gpg --import YOAO-RELEASE-KEY.asc && gpg --verify yoao-desktop-${PKG_VER}-linux-amd64.AppImage.asc yoao-desktop-${PKG_VER}-linux-amd64.AppImage\`")
 
           gh release create "$TAG" \
             "$assets"/* \

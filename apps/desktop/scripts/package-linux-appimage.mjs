@@ -30,6 +30,11 @@ const appVersion = parseArg(
 const runtimeDirArg = parseArg("--runtime-dir", process.env.YOAO_DESKTOP_RUNTIME_DIR);
 const appimagetoolBin = parseArg("--appimagetool", process.env.APPIMAGETOOL_BIN || "appimagetool");
 const gpgKeyId = parseArg("--gpg-key", process.env.YOAO_GPG_KEY_ID || "");
+const gpgPassphraseFile = parseArg(
+  "--gpg-passphrase-file",
+  process.env.YOAO_GPG_PASSPHRASE_FILE || "",
+);
+const gpgPassphrase = process.env.YOAO_GPG_PASSPHRASE || "";
 const strictRelease = hasFlag("--strict-release");
 
 const electronDistSrc = path.join(desktopDir, "node_modules/electron/dist");
@@ -209,20 +214,30 @@ const digest = sha256File(artifactPath);
 const sha256Path = writeSha256Sidecar(artifactPath, digest);
 
 let signaturePath = null;
+let publicKeyPath = null;
 if (gpgKeyId) {
   signaturePath = `${artifactPath}.asc`;
+  const gpgArgs = ["--batch", "--yes", "--armor", "--detach-sign", "--local-user", gpgKeyId];
+  const gpgExecOpts = {};
+  if (gpgPassphraseFile) {
+    gpgArgs.push("--pinentry-mode", "loopback", "--passphrase-file", gpgPassphraseFile);
+  } else if (gpgPassphrase) {
+    gpgArgs.push("--pinentry-mode", "loopback", "--passphrase-fd", "0");
+    gpgExecOpts.input = `${gpgPassphrase}\n`;
+  }
+  gpgArgs.push("--output", signaturePath, artifactPath);
+  execFileSync("gpg", gpgArgs, gpgExecOpts);
+  execFileSync("gpg", ["--batch", "--verify", signaturePath, artifactPath], { stdio: "ignore" });
+  publicKeyPath = path.join(outDir, "YOAO-RELEASE-KEY.asc");
   execFileSync("gpg", [
     "--batch",
     "--yes",
     "--armor",
-    "--detach-sign",
-    "--local-user",
-    gpgKeyId,
+    "--export",
     "--output",
-    signaturePath,
-    artifactPath,
+    publicKeyPath,
+    gpgKeyId,
   ]);
-  execFileSync("gpg", ["--verify", signaturePath, artifactPath], { stdio: "ignore" });
 }
 
 process.stdout.write(
@@ -234,6 +249,7 @@ process.stdout.write(
       artifactPath,
       sha256Path,
       signaturePath,
+      publicKeyPath,
       sizeBytes: stat.size,
       sha256: digest,
       appVersion,
