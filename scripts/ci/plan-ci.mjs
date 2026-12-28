@@ -409,13 +409,6 @@ export function planCi({
       continue;
     }
 
-    if (path.startsWith("apps/api/experiments/") || path.startsWith("experiments/")) {
-      domains.add("experiments");
-      needsLint = true;
-      needsFullLint = true;
-      continue;
-    }
-
     if (path.startsWith("apps/web/e2e/")) {
       domains.add("e2e");
       needsLint = true;

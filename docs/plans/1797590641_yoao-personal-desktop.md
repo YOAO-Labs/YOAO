@@ -60,7 +60,7 @@ flowchart TD
 
 以本地 `dev`（`5dc984eb5`）的实际调用边界规划，不按代码行数分配重写比例。
 
-- **Python + PostgreSQL 16 保持唯一业务实现。** 沿用 [ADR-0211](../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) 的事务边界、Alembic、受限角色和独立执行服务。不引入 SQLite 方言，不把 SQL 或业务归约拆成新的本地 HTTP 服务。[审计实验](../../experiments/audit-summary/EXPERIMENT_COST.md)中 1 万行合成数据的 Python 进程内归约为 2.975 ms，复用客户端的 Go HTTP 完整调用为 46.933 ms；这只说明该输入的跨进程成本，不能据此推算文件吞吐或语言优劣。
+- **Python + PostgreSQL 16 保持唯一业务实现。** 沿用 [ADR-0211](../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) 的事务边界、Alembic、受限角色和独立执行服务。不引入 SQLite 方言，不把 SQL 或业务归约拆成新的本地 HTTP 服务。历史审计实验中 1 万行合成数据的 Python 进程内归约为 2.975 ms，复用客户端的 Go HTTP 完整调用为 46.933 ms；这只说明该输入的跨进程成本，不能据此推算文件吞吐或语言优劣。
 - **Rust 只负责需要操作系统保证的能力。** 拟在 `native/` 用一个 Cargo workspace 管理进程、锁与受控目录原语。首批交付 `yoao-host` 可执行文件和 PyO3/maturin 私有 wheel。前者监督桌面进程并提供受限读流，后者让 Python 调用同一套原语，不把文件正文经 JSON 传回 Python。共享实现不等于共享权限，不能把数据库连接、根密钥、任意执行和任意读文件合成一个通用接口。
 - **保留现有部署边界。** [本机 Runner](../../scripts/ops/plugin-deployer-runner.py) 和 [SSH 部署器](../../scripts/ops/plugin_ssh_deployer.py) 只迁移桌面调用到的系统操作，不改写部署、配对或恢复协议。[站点 Agent](../../apps/storage-agent/README.md) 是独立出站 HTTPS 客户端，不是桌面读图服务。无 Python 的 NAS 单文件发行另案评估，必须覆盖配对、命令约束、耐久结果、分块与 ACK 恢复，不作为个人版前置。
 - **Electron 复用同一套工作台。** 不另建 Tauri/Wails 壳，不重写双域渲染器。桌面增量集中在会话、菜单与写入规则、资源地址签发、Worker 授权同步、原生协议和平台图形配置。Web 传输抽象已有测试不代表这些接入已完成。

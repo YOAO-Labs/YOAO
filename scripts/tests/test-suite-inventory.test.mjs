@@ -38,18 +38,16 @@ test("platform roots retain owners without collecting independent plugin reposit
       "packages/task-contract/tests",
       "plugins/custom-plugin/tests",
       "packages/sdk/tests",
-      "apps/api/experiments/tests",
       "apps/yolo-backend/vendor/upstream/tests",
     ],
     (root) => {
       const inventory = auditTestRoots(root, {
         ml_cpu: [{ paths: ["packages/task-contract/"] }],
         owner_contracts: [],
-        other_test_roots: [{ paths: ["packages/sdk/tests", "apps/api/experiments/tests"] }],
+        other_test_roots: [{ paths: ["packages/sdk/tests"] }],
       });
       assert.deepEqual(inventory.unmapped, []);
       assert.deepEqual(inventory.discovered, [
-        "apps/api/experiments/tests",
         "packages/sdk/tests",
         "packages/task-contract/tests",
       ]);

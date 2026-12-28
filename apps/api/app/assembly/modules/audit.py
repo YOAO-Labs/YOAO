@@ -51,10 +51,5 @@ MANIFEST = BuiltinModuleManifest(
             tier="optional_split",
             services=("audit-maintenance",),
         ),
-        ComposeOverlaySpec(
-            file="infra/compose/docker-compose.experiments.yml",
-            tier="experiment",
-            services=("audit-summary",),
-        ),
     ),
 )

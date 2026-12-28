@@ -101,13 +101,6 @@
       "selection_source": "ci.yml examples-pytest",
       "resources": "each example's test extra",
       "skip_policy": "no native model qualification"
-    },
-    {
-      "paths": ["apps/api/experiments/tests"],
-      "owner": "isolated audit experiment",
-      "selection_source": "backend-go-experiment.yml manual workflow",
-      "resources": "API test environment and Go",
-      "skip_policy": "manual experiment, not a default product gate"
     }
   ]
 }

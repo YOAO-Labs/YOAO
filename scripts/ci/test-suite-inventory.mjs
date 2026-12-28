@@ -25,9 +25,6 @@ export function auditTestRoots(repositoryRoot, registry) {
       if (entry.isDirectory() && hasPythonTests(path)) discovered.push(path);
     }
   }
-  if (hasPythonTests("apps/api/experiments/tests")) {
-    discovered.push("apps/api/experiments/tests");
-  }
   return {
     discovered: discovered.sort(),
     unmapped: discovered.filter((path) => !declared.has(path)).sort(),
