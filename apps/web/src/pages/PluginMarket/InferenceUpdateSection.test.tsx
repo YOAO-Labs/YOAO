@@ -106,6 +106,57 @@ describe("InferenceUpdateSection", () => {
     expect(screen.getByText("开发版跟踪策略不自动执行更新")).toBeTruthy();
   });
 
+  it("clears an existing tracked image reference without checking the old repository", async () => {
+    const user = userEvent.setup();
+    const ref = "registry.example.com/rapidocr:latest";
+    const status = buildStatus({ policy: "follow_dev", tracked_image_ref: ref });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.setUpdatePolicy).mockResolvedValueOnce({
+      ...status,
+      tracked_image_ref: null,
+    });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    const input = await screen.findByRole("textbox", { name: /跟踪镜像引用/ });
+    expect(input).toHaveValue(ref);
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "保存并检查" }));
+
+    expect(adminPluginDeploymentsApi.setUpdatePolicy).toHaveBeenCalledWith("inst-1111", {
+      policy: "follow_dev",
+      tracked_image_ref: "",
+    });
+    expect(adminPluginDeploymentsApi.checkUpstreamUpdates).not.toHaveBeenCalled();
+    expect(input).toHaveValue("");
+  });
+
+  it("checks the displayed tracked image reference when saved without edits", async () => {
+    const user = userEvent.setup();
+    const status = buildStatus({ tracked_image_ref: "registry.example.com/rapidocr:latest" });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.setUpdatePolicy).mockResolvedValueOnce(status);
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockResolvedValueOnce({
+      items: [status],
+    });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    await user.click(await screen.findByRole("button", { name: "保存并检查" }));
+
+    expect(adminPluginDeploymentsApi.setUpdatePolicy).toHaveBeenCalledWith("inst-1111", {
+      policy: "notify_only",
+      tracked_image_ref: "registry.example.com/rapidocr:latest",
+    });
+    expect(adminPluginDeploymentsApi.checkUpstreamUpdates).toHaveBeenCalledWith({
+      installation_id: "inst-1111",
+      sync_catalog: false,
+    });
+  });
+
   it("gates apply behind interruption, permission, incompatibility, and strict approval confirmations", async () => {
     vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
       items: [
@@ -193,6 +244,143 @@ describe("InferenceUpdateSection", () => {
         defer_when_busy: true,
       });
     });
+  });
+
+  it("shows same-version source changes and binds official SSH updates to the checked candidate", async () => {
+    const git = {
+      repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      subdir: "plugins/inference/rapidocr",
+      commit_sha: "a".repeat(40),
+    };
+    const status = buildStatus({
+      execution_mode: "uv_venv",
+      is_ssh_managed: true,
+      upstream_available_version: "1.0.0",
+      installed_source_tree_sha256: "b".repeat(64),
+      upstream_source_tree_sha256: "c".repeat(64),
+      installed_commit_sha: git.commit_sha,
+      upstream_commit_sha: "d".repeat(40),
+      tracked_source: { source_tier: "official", git_source: git },
+      candidate_git_source: { ...git, commit_sha: "d".repeat(40) },
+      change_classification: "tag_digest_drift",
+    });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.applyUpdate).mockResolvedValueOnce(buildJob());
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    expect(await screen.findByText("源码已变化")).toBeInTheDocument();
+    expect(screen.getByText(/跟踪仓库：YOAO-Labs\/YOAO-Plugins/)).toBeInTheDocument();
+    expect(screen.getByText(`上游提交：${"d".repeat(40)}`)).toBeInTheDocument();
+    expect(screen.getByText(`已安装源码 SHA-256：${"b".repeat(64)}`)).toBeInTheDocument();
+    expect(screen.getByText(`上游源码 SHA-256：${"c".repeat(64)}`)).toBeInTheDocument();
+    expect(screen.queryByText(/候选制品/)).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /授权目标机/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "一键更新" }));
+    await waitFor(() => expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledTimes(1));
+    const [, payload] = vi.mocked(adminPluginDeploymentsApi.applyUpdate).mock.calls[0];
+    expect(payload).toMatchObject({ checked_at: "2026-12-18T10:00:00Z" });
+    expect(payload).not.toHaveProperty("approved_source_snapshot");
+    expect(payload).not.toHaveProperty("candidate_git_source");
+  });
+
+  it("requires fresh approval when a new directory snapshot replaces the checked candidate", async () => {
+    const path = "/srv/plugins/rapidocr";
+    const status = buildStatus({
+      execution_mode: "uv_venv",
+      installed_source_tree_sha256: "a".repeat(64),
+      upstream_source_tree_sha256: "b".repeat(64),
+      tracked_source: {
+        source_tier: "third_party",
+        local_source: { path, source_tree_sha256: "a".repeat(64) },
+      },
+      candidate_local_source: { path, source_tree_sha256: "b".repeat(64) },
+    });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockResolvedValueOnce({
+      items: [
+        {
+          ...status,
+          upstream_source_tree_sha256: "c".repeat(64),
+          candidate_local_source: { path, source_tree_sha256: "c".repeat(64) },
+          last_checked_at: "2026-12-18T10:15:00Z",
+        },
+      ],
+    });
+    vi.mocked(adminPluginDeploymentsApi.applyUpdate).mockResolvedValueOnce(buildJob());
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    expect(await screen.findByText(`跟踪路径：${path}`)).toBeInTheDocument();
+    expect(screen.queryByText(/上游提交/)).toBeNull();
+    const apply = screen.getByRole("button", { name: "一键更新" });
+    expect(apply).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /授权目标机/ }));
+    expect(apply).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "检查上游更新" }));
+    expect(await screen.findByText(`上游源码 SHA-256：${"c".repeat(64)}`)).toBeInTheDocument();
+    expect(apply).toBeDisabled();
+    const approval = screen.getByRole("checkbox", { name: /授权目标机/ });
+    expect(approval).not.toBeChecked();
+    fireEvent.click(approval);
+    fireEvent.click(apply);
+    await waitFor(() => expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledTimes(1));
+    const [, payload] = vi.mocked(adminPluginDeploymentsApi.applyUpdate).mock.calls[0];
+    expect(payload).toMatchObject({
+      checked_at: "2026-12-18T10:15:00Z",
+      approved_source_snapshot: true,
+    });
+    expect(payload).not.toHaveProperty("candidate_local_source");
+  });
+
+  it("revokes source approval when rechecking fails before a response arrives", async () => {
+    const local = { path: "/srv/plugins/rapidocr", source_tree_sha256: "b".repeat(64) };
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          execution_mode: "uv_venv",
+          tracked_source: { source_tier: "third_party", local_source: local },
+          candidate_local_source: local,
+          upstream_source_tree_sha256: local.source_tree_sha256,
+        }),
+      ],
+    });
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockRejectedValueOnce(
+      new Error("节点离线"),
+    );
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /授权目标机/ }));
+    const apply = screen.getByRole("button", { name: "一键更新" });
+    expect(apply).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "检查上游更新" }));
+    expect(await screen.findByText(/上次检查异常：节点离线/)).toBeInTheDocument();
+    expect(apply).toBeDisabled();
+    expect(screen.queryByRole("checkbox", { name: /授权目标机/ })).toBeNull();
+  });
+
+  it("never offers a cached archive for approval when a source check failed", async () => {
+    const local = {
+      path: "/srv/plugins/ocr.tar.gz",
+      source_tree_sha256: "b".repeat(64),
+      offline_bundle_sha256: "c".repeat(64),
+    };
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [
+        buildStatus({
+          execution_mode: "uv_venv",
+          last_check_error: "归档不可读",
+          tracked_source: { source_tier: "third_party", local_source: local },
+          candidate_local_source: local,
+          upstream_source_tree_sha256: local.source_tree_sha256,
+        }),
+      ],
+    });
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    expect(await screen.findByText(/归档不可读/)).toBeInTheDocument();
+    expect(screen.getByText(`候选离线包 SHA-256：${"c".repeat(64)}`)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /授权目标机/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "一键更新" })).toBeDisabled();
   });
 
   it("recovers active_job after refresh and polls getUpdateStatuses while queued or running", async () => {

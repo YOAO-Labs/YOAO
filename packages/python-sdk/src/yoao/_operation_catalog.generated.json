@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 892,
+  "operation_count": 894,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -4948,6 +4948,62 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PluginUpdatesStatusListOut"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-deployments/updates/{installation_id}/bindings",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-deployments/updates/{installation_id}/bindings",
+      "operation_id": "get_plugin_installation_bindings_api_v1_admin_plugin_deployments_updates__installation_id__bindings_get",
+      "summary": "Get Plugin Installation Bindings",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Get Plugin Installation Bindings Api V1 Admin Plugin Deployments Updates  Installation Id  Bindings Get",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
               }
             }
           }
@@ -37384,6 +37440,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ManualBundlePlanIn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/inspect-source",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/inspect-source",
+      "operation_id": "inspect_plugin_source_api_v1_admin_plugin_deployments_inspect_source_post",
+      "summary": "Inspect Plugin Source",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectedPluginSourceOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InspectPluginSourceIn"
             }
           }
         }

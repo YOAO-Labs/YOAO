@@ -1,9 +1,11 @@
+import { ArrowUpCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
 import type {
   PluginDeployerNodeOut,
   PluginDeployerStatusOut,
+  PluginInstallationUpdateStatusOut,
   PluginSshTargetOut,
   SshManageOperation,
 } from "@/api/adminPluginDeployments";
@@ -54,6 +56,13 @@ import {
   type RuntimeModeFilter,
   type SourceTierFilter,
 } from "./pluginMarketTypes";
+import {
+  canOneClickUpdateDirectly,
+  formatUpdateTargetVersion,
+  isInferenceGpuEntry,
+  isPluginUpdateJobActive,
+  isPluginUpdateJobPendingInspection,
+} from "./pluginUpdateHelpers";
 
 const TIER_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部来源层级" },
@@ -103,6 +112,12 @@ export interface PluginGovernanceTableProps {
   removalJobsByInstallation?: ReadonlyMap<string, PluginRemovalJobOut>;
   recheckingRemovalId?: string | null;
   onRecheckRemoval?: (jobId: string) => void;
+  updateStatusByInstallationId?: ReadonlyMap<string, PluginInstallationUpdateStatusOut>;
+  checkingUpdates?: boolean;
+  updatingInstallationId?: string | null;
+  onCheckAllUpdates?: () => void;
+  onQuickUpdateEntry?: (entry: InstalledPluginEntry) => void;
+  onOpenUpdateDetail?: (uid: string) => void;
   onFilterOpenChange: (open: boolean) => void;
   onExtChange: (ext: GovernanceExtensionFilter) => void;
   onTierChange: (tier: SourceTierFilter) => void;
@@ -141,6 +156,12 @@ export function PluginGovernanceTable({
   removalJobsByInstallation,
   recheckingRemovalId = null,
   onRecheckRemoval,
+  updateStatusByInstallationId,
+  checkingUpdates = false,
+  updatingInstallationId = null,
+  onCheckAllUpdates,
+  onQuickUpdateEntry,
+  onOpenUpdateDetail,
   onFilterOpenChange,
   onExtChange,
   onTierChange,
@@ -261,6 +282,23 @@ export function PluginGovernanceTable({
               </div>
             </div>
           </FilterPanel>
+
+          {onCheckAllUpdates && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={checkingUpdates}
+              onClick={onCheckAllUpdates}
+            >
+              {checkingUpdates ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <ArrowUpCircle size={13} aria-hidden="true" />
+              )}
+              {checkingUpdates ? "检查更新中…" : "检查上游更新"}
+            </Button>
+          )}
 
           <Button
             type="button"
@@ -391,6 +429,12 @@ export function PluginGovernanceTable({
                   recheckingRemovalId &&
                   removalJobsByInstallation?.get(entry.primaryId)?.id === recheckingRemovalId,
                 )}
+                updateStatus={
+                  entry.extensionPoint === "inference"
+                    ? (updateStatusByInstallationId?.get(entry.primaryId) ?? null)
+                    : null
+                }
+                updatingInstance={updatingInstallationId === entry.primaryId}
                 runnerOwnsContainer={
                   (entry.extensionPoint === "inference" &&
                     (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
@@ -401,6 +445,10 @@ export function PluginGovernanceTable({
                     ownedContainerIds.has(entry.primaryId))
                 }
                 onOpenDetail={() => onOpenDetail(entry.uid)}
+                onOpenUpdateDetail={
+                  onOpenUpdateDetail ? () => onOpenUpdateDetail(entry.uid) : undefined
+                }
+                onQuickUpdate={onQuickUpdateEntry ? () => onQuickUpdateEntry(entry) : undefined}
                 onToggle={(checked) => onToggleEntry(entry, checked)}
                 onContainerAction={(action) => onContainerAction(entry, action)}
                 onSshManageAction={(op) => onSshManageAction(entry, op)}
@@ -422,8 +470,12 @@ function GovernanceTableRow({
   sshTarget,
   removalJob,
   recheckingRemoval,
+  updateStatus,
+  updatingInstance,
   runnerOwnsContainer,
   onOpenDetail,
+  onOpenUpdateDetail,
+  onQuickUpdate,
   onToggle,
   onContainerAction,
   onSshManageAction,
@@ -436,8 +488,12 @@ function GovernanceTableRow({
   sshTarget: PluginSshTargetOut | null;
   removalJob: PluginRemovalJobOut | null;
   recheckingRemoval: boolean;
+  updateStatus: PluginInstallationUpdateStatusOut | null;
+  updatingInstance: boolean;
   runnerOwnsContainer: boolean;
   onOpenDetail: () => void;
+  onOpenUpdateDetail?: () => void;
+  onQuickUpdate?: () => void;
   onToggle: (checked: boolean) => void;
   onContainerAction: (action: ManagedContainerActionKind) => void;
   onSshManageAction: (operation: SshManageOperation) => void;
@@ -526,6 +582,11 @@ function GovernanceTableRow({
   const needsTrainerQualify =
     entry.extensionPoint === "trainer" && entry.rawStatus === "registered";
 
+  const isUpdatingJob = isPluginUpdateJobActive(updateStatus);
+  const isPendingInspectionUpdate = isPluginUpdateJobPendingInspection(updateStatus);
+  const updateTargetVersion = formatUpdateTargetVersion(updateStatus);
+  const canDirectUpdate = canOneClickUpdateDirectly(updateStatus, isInferenceGpuEntry(entry));
+
   const cliCommand = isInferenceContainer ? `yoao plugins status ${entry.primaryId}` : null;
 
   return (
@@ -607,6 +668,23 @@ function GovernanceTableRow({
           {entry.attentionBadge && !isRemoving && (
             <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
           )}
+          {!isRetired && !isRemoving && isUpdatingJob ? (
+            <Badge variant="accent">
+              <Spinner className="size-2.5" />
+              更新中
+            </Badge>
+          ) : !isRetired && !isRemoving && isPendingInspectionUpdate ? (
+            <Badge variant="warning">
+              <ArrowUpCircle size={11} aria-hidden="true" />
+              更新待核查
+            </Badge>
+          ) : !isRetired && !isRemoving && updateStatus?.update_available ? (
+            <Badge variant={updateStatus.compatible ? "accent" : "warning"}>
+              <ArrowUpCircle size={11} aria-hidden="true" />
+              可更新
+              {updateTargetVersion && <span className="font-mono">{updateTargetVersion}</span>}
+            </Badge>
+          ) : null}
         </div>
         {recovery?.recoveryDetail && (
           <span className="text-xs text-muted-foreground">{recovery.recoveryDetail}</span>
@@ -652,6 +730,52 @@ function GovernanceTableRow({
 
       <TableCell className="text-right">
         <div className="flex items-center justify-end gap-1.5">
+          {!isRetired &&
+            !isRemoving &&
+            (isUpdatingJob || isPendingInspectionUpdate || updateStatus?.update_available) && (
+              <Button
+                type="button"
+                size="xs"
+                variant={canDirectUpdate && !isUpdatingJob ? "primary" : "default"}
+                disabled={updatingInstance || isUpdatingJob}
+                aria-label={`${
+                  updatingInstance || isUpdatingJob
+                    ? "更新中"
+                    : isPendingInspectionUpdate
+                      ? "核查更新"
+                      : canDirectUpdate
+                        ? "一键更新"
+                        : updateStatus?.can_platform_update
+                          ? "更新"
+                          : "查看更新"
+                }：${entry.displayName}`}
+                onClick={() => {
+                  if (canDirectUpdate && onQuickUpdate) {
+                    onQuickUpdate();
+                  } else if (onOpenUpdateDetail) {
+                    onOpenUpdateDetail();
+                  } else {
+                    onOpenDetail();
+                  }
+                }}
+              >
+                {updatingInstance || isUpdatingJob ? (
+                  <Spinner className="size-3" />
+                ) : (
+                  <ArrowUpCircle size={12} aria-hidden="true" />
+                )}
+                {updatingInstance || isUpdatingJob
+                  ? "更新中…"
+                  : isPendingInspectionUpdate
+                    ? "核查更新"
+                    : canDirectUpdate
+                      ? "一键更新"
+                      : updateStatus?.can_platform_update
+                        ? "更新"
+                        : "查看更新"}
+              </Button>
+            )}
+
           <Button
             type="button"
             size="xs"

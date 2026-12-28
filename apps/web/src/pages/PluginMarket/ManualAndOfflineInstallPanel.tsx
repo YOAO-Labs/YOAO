@@ -21,7 +21,6 @@ import { CopyValueButton } from "@/components/ui/CopyValueButton";
 export interface ManualAndOfflineInstallPanelProps {
   pluginId: string;
   imageRef?: string | null;
-  uvPackageDir?: string | null;
   onOpenConnectExisting?: () => void;
 }
 
@@ -56,7 +55,6 @@ function triggerBrowserBlobDownload(blob: Blob, filename: string): void {
 export function ManualAndOfflineInstallPanel({
   pluginId,
   imageRef,
-  uvPackageDir,
   onOpenConnectExisting,
 }: ManualAndOfflineInstallPanelProps): ReactNode {
   const idPrefix = useId();
@@ -100,6 +98,12 @@ export function ManualAndOfflineInstallPanel({
 
   useEffect(() => {
     if (!expanded) return;
+    if (executionMode === "uv_venv" && targetOs !== "linux") {
+      setLoading(false);
+      setPlan(null);
+      setErrorMsg("uv 离线交付只支持 Linux。请更改目标系统。");
+      return;
+    }
     const parsedPort = Number.parseInt(hostPort, 10);
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) return;
     let cancelled = false;
@@ -109,8 +113,7 @@ export function ManualAndOfflineInstallPanel({
       .getManualPlan({
         plugin_id: pluginId,
         execution_mode: executionMode,
-        image_ref: imageRef || null,
-        uv_package_dir: uvPackageDir || null,
+        ...(executionMode === "container" ? { image_ref: imageRef || null } : {}),
         device,
         target_os: targetOs,
         target_arch: targetArch,
@@ -137,17 +140,7 @@ export function ManualAndOfflineInstallPanel({
     return () => {
       cancelled = true;
     };
-  }, [
-    expanded,
-    pluginId,
-    executionMode,
-    imageRef,
-    uvPackageDir,
-    device,
-    targetOs,
-    targetArch,
-    hostPort,
-  ]);
+  }, [expanded, pluginId, executionMode, imageRef, device, targetOs, targetArch, hostPort]);
 
   const downloadFinishedBundle = useCallback(
     async (job: OfflineBundleExportJobOut) => {
@@ -228,12 +221,14 @@ export function ManualAndOfflineInstallPanel({
       const created = await adminPluginBundlesApi.createExport({
         plugin_id: pluginId,
         execution_mode: executionMode,
-        image_ref: imageRef || null,
-        uv_package_dir: uvPackageDir || null,
+        ...(executionMode === "container" ? { image_ref: imageRef || null } : {}),
         device,
         target_os: targetOs,
         target_arch: targetArch,
         host_port: parsedPort,
+        ...(executionMode === "uv_venv" && plan?.target_python_version
+          ? { target_python_version: plan.target_python_version }
+          : {}),
         acknowledge_restricted_weights: ackRestrictedWeights,
       });
       activeExportIdRef.current = created.id;
@@ -330,9 +325,9 @@ export function ManualAndOfflineInstallPanel({
       {expanded && (
         <div className="mt-3 flex flex-col gap-3">
           <p className="m-0 text-xs text-muted-foreground">
-            在线安装命令与受权 Runner
-            磁盘流式打包共用同一目标架构与启动入口解析，包内不含任何平台密钥，启动时禁止任何外网拉取。目标机启动后回到「连接已有服务」只填{" "}
-            <span className="font-mono">IP:port</span> 即可试跑与预标注。
+            {executionMode === "uv_venv"
+              ? "将导出的 tar.gz 离线包复制到目标节点受控目录。安装时选择「目标机离线包」，填写路径并核对摘要。权重需单独授权。"
+              : "将镜像归档复制到目标机，启动后在「连接已有服务」中填写 IP:port。"}
           </p>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -356,7 +351,7 @@ export function ManualAndOfflineInstallPanel({
                 ]}
               />
               <p id={modeHintId} className="m-0 text-xs text-muted-foreground">
-                由受权 Runner 导出镜像归档或离线依赖库。
+                由部署节点导出镜像或固定源码快照及其锁定依赖。
               </p>
             </div>
 
@@ -381,7 +376,7 @@ export function ManualAndOfflineInstallPanel({
                 ]}
               />
               <p id={osHintId} className="m-0 text-xs text-muted-foreground">
-                按目标机器系统筛选官方发布包，不支持时直接提示。
+                按目标机系统检查插件兼容性。
               </p>
             </div>
 
@@ -569,6 +564,25 @@ export function ManualAndOfflineInstallPanel({
                     )}
                   {latestEventMessage && (
                     <p className="m-0 text-xs text-muted-foreground">{latestEventMessage}</p>
+                  )}
+                </div>
+              )}
+
+              {plan.execution_mode === "uv_venv" && (
+                <div className="flex flex-col gap-1 break-all text-muted-foreground">
+                  {plan.source_tree_sha256 && <span>源码 SHA-256：{plan.source_tree_sha256}</span>}
+                  {plan.uv_lockfile_sha256 && (
+                    <span>uv.lock SHA-256：{plan.uv_lockfile_sha256}</span>
+                  )}
+                  {plan.python_requirement && <span>Python 要求：{plan.python_requirement}</span>}
+                  {plan.target_python_version && (
+                    <span>目标 Python：{plan.target_python_version}</span>
+                  )}
+                  {plan.selected_extras.length > 0 && (
+                    <span>可选依赖：{plan.selected_extras.join("、")}</span>
+                  )}
+                  {plan.system_dependencies.length > 0 && (
+                    <span>系统依赖：{plan.system_dependencies.join("、")}</span>
                   )}
                 </div>
               )}

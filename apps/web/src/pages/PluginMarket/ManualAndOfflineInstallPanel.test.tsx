@@ -36,7 +36,9 @@ function buildMockPlan(overrides: Partial<ManualBundlePlanOut> = {}): ManualBund
     target_arch: "amd64",
     host_port: 8005,
     container_port: 8000,
-    uv_package_dir: "plugins/rapidocr",
+    uv_source_dir: "plugins/rapidocr",
+    selected_extras: [],
+    system_dependencies: [],
     uv_entrypoint: ["python", "-m", "rapidocr_plugin.serve"],
     uv_lockfile_name: "uv.lock",
     uv_lockfile_sha256: "c".repeat(64),
@@ -56,7 +58,7 @@ function buildMockPlan(overrides: Partial<ManualBundlePlanOut> = {}): ManualBund
     docker_command: `docker run -d -p 8005:8000 ghcr.io/yoao-labs/rapidocr@sha256:${digest}`,
     compose_yaml: `services:\n  yoao-manual-rapidocr:\n    image: ghcr.io/yoao-labs/rapidocr@sha256:${digest}`,
     uv_command:
-      "cd plugins/rapidocr && UV_PROJECT_ENVIRONMENT=.venv uv venv --no-project .venv && UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen --no-dev && .venv/bin/python -m rapidocr_plugin.serve --host 0.0.0.0 --port 8005",
+      "cd plugins/rapidocr && UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --no-dev && .venv/bin/python -m rapidocr_plugin.serve --host 0.0.0.0 --port 8005",
     redistributable_weights: [
       {
         path: "models/det.onnx",
@@ -154,6 +156,8 @@ describe("ManualAndOfflineInstallPanel", () => {
       archive_sha256: "d".repeat(64),
       manifest: {
         schema_version: 1,
+        selected_extras: [],
+        system_dependencies: [],
         plugin_id: "rapidocr",
         plugin_version: "1.4.0",
         plugin_license: "Apache-2.0",
@@ -260,6 +264,42 @@ describe("ManualAndOfflineInstallPanel", () => {
     clickSpy.mockRestore();
   });
 
+  it("previews the pinned source and uses the matched Python for an offline uv export", async () => {
+    vi.mocked(adminPluginBundlesApi.getManualPlan)
+      .mockResolvedValueOnce(buildMockPlan())
+      .mockResolvedValueOnce(
+        buildMockPlan({
+          execution_mode: "uv_venv",
+          resolved_image: null,
+          source_tree_sha256: "e".repeat(64),
+          target_python_version: "3.11.9",
+          selected_extras: ["cpu"],
+          system_dependencies: ["libgl1"],
+        }),
+      );
+    vi.mocked(adminPluginBundlesApi.createExport).mockRejectedValueOnce(new Error("节点不可用"));
+    render(<ManualAndOfflineInstallPanel pluginId="rapidocr" imageRef="registry/rapidocr:cpu" />);
+    fireEvent.click(screen.getByRole("button", { name: /自行安装命令与离线交付包/ }));
+    await screen.findByText("完整包");
+    fireEvent.click(screen.getByRole("combobox", { name: "交付运行方式" }));
+    fireEvent.click(screen.getByRole("option", { name: "uv 独立环境" }));
+    expect(await screen.findByText(`源码 SHA-256：${"e".repeat(64)}`)).toBeInTheDocument();
+    expect(screen.getByText("可选依赖：cpu")).toBeInTheDocument();
+    expect(screen.getByText("系统依赖：libgl1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "导出离线包" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("节点不可用");
+    expect(adminPluginBundlesApi.createExport).toHaveBeenCalledWith({
+      plugin_id: "rapidocr",
+      execution_mode: "uv_venv",
+      device: "cpu",
+      target_os: "linux",
+      target_arch: "amd64",
+      target_python_version: "3.11.9",
+      host_port: 8005,
+      acknowledge_restricted_weights: false,
+    });
+  });
+
   it("requires explicit user confirmation for restricted weights and supports cancelling an export", async () => {
     const restrictedSha = "f".repeat(64);
     vi.mocked(adminPluginBundlesApi.getManualPlan).mockResolvedValue(
@@ -357,9 +397,7 @@ describe("ManualAndOfflineInstallPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /自行安装命令与离线交付包/ }));
 
     const osControl = screen.getByLabelText("目标操作系统");
-    const osHintId = osControl.getAttribute("aria-describedby");
-    expect(osHintId).toBeTruthy();
-    expect(document.getElementById(osHintId!)?.textContent).toContain("目标机器系统");
+    expect(osControl).toHaveAccessibleDescription(/目标.*系统/);
 
     await waitFor(() => {
       expect(adminPluginBundlesApi.getManualPlan).toHaveBeenCalledWith(

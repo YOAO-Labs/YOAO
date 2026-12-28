@@ -8,6 +8,7 @@ export type PluginDeployAction =
   | "close_training_data_channel"
   | "deploy_inference_container"
   | "deploy_inference_uv"
+  | "inspect_inference_source"
   | "deploy_inference_ssh"
   | "manage_inference_ssh"
   | "prepare_inference_weights"
@@ -207,6 +208,7 @@ export interface PluginDeployerStatusOut {
   uv_available?: boolean;
   execution_modes?: Array<"container" | "uv_venv">;
   allowed_build_roots?: string[];
+  allowed_git_hosts?: string[];
   requires_inspection: boolean;
   nodes?: PluginDeployerNodeOut[];
   jobs: PluginDeployJobOut[];
@@ -225,17 +227,69 @@ export interface DeployInferenceContainerPayload {
   source_tier?: "official" | "third_party";
 }
 
-export type UvPackageSource = { catalog_id: string } & (
-  | { package_path: string; package_url?: never; package_sha256?: never }
-  | { package_url: string; package_sha256: string; package_path?: never }
+export interface GitPluginSourceIn {
+  repo: string;
+  ref: string;
+  subdir: string;
+  commit_sha: string;
+}
+
+export interface LocalPluginSourceIn {
+  path: string;
+  source_tree_sha256: string;
+  offline_bundle_sha256?: string | null;
+}
+
+export type PluginSource =
+  | { git_source: GitPluginSourceIn; local_source?: never }
+  | { git_source?: never; local_source: LocalPluginSourceIn };
+
+export type UvDevice = "cpu" | "cuda" | "mps";
+
+export type InspectPluginSourceIn = {
+  expected_deployment: string;
+  expected_runner_id: string;
+  remote_node_id?: string | null;
+  device: UvDevice;
+} & (
+  | {
+      git_source: Omit<GitPluginSourceIn, "commit_sha"> & { commit_sha?: string };
+      local_source?: never;
+      offline_bundle?: never;
+    }
+  | {
+      local_source: Pick<LocalPluginSourceIn, "path">;
+      offline_bundle?: boolean;
+      git_source?: never;
+    }
 );
 
-export type DeployInferenceUvPayload = UvPackageSource & {
+export interface InspectPluginSourceOut {
+  plugin_id: string;
+  version: string;
+  source_tree_sha256: string;
+  git_source?: GitPluginSourceIn | null;
+  local_source?: LocalPluginSourceIn | null;
+}
+
+export type UvSourcePayload = {
+  catalog_id: string;
+  device: UvDevice;
+} & (
+  | {
+      source_tier: "official";
+      git_source: GitPluginSourceIn;
+      local_source?: never;
+      approved_source_snapshot?: never;
+    }
+  | (PluginSource & { source_tier: "third_party"; approved_source_snapshot: true })
+);
+
+export type DeployInferenceUvPayload = UvSourcePayload & {
   name: string;
   host_port: number;
   gpu_resource_id?: string | null;
   physical_gpu_uuid?: string | null;
-  source_tier: "official";
 };
 
 export type DeployInferenceSshPayload = {
@@ -254,11 +308,10 @@ export type DeployInferenceSshPayload = {
       catalog_id?: string | null;
       source_tier: "official" | "third_party";
       prepare_assets?: boolean;
-      package_path?: never;
-      package_url?: never;
-      package_sha256?: never;
+      git_source?: never;
+      local_source?: never;
     }
-  | (UvPackageSource & { runtime_mode: "uv_venv"; source_tier: "official"; image?: never })
+  | (UvSourcePayload & { runtime_mode: "uv_venv"; image?: never })
 );
 
 export interface PrepareInferenceWeights {
@@ -328,6 +381,13 @@ export interface PluginInstallationUpdateStatusOut {
   upstream_available_version?: string | null;
   upstream_digest?: string | null;
   tracked_image_ref?: string | null;
+  installed_source_tree_sha256?: string | null;
+  upstream_source_tree_sha256?: string | null;
+  installed_commit_sha?: string | null;
+  upstream_commit_sha?: string | null;
+  tracked_source?: (PluginSource & { source_tier: "official" | "third_party" }) | null;
+  candidate_git_source?: GitPluginSourceIn | null;
+  candidate_local_source?: LocalPluginSourceIn | null;
   update_available: boolean;
   change_classification:
     | "none"
@@ -377,10 +437,11 @@ export interface PluginUpdatePolicyIn {
 }
 
 export interface PluginUpdateApplyIn {
+  checked_at?: string | null;
+  approved_source_snapshot?: boolean;
   candidate_image?: string | null;
-  candidate_package_path?: string | null;
-  candidate_package_url?: string | null;
-  candidate_package_sha256?: string | null;
+  candidate_git_source?: GitPluginSourceIn | null;
+  candidate_local_source?: LocalPluginSourceIn | null;
   cutover_strategy?: PluginUpdateCutoverStrategy | null;
   confirm_interruption?: boolean;
   confirm_permission_expansion?: boolean;
@@ -491,8 +552,10 @@ export interface ResolvePluginTargetOut {
   }>;
   resolved_image?: string | null;
   digest?: string | null;
-  package_url?: string | null;
-  package_sha256?: string | null;
+  git_source?: GitPluginSourceIn | null;
+  source_tree_sha256?: string | null;
+  extras?: string[];
+  system_dependencies?: string[];
   lockfile?: string | null;
   lockfile_sha256?: string | null;
   python_version?: string | null;
@@ -587,7 +650,7 @@ export function resolveDeployerNodes(
         execution_modes: status.execution_modes,
         build_enabled: false,
         allowed_build_roots: status.allowed_build_roots ?? [],
-        allowed_git_hosts: [],
+        allowed_git_hosts: status.allowed_git_hosts,
         build_push_registries: [],
         catalog_images: [],
         requires_inspection: status.requires_inspection,
@@ -629,6 +692,8 @@ export const adminPluginDeploymentsApi = {
     apiClient.silentPost<ResolvePluginImageOut>("/admin/plugin-deployments/resolve-image", body),
   resolveTarget: (body: ResolvePluginTargetIn) =>
     apiClient.silentPost<ResolvePluginTargetOut>("/admin/plugin-deployments/resolve-target", body),
+  inspectSource: (body: InspectPluginSourceIn) =>
+    apiClient.silentPost<InspectPluginSourceOut>("/admin/plugin-deployments/inspect-source", body),
   getUpdateStatuses: () =>
     apiClient.get<PluginUpdatesStatusListOut>("/admin/plugin-deployments/updates/status"),
   checkUpstreamUpdates: (body: PluginUpdatesCheckIn = {}) =>

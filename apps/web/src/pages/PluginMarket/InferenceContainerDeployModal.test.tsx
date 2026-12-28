@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   adminPluginDeploymentsApi,
+  type InspectPluginSourceOut,
   type PluginDeployerNodeOut,
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
@@ -26,6 +27,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
       enableJobProjects: vi.fn(),
       resolveImage: vi.fn(),
       resolveTarget: vi.fn(),
+      inspectSource: vi.fn(),
     },
   };
 });
@@ -85,7 +87,7 @@ function uvStatus(first = uvNode(), ...others: PluginDeployerNodeOut[]): PluginD
   return { ...first, nodes: [first, ...others], jobs: [] };
 }
 
-function officialPackage(overrides: Partial<ResolvePluginTargetOut> = {}): ResolvePluginTargetOut {
+function officialSource(overrides: Partial<ResolvePluginTargetOut> = {}): ResolvePluginTargetOut {
   return {
     plugin_id: "rapidocr",
     license: "Apache-2.0",
@@ -93,10 +95,37 @@ function officialPackage(overrides: Partial<ResolvePluginTargetOut> = {}): Resol
     target: { os: "linux", arch: "amd64", device: "cpu", python_version: "3.12.3" },
     supported_targets: [],
     weights: [],
-    package_url: "https://plugins.example/rapidocr-cpu.tar.gz",
-    package_sha256: "a".repeat(64),
+    source_tree_sha256: "b".repeat(64),
+    git_source: {
+      repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+      ref: "main",
+      subdir: "plugins/inference/rapidocr",
+      commit_sha: "a".repeat(40),
+    },
     ...overrides,
   };
+}
+
+function localSnapshot(path: string, archiveDigest?: string): InspectPluginSourceOut {
+  return {
+    plugin_id: "rapidocr",
+    version: "1.0.0",
+    source_tree_sha256: "d".repeat(64),
+    local_source: {
+      path,
+      source_tree_sha256: "d".repeat(64),
+      ...(archiveDigest ? { offline_bundle_sha256: archiveDigest } : {}),
+    },
+  };
+}
+
+async function approveLocalSource(path: string) {
+  vi.mocked(adminPluginDeploymentsApi.inspectSource).mockResolvedValueOnce(localSnapshot(path));
+  fireEvent.click(screen.getByRole("button", { name: "检查源码快照" }));
+  const approval = await screen.findByRole("checkbox", { name: /授权目标机构建并运行此源码快照/ });
+  expect(approval).not.toBeChecked();
+  expect(screen.getByText(`源码 SHA-256：${"d".repeat(64)}`)).toBeInTheDocument();
+  fireEvent.click(approval);
 }
 
 function queueDeploy(action: PluginDeployJobOut["action"]) {
@@ -186,6 +215,8 @@ describe("InferenceContainerDeployModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockReset();
+    vi.mocked(adminPluginDeploymentsApi.inspectSource).mockReset();
+    vi.mocked(adminPluginDeploymentsApi.submitJob).mockReset();
     vi.spyOn(pluginsApi, "listManageableProjects").mockResolvedValue({
       edition: "team",
       items: [],
@@ -289,25 +320,20 @@ describe("InferenceContainerDeployModal", () => {
     expect(screen.getByText("实时部署日志")).toBeTruthy();
   });
 
-  it("submits the matched uv download through the form without a path or roots, ignoring an old directory draft", async () => {
-    window.sessionStorage.setItem(
-      "yoao:plugin-deploy-draft:v1:rapidocr",
-      JSON.stringify({
-        uvPackagePath: "/old/rapidocr",
-        installRuntimeMode: "uv_venv",
-      }),
-    );
-    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage());
+  it("submits the pinned official source without a manual path or approval", async () => {
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     queueDeploy("deploy_inference_uv");
 
     renderModal({ deployerStatus: uvStatus() });
 
     expect(screen.getByText(/当前节点未检测到 Docker/)).toBeTruthy();
-    expect(await screen.findByText("已匹配官方插件包")).toBeInTheDocument();
+    expect(await screen.findByText("已匹配官方源码快照")).toBeInTheDocument();
+    expect(screen.getByText(`Git 提交：${"a".repeat(40)}`)).toBeInTheDocument();
+    expect(screen.getByText(`源码 SHA-256：${"b".repeat(64)}`)).toBeInTheDocument();
     expect(screen.getByText(/只安装推理服务，不下载模型权重/)).toBeInTheDocument();
     expect(screen.getByText(/实例详情.*选择需要的模型和变体/)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
-    expect(screen.queryByText(/未初始化受控插件包根目录/)).toBeNull();
+    expect(screen.queryByLabelText(/受控源码目录/)).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /授权目标机/ })).toBeNull();
     fireEvent.change(screen.getByLabelText("实例名称"), { target: { value: "rapidocr-on-node" } });
     fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
 
@@ -320,8 +346,13 @@ describe("InferenceContainerDeployModal", () => {
         deploy_uv: {
           catalog_id: "rapidocr",
           name: "rapidocr-on-node",
-          package_url: "https://plugins.example/rapidocr-cpu.tar.gz",
-          package_sha256: "a".repeat(64),
+          device: "cpu",
+          git_source: {
+            repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+            ref: "main",
+            subdir: "plugins/inference/rapidocr",
+            commit_sha: "a".repeat(40),
+          },
           host_port: 18105,
           gpu_resource_id: null,
           physical_gpu_uuid: null,
@@ -331,48 +362,261 @@ describe("InferenceContainerDeployModal", () => {
     );
   });
 
-  it("requires a fresh explicit directory and never submits a cached download with it", async () => {
-    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage());
+  it("requires approval of the exact inspected directory and drops catalog trust", async () => {
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     queueDeploy("deploy_inference_uv");
     renderModal({
       deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/opt/yoao-plugins/"] })),
     });
-    await screen.findByText("已匹配官方插件包");
+    await screen.findByText("已匹配官方源码快照");
 
-    choose("插件包来源", "目标机受控目录");
-    const path = screen.getByLabelText(/官方插件包目录/);
+    choose("源码来源", "目标机受控目录");
+    const path = screen.getByLabelText(/受控源码目录/);
     const submit = screen.getByRole("button", { name: "一键安装独立 uv 环境" });
     expect(path).toBeRequired();
     expect(submit).toBeDisabled();
     for (const value of ["/opt/yoao-plugins-other/rapidocr", "/opt/yoao-plugins/../escape"]) {
       fireEvent.change(path, { target: { value } });
-      expect(screen.getByRole("alert")).toHaveTextContent("受控包根目录");
+      expect(screen.getByRole("alert")).toHaveTextContent("受控源码根目录");
       expect(submit).toBeDisabled();
       fireEvent.click(submit);
     }
     expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
     fireEvent.change(path, { target: { value: "/opt/yoao-plugins/rapidocr" } });
+    expect(submit).toBeDisabled();
+    await approveLocalSource("/opt/yoao-plugins/rapidocr");
+    expect(submit).toBeEnabled();
+    fireEvent.change(path, { target: { value: "/opt/yoao-plugins/another" } });
+    expect(submit).toBeDisabled();
+    expect(screen.queryByRole("checkbox", { name: /授权目标机/ })).toBeNull();
+    fireEvent.change(path, { target: { value: "/opt/yoao-plugins/rapidocr" } });
+    expect(submit).toBeDisabled();
+    await approveLocalSource("/opt/yoao-plugins/rapidocr");
     fireEvent.click(submit);
 
     await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1));
     const payload = vi.mocked(adminPluginDeploymentsApi.submitJob).mock.calls[0][0].deploy_uv;
     expect(payload).toMatchObject({
       catalog_id: "rapidocr",
-      package_path: "/opt/yoao-plugins/rapidocr",
+      device: "cpu",
+      source_tier: "third_party",
+      local_source: { path: "/opt/yoao-plugins/rapidocr", source_tree_sha256: "d".repeat(64) },
+      approved_source_snapshot: true,
     });
     expect(payload).not.toHaveProperty("package_url");
     expect(payload).not.toHaveProperty("package_sha256");
+    expect(payload).not.toHaveProperty("package_path");
   });
 
   it.each([
     { invalid: { plugin_id: "other-plugin" }, reason: /不匹配/ },
-    { invalid: { package_url: null }, reason: /下载地址/ },
-    { invalid: { package_sha256: "bad" }, reason: /SHA-256/ },
+    { invalid: { git_source: null }, reason: /commit_sha/ },
+    {
+      invalid: {
+        git_source: {
+          repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+          ref: "main",
+          subdir: "plugins/inference/rapidocr",
+          commit_sha: "not-a-sha",
+        },
+      },
+      reason: /commit_sha/,
+    },
   ])("blocks an incomplete or mismatched catalog result $invalid", async ({ invalid, reason }) => {
-    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage(invalid));
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource(invalid));
     renderModal({ deployerStatus: uvStatus() });
     expect(await screen.findByRole("alert")).toHaveTextContent(reason);
     expect(screen.getByRole("button", { name: "一键安装独立 uv 环境" })).toBeDisabled();
+  });
+
+  it("pins a custom branch after inspection and invalidates late results and approvals", async () => {
+    const stale = Promise.withResolvers<InspectPluginSourceOut>();
+    const git = {
+      repo: "https://git.example.org/team/ocr.git",
+      ref: "dev",
+      subdir: "plugins/ocr",
+      commit_sha: "c".repeat(40),
+    };
+    const snapshot = {
+      plugin_id: "team.ocr",
+      version: "1.0.0",
+      git_source: git,
+      source_tree_sha256: "d".repeat(64),
+    };
+    const inspect = vi
+      .mocked(adminPluginDeploymentsApi.inspectSource)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue(snapshot);
+    queueDeploy("deploy_inference_uv");
+    renderModal({
+      prefill: { catalogId: "team.ocr", sourceTier: "third_party" },
+      deployerStatus: uvStatus(
+        uvNode({
+          allowed_git_hosts: ["git.example.org"],
+          available_gpus: [{ gpu_resource_id: "gpu-1", physical_gpu_uuid: "GPU-1" }],
+        }),
+      ),
+    });
+    const submit = screen.getByRole("button", { name: "一键安装独立 uv 环境" });
+    const inspectButton = screen.getByRole("button", { name: "检查源码快照" });
+    const repo = screen.getByLabelText("Git 仓库地址");
+    const ref = screen.getByLabelText(/跟踪引用/);
+    fireEvent.change(screen.getByLabelText("插件子目录"), { target: { value: git.subdir } });
+    for (const value of [
+      "file:///home/ocr",
+      "https://user:secret@git.example.org/team/ocr.git",
+      "https://git.example.org/team/ocr.git?token=secret",
+      "https://github.com/team/ocr.git",
+    ]) {
+      fireEvent.change(repo, { target: { value } });
+      expect(inspectButton).toBeDisabled();
+      expect(screen.getByRole("alert")).not.toHaveTextContent("secret");
+    }
+    expect(JSON.stringify(window.sessionStorage)).not.toContain("secret");
+    fireEvent.change(repo, { target: { value: git.repo } });
+    fireEvent.click(inspectButton);
+    expect(inspect).toHaveBeenCalledWith({
+      expected_deployment: "bare-uv",
+      expected_runner_id: "runner-uv",
+      device: "cpu",
+      git_source: { repo: git.repo, ref: "main", subdir: git.subdir },
+    });
+    fireEvent.change(ref, { target: { value: "dev" } });
+    await act(async () => stale.resolve(snapshot));
+    expect(screen.queryByRole("checkbox", { name: /授权目标机/ })).toBeNull();
+    expect(submit).toBeDisabled();
+    fireEvent.click(inspectButton);
+    expect(await screen.findByText(`Git 提交：${git.commit_sha}`)).toBeInTheDocument();
+    expect(screen.getByText(`源码 SHA-256：${snapshot.source_tree_sha256}`)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /授权目标机/ }));
+    expect(submit).toBeEnabled();
+    choose("运行设备", /gpu-1/);
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "检查源码快照" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /授权目标机/ }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(adminPluginDeploymentsApi.submitJob).mock.calls[0][0].deploy_uv;
+    expect(payload).toMatchObject({
+      catalog_id: "team.ocr",
+      device: "cuda",
+      gpu_resource_id: "gpu-1",
+      physical_gpu_uuid: "GPU-1",
+      source_tier: "third_party",
+      approved_source_snapshot: true,
+      git_source: git,
+    });
+    expect(payload).not.toHaveProperty("local_source");
+    expect(adminPluginDeploymentsApi.resolveTarget).not.toHaveBeenCalled();
+  });
+
+  it("retains custom Git and MPS on SSH retry without reusing approval", async () => {
+    const node = buildPairedRemoteNode();
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [node] });
+    const git = {
+      repo: "https://github.com/example/ocr.git",
+      ref: "main",
+      subdir: "plugins/ocr",
+      commit_sha: "e".repeat(40),
+    };
+    vi.mocked(adminPluginDeploymentsApi.inspectSource).mockResolvedValueOnce({
+      plugin_id: "custom.ocr",
+      version: "1.0.0",
+      source_tree_sha256: "a".repeat(64),
+      git_source: git,
+    });
+    queueDeploy("deploy_inference_ssh");
+    renderModal({
+      deployerStatus: uvStatus(),
+      prefill: {
+        retryJob: {
+          action: "deploy_inference_ssh",
+          deployment: "bare-uv",
+          request_summary: {
+            name: "custom-ocr",
+            catalog_id: "custom.ocr",
+            runtime_mode: "uv_venv",
+            source_tier: "third_party",
+            approved_source_snapshot: true,
+            remote_node_id: node.id,
+            device: "mps",
+            git_source: git,
+          },
+        },
+      },
+    });
+    await screen.findByText(node.name);
+    expect(screen.getByLabelText("Git 仓库地址")).toHaveValue(git.repo);
+    expect(screen.getByLabelText(/固定提交号/)).toHaveValue(git.commit_sha);
+    const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "检查源码快照" }));
+    expect(adminPluginDeploymentsApi.inspectSource).toHaveBeenCalledWith({
+      expected_deployment: "bare-uv",
+      expected_runner_id: "runner-uv",
+      device: "mps",
+      remote_node_id: node.id,
+      git_source: git,
+    });
+    const approval = await screen.findByRole("checkbox", { name: /授权目标机/ });
+    expect(pluginsApi.listManageableProjects).toHaveBeenCalledWith({ plugin_id: "custom.ocr" });
+    expect(approval).not.toBeChecked();
+    expect(submit).toBeDisabled();
+    fireEvent.click(approval);
+    fireEvent.click(submit);
+    await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(adminPluginDeploymentsApi.submitJob).mock.calls[0][0].deploy_ssh).toEqual({
+      name: "custom-ocr",
+      catalog_id: "custom.ocr",
+      runtime_mode: "uv_venv",
+      source_tier: "third_party",
+      approved_source_snapshot: true,
+      remote_node_id: node.id,
+      device: "mps",
+      git_source: git,
+      gpu_uuid: null,
+      host_port: 8005,
+    });
+  });
+
+  it("rejects an unbound archive and approves the checked archive and tree digests together", async () => {
+    const path = "/srv/plugins/ocr.tar.gz";
+    const archive = "e".repeat(64);
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
+    vi.mocked(adminPluginDeploymentsApi.inspectSource)
+      .mockResolvedValueOnce(localSnapshot(path))
+      .mockResolvedValueOnce(localSnapshot(path, archive));
+    queueDeploy("deploy_inference_uv");
+    renderModal({ deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/srv/plugins"] })) });
+    await screen.findByText("已匹配官方源码快照");
+    choose("源码来源", /目标机离线包/);
+    fireEvent.change(screen.getByLabelText(/离线包路径/), { target: { value: path } });
+    const submit = screen.getByRole("button", { name: "一键安装独立 uv 环境" });
+    const inspect = screen.getByRole("button", { name: "检查源码快照" });
+    fireEvent.click(inspect);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/完整摘要/);
+    expect(submit).toBeDisabled();
+    fireEvent.click(inspect);
+    expect(adminPluginDeploymentsApi.inspectSource).toHaveBeenCalledWith({
+      expected_deployment: "bare-uv",
+      expected_runner_id: "runner-uv",
+      device: "cpu",
+      local_source: { path },
+      offline_bundle: true,
+    });
+    expect(await screen.findByText(`离线包 SHA-256：${archive}`)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /授权目标机/ }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(adminPluginDeploymentsApi.submitJob).mock.calls[0][0].deploy_uv).toMatchObject(
+      {
+        local_source: { path, source_tree_sha256: "d".repeat(64), offline_bundle_sha256: archive },
+        source_tier: "third_party",
+        approved_source_snapshot: true,
+      },
+    );
   });
 
   it("discards late CPU and CUDA matches after device and deployment changes", async () => {
@@ -405,24 +649,28 @@ describe("InferenceContainerDeployModal", () => {
         device: "cuda",
       }),
     );
-    await act(async () => cpu.resolve(officialPackage()));
+    await act(async () => cpu.resolve(officialSource()));
     expect(submit).toBeDisabled();
     choose("目标部署节点", /edge-arm/);
     await act(async () =>
       gpu.resolve(
-        officialPackage({
+        officialSource({
           target: { os: "linux", arch: "amd64", device: "cuda" },
         }),
       ),
     );
     expect(submit).toBeDisabled();
-    expect(screen.queryByText("已匹配官方插件包")).toBeNull();
+    expect(screen.queryByText("已匹配官方源码快照")).toBeNull();
     await act(async () =>
       other.resolve(
-        officialPackage({
+        officialSource({
           target: { os: "linux", arch: "arm64", device: "cuda" },
-          package_url: "https://plugins.example/arm-gpu.tar.gz",
-          package_sha256: "b".repeat(64),
+          git_source: {
+            repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+            ref: "main",
+            subdir: "plugins/inference/rapidocr",
+            commit_sha: "b".repeat(40),
+          },
         }),
       ),
     );
@@ -435,22 +683,67 @@ describe("InferenceContainerDeployModal", () => {
           deploy_uv: expect.objectContaining({
             gpu_resource_id: "gpu-1",
             physical_gpu_uuid: "GPU-1",
-            package_url: "https://plugins.example/arm-gpu.tar.gz",
-            package_sha256: "b".repeat(64),
+            device: "cuda",
+            git_source: expect.objectContaining({
+              commit_sha: "b".repeat(40),
+            }),
           }),
         }),
       ),
     );
   });
 
-  it("resolves a failed download again on retry instead of reusing the draft or old catalog digest", async () => {
+  it("uses the selected Apple MPS device and shows the runtime receipt from the node", async () => {
+    const node = uvNode({ host_os: "darwin", host_arch: "arm64" });
+    const cpu = officialSource({ target: { os: "darwin", arch: "arm64", device: "cpu" } });
+    const mps = officialSource({ target: { os: "darwin", arch: "arm64", device: "mps" } });
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget)
+      .mockResolvedValueOnce(cpu)
+      .mockResolvedValueOnce(mps);
     const job = queueDeploy("deploy_inference_uv");
-    window.sessionStorage.setItem(
-      "yoao:plugin-deploy-draft:v1:rapidocr",
-      JSON.stringify({
-        uvPackagePath: "/srv/old/rapidocr",
-      }),
+    vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue({
+      ...job,
+      status: "succeeded",
+      phase: "complete",
+      result: {
+        installation_id: "installed-ocr",
+        plugin_id: "rapidocr",
+        source_kind: "git_source",
+        source_tier: "official",
+        git_source: mps.git_source,
+        device: "mps",
+        source_tree_sha256: "e".repeat(64),
+        lockfile_sha256: "f".repeat(64),
+        python_version: "3.11.9",
+        selected_extras: ["mps"],
+      },
+    });
+    renderModal({ deployerStatus: uvStatus(node) });
+    await screen.findByText("已匹配官方源码快照");
+    choose("运行设备", "Apple MPS");
+    await screen.findByText("已匹配官方源码快照");
+    expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target_os: "darwin", device: "mps" }),
     );
+    fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
+    expect(await screen.findByText("安装完成")).toBeInTheDocument();
+    expect(vi.mocked(adminPluginDeploymentsApi.submitJob).mock.calls[0][0].deploy_uv).toMatchObject(
+      {
+        device: "mps",
+        gpu_resource_id: null,
+        physical_gpu_uuid: null,
+        git_source: mps.git_source,
+      },
+    );
+    expect(screen.getByText("运行设备：MPS")).toBeInTheDocument();
+    expect(screen.getByText("Python 3.11.9")).toBeInTheDocument();
+    expect(screen.getByText("可选依赖：mps")).toBeInTheDocument();
+    expect(screen.getByText(`源码 SHA-256：${"e".repeat(64)}`)).toBeInTheDocument();
+    expect(screen.getByText(`uv.lock SHA-256：${"f".repeat(64)}`)).toBeInTheDocument();
+  });
+
+  it("resolves the current official catalog snapshot again on retry", async () => {
+    const job = queueDeploy("deploy_inference_uv");
     const failedJob: PluginDeployJobOut = {
       ...job,
       status: "failed",
@@ -459,12 +752,16 @@ describe("InferenceContainerDeployModal", () => {
         catalog_id: "rapidocr",
         source_tier: "official",
         host_port: 18105,
-        package_url: "https://plugins.example/yesterday.tar.gz",
-        package_sha256: "d".repeat(64),
+        git_source: {
+          repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+          ref: "main",
+          subdir: "plugins/inference/rapidocr",
+          commit_sha: "d".repeat(40),
+        },
       },
-      error: "download interrupted",
+      error: "sync interrupted",
     };
-    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage());
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     renderModal({
       deployerStatus: uvStatus(),
       prefill: {
@@ -475,8 +772,8 @@ describe("InferenceContainerDeployModal", () => {
       },
     });
 
-    await screen.findByText("已匹配官方插件包");
-    expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
+    await screen.findByText("已匹配官方源码快照");
+    expect(screen.queryByLabelText(/受控源码目录/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
     await waitFor(() =>
       expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
@@ -484,8 +781,9 @@ describe("InferenceContainerDeployModal", () => {
           deploy_uv: expect.objectContaining({
             name: "retry-uv",
             catalog_id: "rapidocr",
-            package_url: "https://plugins.example/rapidocr-cpu.tar.gz",
-            package_sha256: "a".repeat(64),
+            git_source: expect.objectContaining({
+              commit_sha: "a".repeat(40),
+            }),
           }),
         }),
       ),
@@ -496,16 +794,20 @@ describe("InferenceContainerDeployModal", () => {
     const local = Promise.withResolvers<ResolvePluginTargetOut>();
     const pairedNode = buildPairedRemoteNode();
     const gpu = "GPU-12345678-1234-1234-1234-123456789abc";
-    const remote = officialPackage({
+    const remote = officialSource({
       target: { os: "linux", arch: "arm64", device: "cuda", python_version: "3.11.7" },
-      package_url: "https://plugins.example/remote-cuda.tar.gz",
-      package_sha256: "c".repeat(64),
+      git_source: {
+        repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+        ref: "main",
+        subdir: "plugins/inference/rapidocr",
+        commit_sha: "c".repeat(40),
+      },
     });
     vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     const resolve = vi
       .mocked(adminPluginDeploymentsApi.resolveTarget)
       .mockReturnValueOnce(local.promise)
-      .mockResolvedValueOnce(officialPackage())
+      .mockResolvedValueOnce(officialSource())
       .mockResolvedValue(remote);
     queueDeploy("deploy_inference_ssh");
     renderModal({ deployerStatus: uvStatus() });
@@ -516,7 +818,7 @@ describe("InferenceContainerDeployModal", () => {
 
     expect(await screen.findByText("remote-gpu-1")).toBeInTheDocument();
     expect(screen.queryByLabelText("临时 SSH 密码")).toBeNull();
-    await act(async () => local.resolve(officialPackage()));
+    await act(async () => local.resolve(officialSource()));
 
     await waitFor(() =>
       expect(resolve).toHaveBeenCalledWith({
@@ -527,7 +829,7 @@ describe("InferenceContainerDeployModal", () => {
         remote_node_id: pairedNode.id,
       }),
     );
-    await screen.findByText("已匹配官方插件包");
+    await screen.findByText("已匹配官方源码快照");
     expect(submit).toBeEnabled();
 
     fireEvent.change(screen.getByLabelText(/远端 GPU UUID/), { target: { value: gpu } });
@@ -547,10 +849,14 @@ describe("InferenceContainerDeployModal", () => {
       runtime_mode: "uv_venv",
       remote_node_id: pairedNode.id,
       gpu_uuid: gpu,
-      package_url: "https://plugins.example/remote-cuda.tar.gz",
-      package_sha256: "c".repeat(64),
+      device: "cuda",
+      git_source: expect.objectContaining({
+        commit_sha: "c".repeat(40),
+      }),
     });
     expect(payload).not.toHaveProperty("package_path");
+    expect(payload).not.toHaveProperty("package_url");
+    expect(payload).not.toHaveProperty("package_sha256");
     expect(payload).not.toHaveProperty("image");
     expect(payload).not.toHaveProperty("ssh_password");
   });
@@ -572,7 +878,7 @@ describe("InferenceContainerDeployModal", () => {
           reason: "unsupported_python_version",
         }),
       )
-      .mockResolvedValue(officialPackage());
+      .mockResolvedValue(officialSource());
     queueDeploy("deploy_inference_ssh");
     window.sessionStorage.setItem(
       "yoao:plugin-deploy-draft:v1:rapidocr",
@@ -590,17 +896,22 @@ describe("InferenceContainerDeployModal", () => {
           request_summary: {
             catalog_id: "rapidocr",
             name: "retry-remote",
+            source_tier: "official",
             runtime_mode: "uv_venv",
             remote_node_id: pairedNode.id,
-            package_url: "https://plugins.example/stale.tar.gz",
-            package_sha256: "d".repeat(64),
+            git_source: {
+              repo: "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+              ref: "main",
+              subdir: "plugins/inference/rapidocr",
+              commit_sha: "d".repeat(40),
+            },
           },
         },
       },
     });
 
     expect(await screen.findByText("retry-node")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
+    expect(screen.queryByLabelText(/受控源码目录/)).toBeNull();
     expect(screen.queryByLabelText(/一次性 SSH 私钥/)).toBeNull();
     expect(await screen.findByRole("alert")).toHaveTextContent("不支持目标机 Python 3.9");
     expect(resolve).toHaveBeenCalledWith({
@@ -612,8 +923,8 @@ describe("InferenceContainerDeployModal", () => {
     });
     const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
     expect(submit).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "重新预检远端并匹配插件包" }));
-    await screen.findByText("已匹配官方插件包");
+    fireEvent.click(screen.getByRole("button", { name: "重新预检远端并解析源码快照" }));
+    await screen.findByText("已匹配官方源码快照");
     fireEvent.click(submit);
     await waitFor(() =>
       expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
@@ -622,15 +933,16 @@ describe("InferenceContainerDeployModal", () => {
           deploy_ssh: expect.objectContaining({
             name: "retry-remote",
             remote_node_id: pairedNode.id,
-            package_url: "https://plugins.example/rapidocr-cpu.tar.gz",
-            package_sha256: "a".repeat(64),
+            git_source: expect.objectContaining({
+              commit_sha: "a".repeat(40),
+            }),
           }),
         }),
       ),
     );
   });
 
-  it("confines a manual SSH retry to the selected node's roots and submits remote_node_id with the path alone", async () => {
+  it("checks a controlled source on the paired SSH node and submits its approved digest", async () => {
     const pairedNode = buildPairedRemoteNode({
       id: "33333333-4444-4555-8666-777777777777",
       name: "manual-node",
@@ -648,7 +960,7 @@ describe("InferenceContainerDeployModal", () => {
             name: "manual-remote",
             runtime_mode: "uv_venv",
             remote_node_id: pairedNode.id,
-            package_path: "/outside/rapidocr",
+            local_source: { path: "/outside/rapidocr" },
           },
         },
       },
@@ -657,9 +969,17 @@ describe("InferenceContainerDeployModal", () => {
     expect(await screen.findByText("manual-node")).toBeInTheDocument();
     const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
     expect(submit).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("受控包根目录");
-    fireEvent.change(screen.getByLabelText(/官方插件包目录/), {
+    expect(screen.getByRole("alert")).toHaveTextContent("受控源码根目录");
+    fireEvent.change(screen.getByLabelText(/受控源码目录/), {
       target: { value: "/srv/packages/rapidocr" },
+    });
+    await approveLocalSource("/srv/packages/rapidocr");
+    expect(adminPluginDeploymentsApi.inspectSource).toHaveBeenCalledWith({
+      expected_deployment: "bare-uv",
+      expected_runner_id: "runner-uv",
+      remote_node_id: pairedNode.id,
+      device: "cpu",
+      local_source: { path: "/srv/packages/rapidocr" },
     });
     fireEvent.click(submit);
     await waitFor(() => expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledTimes(1));
@@ -667,11 +987,15 @@ describe("InferenceContainerDeployModal", () => {
     expect(payload).toMatchObject({
       catalog_id: "rapidocr",
       remote_node_id: pairedNode.id,
-      package_path: "/srv/packages/rapidocr",
+      source_tier: "third_party",
+      device: "cpu",
+      local_source: { path: "/srv/packages/rapidocr", source_tree_sha256: "d".repeat(64) },
+      approved_source_snapshot: true,
       runtime_mode: "uv_venv",
     });
     expect(payload).not.toHaveProperty("package_url");
     expect(payload).not.toHaveProperty("package_sha256");
+    expect(payload).not.toHaveProperty("package_path");
   });
 
   it("deploys via paired remote_node_id in <= 2 clicks without SSH password re-entry", async () => {
@@ -986,7 +1310,7 @@ describe("InferenceContainerDeployModal", () => {
     const retryBtn = await screen.findByRole("button", { name: /修改参数并重试/ });
     fireEvent.click(retryBtn);
 
-    expect(await screen.findByText(/该中断任务存在待核查的宿主机容器状态/)).toBeTruthy();
+    expect(await screen.findByText(/该中断任务的实例状态待核查/)).toBeInTheDocument();
   });
 
   it("blocks uv_venv deployment when allowed_build_roots is empty or path escapes controlled root, and restores uv_venv on retry", async () => {
@@ -1000,8 +1324,8 @@ describe("InferenceContainerDeployModal", () => {
       },
     });
 
-    choose("插件包来源", "目标机受控目录");
-    expect(screen.getByRole("alert").textContent).toContain("未初始化受控插件包根目录");
+    choose("源码来源", "目标机受控目录");
+    expect(screen.getByRole("alert").textContent).toContain("未配置受控源码根目录");
     const blockedBtn = screen.getByRole("button", {
       name: "一键安装独立 uv 环境",
     }) as HTMLButtonElement;
@@ -1020,7 +1344,7 @@ describe("InferenceContainerDeployModal", () => {
       request_summary: {
         catalog_id: "rapidocr",
         name: "rapidocr-uv",
-        package_path: "/srv/yoao-packages/rapidocr",
+        local_source: { path: "/srv/yoao-packages/rapidocr" },
         host_port: 18105,
         source_tier: "official",
       },
@@ -1052,12 +1376,12 @@ describe("InferenceContainerDeployModal", () => {
       },
     });
 
-    const pkgInput = (await screen.findByLabelText(/官方插件包目录/)) as HTMLInputElement;
-    expect(pkgInput.value).toBe("/srv/yoao-packages/rapidocr");
+    const directoryInput = (await screen.findByLabelText(/受控源码目录/)) as HTMLInputElement;
+    expect(directoryInput.value).toBe("/srv/yoao-packages/rapidocr");
 
-    fireEvent.change(pkgInput, { target: { value: "/tmp/untrusted/rapidocr" } });
+    fireEvent.change(directoryInput, { target: { value: "/tmp/untrusted/rapidocr" } });
     fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("受控包根目录");
+    expect((await screen.findByRole("alert")).textContent).toContain("受控源码根目录");
     expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
 
@@ -1091,7 +1415,14 @@ describe("InferenceContainerDeployModal", () => {
       events: [],
       requires_inspection: false,
       request_summary: { catalog_id: "rapidocr" },
-      result: { installation_id: installationId, trial_ready: false, needs_asset_approval: true },
+      result: {
+        installation_id: installationId,
+        trial_ready: false,
+        needs_asset_approval: true,
+        python_version: "3.11.9",
+        device: "cpu",
+        source_tree_sha256: "b".repeat(64),
+      },
     };
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce({
       ...completedJob,
@@ -1099,11 +1430,13 @@ describe("InferenceContainerDeployModal", () => {
       phase: "pulling",
     });
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(completedJob);
-    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialPackage());
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     const onOpenInstallationDetail = vi.fn();
     renderModal({ deployerStatus: uvStatus(), onOpenInstallationDetail });
-    await screen.findByText("已匹配官方插件包");
+    await screen.findByText("已匹配官方源码快照");
     fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
+    expect(await screen.findByText("Python 3.11.9")).toBeInTheDocument();
+    expect(screen.getByText("运行设备：CPU")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /前往实例详情选择模型权重/ }));
     expect(onOpenInstallationDetail).toHaveBeenCalledWith(installationId);
     expect(screen.queryByText(/网络探测未完全就绪/)).toBeNull();
@@ -1237,7 +1570,7 @@ describe("InferenceContainerDeployModal", () => {
 
     expect(await screen.findByText("当前目标机器暂不受此插件支持")).toBeTruthy();
     expect(screen.getByText(/不支持目标架构 linux\/arm64/)).toBeTruthy();
-    expect(screen.queryByLabelText(/官方插件包目录/)).toBeNull();
+    expect(screen.queryByLabelText(/受控源码目录/)).toBeNull();
     const submitBtn = screen.getByRole("button", {
       name: "一键安装独立 uv 环境",
     }) as HTMLButtonElement;
@@ -1310,14 +1643,14 @@ describe("InferenceContainerDeployModal", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("镜像仓库暂时不可达");
     expect(screen.queryByText("当前目标机器暂不受此插件支持")).toBeNull();
-    choose("插件包来源", "目标机受控目录");
-    const pkgInput = screen.getByLabelText(/官方插件包目录/) as HTMLInputElement;
-    expect(pkgInput).toBeTruthy();
-    fireEvent.change(pkgInput, { target: { value: "/opt/yoao-plugins/rapidocr" } });
-    const submitBtn = screen.getByRole("button", {
-      name: "一键安装独立 uv 环境",
-    }) as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(false);
+    choose("源码来源", "目标机受控目录");
+    const directoryInput = screen.getByLabelText(/受控源码目录/) as HTMLInputElement;
+    expect(directoryInput).toBeTruthy();
+    fireEvent.change(directoryInput, { target: { value: "/opt/yoao-plugins/rapidocr" } });
+    const submitBtn = screen.getByRole("button", { name: "一键安装独立 uv 环境" });
+    expect(submitBtn).toBeDisabled();
+    await approveLocalSource("/opt/yoao-plugins/rapidocr");
+    expect(submitBtn).toBeEnabled();
   });
 
   it("retains succeeded install and retries only failed project enablement without resubmitting deploy job", async () => {

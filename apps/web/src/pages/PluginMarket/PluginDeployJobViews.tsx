@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 
 import { DeploymentProcessDeck } from "./DeploymentProcessDeck";
 import { installsWithoutWeights } from "./inferenceWeights";
+import { pinnedGitSource } from "./useUvSource";
 import {
   formatRecoveryBlockerLabel,
   formatRecoveryDependencyLabel,
@@ -588,7 +589,7 @@ export function DeployerStatusBanner({
             <span className="font-mono">{interruptedJob.id.slice(0, 8)}</span>{" "}
             {pendingSshStart
               ? "启动结果待核查。请从对应实例的「更多操作」重新授权，确认恢复或清理。"
-              : "曾异常中断，请核实宿主机容器状态后再解除锁定。"}
+              : "曾异常中断，请核实目标机上的任务状态后再解除锁定。"}
           </span>
           {!pendingSshStart && (
             <Button
@@ -738,6 +739,21 @@ export function DeployJobProgressPanel({
     typeof activeJob.result.image === "string"
       ? activeJob.result.image
       : null;
+  const result = activeJob?.result;
+  const git = pinnedGitSource(result?.git_source);
+  const local = result?.local_source;
+  const sourcePath =
+    local && typeof local === "object" && "path" in local && typeof local.path === "string"
+      ? local.path
+      : null;
+  const sourceJob =
+    activeJob?.action === "deploy_inference_uv" ||
+    activeJob?.action === "inspect_inference_source" ||
+    activeJob?.request_summary?.runtime_mode === "uv_venv" ||
+    Boolean(
+      activeJob?.request_summary?.candidate_git_source ||
+      activeJob?.request_summary?.candidate_local_source,
+    );
   const resultNeedsAssets = Boolean(activeJob?.result?.needs_asset_approval);
   const resultNeedsWeights = activeJob && installsWithoutWeights(activeJob);
   const canRetryJob = Boolean(
@@ -764,7 +780,11 @@ export function DeployJobProgressPanel({
             </span>
           )}
           <span className="text-sm font-medium text-foreground">
-            {PHASE_LABELS[activeJob?.phase ?? "queued"] ?? activeJob?.phase ?? "排队中"}
+            {sourceJob && activeJob?.phase === "pulling"
+              ? "获取源码快照"
+              : sourceJob && activeJob?.phase === "building"
+                ? "构建独立 uv 环境"
+                : (PHASE_LABELS[activeJob?.phase ?? "queued"] ?? activeJob?.phase ?? "排队中")}
           </span>
           <Badge
             variant={
@@ -928,6 +948,37 @@ export function DeployJobProgressPanel({
                 <span className="font-mono text-muted-foreground">{resultEndpointUrl}</span>
               )}
             </div>
+            {sourceJob && result && (
+              <div className="flex flex-col gap-1 break-all font-mono text-muted-foreground">
+                {git && (
+                  <span>
+                    源码：{git.repo} · {git.ref} · {git.subdir} · {git.commit_sha}
+                  </span>
+                )}
+                {sourcePath && <span>节点路径：{sourcePath}</span>}
+                {typeof result.source_tree_sha256 === "string" && (
+                  <span>源码 SHA-256：{result.source_tree_sha256}</span>
+                )}
+                {typeof result.lockfile_sha256 === "string" && (
+                  <span>uv.lock SHA-256：{result.lockfile_sha256}</span>
+                )}
+                {local !== null &&
+                  typeof local === "object" &&
+                  "offline_bundle_sha256" in local &&
+                  typeof local.offline_bundle_sha256 === "string" && (
+                    <span>离线包 SHA-256：{local.offline_bundle_sha256}</span>
+                  )}
+                {typeof result.python_version === "string" && (
+                  <span>Python {result.python_version}</span>
+                )}
+                {typeof result.device === "string" && (
+                  <span>运行设备：{result.device.toUpperCase()}</span>
+                )}
+                {Array.isArray(result.selected_extras) && result.selected_extras.length > 0 && (
+                  <span>可选依赖：{result.selected_extras.join("、")}</span>
+                )}
+              </div>
+            )}
             {resultModels.length > 0 && (
               <div className="text-muted-foreground">
                 {resultNeedsWeights ? "支持的模型：" : "可用模型："}
@@ -1050,7 +1101,7 @@ export function PluginDeployJobProgressModal({
   onDeleteJob,
 }: PluginDeployJobProgressModalProps): ReactNode {
   return (
-    <Modal open={open} onClose={onClose} title={title ?? "容器部署任务进度与日志"} width={740}>
+    <Modal open={open} onClose={onClose} title={title ?? "插件部署任务进度与日志"} width={740}>
       <div className="flex flex-col gap-4">
         <DeployerStatusBanner
           deployerStatus={deployerStatus}

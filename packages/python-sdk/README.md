@@ -400,7 +400,7 @@ yoao --error-format json learning runs create --project "$PROJECT_ID" --body - -
 
 ## 测试
 
-从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本会构建当前 `yoao-sdk` sdist/wheel，并从 PyPI 安装 `packages/python-sdk/pyproject.toml` 锁定的 `yoao-plugin-sdk` 运行时验证跨包兼容性。
+从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本会构建当前 `yoao-sdk` sdist/wheel，并安装 `packages/python-sdk/uv.lock` 锁定的 `yoao-plugin-sdk` 运行时验证跨包兼容性。
 
 ```bash
 python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"

@@ -15,7 +15,10 @@ from app.services.plugin_url_inspector import (
     resolve_source_layout,
 )
 
-from tests.plugin_catalog_fixtures import inference_manifest_bytes
+from tests.plugin_catalog_fixtures import (
+    inference_manifest_bytes,
+    inference_source_files,
+)
 
 
 def _valid_theme_entry() -> dict:
@@ -900,6 +903,7 @@ def _build_fake_remote_repo(
     commit_sha: str,
     tree_sha: str,
     blob_files: dict[str, bytes],
+    executable: str | None = None,
     owner: str = "YOAO-Labs",
     repo: str = "YOAO-Plugins",
     ref: str = "main",
@@ -918,7 +922,13 @@ def _build_fake_remote_repo(
                 "sha": tree_sha,
                 "truncated": False,
                 "tree": [
-                    {"path": path, "type": "blob"} for path in sorted(blob_files.keys())
+                    {
+                        "path": path,
+                        "type": "blob",
+                        "mode": "100755" if path == executable else "100644",
+                        "size": len(body),
+                    }
+                    for path, body in blob_files.items()
                 ],
             }
         return 404, {"message": "Not Found"}
@@ -926,7 +936,9 @@ def _build_fake_remote_repo(
     async def bytes_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
         if not url.startswith(raw_prefix):
             return 404, b""
-        rel = url[len(raw_prefix) :]
+        from urllib.parse import unquote
+
+        rel = unquote(url[len(raw_prefix) :])
         body = blob_files.get(rel)
         if body is None:
             return 404, b""
@@ -1965,3 +1977,603 @@ async def test_list_user_notification_channels_includes_enabled_event_counts(
     assert out.items[0].channel_id == "feishu_dm"
     assert out.items[0].enabled_event_count == 2
     assert out.items[0].total_event_count == 3
+
+
+def _build_git_smart_http_payload(lines: list[str]) -> bytes:
+    parts: list[bytes] = []
+    header = b"# service=git-upload-pack\n"
+    parts.append(f"{len(header) + 4:04x}".encode("ascii") + header)
+    parts.append(b"0000")
+    for line in lines:
+        raw = (line + "\n").encode("utf-8")
+        parts.append(f"{len(raw) + 4:04x}".encode("ascii") + raw)
+    parts.append(b"0000")
+    return b"".join(parts)
+
+
+def _build_plugin_tarball(
+    prefix: str,
+    files: dict[str, bytes],
+    *,
+    symlinks: dict[str, str] | None = None,
+    executable: str | None = None,
+) -> bytes:
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for rel_path, content in files.items():
+            info = tarfile.TarInfo(name=f"{prefix}/{rel_path}")
+            info.mode = 0o755 if rel_path == executable else 0o644
+            info.size = len(content)
+            tf.addfile(info, io.BytesIO(content))
+        for rel_path, target in (symlinks or {}).items():
+            info = tarfile.TarInfo(name=f"{prefix}/{rel_path}")
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tf.addfile(info)
+    return buf.getvalue()
+
+
+def test_parse_git_smart_http_refs_resolves_branches_and_peeled_tags():
+    from app.services.plugin_catalog_sync import (
+        _parse_git_smart_http_refs,
+        _select_commit_sha_from_refs,
+    )
+
+    main_sha = "a" * 40
+    tag_obj_sha = "b" * 40
+    tag_commit_sha = "c" * 40
+    light_tag_sha = "d" * 40
+    payload = _build_git_smart_http_payload(
+        [
+            f"{main_sha} HEAD\x00multi_ack symref=HEAD:refs/heads/main",
+            f"{main_sha} refs/heads/main",
+            f"{tag_obj_sha} refs/tags/v1.0.0",
+            f"{tag_commit_sha} refs/tags/v1.0.0^{{}}",
+            f"{light_tag_sha} refs/tags/v0.9.0",
+        ]
+    )
+
+    refs = _parse_git_smart_http_refs(payload)
+    assert _select_commit_sha_from_refs(refs, "main") == main_sha
+    assert _select_commit_sha_from_refs(refs, "refs/heads/main") == main_sha
+    assert _select_commit_sha_from_refs(refs, "v1.0.0") == tag_commit_sha
+    assert _select_commit_sha_from_refs(refs, "v0.9.0") == light_tag_sha
+    assert _select_commit_sha_from_refs(refs, "nonexistent") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["symlink", "traversal", "corrupt"])
+async def test_catalog_archive_rejects_unsafe_or_incomplete_input(
+    tmp_path, monkeypatch, invalid
+):
+    from functools import partial
+
+    import httpx
+
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogSyncError,
+        sync_official_plugin_catalog,
+    )
+
+    commit = "1" * 40
+    prefix = "plugins/inference/yolo"
+    files = {f"{prefix}/manifest.json": inference_manifest_bytes("yolo", "1.0.0")}
+    links = {}
+    if invalid == "symlink":
+        links[f"{prefix}/link"] = "/etc/passwd"
+    elif invalid == "traversal":
+        files[f"{prefix}/../escape"] = b"escape"
+    body = _build_plugin_tarball(f"repo-{commit}", files, symlinks=links)
+    if invalid == "corrupt":
+        body = b"not-a-gzip-stream"
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=body))
+    monkeypatch.setattr(
+        httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport)
+    )
+    with pytest.raises(PluginCatalogSyncError) as exc_info:
+        await sync_official_plugin_catalog(
+            cache_dir=tmp_path, ref=commit, github_token=""
+        )
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.error_code == "catalog_upstream_unavailable"
+
+
+def _source_files():
+    return inference_source_files(
+        "rapidocr",
+        "1.0.0",
+        [
+            {
+                "execution_mode": "uv_venv",
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "entrypoint": ["python", "serve.py"],
+            }
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_catalog_matches_sdk_snapshot_for_tree_token_and_archive(
+    tmp_path, monkeypatch
+):
+    from functools import partial
+
+    import httpx
+    from yoao._plugin_uv import compute_source_tree_sha256
+
+    from app.services.plugin_catalog_sync import sync_official_plugin_catalog
+
+    commit = "4" * 40
+    prefix = "plugins/inference/rapidocr/"
+    script = "vendor/build #1.py"
+    source = _source_files()
+    source.update(
+        {
+            script: b"#" * (2 * 1024 * 1024 + 1),
+            "vendor/patch.diff": b"",
+            "vendor/.venv/lib.py": b"ignore",
+            "logs/log": b"ignore",
+            ".yoao-state": b"ignore",
+            "module/__pycache__/cache.pyc": b"ignore",
+            "models/model.bin": b"ignore",
+        }
+    )
+    root = tmp_path / "source"
+    for name, data in source.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (root / script).chmod(0o755)
+    expected = compute_source_tree_sha256(root)
+    files = {prefix + name: body for name, body in source.items()}
+    files["plugins/inference/other/file.py"] = b"not part of rapidocr"
+    jf, bf = _build_fake_remote_repo(
+        commit_sha=commit,
+        tree_sha="a" * 40,
+        blob_files=files,
+        executable=prefix + script,
+    )
+    tree = await sync_official_plugin_catalog(
+        cache_dir=tmp_path / "tree", json_fetcher=jf, bytes_fetcher=bf
+    )
+    assert tree.items[0].source_tree_sha256 == expected
+
+    archive = _build_plugin_tarball(f"repo-{commit}", files, executable=prefix + script)
+
+    async def respond(request):
+        url = str(request.url)
+        if request.url.host == "codeload.github.com":
+            return httpx.Response(200, content=archive)
+        if request.url.host == "api.github.com":
+            status, obj = await jf(url)
+            return httpx.Response(status, json=obj)
+        status, data = await bf(url, 32 * 1024 * 1024)
+        return httpx.Response(status, content=data)
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(
+        httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport)
+    )
+    for ref, token in (("main", "catalog-test-token"), (commit, "")):
+        result = await sync_official_plugin_catalog(
+            ref=ref, github_token=token, cache_dir=tmp_path / "http"
+        )
+        assert result.items[0].source_tree_sha256 == expected
+    files[prefix + script] += b"x"
+    changed = await sync_official_plugin_catalog(
+        cache_dir=tmp_path / "tree", json_fetcher=jf, bytes_fetcher=bf
+    )
+    assert changed.items[0].content_hash == tree.items[0].content_hash
+    assert changed.items[0].source_tree_sha256 != expected
+    assert changed.updated_ids == ["rapidocr"]
+
+
+@pytest.mark.asyncio
+async def test_submodule_snapshot_requires_matching_gitlink_and_base_tree(tmp_path):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogSyncError,
+        sync_official_plugin_catalog,
+    )
+    from yoao._plugin_uv import compute_source_tree_sha256
+
+    prefix = "plugins/inference/rapidocr"
+    source = _source_files()
+    for name, data in source.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    base = compute_source_tree_sha256(tmp_path)
+    vendor = tmp_path / "vendor/core"
+    vendor.mkdir(parents=True)
+    (vendor / "core.py").write_text("VERSION = 2")
+    full = compute_source_tree_sha256(tmp_path)
+    proof = {
+        "gitlinks": {"vendor/core": "a" * 40},
+        "base_sha256": base,
+        "source_tree_sha256": full,
+    }
+    files = {f"{prefix}/{key}": body for key, body in source.items()}
+    files["catalog-index.json"] = json.dumps(
+        {"plugins": [{"repo_path": prefix, "submodule_snapshot": proof}]}
+    ).encode()
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="c" * 40, tree_sha="d" * 40, blob_files=files
+    )
+    link = {
+        "type": "commit",
+        "mode": "160000",
+        "path": f"{prefix}/vendor/core",
+        "sha": "a" * 40,
+    }
+
+    async def fetch(url):
+        status, body = await jf(url)
+        if "tree" in body:
+            body["tree"].append(link)
+        return status, body
+
+    async def sync():
+        return await sync_official_plugin_catalog(
+            cache_dir=tmp_path / "cache", json_fetcher=fetch, bytes_fetcher=bf
+        )
+
+    result = await sync()
+    assert result.items[0].source_tree_sha256 == full != base
+    link["sha"] = "b" * 40
+    with pytest.raises(PluginCatalogSyncError, match="子模块"):
+        await sync()
+    link["sha"] = "a" * 40
+    files[f"{prefix}/serve.py"] = b"VERSION = 3"
+    with pytest.raises(PluginCatalogSyncError, match="子模块"):
+        await sync()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["pyproject.toml", "uv.lock", "matching_version"])
+async def test_catalog_does_not_offer_incomplete_uv_projects(tmp_path, missing):
+    from app.services.plugin_catalog_sync import sync_official_plugin_catalog
+
+    source = _source_files()
+    if missing == "matching_version":
+        source["pyproject.toml"] = source["pyproject.toml"].replace(b"1.0.0", b"1.0.1")
+    else:
+        del source[missing]
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="5" * 40,
+        tree_sha="b" * 40,
+        blob_files={f"plugins/inference/rapidocr/{k}": v for k, v in source.items()},
+    )
+    result = await sync_official_plugin_catalog(
+        cache_dir=tmp_path, json_fetcher=jf, bytes_fetcher=bf
+    )
+    assert not result.items[0].target_artifacts
+    assert any("uv.lock" in warning for warning in result.warnings)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault", ["truncated", "unreadable", "short", "symlink", "missing_mode"]
+)
+async def test_catalog_rejects_partial_trees_without_replacing_snapshot(
+    tmp_path, fault
+):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogCacheStore,
+        PluginCatalogSyncError,
+    )
+
+    files = {f"plugins/inference/rapidocr/{k}": v for k, v in _source_files().items()}
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="5" * 40, tree_sha="b" * 40, blob_files=files
+    )
+    store = PluginCatalogCacheStore(tmp_path)
+    first = await store.sync(json_fetcher=jf, bytes_fetcher=bf)
+
+    async def fetch_tree(url):
+        status, obj = await jf(url)
+        if "/git/trees/" in url:
+            obj["truncated"] = fault == "truncated"
+            if fault == "symlink":
+                obj["tree"][-1]["mode"] = "120000"
+            if fault == "missing_mode":
+                del obj["tree"][-1]["mode"]
+        return status, obj
+
+    async def fetch_blob(url, limit):
+        if url.endswith("/serve.py"):
+            if fault == "unreadable":
+                return 503, b""
+            if fault == "short":
+                return 200, b"print"
+        return await bf(url, limit)
+
+    with pytest.raises(PluginCatalogSyncError):
+        await store.sync(json_fetcher=fetch_tree, bytes_fetcher=fetch_blob)
+    assert store.read().items == first.items
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_unauthenticated_uses_git_archive_without_github_api(
+    monkeypatch, tmp_path
+):
+    import httpx
+
+    from app.services import plugin_catalog_sync as sync_mod
+
+    commit_sha = "e" * 40
+    tarball = _build_plugin_tarball(
+        f"YOAO-Plugins-{commit_sha}", _sample_five_kind_blobs()
+    )
+    info_refs_payload = _build_git_smart_http_payload(
+        [
+            f"{commit_sha} HEAD\x00symref=HEAD:refs/heads/main",
+            f"{commit_sha} refs/heads/main",
+        ]
+    )
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested_urls.append(url)
+        if url.startswith("https://api.github.com/"):
+            raise AssertionError(
+                f"Unauthenticated sync must not call api.github.com: {url}"
+            )
+        if (
+            url
+            == "https://github.com/YOAO-Labs/YOAO-Plugins.git/info/refs?service=git-upload-pack"
+        ):
+            return httpx.Response(200, content=info_refs_payload)
+        if (
+            url
+            == f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}"
+        ):
+            return httpx.Response(200, content=tarball)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        sync_mod.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(*args, transport=transport, **kwargs),
+    )
+
+    res = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        github_token="",
+        cache_dir=tmp_path / "archive-sync",
+    )
+    assert res.commit_sha == commit_sha
+    assert len(res.items) == 4
+    assert requested_urls == [
+        "https://github.com/YOAO-Labs/YOAO-Plugins.git/info/refs?service=git-upload-pack",
+        f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}",
+    ]
+
+    requested_urls.clear()
+    res_sha = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref=commit_sha,
+        github_token="",
+        cache_dir=tmp_path / "archive-sync-sha",
+    )
+    assert res_sha.commit_sha == commit_sha
+    assert requested_urls == [
+        f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_falls_back_to_archive_when_token_rate_limited(
+    monkeypatch, tmp_path
+):
+    import httpx
+
+    from app.services import plugin_catalog_sync as sync_mod
+
+    commit_sha = "f" * 40
+    tarball = _build_plugin_tarball(
+        f"YOAO-Plugins-{commit_sha}", _sample_five_kind_blobs()
+    )
+    info_refs_payload = _build_git_smart_http_payload([f"{commit_sha} refs/heads/main"])
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested_urls.append(url)
+        if url.startswith("https://api.github.com/"):
+            return httpx.Response(
+                403,
+                headers={"X-RateLimit-Remaining": "0"},
+                json={"message": "API rate limit exceeded"},
+            )
+        if (
+            url
+            == "https://github.com/YOAO-Labs/YOAO-Plugins.git/info/refs?service=git-upload-pack"
+        ):
+            return httpx.Response(200, content=info_refs_payload)
+        if (
+            url
+            == f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}"
+        ):
+            return httpx.Response(200, content=tarball)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        sync_mod.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(*args, transport=transport, **kwargs),
+    )
+
+    res = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        github_token="ghp_test_token",
+        cache_dir=tmp_path / "fallback-sync",
+    )
+    assert res.commit_sha == commit_sha
+    assert len(res.items) == 4
+    assert requested_urls[0].startswith("https://api.github.com/")
+    assert (
+        f"https://codeload.github.com/YOAO-Labs/YOAO-Plugins/tar.gz/{commit_sha}"
+        in requested_urls
+    )
+
+
+@pytest.mark.asyncio
+async def test_catalog_sync_reads_source_runtime_targets_without_catalog_artifacts(
+    tmp_path,
+):
+    import hashlib
+
+    from app.services import plugin_catalog_sync as sync_mod
+
+    commit_sha = "c" * 40
+    weight = {
+        "id": "det.onnx",
+        "path": "models/det.onnx",
+        "size_bytes": 1234,
+        "sha256": "1" * 64,
+        "license": "Apache-2.0",
+        "redistributable": True,
+        "auth_scope": "public",
+        "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/det.onnx",
+    }
+    plan = {
+        "weights": [weight],
+        "selections": [
+            {
+                "model_id": "ocr-det",
+                "variants": {"version": "PP-OCRv5"},
+                "asset_free": False,
+                "assets": [
+                    {
+                        "path": weight["path"],
+                        "size_bytes": weight["size_bytes"],
+                        "sha256": weight["sha256"],
+                    }
+                ],
+            }
+        ],
+    }
+    plan_sha = hashlib.sha256(
+        json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    manifest_bytes = json.dumps(
+        {
+            "manifest_schema": "yoao-extension-manifest/v1",
+            "extension_point": "inference",
+            "plugin_id": "rapidocr",
+            "version": "1.0.0",
+            "display_name": "RapidOCR",
+            "description": "RapidOCR source-native inference plugin",
+            "publisher": "YOAO Official",
+            "license": "Apache-2.0",
+            "protocol_version": "yoao-inference/v2",
+            "entrypoint": ["python3", "-m", "uvicorn", "main:app", "--port", "8005"],
+            "capabilities": ["inference", "ocr"],
+            "resource": {"memory_mb": 2048},
+            "extension": {
+                "execution_mode": "container",
+                "models": [
+                    {
+                        "id": "ocr-det",
+                        "task": "detect",
+                        "is_interactive": False,
+                        "supported_prompts": ["none"],
+                        "supported_inputs": ["full_image"],
+                        "supported_geometric_outputs": ["polygon"],
+                    }
+                ],
+                "pools": {"engines": {"cap": 2}},
+                "compute": {"device": "cpu", "gpu_memory_mb": 0},
+                "asset_manifest_sha256": "2" * 64,
+                "allowed_asset_sources": [],
+                "managed_model_compatibility": [],
+                "weight_plan": plan,
+                "runtime_targets": [
+                    {
+                        "execution_mode": "uv_venv",
+                        "os": "linux",
+                        "arch": "amd64",
+                        "device": "cpu",
+                        "entrypoint": [
+                            "python",
+                            "-m",
+                            "uvicorn",
+                            "main:app",
+                            "--host",
+                            "0.0.0.0",
+                        ],
+                        "gpu_memory_mb": 0,
+                        "extras": ["cpu"],
+                        "system_dependencies": ["libglib2.0-0"],
+                        "asset_manifest_sha256": plan_sha,
+                    }
+                ],
+            },
+        }
+    ).encode("utf-8")
+    pyproject_bytes = (
+        b'[project]\nname = "yoao-rapidocr-plugin"\nversion = "1.0.0"\n'
+        b'requires-python = ">=3.10"\n[project.optional-dependencies]\ncpu = []\n'
+    )
+    uv_lock_bytes = (
+        b'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n'
+        b'[[package]]\nname = "yoao-rapidocr-plugin"\nversion = "1.0.0"\n'
+        b'source = { virtual = "." }\n[package.metadata]\nprovides-extras = ["cpu"]\n'
+    )
+    uv_lock_sha = hashlib.sha256(uv_lock_bytes).hexdigest()
+    jf, bf = _build_fake_remote_repo(
+        commit_sha=commit_sha,
+        tree_sha=commit_sha,
+        blob_files={
+            "plugins/inference/rapidocr/manifest.json": manifest_bytes,
+            "plugins/inference/rapidocr/pyproject.toml": pyproject_bytes,
+            "plugins/inference/rapidocr/uv.lock": uv_lock_bytes,
+            "plugins/inference/rapidocr/main.py": b"app = None\n",
+        },
+    )
+    res = await sync_mod.sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        cache_dir=tmp_path / "source-sync",
+        json_fetcher=jf,
+        bytes_fetcher=bf,
+    )
+    assert len(res.items) == 1
+    item = res.items[0]
+    assert item.catalog_id == "rapidocr"
+    assert item.version == "1.0.0"
+    assert item.python_version == ">=3.10"
+    assert item.lockfile == "uv.lock"
+    assert item.lockfile_sha256 == uv_lock_sha
+    assert len(item.weights) == 1
+    assert item.weights[0].path == "models/det.onnx"
+    assert len(item.target_artifacts) == 1
+    target = item.target_artifacts[0]
+    assert target.execution_mode == "uv_venv"
+    assert target.device == "cpu"
+    assert target.python_version == ">=3.10"
+    assert target.lockfile == "uv.lock"
+    assert target.lockfile_sha256 == uv_lock_sha
+    assert target.extras == ["cpu"]
+    assert target.system_dependencies == ["libglib2.0-0"]
+    assert target.weights[0].sha256 == weight["sha256"]
+    assert target.entrypoint == [
+        "python",
+        "-m",
+        "uvicorn",
+        "main:app",
+        "--host",
+        "0.0.0.0",
+    ]

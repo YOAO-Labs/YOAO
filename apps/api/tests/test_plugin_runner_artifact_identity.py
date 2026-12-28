@@ -5,18 +5,14 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
-import shlex
 import shutil
-import subprocess
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
-import zipfile
 
 import pytest
+from yoao import _plugin_uv as uv
 from yoao.container_runtime import LocalDockerRuntime
 from yoao_inference_contract.plugin import PluginManifest
 
@@ -35,8 +31,27 @@ def runner_module():
 
 IMAGE = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
 IMAGE_ID = f"sha256:{'b' * 64}"
-URL = "https://plugins.example.org/rapidocr.zip"
-LOCK = b"httpx==0.28.1\n"
+GIT = {
+    "repo": "YOAO-Labs/YOAO-Plugins",
+    "ref": "main",
+    "subdir": "plugins/inference/rapidocr",
+    "commit_sha": "d" * 40,
+}
+PROJECT = """[project]
+name = "rapidocr"
+version = "1.0.0"
+requires-python = ">=3.13"
+dependencies = []
+"""
+LOCK = b"""version = 1
+revision = 3
+requires-python = ">=3.13"
+
+[[package]]
+name = "rapidocr"
+version = "1.0.0"
+source = { virtual = "." }
+"""
 ENTRY = ["python", "-m", "server", "--port", "8000"]
 PLUGIN = "yoao.infer.rapidocr"
 
@@ -65,11 +80,7 @@ def _manifest(mode: str) -> dict:
                 "supported_geometric_outputs": ["bbox"],
             }
         ],
-        **(
-            {"asset_manifest_sha256": "0" * 64}
-            if mode == "container"
-            else {"requires_python": ">=3.11"}
-        ),
+        **({"asset_manifest_sha256": "0" * 64} if mode == "container" else {}),
     }
 
 
@@ -105,8 +116,6 @@ def _layered_manifest(mode: str, **changes) -> dict:
         "resource": {"memory_mb": 512},
         "extension": ext,
     }
-    if mode == "uv_venv":
-        doc["requires_python"] = ">=3.11"
     for key, value in changes.items():
         if key == "execution_mode":
             doc["extension"]["execution_mode"] = value
@@ -138,9 +147,9 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
     import plugin_ssh_deployer as ssh
 
     remote = request.param == "ssh"
-    archive_cache = tmp_path / "state/artifact-cache/uv-packages"
-    remote_cache = tmp_path / "remote"
-    remote_cache.mkdir()
+    workspace = tmp_path / "workspace"
+    remote_root = tmp_path / "remote"
+    remote_root.mkdir()
     arch = "arm64" if remote else "amd64"
     plugins = MagicMock()
     plugins.prepare.side_effect = lambda *a, **kw: pytest.fail(
@@ -153,8 +162,6 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         "old installation retired"
     )
     client = MagicMock()
-    client.open_sftp.return_value.put.side_effect = shutil.copyfile
-    client.open_sftp.return_value.posix_rename.side_effect = os.replace
     runtime = LocalDockerRuntime()
     remote_commands = []
     image = {
@@ -189,7 +196,6 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         in_flight_checker=lambda _: {"in_flight_jobs": 0},
     )
     runner.host_os, runner.host_arch, runner.python_version = "linux", "amd64", "3.11.4"
-    archive_cache.mkdir(parents=True, exist_ok=True)
     facts = ssh.RemoteHostFacts(
         arch="aarch64",
         python_version="3.12.3",
@@ -220,22 +226,77 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
             )
         if cmd.startswith("docker image inspect "):
             return 0, json.dumps([image]), ""
-        if cmd.startswith("mkdir -p -m 0700") and "plugins/packages" in cmd:
-            return 0, str(remote_cache), ""
-        if "sha256sum" in cmd:
-            return 1, "", ""
-        argv = shlex.split(cmd)
-        if argv[0] != "python3" or "-c" not in argv:
-            pytest.fail(f"unexpected remote action {cmd}")
-        result = subprocess.run(
-            [sys.executable, *argv[1:]], capture_output=True, text=True
-        )
-        return result.returncode, result.stdout, result.stderr
+        pytest.fail(f"unexpected remote action {cmd}")
 
     monkeypatch.setattr(ssh, "verify_remote_instance_identity", verify)
     monkeypatch.setattr(ssh, "_exec_fixed", execute)
+    staged = []
+
+    def fetch(git_source, destination, *, allowed_git_hosts):
+        assert git_source == uv.GitPluginSource(**GIT)
+        assert "github.com" in allowed_git_hosts
+        staged.append(destination)
+        return uv.materialize_local_source_snapshot(
+            workspace, destination, allowed_roots=[tmp_path]
+        )
+
+    def stage(
+        _client,
+        *,
+        installation_id,
+        git_source=None,
+        local_source=None,
+        allowed_git_hosts,
+        allowed_build_roots,
+        target,
+    ):
+        destination = remote_root / installation_id / "source"
+        if git_source is not None:
+            path, tree = fetch(
+                uv.GitPluginSource(**git_source),
+                destination,
+                allowed_git_hosts=allowed_git_hosts,
+            )
+        else:
+            staged.append(destination)
+            path, tree = uv.materialize_local_source_snapshot(
+                Path(local_source["path"]),
+                destination,
+                allowed_roots=allowed_build_roots,
+                expected_source_tree_sha256=local_source["source_tree_sha256"],
+            )
+        return str(path), tree
+
+    def inspect(_client, *, package_path, source_tier, target):
+        path = Path(package_path)
+        checked = uv.validate_uv_package_source(
+            path,
+            allowed_roots=[remote_root],
+            target=target,
+            source_tier=source_tier,
+            allow_authorized_third_party=source_tier != "official",
+        )
+        return SimpleNamespace(
+            package_path=package_path,
+            manifest=checked.manifest,
+            source_tree_sha256=uv.compute_source_tree_sha256(path),
+            selected_extras=checked.selected_extras,
+            system_dependencies=checked.system_dependencies,
+            declared_execution_mode=checked.declared_execution_mode,
+            entrypoint_sha256=checked.entrypoint_sha256,
+            lockfile_sha256=checked.lockfile_sha256,
+            python_requirement=checked.python_requirement,
+        )
+
+    monkeypatch.setattr(uv, "materialize_git_source_snapshot", fetch)
+    monkeypatch.setattr(ssh, "stage_remote_uv_source_snapshot", stage)
+    monkeypatch.setattr(ssh, "inspect_remote_uv_package", inspect)
     monkeypatch.setattr(
-        "httpx.Client.stream", lambda *a, **kw: pytest.fail("unverified download")
+        ssh,
+        "remove_remote_uv_snapshot",
+        lambda _client, *, installation_id: shutil.rmtree(
+            remote_root / installation_id
+        ),
     )
     monkeypatch.setattr(
         "yoao._plugin_uv.ensure_isolated_venv",
@@ -293,13 +354,17 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
             "manifest": {**_manifest("container"), "artifact": IMAGE},
         },
     }
-    cache = remote_cache if remote else archive_cache
+    monkeypatch.setattr(
+        runner_module,
+        "_resolve_fastest_pip_index_url",
+        lambda: pytest.fail("mirror probed before source verification"),
+    )
+    installed = (remote_root / inst_id if remote else receipt_path.parent) / "source"
 
     def invoke(mode, *, install=False):
         payload["runtime_mode"] = receipt["execution_mode"] = mode
         receipt_path.write_text(json.dumps(receipt))
         raw = _manifest(mode)
-        raw.pop("requires_python", None)
         if mode == "uv_venv":
             raw["lockfile_sha256"] = receipt["lockfile_sha256"]
         else:
@@ -325,40 +390,77 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         return method(job, MagicMock())
 
     def prepare_uv(**changes):
-        archive = tmp_path / "candidate.zip"
-        with zipfile.ZipFile(archive, "w") as zf:
-            zf.writestr(
-                "plugin/manifest.json",
-                json.dumps(_layered_manifest("uv_venv", **changes)),
-            )
-            zf.writestr("plugin/requirements.lock", LOCK)
-            zf.writestr("plugin/server.py", "import model\n")
-            zf.writestr("plugin/model.py", "VERSION = 1\n")
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        archive.rename(archive_cache / f"{digest}.archive")
+        workspace.mkdir()
+        doc = _layered_manifest("uv_venv", **changes)
+        doc["extension"]["runtime_targets"] = [
+            {
+                "os": "linux",
+                "arch": arch,
+                "device": "cpu",
+                "execution_mode": doc["extension"]["execution_mode"],
+                "entrypoint": doc["entrypoint"],
+            }
+        ]
+        (workspace / "manifest.json").write_text(json.dumps(doc))
+        (workspace / "pyproject.toml").write_text(PROJECT)
+        (workspace / "uv.lock").write_bytes(LOCK)
+        (workspace / "server.py").write_text("import model\n")
+        (workspace / "model.py").write_text("VERSION = 1\n")
+        digest = uv.compute_source_tree_sha256(workspace)
+        shutil.copytree(workspace, installed)
         payload["catalog_expected_identity"] = {
             **_proof("uv_venv", arch),
-            "expected_python_version": ">=3.11",
+            "expected_python_version": ">=3.13",
             "expected_lockfile_sha256": hashlib.sha256(LOCK).hexdigest(),
-            "expected_package_url": URL,
-            "expected_package_sha256": digest,
+            "expected_git_source": dict(GIT),
+            "expected_source_tree_sha256": digest,
+            "expected_extras": [],
+            "permissions": ["inference"],
         }
-        payload.update(
-            package_url=URL,
-            package_sha256=digest,
-            candidate_package_url=URL,
-            candidate_package_sha256=digest,
-        )
+        payload.update(git_source=dict(GIT), candidate_git_source=dict(GIT))
         receipt.update(
-            package_sha256=digest,
+            source_kind="git_source",
+            git_source=dict(GIT),
+            source_tree_sha256=digest,
+            source_tier="official",
+            selected_extras=[],
+            device="cpu",
+            entrypoint=ENTRY,
             lockfile_sha256=hashlib.sha256(LOCK).hexdigest(),
             entrypoint_sha256=hashlib.sha256(
                 json.dumps(ENTRY, separators=(",", ":")).encode()
             ).hexdigest(),
-            package_path=str(cache / f"{digest}.unpacked"),
-            package_dir=str(cache / f"{digest}.unpacked"),
+            lockfile_path=str(installed / "uv.lock"),
+            package_path=str(installed),
+            package_dir=str(installed),
+            venv_path=str(installed.parent / "venv"),
         )
         return digest
+
+    def approve_local():
+        local = {
+            "path": str(workspace),
+            "source_tree_sha256": uv.compute_source_tree_sha256(workspace),
+        }
+        payload.update(
+            git_source=None,
+            candidate_git_source=None,
+            local_source=local,
+            candidate_local_source=local,
+            source_tier="third_party",
+            approved_source_snapshot=True,
+            catalog_verified_official=False,
+            catalog_expected_identity={
+                "expected_plugin_ids": [PLUGIN],
+                "expected_execution_mode": "uv_venv",
+                "expected_target_device": "cpu",
+            },
+        )
+        receipt.update(
+            source_kind="local_source", local_source=local, source_tier="third_party"
+        )
+        receipt.pop("git_source")
+        return local
 
     return SimpleNamespace(
         remote=remote,
@@ -366,7 +468,10 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         payload=payload,
         receipt=receipt,
         image=image,
-        cache=cache,
+        installed=installed,
+        workspace=workspace,
+        staged=staged,
+        approve_local=approve_local,
         error=runner_module.DeployerRunnerError,
         invoke=invoke,
         prepare_uv=prepare_uv,
@@ -382,7 +487,6 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
         {"version": "2.0.0"},
         {"plugin_id": "wrong-plugin"},
         {"execution_mode": "container"},
-        {"requires_python": ">=3.10"},
         {"entrypoint": ["python", "-m", "other"]},
     ],
 )
@@ -392,27 +496,96 @@ def test_rejects_uv_manifest_before_install_or_stop(deployment, install, changes
         deployment.invoke("uv_venv", install=install)
 
 
-def test_rejects_substitution_even_for_cached_uv_bytes(deployment):
+@pytest.mark.parametrize("install", [False, True])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("expected_git_source", {**GIT, "subdir": "other"}),
+        ("expected_source_tree_sha256", "a" * 64),
+        ("expected_lockfile_sha256", "f" * 64),
+        ("expected_target_arch", "riscv64"),
+        ("expected_extras", ["cpu"]),
+        ("expected_python_version", ">=3.12"),
+        ("permissions", ["inference", "ocr"]),
+    ],
+)
+def test_rejects_mismatched_snapshot_proof(deployment, install, field, value):
+    deployment.prepare_uv()
+    deployment.payload["catalog_expected_identity"][field] = value
+    with pytest.raises(deployment.error):
+        deployment.invoke("uv_venv", install=install)
+    assert not any(path.exists() for path in deployment.staged)
+
+
+def test_rejects_substitution_before_fetch(deployment):
+    deployment.prepare_uv()
+    deployment.payload["candidate_git_source"]["commit_sha"] = "0" * 40
+    with pytest.raises(deployment.error):
+        deployment.invoke("uv_venv")
+    deployment.payload["candidate_git_source"] = dict(GIT)
+    deployment.runner.allowed_git_hosts = ()
+    with pytest.raises(deployment.error):
+        deployment.invoke("uv_venv")
+    assert not deployment.staged
+
+
+def test_offline_mode_never_fetches_git(deployment):
+    deployment.prepare_uv()
+    deployment.payload["offline"] = True
+    with pytest.raises(deployment.error, match="离线"):
+        deployment.invoke("uv_venv", install=True)
+    assert not deployment.staged
+
+
+def test_nonofficial_git_update_is_bound_to_approved_tree(deployment):
     digest = deployment.prepare_uv()
-    payload = deployment.payload
-    payload["candidate_package_url"] = "https://untrusted.example.org/repacked.zip"
-    with pytest.raises(deployment.error):
+    deployment.payload.update(
+        source_tier="third_party",
+        catalog_verified_official=False,
+        approved_source_snapshot=True,
+        catalog_expected_identity={
+            "expected_plugin_ids": [PLUGIN],
+            "expected_execution_mode": "uv_venv",
+            "expected_target_device": "cpu",
+        },
+    )
+    deployment.receipt["source_tier"] = "third_party"
+    proof = deployment.payload["catalog_expected_identity"]
+    with pytest.raises(deployment.error, match="摘要"):
         deployment.invoke("uv_venv")
-    payload["candidate_package_url"] = URL
-    payload["candidate_package_sha256"] = "0" * 64
-    with pytest.raises(deployment.error):
+    proof["expected_source_tree_sha256"] = "1" * 64
+    with pytest.raises(deployment.error, match="摘要"):
         deployment.invoke("uv_venv")
-    payload["candidate_package_sha256"] = digest
-    payload["catalog_expected_identity"].pop("expected_lockfile_sha256")
-    with pytest.raises(deployment.error):
-        deployment.invoke("uv_venv")
-    assert not deployment.commands
+    proof["expected_source_tree_sha256"] = digest
+    assert deployment.invoke("uv_venv")["outcome"] == "no_change"
 
 
-def test_uv_no_change_requires_verified_archive_and_unmodified_extraction(deployment):
+@pytest.mark.parametrize("deployment", ["local"], indirect=True)
+@pytest.mark.parametrize("drift", ["source", "extras"])
+def test_restart_rejects_drift_before_disabling_active_instance(deployment, drift):
+    deployment.prepare_uv()
+    deployment.invoke("uv_venv")
+    if drift == "source":
+        (deployment.installed / "model.py").write_text("VERSION = 2\n")
+    else:
+        deployment.receipt["selected_extras"] = ["cuda"]
+    with pytest.raises(deployment.error, match="漂移"):
+        deployment.runner._start_uv_inference(
+            deployment.receipt["installation_id"],
+            deployment.installed.parent,
+            deployment.receipt,
+            MagicMock(),
+        )
+
+
+def test_uv_no_change_requires_verified_source_and_unmodified_snapshot(deployment):
     digest = deployment.prepare_uv()
     result = deployment.invoke("uv_venv")
-    assert result["outcome"] == "no_change" and result["package_sha256"] == digest
+    assert result["outcome"] == "no_change"
+    assert result["source_tree_sha256"] == digest
+    assert result["git_source"] == GIT
+    assert result["source_kind"] == "git_source"
+    assert deployment.staged and not deployment.staged[-1].exists()
     if deployment.remote:
         (target,) = deployment.runner.discover_owned_ssh_targets()
         assert (target["host_os"], target["host_arch"], target["python_version"]) == (
@@ -420,53 +593,82 @@ def test_uv_no_change_requires_verified_archive_and_unmodified_extraction(deploy
             "arm64",
             "3.12.3",
         )
-    unpacked = deployment.cache / f"{digest}.unpacked"
-    (unpacked / "model.py").write_text("VERSION = 2\n")
-    with pytest.raises(deployment.error):
+    (deployment.installed / "model.py").write_text("VERSION = 2\n")
+    with pytest.raises(deployment.error, match="漂移"):
         deployment.invoke("uv_venv")
-    (unpacked / "model.py").write_text("VERSION = 1\n")
-    local_archive = (
-        deployment.runner.state_root
-        / "artifact-cache/uv-packages"
-        / f"{digest}.archive"
-    )
-    local_archive.write_bytes(b"replaced archive")
-    with pytest.raises(deployment.error):
-        deployment.invoke("uv_venv")
+    assert not any(path.exists() for path in deployment.staged)
 
 
-def test_controlled_path_cannot_change_plugin_or_inherit_catalog_proof(deployment):
+@pytest.mark.parametrize("install", [False, True])
+def test_manual_source_requires_approval_and_exact_tree(deployment, install):
     deployment.prepare_uv()
-    path = deployment.cache / "manual"
-    path.mkdir()
-    (path / "requirements.lock").write_bytes(LOCK)
-    (path / "manifest.json").write_text(
-        json.dumps(_layered_manifest("uv_venv", plugin_id="different"))
-    )
+    local = deployment.approve_local()
+    deployment.payload["approved_source_snapshot"] = False
+    with pytest.raises(deployment.error, match="授权"):
+        deployment.invoke("uv_venv", install=install)
+    deployment.payload["approved_source_snapshot"] = True
+    local.pop("source_tree_sha256")
+    with pytest.raises(deployment.error, match="摘要"):
+        deployment.invoke("uv_venv", install=install)
+    local["source_tree_sha256"] = "b" * 64
+    with pytest.raises(deployment.error, match="摘要"):
+        deployment.invoke("uv_venv", install=install)
+
+
+def test_manual_candidate_cannot_change_plugin_or_inherit_catalog_proof(deployment):
+    deployment.prepare_uv(plugin_id="different")
     deployment.payload.update(
-        candidate_package_path=str(path),
-        candidate_package_url=None,
-        candidate_package_sha256=None,
+        candidate_local_source={
+            "path": str(deployment.workspace),
+            "source_tree_sha256": deployment.receipt["source_tree_sha256"],
+        },
+        candidate_git_source=None,
     )
     with pytest.raises(deployment.error, match="来源"):
         deployment.invoke("uv_venv")
-    deployment.payload.update(
-        catalog_verified_official=False,
-        catalog_expected_identity={
-            "expected_plugin_ids": [PLUGIN],
-            "expected_execution_mode": "uv_venv",
-            "expected_target_device": "cpu",
-        },
-    )
+    deployment.approve_local()
     with pytest.raises(deployment.error, match="plugin_id"):
         deployment.invoke("uv_venv")
 
 
-def test_identical_uv_lock_entrypoint_and_version_do_not_skip_a_new_package(deployment):
+def test_changed_code_requires_update_despite_identical_version_lock_and_entrypoint(
+    deployment,
+):
     deployment.prepare_uv()
-    deployment.receipt["package_sha256"] = "9" * 64
+    (deployment.workspace / "model.py").write_text("VERSION = 2\n")
+    deployment.payload["catalog_expected_identity"]["expected_source_tree_sha256"] = (
+        uv.compute_source_tree_sha256(deployment.workspace)
+    )
     deployment.payload["confirm_interruption"] = False
     with pytest.raises(deployment.error, match="confirm_interruption"):
+        deployment.invoke("uv_venv")
+    assert not any(path.exists() for path in deployment.staged)
+
+
+def test_manual_local_no_change_rechecks_controlled_source(deployment):
+    digest = deployment.prepare_uv()
+    source = deployment.approve_local()
+    result = deployment.invoke("uv_venv")
+    assert result["outcome"] == "no_change"
+    assert result["source_tree_sha256"] == digest
+    assert result["local_source"] == source
+    assert "git_source" not in result
+    (deployment.workspace / "model.py").write_text("VERSION = 2\n")
+    with pytest.raises(deployment.error, match="摘要"):
+        deployment.invoke("uv_venv")
+
+
+@pytest.mark.parametrize("deployment", ["ssh"], indirect=True)
+def test_ssh_selects_uv_proof_by_remote_platform_not_worker_python(deployment):
+    deployment.prepare_uv()
+    proof = deployment.payload.pop("catalog_expected_identity")
+    deployment.payload["catalog_expected_identities"] = [
+        {**proof, "expected_target_arch": "amd64", "expected_extras": ["cuda"]},
+        proof,
+    ]
+    assert deployment.invoke("uv_venv")["outcome"] == "no_change"
+    deployment.payload["catalog_expected_identities"].append(proof)
+    with pytest.raises(deployment.error, match="唯一"):
         deployment.invoke("uv_venv")
 
 

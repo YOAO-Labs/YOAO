@@ -62,7 +62,10 @@ yoao_inference_contract = ["*.schema.json"]
 version = { attr = "yoao._version.__version__" }
 
 [dependency-groups]
-plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.1.0"]
+plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.2.0"]
+
+[tool.uv.sources]
+yoao-plugin-sdk = { url = "https://github.com/YOAO-Labs/Plugin-SDK/archive/168815600ce007037b602caabd1a19fc9f9640af.tar.gz", subdirectory = "packages/python" }
 
 [tool.uv]
 cache-keys = [

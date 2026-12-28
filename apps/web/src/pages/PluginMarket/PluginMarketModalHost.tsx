@@ -103,6 +103,8 @@ export interface PluginMarketModalHostProps {
   onCloseGovernanceDetail: () => void;
   onSupersededInference: (installationId: string) => void;
   onRefreshInferenceDetail: () => void;
+  focusUpdateSection?: boolean;
+  onUpdateStatusChanged?: () => void;
   onViewContainerLogs: (entry: InstalledPluginEntry) => void;
   onApproveInferenceAssets: (
     installationId: string,
@@ -240,6 +242,9 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           onClose={props.onCloseGovernanceDetail}
           onSuperseded={props.onSupersededInference}
           onRefreshInference={props.onRefreshInferenceDetail}
+          focusUpdateSection={props.focusUpdateSection}
+          onUpdateStatusChanged={props.onUpdateStatusChanged}
+          onOpenBuildImage={props.onOpenBuildImage}
           onApproveInferenceAssets={props.onApproveInferenceAssets}
           onUpdateChannel={props.onUpdateChannel}
           onEnableEntry={props.onEnableEntry}
@@ -316,9 +321,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           statusLoading={props.deployerStatusLoading}
           onRefreshStatus={props.onRefreshDeployerStatus}
           onClose={props.onCloseDeployModal}
-          onJobCompleted={() =>
-            props.onDeployJobCompleted("宿主机容器任务已完成，插件状态已同步刷新")
-          }
+          onJobCompleted={() => props.onDeployJobCompleted("节点任务已完成，插件状态已刷新")}
           onOpenInstallationDetail={props.onOpenInstallationDetail}
           onRetryJob={props.onRetryDeployJob}
           onDeployBuiltImage={props.onDeployBuiltImage}

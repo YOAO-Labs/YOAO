@@ -388,6 +388,12 @@ jobs:
           ffmpeg -version
           ffprobe -version
           bwrap --version
+          sandbox_probe=(bwrap --unshare-user --unshare-pid --unshare-ipc --cap-drop ALL --ro-bind / / -- /bin/true)
+          if ! "${sandbox_probe[@]}"; then
+            scripts/ci/ci-install-apt.sh apparmor-profiles
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            "${sandbox_probe[@]}"
+          fi
           "$pg_bin/psql" --version
           "$pg_bin/pg_dump" --version
           "$pg_bin/pg_restore" --version

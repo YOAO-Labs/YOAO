@@ -6,6 +6,7 @@ import base64
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
+import inspect
 import io
 import ipaddress
 import json
@@ -30,7 +31,6 @@ _IMAGE_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,511}$")
 _PINNED_IMAGE_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 _IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-_SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
 PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL = "io.yoao.plugin.prepare-assets-command"
 _ALLOWED_REMOTE_OPERATIONS = frozenset({"logs", "restart", "stop", "uninstall"})
 _CONTAINER_LOCAL_HOSTNAME_MARKERS = frozenset(
@@ -153,8 +153,12 @@ class RemoteUvPackageFacts:
     lockfile_sha256: str
     entrypoint: list[str]
     entrypoint_sha256: str
-    python_requirement: str | None = None
-    declared_execution_mode: str | None = None
+    source_tree_sha256: str
+    selected_extras: tuple[str, ...]
+    system_dependencies: tuple[str, ...]
+    python_requirement: str | None
+    offline_bundle_sha256: str | None = None
+    declared_execution_mode: str = "uv_venv"
 
 
 @dataclass(frozen=True)
@@ -1901,96 +1905,450 @@ def deploy_remote_container(
     }
 
 
-def _validate_remote_uv_package_path(raw_path: str) -> str:
-    cleaned = raw_path.strip()
+def missing_uv_system_dependencies(dependencies: Sequence[str]) -> list[str]:
+    import re
+    import shutil
+    import subprocess
+
+    def installed(name: str) -> bool:
+        cuda = re.fullmatch(r"cuda-(driver|toolkit)>=(\d+)\.(\d+)", name)
+        if cuda:
+            driver = cuda[1] == "driver"
+            cmd = ["nvidia-smi"] if driver else ["nvcc", "--version"]
+            if not shutil.which(cmd[0]):
+                return False
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            version = re.search(
+                r"CUDA Version:\s*(\d+)\.(\d+)"
+                if driver
+                else r"release\s+(\d+)\.(\d+)",
+                result.stdout,
+            )
+            return (
+                result.returncode == 0
+                and version is not None
+                and (int(version[1]), int(version[2])) >= (int(cuda[2]), int(cuda[3]))
+            )
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]*", name):
+            return False
+        if shutil.which(name):
+            return True
+        if name.startswith("lib"):
+            from ctypes.util import find_library
+
+            if find_library(name[3:]):
+                return True
+        if shutil.which("dpkg-query"):
+            for package in (name, name + "t64"):
+                result = subprocess.run(
+                    ["dpkg-query", "-W", "-f=${Status}", "--", package],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if result.returncode == 0 and result.stdout.endswith(" ok installed"):
+                    return True
+        elif shutil.which("rpm"):
+            return (
+                subprocess.run(
+                    ["rpm", "-q", "--", name], capture_output=True, timeout=10
+                ).returncode
+                == 0
+            )
+        return False
+
+    return [name for name in dependencies if not installed(name)]
+
+
+_REMOTE_UV_BOOTSTRAP = """
+from __future__ import annotations
+import json, os, sys, types
+from pathlib import Path
+
+def load_module(name, size):
+    module = sys.modules[name] = types.ModuleType(name)
+    exec(compile(sys.stdin.buffer.read(size), name, 'exec'), module.__dict__)
+    return module
+
+spec = json.loads(sys.stdin.buffer.readline())
+os.umask(0o077)
+home = Path.home().resolve()
+os.environ['PATH'] = f"{home}/.local/bin:{home}/.cargo/bin:/usr/local/bin:/usr/local/cuda/bin:" + os.defpath
+sdk = load_module('_plugin_uv_source', spec['sdk_size']) if spec['sdk_size'] else None
+bundle = load_module('_plugin_offline', spec['bundle_size']) if spec['bundle_size'] else None
+root = home / '.local/share/yoao/plugins/instances'
+if root.resolve() != root:
+    sys.exit('unsafe_instance_root')
+state = root / spec['installation_id'] if spec.get('installation_id') else None
+if state is not None and state.resolve() != state:
+    sys.exit('unsafe_instance_path')
+"""
+
+
+def _remote_uv_action(
+    client: paramiko.SSHClient,
+    action: Callable[..., dict[str, Any]],
+    spec: dict[str, Any],
+    *,
+    timeout: int = 120,
+) -> dict[str, Any]:
+    """Send only trusted, stdlib-only helpers and one fixed operation to the node."""
+    if "installation_id" in spec and not _SAFE_ID_RE.fullmatch(spec["installation_id"]):
+        raise SshDeployError("无效的安装标识")
+    sdk = bundle = b""
+    if action is not _remove_snapshot:
+        from yoao import _plugin_uv_source
+
+        sdk = Path(_plugin_uv_source.__file__).read_bytes()
+    if spec.get("offline"):
+        from yoao import _plugin_offline
+
+        bundle = Path(_plugin_offline.__file__).read_bytes()
+    program = (
+        _REMOTE_UV_BOOTSTRAP
+        + (
+            inspect.getsource(missing_uv_system_dependencies)
+            if action is _remote_source
+            else ""
+        )
+        + inspect.getsource(action)
+        + f"\nprint(json.dumps({action.__name__}(spec, root, state, sdk, bundle)))"
+    )
+    stdin, stdout, stderr = client.exec_command(
+        shlex.join(["python3", "-I", "-B", "-c", program]), timeout=timeout
+    )
+    try:
+        header = dict(spec, sdk_size=len(sdk), bundle_size=len(bundle))
+        stdin.write(json.dumps(header).encode() + b"\n")
+        stdin.write(sdk)
+        stdin.write(bundle)
+        stdin.flush()
+        stdin.channel.shutdown_write()
+    finally:
+        stdin.close()
+    out = stdout.read()
+    err = stderr.read().decode("utf-8", errors="replace").strip()
+    rc = stdout.channel.recv_exit_status()
+    if rc != 0:
+        if "No module named 'tomllib'" in err:
+            raise SshPreflightError("远端源码校验需要 Python 3.11 或更高版本")
+        raise SshDeployError(f"远端 uv 操作失败：{err[-800:] or rc}")
+    try:
+        result = json.loads(out)
+    except ValueError as exc:
+        raise SshDeployError("远端 uv 操作未返回有效回执") from exc
+    if not isinstance(result, dict):
+        raise SshDeployError("远端 uv 操作未返回有效回执")
+    return result
+
+
+def _remove_snapshot(spec, root, state, sdk, bundle):
+    import shutil
+
+    if state.exists():
+        if (
+            not (state / "snapshot.json").is_file()
+            or (state / "launch-meta.json").exists()
+            or (state / "pid").exists()
+        ):
+            raise ValueError("拒绝清理未确认归属或已启动的实例")
+        shutil.rmtree(state)
+    return {}
+
+
+def remove_remote_uv_snapshot(
+    client: paramiko.SSHClient, *, installation_id: str
+) -> None:
+    """Discard an unlaunched reservation, never an installed process or its data."""
+    _remote_uv_action(client, _remove_snapshot, {"installation_id": installation_id})
+
+
+def _remote_source(spec, root, state, sdk, bundle):
+    import hashlib
+    import json
+    from pathlib import Path
+    import tempfile
+
+    def local_path():
+        src = Path(spec["path"])
+        roots = [Path(item) for item in spec["allowed_build_roots"]]
+        if not roots or not any(
+            p.is_absolute()
+            and p != p.parent
+            and p.resolve() == p
+            and (src == p or p in src.parents)
+            for p in roots
+        ):
+            raise ValueError("源码不在受控目录 allowed_build_roots 内")
+        if src.resolve(strict=True) != src or src == root or src in root.parents:
+            raise ValueError("源码路径包含符号链接或覆盖实例根目录")
+        return src
+
+    def extract(src, dest):
+        if not src.is_file():
+            raise ValueError("离线源码包必须是受控目录下的普通文件")
+        return bundle.extract_offline_uv_source(
+            src,
+            dest,
+            target=spec["target"],
+            expected_archive_sha256=spec.get("offline_bundle_sha256"),
+        )
+
+    def inspect_source(src, offline_sha=None, expected=None):
+        if not src.is_dir() or src.resolve() != src:
+            raise ValueError("源码快照目录不存在或包含符号链接")
+        digest = sdk.compute_source_tree_sha256(src)
+        if expected is not None and digest != expected:
+            raise ValueError("source_tree_sha256 不匹配，源码快照已变更")
+        for name in ("manifest.json", "pyproject.toml", "uv.lock"):
+            if not (src / name).is_file():
+                raise ValueError(f"源码快照缺少 {name}")
+        doc = json.loads((src / "manifest.json").read_bytes())
+        target = spec["target"]
+        matches = [
+            item
+            for item in doc["extension"].get("runtime_targets", [])
+            if all(
+                item.get(k, "linux" if k == "os" else None) == v
+                for k, v in target.items()
+            )
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"源码清单未唯一声明运行目标：{target}")
+        selected = matches[0]
+        ep = selected["entrypoint"]
+        sdk._validate_entrypoint_argv(src, ep)
+        lock = src / "uv.lock"
+        requirement = sdk.validate_uv_lockfile_freshness(
+            src,
+            lock,
+            required_extras=selected.get("extras", ()),
+            expected_version=doc["version"],
+        )
+        missing = missing_uv_system_dependencies(
+            selected.get("system_dependencies", ())
+        )
+        if missing:
+            raise ValueError("目标机缺少系统依赖：" + ", ".join(missing))
+        return {
+            "source_tree_sha256": digest,
+            "offline_bundle_sha256": offline_sha,
+            "manifest": doc,
+            "entrypoint": ep,
+            "entrypoint_sha256": sdk._compute_entrypoint_sha256(src, ep),
+            "lockfile_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
+            "python_requirement": requirement,
+        }
+
+    if "snapshot" in spec:
+        src = Path(spec["snapshot"])
+        if src.name != "source" or src.parent.parent != root or src.resolve() != src:
+            raise ValueError("只能检查实例私有源码快照")
+        record = json.loads((src.parent / "snapshot.json").read_bytes())
+        return inspect_source(
+            src, record["offline_bundle_sha256"], record["source_tree_sha256"]
+        )
+
+    src = None if "git_source" in spec else local_path()
+    if state is None:
+        if not spec["offline"]:
+            return inspect_source(src, expected=spec.get("source_tree_sha256"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = extract(src, Path(tmp))["local_source"]
+            return inspect_source(
+                Path(info["path"]),
+                info["offline_bundle_sha256"],
+                info["source_tree_sha256"],
+            )
+
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if state.exists():
+        raise ValueError("远端安装标识已被占用，拒绝覆盖实例")
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        staging = Path(tmp) / "instance"
+        staging.mkdir(mode=0o700)
+        dest = staging / "source"
+        record = {"offline_bundle_sha256": None}
+        if src is None:
+            _, digest = sdk.materialize_git_source_snapshot(
+                sdk.GitPluginSource(**spec["git_source"]),
+                dest,
+                allowed_git_hosts=spec["allowed_git_hosts"],
+            )
+        elif spec["offline"]:
+            info = extract(src, Path(tmp) / "bundle")
+            Path(info["local_source"]["path"]).rename(dest)
+            Path(info["wheels_dir"]).rename(staging / "wheels")
+            data = Path(tmp) / "bundle" / "data"
+            if data.is_dir():
+                (staging / "offline").mkdir(mode=0o700)
+                data.rename(staging / "offline" / "data")
+            digest = sdk.compute_source_tree_sha256(dest)
+            if digest != spec["source_tree_sha256"]:
+                raise ValueError("离线源码快照 source_tree_sha256 不匹配")
+            record["offline_bundle_sha256"] = info["local_source"][
+                "offline_bundle_sha256"
+            ]
+            record["wheels"] = {
+                item["path"].removeprefix("wheels/"): item["sha256"]
+                for item in info["manifest"]["included_files"]
+                if item["path"].startswith("wheels/")
+            }
+        else:
+            _, digest = sdk.materialize_local_source_snapshot(
+                src,
+                dest,
+                allowed_roots=spec["allowed_build_roots"],
+                expected_source_tree_sha256=spec["source_tree_sha256"],
+            )
+        record["source_tree_sha256"] = digest
+        (staging / "snapshot.json").write_text(json.dumps(record))
+        staging.rename(state)
+    return {"snapshot_dir": str(state / "source"), "source_tree_sha256": digest}
+
+
+def _uv_target(target: Any) -> dict[str, str]:
+    normalized = target.normalized()
+    if normalized.execution_mode not in (None, "uv_venv"):
+        raise SshPreflightError("远端源码必须选择 uv_venv 运行目标")
+    return {
+        "os": normalized.os,
+        "arch": normalized.arch,
+        "device": normalized.device,
+        "execution_mode": "uv_venv",
+    }
+
+
+def _local_source_spec(
+    local_source: Mapping[str, Any],
+    allowed_build_roots: Sequence[str],
+    *,
+    preview: bool,
+) -> dict[str, Any]:
+    raw_path = local_source.get("path")
     if (
-        not cleaned
-        or "\x00" in cleaned
-        or "\\" in cleaned
-        or not cleaned.startswith("/")
+        not isinstance(raw_path, str)
+        or not raw_path
+        or any(c in raw_path for c in "\0\\\r\n")
     ):
-        raise SshDeployError("远端 uv 插件包路径必须为安全绝对路径")
-    posix = PurePosixPath(cleaned)
-    if posix.as_posix() == "/" or any(part == ".." for part in posix.parts):
-        raise SshDeployError("远端 uv 插件包路径不能为根目录或包含 ..")
-    return posix.as_posix()
+        raise SshDeployError("远端源码路径无效")
+    path = PurePosixPath(raw_path)
+    if not path.is_absolute() or path == path.parent or ".." in path.parts:
+        raise SshDeployError("远端源码路径必须为非根绝对路径且不含 ..")
+    if not allowed_build_roots:
+        raise SshDeployError("远端未配置受控源码目录 allowed_build_roots")
+    spec: dict[str, Any] = {
+        "path": str(path),
+        "allowed_build_roots": [str(root) for root in allowed_build_roots],
+        "offline": local_source.get("offline_bundle") is True
+        or "offline_bundle_sha256" in local_source,
+    }
+    for key in ("source_tree_sha256", "offline_bundle_sha256"):
+        if key == "offline_bundle_sha256" and not spec["offline"]:
+            continue
+        if preview and key not in local_source:
+            continue
+        digest = local_source.get(key)
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise SshDeployError(f"远端受控源码缺少有效的 {key}")
+        spec[key] = digest
+    return spec
 
 
-def _validate_remote_uv_entrypoint(
-    package_path: str, entrypoint: Sequence[str]
-) -> list[str]:
-    if not entrypoint:
-        raise SshDeployError("远端 uv_venv 插件清单缺少非空启动入口 entrypoint")
-    exe_name = PurePosixPath(entrypoint[0]).name.lower()
-    if exe_name in _SHELL_EXECUTABLES:
-        raise SshDeployError(f"远端 uv_venv 启动入口禁止使用 shell：{entrypoint[0]!r}")
-    if any(arg in {"-c", "-e", "--eval"} for arg in entrypoint[1:]):
-        raise SshDeployError("远端 uv_venv 启动入口禁止使用内联执行参数")
-    pkg_prefix = package_path.rstrip("/") + "/"
-    for token in entrypoint:
-        if not token or not token.strip() or any(c in token for c in "\x00\r\n"):
-            raise SshDeployError("远端 uv_venv 启动入口参数包含非法空白或控制字符")
-        if ".." in PurePosixPath(token).parts:
-            raise SshDeployError("远端 uv_venv 启动入口禁止包含父目录遍历 ..")
-        if token.startswith("/") and not token.startswith(pkg_prefix):
-            raise SshDeployError("远端 uv_venv 启动入口路径禁止指向包目录之外")
-    return [str(arg) for arg in entrypoint]
-
-
-def stage_remote_uv_package_archive(
+def stage_remote_uv_source_snapshot(
     client: paramiko.SSHClient,
     *,
-    archive_path: Path,
-    package_sha256: str,
-) -> str:
-    """Upload a verified official uv package archive via SFTP, verify remote sha256, safely extract, and return remote package dir."""
-    norm_sha = package_sha256.strip().lower()
-    if not re.fullmatch(r"[0-9a-f]{64}", norm_sha):
-        raise SshDeployError("官方 uv 插件包 package_sha256 必须为 64 位小写十六进制")
-    if not archive_path.is_file():
-        raise SshDeployError(f"待上传的官方 uv 插件包归档不存在：{archive_path}")
-
-    rc_root, out_root, err_root = _exec_fixed(
-        client,
-        'mkdir -p -m 0700 "$HOME/.local/share/yoao/plugins/packages" && '
-        'realpath "$HOME/.local/share/yoao/plugins/packages"',
-        timeout=15,
+    installation_id: str,
+    git_source: Mapping[str, Any] | None = None,
+    local_source: Mapping[str, Any] | None = None,
+    allowed_build_roots: Sequence[str] = (),
+    allowed_git_hosts: Sequence[str] = ("github.com",),
+    target: Any = None,
+) -> tuple[str, str]:
+    """Stage a pinned, already authorized source under a fresh installation ID."""
+    from yoao._plugin_uv_source import (
+        GitPluginSource,
+        UvPluginError,
+        validate_git_source,
     )
-    if rc_root != 0 or not out_root.strip():
-        raise SshDeployError(f"创建远端 uv 插件包缓存目录失败：{err_root.strip()}")
-    remote_pkg_root = out_root.strip().splitlines()[-1].strip()
-    remote_archive = f"{remote_pkg_root}/{norm_sha}.archive"
 
-    from yoao import _plugin_uv_archive
-
-    quoted_archive = shlex.quote(remote_archive)
-    rc_hit, out_hit, _ = _exec_fixed(
-        client,
-        f"test ! -L {quoted_archive} && test -f {quoted_archive} && sha256sum {quoted_archive}",
-        timeout=120,
-    )
-    if rc_hit != 0 or out_hit.split()[:1] != [norm_sha]:
-        import secrets
-
-        remote_part = f"{remote_archive}.{secrets.token_hex(12)}.part"
-        sftp = client.open_sftp()
+    if (git_source is None) == (local_source is None):
+        raise SshDeployError("远端 uv 快照必须在 git_source 与 local_source 中二选一")
+    if git_source is not None:
+        source = {
+            key: str(git_source.get(key) or "")
+            for key in ("repo", "ref", "subdir", "commit_sha")
+        }
         try:
-            sftp.put(str(archive_path), remote_part)
-            sftp.posix_rename(remote_part, remote_archive)
-        finally:
-            sftp.close()
-
-    py_extract = Path(_plugin_uv_archive.__file__).read_text(encoding="utf-8")
-    rc_ex, out_ex, err_ex = _exec_fixed(
-        client,
-        f"python3 -I -c {shlex.quote(py_extract)} {quoted_archive} {norm_sha}",
-        timeout=120,
+            validate_git_source(
+                GitPluginSource(**source), allowed_git_hosts=allowed_git_hosts
+            )
+        except UvPluginError as exc:
+            raise SshDeployError(str(exc)) from None
+        spec = {"git_source": source, "allowed_git_hosts": list(allowed_git_hosts)}
+    else:
+        assert local_source is not None
+        spec = _local_source_spec(local_source, allowed_build_roots, preview=False)
+        if spec["offline"]:
+            if target is None:
+                raise SshPreflightError("离线导入必须指定运行目标")
+            spec["target"] = _uv_target(target)
+    result = _remote_uv_action(
+        client, _remote_source, dict(spec, installation_id=installation_id), timeout=900
     )
-    if rc_ex != 0 or not out_ex.strip():
-        raise SshDeployError(
-            f"远端校验并解压官方 uv 插件包失败：{err_ex.strip() or out_ex.strip()}"
+    return result["snapshot_dir"], result["source_tree_sha256"]
+
+
+def _inspect_uv_source(
+    client: paramiko.SSHClient, path: str, spec: dict[str, Any], target: Any
+) -> RemoteUvPackageFacts:
+    from yoao._plugin_uv import UvPluginError, project_uv_manifest
+    from yoao.plugin_artifact_cache import (
+        TargetMachineSpec,
+        UnsupportedTargetError,
+        select_target_artifact,
+    )
+
+    spec["target"] = _uv_target(target)
+    parsed = _remote_uv_action(client, _remote_source, spec)
+    doc = parsed["manifest"]
+    lock_sha = parsed["lockfile_sha256"]
+    try:
+        machine = TargetMachineSpec(**spec["target"])
+        selected = select_target_artifact(
+            doc["extension"]["runtime_targets"], machine, plugin_id=doc["plugin_id"]
         )
-    return out_ex.strip().splitlines()[-1].strip()
+        manifest = project_uv_manifest(doc, selected, lock_sha, target_machine=machine)
+    except (UnsupportedTargetError, UvPluginError, ValueError, KeyError) as exc:
+        raise SshPreflightError(f"远端 uv_venv 源码清单校验失败：{exc}") from None
+    if manifest.entrypoint != parsed["entrypoint"]:
+        raise SshPreflightError("远端 uv 运行目标的入口与清单不一致")
+    return RemoteUvPackageFacts(
+        package_path=path,
+        manifest=manifest,
+        lockfile_name="uv.lock",
+        lockfile_path=f"{path}/uv.lock",
+        lockfile_sha256=lock_sha,
+        entrypoint=parsed["entrypoint"],
+        entrypoint_sha256=parsed["entrypoint_sha256"],
+        source_tree_sha256=parsed["source_tree_sha256"],
+        selected_extras=selected.extras,
+        system_dependencies=selected.system_dependencies,
+        python_requirement=parsed["python_requirement"],
+        offline_bundle_sha256=parsed["offline_bundle_sha256"],
+    )
+
+
+def inspect_remote_uv_local_source(
+    client: paramiko.SSHClient,
+    *,
+    local_source: Mapping[str, Any],
+    allowed_build_roots: Sequence[str],
+    target: Any,
+) -> RemoteUvPackageFacts:
+    """Preview controlled inputs without executing source or reserving an instance."""
+    spec = _local_source_spec(local_source, allowed_build_roots, preview=True)
+    return _inspect_uv_source(client, spec["path"], spec, target)
 
 
 def inspect_remote_uv_package(
@@ -1998,196 +2356,11 @@ def inspect_remote_uv_package(
     *,
     package_path: str,
     source_tier: str = "official",
-    target: Any = None,
+    target: Any,
 ) -> RemoteUvPackageFacts:
-    from yoao.plugin_artifact_cache import (
-        TargetMachineSpec,
-        UnsupportedTargetError,
-        python_version_satisfies,
-        select_target_artifact,
-    )
-    from yoao._plugin_uv import project_uv_manifest
-
-    if source_tier != "official":
-        raise SshDeployError(
-            "远端独立 uv 环境仅隔离依赖而不隔离不可信代码，仅允许安装受信任的官方插件包"
-        )
-    normalized_pkg = _validate_remote_uv_package_path(package_path)
-
-    inspect_script = (
-        "import hashlib, json, os, stat, sys\n"
-        "pkg = sys.argv[1]\n"
-        "try:\n"
-        "    st = os.lstat(pkg)\n"
-        "except OSError as e:\n"
-        "    sys.exit(f'missing_dir:{e}')\n"
-        "if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):\n"
-        "    sys.exit('not_regular_dir')\n"
-        "real_pkg = os.path.realpath(pkg)\n"
-        "if real_pkg != os.path.normpath(pkg):\n"
-        "    sys.exit('symlink_in_package_path')\n"
-        "lock_name = None\n"
-        "lock_sha = None\n"
-        "for cand in ('uv.lock', 'requirements.lock'):\n"
-        "    p = os.path.join(pkg, cand)\n"
-        "    if os.path.lexists(p):\n"
-        "        cst = os.lstat(p)\n"
-        "        if stat.S_ISLNK(cst.st_mode) or not stat.S_ISREG(cst.st_mode):\n"
-        "            sys.exit(f'bad_lockfile:{cand}')\n"
-        "        with open(p, 'rb') as fh:\n"
-        "            lock_sha = hashlib.sha256(fh.read()).hexdigest()\n"
-        "        lock_name = cand\n"
-        "        break\n"
-        "if not lock_name:\n"
-        "    sys.exit('missing_lockfile')\n"
-        "manifest_raw = None\n"
-        "mp = os.path.join(pkg, 'manifest.json')\n"
-        "if os.path.lexists(mp):\n"
-        "    mst = os.lstat(mp)\n"
-        "    if stat.S_ISLNK(mst.st_mode) or not stat.S_ISREG(mst.st_mode):\n"
-        "        sys.exit('bad_manifest:manifest.json')\n"
-        "    with open(mp, 'r', encoding='utf-8') as fh:\n"
-        "        manifest_raw = fh.read()\n"
-        "if manifest_raw is None:\n"
-        "    sys.exit('missing_manifest')\n"
-        "doc = json.loads(manifest_raw)\n"
-        "ep = doc.get('entrypoint') or []\n"
-        "h = hashlib.sha256()\n"
-        "h.update(json.dumps(list(ep), separators=(',', ':')).encode('utf-8'))\n"
-        "for tok in ep:\n"
-        "    if isinstance(tok, str) and tok and not tok.startswith('-'):\n"
-        "        tp = os.path.join(pkg, tok)\n"
-        "        if os.path.lexists(tp):\n"
-        "            tst = os.lstat(tp)\n"
-        "            if stat.S_ISLNK(tst.st_mode):\n"
-        "                sys.exit(f'symlink_entrypoint:{tok}')\n"
-        "            rtp = os.path.realpath(tp)\n"
-        "            if rtp != real_pkg and not rtp.startswith(real_pkg + '/'):\n"
-        "                sys.exit(f'escaped_entrypoint:{tok}')\n"
-        "            if stat.S_ISREG(tst.st_mode):\n"
-        "                rel = os.path.relpath(rtp, real_pkg)\n"
-        "                h.update(b'\\x00' + rel.encode('utf-8') + b'\\x00')\n"
-        "                with open(rtp, 'rb') as ef:\n"
-        "                    h.update(ef.read())\n"
-        "print(json.dumps({'real_pkg': real_pkg, 'lock_name': lock_name, 'lock_sha256': lock_sha, 'entrypoint_sha256': h.hexdigest(), 'manifest': doc}))\n"
-    )
-    rc, out, err = _exec_fixed(
-        client,
-        f"python3 -c {shlex.quote(inspect_script)} {shlex.quote(normalized_pkg)}",
-        timeout=20,
-    )
-    if rc != 0 or not out.strip():
-        detail = (err or out).strip()
-        if "missing_lockfile" in detail:
-            raise SshDeployError(
-                "远端插件包缺少依赖锁文件（uv.lock 或 requirements.lock）"
-            )
-        if "missing_manifest" in detail:
-            raise SshDeployError("远端插件包缺少清单文件（manifest.json）")
-        if "symlink" in detail or "not_regular_dir" in detail or "escaped" in detail:
-            raise SshDeployError(f"远端插件包目录或入口存在符号链接/越界风险：{detail}")
-        raise SshDeployError(f"远端核验 uv 插件包失败：{detail or rc}")
-
-    try:
-        parsed = json.loads(out.strip().splitlines()[-1])
-    except ValueError as exc:
-        raise SshDeployError(f"解析远端 uv 插件包元数据失败：{exc}") from exc
-
-    raw_manifest = parsed.get("manifest")
-    if not isinstance(raw_manifest, dict):
-        raise SshDeployError("远端 uv 插件清单必须为 JSON 对象")
-    lock_sha256 = str(parsed["lock_sha256"])
-    lock_name = str(parsed["lock_name"])
-    real_pkg = str(parsed.get("real_pkg") or normalized_pkg)
-    entrypoint_sha256 = str(parsed["entrypoint_sha256"])
-
-    ext_raw = (
-        raw_manifest.get("extension")
-        if isinstance(raw_manifest.get("extension"), Mapping)
-        else {}
-    )
-    if ext_raw.get("lockfile") not in (None, lock_name):
-        raise SshDeployError("远端 uv 环境与插件包声明的依赖锁文件不一致")
-    plugin_id_hint = str(raw_manifest.get("plugin_id") or "").strip()
-    raw_targets = raw_manifest.get("target_artifacts") or ext_raw.get(
-        "target_artifacts"
-    )
-    python_req_raw = (
-        raw_manifest.get("requires_python")
-        or raw_manifest.get("python_version")
-        or ext_raw.get("requires_python")
-        or ext_raw.get("python_version")
-    )
-    python_requirement = (
-        str(python_req_raw).strip()
-        if isinstance(python_req_raw, str) and python_req_raw.strip()
-        else None
-    )
-    selected_target = None
-    if target is not None:
-        effective_target = (
-            target.normalized()
-            if isinstance(target, TargetMachineSpec)
-            else TargetMachineSpec(
-                os=str(getattr(target, "os", "linux")),
-                arch=str(getattr(target, "arch", "amd64")),
-                device=str(getattr(target, "device", "cpu")),
-                python_version=getattr(target, "python_version", None),
-                execution_mode=getattr(target, "execution_mode", None) or "uv_venv",
-            ).normalized()
-        )
-        if (
-            isinstance(raw_targets, Sequence)
-            and not isinstance(raw_targets, (str, bytes))
-            and raw_targets
-        ):
-            try:
-                selected_target = select_target_artifact(
-                    raw_targets, effective_target, plugin_id=plugin_id_hint
-                )
-            except UnsupportedTargetError as exc:
-                raise SshPreflightError(str(exc)) from None
-            if selected_target.python_version:
-                python_requirement = selected_target.python_version
-            if (
-                selected_target.lockfile_sha256
-                and selected_target.lockfile_sha256 != lock_sha256
-            ):
-                raise SshPreflightError(
-                    f"远端 uv 依赖锁文件 {lock_name} SHA-256 与目标制品声明不匹配"
-                    f"（期望 {selected_target.lockfile_sha256[:12]}，实际 {lock_sha256[:12]}）"
-                )
-        elif python_requirement and not python_version_satisfies(
-            effective_target.python_version, python_requirement
-        ):
-            raise SshPreflightError(
-                f"远端 uv 插件 {plugin_id_hint} 要求目标机 Python {python_requirement}，"
-                f"当前远端主机为 {effective_target.python_version}。"
-            )
-
-    try:
-        manifest = project_uv_manifest(raw_manifest, selected_target, lock_sha256)
-    except ValueError as exc:
-        raise SshDeployError(f"远端 uv_venv 插件清单契约校验失败：{exc}") from exc
-
-    validated_ep = _validate_remote_uv_entrypoint(real_pkg, manifest.entrypoint or [])
-    return RemoteUvPackageFacts(
-        package_path=real_pkg,
-        manifest=manifest,
-        lockfile_name=lock_name,
-        lockfile_path=f"{real_pkg}/{lock_name}",
-        lockfile_sha256=lock_sha256,
-        entrypoint=validated_ep,
-        entrypoint_sha256=entrypoint_sha256,
-        python_requirement=python_requirement,
-        declared_execution_mode=manifest.execution_mode,
-    )
-
-
-def _uv_weight_plan_sha256(manifest: Any) -> str | None:
-    if getattr(manifest, "weight_plan", None) is None:
-        return None
-    return manifest.asset_manifest_sha256
+    if source_tier not in {"official", "third_party"}:
+        raise SshDeployError("无效的源码信任级别")
+    return _inspect_uv_source(client, package_path, {"snapshot": package_path}, target)
 
 
 _REMOTE_UV_CACHE_LAUNCH = """
@@ -2232,6 +2405,7 @@ else:
     try:
         files = cache.materialize_weights_for_owner(
             weights, target_data_dir=data, owner_ref=owner,
+            bundle_data_dir=state / 'offline' / 'data',
             enforce_license_acceptance=True, **request,
         )
     except ArtifactAuthorizationError:
@@ -2240,6 +2414,8 @@ else:
         sys.exit(12)
     except InsufficientDiskSpaceError:
         sys.exit(13)
+    except ArtifactOfflineMissError:
+        sys.exit(15)
     except (ArtifactCacheError, httpx.HTTPError):
         sys.exit(14)
     print(sum(file.cache_hit for file in files))
@@ -2274,6 +2450,7 @@ def _remote_uv_cache(
             12: "权重大小或 SHA-256 校验失败",
             13: "可用磁盘空间不足",
             14: "权重下载或缓存失败",
+            15: "离线模式缺少已授权的权重缓存",
         }.get(rc, f"退出码 {rc}")
         raise SshDeployError(f"远端 uv 权重缓存操作失败：{reason}")
     if request is None:
@@ -2293,6 +2470,7 @@ def prepare_remote_uv_weights(
     weights: list[dict],
     caller_auth_scopes: list[str],
     accepted_licenses: list[str],
+    offline: bool = False,
 ) -> int:
     """Materialize an authorized selection on the SSH target and count cache hits."""
     return _remote_uv_cache(
@@ -2304,7 +2482,306 @@ def prepare_remote_uv_weights(
             "weights": weights,
             "caller_auth_scopes": caller_auth_scopes,
             "accepted_licenses": accepted_licenses,
+            "offline": offline,
         },
+    )
+
+
+def _remote_uv_process(spec, root, state, sdk, bundle):
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import signal
+    import subprocess
+
+    def file_digest(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"文件缺失或存在符号链接：{path.name}")
+        with path.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest()
+
+    def write_private(path, content):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(content)
+
+    if os.geteuid() == 0:
+        raise ValueError("uv_venv 插件必须以非 root 受限用户身份运行")
+    meta = spec["identity"]
+    package = Path(meta["package_path"])
+    data = state / "data"
+    logs = state / "logs"
+    venv = state / "venv"
+    python = sdk.venv_python_path(venv)
+    launch_path = state / "launch-meta.json"
+    if any(
+        path.resolve() != path
+        for path in (package, data, logs, venv / "bin", launch_path)
+    ):
+        raise ValueError("实例目录中存在符号链接")
+    entrypoint = meta["entrypoint"]
+    sdk._validate_entrypoint_argv(package, entrypoint)
+    if sdk._compute_entrypoint_sha256(package, entrypoint) != meta["entrypoint_sha256"]:
+        raise ValueError("启动入口已漂移，拒绝启动")
+    tree = meta.get("source_tree_sha256")
+    if tree:
+        if package != state / "source":
+            raise ValueError("源码快照不属于当前安装实例")
+        lock = package / "uv.lock"
+        snapshot = json.loads((state / "snapshot.json").read_bytes())
+        if (
+            snapshot["source_tree_sha256"] != tree
+            or snapshot["offline_bundle_sha256"] != meta.get("offline_bundle_sha256")
+            or sdk.compute_source_tree_sha256(package) != tree
+        ):
+            raise ValueError("源码快照摘要已变更，拒绝构建")
+    else:
+        previous = json.loads(launch_path.read_bytes())
+        if (
+            previous.get("source_tree_sha256")
+            or (state / "snapshot.json").exists()
+            or previous.get("runtime_mode") != "uv_venv"
+            or previous.get("venv_path") != str(venv)
+            or previous.get("python_executable") != str(python)
+            or not os.access(python, os.X_OK)
+            or not (venv / "pyvenv.cfg").is_file()
+            or (venv / "pyvenv.cfg").is_symlink()
+            or (venv / ".yoao-lock-sha256").read_text().strip()
+            != meta["lockfile_sha256"]
+            or any(
+                previous.get(key) != meta[key]
+                for key in (
+                    "installation_id",
+                    "package_path",
+                    "entrypoint",
+                    "entrypoint_sha256",
+                    "lockfile_sha256",
+                )
+            )
+        ):
+            raise ValueError("无法核实旧版实例的启动身份或虚拟环境，拒绝重建")
+        lock = Path(previous["lockfile_path"])
+        if lock.parent != package or not lock.name.endswith(".lock"):
+            raise ValueError("旧版实例的锁文件不在已安装目录内")
+    if file_digest(lock) != meta["lockfile_sha256"]:
+        raise ValueError("依赖锁文件摘要已变更，拒绝启动")
+    if spec.get("verify_only"):
+        sdk._build_command_for_venv(
+            python, venv, entrypoint, host_port=previous["host_port"], host="0.0.0.0"
+        )
+        return {}
+
+    rebuilt = False
+    if tree:
+        wheels = None
+        if snapshot["offline_bundle_sha256"]:
+            wheels = state / "wheels"
+            if (
+                wheels.resolve() != wheels
+                or {p.name for p in wheels.iterdir()} != snapshot["wheels"].keys()
+                or any(
+                    file_digest(wheels / name) != digest
+                    for name, digest in snapshot["wheels"].items()
+                )
+            ):
+                raise ValueError("离线依赖文件已变更，拒绝启动")
+        cache = (
+            root.parent / "uv-cache" / "official"
+            if meta["source_tier"] == "official" and wheels is None
+            else state / "uv-cache"
+        )
+        if cache.resolve() != cache:
+            raise ValueError("不安全的 uv 缓存目录")
+        python, rebuilt = sdk.ensure_isolated_venv(
+            venv,
+            package,
+            lock,
+            meta["lockfile_sha256"],
+            extras=meta["selected_extras"],
+            device=meta["device"],
+            source_tree_sha256=tree,
+            uv_cache_dir=cache,
+            offline=meta["offline"],
+            wheels_dir=wheels,
+        )
+        if rebuilt and sdk.compute_source_tree_sha256(package) != tree:
+            raise ValueError("同步依赖后源码快照已变更，拒绝启动")
+
+    for line in (venv / "pyvenv.cfg").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in ("version_info", "version") and value.strip():
+            version = value.strip()
+            break
+    else:
+        raise ValueError("无法核实远端虚拟环境的 Python 版本")
+    data.mkdir(mode=0o700, exist_ok=True)
+    logs.mkdir(mode=0o700, exist_ok=True)
+    env = spec["env"]
+    env.update(
+        PATH=f"{venv}/bin:/usr/local/bin:/usr/bin:/bin",
+        HOME=str(data),
+        TMPDIR=str(data),
+        VIRTUAL_ENV=str(venv),
+        YOAO_PLUGIN_DATA_DIR=str(data),
+        YOAO_PLUGIN_LOCKFILE=lock.name,
+    )
+    if spec["auth_token"]:
+        write_private(data / "token", spec["auth_token"])
+        env["YOAO_PLUGIN_TOKEN_FILE"] = str(data / "token")
+    if spec["gpu_verify_keyring"]:
+        keyring = data / "gpu-keyring.json"
+        write_private(keyring, json.dumps(spec["gpu_verify_keyring"]))
+        env["YOAO_GPU_VERIFY_KEYRING_FILE"] = str(keyring)
+        env["YOAO_PLUGIN_GPU_KEYRING_FILE"] = str(keyring)
+
+    argv = sdk._build_command_for_venv(
+        python, venv, entrypoint, host_port=meta["host_port"], host="0.0.0.0"
+    )
+    argv = sdk.linux_sandbox_uv_command(
+        argv, package, venv, data, gpu=bool(meta["gpu_uuid"])
+    )
+    with (logs / "plugin.log").open("ab") as log:
+        proc = subprocess.Popen(
+            argv,
+            cwd=package,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+    try:
+        pid = proc.pid
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        if fields[0] == "Z" or proc.poll() is not None:
+            raise ValueError("插件进程在启动时退出")
+        meta.update(
+            pid=pid,
+            pgid=os.getpgid(pid),
+            start_ticks=fields[19],
+            host_boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+            python_executable=str(python),
+            python_version=version,
+            venv_path=str(venv),
+            lockfile_path=str(lock),
+        )
+        write_private(state / "pid", f"{pid}\n")
+        pending = state / ".launch-meta.json"
+        write_private(pending, json.dumps(meta))
+        pending.replace(launch_path)
+    except Exception:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        raise
+    del meta["package_path"], meta["lockfile_path"]
+    return dict(meta, rebuilt_venv=rebuilt, adopted_existing=False)
+
+
+def _legacy_identity(
+    installation_id: str, receipt: Mapping[str, Any]
+) -> dict[str, Any]:
+    identity = {
+        key: receipt.get(key)
+        for key in (
+            "package_path",
+            "entrypoint",
+            "entrypoint_sha256",
+            "lockfile_sha256",
+        )
+    }
+    if receipt.get("source_tree_sha256") or not all(identity.values()):
+        raise SshTargetIdentityMismatchError("旧版 uv 实例缺少已核实的入口或依赖锁信息")
+    return dict(identity, installation_id=installation_id)
+
+
+def inspect_remote_legacy_uv(
+    client: paramiko.SSHClient, *, installation_id: str, receipt: Mapping[str, Any]
+) -> None:
+    """Check that rollback can reuse the installed environment before draining it."""
+    _remote_uv_action(
+        client,
+        _remote_uv_process,
+        {
+            "installation_id": installation_id,
+            "identity": _legacy_identity(installation_id, receipt),
+            "verify_only": True,
+        },
+    )
+
+
+def _launch_remote_uv(
+    client: paramiko.SSHClient,
+    *,
+    identity: dict[str, Any],
+    manifest: Any,
+    host_port: int,
+    gpu_uuid: str | None,
+    gpu_resource_id: str | None,
+    gpu_verify_keyring: Mapping[str, str] | None,
+    auth_token: str | None,
+    registry_id: str | None,
+    job_id: str | None,
+    launch_generation: int,
+) -> dict[str, Any]:
+    installation_id = identity["installation_id"]
+    env = {
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "YOAO_PLUGIN_INSTALLATION_ID": installation_id,
+        "YOAO_PLUGIN_DEVICE": "cuda:0" if gpu_uuid else "cpu",
+        "YOAO_PLUGIN_HOST": "0.0.0.0",
+        "YOAO_PLUGIN_PORT": str(host_port),
+        "YOAO_PLUGIN_EXECUTION_MODE": "uv_venv",
+        "YOAO_PLUGIN_ID": manifest.plugin_id,
+        "YOAO_PLUGIN_VERSION": manifest.version,
+        "YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY": _managed_model_compatibility_json(
+            manifest
+        ),
+    }
+    if manifest.asset_manifest_sha256:
+        env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = manifest.asset_manifest_sha256
+    if registry_id:
+        env["YOAO_PLUGIN_REGISTRY_ID"] = registry_id
+        env["ROUTE_REGISTRY_ID"] = registry_id
+    if gpu_uuid:
+        env.update(
+            CUDA_VISIBLE_DEVICES=gpu_uuid,
+            YOAO_PHYSICAL_GPU_UUID=gpu_uuid,
+            YOAO_PLUGIN_GPU_UUID=gpu_uuid,
+        )
+        if gpu_resource_id:
+            env["YOAO_GPU_RESOURCE_ID"] = gpu_resource_id
+            env["YOAO_PLUGIN_GPU_RESOURCE_ID"] = gpu_resource_id
+    else:
+        env.update(NVIDIA_VISIBLE_DEVICES="void", CUDA_VISIBLE_DEVICES="")
+
+    identity.update(
+        runtime_mode="uv_venv",
+        job_id=job_id,
+        registry_id=registry_id,
+        host_port=int(host_port),
+        gpu_uuid=gpu_uuid,
+        gpu_resource_id=gpu_resource_id,
+        launch_generation=launch_generation,
+    )
+    return _remote_uv_action(
+        client,
+        _remote_uv_process,
+        {
+            "installation_id": installation_id,
+            "identity": identity,
+            "env": env,
+            "auth_token": auth_token,
+            "gpu_verify_keyring": dict(gpu_verify_keyring)
+            if gpu_uuid and gpu_verify_keyring
+            else None,
+        },
+        timeout=900,
     )
 
 
@@ -2323,6 +2800,7 @@ def deploy_remote_uv(
     uv_package: RemoteUvPackageFacts | None = None,
     launch_generation: int = 1,
     source_tier: str = "official",
+    offline: bool = False,
     facts: RemoteHostFacts,
 ) -> dict[str, Any]:
     if not facts.uv_available:
@@ -2333,279 +2811,42 @@ def deploy_remote_uv(
         raise SshDeployError("launch_generation 必须为正整数")
     if facts.port_in_use:
         raise SshDeployError(f"远端端口 {host_port} 已被其他进程占用，拒绝启动")
-
-    remote_uv_target = facts.to_target_machine_spec(
-        device="cuda" if gpu_uuid else "cpu",
-        execution_mode="uv_venv",
-    )
-    pkg_facts = (
-        uv_package
-        if uv_package is not None
-        else inspect_remote_uv_package(
-            client,
-            package_path=package_path,
-            source_tier=source_tier,
-            target=remote_uv_target,
-        )
-    )
-    current_check = inspect_remote_uv_package(
+    device = "cuda" if gpu_uuid else "cpu"
+    pkg = inspect_remote_uv_package(
         client,
-        package_path=pkg_facts.package_path,
+        package_path=package_path,
         source_tier=source_tier,
-        target=remote_uv_target,
+        target=facts.to_target_machine_spec(device=device, execution_mode="uv_venv"),
     )
-    if current_check.lockfile_sha256 != pkg_facts.lockfile_sha256:
-        raise SshDeployError("远端 uv 插件依赖锁摘要已变更，拒绝在未重新审批下启动")
-    if current_check.entrypoint_sha256 != pkg_facts.entrypoint_sha256:
-        raise SshDeployError("远端 uv 插件启动入口已漂移，拒绝启动")
-    if current_check != pkg_facts:
-        raise SshDeployError("远端 uv 插件清单或目标约束已变更，拒绝启动")
-
-    state_rel = f'"$HOME/.local/share/yoao/plugins/instances/{installation_id}"'
-    rc, state_out, err = _exec_fixed(
-        client,
-        f"mkdir -p -m 0700 {state_rel}/logs {state_rel}/data && realpath {state_rel}",
-        timeout=15,
-    )
-    if rc != 0 or not state_out.strip():
-        raise SshDeployError(f"创建远端状态目录失败：{err.strip() or rc}")
-    abs_state = state_out.strip().splitlines()[-1]
-    abs_data = f"{abs_state}/data"
-    venv_dir = f"{abs_state}/venv"
-    marker_path = f"{venv_dir}/.yoao-lock-sha256"
-
-    reuse_rc, marker_out, _ = _exec_fixed(
-        client,
-        f"test -x {shlex.quote(venv_dir + '/bin/python')} && "
-        f"test -f {shlex.quote(marker_path)} && cat {shlex.quote(marker_path)}",
-        timeout=10,
-    )
-    rebuilt_venv = False
-    if reuse_rc != 0 or marker_out.strip() != pkg_facts.lockfile_sha256:
-        staging_venv = f"{abs_state}/.venv-staging-{int(launch_generation)}"
-        if pkg_facts.lockfile_name == "uv.lock":
-            sync_step = (
-                f"test -f pyproject.toml && "
-                f"UV_PROJECT_ENVIRONMENT={shlex.quote(staging_venv)} uv sync --frozen --no-dev --project {shlex.quote(pkg_facts.package_path)} || "
-                f"uv pip install --python {shlex.quote(staging_venv + '/bin/python')} -r {shlex.quote(pkg_facts.lockfile_path)}"
-            )
-        else:
-            sync_step = (
-                f"uv pip install --python {shlex.quote(staging_venv + '/bin/python')} "
-                f"-r {shlex.quote(pkg_facts.lockfile_path)}"
-            )
-        prep_cmd = (
-            'export UV_PYTHON="$(command -v python3)" && '
-            'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" && '
-            f"rm -rf {shlex.quote(staging_venv)} && "
-            f"cd {shlex.quote(pkg_facts.package_path)} && "
-            f'uv venv --no-project --python "$UV_PYTHON" {shlex.quote(staging_venv)} && '
-            f"({sync_step}) && "
-            f"printf '%s\\n' {shlex.quote(pkg_facts.lockfile_sha256)} > {shlex.quote(staging_venv + '/.yoao-lock-sha256')} && "
-            f"rm -rf {shlex.quote(venv_dir)} && "
-            f"mv {shlex.quote(staging_venv)} {shlex.quote(venv_dir)}"
-        )
-        prc, _, perr = _exec_fixed(client, prep_cmd, timeout=600)
-        if prc != 0:
-            _exec_fixed(client, f"rm -rf {shlex.quote(staging_venv)}", timeout=15)
-            raise SshDeployError(f"远端创建独立 uv 虚拟环境失败：{perr.strip() or prc}")
-        rebuilt_venv = True
-
-    if auth_token:
-        _write_remote_private_file(
-            client, f"{abs_data}/token", auth_token.encode("utf-8"), mode=0o600
-        )
-    has_keyring = bool(gpu_uuid and gpu_verify_keyring)
-    if has_keyring and gpu_verify_keyring is not None:
-        _write_remote_private_file(
-            client,
-            f"{abs_data}/gpu-keyring.json",
-            json.dumps(dict(gpu_verify_keyring), sort_keys=True).encode("utf-8"),
-            mode=0o600,
-        )
-
-    logical_device = "cuda:0" if gpu_uuid else "cpu"
-    spawn_spec = {
-        "package_path": pkg_facts.package_path,
-        "venv_dir": venv_dir,
-        "data_dir": abs_data,
-        "log_file": f"{abs_state}/logs/plugin.log",
-        "pid_file": f"{abs_state}/pid",
-        "entrypoint": list(pkg_facts.entrypoint),
-        "lockfile": pkg_facts.lockfile_name,
-        "host_port": int(host_port),
+    if uv_package is not None and pkg != uv_package:
+        raise SshDeployError("远端 uv 源码快照、依赖锁、入口或运行目标已变更，拒绝启动")
+    identity = {
         "installation_id": installation_id,
-        "registry_id": registry_id,
-        "plugin_id": getattr(pkg_facts.manifest, "plugin_id", None),
-        "plugin_version": getattr(pkg_facts.manifest, "version", None),
-        "managed_model_compatibility": _managed_model_compatibility_json(
-            pkg_facts.manifest
-        ),
-        "asset_manifest_sha256": _uv_weight_plan_sha256(pkg_facts.manifest),
-        "logical_device": logical_device,
-        "gpu_uuid": gpu_uuid,
-        "gpu_resource_id": gpu_resource_id,
-        "has_auth_token": bool(auth_token),
-        "has_keyring": has_keyring,
+        "package_path": package_path,
+        "lockfile_sha256": pkg.lockfile_sha256,
+        "entrypoint": pkg.entrypoint,
+        "entrypoint_sha256": pkg.entrypoint_sha256,
+        "source_tree_sha256": pkg.source_tree_sha256,
+        "selected_extras": list(pkg.selected_extras),
+        "device": device,
+        "source_tier": source_tier,
+        "offline": offline or pkg.offline_bundle_sha256 is not None,
     }
-    spawn_py = (
-        "import json, os, subprocess, sys, time\n"
-        "spec = json.loads(sys.argv[1])\n"
-        "venv_dir = spec['venv_dir']\n"
-        "py_exe = os.path.join(venv_dir, 'bin', 'python')\n"
-        "ep = list(spec['entrypoint'])\n"
-        "if ep[0] in ('python', 'python3'):\n"
-        "    argv = [py_exe, *ep[1:]]\n"
-        "else:\n"
-        "    cand = os.path.join(venv_dir, 'bin', ep[0])\n"
-        "    argv = [cand if os.path.isfile(cand) else ep[0], *ep[1:]]\n"
-        "if '--port' not in argv:\n"
-        "    argv.extend(['--port', str(spec['host_port'])])\n"
-        "if '--host' not in argv:\n"
-        "    argv.extend(['--host', '0.0.0.0'])\n"
-        "data_dir = spec['data_dir']\n"
-        "tok = os.path.join(data_dir, 'token')\n"
-        "env = {\n"
-        "    'PATH': f\"{os.path.join(venv_dir, 'bin')}:/usr/local/bin:/usr/bin:/bin\",\n"
-        "    'HOME': data_dir,\n"
-        "    'VIRTUAL_ENV': venv_dir,\n"
-        "    'PYTHONNOUSERSITE': '1',\n"
-        "    'PYTHONDONTWRITEBYTECODE': '1',\n"
-        "    'YOAO_PLUGIN_DATA_DIR': data_dir,\n"
-        "    'YOAO_PLUGIN_INSTALLATION_ID': spec['installation_id'],\n"
-        "    'YOAO_PLUGIN_DEVICE': spec['logical_device'],\n"
-        "    'YOAO_PLUGIN_HOST': '0.0.0.0',\n"
-        "    'YOAO_PLUGIN_PORT': str(spec['host_port']),\n"
-        "    'YOAO_PLUGIN_EXECUTION_MODE': 'uv_venv',\n"
-        "    'YOAO_PLUGIN_LOCKFILE': spec['lockfile'],\n"
-        "    'YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY': spec['managed_model_compatibility'],\n"
-        "}\n"
-        "if spec['asset_manifest_sha256']:\n"
-        "    env['YOAO_PLUGIN_ASSET_MANIFEST_SHA256'] = spec['asset_manifest_sha256']\n"
-        "if spec.get('has_auth_token'):\n"
-        "    env['YOAO_PLUGIN_TOKEN_FILE'] = tok\n"
-        "if spec.get('registry_id'):\n"
-        "    env['YOAO_PLUGIN_REGISTRY_ID'] = spec['registry_id']\n"
-        "    env['ROUTE_REGISTRY_ID'] = spec['registry_id']\n"
-        "if spec.get('plugin_id'):\n"
-        "    env['YOAO_PLUGIN_ID'] = spec['plugin_id']\n"
-        "if spec.get('plugin_version'):\n"
-        "    env['YOAO_PLUGIN_VERSION'] = spec['plugin_version']\n"
-        "if spec.get('gpu_uuid'):\n"
-        "    env['CUDA_VISIBLE_DEVICES'] = spec['gpu_uuid']\n"
-        "    env['YOAO_PHYSICAL_GPU_UUID'] = spec['gpu_uuid']\n"
-        "    env['YOAO_PLUGIN_GPU_UUID'] = spec['gpu_uuid']\n"
-        "    if spec.get('gpu_resource_id'):\n"
-        "        env['YOAO_GPU_RESOURCE_ID'] = spec['gpu_resource_id']\n"
-        "        env['YOAO_PLUGIN_GPU_RESOURCE_ID'] = spec['gpu_resource_id']\n"
-        "    if spec.get('has_keyring'):\n"
-        "        kr = os.path.join(data_dir, 'gpu-keyring.json')\n"
-        "        env['YOAO_GPU_VERIFY_KEYRING_FILE'] = kr\n"
-        "        env['YOAO_PLUGIN_GPU_KEYRING_FILE'] = kr\n"
-        "else:\n"
-        "    env['NVIDIA_VISIBLE_DEVICES'] = 'void'\n"
-        "    env['CUDA_VISIBLE_DEVICES'] = ''\n"
-        "log_fd = os.open(spec['log_file'], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)\n"
-        "with os.fdopen(log_fd, 'ab') as lf:\n"
-        "    proc = subprocess.Popen(argv, cwd=spec['package_path'], env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)\n"
-        "pid = int(proc.pid)\n"
-        "try:\n"
-        "    pgid = int(os.getpgid(pid))\n"
-        "except OSError:\n"
-        "    pgid = None\n"
-        "ticks = None\n"
-        "stat_file = f'/proc/{pid}/stat'\n"
-        "if os.path.isdir('/proc'):\n"
-        "    if not os.path.isfile(stat_file):\n"
-        "        sys.exit('exited_immediately')\n"
-        "    txt = open(stat_file, 'r', encoding='utf-8').read()\n"
-        "    rp = txt.rfind(')')\n"
-        "    fields = txt[rp + 2:].split() if rp != -1 else []\n"
-        "    if not fields or fields[0] == 'Z' or len(fields) <= 19 or not fields[19].isdigit():\n"
-        "        sys.exit('exited_immediately')\n"
-        "    ticks = fields[19]\n"
-        "boot_id = None\n"
-        "if os.path.isfile('/proc/sys/kernel/random/boot_id'):\n"
-        "    boot_id = open('/proc/sys/kernel/random/boot_id', 'r', encoding='utf-8').read().strip() or None\n"
-        "with open(spec['pid_file'], 'w', encoding='utf-8') as pf:\n"
-        "    pf.write(f'{pid}\\n')\n"
-        "print(json.dumps({'pid': pid, 'pgid': pgid, 'start_ticks': ticks, 'host_boot_id': boot_id, 'python_executable': py_exe, 'venv_path': venv_dir}))\n"
-    )
-    lrc, lout, lerr = _exec_fixed(
+    if pkg.offline_bundle_sha256:
+        identity["offline_bundle_sha256"] = pkg.offline_bundle_sha256
+    return _launch_remote_uv(
         client,
-        f"python3 -c {shlex.quote(spawn_py)} {shlex.quote(json.dumps(spawn_spec))}",
-        timeout=30,
+        identity=identity,
+        manifest=pkg.manifest,
+        host_port=host_port,
+        gpu_uuid=gpu_uuid,
+        gpu_resource_id=gpu_resource_id,
+        gpu_verify_keyring=gpu_verify_keyring,
+        auth_token=auth_token,
+        registry_id=registry_id,
+        job_id=job_id,
+        launch_generation=launch_generation,
     )
-    if lrc != 0 or not lout.strip():
-        raise SshDeployError(
-            f"远端启动 uv 插件进程失败：{(lerr or lout).strip() or lrc}"
-        )
-    try:
-        spawned = json.loads(lout.strip().splitlines()[-1])
-    except ValueError as exc:
-        raise SshDeployError(f"解析远端 uv 进程启动回执失败：{exc}") from exc
-
-    pid = int(spawned["pid"])
-    pgid = int(spawned["pgid"]) if spawned.get("pgid") is not None else None
-    start_ticks = (
-        str(spawned["start_ticks"])
-        if isinstance(spawned.get("start_ticks"), str)
-        and spawned["start_ticks"].isdigit()
-        else None
-    )
-    host_boot_id = (
-        str(spawned["host_boot_id"])
-        if isinstance(spawned.get("host_boot_id"), str) and spawned["host_boot_id"]
-        else facts.host_boot_id
-    )
-    python_executable = str(
-        spawned.get("python_executable") or f"{venv_dir}/bin/python"
-    )
-    resolved_venv_path = str(spawned.get("venv_path") or venv_dir)
-
-    launch_meta = {
-        "runtime_mode": "uv_venv",
-        "job_id": job_id,
-        "installation_id": installation_id,
-        "registry_id": registry_id,
-        "pid": pid,
-        "pgid": pgid,
-        "start_ticks": start_ticks,
-        "launch_generation": int(launch_generation),
-        "host_boot_id": host_boot_id,
-        "python_executable": python_executable,
-        "venv_path": resolved_venv_path,
-        "package_path": pkg_facts.package_path,
-        "lockfile_path": pkg_facts.lockfile_path,
-        "lockfile_sha256": pkg_facts.lockfile_sha256,
-        "entrypoint": list(pkg_facts.entrypoint),
-        "entrypoint_sha256": pkg_facts.entrypoint_sha256,
-        "host_port": int(host_port),
-        "gpu_uuid": gpu_uuid,
-        "gpu_resource_id": gpu_resource_id,
-    }
-    _write_remote_private_file(
-        client,
-        f"{abs_state}/launch-meta.json",
-        json.dumps(launch_meta, ensure_ascii=False, sort_keys=True).encode("utf-8"),
-        mode=0o600,
-    )
-    return {
-        "pid": pid,
-        "pgid": pgid,
-        "start_ticks": start_ticks,
-        "launch_generation": int(launch_generation),
-        "host_boot_id": host_boot_id,
-        "python_executable": python_executable,
-        "venv_path": resolved_venv_path,
-        "entrypoint": list(pkg_facts.entrypoint),
-        "lockfile_sha256": pkg_facts.lockfile_sha256,
-        "entrypoint_sha256": pkg_facts.entrypoint_sha256,
-        "package_path": pkg_facts.package_path,
-        "lockfile_path": pkg_facts.lockfile_path,
-        "rebuilt_venv": rebuilt_venv,
-        "adopted_existing": False,
-    }
 
 
 def _verify_or_stop_remote_uv_process(
@@ -2796,6 +3037,8 @@ def reconcile_remote_launch(
         raise SshDeployError("对账必须提供有效的 job_id 与 installation_id")
 
     state_rel = f"$HOME/.local/share/yoao/plugins/instances/{installation_id}"
+    if runtime_mode == "uv_venv":
+        state_rel = f'"{state_rel}"'
     meta_rc, meta_out, _ = _exec_fixed(
         client, f"cat {state_rel}/launch-meta.json 2>/dev/null", timeout=10
     )
@@ -2964,7 +3207,18 @@ def reconcile_remote_launch(
         "launch_generation": int(meta["launch_generation"]),
         "host_boot_id": meta["host_boot_id"],
         "python_executable": str(meta["python_executable"]),
+        "python_version": meta.get("python_version"),
         "venv_path": venv_path,
+        **{
+            key: meta[key]
+            for key in (
+                "source_tree_sha256",
+                "selected_extras",
+                "device",
+                "source_tier",
+            )
+            if key in meta
+        },
         "entrypoint": list(meta["entrypoint"]),
         "lockfile_sha256": str(meta["lockfile_sha256"]),
         "entrypoint_sha256": str(meta["entrypoint_sha256"]),
@@ -3684,6 +3938,47 @@ def manage_remote_instance(
             "stop_outcome": stop_doc.get("status"),
         }
 
+    spec_src = {**proc_meta, **(restart_spec or {})}
+    package_path = str(spec_src.get("package_path") or "")
+    approved_manifest = spec_src.get("manifest")
+    host_port = int(spec_src["host_port"])
+    device = "cuda" if spec_src.get("gpu_uuid") else "cpu"
+    pkg = None
+    if spec_src.get("source_tree_sha256"):
+        from yoao.plugin_artifact_cache import TargetMachineSpec
+
+        os_name, arch, _ = probe_remote_platform(client)
+        pkg = inspect_remote_uv_package(
+            client,
+            package_path=package_path,
+            source_tier=spec_src.get("source_tier"),
+            target=TargetMachineSpec(
+                os=os_name, arch=arch, device=device, execution_mode="uv_venv"
+            ),
+        )
+        offline_sha = (spec_src.get("local_source") or {}).get("offline_bundle_sha256")
+        if (
+            pkg.source_tree_sha256 != spec_src["source_tree_sha256"]
+            or pkg.lockfile_sha256 != spec_src.get("lockfile_sha256")
+            or pkg.entrypoint_sha256 != spec_src.get("entrypoint_sha256")
+            or list(pkg.selected_extras) != spec_src.get("selected_extras")
+            or device != spec_src.get("device")
+            or pkg.offline_bundle_sha256
+            != (offline_sha or spec_src.get("offline_bundle_sha256"))
+            or (approved_manifest is not None and approved_manifest != pkg.manifest)
+        ):
+            raise SshTargetIdentityMismatchError(
+                "远端 uv 源码、依赖锁、入口或设备已漂移，拒绝重启"
+            )
+    else:
+        if not approved_manifest or approved_manifest.entrypoint != spec_src.get(
+            "entrypoint"
+        ):
+            raise SshTargetIdentityMismatchError("旧版实例缺少已确认的运行清单")
+        inspect_remote_legacy_uv(
+            client, installation_id=installation_id, receipt=spec_src
+        )
+
     _verify_or_stop_remote_uv_process(
         client,
         installation_id=installation_id,
@@ -3696,55 +3991,39 @@ def manage_remote_instance(
         active_launch_generation=active_gen,
         stop=True,
     )
-    spec_src = restart_spec or proc_meta
-    package_path = str(spec_src.get("package_path") or "")
-    if not package_path:
-        raise SshDeployError("重启远端 uv 实例缺少插件包路径 package_path")
-    host_port = int(spec_src["host_port"])
-    next_gen = active_gen + 1
     facts = inspect_remote_host(
-        client,
-        installation_id=installation_id,
-        target_port=host_port,
+        client, installation_id=installation_id, target_port=host_port
     )
-    pkg_facts = inspect_remote_uv_package(
-        client,
-        package_path=package_path,
-        source_tier="official",
-        target=facts.to_target_machine_spec(
-            device="cuda" if spec_src.get("gpu_uuid") else "cpu",
-            execution_mode="uv_venv",
-        ),
-    )
-    approved_manifest = spec_src.get("manifest")
-    if approved_manifest is not None and _uv_weight_plan_sha256(
-        approved_manifest
-    ) != _uv_weight_plan_sha256(pkg_facts.manifest):
-        raise SshDeployError("远端 uv 权重清单已漂移，请通过版本更新流程升级")
-    expected_lock = spec_src.get("lockfile_sha256") or proc_meta.get("lockfile_sha256")
-    expected_ep_sha = spec_src.get("entrypoint_sha256") or proc_meta.get(
-        "entrypoint_sha256"
-    )
-    if expected_lock and pkg_facts.lockfile_sha256 != expected_lock:
-        raise SshDeployError("远端 uv 依赖锁摘要已漂移，请通过版本更新流程升级")
-    if expected_ep_sha and pkg_facts.entrypoint_sha256 != expected_ep_sha:
-        raise SshDeployError("远端 uv 启动入口文件已漂移，拒绝原地重启")
-
-    relaunched = deploy_remote_uv(
-        client,
-        installation_id=installation_id,
-        package_path=package_path,
-        host_port=host_port,
-        gpu_uuid=spec_src.get("gpu_uuid"),
-        gpu_resource_id=spec_src.get("gpu_resource_id"),
-        gpu_verify_keyring=spec_src.get("gpu_verify_keyring"),
-        auth_token=spec_src.get("auth_token"),
-        registry_id=spec_src.get("registry_id") or proc_meta.get("registry_id"),
-        job_id=spec_src.get("job_id") or proc_meta.get("job_id"),
-        uv_package=pkg_facts,
-        launch_generation=next_gen,
-        facts=facts,
-    )
+    launch = {
+        "host_port": host_port,
+        "gpu_uuid": spec_src.get("gpu_uuid"),
+        "gpu_resource_id": spec_src.get("gpu_resource_id"),
+        "gpu_verify_keyring": spec_src.get("gpu_verify_keyring"),
+        "auth_token": spec_src.get("auth_token"),
+        "registry_id": spec_src.get("registry_id"),
+        "job_id": spec_src.get("job_id"),
+        "launch_generation": active_gen + 1,
+    }
+    if pkg is not None:
+        relaunched = deploy_remote_uv(
+            client,
+            installation_id=installation_id,
+            package_path=package_path,
+            uv_package=pkg,
+            source_tier=spec_src["source_tier"],
+            offline=bool(spec_src.get("offline")),
+            facts=facts,
+            **launch,
+        )
+    else:
+        if facts.port_in_use:
+            raise SshDeployError(f"远端端口 {host_port} 已被其他进程占用，拒绝启动")
+        relaunched = _launch_remote_uv(
+            client,
+            identity=_legacy_identity(installation_id, spec_src),
+            manifest=approved_manifest,
+            **launch,
+        )
     return {"operation": "restart", "ok": True, **relaunched}
 
 
