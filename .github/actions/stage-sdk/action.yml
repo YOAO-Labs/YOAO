@@ -1,0 +1,60 @@
+name: Stage SDK dependencies
+description: Resolve the SDK pair and test all downstream locks in disposable checkouts.
+inputs:
+  preview:
+    required: true
+    description: Build from source instead of consuming verified public wheels
+  plugin-sha:
+    default: ""
+    description: Plugin-SDK commit, or the current main for an initial preview
+  plugins-sha:
+    default: ""
+    description: YOAO-Plugins commit, or the current main for an initial preview
+outputs:
+  sdk-version:
+    value: ${{ steps.stage.outputs.sdk_version }}
+  plugin-version:
+    value: ${{ steps.stage.outputs.plugin_version }}
+  plugin-sha:
+    value: ${{ steps.stage.outputs.plugin_sha }}
+  plugins-sha:
+    value: ${{ steps.stage.outputs.plugins_sha }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: YOAO-Labs/Plugin-SDK
+        path: Plugin-SDK
+        ref: ${{ inputs.plugin-sha || 'main' }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: YOAO-Labs/YOAO-Plugins
+        path: YOAO-Plugins
+        ref: ${{ inputs.plugins-sha || 'main' }}
+        persist-credentials: false
+        submodules: true
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - uses: astral-sh/setup-uv@v6
+      with:
+        version: "0.11.29"
+        enable-cache: false
+    - name: Verify dependencies and refresh locks
+      id: stage
+      shell: bash
+      env:
+        PREVIEW: ${{ inputs.preview }}
+      run: |
+        set -euo pipefail
+        python -m pip install packaging
+        args=()
+        if [[ "$PREVIEW" == true ]]; then
+          args+=(--preview)
+        fi
+        python YOAO/scripts/ci/sdk_stage.py --workspace . --wheels "$RUNNER_TEMP/sdk-wheels" "${args[@]}"

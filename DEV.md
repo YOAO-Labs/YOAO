@@ -81,6 +81,19 @@ uv run --locked python -m app.cli.build_point_cloud_lod /data/frame.pcd \
 
 测试隔离、模块定向用例及证据要求见[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
 
+## SDK 发布与依赖升级
+
+在 `YOAO` 仓的 Actions 中选择 **SDK rollout**。默认 `preview` 从当前提交和配套仓库构建 wheel，在临时工作区重算锁、检查插件目录并执行离线安装。不发布、不提交临时锁。跨仓联测可以指定配套 PR 的完整提交 SHA：
+
+```bash
+gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode=preview \
+  -f plugin_sha="$PLUGIN_SDK_SHA" -f plugins_sha="$PLUGINS_SHA"
+```
+
+`publish` 和 `refresh` 只能从 `dev` 手动运行，使用配套仓库的 `main`。前者依次调用两个仓库现有的 OIDC 发布流程，后者只接收已经发布的制品。两个模式都会校验正式制品并为有变化的下游仓库开 PR，不自动合并。应用候选验证要求 `packages/python-sdk/uv.lock` 已切换到 PyPI 正式 wheel。
+
+使用前配置受保护的 `sdk-rollout` 环境、GitHub App 和各发布环境。权限、重跑及只更新依赖的操作见[发布指南](https://yoao-labs.github.io/YOAO-Docs/dev/release#sdk-rollout)。
+
 ## PR 检查
 
 目标为 `dev` 或 `ci/**` 的 PR、`dev` 推送以及手动 `tier=pr` 均通过 `CI / Plan`（`scripts/ci/plan-ci.mjs`）按变更域选测，日常合入 `dev` 不再跑全量。规划器使用 `git diff --name-status -z --no-renames` 采集改动，跨域改名同时命中两端域；纯文档改动仅运行 `CI / Docs` 与文档子集 `CI / Lint`；未知路径、空 diff、无法解析基线或改动 CI 规则时保守回退至全部 PR 级作业。同一 PR 或 `dev` 有新推送时，GitHub 会取消旧运行。

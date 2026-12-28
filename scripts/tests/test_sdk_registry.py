@@ -1,0 +1,396 @@
+import base64
+from collections import Counter
+import hashlib
+from io import BytesIO
+import json
+import subprocess
+from urllib.error import HTTPError
+from urllib.request import HTTPSHandler
+from urllib.response import addinfourl
+
+import pytest
+
+import sdk_registry
+
+
+SDK = "repos/YOAO-Labs/YOAO"
+PLUGIN = "repos/YOAO-Labs/Plugin-SDK"
+SDK_SHA = "a" * 40
+PLUGIN_SHA = "b" * 40
+SDK_RELEASE = f"{SDK}/releases/tags/sdk-v1.2.3"
+PLUGIN_RELEASE = f"{PLUGIN}/releases/tags/v4.5.6"
+SDK_REF = f"{SDK}/git/ref/tags/sdk-v1.2.3"
+PLUGIN_REF = f"{PLUGIN}/git/ref/tags/v4.5.6"
+SDK_COMMIT = f"{SDK}/commits/refs/tags/sdk-v1.2.3"
+PLUGIN_COMMIT = f"{PLUGIN}/commits/refs/tags/v4.5.6"
+SDK_SUMS = f"{SDK}/releases/assets/10"
+PLUGIN_SUMS = f"{PLUGIN}/releases/assets/20"
+SDK_PYPI = "https://pypi.org/pypi/yoao-sdk/1.2.3/json"
+PLUGIN_PYPI = "https://pypi.org/pypi/yoao-plugin-sdk/4.5.6/json"
+NPM = "https://registry.npmjs.org/@yoao%2fplugin-sdk/4.5.6"
+TARBALL = "https://registry.npmjs.org/@yoao/plugin-sdk/-/plugin-sdk-4.5.6.tgz"
+SDK_WHEEL = "yoao_sdk-1.2.3-py3-none-any.whl"
+PLUGIN_WHEEL = "yoao_plugin_sdk-4.5.6-py3-none-any.whl"
+FILES = "https://files.pythonhosted.org/packages/ab/cd/1234/"
+DISPATCH = "/actions/workflows/sdk-publish.yml/dispatches"
+
+
+def release(tag, asset):
+    return {
+        "tag_name": tag,
+        "draft": False,
+        "prerelease": False,
+        "published_at": "2026-01-01T00:00:00Z",
+        "assets": [{"name": "SHA256SUMS", "id": asset, "state": "uploaded"}],
+    }
+
+
+def pypi(package, version, wheel, content):
+    return {
+        "info": {"name": package, "version": version, "yanked": False},
+        "urls": [
+            {
+                "filename": wheel,
+                "packagetype": "bdist_wheel",
+                "yanked": False,
+                "digests": {"sha256": hashlib.sha256(content).hexdigest()},
+                "url": FILES + wheel,
+            }
+        ],
+    }
+
+
+def checksum(content, name):
+    return f"{hashlib.sha256(content).hexdigest()}  {name}\n".encode()
+
+
+class Services:
+    def __init__(self, wheels):
+        self.wheels = wheels
+        self.reads = []
+        self.writes = []
+        self.missing = Counter()
+        self.delays = []
+        self.runs = {SDK + DISPATCH: 91041, PLUGIN + DISPATCH: 72811}
+        self.failed_run = None
+        integrity = base64.b64encode(hashlib.sha512(b"npm").digest()).decode()
+        self.data = {
+            SDK: {"visibility": "public", "default_branch": "dev"},
+            PLUGIN: {"visibility": "public", "default_branch": "main"},
+            SDK_RELEASE: release("sdk-v1.2.3", 10),
+            PLUGIN_RELEASE: release("v4.5.6", 20),
+            SDK_COMMIT: SDK_SHA.encode(),
+            PLUGIN_COMMIT: PLUGIN_SHA.encode(),
+            SDK_REF: {"object": {"type": "commit", "sha": SDK_SHA}},
+            PLUGIN_REF: {"object": {"type": "commit", "sha": PLUGIN_SHA}},
+            f"{SDK}/git/ref/heads/dev": {"object": {"type": "commit", "sha": SDK_SHA}},
+            f"{PLUGIN}/git/ref/heads/main": {
+                "object": {"type": "commit", "sha": PLUGIN_SHA}
+            },
+            SDK_SUMS: checksum(b"sdk", SDK_WHEEL),
+            PLUGIN_SUMS: checksum(b"plugin", PLUGIN_WHEEL)
+            + checksum(b"npm", "yoao-plugin-sdk-4.5.6.tgz"),
+            SDK_PYPI: pypi("yoao-sdk", "1.2.3", SDK_WHEEL, b"sdk"),
+            PLUGIN_PYPI: pypi("yoao-plugin-sdk", "4.5.6", PLUGIN_WHEEL, b"plugin"),
+            FILES + SDK_WHEEL: b"sdk",
+            FILES + PLUGIN_WHEEL: b"plugin",
+            NPM: {
+                "name": "@yoao/plugin-sdk",
+                "version": "4.5.6",
+                "dist": {"tarball": TARBALL, "integrity": f"sha512-{integrity}"},
+            },
+            TARBALL: b"npm",
+        }
+
+    def read(self, url):
+        self.reads.append(url)
+        if self.missing[url]:
+            self.missing[url] -= 1
+            raise HTTPError(url, 404, "missing", {}, None)
+        assert url in self.data, f"Unexpected network request: {url}"
+        data = self.data[url]
+        if isinstance(data, int):
+            raise HTTPError(url, data, "failed", {}, None)
+        return data if isinstance(data, bytes) else json.dumps(data).encode()
+
+    def https(self, url):
+        if self.data.get(url) == 302:
+            response = addinfourl(
+                BytesIO(), {"location": "https://other.invalid/"}, url, 302
+            )
+        else:
+            response = addinfourl(BytesIO(self.read(url)), {}, url, 200)
+        response.msg = "Fixture"
+        return response
+
+    def gh(self, command, **options):
+        if command[:3] == ["gh", "run", "watch"]:
+            run = int(command[3])
+            repo = command[command.index("--repo") + 1].removeprefix("github.com/")
+            assert "--exit-status" in command
+            self.writes.append(("watch", repo, run))
+            if self.failed_run == run and options.get("check"):
+                raise subprocess.CalledProcessError(1, command)
+            return subprocess.CompletedProcess(
+                command, 1 if self.failed_run == run else 0
+            )
+        assert command[:2] == ["gh", "api"]
+        endpoint = next(arg for arg in command if arg.startswith("repos/"))
+        if "POST" in command:
+            assert "X-GitHub-Api-Version: 2022-11-28" in command
+            assert "--input" in command and "-" in command
+            self.writes.append(("dispatch", endpoint, json.loads(options["input"])))
+            body = json.dumps({"workflow_run_id": self.runs[endpoint]}).encode()
+        else:
+            try:
+                body = self.read(endpoint)
+            except HTTPError as exc:
+                response = json.dumps({"status": str(exc.code)}).encode()
+                return subprocess.CompletedProcess(command, 1, response, b"API error")
+        return subprocess.CompletedProcess(command, 0, body, b"")
+
+    def run(self, *args):
+        return sdk_registry.main(
+            [
+                "--sdk-version",
+                "1.2.3",
+                "--sdk-sha",
+                SDK_SHA,
+                "--plugin-version",
+                "4.5.6",
+                "--plugin-sha",
+                PLUGIN_SHA,
+                "--wheels",
+                str(self.wheels),
+                *args,
+            ]
+        )
+
+
+@pytest.fixture
+def services(tmp_path, monkeypatch):
+    services = Services(tmp_path / "wheels")
+    monkeypatch.setenv("GH_TOKEN", "test-only")
+    monkeypatch.setattr(subprocess, "run", services.gh)
+    monkeypatch.setattr(
+        HTTPSHandler, "https_open", lambda self, req: services.https(req.full_url)
+    )
+    monkeypatch.setattr(sdk_registry.time, "sleep", services.delays.append)
+    return services
+
+
+@pytest.mark.parametrize("flags", [(), ("--publish",)])
+def test_existing_releases_supply_verified_registry_bytes_without_dispatch(
+    services, flags
+):
+    assert services.run(*flags) == 0
+    assert {p.name: p.read_bytes() for p in services.wheels.iterdir()} == {
+        SDK_WHEEL: b"sdk",
+        PLUGIN_WHEEL: b"plugin",
+    }
+    assert TARBALL in services.reads
+    assert services.writes == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("--sdk-version", "1.2.3rc1"),
+        ("--plugin-version", "04.5.6"),
+        ("--plugin-version", "4.5.6-dev"),
+        ("--sdk-sha", "dev"),
+        ("--plugin-sha", "g" * 40),
+        ("--pub",),
+    ],
+)
+def test_invalid_pair_fails_before_accessing_either_repository(services, arguments):
+    with pytest.raises(SystemExit) as error:
+        services.run(*arguments)
+    assert error.value.code == 2
+    assert not services.reads and not services.writes
+
+
+def test_default_never_creates_a_missing_release(services):
+    services.missing[SDK_RELEASE] = 1
+    assert services.run() == 1
+    assert not services.writes and PLUGIN not in services.reads
+
+
+def test_dispatches_in_order_and_waits_for_each_exact_run(services):
+    services.missing.update(
+        [SDK_RELEASE, SDK_REF, SDK_PYPI, PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM]
+    )
+    services.missing.update([SDK_RELEASE, NPM])
+    assert services.run("--publish") == 0
+    assert services.writes == [
+        (
+            "dispatch",
+            SDK + DISPATCH,
+            {
+                "ref": "dev",
+                "return_run_details": True,
+                "inputs": {
+                    "ref": SDK_SHA,
+                    "target": "pypi",
+                    "create_github_release": "true",
+                },
+            },
+        ),
+        ("watch", "YOAO-Labs/YOAO", 91041),
+        (
+            "dispatch",
+            PLUGIN + DISPATCH,
+            {
+                "ref": "main",
+                "return_run_details": True,
+                "inputs": {
+                    "ref": PLUGIN_SHA,
+                    "target": "pypi-and-npm",
+                    "publish_github_release": "true",
+                },
+            },
+        ),
+        ("watch", "YOAO-Labs/Plugin-SDK", 72811),
+    ]
+    assert services.delays
+    assert (services.wheels / PLUGIN_WHEEL).read_bytes() == b"plugin"
+
+
+def test_rolling_only_the_plugin_reuses_the_platform_release(services):
+    services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
+    assert services.run("--publish") == 0
+    assert [item[1] for item in services.writes] == [
+        PLUGIN + DISPATCH,
+        "YOAO-Labs/Plugin-SDK",
+    ]
+    assert (services.wheels / SDK_WHEEL).read_bytes() == b"sdk"
+
+
+def test_registry_propagation_timeout_never_redispatches(services):
+    services.missing.update([SDK_RELEASE, SDK_REF])
+    services.data[SDK_PYPI] = 404
+    assert services.run("--publish") == 1
+    assert services.delays and PLUGIN not in services.reads
+    assert [item[0] for item in services.writes] == ["dispatch", "watch"]
+
+
+@pytest.mark.parametrize("conflict", [SDK_REF, SDK_PYPI, PLUGIN_REF, PLUGIN_PYPI, NPM])
+def test_partial_publication_requires_reconciliation(services, conflict):
+    if conflict in (SDK_REF, SDK_PYPI):
+        services.missing.update([SDK_RELEASE, SDK_REF, SDK_PYPI])
+    else:
+        services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
+    services.missing[conflict] = 0
+    assert services.run("--publish") == 1
+    assert not services.writes and not list(services.wheels.iterdir())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["token", "head", "forbidden", "registry", "run-id", "watch", "tag", "wheel"],
+)
+def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
+    services.missing.update([SDK_RELEASE, SDK_REF, SDK_PYPI])
+    if failure == "token":
+        monkeypatch.delenv("GH_TOKEN")
+    elif failure == "head":
+        services.data[f"{SDK}/git/ref/heads/dev"]["object"]["sha"] = "d" * 40
+    elif failure == "forbidden":
+        services.missing[SDK_RELEASE] = 0
+        services.data[SDK_RELEASE] = 403
+    elif failure == "registry":
+        services.missing[SDK_PYPI] = 0
+        services.data[SDK_PYPI] = 500
+    elif failure == "run-id":
+        services.runs[SDK + DISPATCH] = None
+    elif failure == "watch":
+        services.failed_run = 91041
+    elif failure == "tag":
+        services.data[SDK_COMMIT] = b"d" * 40
+    else:
+        services.data[FILES + SDK_WHEEL] = b"wrong"
+    assert services.run("--publish") == 1
+    assert PLUGIN not in services.reads
+    assert not services.delays
+    assert not list(services.wheels.iterdir())
+    if failure in {"token", "head", "forbidden", "registry"}:
+        assert not services.writes
+
+
+@pytest.mark.parametrize("change", ["none", "diverged", "python", "js", "missing"])
+def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, change):
+    tagged = "d" * 40
+    services.data[PLUGIN_COMMIT] = tagged.encode()
+    services.data[f"{PLUGIN}/compare/{tagged}...{PLUGIN_SHA}?per_page=1"] = {
+        "merge_base_commit": {"sha": "e" * 40 if change == "diverged" else tagged}
+    }
+    for sha in (PLUGIN_SHA, tagged):
+        services.data[f"{PLUGIN}/contents/packages?ref={sha}"] = [
+            {
+                "name": name,
+                "type": "dir",
+                "sha": "e" * 40 if sha == tagged and change == name else "f" * 40,
+            }
+            for name in ("python", "js")
+            if change != "missing" or name != "js"
+        ]
+    assert services.run("--publish") == (0 if change == "none" else 1)
+    assert not services.writes
+
+
+@pytest.mark.parametrize(
+    "bad_metadata",
+    [
+        {"draft": True},
+        {"prerelease": True},
+        {"published_at": None},
+        {"tag_name": "v1.2.3"},
+        {"assets": []},
+    ],
+)
+def test_invalid_release_is_not_a_missing_release(services, bad_metadata):
+    services.data[SDK_RELEASE].update(bad_metadata)
+    assert services.run("--publish") == 1
+    assert not services.writes and PLUGIN not in services.reads
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "yanked",
+        "host",
+        "redirect",
+        "duplicate",
+        "wheel-digest",
+        "npm-url",
+        "npm-digest",
+        "npm-body",
+        "npm-sums",
+    ],
+)
+def test_registry_and_checksum_disagreement_exposes_neither_wheel(services, failure):
+    wheel = services.data[PLUGIN_PYPI]["urls"][0]
+    npm = services.data[NPM]["dist"]
+    if failure == "yanked":
+        wheel["yanked"] = True
+    elif failure == "host":
+        wheel["url"] = (
+            f"https://files.pythonhosted.org@other.invalid/packages/ab/{PLUGIN_WHEEL}"
+        )
+    elif failure == "redirect":
+        services.data[FILES + PLUGIN_WHEEL] = 302
+    elif failure == "duplicate":
+        services.data[PLUGIN_SUMS] += checksum(b"plugin", PLUGIN_WHEEL)
+    elif failure == "wheel-digest":
+        wheel["digests"]["sha256"] = "0" * 64
+    elif failure == "npm-url":
+        npm["tarball"] = TARBALL.replace("https://", "http://")
+    elif failure == "npm-digest":
+        npm["integrity"] = "sha512-wrong"
+    elif failure == "npm-body":
+        services.data[TARBALL] = b"different"
+    else:
+        services.data[PLUGIN_SUMS] = checksum(b"plugin", PLUGIN_WHEEL)
+    assert services.run("--publish") == 1
+    assert not services.writes and not services.delays
+    assert not list(services.wheels.iterdir())

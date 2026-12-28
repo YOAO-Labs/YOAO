@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
@@ -125,7 +126,34 @@ def verify_web_dist(dist_dir: Path, web_version: str) -> dict[str, Any]:
     }
 
 
+def verify_plugin_sdk_lock(project: Path) -> str:
+    metadata = tomllib.loads((project / "pyproject.toml").read_text())
+    sources = metadata.get("tool", {}).get("uv", {}).get("sources", {})
+    lock = tomllib.loads((project / "uv.lock").read_text())
+    packages = [p for p in lock["package"] if p["name"] == "yoao-plugin-sdk"]
+    if len(packages) != 1 or "yoao-plugin-sdk" in sources:
+        raise ValueError(
+            "Run SDK rollout before release: expected one public plugin SDK"
+        )
+    package = packages[0]
+    version = package["version"]
+    if (
+        not re.fullmatch(r"\d+\.\d+\.\d+", version)
+        or f"yoao-plugin-sdk[inference-runtime]=={version}"
+        not in metadata["dependency-groups"]["plugin-tests"]
+        or package["source"] != {"registry": "https://pypi.org/simple"}
+        or not any(
+            wheel["url"].startswith("https://files.pythonhosted.org/")
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", wheel["hash"])
+            for wheel in package.get("wheels", [])
+        )
+    ):
+        raise ValueError("Run SDK rollout before release: expected a stable PyPI wheel")
+    return version
+
+
 def verify_sdk_distribution(reports_dir: Path) -> dict[str, Any]:
+    plugin_sdk_version = verify_plugin_sdk_lock(ROOT / "packages/python-sdk")
     sdk_version, target_version = read_sdk_version_literals()
     proc = subprocess.run(
         [
@@ -190,6 +218,7 @@ def verify_sdk_distribution(reports_dir: Path) -> dict[str, Any]:
         "status": "passed" if not problems else "failed",
         "details": {
             "sdk_version": sdk_version,
+            "plugin_sdk_version": plugin_sdk_version,
             "platform_target_version": target_version,
             "wheel_name": wheel_name,
             "wheel_sha256": f"sha256:{wheel_sha}" if wheel_sha else "",
