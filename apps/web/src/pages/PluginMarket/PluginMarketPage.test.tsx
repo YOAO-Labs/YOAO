@@ -1,6 +1,6 @@
 import { transferableAbortController } from "node:util";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -227,6 +227,7 @@ describe("PluginMarketPage", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     document.getElementById("yoao-active-theme-plugin")?.remove();
   });
 
@@ -4712,6 +4713,67 @@ describe("PluginMarketPage", () => {
       ),
     );
   });
+
+  it.each(["during polling", "before the first poll", "on submission"])(
+    "replaces the retired instance row when a quick update finishes %s",
+    async (completion) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+      const list = vi
+        .mocked(adminInferencePluginsApi.list)
+        .mockResolvedValueOnce([buildInstallation("A", 1)])
+        .mockResolvedValue([buildInstallation("A", 1, "retired"), buildInstallation("B", 2)]);
+      const job =
+        completion === "on submission"
+          ? buildJob({ status: "succeeded", phase: "complete" })
+          : buildJob();
+      vi.spyOn(adminPluginDeploymentsApi, "applyUpdate").mockResolvedValue(job);
+      const current = buildStatus({ installation_id: "A", upstream_available_version: "2.0.0" });
+      const statuses = vi
+        .mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+        .mockResolvedValueOnce({ items: [current] });
+      if (completion === "during polling") {
+        statuses.mockResolvedValueOnce({
+          items: [{ ...current, active_job: { ...job, status: "running", trigger: "manual" } }],
+        });
+      }
+      statuses.mockResolvedValue({
+        items: [
+          buildStatus({
+            installation_id: "B",
+            supersedes_installation_id: "A",
+            installed_version: "2.0.0",
+            update_available: false,
+          }),
+        ],
+      });
+
+      renderMarket("/plugins?tab=instances");
+      const original = await screen.findByRole("row", { name: /RapidOCR A/ });
+      expect(original).toHaveTextContent("rapidocr · v1.0.0 · r1");
+      fireEvent.click(within(original).getByRole("button", { name: "一键更新：RapidOCR A" }));
+      if (completion === "during polling") {
+        expect(await screen.findByText("更新中")).toBeInTheDocument();
+        expect(list).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2600);
+        });
+      }
+
+      const successor = await screen.findByRole("row", { name: /RapidOCR B/ });
+      expect(successor).toHaveTextContent("rapidocr · v2.0.0 · r2");
+      expect(within(successor).getByRole("switch")).toBeChecked();
+      expect(screen.queryByRole("row", { name: /RapidOCR A/ })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+      expect(statuses).toHaveBeenCalledTimes(completion === "during polling" ? 3 : 2);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(pluginsApi.getCatalogStatus).toHaveBeenCalledTimes(2);
+      expect(adminPluginDeploymentsApi.getStatus).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("only offers direct source updates for checked official candidates on the instances table", async () => {
     useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));

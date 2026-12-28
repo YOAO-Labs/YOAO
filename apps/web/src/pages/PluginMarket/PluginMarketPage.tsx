@@ -1723,7 +1723,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     (!governanceDetailEntry || inferenceAdminQ.isFetching || inferenceAdminQ.isError)
       ? { installationId: inferenceDetailId, loading: inferenceAdminQ.isFetching }
       : null;
-  const refreshInferenceDetail = useCallback(() => {
+  const refreshInferenceCaches = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
@@ -1731,10 +1731,23 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const followInferenceSuccessor = useCallback(
     (installationId: string) => {
       patchUrl({ detail: `inference:${installationId}` });
-      refreshInferenceDetail();
+      refreshInferenceCaches();
     },
-    [patchUrl, refreshInferenceDetail],
+    [patchUrl, refreshInferenceCaches],
   );
+
+  const trackedUpdateJobIds = useRef(new Set<string>());
+  useEffect(() => {
+    const finished = trackedUpdateJobIds.current;
+    const active = new Set<string>();
+    for (const status of updateStatusByInstallationId.values()) {
+      if (!status.active_job || !isPluginUpdateJobActive(status)) continue;
+      active.add(status.active_job.id);
+      finished.delete(status.active_job.id);
+    }
+    trackedUpdateJobIds.current = active;
+    if (finished.size > 0) refreshInferenceCaches();
+  }, [refreshInferenceCaches, updateStatusByInstallationId]);
 
   const bindChannelItem = useMemo(
     () => (url.bind ? (userChannels.find((ch) => ch.channel_id === url.bind) ?? null) : null),
@@ -2876,6 +2889,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         confirm_strict_approval: false,
         defer_when_busy: true,
       });
+      trackedUpdateJobIds.current.add(job.id);
       queryClient.setQueryData<PluginUpdatesStatusListOut>(
         PLUGIN_UPDATES_STATUS_QUERY_KEY,
         (prev) => {
@@ -3334,7 +3348,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                       ? handleRequestRemoveUrlPlugin
                       : undefined
                   }
-                  onRefreshInferenceRuntime={refreshInferenceDetail}
+                  onRefreshInferenceRuntime={refreshInferenceCaches}
                   onRefreshRemotePlugin={
                     selectedPluginItem.category === "ui_theme" &&
                     selectedPluginItem.installedFromUrl &&
@@ -3417,7 +3431,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           patchUrl({ detail: "" });
         }}
         onSupersededInference={followInferenceSuccessor}
-        onRefreshInferenceDetail={refreshInferenceDetail}
+        onRefreshInferenceDetail={refreshInferenceCaches}
         focusUpdateSection={focusUpdateSection}
         onUpdateStatusChanged={() => {
           void queryClient.invalidateQueries({ queryKey: PLUGIN_UPDATES_STATUS_QUERY_KEY });
