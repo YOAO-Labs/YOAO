@@ -120,6 +120,8 @@ jobs:
         with:
           name: yoao-sdk-dist
           path: dist
+      - name: Remove non-distribution checksum file before PyPI upload
+        run: rm -f dist/SHA256SUMS
       - name: Publish yoao-sdk to TestPyPI via OIDC
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -141,6 +143,8 @@ jobs:
         with:
           name: yoao-sdk-dist
           path: dist
+      - name: Remove non-distribution checksum file before PyPI upload
+        run: rm -f dist/SHA256SUMS
       - name: Publish yoao-sdk to PyPI via OIDC
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
