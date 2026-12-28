@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import pytest
 
 import sdk_pr
@@ -62,12 +65,41 @@ def test_replay_reuses_branch_after_interrupted_creation(monkeypatch, existing):
         sdk_pr.propose("Plugin-SDK", "b" * 40, files, "0.21.0-0.2.0")
 
 
+def test_trainer_label_only_changes_lock_digests():
+    lock = "new lock\n"
+    old = "a" * 64
+    digest = hashlib.sha256(lock.encode()).hexdigest()
+    manifest = {
+        "extension": {
+            "lockfile_sha256": old,
+            "target_artifacts": [{"lockfile_sha256": old}],
+        }
+    }
+    label = json.dumps(manifest, separators=(",", ":"))
+    source = f"FROM base@sha256:{old}\nLABEL io.yoao.plugin.manifest='{label}'\n"
+    updated = label.replace(old, digest)
+    assert sdk_pr.trainer_dockerfile(source, updated, lock) == source.replace(
+        label, updated
+    )
+    with pytest.raises(ValueError):
+        sdk_pr.trainer_dockerfile(source, updated, "other lock")
+    with pytest.raises(ValueError):
+        sdk_pr.trainer_dockerfile(source, updated.replace("extension", "other"), lock)
+
+
 def test_rejects_generated_workflow_and_ignores_empty_update(monkeypatch):
     def unexpected_request(*args, **kwargs):
         pytest.fail("Unnecessary network access")
 
     monkeypatch.setattr(sdk_pr, "github", unexpected_request)
     assert sdk_pr.propose("YOAO", "a" * 40, {}, "0.21.0-0.2.0") is None
+    with pytest.raises(ValueError, match="Unexpected"):
+        sdk_pr.propose(
+            "YOAO-Plugins",
+            "a" * 40,
+            {"plugins/trainer/ultralytics-yolo/Dockerfile": "RUN unexpected"},
+            "0.21.0-0.2.0",
+        )
     with pytest.raises(ValueError, match="Unexpected"):
         sdk_pr.propose(
             "YOAO", "a" * 40, {".github/workflows/ci.yml": "bad"}, "0.21.0-0.2.0"

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from time import sleep
 import tomllib
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
@@ -199,6 +200,30 @@ def packages(path: Path) -> list[dict]:
         return tomllib.load(stream)["package"]
 
 
+def wait_for_public_wheels(requirements_file: Path) -> None:
+    command = [
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        sys.executable,
+        "--dry-run",
+        "--reinstall",
+        "--no-deps",
+        "--only-binary=:all:",
+        "-r",
+        requirements_file,
+    ]
+    for delay in (10, 20, 30, 60, 120, 180, 180):
+        result = subprocess.run(command)
+        if result.returncode != 1:
+            result.check_returncode()
+            return
+        print(f"Waiting {delay}s for the SDK wheels to appear on PyPI", flush=True)
+        sleep(delay)
+    subprocess.run(command, check=True)
+
+
 def lock_project(
     root: Path, pins: tuple[Pin, ...], plugin_tests: Pin | None = None
 ) -> None:
@@ -281,14 +306,17 @@ def update(
     for root, selected in projects.items():
         path = root / "pyproject.toml"
         updates[path] = pyproject(path, selected)
+    first_party = plugins / "scripts/first-party-requirements.lock"
     for path, selected in (
-        (plugins / "scripts/first-party-requirements.lock", (plugin, sdk)),
+        (first_party, (plugin, sdk)),
         (plugins / "scripts/plugin-sdk-requirements.lock", (plugin,)),
         (plugin_sdk / "scripts/protocol-requirements.lock", (sdk,)),
     ):
         updates[path] = requirements(path, selected)
     for path, text in updates.items():
         write_changed(path, text)
+    if not preview:
+        wait_for_public_wheels(first_party)
     for root, selected in projects.items():
         lock_project(root, selected, plugin if root == sdk_root else None)
         if root.parent.name == "trainer":
