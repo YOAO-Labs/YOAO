@@ -87,6 +87,35 @@ function existingDir(candidate: string): string | null {
   }
 }
 
+export function resolveDesktopResourcesDir(options: {
+  explicitArg?: string;
+  envValue?: string;
+  processResourcesPath?: string;
+  isPackaged: boolean;
+  platform?: NodeJS.Platform;
+}): string | undefined {
+  if (options.explicitArg && options.explicitArg.trim().length > 0) {
+    return options.explicitArg.trim();
+  }
+  if (options.envValue && options.envValue.trim().length > 0) {
+    return options.envValue.trim();
+  }
+  if (!options.processResourcesPath) {
+    return undefined;
+  }
+  if (options.isPackaged) {
+    return options.processResourcesPath;
+  }
+  const platform = options.platform ?? process.platform;
+  if (
+    existingFile(path.join(options.processResourcesPath, "release-metadata.json")) ||
+    existingFile(path.join(options.processResourcesPath, "bin", exeName("yoao-host", platform)))
+  ) {
+    return options.processResourcesPath;
+  }
+  return undefined;
+}
+
 export function resolveBundledHostBinary(options: {
   explicitArg?: string;
   envValue?: string;

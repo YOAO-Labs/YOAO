@@ -40,6 +40,7 @@ import {
   ensureBundledRuntimeConfig,
   initializeManagedPostgresIfNeeded,
   resolveBundledHostBinary,
+  resolveDesktopResourcesDir,
 } from "./runtimeBundle.js";
 import {
   buildStrictWebPreferences,
@@ -152,18 +153,21 @@ async function runDesktopMain(): Promise<void> {
     return;
   }
 
-  const resourcesDir =
-    parseArgValue("--resources-dir") ??
-    process.env.YOAO_DESKTOP_RESOURCES_DIR ??
-    (app.isPackaged ? process.resourcesPath : undefined);
+  const resourcesDir = resolveDesktopResourcesDir({
+    explicitArg: parseArgValue("--resources-dir"),
+    envValue: process.env.YOAO_DESKTOP_RESOURCES_DIR,
+    processResourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+  });
   const bundledRuntime = discoverBundledRuntime(resourcesDir);
 
   const explicitPlanPath = parseArgValue("--plan") ?? process.env.YOAO_DESKTOP_PLAN_PATH;
   const explicitConfigPath = parseArgValue("--config") ?? process.env.YOAO_DESKTOP_CONFIG_PATH;
   const userDataDir = app.getPath("userData");
-  const appInstallDir = app.isPackaged
-    ? path.dirname(app.getPath("exe"))
-    : path.resolve(__dirname, "..", "..");
+  const appInstallDir =
+    app.isPackaged || Boolean(resourcesDir)
+      ? path.dirname(app.getPath("exe"))
+      : path.resolve(__dirname, "..", "..");
 
   const appStateDir = path.join(userDataDir, "app-state");
   assertPersistedSchemaCompatible(appStateDir, APP_SUPPORTED_MAX_SCHEMA);

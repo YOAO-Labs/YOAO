@@ -9,6 +9,7 @@ import {
   ensureBundledRuntimeConfig,
   readBundledReleaseMetadata,
   resolveBundledHostBinary,
+  resolveDesktopResourcesDir,
   writePersistedDataSchemaVersion,
 } from "./runtimeBundle.js";
 
@@ -35,6 +36,45 @@ afterEach(() => {
 });
 
 describe("D4c bundled runtime discovery and startup bootstrap", () => {
+  it("resolves packaged resourcesDir even when Electron executable keeps default name (isPackaged=false)", () => {
+    const resourcesDir = makeTempDir("yoao-mac-res-");
+    expect(
+      resolveDesktopResourcesDir({
+        processResourcesPath: resourcesDir,
+        isPackaged: false,
+        platform: "darwin",
+      }),
+    ).toBeUndefined();
+
+    touch(path.join(resourcesDir, "bin", "yoao-host"));
+    expect(
+      resolveDesktopResourcesDir({
+        processResourcesPath: resourcesDir,
+        isPackaged: false,
+        platform: "darwin",
+      }),
+    ).toBe(resourcesDir);
+
+    const winRes = makeTempDir("yoao-win-res-");
+    touch(path.join(winRes, "release-metadata.json"), "{}");
+    expect(
+      resolveDesktopResourcesDir({
+        processResourcesPath: winRes,
+        isPackaged: false,
+        platform: "win32",
+      }),
+    ).toBe(winRes);
+
+    expect(
+      resolveDesktopResourcesDir({
+        explicitArg: "/explicit/res",
+        envValue: "/env/res",
+        processResourcesPath: resourcesDir,
+        isPackaged: true,
+      }),
+    ).toBe("/explicit/res");
+  });
+
   it("resolves bundled yoao-host binary by platform while honoring explicit overrides", () => {
     const resourcesDir = makeTempDir("yoao-res-");
     touch(path.join(resourcesDir, "bin", "yoao-host"));

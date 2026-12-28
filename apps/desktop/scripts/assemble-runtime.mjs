@@ -351,7 +351,11 @@ try {
     } else if (platform === "win32") {
       colocateWindowsDlls({
         targetDir: pgBinDst,
-        searchDirs: [path.join(pgPrefix, "bin"), path.join(pgPrefix, "lib")],
+        searchDirs: [
+          path.join(pgPrefix, "bin"),
+          path.join(pgPrefix, "lib"),
+          path.resolve(pgPrefix, ".."),
+        ],
       });
     }
 
@@ -610,7 +614,10 @@ try {
           pluginLoaderRpath: "@loader_path",
         });
       } else if (platform === "win32") {
-        colocateWindowsDlls({ targetDir: mediaLibDir, searchDirs: [vipsSrcDir] });
+        colocateWindowsDlls({
+          targetDir: mediaLibDir,
+          searchDirs: [vipsSrcDir, path.resolve(vipsSrcDir, "..", "..")],
+        });
       }
       if (!vReloc.ok) {
         blockers.push(
@@ -873,7 +880,8 @@ try {
       [
         "-I",
         "-c",
-        `import sys; sys.path.insert(0, ${JSON.stringify(appDst)}); ` +
+        `import os, sys; sys.path.insert(0, ${JSON.stringify(appDst)}); ` +
+          `hasattr(os, "add_dll_directory") and os.path.isdir(${JSON.stringify(mediaLibDir)}) and os.add_dll_directory(${JSON.stringify(mediaLibDir)}); ` +
           `assert sys.prefix.startswith(${JSON.stringify(path.resolve(pyDstRoot))}), f"prefix leaked: {sys.prefix}"; ` +
           "import app.assembly.runtime_manifest, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
           "img = pyvips.Image.black(8, 8, bands=3); " +
