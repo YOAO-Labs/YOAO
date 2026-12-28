@@ -854,7 +854,7 @@ requires-dist = [
 provides-extras = ["protocol", "cli", "plugins", "streams", "tui", "test"]
 
 [package.metadata.requires-dev]
-plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], url = "https://github.com/YOAO-Labs/Plugin-SDK/archive/920ea2bfd781868935b63c26374699a75cc18e66.tar.gz", subdirectory = "packages/python" }]
+plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], url = "https://github.com/YOAO-Labs/Plugin-SDK/archive/168815600ce007037b602caabd1a19fc9f9640af.tar.gz", subdirectory = "packages/python" }]
 
 [[package]]
 name = "yoao-server-core"

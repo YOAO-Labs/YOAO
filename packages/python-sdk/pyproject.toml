@@ -65,7 +65,7 @@ version = { attr = "yoao._version.__version__" }
 plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.2.0"]
 
 [tool.uv.sources]
-yoao-plugin-sdk = { url = "https://github.com/YOAO-Labs/Plugin-SDK/archive/920ea2bfd781868935b63c26374699a75cc18e66.tar.gz", subdirectory = "packages/python" }
+yoao-plugin-sdk = { url = "https://github.com/YOAO-Labs/Plugin-SDK/archive/168815600ce007037b602caabd1a19fc9f9640af.tar.gz", subdirectory = "packages/python" }
 
 [tool.uv]
 cache-keys = [

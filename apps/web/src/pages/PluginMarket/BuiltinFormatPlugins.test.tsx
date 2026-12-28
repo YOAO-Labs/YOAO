@@ -224,6 +224,10 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
     vi.spyOn(adminTrainerPluginsApi, "list").mockResolvedValue([]);
     vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue(makeBuiltinAdminRecords());
     vi.spyOn(notificationChannelsApi, "listAdmin").mockResolvedValue([]);
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [],
+      checked_at: null,
+    });
     vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
       available: false,
       reason: "offline",
