@@ -510,21 +510,22 @@ test.describe("project-scoped employee roles", () => {
       timeout: 20_000,
     });
 
-    await expect(page.getByText(names.a, { exact: true })).toBeVisible({
+    const main = page.getByRole("main");
+    await expect(main.getByText(names.a, { exact: true }).first()).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByText(names.d, { exact: true })).toBeVisible();
-    await expect(page.getByText(names.b, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(names.c, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.d, { exact: true }).first()).toBeVisible();
+    await expect(main.getByText(names.b, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.c, { exact: true })).toHaveCount(0);
 
     await page.locator('a[data-sidebar="menu-sub-button"][href="/dashboard?mode=review"]').click();
     await expect(page).toHaveURL(/\/dashboard\?mode=review/);
-    await expect(page.getByText(names.b, { exact: true })).toBeVisible({
+    await expect(main.getByText(names.b, { exact: true }).first()).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByText(names.a, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(names.d, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(names.c, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.a, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.d, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.c, { exact: true })).toHaveCount(0);
   });
 
   test("viewer project entry reaches the read-only data manager", async ({ page, seed }) => {
