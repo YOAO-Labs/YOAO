@@ -520,12 +520,12 @@ test.describe("project-scoped employee roles", () => {
 
     await page.locator('a[data-sidebar="menu-sub-button"][href="/dashboard?mode=review"]').click();
     await expect(page).toHaveURL(/\/dashboard\?mode=review/);
-    await expect(main.getByText(names.b, { exact: true }).first()).toBeVisible({
+    await expect(main.getByText(names.b).first()).toBeVisible({
       timeout: 20_000,
     });
-    await expect(main.getByText(names.a, { exact: true })).toHaveCount(0);
-    await expect(main.getByText(names.d, { exact: true })).toHaveCount(0);
-    await expect(main.getByText(names.c, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.a)).toHaveCount(0);
+    await expect(main.getByText(names.d)).toHaveCount(0);
+    await expect(main.getByText(names.c)).toHaveCount(0);
   });
 
   test("viewer project entry reaches the read-only data manager", async ({ page, seed }) => {
