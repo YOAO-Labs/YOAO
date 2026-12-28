@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -878,6 +879,20 @@ def stage_rapidocr_managed_context(
         _build_wheel(plugin_sdk_source_dir, wheels_dir, on_log)
     _build_wheel(source_dir, wheels_dir, on_log)
 
+    injected_wheels = [w.name.lower() for w in wheels_dir.glob("*.whl")]
+    pypi_first_party: list[str] = []
+    if not any(name.startswith("yoao_sdk-") for name in injected_wheels):
+        pypi_first_party.append("yoao-sdk[protocol]>=0.20.0,<0.21")
+    if not any(name.startswith("yoao_plugin_sdk-") for name in injected_wheels):
+        pypi_first_party.append("yoao-plugin-sdk[inference-runtime]>=0.1.0,<0.2")
+    pypi_install_line = (
+        "RUN python3 -m pip install --no-cache-dir "
+        + " ".join(f"'{spec}'" for spec in pypi_first_party)
+        + "\n"
+        if pypi_first_party
+        else ""
+    )
+
     meta = _extract_rapidocr_metadata(source_dir, device)
     (staging_dir / "assets.json").write_text(meta["assets_json"], encoding="utf-8")
     (staging_dir / "prepare_assets.py").write_text(
@@ -936,13 +951,13 @@ def stage_rapidocr_managed_context(
     chosen_base = (base_image or "").strip()
     if not chosen_base:
         if device == "cuda":
-            candidate = "127.0.0.1:5050/aap/rapidocr:stage-d-07-driver-cuda"
-            if _docker_image_exists(candidate):
-                chosen_base = candidate
-                use_layered_cuda = True
+            env_cuda_base = os.environ.get("YOAO_RAPIDOCR_CUDA_BASE_IMAGE", "").strip()
+            if env_cuda_base:
+                chosen_base = env_cuda_base
+                if "stage-d" in chosen_base or "rapidocr" in chosen_base:
+                    use_layered_cuda = True
             else:
-                chosen_base = "172.26.1.23:5050/aap/rapidocr:stage-d-07-driver-cuda"
-                use_layered_cuda = True
+                chosen_base = "python:3.11-slim"
         else:
             chosen_base = "python:3.11-slim"
     elif "stage-d" in chosen_base or "rapidocr" in chosen_base:
@@ -975,6 +990,7 @@ def stage_rapidocr_managed_context(
             "        aap-backend-runtime aap-lifecycle-contract aap-protocol-v2 aap-task-contract rapidocr-backend || true \\\n"
             "    && rm -rf /app/scripts\n\n"
             "COPY wheels/ /tmp/wheels/\n"
+            f"{pypi_install_line}"
             "RUN python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \\\n"
             "    && rm -rf /tmp/wheels\n\n"
             "COPY assets.json /app/assets.json\n"
@@ -1007,6 +1023,7 @@ def stage_rapidocr_managed_context(
             f"COPY {req_file} /tmp/{req_file}\n"
             f"RUN python3 -m pip install --no-cache-dir -r /tmp/{req_file} && rm -f /tmp/{req_file}\n"
             "COPY wheels/ /tmp/wheels/\n"
+            f"{pypi_install_line}"
             "RUN python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl && rm -rf /tmp/wheels\n"
             "COPY assets.json /app/assets.json\n"
             "COPY prepare_assets.py /app/prepare_assets.py\n"

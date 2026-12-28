@@ -763,7 +763,7 @@ try {
       platform === "win32"
         ? path.join(repoRoot, "apps", "api", ".venv", "Lib", "site-packages")
         : path.join(repoRoot, "apps", "api", ".venv", "lib", "python3.12", "site-packages");
-    for (const pkgName of ["yoao_native", "yoao_plugin_sdk"]) {
+    for (const pkgName of ["yoao_native"]) {
       const srcPkg = path.join(existingVenvSite, pkgName);
       if (fs.existsSync(srcPkg) && !fs.existsSync(path.join(sitePkgs, pkgName))) {
         copyTree(srcPkg, path.join(sitePkgs, pkgName));

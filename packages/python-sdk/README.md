@@ -23,17 +23,17 @@ yoao --version  # yoao <sdk-version>@platform<platform-target-version>
 
 ## 安装
 
-目前 PyPI 的 `yoao-sdk` 名称查询返回 404；这不表示名称已保留，也不表示已公开发布。
-以下从本地构建并校验的 wheel 安装，依赖须来自可信的已配置索引或 wheelhouse。
-将路径替换为实际构建的绝对路径；不需要从源码目录运行：
+直接从 PyPI 安装（按需选择 extras）：
 
 ```bash
-python -m pip install /absolute/path/yoao_sdk-0.20.0-py3-none-any.whl
-python -m pip install 'yoao-sdk[cli] @ file:///absolute/path/yoao_sdk-0.20.0-py3-none-any.whl'
-python -m pip install 'yoao-sdk[tui] @ file:///absolute/path/yoao_sdk-0.20.0-py3-none-any.whl'
-python -m pip install 'yoao-sdk[plugins] @ file:///absolute/path/yoao_sdk-0.20.0-py3-none-any.whl'
-python -m pip install 'yoao-sdk[protocol] @ file:///absolute/path/yoao_sdk-0.20.0-py3-none-any.whl'
+python -m pip install yoao-sdk
+python -m pip install 'yoao-sdk[cli]'
+python -m pip install 'yoao-sdk[tui]'
+python -m pip install 'yoao-sdk[plugins]'
+python -m pip install 'yoao-sdk[protocol]'
 ```
+
+离线或自建场景也可改为指向本地构建并校验后的 wheel 路径安装。
 
 核心支持 Python `>=3.10`，内置平台客户端与五组便携协议契约（`yoao_task_contract`、`yoao_lifecycle_contract`、`yoao_inference_contract`、`yoao_protocol_v2`、`yoao_training_contract`，并保留 `training_contract` 兼容别名供既有插件平滑过渡），仅依赖 httpx 与 pydantic（Python 3.10 额外引入纯 Python 的 `tomli`）。CLI、TUI、本机插件部署与协议运行时（`[protocol]`：FastAPI / cryptography / PyJWT）按需选装，不再要求单独安装 5 个独立的 `yoao-*-contract` 发行包。
 
@@ -400,7 +400,7 @@ yoao --error-format json learning runs create --project "$PROJECT_ID" --body - -
 
 ## 测试
 
-从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本从官方发布获取固定版本的插件 wheel，校验清单及 wheel 的 SHA-256，并将制品缓存在 `.artifacts/python/plugin-sdk/`。
+从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本会构建当前 `yoao-sdk` sdist/wheel，并从 PyPI 安装 `packages/python-sdk/pyproject.toml` 锁定的 `yoao-plugin-sdk` 运行时验证跨包兼容性。
 
 ```bash
 python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"

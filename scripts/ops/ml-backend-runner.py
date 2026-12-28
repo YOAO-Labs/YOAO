@@ -37,13 +37,11 @@ CODE_PROBE = """import ast,hashlib,importlib.util,json,pathlib
 main=pathlib.Path(importlib.util.find_spec('main').origin)
 t=ast.parse(main.read_text())
 sdk=any(isinstance(n,ast.ImportFrom) and n.module in {'yoao_plugin_sdk.inference.runtime','yoao_plugin_sdk.inference.runtime.gpu_lifecycle'} and any(a.name=='ManagedGpuLifecycle' for a in n.names) for n in ast.walk(t))
-shared=any(isinstance(n,ast.ImportFrom) and n.module=='yoao_backend_runtime.gpu_lifecycle' for n in ast.walk(t))
-local=any(isinstance(n,ast.ImportFrom) and n.module=='gpu_lifecycle' for n in ast.walk(t))
-mod='yoao_plugin_sdk.inference.runtime.gpu_lifecycle' if sdk else ('yoao_backend_runtime.gpu_lifecycle' if shared else ('gpu_lifecycle' if local else None))
+mod='yoao_plugin_sdk.inference.runtime.gpu_lifecycle' if sdk else None
 if not mod: raise RuntimeError('Unsupported lifecycle module in selected image')
 spec=importlib.util.find_spec(mod)
 if spec is None or not spec.origin: raise RuntimeError('Unsupported lifecycle module in selected image')
-shutdown=any(isinstance(n,ast.Await) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Attribute) and n.value.func.attr=='shutdown' and ((sdk and isinstance(n.value.func.value,ast.Attribute) and isinstance(n.value.func.value.value,ast.Name) and n.value.func.value.value.id=='runtime' and n.value.func.value.attr=='gpu_lifecycle') or (not sdk and isinstance(n.value.func.value,ast.Name) and n.value.func.value.id=='_gpu_lifecycle')) for n in ast.walk(t))
+shutdown=any(isinstance(n,ast.Await) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Attribute) and n.value.func.attr=='shutdown' and isinstance(n.value.func.value,ast.Attribute) and isinstance(n.value.func.value.value,ast.Name) and n.value.func.value.value.id=='runtime' and n.value.func.value.attr=='gpu_lifecycle' for n in ast.walk(t))
 lifecycle=pathlib.Path(spec.origin)
 result={'shutdown':shutdown,'lifecycle_sha256':hashlib.sha256(lifecycle.read_bytes()).hexdigest()}
 """

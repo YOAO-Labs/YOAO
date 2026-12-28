@@ -20,4 +20,4 @@
 ## 3. 共享配置
 
 - `packages/ruff.toml`：共享内部包使用的 Ruff 配置入口（继承仓库根配置）。
-- 外部插件运行时 `yoao-plugin-sdk` 的固定发布清单与 SHA-256 由 `scripts/ci/fetch-python-artifacts.py` 与 `packages/python-sdk/uv.lock` 维护。
+- 外部插件运行时 `yoao-plugin-sdk` 直接从 PyPI 解析，版本与哈希由 `packages/python-sdk/pyproject.toml` 与 `packages/python-sdk/uv.lock` 锁定维护。

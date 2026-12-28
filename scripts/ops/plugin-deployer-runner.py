@@ -12179,17 +12179,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--sdk-source-dir",
         default=None,
-        help="Optional path to platform packages/python-sdk for fresh yoao_sdk wheel injection",
+        help="Optional local packages/python-sdk override for yoao-sdk (defaults to PyPI)",
     )
     parser.add_argument(
         "--plugin-sdk-source-dir",
         default=None,
-        help="Optional path to Plugin-SDK packages/python for fresh yoao_plugin_sdk wheel injection",
+        help="Optional local Plugin-SDK packages/python override for yoao-plugin-sdk (defaults to PyPI)",
     )
     parser.add_argument(
         "--sdk-wheels-dir",
         default=None,
-        help="Optional directory containing pre-built first-party wheels for image builds",
+        help="Optional directory of pre-built first-party wheels to override PyPI packages",
     )
     parser.add_argument(
         "--acknowledge-job",

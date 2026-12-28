@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import uuid
@@ -132,6 +134,24 @@ elif op == "render_export":
 """
 
 
+def _resolve_js_sdk_cmd() -> list[str] | None:
+    if JS_CLI.is_file():
+        return ["node", str(JS_CLI)]
+    installed = shutil.which("yoao-plugin-sdk")
+    return [installed] if installed else None
+
+
+def _resolve_py_sdk_run() -> tuple[list[str], dict[str, str]] | None:
+    if PY_SDK_SRC.is_dir():
+        return (
+            [sys.executable, "-m", "yoao_plugin_sdk.cli"],
+            {**os.environ, "PYTHONPATH": str(PY_SDK_SRC)},
+        )
+    if importlib.util.find_spec("yoao_plugin_sdk") is not None:
+        return ([sys.executable, "-m", "yoao_plugin_sdk.cli"], dict(os.environ))
+    return None
+
+
 def test_js_python_api_manifest_parity_and_legacy_protocol_rejection(tmp_path: Path):
     """JS SDK, Python SDK, and Core API accept identical stdio-v1 manifest and reject v1/v2."""
     valid = _valid_manifest()
@@ -142,22 +162,25 @@ def test_js_python_api_manifest_parity_and_legacy_protocol_rejection(tmp_path: P
     assert parsed.protocol_version == FORMAT_ADAPTER_PROTOCOL_STDIO_V1
     assert parsed.resource is None
 
-    if JS_CLI.is_file():
+    js_cmd = _resolve_js_sdk_cmd()
+    py_run = _resolve_py_sdk_run()
+
+    if js_cmd is not None:
         js_ok = subprocess.run(
-            ["node", str(JS_CLI), "validate", str(valid_path)],
+            [*js_cmd, "validate", str(valid_path)],
             capture_output=True,
             text=True,
             check=False,
         )
         assert js_ok.returncode == 0, js_ok.stdout + js_ok.stderr
 
-    if PY_SDK_SRC.is_dir():
-        env = {**os.environ, "PYTHONPATH": str(PY_SDK_SRC)}
+    if py_run is not None:
+        py_cmd, py_env = py_run
         py_ok = subprocess.run(
-            [sys.executable, "-m", "yoao_plugin_sdk.cli", "validate", str(valid_path)],
+            [*py_cmd, "validate", str(valid_path)],
             capture_output=True,
             text=True,
-            env=env,
+            env=py_env,
             check=False,
         )
         assert py_ok.returncode == 0, py_ok.stdout + py_ok.stderr
@@ -179,27 +202,21 @@ def test_js_python_api_manifest_parity_and_legacy_protocol_rejection(tmp_path: P
             FormatAdapterManifestV1.model_validate(bad)
         bad_path = tmp_path / f"bad_{idx}.json"
         bad_path.write_text(json.dumps(bad), encoding="utf-8")
-        if JS_CLI.is_file():
+        if js_cmd is not None:
             js_bad = subprocess.run(
-                ["node", str(JS_CLI), "validate", str(bad_path)],
+                [*js_cmd, "validate", str(bad_path)],
                 capture_output=True,
                 text=True,
                 check=False,
             )
             assert js_bad.returncode != 0, f"JS SDK unexpectedly accepted case {idx}"
-        if PY_SDK_SRC.is_dir():
-            env = {**os.environ, "PYTHONPATH": str(PY_SDK_SRC)}
+        if py_run is not None:
+            py_cmd, py_env = py_run
             py_bad = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "yoao_plugin_sdk.cli",
-                    "validate",
-                    str(bad_path),
-                ],
+                [*py_cmd, "validate", str(bad_path)],
                 capture_output=True,
                 text=True,
-                env=env,
+                env=py_env,
                 check=False,
             )
             assert py_bad.returncode != 0, (

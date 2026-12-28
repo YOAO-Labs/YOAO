@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import plugin_image_recipes
 from plugin_image_recipes import _extract_rapidocr_metadata
 
 
@@ -143,3 +144,40 @@ _NOTICE = "https://example.test/notice"
             "sha256": "d" * 64,
         },
     ]
+
+
+def test_stage_rapidocr_managed_context_installs_sdk_from_pypi_by_default(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source_dir = tmp_path / "rapidocr"
+    source_dir.mkdir()
+    _write_fake_catalog(source_dir)
+    (source_dir / "download_models.py").write_text(
+        f'MANIFEST = [("v5", "det", "https://example.test/det.onnx", "{"a" * 64}")]\n',
+        encoding="utf-8",
+    )
+    (source_dir / "pretrained_manifest.py").write_text(
+        f'_COVERED = {{"{"a" * 64}"}}\n_NOTICE = "https://example.test/notice"\n',
+        encoding="utf-8",
+    )
+    (source_dir / "requirements-gpu.txt").write_text(
+        "onnxruntime-gpu\n", encoding="utf-8"
+    )
+    monkeypatch.delenv("YOAO_RAPIDOCR_CUDA_BASE_IMAGE", raising=False)
+    monkeypatch.setattr(
+        plugin_image_recipes,
+        "_build_wheel",
+        lambda src, out_dir, _log=None: (
+            out_dir / f"{src.name}-0.1.0-py3-none-any.whl"
+        ).write_bytes(b"whl"),
+    )
+
+    staging_dir = tmp_path / "staging"
+    _, dockerfile_path, _, _ = plugin_image_recipes.stage_rapidocr_managed_context(
+        source_dir, staging_dir, device="cuda"
+    )
+    dockerfile = dockerfile_path.read_text(encoding="utf-8")
+    assert "FROM python:3.11-slim" in dockerfile
+    assert "172.26.1.23" not in dockerfile
+    assert "yoao-sdk[protocol]" in dockerfile
+    assert "yoao-plugin-sdk[inference-runtime]" in dockerfile

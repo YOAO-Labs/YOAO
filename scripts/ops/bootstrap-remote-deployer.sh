@@ -111,9 +111,9 @@ fi
 if [[ -n "${SDK_SPEC}" ]]; then
   "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SDK_SPEC}"
 elif [[ -d "${SCRIPT_DIR}/../../packages/python-sdk" ]]; then
-  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SCRIPT_DIR}/../../packages/python-sdk"
+  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SCRIPT_DIR}/../../packages/python-sdk[protocol]"
 else
-  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade httpx pydantic
+  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade 'yoao-sdk[protocol]'
 fi
 
 "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" 'paramiko>=3.5.1'
