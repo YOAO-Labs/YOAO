@@ -223,6 +223,7 @@ function InstallationUpdates({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const status = view.kind === "current" ? view.status : null;
+  const displayedTrackedRef = trackedRefDirty ? trackedRefDraft : (status?.tracked_image_ref ?? "");
   const uv = status?.execution_mode === "uv_venv";
   const sourceApprovalRequired = status && needsSourceApproval(status);
   const sourceApproved = !!sourceApprovalRequired && status === approvedSource;
@@ -362,11 +363,11 @@ function InstallationUpdates({
     setAction("policy");
     setErrorMsg(null);
     setNotice(null);
-    const trimmed = trackedRefDraft.trim();
+    const trimmed = displayedTrackedRef.trim();
     try {
       const updated = await adminPluginDeploymentsApi.setUpdatePolicy(installationId, {
         policy: status.policy,
-        tracked_image_ref: trimmed || null,
+        tracked_image_ref: trimmed,
       });
       setTrackedRefDirty(false);
       if (trimmed) {
@@ -444,7 +445,6 @@ function InstallationUpdates({
   const policyHintId = `${idPrefix}-policy-hint`;
   const trackedRefInputId = `${idPrefix}-tracked-image-ref`;
   const trackedRefHintId = `${idPrefix}-tracked-image-hint`;
-  const displayedTrackedRef = trackedRefDirty ? trackedRefDraft : (status?.tracked_image_ref ?? "");
   const suggestedTrackedRef = suggestTrackedImageRef(
     status?.installed_digest,
     status?.tracked_image_ref,

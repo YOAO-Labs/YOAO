@@ -106,6 +106,57 @@ describe("InferenceUpdateSection", () => {
     expect(screen.getByText("开发版跟踪策略不自动执行更新")).toBeTruthy();
   });
 
+  it("clears an existing tracked image reference without checking the old repository", async () => {
+    const user = userEvent.setup();
+    const ref = "registry.example.com/rapidocr:latest";
+    const status = buildStatus({ policy: "follow_dev", tracked_image_ref: ref });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.setUpdatePolicy).mockResolvedValueOnce({
+      ...status,
+      tracked_image_ref: null,
+    });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+
+    const input = await screen.findByRole("textbox", { name: /跟踪镜像引用/ });
+    expect(input).toHaveValue(ref);
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "保存并检查" }));
+
+    expect(adminPluginDeploymentsApi.setUpdatePolicy).toHaveBeenCalledWith("inst-1111", {
+      policy: "follow_dev",
+      tracked_image_ref: "",
+    });
+    expect(adminPluginDeploymentsApi.checkUpstreamUpdates).not.toHaveBeenCalled();
+    expect(input).toHaveValue("");
+  });
+
+  it("checks the displayed tracked image reference when saved without edits", async () => {
+    const user = userEvent.setup();
+    const status = buildStatus({ tracked_image_ref: "registry.example.com/rapidocr:latest" });
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.setUpdatePolicy).mockResolvedValueOnce(status);
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockResolvedValueOnce({
+      items: [status],
+    });
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    await user.click(await screen.findByRole("button", { name: "保存并检查" }));
+
+    expect(adminPluginDeploymentsApi.setUpdatePolicy).toHaveBeenCalledWith("inst-1111", {
+      policy: "notify_only",
+      tracked_image_ref: "registry.example.com/rapidocr:latest",
+    });
+    expect(adminPluginDeploymentsApi.checkUpstreamUpdates).toHaveBeenCalledWith({
+      installation_id: "inst-1111",
+      sync_catalog: false,
+    });
+  });
+
   it("gates apply behind interruption, permission, incompatibility, and strict approval confirmations", async () => {
     vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
       items: [
