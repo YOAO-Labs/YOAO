@@ -350,6 +350,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 修复 Windows 个人桌面版自包含整包无法零参数离线拉起及静默卸载挂起的问题：补齐随包 PostgreSQL 16 `share` 目录与构筑期 `initdb` 校验、CI `TrackEval` 子模块检出、随包 `yoao_native` 编译与孤立 Python 路径映射（`yoao_runtime_app.pth`）、Windows 运行时 `YOAO_LIBVIPS_DIR` 加载与 `os.add_dll_directory` 句柄保活、`GarnetServer.exe` 子目录探测、`pg_ctl` 管道句柄防卡死与重启保留 `desktop.env` 凭据键；将 Windows 默认应用数据目录对齐至 `%LOCALAPPDATA%\YOAO Personal`；在普通桌面用户（Medium IL）无权创建 WindowStation 时改在当前站创建隔离私有桌面并按需授权 `S-1-9-1498366287-1` 只读执行权限；为 NSIS 卸载确认框补充 `/SD IDNO` 以确保静默卸载默认保留用户数据与授权原图。
 - 修复个人桌面版前端未在挂载前完成 `yoao-asset://` 桌面资产能力握手、TIFF 回退 Worker 缺少授权同步与迟到能力重同步、3D 点云清单元数据未校验桌面 `yoao-asset://` LOD 路径，以及已具备八叉树 LOD 时仍经 Python API 预取完整原始点云文件的问题，并将测试用资产夹具参数严格限定在未打包 `--smoke-check` 模式。
 - 修复 Windows 个人桌面版非管理员标准用户在只读运行时目录（通过有序原始 ACE 核验已具备 `ALL APPLICATION PACKAGES` 目录及继承读取执行权限且无拒绝或条件项）或无权创建 WindowStation 的会话中启动 AppContainer 格式适配器沙箱失败的问题，同时在交互式会话下严格禁止回退继承宿主桌面。
 - 修复 Windows 媒体工作进程在受限内存 Job Object 中读取小文件时因按最大上限预分配缓冲区引发 `MemoryError` 的问题，并补齐 Windows/macOS 系统 sRGB ICC 色彩配置文件定位与桌面 `storage-gateway` 角色凭据读取。
