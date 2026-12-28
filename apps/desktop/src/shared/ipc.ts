@@ -1,4 +1,6 @@
 export const IPC_CHANNELS = {
+  rustfsSetup: "yoao:rustfs:setup",
+  rustfsProgress: "yoao:rustfs:progress",
   consumeBootstrapToken: "yoao:session:consume-bootstrap",
   getStartupState: "yoao:startup:get-state",
   retryStartup: "yoao:startup:retry",

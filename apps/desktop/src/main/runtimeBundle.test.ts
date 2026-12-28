@@ -134,19 +134,24 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
     touch(path.join(resourcesDir, "runtime", "media", "bin", "ffmpeg"));
     touch(path.join(resourcesDir, "runtime", "media", "bin", "ffprobe"));
     touch(path.join(resourcesDir, "runtime", "infra", "postgres", "bin", "postgres"));
-    touch(path.join(resourcesDir, "runtime", "infra", "rustfs", "rustfs"));
+    const installed = path.join(userDataDir, "runtime", "rustfs", "rustfs");
+    touch(installed);
     touch(path.join(resourcesDir, "runtime", "infra", "queue", "valkey-server"));
     touch(path.join(resourcesDir, "runtime", "ops", "yoao-host.py"));
 
     const discovered = discoverBundledRuntime(resourcesDir, "linux");
     expect(discovered).not.toBeNull();
-    expect(discovered!.isCompleteManagedRuntime).toBe(true);
+    expect(discovered!.hasManagedRuntime).toBe(true);
     expect(discovered!.iccProfilePath).toBe(
       path.join(resourcesDir, "assets", "icc", "sRGB-CC0.icc"),
     );
 
+    expect(discovered!.rustfsBinary).toBeNull();
+    expect(() => ensureBundledRuntimeConfig({ runtime: discovered!, appDir, userDataDir })).toThrow(
+      "RustFS",
+    );
     const bootstrapped = ensureBundledRuntimeConfig({
-      runtime: discovered!,
+      runtime: { ...discovered!, rustfsBinary: installed },
       appDir,
       userDataDir,
     });
@@ -165,6 +170,7 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
         runtime_mode: string;
         spa_dist_dir: string;
         queue_bin: string;
+        s3_bin: string;
       };
     };
     expect(cfg.schema_version).toBe(1);
@@ -172,6 +178,7 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
     expect(cfg.data_dir).toBe(path.join(userDataDir, "data"));
     expect(cfg.cache_dir).toBe(path.join(userDataDir, "cache"));
     expect(cfg.tmp_dir).toBe(path.join(userDataDir, "tmp"));
+    expect(cfg.managed_infra.s3_bin).toBe(installed);
     expect(cfg.managed_infra.enabled).toBe(true);
     expect(cfg.managed_infra.edition).toBe("personal");
     expect(cfg.managed_infra.runtime_mode).toBe("desktop");
@@ -190,7 +197,7 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
       "NOTIFICATION_PUBLICATION_TOKEN_FILE=/tmp/notify.tok\nPLUGIN_DEPLOYER_ALLOW_NO_DOCKER=true\n",
     );
     ensureBundledRuntimeConfig({
-      runtime: discovered!,
+      runtime: { ...discovered!, rustfsBinary: installed },
       appDir,
       userDataDir,
     });
@@ -213,11 +220,11 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
     expect(withoutDotnet!.queueBinary).toBe(
       path.join(resourcesDir, "runtime", "infra", "queue", "net10.0", "GarnetServer.exe"),
     );
-    expect(withoutDotnet!.isCompleteManagedRuntime).toBe(false);
+    expect(withoutDotnet!.hasManagedRuntime).toBe(false);
 
     fs.mkdirSync(path.join(resourcesDir, "runtime", "infra", "dotnet"), { recursive: true });
     const withDotnet = discoverBundledRuntime(resourcesDir, "win32");
-    expect(withDotnet!.isCompleteManagedRuntime).toBe(true);
+    expect(withDotnet!.hasManagedRuntime).toBe(true);
 
     const customQueue = path.join(
       resourcesDir,

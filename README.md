@@ -79,6 +79,8 @@ More than a labeling canvas, YOAO brings **dataset management, a multimodal work
 
 **YOAO Personal desktop previews** · [Downloads](https://github.com/YOAO-Labs/YOAO/releases) · [Code signing policy](./CODE_SIGNING_POLICY.md). Windows previews are unsigned. Check the release notes and SHA-256 checksums before installing.
 
+On first launch, YOAO Personal can download RustFS or use an existing official executable matching the displayed version and platform. YOAO verifies the file, starts and stops RustFS locally, and reuses it offline.
+
 | Artifact                   | Official Entry                                                                                                                                                  | How to Choose                                                                                                                                                                      |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Platform source & notes    | [YOAO Tags](https://github.com/YOAO-Labs/YOAO/tags) · [Releases](https://github.com/YOAO-Labs/YOAO/releases)                                                    | Check out a release tag and initialize submodules; production Compose builds API and Web from source. Source archives are not binaries.                                            |

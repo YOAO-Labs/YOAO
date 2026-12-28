@@ -55,7 +55,7 @@ docs/changelogs/<major>.<minor>.x.md。
 - Linux 个人桌面版 `.AppImage` 启用自动化 GPG 分离签名与验签闭环（Ed25519 发布公钥存放在 `apps/desktop/packaging/keys/yoao-release-signing-key.asc`，指纹 `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`），打包产物随附 `.AppImage.asc` 与 `YOAO-RELEASE-KEY.asc` 并在 CI 中以干净密钥环完成 `gpg --verify` 与 `releaseEligible=true` 门禁。
 - 个人桌面版在「插件市场」与「训练队列」页面接入远端 GPU 计算状态区（`DesktopRemoteComputeSection`）：直接展示已配对远端目标机、管理 SSH 与数据授权分离状态、主机指纹变更停用告警、实时传输进度与数据集缓存命中、唤醒恢复结果，以及休眠/退出前离线续行影响评估。
 - 个人桌面版前端接入 Electron 原生桥接闭环：支持经原生菜单或「登记目录」弹窗动态授权、重新定位与撤销本机文件夹（全程仅传递不透明句柄，不向页面暴露磁盘路径），经菜单或账户菜单查看脱敏运行诊断、图形模式重置、HTTPS 更新源检查与卸载数据保护说明；工作台与设置页同步接入窗口失焦/原生对话框/系统挂起清键及关闭退出未保存拦截。
-- 个人桌面版（`apps/desktop`）补齐三端自包含整包运行时装配、打包合规门禁与更新/卸载 IPC 闭环：支持打包时自动装配并重定位 PostgreSQL 16、strip 后 RustFS 1.1.0、Valkey 9.2.2（Linux/macOS）或 Garnet + 私有 .NET（Windows）、LGPL FFmpeg、`libvips`、CC0 sRGB ICC 与独立 CPython 3.12 运行时；首次启动自动完成主密钥/角色凭据初始化、PostgreSQL 建库与 14 服务受管拉起，并在主进程接入系统验签、HTTPS 更新清单校验与保护授权原图的安全卸载接口。
+- 个人桌面版（`apps/desktop`）补齐三端桌面运行时装配、打包合规门禁与更新/卸载 IPC 闭环：支持打包时自动装配并重定位 PostgreSQL 16、Valkey 9.2.2（Linux/macOS）或 Garnet + 私有 .NET（Windows）、LGPL FFmpeg、`libvips`、CC0 sRGB ICC 与独立 CPython 3.12 运行时；首次启动自动完成主密钥/角色凭据初始化、PostgreSQL 建库与 14 服务受管拉起，并在主进程接入系统验签、HTTPS 更新清单校验与保护授权原图的安全卸载接口。
 - Windows 个人桌面版新增基于 Windows AppContainer 的格式适配器离线沙箱（低完整性、未提升令牌、管理员组仅拒绝、挂起入 Job Object、仅放行作业只读/输出目录且阻断外网与回环通信），支持官方与第三方格式插件按作业安全运行，隔离不可用时严格拒绝降级。
 - 桌面版 `export` 与 `image-pyramid` 专用 Worker 组接入生产按需唤醒、FastAPI 后台队列深度对账与 Celery 空闲排空退出机制（每服务独立沙箱槽位），并在三端完成满载对照验收：Linux x86_64 与 Windows x64（配合温热 Job 进程池与 25 ms 队列轮询优化）均通过 110% 尾部延迟门禁，macOS arm64 按拒收条款保留常驻 `--compact` 默认策略。
 - Windows 个人桌面版新增可选的 Celery 独立进程池，支持按任务强制取消、软超时、硬超时和进程树内存上限，并仅在严格干净退出、未触发软超时且零残留子进程时复热 Job Object 槽位（带 20 秒空闲自动过期与 25 ms 队列轮询），将重载下任务尾延迟降低约 2.9–4.7 倍而不放宽隔离边界。
@@ -67,6 +67,8 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
+- 个人版和团队版每日清理平台自管存储中已发布超过 24 小时的直传暂存副本。清理前核对正式原件和暂存文件的内容，保留未完成上传、无法确认归属的文件及外部存储中的对象。
+- Windows、Linux 和 macOS 个人桌面版将 RustFS 移出安装包。首次启动可一键下载，或选择本机已有的官方程序。校验通过后可离线复用，原有工作区数据保持不变。
 - 个人版工作台快捷键默认不再将单键 `E` 绑定为任务完成（保留按钮触发，避免沿用团队版提交质检肌肉记忆误完成），同时保留 Mask 橡皮 `E` 与视频 `E` 行为、在个人版速查表隐藏团队审核与提交质检条目，并为工作台工具栏按有效字符模式绑定补充 `aria-keyshortcuts` 无障碍声明。
 - 将推理插件运行时依赖 `yoao-plugin-sdk` 锁定至上游 `YOAO-Labs/Plugin-SDK` 预发布版 `v0.1.0-rc.20261227`（同步 `scripts/ci/fetch-python-artifacts.py`、`packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock`），对齐 Apple Silicon `mps` 清单契约并解除 Windows 平台受管模型存储的 `fcntl` 导入阻断。
 - 全量将默认对象存储容器与 CI 镜像从已停止维护的 MinIO 切换为 Apache-2.0 许可的 RustFS（固定摘要 `docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620`，`v1.1.0`）：`docker-compose.yml`、`docker-compose.prod.yml`、`infra/compose/docker-compose.hostvols.yml`、`infra/docker/nginx.conf` 与 `pnpm setup:compose` 均默认启用 `rustfs` 服务与独立命名卷 `rustfsdata`（`S3_DATA_DIR`，避免误挂不兼容的旧 `miniodata` 数据目录）；CI 与发布候选验证（`CI / S3`、`scripts/ci_s3_image.py`、`.github/e2e-s3.yml`、`.github/actions/start-test-s3`）及隔离夹具（`scripts/fixture_store.py`、`scripts/run_raster_fault_e2e.py`、`apps/api/tests/test_asset_cleanup_worker.py`）改用 RustFS 镜像与随附的 `rc` 管理客户端（保留 `mc` 回退），同时继续兼容任意标准 S3 后端。

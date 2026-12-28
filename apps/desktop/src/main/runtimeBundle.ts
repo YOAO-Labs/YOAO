@@ -65,7 +65,7 @@ export interface DiscoveredBundledRuntime {
   readonly queueDotnetRoot: string | null;
   readonly hostScriptPath: string | null;
   readonly manifest: BundledRuntimeManifest | null;
-  readonly isCompleteManagedRuntime: boolean;
+  readonly hasManagedRuntime: boolean;
 }
 
 function exeName(base: string, platform: NodeJS.Platform): string {
@@ -264,13 +264,12 @@ export function discoverBundledRuntime(
       existingFile(path.join(runtimeDir, "scripts", "ops", "yoao-host.py")))
     : null;
 
-  const isCompleteManagedRuntime = Boolean(
+  const hasManagedRuntime = Boolean(
     hostBinary &&
     webDistDir &&
     runtimeDir &&
     pythonBinary &&
     postgresBinDir &&
-    rustfsBinary &&
     queueBinary &&
     (platform !== "win32" || queueDotnetRoot),
   );
@@ -292,7 +291,7 @@ export function discoverBundledRuntime(
     queueDotnetRoot,
     hostScriptPath,
     manifest,
-    isCompleteManagedRuntime,
+    hasManagedRuntime,
   };
 }
 
@@ -323,6 +322,10 @@ function parseSimpleEnvFile(filePath: string): Record<string, string> {
   return out;
 }
 
+export function managedHostStateDir(userDataDir: string): string {
+  return path.join(userDataDir, "data", "host");
+}
+
 export function ensureBundledRuntimeConfig(options: {
   runtime: DiscoveredBundledRuntime;
   appDir: string;
@@ -336,6 +339,9 @@ export function ensureBundledRuntimeConfig(options: {
   if (!runtime.runtimeDir || !runtime.pythonBinary) {
     throw new Error("Bundled runtime is missing runtime directory or Python binary");
   }
+  if (runtime.hasManagedRuntime && !runtime.rustfsBinary) {
+    throw new Error("RustFS setup is required before managed startup");
+  }
   fs.mkdirSync(options.userDataDir, { recursive: true, mode: 0o700 });
   const effectiveUserDataDir =
     process.platform === "win32"
@@ -346,7 +352,7 @@ export function ensureBundledRuntimeConfig(options: {
   const cacheDir = path.join(layout.userDataDir, "cache");
   const tmpDir = path.join(layout.userDataDir, "tmp");
   const configDir = layout.appStateDir;
-  const stateDir = path.join(dataDir, "host");
+  const stateDir = managedHostStateDir(layout.userDataDir);
   const postgresDataDir = path.join(dataDir, "infra", "postgres");
 
   for (const dir of [dataDir, cacheDir, tmpDir, configDir, stateDir]) {
@@ -437,7 +443,7 @@ export function ensureBundledRuntimeConfig(options: {
     },
     compact: true,
     managed_infra: {
-      enabled: runtime.isCompleteManagedRuntime,
+      enabled: runtime.hasManagedRuntime,
       edition: "personal",
       runtime_mode: "desktop",
       postgres_port: postgresPort,

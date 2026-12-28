@@ -33,9 +33,6 @@ class Store:
             raise error("404", 404)
         return {}
 
-    def get_bucket_versioning(self, Bucket):
-        return {"Status": "Enabled"} if self.version else {}
-
     def put_object(self, Bucket, Key, Body, IfNoneMatch):
         assert IfNoneMatch == "*" and (Bucket, Key) not in self.objects
         self.objects[Bucket, Key] = Body
@@ -52,14 +49,10 @@ class Store:
 def run_retire(
     monkeypatch, store, *, stage_sha="sha", final_sha="sha", final_tag='"final"'
 ):
-    owner = SimpleNamespace(
-        bucket="import",
-        location_id="id",
-        key_prefix="stage/id/",
-        key=lambda _: "stage/id/payload",
-    )
+    store.bucket = "import"
     original = SimpleNamespace(bucket="datasets", object_key="original")
     row = {
+        "staging_key": "stage/id/payload",
         "sha256": "sha",
         "size_bytes": 4,
         "timeout_seconds": 60,
@@ -76,7 +69,7 @@ def run_retire(
         )
 
     monkeypatch.setattr(cleanup.writer, "inspect_staging", inspect)
-    return cleanup._retire(store, store, owner, original, row, {})
+    return cleanup._retire(store, store, original, row, {})
 
 
 @pytest.mark.parametrize(
@@ -108,28 +101,76 @@ def test_versioned_delete_pins_exact_version(monkeypatch):
     assert store.deletes == [("import", "stage/id/payload", {"VersionId": "version-1"})]
 
 
-def test_only_exact_managed_staging_keys_are_candidates():
-    identifier = "12345678-1234-1234-1234-123456789abc"
-    base = {"id": identifier, "status": "verified"}
-    assert cleanup._managed_stage(
-        {**base, "staging_key": f"__aap_upload_staging__/{identifier}/payload"}
+def test_only_exact_upload_keys_are_candidates():
+    item = "12345678-1234-1234-1234-123456789abc"
+    assert str(cleanup._candidate(f"dataset-uploads/{item}/source")) == item
+    assert str(cleanup._candidate(f"__aap_upload_staging__/{item}/payload")) == item
+    for key in (
+        f"dataset-uploads/{item}/payload",
+        f"mask-formats/{item}/source",
+        f"dataset-uploads/{item}/source/other",
+        "dataset-uploads/no-id/source",
+    ):
+        assert cleanup._candidate(key) is None
+
+
+def test_completed_upload_needs_matching_saved_storage_and_age():
+    from datetime import datetime, timedelta, timezone
+
+    cutoff = datetime.now(timezone.utc) - cleanup.MIN_AGE
+    key = "dataset-uploads/12345678-1234-1234-1234-123456789abc/source"
+    source = SimpleNamespace(
+        location_id=cleanup.LEGACY_LOCATION_ID,
+        config_revision=1,
+        endpoint_url="http://127.0.0.1:19000",
+        bucket="import",
     )
-    assert cleanup._managed_stage(
+    binding = {
+        "location_id": str(source.location_id),
+        "config_revision": 1,
+        "binding_generation": 1,
+        "endpoint_url": source.endpoint_url,
+        "bucket": source.bucket,
+        "storage_identity": cleanup.managed_storage_identity(
+            source.endpoint_url, source.bucket
+        ),
+    }
+    row = {
+        "status": "verified",
+        "origin": "direct",
+        "owner_kind": "dataset",
+        "completed_at": cutoff,
+        "location_id": source.location_id,
+        "staging_bucket": "import",
+        "staging_key": key,
+        "bucket": "datasets",
+        "object_key": "final",
+        "configuration": {"staging_binding": binding},
+    }
+    assert cleanup._matches(row, source, key, cutoff)
+    assert not cleanup._matches(None, source, key, cutoff)
+    for changes in (
+        {"status": "allocated"},
+        {"completed_at": None},
+        {"completed_at": cutoff + timedelta(seconds=1)},
+        {"staging_key": "unrelated"},
+        {"bucket": "import", "object_key": key},
+        {"configuration": {"staging_binding": {**binding, "binding_generation": 2}}},
         {
-            **base,
-            "staging_key": f"_aap_managed/import/__aap_upload_staging__/{identifier}/payload",
-        }
-    )
-    assert not cleanup._managed_stage(
-        {**base, "staging_key": f"dataset-uploads/{identifier}/source"}
-    )
-    assert not cleanup._managed_stage(
-        {**base, "staging_key": f"__aap_upload_staging__/{identifier}/other"}
-    )
-    assert not cleanup._managed_stage(
-        {
-            **base,
-            "status": "written",
-            "staging_key": f"__aap_upload_staging__/{identifier}/payload",
-        }
-    )
+            "configuration": {
+                "staging_binding": {**binding, "endpoint_url": "http://other"}
+            }
+        },
+    ):
+        assert not cleanup._matches({**row, **changes}, source, key, cutoff)
+
+
+@pytest.mark.asyncio
+async def test_skips_external_import_without_creating_an_s3_client(monkeypatch):
+    from uuid import uuid4
+
+    async def external(db, purpose):
+        return SimpleNamespace(location_id=uuid4(), generation=2)
+
+    monkeypatch.setattr(cleanup.storage_registry_data, "get_binding", external)
+    assert not any((await cleanup.cleanup(None)).values())

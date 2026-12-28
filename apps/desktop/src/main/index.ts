@@ -27,6 +27,8 @@ import {
   type ImagePyramidTileCoord,
   type PublishedLodNodeSpan,
 } from "./assetProtocol.js";
+import { setupRustfs } from "./rustfsSetup.js";
+import { resolveDesktopLayout } from "./updaterLifecycle.js";
 import { FolderGrantBridge } from "./folderGrants.js";
 import { buildLocalWindowSecurityHeaders, GpuProfileStore } from "./graphicsPolicy.js";
 import { HostRuntimeController } from "./hostBridge.js";
@@ -39,6 +41,7 @@ import {
   discoverBundledRuntime,
   ensureBundledRuntimeConfig,
   initializeManagedPostgresIfNeeded,
+  managedHostStateDir,
   prepareManagedWindowsRuntimePermissions,
   resolveBundledHostBinary,
   resolveDefaultDesktopUserDataDir,
@@ -186,27 +189,65 @@ async function runDesktopMain(): Promise<void> {
   const appStateDir = path.join(userDataDir, "app-state");
   assertPersistedSchemaCompatible(appStateDir, APP_SUPPORTED_MAX_SCHEMA);
 
-  let bootstrapped: ReturnType<typeof ensureBundledRuntimeConfig> | null = null;
-  if (
-    !smokeCheck &&
-    !explicitPlanPath &&
-    !explicitConfigPath &&
-    bundledRuntime?.isCompleteManagedRuntime
-  ) {
-    bootstrapped = ensureBundledRuntimeConfig({
-      runtime: bundledRuntime,
-      appDir: appInstallDir,
-      userDataDir,
-    });
-    prepareManagedWindowsRuntimePermissions({
-      runtime: bundledRuntime,
-      bootstrapped,
-    });
-    initializeManagedPostgresIfNeeded({
-      runtime: bundledRuntime,
-      bootstrapped,
-    });
+  const managed =
+    !smokeCheck && !explicitPlanPath && !explicitConfigPath && bundledRuntime?.hasManagedRuntime;
+  const stateDir =
+    parseArgValue("--state-dir") ??
+    process.env.YOAO_DESKTOP_STATE_DIR ??
+    (managed ? managedHostStateDir(userDataDir) : path.join(userDataDir, "host-state"));
+
+  const graphicsStore = new GpuProfileStore({ stateDir });
+  for (const sw of graphicsStore.getSwitches()) {
+    if (sw.value !== undefined) {
+      app.commandLine.appendSwitch(sw.name, sw.value);
+    } else {
+      app.commandLine.appendSwitch(sw.name);
+    }
   }
+
+  app.on("child-process-gone", (_event, details) => {
+    if (details.type !== "GPU") {
+      return;
+    }
+    const transition = graphicsStore.recordGpuProcessGone(details.reason);
+    if (transition.shouldRelaunchConservative && !smokeCheck) {
+      app.relaunch();
+      app.exit(0);
+    }
+  });
+
+  await app.whenReady();
+
+  const preloadPath = path.join(__dirname, "..", "preload", "index.cjs");
+  const mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 880,
+    minWidth: 960,
+    minHeight: 640,
+    show: false,
+    title: "YOAO Personal",
+    webPreferences: buildStrictWebPreferences(preloadPath),
+  });
+
+  let bootstrapped: ReturnType<typeof ensureBundledRuntimeConfig> | null = null;
+  if (managed) {
+    const rustfsBinary =
+      bundledRuntime.rustfsBinary ??
+      (await setupRustfs(
+        mainWindow,
+        resolveDesktopLayout(appInstallDir, userDataDir).runtimeDir,
+        bundledRuntime.pythonBinary!,
+      ));
+    if (!rustfsBinary) {
+      app.quit();
+      return;
+    }
+    const runtime = { ...bundledRuntime, rustfsBinary };
+    bootstrapped = ensureBundledRuntimeConfig({ runtime, appDir: appInstallDir, userDataDir });
+    prepareManagedWindowsRuntimePermissions({ runtime, bootstrapped });
+    initializeManagedPostgresIfNeeded({ runtime, bootstrapped });
+  }
+  if (!smokeCheck || smokeShowWindow) mainWindow.show();
 
   const appUrl =
     parseArgValue("--app-url") ??
@@ -218,11 +259,6 @@ async function runDesktopMain(): Promise<void> {
     envValue: process.env.YOAO_DESKTOP_HOST_BIN,
     resourcesDir,
   });
-  const stateDir =
-    parseArgValue("--state-dir") ??
-    process.env.YOAO_DESKTOP_STATE_DIR ??
-    bootstrapped?.stateDir ??
-    path.join(userDataDir, "host-state");
   const planPath = explicitPlanPath;
   const configPath = explicitConfigPath ?? bootstrapped?.configPath;
   const bootstrapTokenFile =
@@ -251,28 +287,6 @@ async function runDesktopMain(): Promise<void> {
     hostController.getBootstrapVault().loadFromFile(bootstrapTokenFile);
   }
 
-  const graphicsStore = new GpuProfileStore({ stateDir });
-  for (const sw of graphicsStore.getSwitches()) {
-    if (sw.value !== undefined) {
-      app.commandLine.appendSwitch(sw.name, sw.value);
-    } else {
-      app.commandLine.appendSwitch(sw.name);
-    }
-  }
-
-  app.on("child-process-gone", (_event, details) => {
-    if (details.type !== "GPU") {
-      return;
-    }
-    const transition = graphicsStore.recordGpuProcessGone(details.reason);
-    if (transition.shouldRelaunchConservative && !smokeCheck) {
-      app.relaunch();
-      app.exit(0);
-    }
-  });
-
-  await app.whenReady();
-
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const nextHeaders = buildLocalWindowSecurityHeaders(
       details.responseHeaders,
@@ -284,17 +298,6 @@ async function runDesktopMain(): Promise<void> {
       return;
     }
     callback({ responseHeaders: details.responseHeaders });
-  });
-
-  const preloadPath = path.join(__dirname, "..", "preload", "index.cjs");
-  const mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 880,
-    minWidth: 960,
-    minHeight: 640,
-    show: !smokeCheck || smokeShowWindow,
-    title: "YOAO Personal",
-    webPreferences: buildStrictWebPreferences(preloadPath),
   });
 
   const assetProtocol = new DesktopAssetProtocolController({

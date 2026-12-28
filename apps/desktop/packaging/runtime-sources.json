@@ -8,7 +8,7 @@
         "license": "Apache-2.0",
         "url": "https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-musl-v1.1.0.zip",
         "sha256": "13774255d281bd54e0b8d44c63dc9e6923b64fe347eedfd23a2177733a108018",
-        "strip": true
+        "binarySha256": "22306d0f838c6eba208fc9f9b959d456fa0ae9f1a2cda1186bf1ffac744fe8dd"
       },
       "queue": {
         "name": "valkey",
@@ -44,7 +44,7 @@
         "license": "Apache-2.0",
         "url": "https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-macos-aarch64-v1.1.0.zip",
         "sha256": "952482d9a68feab924efd9e42ca6c7eecca3235c53f424a1b97a12c63662efb4",
-        "strip": true
+        "binarySha256": "279aaef07730a454d127480e1718ba1bd358a92a3e561c9f28aa2066925eba7b"
       },
       "queue": {
         "name": "valkey",
@@ -80,7 +80,7 @@
         "license": "Apache-2.0",
         "url": "https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-windows-x86_64-v1.1.0.zip",
         "sha256": "4252b25f06682cd08de9b4a97ed5aed95dad3fa0c8cb0cf46b7f08a7276ac664",
-        "strip": false
+        "binarySha256": "87cd4f56c01c9ba8352f68f24dc1569e193666ab11edb98fc46c09654d8d9bc7"
       },
       "queue": {
         "name": "garnet",
