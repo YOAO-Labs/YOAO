@@ -504,7 +504,7 @@ test.describe("project-scoped employee roles", () => {
     await seed.injectToken(page, data.employee_email);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dashboard");
-    await expect(page.getByTestId("employee-tab-annotate")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("link", { name: "标注工作" })).toBeVisible({ timeout: 20_000 });
 
     await expect(page.getByText(names.a, { exact: true })).toBeVisible({
       timeout: 20_000,
@@ -513,7 +513,8 @@ test.describe("project-scoped employee roles", () => {
     await expect(page.getByText(names.b, { exact: true })).toHaveCount(0);
     await expect(page.getByText(names.c, { exact: true })).toHaveCount(0);
 
-    await page.getByTestId("employee-tab-review").click();
+    await page.getByRole("link", { name: "质检工作" }).click();
+    await expect(page).toHaveURL(/\/dashboard\?mode=review/);
     await expect(page.getByText(names.b, { exact: true })).toBeVisible({
       timeout: 20_000,
     });
@@ -530,14 +531,18 @@ test.describe("project-scoped employee roles", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dashboard");
 
-    const projectRow = page.getByRole("row").filter({ hasText: "E2E Project Roles A" });
-    await expect(projectRow).toBeVisible({ timeout: 20_000 });
-    await projectRow.click();
+    const projectCard = page
+      .getByTestId("viewer-project-card")
+      .filter({ hasText: "E2E Project Roles A" });
+    await expect(projectCard).toBeVisible({ timeout: 20_000 });
+    await projectCard.getByRole("button", { name: "打开", exact: true }).click();
     await expect(page).toHaveURL(
       new RegExp(`/projects/${data.projects.a.project_id}/data-manager`),
       { timeout: 15_000 },
     );
-    await expect(page.getByText("Data Manager · 项目工作面")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("tablist", { name: "Data Manager 数据粒度" })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByTestId("workbench-stage")).toHaveCount(0);
     await expect(page.getByTestId("data-manager-task-actions")).toHaveCount(0);
   });
