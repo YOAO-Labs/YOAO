@@ -15,9 +15,9 @@ from typing import Any
 import uuid
 
 import httpx
-from training_contract.observability import redact_text
-from training_contract.preview import LIMITS
-from training_contract.trainer_plugin import (
+from yoao_training_contract.observability import redact_text
+from yoao_training_contract.preview import LIMITS
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     PreviewReportV1,
     PreviewSourceV1,

@@ -5,13 +5,13 @@ import uuid
 
 import pytest
 
-from training_contract.dataset import INSTANCE_RLE_CONTRACT
-from training_contract.initialization import (
+from yoao_training_contract.dataset import INSTANCE_RLE_CONTRACT
+from yoao_training_contract.initialization import (
     saved_prefix_compatible,
     validate_pin,
     verify_evidence,
 )
-from training_contract.trainer_plugin import canonical_json_digest as digest
+from yoao_training_contract.trainer_plugin import canonical_json_digest as digest
 
 POLICY_DIGEST = "a" * 64
 SEGMENTATION_POLICY_DIGEST = "b" * 64

@@ -11,7 +11,7 @@ from app.schemas.task import (
     TaskLockHeartbeatResponse,
     TaskLockResponse,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.task_lock import TaskLockService, TaskLockTakenOverError
 from app.services.user_brief import resolve_briefs
 

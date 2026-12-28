@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from training_contract.observability import (
+from yoao_training_contract.observability import (
     CHUNK_BYTES,
     METRICS,
     REQUEST_BYTES,

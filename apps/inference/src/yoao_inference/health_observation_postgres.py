@@ -105,7 +105,7 @@ class BackendHealthObservationPostgresData:
         except ImportError:
             raise BackendHealthObservationUnavailable() from None
 
-        from yoao_owner_data.postgres import (
+        from yoao_server_core.pg_role_guard import (
             FunctionRoleUnavailable,
             verify_function_only_role,
         )

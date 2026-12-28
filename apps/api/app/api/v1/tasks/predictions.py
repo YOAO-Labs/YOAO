@@ -55,7 +55,7 @@ from app.api.v1.tasks._shared import (
     _load_task_or_404,
     require_task_annotation_write,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.identity_contracts import IdentityActorFacts
 from app.core.cursor import (
     CursorSortField,

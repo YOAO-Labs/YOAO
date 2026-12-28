@@ -71,7 +71,7 @@ class CommentTokensTests(unittest.TestCase):
             "apps/api/compose.yaml": "yaml",
             "apps/api/compose.yml": "yaml",
             "packages/python-sdk/MANIFEST.in": "manifest",
-            "packages/requirements-plugin-runtime.txt": "requirements",
+            "requirements.txt": "requirements",
             "apps/web/.gitignore": "ignore",
             ".env.example": "env",
             ".gitmodules": "gitconfig",

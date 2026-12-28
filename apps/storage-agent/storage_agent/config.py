@@ -8,8 +8,8 @@ import stat
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from yoao_filesystem_read import RootSpec
-from yoao_site_agent_contract import (
+from yoao_site_storage import (
+    RootSpec,
     CAPABILITY_EXTENDED_READS,
     EXTENDED_MAX_CONTENT_BYTES,
     MAX_CONTENT_BYTES,
@@ -66,7 +66,7 @@ def private_json(path, *, max_bytes=65536, required_mode=None):
             raw = body.read(max_bytes + 1)
         if len(raw) > max_bytes:
             raise AgentError("config_too_large")
-        from yoao_site_agent_contract import parse_json
+        from yoao_site_storage import parse_json
 
         value = parse_json(raw, max_bytes=max_bytes)
         if not isinstance(value, dict):

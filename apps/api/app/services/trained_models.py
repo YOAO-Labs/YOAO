@@ -5,7 +5,7 @@ from __future__ import annotations
 from app.services import training_storage_io as storage_io
 
 from yoao_task_contract import normalize_task, normalize_task_fields
-from training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT, config_task
+from yoao_training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT, config_task
 
 import math
 import uuid

@@ -6,15 +6,15 @@ import os
 import stat
 import time
 
-from yoao_filesystem_read import (
+from yoao_site_storage import (
     FilesystemStorageError,
     browse_directory,
     content_file,
     probe_directory,
     scan_directory,
 )
-from yoao_filesystem_read.stage import stage_content
-from yoao_site_agent_contract import (
+from yoao_site_storage.stage import stage_content
+from yoao_site_storage.protocol import (
     CAPABILITY_EXTENDED_READS,
     EXTENDED_MAX_TIMEOUT_SECONDS,
     MAX_CONTENT_BYTES,

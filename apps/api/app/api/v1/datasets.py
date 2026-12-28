@@ -100,7 +100,7 @@ from app.services.assets_import import DatasetImportCapabilities
 from app.services.storage import storage_service
 from app.services.content_snapshot import IMAGE_RESPONSES
 from app.services.system_settings_service import SystemSettingsService
-from yoao_audit_contract import ProjectDeletionAuditContext
+from yoao_storage_gateway.audit_context import RequestAuditContext
 from app.services.identity_contracts import IdentityActorFacts
 
 
@@ -327,7 +327,7 @@ async def _bounded_zip_file(request: Request):
         spool.close()
 
 
-def _deletion_audit_context(request: Request) -> ProjectDeletionAuditContext:
+def _deletion_audit_context(request: Request) -> RequestAuditContext:
     from ipaddress import ip_address
 
     from app.middleware.request_id import request_id_var
@@ -338,7 +338,7 @@ def _deletion_audit_context(request: Request) -> ProjectDeletionAuditContext:
         ip = str(ip_address(origin.ip)) if origin.ip else None
     except ValueError:
         ip = None
-    return ProjectDeletionAuditContext(
+    return RequestAuditContext(
         method=origin.method,
         path=origin.path,
         ip=ip,

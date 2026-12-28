@@ -105,7 +105,7 @@ from app.api.v1.tasks._shared import (
     require_task_annotation_write,
     require_task_annotation_write_strict,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.labeling_write_scope import capture_labeling_write_scope
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.labeling_core_read_relations import (

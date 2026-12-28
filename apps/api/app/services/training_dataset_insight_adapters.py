@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import math
 
 from yoao_task_contract import normalize_task
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     DETECTION_CONTRACT,
     SEGMENTATION_CONTRACT,
     INSTANCE_RLE_CONTRACT,

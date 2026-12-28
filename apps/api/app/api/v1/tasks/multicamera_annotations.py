@@ -35,13 +35,13 @@ from app.services.multicamera_annotation import (
     restore_camera_member,
     update_camera_member,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.assets_spatial import AssetsSpatialGateway, AssetsSpatialGatewayError
 from app.modules.assets_catalog.spatial_contract import (
     ReadCameraTargetRequest,
     UpdateCalibrationRequest,
 )
-from yoao_audit_contract import ProjectDeletionAuditContext
+from yoao_storage_gateway.audit_context import RequestAuditContext
 from app.middleware.request_id import request_id_var
 from app.services.audit import audit_origin_from_request
 from app.services.project_access import get_workspace_project
@@ -381,7 +381,7 @@ async def patch_camera_calibration(
         ip = str(ip_address(origin.ip)) if origin.ip else None
     except ValueError:
         ip = None
-    audit_context = ProjectDeletionAuditContext(
+    audit_context = RequestAuditContext(
         method=origin.method,
         path=origin.path,
         ip=ip,

@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, TypeAlias
 
-from yoao_workspace_contract.wire import (
+from yoao_server_core.workspace.wire import (
     ClosedModel as _ClosedModel,
     _json_bytes,
     _unique_object,

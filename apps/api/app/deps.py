@@ -11,7 +11,7 @@ from app.db.enums import UserRole
 from app.modules.identity.contract import Principal
 from app.db.base import async_session
 from app.db.models.project import Project
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.identity_contracts import (
     IdentityActorFacts,
     IdentityCredentialRejected,

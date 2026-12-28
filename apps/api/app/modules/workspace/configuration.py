@@ -58,7 +58,7 @@ from .configuration_policy import (
     resolve_project_kind,
     scene_mode_allowed,
 )
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccessPolicyFailure,
     project_manager_access,
     project_member_access,
@@ -66,13 +66,13 @@ from yoao_workspace_contract.access import (
 from .class_rename import rename_class_bindings
 from .configuration_video import validate_project_collaboration_update
 from .configuration_values import VideoCollaborationConfig
-from yoao_workspace_contract.member_values import (
+from yoao_server_core.workspace.member_values import (
     ProjectMemberRowsUnavailable,
     decode_project_member_rows,
 )
 from .mask_configuration_values import MaskQCConfig
 from .point_quality_configuration_values import PointCloudQualityConfig
-from yoao_workspace_contract.project_query_contract import (
+from yoao_server_core.workspace.project_query_contract import (
     ProjectClassRenameEvidence,
     ProjectQueryInvalidRequest,
     ProjectQueryFailure,
@@ -82,7 +82,7 @@ from yoao_workspace_contract.project_query_contract import (
     ProjectQueryUnavailable,
     project_query_request,
 )
-from yoao_workspace_contract.project_query_values import (
+from yoao_server_core.workspace.project_query_values import (
     decode_project_query_reply,
     decode_project_row,
     project_json_value,

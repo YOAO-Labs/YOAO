@@ -718,11 +718,8 @@ try {
     fs.writeFileSync(cleanReqTxt, filteredLines.join("\n") + "\n");
 
     const localPackages = [
-      "packages/audit-contract",
-      "packages/owner-data",
-      "packages/workspace-contract",
-      "packages/site-agent-contract",
-      "packages/filesystem-read",
+      "packages/server-core",
+      "packages/site-storage",
       "packages/python-sdk",
       "apps/inference",
       "apps/media",
@@ -866,7 +863,7 @@ try {
         "-c",
         `import sys; sys.path.insert(0, ${JSON.stringify(appDst)}); ` +
           `assert sys.prefix.startswith(${JSON.stringify(path.resolve(pyDstRoot))}), f"prefix leaked: {sys.prefix}"; ` +
-          "import app.assembly.runtime_manifest, yoao_filesystem_read.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
+          "import app.assembly.runtime_manifest, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
           "img = pyvips.Image.black(8, 8, bands=3); " +
           "assert img.width == 8; " +
           "print('ASSEMBLED_PYTHON_AND_LIBVIPS_OK', sys.prefix)",

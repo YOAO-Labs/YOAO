@@ -12,7 +12,7 @@ from app.api.v1.tasks import (
     _task_with_url,
 )
 from app.deps import get_current_user, get_db
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.project_access import resolve_project_access_by_id
 from app.schemas.task_view import (
     DataManagerTaskOut,

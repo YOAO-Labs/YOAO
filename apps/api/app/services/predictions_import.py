@@ -312,7 +312,7 @@ async def _hold_import_authority(
         bind_project_write_policy_resolver,
         restore_project_write_policy_failure,
     )
-    from yoao_workspace_contract.access import (
+    from yoao_server_core.workspace.access import (
         ProjectWritePolicyFailure,
         ProjectWritePolicyRequest,
     )

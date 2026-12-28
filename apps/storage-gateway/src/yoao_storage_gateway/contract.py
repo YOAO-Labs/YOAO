@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_audit_contract import ProjectDeletionAuditContext
+from .audit_context import RequestAuditContext
 
 from .upload_contract import DatasetUploadCompletedResult, DatasetUploadReserve
 
@@ -136,7 +136,7 @@ class SourceDeletionRequest(_Value):
     actor_id: UUID
     dataset_id: UUID
     item_id: UUID | None = None
-    audit_context: ProjectDeletionAuditContext | None = None
+    audit_context: RequestAuditContext | None = None
 
 
 class _FailureData(_Value):

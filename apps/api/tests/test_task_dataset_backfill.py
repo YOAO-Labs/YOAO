@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from training_contract.dataset import DETECTION_CONTRACT
+from yoao_training_contract.dataset import DETECTION_CONTRACT
 
 from app.db.models.project import Project
 from app.db.models.training_dataset import TrainingDatasetVersion

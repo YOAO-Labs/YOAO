@@ -1,47 +1,6 @@
-"""Framework-agnostic training contracts shared by platform API and supervisor."""
+"""Compatibility alias for ``yoao_training_contract``."""
 
-from .trainer_plugin import (
-    TRAINER_PROTOCOL_VERSION,
-    PreviewOutputV1,
-    PreviewReportV1,
-    PreviewSourceV1,
-    PreviewSpecV1,
-    ServingCompatibilityV1,
-    TrainArtifactV1,
-    TrainEventV1,
-    TrainReceiptV1,
-    TrainSpecV1,
-    TrainerArchitectureV1,
-    TrainerCapabilitiesV1,
-    ValidateConfigResultV1,
-    ValidationIssueV1,
-    atomic_write_json,
-    canonical_json_bytes,
-    canonical_json_digest,
-    write_event_jsonl,
-)
-from .validation import CANONICAL, normalized, validate_value
+import yoao_training_contract as _target
+from yoao_training_contract import *  # noqa: F403
 
-__all__ = [
-    "CANONICAL",
-    "TRAINER_PROTOCOL_VERSION",
-    "PreviewOutputV1",
-    "PreviewReportV1",
-    "PreviewSourceV1",
-    "PreviewSpecV1",
-    "ServingCompatibilityV1",
-    "TrainArtifactV1",
-    "TrainEventV1",
-    "TrainReceiptV1",
-    "TrainSpecV1",
-    "TrainerArchitectureV1",
-    "TrainerCapabilitiesV1",
-    "ValidateConfigResultV1",
-    "ValidationIssueV1",
-    "atomic_write_json",
-    "canonical_json_bytes",
-    "canonical_json_digest",
-    "normalized",
-    "validate_value",
-    "write_event_jsonl",
-]
+__all__ = list(_target.__all__)

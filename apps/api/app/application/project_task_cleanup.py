@@ -18,7 +18,7 @@ from app.modules.labeling.task_maintenance_contract import (
     LockSourceLessTasks,
     ReadSourceLessTaskCandidates,
 )
-from yoao_workspace_contract import derive_attribute_keys, derive_classes_list
+from app.modules.workspace.projections import derive_attribute_keys, derive_classes_list
 
 
 async def delete_source_less_tasks(

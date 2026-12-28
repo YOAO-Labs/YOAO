@@ -43,7 +43,7 @@ from app.services.annotation_create_contract import (
 from app.services.audit_origin_contract import AuditOriginContext
 from app.services.task_lock import TaskLockTakenOverError
 from app.services.training_dataset_bridge import TrainingDatasetError
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 
 
 def _personal_settings():

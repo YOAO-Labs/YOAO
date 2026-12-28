@@ -25,8 +25,8 @@ from app.services.training_preview_data import get_preview
 from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import select
-from training_contract.preview import POLICY, POLICY_DIGEST
-from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+from yoao_training_contract.preview import POLICY, POLICY_DIGEST
+from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
 
 from tests.factory import create_membership, create_project
 from tests.test_training_dataset_analysis import inputs

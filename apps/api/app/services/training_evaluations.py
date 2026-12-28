@@ -17,7 +17,7 @@ from app.core.cursor import (
 from app.schemas.training_run import TrainingEvaluationDescriptor
 from app.services.training_artifacts import read_json_artifact
 from app.services.training_dataset_bridge import content_digest
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     SEGMENTATION,
     config_task,
     is_instance_rle,

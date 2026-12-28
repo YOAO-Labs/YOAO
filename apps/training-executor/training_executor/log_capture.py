@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import threading
 
-from training_contract.observability import (
+from yoao_training_contract.observability import (
     LOG_BYTES,
     REDACTION_REVISION,
     RedactedLines,

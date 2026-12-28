@@ -14,7 +14,7 @@ from yoao_media_images.contract import (
     ImageWorkReference,
     ScheduleImageMediaRequest,
 )
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccess,
     ProjectWritePolicyFailure,
     ProjectWritePolicyRequest,

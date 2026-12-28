@@ -131,7 +131,7 @@ test("contract snapshot expands to API schema, Web, Vitest, and Python SDK", () 
   assert.ok(plan.high_risk_warnings.length > 0);
 });
 
-test("owner routing selects only touched owner or all owners on shared owner-data", () => {
+test("owner routing selects only touched owner or all owners on shared server-core", () => {
   const single = planCi({
     eventName: "pull_request",
     paths: ["apps/media/src/yoao_media/frames.py"],
@@ -145,10 +145,10 @@ test("owner routing selects only touched owner or all owners on shared owner-dat
 
   const shared = planCi({
     eventName: "pull_request",
-    paths: ["packages/owner-data/src/yoao_owner_data/sql.py"],
+    paths: ["packages/server-core/src/yoao_server_core/pg_role_guard.py"],
   });
   assert.equal(shared.jobs.owner_contract_tests, true);
-  assert.equal(shared.matrices.owner.include.length, 7);
+  assert.equal(shared.matrices.owner.include.length, 6);
   assert.equal(shared.jobs.pytest, true);
   assert.equal(shared.jobs.backend_migration_checks, true);
 });

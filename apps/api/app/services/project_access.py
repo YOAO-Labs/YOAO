@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccess as _ProjectAccess,
     ProjectAccessPolicyFailure,
     project_manager_access,
@@ -24,12 +24,12 @@ from yoao_workspace_contract.access import (
     ProjectWritePolicyResolver,
     platform_role_is_manager as _platform_role_is_manager,
 )
-from yoao_workspace_contract.member_values import (
+from yoao_server_core.workspace.member_values import (
     decode_project_member_rows,
 )
-from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
-from yoao_workspace_contract.project_query_values import materialize_project_base_row
-from yoao_workspace_contract.wire import _reject_constant, _unique_object
+from yoao_server_core.workspace.project_query_contract import ProjectQueryUnavailable
+from yoao_server_core.workspace.project_query_values import materialize_project_base_row
+from yoao_server_core.workspace.wire import _reject_constant, _unique_object
 from app.db.enums import (
     PlatformRole,
 )

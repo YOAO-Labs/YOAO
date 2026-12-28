@@ -2,7 +2,7 @@
 
 import json
 
-from training_contract.input_membership import verify_receipt
+from yoao_training_contract.input_membership import verify_receipt
 
 
 def verified_local_receipt(config, run_id, attempt_id, path):

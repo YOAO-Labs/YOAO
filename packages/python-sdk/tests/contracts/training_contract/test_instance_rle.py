@@ -5,7 +5,7 @@ import struct
 
 import pytest
 
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     DatasetContractError,
     INSTANCE_RLE_CONTRACT,
     SEGMENTATION_CONTRACT,

@@ -1,5 +1,6 @@
 """Pure public contracts for the independently deployable Assets source module."""
 
+from .audit_context import RequestAuditContext
 from .contract import (
     SourceDeletionRequest,
     SourceFailure,
@@ -89,6 +90,7 @@ __all__ = [
     "ManagedOriginalMaterial",
     "ManagedOriginalProof",
     "Prepared",
+    "RequestAuditContext",
     "Source",
     "Verified",
     "WriteReceipt",

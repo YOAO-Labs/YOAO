@@ -1,4 +1,4 @@
-"""Unit tests for app.services.filesystem_storage delegation to yoao-filesystem-read."""
+"""Unit tests for app.services.filesystem_storage delegation to yoao-site-storage."""
 
 from __future__ import annotations
 

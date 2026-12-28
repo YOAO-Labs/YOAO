@@ -32,7 +32,7 @@ from app.services.video_collaboration import (
     assert_video_annotation_write_scope,
     heartbeat_task_lock_for_legacy_video,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 
 router = APIRouter()
 

@@ -12,7 +12,7 @@ import uuid
 
 import httpx
 import psutil
-from training_contract.observability import (
+from yoao_training_contract.observability import (
     LOG_LIMIT,
     METRICS,
     REQUEST_BYTES,

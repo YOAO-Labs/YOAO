@@ -23,12 +23,12 @@ import time
 from typing import Any, Literal
 import uuid
 
-from training_contract.input_membership import (
+from yoao_training_contract.input_membership import (
     SPLITS,
     contract_for,
     verify_receipt,
 )
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     TrainEventV1,
     TrainReceiptV1,

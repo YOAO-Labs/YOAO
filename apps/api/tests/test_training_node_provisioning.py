@@ -666,11 +666,11 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from training_contract.input_membership import (
+    from yoao_training_contract.input_membership import (
         POLICY_DIGEST as INPUT_POLICY_DIGEST,
     )
-    from training_contract.preview import POLICY_DIGEST
-    from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+    from yoao_training_contract.preview import POLICY_DIGEST
+    from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
     from tests.test_training_dataset_analysis import inputs
     from tests.test_training_runs import (
         IMAGE,

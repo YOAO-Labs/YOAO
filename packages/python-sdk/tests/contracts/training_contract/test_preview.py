@@ -2,7 +2,7 @@ import copy
 
 import pytest
 
-from training_contract.preview import (
+from yoao_training_contract.preview import (
     INPUT_KEYS,
     POLICY,
     POLICY_DIGEST,

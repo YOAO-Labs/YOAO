@@ -392,8 +392,7 @@ def test_independent_process_restart_replays_received_result_with_durable_sessio
             str(repo / path)
             for path in (
                 "apps/storage-agent",
-                "packages/filesystem-read/src",
-                "packages/site-agent-contract/src",
+                "packages/site-storage/src",
             )
         ),
     }

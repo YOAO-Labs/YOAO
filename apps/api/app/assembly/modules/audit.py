@@ -14,7 +14,7 @@ from app.assembly.contracts import (
 
 MANIFEST = BuiltinModuleManifest(
     module_id="audit",
-    owner_packages=("yoao-audit-contract",),
+    owner_packages=(),
     routers=(
         RouterMount(
             module_path="app.api.v1.audit_logs",

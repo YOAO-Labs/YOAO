@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from yoao_inference_contract.execution import ModelTaskResult, thaw_json
 
-from training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT
+from yoao_training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT
 
 from app.schemas._jsonb_types import RasterMaskGeometry
 from app.services.raster_mask_storage import (

@@ -22,7 +22,7 @@ from app.deps import (
 from app.db.models.user import User
 from app.services.directory_policy import legacy_cover_facts
 from app.services.scheduler import batch_visibility_clause
-from yoao_workspace_contract.access import platform_role_is_manager
+from yoao_server_core.workspace.access import platform_role_is_manager
 from app.services.project_aggregates import (
     DASHBOARD_PLATFORM_ROLES,
     REVIEWER_ROLE,

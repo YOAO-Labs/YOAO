@@ -15,7 +15,7 @@ from sqlalchemy import and_, case, func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_workspace_contract.access import membership_role_compatible
+from yoao_server_core.workspace.access import membership_role_compatible
 
 from app.config import settings
 from app.core.cursor import (

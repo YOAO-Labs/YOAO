@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_audit_contract import ProjectDeletionAuditContext
+from yoao_storage_gateway.audit_context import RequestAuditContext
 from yoao_storage_gateway.connections_contract import (
     CreateConnectionRequest,
     DeleteConnectionRequest,
@@ -49,13 +49,13 @@ router = APIRouter()
 _MANAGERS = (UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
 
 
-def _connection_audit_context(request: Request) -> ProjectDeletionAuditContext:
+def _connection_audit_context(request: Request) -> RequestAuditContext:
     origin = audit_origin_from_request(request)
     try:
         ip = str(ip_address(origin.ip)) if origin.ip else None
     except ValueError:
         ip = None
-    return ProjectDeletionAuditContext(
+    return RequestAuditContext(
         method=origin.method,
         path=origin.path,
         ip=ip,

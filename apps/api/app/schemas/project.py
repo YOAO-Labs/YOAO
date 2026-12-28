@@ -20,7 +20,7 @@ from app.modules.workspace.point_quality_configuration_values import (
     PointCloudQualityConfig as _PointCloudQualityConfig,
 )
 from app.db.enums import PlatformRole, ProjectRole
-from yoao_workspace_contract.access import ProjectCapability
+from yoao_server_core.workspace.access import ProjectCapability
 
 
 class ProjectBatchSummary(BaseModel):
@@ -125,7 +125,7 @@ class ProjectOut(BaseModel):
 
     @model_validator(mode="after")
     def _derive_flat_class_views(self) -> "ProjectOut":
-        from yoao_workspace_contract import (
+        from app.modules.workspace.projections import (
             derive_attribute_schema,
             derive_classes_config,
             derive_classes_list,

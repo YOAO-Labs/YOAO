@@ -29,7 +29,7 @@ from app.deps import (
     require_scopes,
     require_active_task_actor,
 )
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccess,
     ProjectCapability,
 )

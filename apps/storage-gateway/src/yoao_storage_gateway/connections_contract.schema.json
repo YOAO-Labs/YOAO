@@ -733,7 +733,7 @@
           "type": "string"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "config": {
           "additionalProperties": true,
@@ -789,7 +789,7 @@
           "type": "string"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "config": {
           "additionalProperties": true,
@@ -837,7 +837,7 @@
           "type": "string"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "connection_id": {
           "format": "uuid",
@@ -1183,7 +1183,7 @@
       "title": "NativeConnectionsPage",
       "type": "object"
     },
-    "ProjectDeletionAuditContext": {
+    "RequestAuditContext": {
       "additionalProperties": false,
       "properties": {
         "ip": {
@@ -1239,7 +1239,7 @@
           "title": "Request Id"
         }
       },
-      "title": "ProjectDeletionAuditContext",
+      "title": "RequestAuditContext",
       "type": "object"
     },
     "ReadConnectionRequest": {
@@ -1269,7 +1269,7 @@
           "type": "string"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "connection_id": {
           "format": "uuid",
@@ -1324,7 +1324,7 @@
           "type": "string"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "connection_id": {
           "format": "uuid",
@@ -1363,7 +1363,7 @@
           "title": "Api Key Id"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "config": {
           "additionalProperties": true,
@@ -1532,7 +1532,7 @@
           "title": "Api Key Id"
         },
         "audit_context": {
-          "$ref": "#/$defs/ProjectDeletionAuditContext"
+          "$ref": "#/$defs/RequestAuditContext"
         },
         "config": {
           "anyOf": [

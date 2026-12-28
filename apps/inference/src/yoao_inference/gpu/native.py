@@ -246,7 +246,7 @@ class GPUAuthorityPostgresData(_BorrowedGPUData):
                 or connection.is_in_transaction() is not True
             ):
                 raise GPUAuthorityUnavailable()
-            from yoao_owner_data.postgres import verify_function_only_role
+            from yoao_server_core.pg_role_guard import verify_function_only_role
 
             await verify_function_only_role(
                 connection,
@@ -348,7 +348,7 @@ class GPUCollectorPostgresData(_BorrowedGPUData):
         try:
             if connection.is_in_transaction() is not True:
                 raise GPUAuthorityUnavailable()
-            from yoao_owner_data.postgres import verify_function_only_role
+            from yoao_server_core.pg_role_guard import verify_function_only_role
 
             await verify_function_only_role(
                 connection,

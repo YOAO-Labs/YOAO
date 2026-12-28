@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_workspace_contract.wire import ClosedModel, _json_bytes
+from yoao_server_core.workspace.wire import ClosedModel, _json_bytes
 
 
 SEED_MEMBER_PROTOCOL = "aap-workspace-seed-members/v1"

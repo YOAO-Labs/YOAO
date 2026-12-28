@@ -107,7 +107,7 @@ from app.services.exporting.video_mask_formats import (
     exact_mask_frames,
     object_manifest,
 )
-from yoao_workspace_contract import (
+from app.modules.workspace.projections import (
     derive_attribute_schema,
     derive_classes_list,
 )

@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-READER = ROOT / "packages" / "filesystem-read"
+READER = ROOT / "packages" / "site-storage"
 
 
 def run(*args: str | Path) -> None:
@@ -63,7 +63,7 @@ def main() -> None:
             python,
             "-I",
             "-c",
-            "import yoao_filesystem_read as reader, yoao_native; "
+            "import yoao_site_storage as reader, yoao_native; "
             "assert reader.NATIVE_SAFE_ROOT_AVAILABLE; "
             "print(reader.__file__, yoao_native.__file__)",
         )

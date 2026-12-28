@@ -24,19 +24,19 @@ from pydantic import (
 )
 
 from .guide_asset_policy import MAX_GUIDE_ASSET_SIZE_BYTES
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccessPolicyFailure,
     project_manager_access,
 )
-from yoao_workspace_contract.wire import ClosedModel, _json_bytes, _reject_constant
-from yoao_workspace_contract.project_query_contract import (
+from yoao_server_core.workspace.wire import ClosedModel, _json_bytes, _reject_constant
+from yoao_server_core.workspace.project_query_contract import (
     ProjectClassRenameEvidence,
     ProjectQueryInvalidRequest,
     ProjectQuerySuccess,
     ProjectQueryUnavailable,
     project_query_request,
 )
-from yoao_workspace_contract.project_query_values import decode_project_query_reply
+from yoao_server_core.workspace.project_query_values import decode_project_query_reply
 
 CONFIGURATION_PROTOCOL = "aap-workspace-configuration/v1"
 

@@ -9,12 +9,12 @@ import re
 from types import MappingProxyType
 from typing import Any
 
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     DETECTION,
     SEGMENTATION,
     SEGMENTATION_OUTPUT_CONTRACT,
 )
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     ServingCompatibilityV1,
     TrainArtifactV1,

@@ -3,7 +3,7 @@
 import threading
 import time
 
-from training_contract.budget import receipt
+from yoao_training_contract.budget import receipt
 
 
 class ProcessBudget:

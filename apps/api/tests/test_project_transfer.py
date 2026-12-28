@@ -12,7 +12,9 @@ import httpx
 import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from yoao_workspace_contract.project_query_contract import ProjectQueryProjectionMissing
+from yoao_server_core.workspace.project_query_contract import (
+    ProjectQueryProjectionMissing,
+)
 
 from app.application import project_workspace
 from app.application.project_workspace import transfer_project_owner

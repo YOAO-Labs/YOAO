@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from training_contract.budget import (
+from yoao_training_contract.budget import (
     POLICY_DIGEST,
     receipt,
     validate_budget,

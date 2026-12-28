@@ -21,7 +21,7 @@ import time
 from typing import Any, Literal
 import uuid
 
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     INSTANCE_RLE_LIMITS,
     SEGMENTATION,
     DatasetContractError,

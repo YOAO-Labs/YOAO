@@ -12,7 +12,7 @@ from .configuration_contract import (
     ConfigurationUnavailable,
     decode_configuration_policy,
 )
-from yoao_workspace_contract.wire import _json_bytes
+from yoao_server_core.workspace.wire import _json_bytes
 
 CONFIGURATION_SCHEMA = "yoao_workspace_configuration_v1"
 CONFIGURATION_FUNCTIONS = {
@@ -151,7 +151,7 @@ class ConfigurationPostgresData:
     async def _verify_policy(self, connection):
         import asyncpg
 
-        from yoao_owner_data.postgres import (
+        from yoao_server_core.pg_role_guard import (
             FunctionRoleUnavailable,
             verify_function_only_role,
         )

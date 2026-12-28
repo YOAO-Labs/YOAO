@@ -22,8 +22,8 @@ from sqlalchemy.orm import aliased
 
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
-from yoao_workspace_contract.project_query_contract import PROJECT_ROW_COLUMNS
-from yoao_workspace_contract.read_relations import PROJECT_COUNTER_COLUMNS
+from yoao_server_core.workspace.project_query_contract import PROJECT_ROW_COLUMNS
+from app.modules.workspace.read_relations import PROJECT_COUNTER_COLUMNS
 
 
 def project_facts():

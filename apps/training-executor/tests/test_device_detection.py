@@ -5,7 +5,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from training_contract.observability import InputMismatchError
+from yoao_training_contract.observability import InputMismatchError
 from training_executor import observability, plugin_runner, worker
 
 

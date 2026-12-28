@@ -9,9 +9,9 @@ import json
 import math
 import uuid
 
-from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
-from yoao_workspace_contract.project_query_values import decode_postgres_timestamp
-from yoao_workspace_contract.wire import (
+from yoao_server_core.workspace.project_query_contract import ProjectQueryUnavailable
+from yoao_server_core.workspace.project_query_values import decode_postgres_timestamp
+from yoao_server_core.workspace.wire import (
     _assert_json_value,
     _reject_constant,
     _unique_object,

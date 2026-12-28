@@ -69,8 +69,8 @@ from app.db.models.training_run import TrainingRun
 from app.db.models.training_study import TrainingStudy
 from app.db.models.user import User
 from app.db.models.video_tracker_job import VideoTrackerJob
-from yoao_audit_contract import ProjectDeletionAuditContext
-from yoao_workspace_contract.access import (
+from yoao_storage_gateway.audit_context import RequestAuditContext
+from yoao_server_core.workspace.access import (
     ProjectAccessPolicyFailure,
     project_manager_access,
     project_member_access,
@@ -408,7 +408,7 @@ async def delete_project(
     *,
     actor_id: UUID,
     operation_id: UUID | None = None,
-    audit_context: ProjectDeletionAuditContext | None = None,
+    audit_context: RequestAuditContext | None = None,
 ) -> ProjectDeletionReceipt:
     """Delete a project and its owned graph atomically within the caller's transaction."""
     op_id = operation_id if operation_id is not None else uuid4()

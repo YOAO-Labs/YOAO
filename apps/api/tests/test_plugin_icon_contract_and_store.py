@@ -65,7 +65,7 @@ from app.services.plugin_url_inspector import (
 )
 from app.services.trainer_plugins import validate_registration_payload
 from app.services.trainer_plugins_data import TrainerPluginsPostgresData
-from training_contract.trainer_plugin import TrainerCapabilitiesV1
+from yoao_training_contract.trainer_plugin import TrainerCapabilitiesV1
 
 
 def _make_png(

@@ -217,7 +217,7 @@ def _lookup_read_grant(
         _grants.move_to_end(key)
     if grant.root_handle is not None:
         from app.services import folder_grants
-        from yoao_filesystem_read import FilesystemStorageError
+        from yoao_site_storage import FilesystemStorageError
 
         try:
             active = folder_grants.resolve_active_grant(

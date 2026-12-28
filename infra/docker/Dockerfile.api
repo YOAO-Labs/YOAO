@@ -8,17 +8,14 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg libvips-tools icc-profiles-free nodejs bubblewrap \
   && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv==0.11.29
-COPY packages/owner-data /src/packages/owner-data
+COPY packages/server-core /src/packages/server-core
 COPY packages/python-sdk /src/packages/python-sdk
-COPY packages/workspace-contract /src/packages/workspace-contract
-COPY packages/audit-contract /src/packages/audit-contract
+COPY packages/site-storage /src/packages/site-storage
 COPY apps/inference /src/apps/inference
 COPY apps/media-probe /src/apps/media-probe
 COPY apps/media /src/apps/media
 COPY apps/mask-store /src/apps/mask-store
 COPY apps/storage-gateway /src/apps/storage-gateway
-COPY packages/filesystem-read /src/packages/filesystem-read
-COPY packages/site-agent-contract /src/packages/site-agent-contract
 COPY apps/api/pyproject.toml apps/api/uv.lock ./
 RUN UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --frozen --no-dev --no-editable --no-install-project --no-cache \
   && rm -rf /src

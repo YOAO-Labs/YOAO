@@ -14,7 +14,11 @@ import tempfile
 import uuid
 
 from botocore.exceptions import BotoCoreError, ClientError
-from training_contract.observability import LOG_BYTES, REDACTION_REVISION, RedactedLines
+from yoao_training_contract.observability import (
+    LOG_BYTES,
+    REDACTION_REVISION,
+    RedactedLines,
+)
 
 from app.schemas.training_run import TrainingArtifactSpec
 from app.services.training_dataset_bridge import TrainingDatasetError, content_digest

@@ -28,7 +28,7 @@ from app.services.batch import BatchService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.labeling_tasks import LabelingTaskService
 from app.services.mask_qc.config import load_mask_qc_config
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.quality_job_dispatch import QualityJobDispatcher
 from app.services import task_access
 from app.services.labeling_core_read_relations import (

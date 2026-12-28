@@ -6,8 +6,7 @@ import os
 import sqlite3
 import sys
 
-from yoao_filesystem_read import FilesystemStorageError
-from yoao_site_agent_contract import ProtocolError
+from yoao_site_storage import FilesystemStorageError, ProtocolError
 
 from .client import Client
 from .config import AgentError, Config, Credentials

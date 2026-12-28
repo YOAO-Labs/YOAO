@@ -15,7 +15,7 @@ from app.services.assets_dataset_data import dataset_metadata
 from app.services import original_content_access as access
 from app.services import original_sources, storage_access
 from app.modules.assets_catalog.axis_convention import R_NORM
-from yoao_workspace_contract.access import ProjectCapability
+from yoao_server_core.workspace.access import ProjectCapability
 from app.services.content_snapshot import ContentError
 from app.services.jobs_lifecycle_data import job_lock_statement
 from app.services.labeling_spatial_quality import quality_record, spatial_quality_data

@@ -152,7 +152,7 @@ def _find_in_tree(
 
 _DISCOVERABLE_PACKAGE_MARKERS: tuple[tuple[str, ...], ...] = (
     ("app", "assembly", "runtime_manifest.py"),
-    ("yoao_filesystem_read", "roots.py"),
+    ("yoao_site_storage", "roots.py"),
     ("yoao", "_plugin_uv.py"),
     ("yoao_inference", "__init__.py"),
     ("yoao_media_probe", "__init__.py"),

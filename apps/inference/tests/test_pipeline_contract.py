@@ -5,8 +5,8 @@ import json
 import uuid
 
 import pytest
-from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
-from yoao_workspace_contract.project_query_values import decode_postgres_timestamp
+from yoao_server_core.workspace.project_query_contract import ProjectQueryUnavailable
+from yoao_server_core.workspace.project_query_values import decode_postgres_timestamp
 
 from yoao_inference.pipeline_contract import (
     PIPELINE_ACTIONS,

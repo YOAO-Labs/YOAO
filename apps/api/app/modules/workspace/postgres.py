@@ -6,7 +6,10 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 
-from yoao_owner_data.postgres import FunctionRoleUnavailable, verify_function_only_role
+from yoao_server_core.pg_role_guard import (
+    FunctionRoleUnavailable,
+    verify_function_only_role,
+)
 from .contract import (
     MEMBERSHIP_NATIVE_TEXT_CODEC,
     MembershipUnavailable,

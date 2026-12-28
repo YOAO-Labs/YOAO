@@ -327,7 +327,7 @@ class HealthDataPostgresData:
         if active is not True:
             raise HealthDataUnavailable()
         try:
-            from yoao_owner_data.postgres import (
+            from yoao_server_core.pg_role_guard import (
                 verify_function_only_role,
             )
 

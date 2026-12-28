@@ -67,7 +67,7 @@ def engine_for(value):
 
 async def frozen_mask_truth(project_id, version, member, source, classes, *, db):
     from app.services import sample_evaluation_masks as masks
-    from training_contract.dataset import segmentation_labels
+    from yoao_training_contract.dataset import segmentation_labels
 
     result = []
     if version.manifest.get("schema") == 4:

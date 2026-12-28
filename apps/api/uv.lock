@@ -97,17 +97,14 @@ dependencies = [
     { name = "structlog" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
-    { name = "yoao-audit-contract" },
-    { name = "yoao-filesystem-read" },
     { name = "yoao-inference" },
     { name = "yoao-mask-store", extra = ["client", "storage"] },
     { name = "yoao-media", extra = ["client", "runtime"] },
     { name = "yoao-media-probe", extra = ["client"] },
-    { name = "yoao-owner-data" },
     { name = "yoao-sdk", extra = ["protocol"] },
-    { name = "yoao-site-agent-contract" },
+    { name = "yoao-server-core" },
+    { name = "yoao-site-storage" },
     { name = "yoao-storage-gateway" },
-    { name = "yoao-workspace-contract" },
 ]
 
 [package.optional-dependencies]
@@ -154,17 +151,14 @@ requires-dist = [
     { name = "structlog", specifier = ">=25.5.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
     { name = "websockets", specifier = ">=15.0" },
-    { name = "yoao-audit-contract", editable = "../../packages/audit-contract" },
-    { name = "yoao-filesystem-read", editable = "../../packages/filesystem-read" },
     { name = "yoao-inference", editable = "../inference" },
     { name = "yoao-mask-store", extras = ["client", "storage"], editable = "../mask-store" },
     { name = "yoao-media", extras = ["client", "runtime"], editable = "../media" },
     { name = "yoao-media-probe", extras = ["client"], editable = "../media-probe" },
-    { name = "yoao-owner-data", editable = "../../packages/owner-data" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
-    { name = "yoao-site-agent-contract", editable = "../../packages/site-agent-contract" },
+    { name = "yoao-server-core", editable = "../../packages/server-core" },
+    { name = "yoao-site-storage", editable = "../../packages/site-storage" },
     { name = "yoao-storage-gateway", editable = "../storage-gateway" },
-    { name = "yoao-workspace-contract", editable = "../../packages/workspace-contract" },
 ]
 provides-extras = ["test"]
 
@@ -2418,35 +2412,14 @@ wheels = [
 ]
 
 [[package]]
-name = "yoao-audit-contract"
-version = "0.1.0"
-source = { editable = "../../packages/audit-contract" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-]
-provides-extras = ["test"]
-
-[[package]]
-name = "yoao-filesystem-read"
-version = "0.1.0"
-source = { editable = "../../packages/filesystem-read" }
-
-[[package]]
 name = "yoao-inference"
 version = "0.1.0"
 source = { editable = "../inference" }
 dependencies = [
     { name = "pydantic" },
     { name = "yoao-mask-store" },
-    { name = "yoao-owner-data" },
     { name = "yoao-sdk", extra = ["protocol"] },
-    { name = "yoao-workspace-contract" },
+    { name = "yoao-server-core" },
 ]
 
 [package.metadata]
@@ -2468,9 +2441,8 @@ requires-dist = [
     { name = "redis", marker = "extra == 'runtime'", specifier = ">=5.2.0" },
     { name = "structlog", marker = "extra == 'runtime'", specifier = ">=25.5.0" },
     { name = "yoao-mask-store", editable = "../mask-store" },
-    { name = "yoao-owner-data", editable = "../../packages/owner-data" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
-    { name = "yoao-workspace-contract", editable = "../../packages/workspace-contract" },
+    { name = "yoao-server-core", editable = "../../packages/server-core" },
 ]
 provides-extras = ["probe", "postgres", "client", "runtime", "video-restore", "test"]
 
@@ -2576,11 +2548,6 @@ requires-dist = [
 provides-extras = ["client", "server", "test"]
 
 [[package]]
-name = "yoao-owner-data"
-version = "0.1.0"
-source = { editable = "../../packages/owner-data" }
-
-[[package]]
 name = "yoao-sdk"
 source = { editable = "../../packages/python-sdk" }
 dependencies = [
@@ -2630,9 +2597,24 @@ provides-extras = ["protocol", "cli", "plugins", "streams", "tui", "test"]
 plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], path = "../../.artifacts/python/plugin-sdk/yoao_plugin_sdk-0.1.0-py3-none-any.whl" }]
 
 [[package]]
-name = "yoao-site-agent-contract"
+name = "yoao-server-core"
 version = "0.1.0"
-source = { editable = "../../packages/site-agent-contract" }
+source = { editable = "../../packages/server-core" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.10.0" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
+]
+provides-extras = ["test"]
+
+[[package]]
+name = "yoao-site-storage"
+version = "0.1.0"
+source = { editable = "../../packages/site-storage" }
 
 [[package]]
 name = "yoao-storage-gateway"
@@ -2641,7 +2623,6 @@ source = { editable = "../storage-gateway" }
 dependencies = [
     { name = "cryptography" },
     { name = "pydantic" },
-    { name = "yoao-audit-contract" },
 ]
 
 [package.metadata]
@@ -2667,24 +2648,8 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24.0" },
     { name = "ruff", marker = "extra == 'test'", specifier = "==0.15.22" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.34.0" },
-    { name = "yoao-audit-contract", editable = "../../packages/audit-contract" },
     { name = "yoao-media", marker = "extra == 'importer'", editable = "../media" },
     { name = "yoao-media", marker = "extra == 'server'", editable = "../media" },
     { name = "yoao-media", marker = "extra == 'test'", editable = "../media" },
 ]
 provides-extras = ["client", "server", "importer", "test"]
-
-[[package]]
-name = "yoao-workspace-contract"
-version = "0.1.0"
-source = { editable = "../../packages/workspace-contract" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-]
-provides-extras = ["test"]

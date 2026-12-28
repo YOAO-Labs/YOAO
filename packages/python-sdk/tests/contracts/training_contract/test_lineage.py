@@ -5,8 +5,8 @@ import uuid
 
 import pytest
 
-from training_contract.dataset import DatasetContractError
-from training_contract.lineage import (
+from yoao_training_contract.dataset import DatasetContractError
+from yoao_training_contract.lineage import (
     SOURCE_LINEAGE_CONTRACT,
     source_lineage_evidence,
     validate_source_lineage,

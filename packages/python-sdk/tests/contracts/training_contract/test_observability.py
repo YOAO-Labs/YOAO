@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from training_contract.observability import (
+from yoao_training_contract.observability import (
     LINE_BYTES,
     METRICS,
     RedactedLines,

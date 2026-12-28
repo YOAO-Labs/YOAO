@@ -37,7 +37,7 @@ async def run_operation(
         raise ValueError("unsupported Audit maintenance command")
     import asyncpg
 
-    from yoao_owner_data.postgres import verify_function_only_role
+    from yoao_server_core.pg_role_guard import verify_function_only_role
 
     from .maintenance_data import AuditMaintenanceData
     from .partitions import AuditPartitionManager

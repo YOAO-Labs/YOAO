@@ -345,10 +345,7 @@ export function planCi({
       continue;
     }
 
-    if (
-      path.startsWith("packages/python-sdk/") ||
-      path === "packages/requirements-plugin-runtime.txt"
-    ) {
+    if (path.startsWith("packages/python-sdk/")) {
       domains.add("sdk");
       needsLint = true;
       needsFullLint = true;
@@ -360,6 +357,16 @@ export function planCi({
       domains.add("docs");
       needsDocs = true;
       needsLint = true;
+      continue;
+    }
+
+    if (path.startsWith("packages/server-core/")) {
+      domains.add("owner-shared");
+      allOwners = true;
+      needsLint = true;
+      needsFullLint = true;
+      needsPytest = true;
+      needsSchema = true;
       continue;
     }
 
@@ -375,29 +382,12 @@ export function planCi({
       continue;
     }
 
-    if (path.startsWith("packages/owner-data/")) {
-      domains.add("owner-shared");
-      allOwners = true;
-      needsLint = true;
-      needsFullLint = true;
-      needsPytest = true;
-      needsSchema = true;
-      continue;
-    }
-
-    if (
-      path.startsWith("apps/storage-agent/") ||
-      path.startsWith("packages/site-agent-contract/") ||
-      path.startsWith("packages/filesystem-read/")
-    ) {
+    if (path.startsWith("apps/storage-agent/") || path.startsWith("packages/site-storage/")) {
       domains.add("storage-agent");
       needsLint = true;
       needsFullLint = true;
       needsStorageAgent = true;
-      if (
-        path.startsWith("packages/site-agent-contract/") ||
-        path.startsWith("packages/filesystem-read/")
-      ) {
+      if (path.startsWith("packages/site-storage/")) {
         needsPytest = true;
       }
       continue;

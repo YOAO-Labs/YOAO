@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_workspace_contract.wire import ClosedModel as _ClosedModel, _json_bytes
+from yoao_server_core.workspace.wire import ClosedModel as _ClosedModel, _json_bytes
 
 PROTOCOL = "aap-workspace-e2e-fixtures/v1"
 NATIVE_SCHEMA = "yoao_workspace_fixture_v1"
