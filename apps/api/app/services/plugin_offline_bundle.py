@@ -549,7 +549,14 @@ def merge_source_weights(
     requested: Sequence[BundleWeightSpec],
 ) -> list[BundleWeightSpec]:
     by_path = {weight.path: weight for weight in declared}
+    restricted = {
+        weight.sha256
+        for weight in declared
+        if not weight.redistributable and weight.sha256
+    }
     for weight in requested:
+        if weight.redistributable and weight.sha256 in restricted:
+            raise OfflineBundleError(f"权重 {weight.path} 不允许按该许可再分发")
         original = by_path.get(weight.path)
         if original is None:
             by_path[weight.path] = weight
@@ -558,6 +565,7 @@ def merge_source_weights(
             or weight.license != original.license
             or weight.auth_scope != original.auth_scope
             or weight.sha256 not in (None, original.sha256)
+            or weight.size_bytes not in (None, original.size_bytes)
         ):
             raise OfflineBundleError(
                 f"权重 {weight.path} 授权、许可或摘要与源码清单不一致"
@@ -648,6 +656,15 @@ def resolve_uv_source_metadata(
         validated.manifest.entrypoint,
         package_dir=validated.package_dir,
     )
+    weight_plan = validated.manifest.weight_plan
+    weights = (
+        [
+            _weight_spec(WeightArtifactSpec.from_mapping(w.model_dump()))
+            for w in weight_plan.weights
+        ]
+        if weight_plan is not None
+        else [_weight_spec(weight) for weight in validated.weights]
+    )
     return {
         "plugin_id": validated.manifest.plugin_id,
         "version": validated.manifest.version,
@@ -661,7 +678,7 @@ def resolve_uv_source_metadata(
         "selected_extras": list(validated.selected_extras),
         "system_dependencies": list(validated.system_dependencies),
         "python_requirement": validated.python_requirement,
-        "weights": [_weight_spec(weight) for weight in validated.weights],
+        "weights": weights,
         "package_dir": validated.package_dir,
         "icon": validated.manifest.icon,
         "icon_path": validated.icon_path,

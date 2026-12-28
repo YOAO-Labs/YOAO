@@ -58,6 +58,7 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
     validate_bundle_relpath,
     write_offline_bundle_tar_gz_to_path,
 )
+from yoao._plugin_offline import verify_uv_weight_policy  # noqa: E402
 from yoao._plugin_uv import (  # noqa: E402
     UvPluginError,
     GitPluginSource,
@@ -1240,20 +1241,7 @@ def execute_offline_bundle_export_job(
             plan["runtime_prerequisites"]["python_runtime"]["python"] = meta[
                 "python_requirement"
             ]
-            declared = {weight.path: weight for weight in meta["weights"]}
-            for entry in plan["redistributable_weights"] + plan["restricted_weights"]:
-                weight = declared.pop(entry["path"], None)
-                if weight is not None and (
-                    entry["redistributable"] != weight.redistributable
-                    or entry["license"] != weight.license
-                    or entry["auth_scope"] != weight.auth_scope
-                    or entry["sha256"] != weight.sha256
-                ):
-                    raise OfflineBundleError(
-                        f"导出权重与源码清单授权不符：{weight.path}"
-                    )
-            if declared:
-                raise OfflineBundleError("离线导出计划未包含所有已声明权重")
+            verify_uv_weight_policy(plan, (vars(weight) for weight in meta["weights"]))
             search_roots[:0] = [checkout / "data", checkout]
             _report("exporting_artifacts", 25, "正在归档已验证的源码快照与 uv.lock")
             for file in source.rglob("*"):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 import gzip
 import hashlib
@@ -344,6 +344,58 @@ def _verify_members(
     return manifest
 
 
+def verify_uv_weight_policy(
+    manifest: Mapping[str, Any], declared: Iterable[Mapping[str, Any]]
+) -> None:
+    by_path = {}
+    for key, allowed in (
+        ("redistributable_weights", True),
+        ("restricted_weights", False),
+    ):
+        items = manifest.get(key, [])
+        if not isinstance(items, list):
+            raise OfflineBundleError(f"离线包权重列表无效：{key}")
+        for item in items:
+            if not isinstance(item, dict) or item.get("redistributable") is not allowed:
+                raise OfflineBundleError(f"离线包权重授权与分组不符：{key}")
+            path = validate_bundle_relpath(item.get("path"))
+            if path in by_path or item.get("target_path") != f"data/{path}":
+                raise OfflineBundleError(f"离线包权重路径重复或不匹配：{path}")
+            by_path[path] = item
+    for spec in declared:
+        if not isinstance(spec, Mapping):
+            raise OfflineBundleError("离线源码权重声明无效")
+        path = validate_bundle_relpath(
+            spec.get("path") or spec.get("filename") or spec.get("id")
+        )
+        item = by_path.get(path)
+        license_name = spec.get("license") or "Apache-2.0"
+        if isinstance(license_name, Mapping):
+            license_name = (
+                license_name.get("identifier")
+                or license_name.get("status")
+                or "unverified"
+            )
+        allowed = spec.get(
+            "redistributable",
+            str(license_name).lower()
+            not in {"restricted", "unverified", "proprietary"},
+        )
+        if (
+            item is None
+            or item.get("license") != license_name
+            or item.get("redistributable") is not allowed
+            or item.get("auth_scope") != spec.get("auth_scope")
+            or item.get("sha256")
+            != str(spec.get("sha256")).lower().removeprefix("sha256:")
+            or (
+                spec.get("size_bytes") is not None
+                and item.get("size_bytes") != spec["size_bytes"]
+            )
+        ):
+            raise OfflineBundleError(f"离线权重与源码清单授权或内容不符：{path}")
+
+
 def _verify_uv_metadata(
     manifest: dict[str, Any],
     files: dict[str, tuple[str, int]],
@@ -422,6 +474,26 @@ def _verify_uv_metadata(
     if len(matches) != 1:
         raise OfflineBundleError("离线源码清单未唯一声明选定的 runtime_targets 目标")
     target = matches[0]
+    plan = target.get("weight_plan") or extension.get("weight_plan")
+    if plan is not None:
+        if not isinstance(plan, dict) or not isinstance(plan.get("weights"), list):
+            raise OfflineBundleError("离线源码权重计划无效")
+        declared = plan["weights"]
+    else:
+        assets = source.get("assets") or {}
+        declared = (
+            source.get("weights")
+            or extension.get("weights")
+            or assets.get("weights")
+            or assets.get("files")
+            or []
+        )
+    verify_uv_weight_policy(manifest, declared)
+    restricted = {
+        item["sha256"] for item in manifest["restricted_weights"] if item.get("sha256")
+    }
+    if any(digest in restricted for digest, _ in files.values()):
+        raise OfflineBundleError("受限许可权重严禁包含在离线包内")
     if (
         not target.get("entrypoint")
         or target["entrypoint"] != manifest.get("uv_entrypoint")

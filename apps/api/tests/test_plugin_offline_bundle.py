@@ -1045,6 +1045,36 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
     runner_restricted_in_pkg.parent.mkdir(parents=True, exist_ok=True)
     runner_restricted_in_pkg.write_bytes(restricted_payload)
 
+    asset = {
+        "path": "models/restricted-cls.bin",
+        "sha256": restricted_sha,
+        "size_bytes": len(restricted_payload),
+    }
+    weight_plan = {
+        "weights": [
+            {
+                **asset,
+                "id": "cls",
+                "license": "Custom-Restricted-1.0",
+                "auth_scope": "license:cls",
+                "redistributable": False,
+                "source_url": "https://models.example/cls",
+                "acquisition_instructions": "Obtain restricted-cls.bin under Custom-Restricted-1.0",
+            }
+        ],
+        "selections": [
+            {
+                "model_id": "rapidocr-det",
+                "variants": {},
+                "asset_free": False,
+                "assets": [asset],
+            }
+        ],
+    }
+    manifest_path = pkg_dir / "manifest.json"
+    source = json.loads(manifest_path.read_text())
+    extension = source["extension"]
+
     host_arch = "arm64" if os.uname().machine in {"aarch64", "arm64"} else "amd64"
     free_port = _find_free_tcp_port()
 
@@ -1059,40 +1089,48 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
         _lock_uv_fixture(pkg_dir, idx_base, monkeypatch, build=True)
         monkeypatch.setattr(settings, "plugin_security_profile", "strict")
 
-        plan = await resolve_plugin_delivery_target(
-            plugin_id="rapidocr",
-            execution_mode="uv_venv",
-            device="cpu",
-            target_arch=host_arch,
-            host_port=free_port,
-            uv_source_dir="rapidocr",
-            weights=[
-                BundleWeightSpec(
-                    path="models/det.onnx",
-                    sha256=weight_sha,
-                    size_bytes=weight_file.stat().st_size,
-                    license="Apache-2.0",
-                    redistributable=True,
-                ),
-                BundleWeightSpec(
-                    path="models/restricted-cls.bin",
-                    sha256=restricted_sha,
-                    size_bytes=len(restricted_payload),
-                    license="Custom-Restricted-1.0",
-                    redistributable=False,
-                    acquisition_instructions="Obtain restricted-cls.bin under Custom-Restricted-1.0",
-                ),
-            ],
-            online_nodes=[
-                {
-                    "deployment": "local",
-                    "runner_id": "runner-uv",
-                    "allowed_build_roots": [str(build_root)],
-                    "uv_available": True,
-                    "execution_modes": ["uv_venv"],
-                }
-            ],
-            catalog_cache_dir=tmp_path / "no-catalog",
+        async def resolve(*weights):
+            return await resolve_plugin_delivery_target(
+                plugin_id="rapidocr",
+                execution_mode="uv_venv",
+                device="cpu",
+                target_arch=host_arch,
+                host_port=free_port,
+                uv_source_dir="rapidocr",
+                weights=weights,
+                online_nodes=[
+                    {
+                        "deployment": "local",
+                        "runner_id": "runner-uv",
+                        "allowed_build_roots": [str(build_root)],
+                        "uv_available": True,
+                        "execution_modes": ["uv_venv"],
+                    }
+                ],
+                catalog_cache_dir=tmp_path / "no-catalog",
+            )
+
+        selected = next(
+            rt
+            for rt in extension["runtime_targets"]
+            if rt["arch"] == host_arch and rt["device"] == "cpu"
+        )
+        for owner in (extension, selected):
+            extension.pop("weight_plan", None)
+            owner["weight_plan"] = weight_plan
+            manifest_path.write_text(json.dumps(source))
+            inferred = await resolve()
+            assert inferred["complete"] is False
+            assert inferred["restricted_weights"][0]["auth_scope"] == "license:cls"
+            with pytest.raises(OfflineBundleError, match="许可"):
+                await resolve(BundleWeightSpec(**asset))
+
+        plan = await resolve(
+            BundleWeightSpec(
+                path="models/det.onnx",
+                sha256=weight_sha,
+                size_bytes=weight_file.stat().st_size,
+            )
         )
 
         assert plan["uv_entrypoint"] == ["python", "serve_custom_entry.py"]
@@ -1243,6 +1281,12 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
         ("uv_lockfile_sha256", "0" * 64, "uv.lock"),
         ("source_tree_sha256", None, "source_tree_sha256"),
         ("plugin_version", "9.0.0", "版本"),
+        ("restricted_weights", [], "源码清单授权"),
+        (
+            "restricted_weights",
+            [{**verified["restricted_weights"][0], "license": "Apache-2.0"}],
+            "源码清单授权",
+        ),
     ):
         forged = json.dumps({**verified, key: invalid}).encode()
         forged_digest = hashlib.sha256(forged).hexdigest()
