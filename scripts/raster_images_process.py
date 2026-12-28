@@ -186,7 +186,7 @@ def make_credentials(owner):
         "database_role": "aap_raster_images_" + owner.data["nonce"],
         "database_password": secrets.token_urlsafe(32),
         "access_key": "images" + secrets.token_hex(12),
-        "secret_key": secrets.token_urlsafe(32),
+        "secret_key": secrets.token_hex(24),
     }
     private_write(owner.private / "images.json", json.dumps(credentials).encode())
     return credentials

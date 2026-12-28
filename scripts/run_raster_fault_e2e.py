@@ -475,9 +475,9 @@ def provision(resources, owner):
     verify_prerequisites()
     root_access, root_secret = (
         "raster" + secrets.token_hex(12),
-        secrets.token_urlsafe(32),
+        secrets.token_hex(24),
     )
-    access, secret = "runtime" + secrets.token_hex(12), secrets.token_urlsafe(32)
+    access, secret = "runtime" + secrets.token_hex(12), secrets.token_hex(24)
     env_file = owner.private / "minio.env"
     private_write(
         env_file,

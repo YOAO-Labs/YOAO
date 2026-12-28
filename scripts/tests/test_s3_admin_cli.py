@@ -17,6 +17,14 @@ from storage_policy_helpers import _media_storage_policy  # noqa: E402
 
 
 class S3AdminCliTests(unittest.TestCase):
+    def test_generate_secret_is_hex_without_leading_dash(self) -> None:
+        samples = [s3_admin_cli.generate_secret() for _ in range(128)]
+        self.assertEqual(len(set(samples)), len(samples))
+        for secret in samples:
+            self.assertEqual(len(secret), 48)
+            self.assertFalse(secret.startswith("-"))
+            self.assertTrue(all(ch in "0123456789abcdef" for ch in secret))
+
     def test_unwrap_policy_document_handles_rustfs_and_minio_shapes(self) -> None:
         doc = {
             "Version": "2012-10-17",

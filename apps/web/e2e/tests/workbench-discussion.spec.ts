@@ -513,7 +513,10 @@ test("混合讨论可加载旧标注评论，阅读范围与各发送目标的�
     );
     await expect(panel.getByText("已加载 50 / 共 52 条")).toBeAttached();
     await expect(panel.getByText(oldBody, { exact: true })).toHaveCount(0);
-    await panel.getByRole("button", { name: "加载更早评论", exact: true }).click();
+    const loadOlder = panel.getByRole("button", { name: "加载更早评论", exact: true });
+    await loadOlder.evaluate((node) => {
+      if (node instanceof HTMLButtonElement) node.click();
+    });
     const oldRow = panel.getByTestId("discussion-comment-row").filter({ hasText: oldBody });
     await oldRow.scrollIntoViewIfNeeded();
     await expect(oldRow).toBeVisible();

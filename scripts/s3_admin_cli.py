@@ -5,9 +5,15 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import urllib.parse
+
+
+def generate_secret() -> str:
+    """Return a high-entropy S3 secret key that cannot start with '-' for CLI positional args."""
+    return secrets.token_hex(24)
 
 
 def find_cli(path_env: str | None = None) -> tuple[str, str] | None:

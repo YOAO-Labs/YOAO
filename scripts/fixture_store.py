@@ -102,11 +102,11 @@ def provision(owner: Owner, database_identity: dict):
         "fixture_intent_missing",
     )
     root_access = "fixture" + secrets.token_hex(12)
-    root_secret = secrets.token_urlsafe(32)
+    root_secret = s3_admin_cli.generate_secret()
     access = "fixture" + secrets.token_hex(12)
-    secret = secrets.token_urlsafe(32)
+    secret = s3_admin_cli.generate_secret()
     reader_access = "fixture" + secrets.token_hex(12)
-    reader_secret = secrets.token_urlsafe(32)
+    reader_secret = s3_admin_cli.generate_secret()
     require(
         len({root_access, access, reader_access}) == 3
         and len({root_secret, secret, reader_secret}) == 3,
@@ -1119,7 +1119,7 @@ def provision_native_output(
     accounts = {
         role: {
             "access_key": "fixture" + secrets.token_hex(12),
-            "secret_key": secrets.token_urlsafe(32),
+            "secret_key": s3_admin_cli.generate_secret(),
         }
         for role in ("writer", "reader", "cleanup")
     }

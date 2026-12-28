@@ -188,7 +188,7 @@ async def commit_world(managed_worker_world, retained_image_storage, monkeypatch
         batch = await create_batch(db, project_id=project.id, status="active")
         backend = MLBackendRegistry(
             name="commit-fixture",
-            url=f"http://commit-{uuid.uuid4().hex}.invalid",
+            url=f"http://127.0.0.1:1/commit-{uuid.uuid4().hex}",
             state="connected",
         )
         db.add(backend)
@@ -398,7 +398,7 @@ async def test_model_selection_does_not_block_independent_health_settlement(
         batch = await create_batch(db, project_id=project.id, status="active")
         backend = MLBackendRegistry(
             name="health-fixture",
-            url=f"http://health-{uuid.uuid4().hex}.invalid",
+            url=f"http://127.0.0.1:1/health-{uuid.uuid4().hex}",
             state="connected",
         )
         db.add(backend)
@@ -981,7 +981,7 @@ async def test_frame_fanout_preserves_its_existing_reset_contract(
         )
         backend = MLBackendRegistry(
             name=f"frame-commit-{uuid.uuid4().hex}",
-            url=f"http://frame-{uuid.uuid4().hex}.invalid",
+            url=f"http://127.0.0.1:1/frame-{uuid.uuid4().hex}",
             state="connected",
         )
         db.add(backend)

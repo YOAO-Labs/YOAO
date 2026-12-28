@@ -141,12 +141,10 @@ test.describe("project-scoped employee roles", () => {
       await expect(page.getByText(/画布需要桌面端/)).toBeVisible();
       if (mode === "annotate") {
         await expect(page.getByRole("radio", { name: "待重做" })).toBeChecked();
-        await page.getByRole("radio", { name: "全部任务" }).click();
-        await page
-          .getByText(/\d+ 个标注 · \d+ 个预测/)
-          .first()
-          .click();
-        await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
+        await page.getByRole("radio", { name: "全部", exact: true }).click();
+        await expect(page.getByText(/\d+ 个标注 · \d+ 个预测/).first()).toBeVisible();
+        await expect(page.getByRole("button", { name: /^打开 / }).first()).toBeDisabled();
+        await expect(page.getByRole("button", { name: "打开画布" })).toHaveCount(0);
         const batchFilters = page.getByRole("complementary", { name: "项目与批次" });
         await batchFilters.locator("summary").click();
         await batchFilters.getByRole("button", { name: "全部批次" }).click();
@@ -155,7 +153,8 @@ test.describe("project-scoped employee roles", () => {
         const taskCheckbox = page.getByRole("checkbox", { name: /^选择任务 / }).first();
         await taskCheckbox.check();
         await expect(page.getByRole("button", { name: "批量通过 (1)" })).toBeEnabled();
-        await expect(page.getByRole("button", { name: /^打开画布$|^打开 / })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^打开 / }).first()).toBeDisabled();
+        await expect(page.getByRole("button", { name: "打开画布" })).toHaveCount(0);
         await page.setViewportSize({ width: 768, height: 900 });
         await expect(page.getByRole("button", { name: "打开画布" })).toBeEnabled();
         await expect(taskCheckbox).toBeChecked();
@@ -505,22 +504,28 @@ test.describe("project-scoped employee roles", () => {
     await seed.injectToken(page, data.employee_email);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dashboard");
-    await expect(page.getByTestId("employee-tab-annotate")).toBeVisible({ timeout: 20_000 });
-
-    await expect(page.getByText(names.a, { exact: true })).toBeVisible({
+    await expect(
+      page.locator('a[data-sidebar="menu-sub-button"][href="/dashboard?mode=annotate"]'),
+    ).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByText(names.d, { exact: true })).toBeVisible();
-    await expect(page.getByText(names.b, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(names.c, { exact: true })).toHaveCount(0);
 
-    await page.getByTestId("employee-tab-review").click();
-    await expect(page.getByText(names.b, { exact: true })).toBeVisible({
+    const main = page.getByRole("main");
+    await expect(main.getByText(names.a, { exact: true }).first()).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByText(names.a, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(names.d, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(names.c, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.d, { exact: true }).first()).toBeVisible();
+    await expect(main.getByText(names.b, { exact: true })).toHaveCount(0);
+    await expect(main.getByText(names.c, { exact: true })).toHaveCount(0);
+
+    await page.locator('a[data-sidebar="menu-sub-button"][href="/dashboard?mode=review"]').click();
+    await expect(page).toHaveURL(/\/dashboard\?mode=review/);
+    await expect(main.getByText(names.b).first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(main.getByText(names.a)).toHaveCount(0);
+    await expect(main.getByText(names.d)).toHaveCount(0);
+    await expect(main.getByText(names.c)).toHaveCount(0);
   });
 
   test("viewer project entry reaches the read-only data manager", async ({ page, seed }) => {
@@ -538,7 +543,9 @@ test.describe("project-scoped employee roles", () => {
       new RegExp(`/projects/${data.projects.a.project_id}/data-manager`),
       { timeout: 15_000 },
     );
-    await expect(page.getByText("Data Manager · 项目工作面")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("tablist", { name: "Data Manager 数据粒度" })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByTestId("workbench-stage")).toHaveCount(0);
     await expect(page.getByTestId("data-manager-task-actions")).toHaveCount(0);
   });

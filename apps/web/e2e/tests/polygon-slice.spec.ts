@@ -189,6 +189,9 @@ async function open(page: Page, fixture: Case) {
   await page.getByRole("button", { name: "布局", exact: true }).click();
   await page.getByRole("button", { name: "标准标注布局", exact: true }).click();
   await expect(stage(page)).toHaveAttribute("data-image-ready", "true", { timeout: 20_000 });
+  await expect(stage(page)).toHaveAttribute("data-vector-backend", /^(active|fallback)$/, {
+    timeout: 20_000,
+  });
   await page.getByTestId("tool-btn-select").click();
 }
 async function bounds(page: Page) {
@@ -339,6 +342,7 @@ async function restore(page: Page, fixture: Case, direction: "undo" | "redo") {
 async function reloadAndRead(page: Page, request: APIRequestContext, fixture: Case) {
   await page.reload();
   await expect(stage(page)).toHaveAttribute("data-image-ready", "true");
+  await expect(stage(page)).toHaveAttribute("data-vector-backend", /^(active|fallback)$/);
   const annotations = await read(request, fixture);
   fixture.evidence.push({ afterReload: annotations });
   return annotations;

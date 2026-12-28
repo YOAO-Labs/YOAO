@@ -74,6 +74,7 @@ test("secondary inference is available to annotators and absent from review work
 
     const stage = page.getByTestId("workbench-stage");
     await expect(stage).toHaveAttribute("data-image-ready", "true");
+    await expect(stage).toHaveAttribute("data-vector-backend", /^(active|fallback)$/);
     const point = await stage.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       const data = (element as HTMLElement).dataset;
