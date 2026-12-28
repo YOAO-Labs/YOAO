@@ -9,8 +9,11 @@ import {
   type DesktopFocusStateEvent,
   type DesktopGraphicsProfile,
   type DesktopNotificationRequest,
+  type DesktopReleaseInfo,
   type DesktopRemoteComputeSnapshot,
   type DesktopRemoteContinuityNotice,
+  type DesktopUninstallPlan,
+  type DesktopUpdateCheckResult,
   type FolderGrantActionResult,
   type OpaqueFolderGrant,
   type StartupState,
@@ -72,6 +75,12 @@ const desktopBridge: YoaoDesktopBridge = {
     trigger: "suspend" | "network_switch" | "quit",
   ): Promise<DesktopRemoteContinuityNotice[]> =>
     ipcRenderer.invoke(IPC_CHANNELS.evaluateRemoteContinuity, { trigger }),
+  getReleaseInfo: (): Promise<DesktopReleaseInfo> =>
+    ipcRenderer.invoke(IPC_CHANNELS.getReleaseInfo),
+  checkForUpdates: (feedUrl: string): Promise<DesktopUpdateCheckResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates, { feedUrl }),
+  prepareUninstall: (): Promise<DesktopUninstallPlan> =>
+    ipcRenderer.invoke(IPC_CHANNELS.prepareUninstall),
   showNotification: (payload: DesktopNotificationRequest): Promise<boolean> =>
     ipcRenderer.invoke(IPC_CHANNELS.showNotification, payload),
   onStartupProgress: (listener: (state: StartupState) => void): (() => void) => {

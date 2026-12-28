@@ -13,6 +13,9 @@ export const IPC_CHANNELS = {
   resetGraphicsProfile: "yoao:graphics:reset-profile",
   getRemoteComputeSnapshot: "yoao:remote:get-snapshot",
   evaluateRemoteContinuity: "yoao:remote:evaluate-continuity",
+  getReleaseInfo: "yoao:release:get-info",
+  checkForUpdates: "yoao:updater:check",
+  prepareUninstall: "yoao:uninstall:prepare",
   showNotification: "yoao:notifications:show",
   checkUnsavedResponse: "yoao:lifecycle:unsaved-response",
   eventStartupProgress: "yoao:event:startup-progress",
@@ -205,6 +208,41 @@ export interface DesktopRemoteComputeSnapshot {
   readonly localAnnotationBlocked: false;
 }
 
+export interface DesktopReleaseInfo {
+  readonly name: string;
+  readonly version: string;
+  readonly platform: string;
+  readonly arch: string;
+  readonly signing: string;
+  readonly notarization: string;
+  readonly releaseEligible: boolean;
+  readonly bundledComponents: string[];
+  readonly runtimeIncluded: boolean;
+  readonly complianceBlockers: string[];
+  readonly licenses: Record<string, string>;
+  readonly supportedMaxSchema: number;
+  readonly persistedDataSchemaVersion: number | null;
+}
+
+export interface DesktopUpdateCheckResult {
+  readonly ok: boolean;
+  readonly updateAvailable: boolean;
+  readonly currentVersion: string;
+  readonly latestVersion: string | null;
+  readonly downloadUrl: string | null;
+  readonly sha256: string | null;
+  readonly targetSchemaVersion: number | null;
+  readonly error: string | null;
+}
+
+export interface DesktopUninstallPlan {
+  readonly appDir: string;
+  readonly userDataDir: string;
+  readonly preservesUserDataByDefault: true;
+  readonly authorizedOriginalsPreserved: true;
+  readonly authorizedRootCount: number;
+}
+
 export interface YoaoDesktopBridge {
   readonly platform: string;
   getStartupState: () => Promise<StartupState>;
@@ -225,6 +263,9 @@ export interface YoaoDesktopBridge {
   evaluateRemoteContinuity: (
     trigger: "suspend" | "network_switch" | "quit",
   ) => Promise<DesktopRemoteContinuityNotice[]>;
+  getReleaseInfo: () => Promise<DesktopReleaseInfo>;
+  checkForUpdates: (feedUrl: string) => Promise<DesktopUpdateCheckResult>;
+  prepareUninstall: () => Promise<DesktopUninstallPlan>;
   showNotification: (payload: DesktopNotificationRequest) => Promise<boolean>;
   onStartupProgress: (listener: (state: StartupState) => void) => () => void;
   onCommand: (listener: (commandId: DesktopCommandId) => void) => () => void;

@@ -133,6 +133,23 @@
   - **200MP 图像金字塔**（`20,000 × 10,000`、7 级 512px WebP 瓦片）：冷启加载与缩放 `3,753.96 ms`（`canvases=3`），`POST /image-pyramid/asset-urls` 签发 `15` 条瓦片 URL，`yoao-asset://` 增量直读 **`76,192 B`（7 次请求）**，**Python API 转发媒体正文 `0 B`**，截图核验拼接清晰非空白（`center_unique_color_buckets=1,077`，`center_non_dominant_pct=85.18%`）。
   - 全程控制面 JSON `14,808 B`（52 次请求），`api_media_proxy_bytes=0`、`api_media_proxy_paths=[]`、`console_errors=[]`、`page_errors=[]`。
 
+### 10. D4c 发行打包工程闭环、合规门禁与打包态 IPC 实测（2026-12-28）
+
+- **随包运行时自发现、CC0 ICC 与合规门禁**：
+  - 生成并内嵌公共领域 `apps/desktop/assets/icc/sRGB-CC0.icc`（2,580 B，SHA-256 `491ac52ff9e2...`），`pyvips.Image.icc_transform` 实测通过（`16×16×3`）。
+  - `apps/desktop/src/main/runtimeBundle.ts` 实现基于 `process.resourcesPath` / `YOAO_DESKTOP_RESOURCES_DIR` 的 `yoao-host` 与整包 `runtime/` 自发现、非嵌套目录 `runtime-config.json` 自动引导（`scripts/ops/yoao_runtime_config.py::load_runtime_config` 实测解析通过）及启动期 `assertPersistedSchemaCompatible` 拦截。
+  - `apps/desktop/scripts/stage-runtime.mjs` 实测负向门禁：`--strict-release` 对本机 GPL `/usr/bin/ffmpeg`（`ffmpeg_license_blocker:ffmpeg_gpl_enabled`）与 `redis-server`（`forbidden_redis_license_use_valkey_or_garnet`）准确拒收退出非零，并对未 strip 的本地 RustFS（`719 MiB`）上报 `rustfs_unstripped_oversized:719MiB`。
+- **签名验证、更新器与卸载 IPC 接线**：
+  - `apps/desktop/src/main/updaterService.ts` 接入主进程与 `preload` IPC（`getReleaseInfo`、`checkForUpdates`、`prepareUninstall`），提供 macOS `codesign`/`spctl`、Windows `Get-AuthenticodeSignature`、Linux `gpg --verify` 实装验签与 `pg_dump`/`pg_restore` 回滚钩子。
+  - `@yoao/desktop` `typecheck`、`build` 与 Vitest **7 文件 43/43 passed**（含隔离临时 `GNUPGHOME` 真实 GPG 分离签名与篡改拒收实测）。
+  - `.github/workflows/desktop-package.yml` 通过 `node scripts/checks/check-workflow-names.mjs --strict`。
+- **Linux 打包产物验证与 Electron 35 `AppRun` 实机冒烟**：
+  - 使用隔离临时 `GNUPGHOME` 运行 `package-linux-appimage.mjs --gpg-key verifier@yoao.local` + `verify-desktop-package.mjs --signature`：产物、`SHA-256` sidecar、`gpg --verify`、`sRGB-CC0.icc`、`THIRD-PARTY-NOTICES.txt` 与零凭据泄漏全部通过；诚实标注 `releaseEligible=false`（`runtime_bundle_not_included`、`missing_appimagetool`）。
+  - `xvfb-run -a YOAO-Personal.AppDir/AppRun --smoke-check` 实测：`crossOriginIsolated=true`，`window.__YOAO_DESKTOP__.getReleaseInfo()` 准确回读包内 `release-metadata.json`（含 `icc-srgb-cc0` 与 `supportedMaxSchema=4`），`prepareUninstall()` 确认默认保留用户数据且永不删除授权原图，`checkForUpdates("http://...")` 返回 `update_feed_must_use_https`。
+- **整包运行时装配与 `env -i` 异地 14 服务全栈冷启动实测**：
+  - `node apps/desktop/scripts/assemble-runtime.mjs --strict` 一次产出零阻断整包运行时（`compliance.ok=true, blockers=[]`，`1.7 GiB` 未压缩；打入 `YOAO-Personal-0.1.0-linux-x64.AppDir.tar.gz` 后 `703.45 MiB`，SHA-256 `a89e34833cb5...`，`runtimeIncluded=true`，零越界符号链接与零凭据泄漏）：PostgreSQL 16.16（16 个重定位 `.so`）、strip 后 RustFS 1.1.0（`552 MiB`）、Valkey 9.2.2（官方归档 SHA-256 校验通过，9 个重定位 `.so`）、BtbN LGPL `ffmpeg`/`ffprobe`（零 `--enable-gpl`）、`libvips 8.19`（71 个重定位 `.so` + `VIPSHOME` 零 `VIPS-WARNING`）、CC0 `sRGB-CC0.icc`、`uv` 与独立可重定位 CPython 3.12（11 个本地包 + 78 个锁定依赖 + `yoao_inference_contract`/`yoao_native`/`yoao_plugin_sdk`）。
+  - 删除原始装配目录并将整包迁至全新路径后，在 `env -i HOME=... PATH=/usr/bin:/bin` 极简环境执行真实 `runtimeBundle.ts`（`ensureBundledRuntimeConfig` + `yoao-init.py init` + `initializeManagedPostgresIfNeeded`）与 `yoao-host up --compact`：**14 个服务全部就绪**（`postgres`、`object-storage`、`queue`、`api`、8 组 Celery Worker、`celery-beat`、`plugin-deployer`），4 步初始化全部通过（`init-credentials`、`migrate`、`storage-check`、`personal-bootstrap`），实时探针 `GET /health/db` `{"status":"ok","latency_ms":2.5}`、`GET /health/redis` `{"status":"ok","latency_ms":2.0}`、SPA `HTTP 200`、`launch-session.token` 就绪；`yoao-host down` 14 服务精确逆序停止，`leftover_owned_processes=[]`、`leftover_descendant_pids=[]`。
+
 ## Linux 发布前提（非开发阻断）
 
 - **D3a 发行许可替换**：Linux 发行包以 Valkey 替代 Redis（避免 RSALv2/SSPLv1）并锁定 LGPL FFmpeg 构建。

@@ -1,0 +1,135 @@
+name: Desktop package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Desktop package version override (defaults to apps/desktop/package.json)"
+        required: false
+        default: ""
+        type: string
+      strict_release:
+        description: "Fail if runtime bundle, signing, notarization, or compliance checks are incomplete"
+        required: false
+        default: false
+        type: boolean
+      bundle_runtime:
+        description: "Assemble and embed full self-contained backend runtime (PG16, RustFS, Valkey/Garnet, Python, LGPL FFmpeg, libvips)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+            package_script: package:mac
+            out_dir: release-macos
+            resources_subdir: dmg-staging/YOAO Personal.app/Contents/Resources
+          - target: linux-x64
+            runner: ubuntu-24.04
+            package_script: package:linux
+            out_dir: release-linux
+            resources_subdir: YOAO-Personal.AppDir/resources
+          - target: windows-x64
+            runner: windows-2022
+            package_script: package:win
+            out_dir: release-win
+            resources_subdir: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build native yoao-host binary
+        run: cargo build --release --locked --manifest-path native/Cargo.toml -p yoao-host
+      - name: Build Web SPA
+        run: pnpm --filter web build
+      - name: Verify and build Electron shell
+        run: |
+          pnpm --filter @yoao/desktop typecheck
+          pnpm --filter @yoao/desktop test
+          pnpm --filter @yoao/desktop build
+      - name: Assemble self-contained runtime bundle
+        if: ${{ inputs.bundle_runtime != false }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          pnpm --filter @yoao/desktop run assemble:runtime -- \
+            --out-dir "apps/desktop/assembled-runtime-${TARGET}"
+      - name: Package desktop artifact
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          STRICT_RELEASE: ${{ inputs.strict_release }}
+          BUNDLE_RUNTIME: ${{ inputs.bundle_runtime }}
+          TARGET: ${{ matrix.target }}
+          PACKAGE_SCRIPT: ${{ matrix.package_script }}
+          OUT_DIR: ${{ matrix.out_dir }}
+        run: |
+          args=(--out-dir "apps/desktop/${OUT_DIR}")
+          if [[ "$BUNDLE_RUNTIME" != "false" && -d "apps/desktop/assembled-runtime-${TARGET}" ]]; then
+            args+=(--runtime-dir "apps/desktop/assembled-runtime-${TARGET}")
+          fi
+          if [[ -n "$INPUT_VERSION" ]]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          if [[ "$STRICT_RELEASE" == "true" ]]; then
+            args+=(--strict-release)
+          fi
+          pnpm --filter @yoao/desktop run "$PACKAGE_SCRIPT" -- "${args[@]}" | tee "apps/desktop/${OUT_DIR}/package-receipt.json"
+      - name: Verify package integrity and leak checks
+        shell: bash
+        env:
+          STRICT_RELEASE: ${{ inputs.strict_release }}
+          OUT_DIR: ${{ matrix.out_dir }}
+          RESOURCES_SUBDIR: ${{ matrix.resources_subdir }}
+        run: |
+          receipt="apps/desktop/${OUT_DIR}/package-receipt.json"
+          artifact=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(r.dmgPath || r.artifactPath || "");' "$receipt")
+          if [[ -n "$RESOURCES_SUBDIR" ]]; then
+            res_dir="apps/desktop/${OUT_DIR}/${RESOURCES_SUBDIR}"
+          else
+            stage_dir=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(r.stageDir || "");' "$receipt")
+            res_dir="${stage_dir}/resources"
+          fi
+          verify_args=(--resources-dir "$res_dir" --artifact "$artifact")
+          if [[ "$STRICT_RELEASE" == "true" ]]; then
+            verify_args+=(--require-release-eligible)
+          fi
+          pnpm --filter @yoao/desktop run verify:package -- "${verify_args[@]}"
+      - name: Upload desktop package receipt and artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-package-${{ matrix.target }}
+          path: |
+            apps/desktop/${{ matrix.out_dir }}/*.dmg
+            apps/desktop/${{ matrix.out_dir }}/*.AppImage
+            apps/desktop/${{ matrix.out_dir }}/*.AppDir.tar.gz
+            apps/desktop/${{ matrix.out_dir }}/*.zip
+            apps/desktop/${{ matrix.out_dir }}/*-setup.exe
+            apps/desktop/${{ matrix.out_dir }}/*.sha256
+            apps/desktop/${{ matrix.out_dir }}/*.asc
+            apps/desktop/${{ matrix.out_dir }}/package-receipt.json
+          retention-days: 14

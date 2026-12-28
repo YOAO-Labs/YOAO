@@ -1,30 +1,20 @@
 import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const desktopDir = path.resolve(__dirname, "..");
-const repoRoot = path.resolve(desktopDir, "..", "..");
-
-function parseArg(flag, fallback) {
-  const idx = process.argv.indexOf(flag);
-  if (idx !== -1 && idx + 1 < process.argv.length) {
-    return process.argv[idx + 1];
-  }
-  return fallback;
-}
-
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
-}
-
-function copyTree(src, dst) {
-  fs.cpSync(src, dst, { recursive: true, verbatimSymlinks: true });
-}
+import {
+  auditBinaryRelocatability,
+  bundleSharedAssets,
+  copyTree,
+  desktopDir,
+  hasCommand,
+  hasFlag,
+  integrateRuntimeIntoResources,
+  parseArg,
+  repoRoot,
+  scanTreeForCredentialLeaks,
+  sha256File,
+  writeSha256Sidecar,
+} from "./package-common.mjs";
 
 if (process.platform !== "darwin") {
   console.error("package-macos-dmg.mjs requires macOS (darwin)");
@@ -36,12 +26,19 @@ const appVersion = parseArg(
   "--version",
   JSON.parse(fs.readFileSync(path.join(desktopDir, "package.json"), "utf8")).version,
 );
+const runtimeDirArg = parseArg("--runtime-dir", process.env.YOAO_DESKTOP_RUNTIME_DIR);
+const strictRelease = hasFlag("--strict-release");
+const signingIdentity = parseArg("--sign-identity", process.env.APPLE_SIGNING_IDENTITY) || "";
+const notaryProfile = parseArg("--notary-profile", process.env.APPLE_NOTARY_PROFILE) || "";
+
 const electronAppSrc = path.join(desktopDir, "node_modules/electron/dist/Electron.app");
 const desktopDistSrc = path.join(desktopDir, "dist");
 const webDistSrc = path.join(repoRoot, "apps/web/dist");
+const webIndexSrc = path.join(webDistSrc, "index.html");
 const yoaoHostSrc = path.join(repoRoot, "native/target/release/yoao-host");
+const entitlementsPath = path.join(desktopDir, "packaging/entitlements.mac.plist");
 
-for (const required of [electronAppSrc, desktopDistSrc, webDistSrc, yoaoHostSrc]) {
+for (const required of [electronAppSrc, desktopDistSrc, webIndexSrc, yoaoHostSrc]) {
   if (!fs.existsSync(required)) {
     console.error(`Missing required build artifact: ${required}`);
     process.exit(1);
@@ -79,33 +76,65 @@ fs.writeFileSync(
 copyTree(desktopDistSrc, path.join(bundledAppDir, "dist"));
 copyTree(webDistSrc, path.join(resourcesDir, "web-dist"));
 fs.mkdirSync(path.join(resourcesDir, "bin"), { recursive: true });
-fs.copyFileSync(yoaoHostSrc, path.join(resourcesDir, "bin/yoao-host"));
-fs.chmodSync(path.join(resourcesDir, "bin/yoao-host"), 0o755);
+const bundledHostPath = path.join(resourcesDir, "bin/yoao-host");
+fs.copyFileSync(yoaoHostSrc, bundledHostPath);
+fs.chmodSync(bundledHostPath, 0o755);
 
-fs.writeFileSync(
-  path.join(resourcesDir, "release-metadata.json"),
-  JSON.stringify(
-    {
-      name: "YOAO Personal",
-      version: appVersion,
-      platform: "darwin",
-      arch: process.arch,
-      signing: "unsigned_local_dev",
-      notarization: "unnotarized_local_dev",
-      releaseEligible: false,
-      bundledComponents: ["electron-35", "apps/desktop", "apps/web", "yoao-host"],
-      licenses: {
-        electron: "MIT",
-        yoao: "Repository LICENSE",
-        postgresql: "PostgreSQL License",
-        valkey: "BSD-3-Clause",
-        rustfs: "Apache-2.0",
-      },
-    },
-    null,
-    2,
-  ) + "\n",
-);
+const sharedAssets = bundleSharedAssets(resourcesDir);
+const runtimeIntegration = integrateRuntimeIntoResources(resourcesDir, runtimeDirArg, "darwin");
+
+let hasIcns = false;
+const pngIconPath = path.join(resourcesDir, "icons", "yoao-personal.png");
+if (fs.existsSync(pngIconPath) && hasCommand("sips") && hasCommand("iconutil")) {
+  const iconsetDir = path.join(outDir, "YOAO.iconset");
+  fs.mkdirSync(iconsetDir, { recursive: true });
+  for (const size of [16, 32, 128, 256, 512]) {
+    execFileSync("sips", [
+      "-z",
+      String(size),
+      String(size),
+      pngIconPath,
+      "--out",
+      path.join(iconsetDir, `icon_${size}x${size}.png`),
+    ]);
+    if (size <= 256) {
+      const doubled = size * 2;
+      execFileSync("sips", [
+        "-z",
+        String(doubled),
+        String(doubled),
+        pngIconPath,
+        "--out",
+        path.join(iconsetDir, `icon_${size}x${size}@2x.png`),
+      ]);
+    }
+  }
+  const icnsTarget = path.join(resourcesDir, "yoao-personal.icns");
+  execFileSync("iconutil", ["-c", "icns", iconsetDir, "-o", icnsTarget]);
+  fs.rmSync(iconsetDir, { recursive: true, force: true });
+  hasIcns = true;
+}
+
+const complianceBlockers = [...runtimeIntegration.complianceBlockers];
+const hostReloc = auditBinaryRelocatability(bundledHostPath, "darwin");
+if (!hostReloc.relocatable) {
+  complianceBlockers.push(...hostReloc.issues.map((i) => `yoao-host:${i}`));
+}
+
+const credentialLeaks = scanTreeForCredentialLeaks(resourcesDir);
+if (credentialLeaks.length > 0) {
+  complianceBlockers.push(...credentialLeaks.map((f) => `credential_leak:${f}`));
+}
+
+let signing = "unsigned_local_dev";
+let notarization = "unnotarized_local_dev";
+
+if (!signingIdentity) {
+  complianceBlockers.push("unsigned_developer_id_certificate_missing");
+}
+if (!notaryProfile) {
+  complianceBlockers.push("unnotarized_apple_notary_profile_missing");
+}
 
 const plistPath = path.join(appBundleDir, "Contents/Info.plist");
 execFileSync("/usr/libexec/PlistBuddy", [
@@ -125,6 +154,89 @@ execFileSync("/usr/libexec/PlistBuddy", [
   plistPath,
 ]);
 execFileSync("/usr/libexec/PlistBuddy", ["-c", `Set :CFBundleVersion ${appVersion}`, plistPath]);
+if (hasIcns) {
+  execFileSync("/usr/libexec/PlistBuddy", [
+    "-c",
+    "Set :CFBundleIconFile yoao-personal.icns",
+    plistPath,
+  ]);
+}
+
+function writeReleaseMetadata() {
+  const releaseEligible =
+    signing === "verified_developer_id" &&
+    notarization === "notarized" &&
+    complianceBlockers.length === 0;
+  const meta = {
+    name: "YOAO Personal",
+    version: appVersion,
+    platform: "darwin",
+    arch: process.arch,
+    signing,
+    notarization,
+    releaseEligible,
+    runtimeIncluded: runtimeIntegration.runtimeIncluded,
+    complianceBlockers,
+    bundledComponents: [
+      "electron-35",
+      "apps/desktop",
+      "apps/web",
+      "yoao-host",
+      ...sharedAssets,
+      ...runtimeIntegration.bundledComponents,
+    ],
+    licenses: {
+      electron: "MIT",
+      yoao: "Repository LICENSE",
+      icc: "CC0-1.0",
+      postgresql: "PostgreSQL License",
+      valkey: "BSD-3-Clause",
+      rustfs: "Apache-2.0",
+    },
+  };
+  fs.writeFileSync(
+    path.join(resourcesDir, "release-metadata.json"),
+    JSON.stringify(meta, null, 2) + "\n",
+  );
+  return meta;
+}
+
+writeReleaseMetadata();
+
+if (signingIdentity) {
+  const signArgs = (target) => [
+    "--force",
+    "--options",
+    "runtime",
+    "--timestamp",
+    "--entitlements",
+    entitlementsPath,
+    "--sign",
+    signingIdentity,
+    target,
+  ];
+  execFileSync("codesign", signArgs(bundledHostPath));
+  execFileSync("codesign", ["--deep", ...signArgs(appBundleDir)]);
+  execFileSync("codesign", ["--verify", "--deep", "--strict", appBundleDir]);
+  signing = "verified_developer_id";
+}
+
+const finalMeta = writeReleaseMetadata();
+if (signing === "verified_developer_id") {
+  execFileSync("codesign", [
+    "--force",
+    "--deep",
+    "--options",
+    "runtime",
+    "--timestamp",
+    "--entitlements",
+    entitlementsPath,
+    "--sign",
+    signingIdentity,
+    appBundleDir,
+  ]);
+  execFileSync("codesign", ["--verify", "--deep", "--strict", appBundleDir]);
+}
 
 fs.symlinkSync("/Applications", path.join(stagingDir, "Applications"));
 
@@ -142,16 +254,51 @@ execFileSync("hdiutil", [
 ]);
 execFileSync("hdiutil", ["verify", dmgPath]);
 
+if (signingIdentity) {
+  execFileSync("codesign", ["--force", "--timestamp", "--sign", signingIdentity, dmgPath]);
+  execFileSync("codesign", ["--verify", "--strict", dmgPath]);
+  if (notaryProfile) {
+    execFileSync("xcrun", [
+      "notarytool",
+      "submit",
+      dmgPath,
+      "--keychain-profile",
+      notaryProfile,
+      "--wait",
+    ]);
+    execFileSync("xcrun", ["stapler", "staple", dmgPath]);
+    execFileSync("xcrun", ["stapler", "validate", dmgPath]);
+    notarization = "notarized";
+  }
+}
+
 const stat = fs.statSync(dmgPath);
+const digest = sha256File(dmgPath);
+const sha256Path = writeSha256Sidecar(dmgPath, digest);
+const releaseEligible =
+  signing === "verified_developer_id" &&
+  notarization === "notarized" &&
+  complianceBlockers.length === 0;
+
 const result = {
   ok: true,
   dmgPath,
+  sha256Path,
   sizeBytes: stat.size,
-  sha256: sha256File(dmgPath),
+  sha256: digest,
   appVersion,
   arch: process.arch,
-  signing: "unsigned_local_dev",
-  notarization: "unnotarized_local_dev",
-  releaseEligible: false,
+  signing,
+  notarization,
+  runtimeIncluded: finalMeta.runtimeIncluded,
+  complianceBlockers,
+  releaseEligible,
 };
 process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+
+if (strictRelease && !releaseEligible) {
+  console.error(
+    `Strict release gate failed for macOS DMG: blockers=${complianceBlockers.join(", ")}`,
+  );
+  process.exit(1);
+}
