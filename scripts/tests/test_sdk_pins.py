@@ -156,6 +156,46 @@ def test_requirements_use_verified_bytes_and_reject_protocol_rollback(
         pins.requirements(path, (release,))
 
 
+def test_public_wheels_must_reach_the_index(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("UV_DEFAULT_INDEX", tmp_path.as_uri())
+    release = pins.read_pins(wheels, preview=False)
+    path = tmp_path / "first-party-requirements.lock"
+    path.write_text(pins.requirements(path, tuple(release.values())))
+
+    def publish(name: str):
+        artifact = release[name].wheel
+        index = tmp_path / name
+        index.mkdir()
+        (index / artifact.name).hardlink_to(artifact)
+        (index / "index.html").write_text(
+            f'<a href="{artifact.name}">{artifact.name}</a>'
+        )
+
+    publish("yoao-sdk")
+    monkeypatch.setattr(pins, "sleep", lambda _: None)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        pins.wait_for_public_wheels(path)
+    assert error.value.returncode == 1
+
+    monkeypatch.setattr(pins, "sleep", lambda _: publish("yoao-plugin-sdk"))
+    pins.wait_for_public_wheels(path)
+    assert (tmp_path / "yoao-plugin-sdk/index.html").exists()
+
+
+def test_invalid_requirements_do_not_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setattr(pins, "sleep", lambda _: pytest.fail("unexpected retry"))
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        pins.wait_for_public_wheels(tmp_path / "missing.lock")
+    assert error.value.returncode == 2
+
+
 def test_release_rejects_wrong_registry_or_wheel_bytes(wheels: Path):
     pin = pins.read_pins(wheels, preview=False)["yoao-plugin-sdk"]
     artifact = wheels / "yoao_plugin_sdk-0.2.1-py3-none-any.whl"
