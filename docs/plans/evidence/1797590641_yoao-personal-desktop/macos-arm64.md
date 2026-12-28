@@ -187,6 +187,19 @@
   - 全程控制面 JSON `14,808 B`（52 次请求），`api_media_proxy_bytes=0`、`api_media_proxy_paths=[]`、`console_errors=[]`、`page_errors=[]`。
 - **同轮 `YOAO-Plugins` 跨仓本地同步与真实 `rapidocr` 端到端验证**：本地 `third-party/YOAO-Plugins` 12 文件同步锁定 `v0.1.0-rc.20261227`（manifest SHA-256 `9b977a5b528a...`），通过 `validate-catalog.py`（13 插件）、`pytest scripts/test_*.py`（14 passed / 1 skipped）、5 插件 `uv lock --check --offline`（`sam3` 子模块未初始化跳过）；从更新后冻结锁文件于一次性虚拟环境实装真实 `rapidocr` 插件并验证全部单元测试 **155/155 passed（3.53 s）**（未向外部远端推送）。
 
+### 12. Run 52257060017 CI `.dmg` 实机 K5/K6 验收与打包自发现修复（2026-12-28）
+
+- **CI 产物完整性**：复制 Run `52257060017` 的 `yoao-desktop-0.26.2-macos-arm64.dmg`（328 MB）至本机并核验 `shasum -a 256 -c SHA256SUMS` 通过（`233c1dd5c8257093718fc175a39c1e0358d8e9cf361aeb0256c46c706dba7db7`）与 `hdiutil verify VALID`。
+- **实机发现并修复的打包自发现缺陷**：首次直接启动挂载拷贝出的 `YOAO Personal.app/Contents/MacOS/Electron` 时，因 Electron 可执行文件沿用默认名 `Electron` 导致 `app.isPackaged === false`，主进程未能回退到 `process.resourcesPath`，引发 `yoao:grants:list` 报 `spawn yoao-host ENOENT`。已在 `5e3880415` 新增 `resolveDesktopResourcesDir`（检查 `process.resourcesPath` 下的 `release-metadata.json` / `bin/yoao-host`）并补齐 `runtimeBundle.test.ts` 单测（`@yoao/desktop` 7 文件 **44/44 passed**）。
+- **K5 / K6 实机验收结果**（macOS 27.2.1 / Apple M4 Pro、`ABC` + `com.apple.inputmethod.SCIM.ITABC` 拼音输入法、零 Docker 原生 Homebrew PG16 + Valkey 9.2.2 + 随包 `rustfs` + 个人版 FastAPI + 真实 `YOAO Personal.app` + `agent-browser` CDP）：
+  - **随包桥接与授权**：随包 `yoao-host --state-dir ... grants grant` 授权中文目录（`k6-mac-originals`）；窗口桥接回读 `platform="darwin"`、`version="0.26.2"`、`runtimeIncluded=true`、`crossOriginIsolated=true`、`prepareUninstall()` 确认默认保留用户数据与授权原图。
+  - **K5（macOS 系统键冲突表）**：
+    - `Ctrl+←/→`：核实系统 `com.apple.symbolichotkeys` ID 79 & 81（调度中心切换空间）均处于 `enabled=1` 占用态；实测 `⌘←`（`Meta+ArrowLeft`）在不与系统空间切换冲突的前提下正常完成上下题切换（`MAC-001 -> MAC-002`）。
+    - `⌘M` 与 `Ctrl+M`：保留 macOS 窗口菜单 `⌘M` 最小化；实测画布聚焦时 `Ctrl+M` 送达渲染端 `window` 监听且窗口保持 `visibilityState="visible"` 不触发最小化。
+    - `⌘Z / ⌘C / ⌘V`：画布聚焦（`activeTag="BODY"`）时 `Meta+z/c/v` 均送达 `window` 监听未被菜单截吞；速查表 `<input>` 内 `Meta+a` + `Backspace` 正常清空（注：CDP `Meta+c` 不经 Cocoa `NSPasteboard` 响应链，系统级剪贴板粘贴留待交互式点击或人工复核）。
+    - IME 与焦点保护：组合输入态（`compositionstart` + `keyCode=229`）按 `Esc` 不关闭速查表；按住 `Space` 失焦再迟到 `keyup` 不卡平移（`bodyCursor="auto"`）；普通图片态按 `E` 保持 `in_progress`；全程零控制台/页面报错。
+  - **K6（非美式布局、卸载与重装恢复）**：通过界面切换 `physical` 模式并将 `image.tool.box` 改绑为 `Shift+G`，俄语西里尔 `П`（`KeyG+Shift`）激活框工具、`м`（`KeyV`）激活选择工具、画布 IME `keyCode=229` 被忽略；删除 `YOAO Personal.app` 后原图 SHA-256 与 `folder-grants.json` 100% 完好；向 `app-state/data-schema.json` 写入 `schemaVersion=99` 时非零退出 fail-closed 拒启；恢复 `schemaVersion=4` 并从 `.dmg` 重装重启后完整回读标注 ID、原图 SHA-256、`matchMode="physical"` 与 `Shift+G` 改键且俄语物理键位触发正常。全部临时进程、挂载点与 `/tmp/yoao-mac-k5k6` 测后已彻底清理。
+
 ## macOS 发布前提（非开发阻断）
 
 - **正式分发签名与合规**：macOS 安全作用域书签持久化、`@rpath` 可重定位、LGPL+VideoToolbox FFmpeg、CC0 sRGB ICC、Developer ID 签名与 Apple 公证（取得证书与公证凭据前不标为已发布）。
