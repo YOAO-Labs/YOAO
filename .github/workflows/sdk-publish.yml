@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sdk-publish-${{ inputs.ref || github.ref_name }}
+  group: sdk-publish-${{ inputs.target == 'dry-run' && github.run_id || 'registries' }}
   cancel-in-progress: false
 
 jobs:
@@ -39,14 +39,31 @@ jobs:
     name: Build Python SDK
     runs-on: ubuntu-latest
     outputs:
+      sdk-sha: ${{ steps.meta.outputs.sdk-sha }}
+      bundle-sha: ${{ steps.meta.outputs.bundle-sha }}
+      artifact-name: ${{ steps.meta.outputs.artifact-name }}
       sdk-version: ${{ steps.meta.outputs.sdk-version }}
       tag-name: ${{ steps.meta.outputs.tag-name }}
       is-prerelease: ${{ steps.meta.outputs.is-prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 1
+          persist-credentials: false
+      - name: Check publication source
+        if: github.event_name == 'workflow_dispatch' && inputs.target != 'dry-run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "::error::Publish from the default branch"; exit 1; }
+          sha=$(git rev-parse HEAD)
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA?per_page=1" --jq .merge_base_commit.sha)
+            [[ "$sha" == "$base" ]] || { echo "::error::Unmerged SDK revision"; exit 1; }
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -56,27 +73,36 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ inputs.ref || github.ref_name }}
+          PUBLISH_TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
           sdk_ver=$(python3 -c 'import ast, pathlib; tree = ast.parse(pathlib.Path("packages/python-sdk/src/yoao/_version.py").read_text()); vals = {n.targets[0].id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Constant)}; print(vals["__version__"])')
-          is_pre="false"
-          if [[ "$sdk_ver" == *rc* || "$sdk_ver" == *a* || "$sdk_ver" == *b* || "$sdk_ver" == *dev* ]]; then
-            is_pre="true"
-          fi
+          [[ "$sdk_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?$ ]] || { echo "::error::Invalid SDK version"; exit 1; }
+          is_pre=false
+          if [[ "$sdk_ver" == *rc* ]]; then is_pre=true; fi
           tag_name="sdk-v${sdk_ver}"
-          if [[ "$EVENT_NAME" == "push" ]]; then
-            expected_tag="sdk-v${sdk_ver}"
-            if [[ "$REF_NAME" != "$expected_tag" ]]; then
-              echo "::error::Tag '$REF_NAME' does not match packages/python-sdk __version__ '$sdk_ver' (expected '$expected_tag')"
+          if [[ "$EVENT_NAME" == push && "$REF_NAME" != "$tag_name" ]]; then
+            echo "::error::Tag '$REF_NAME' does not match SDK version (expected '$tag_name')"
+            exit 1
+          fi
+          sdk_sha=$(git rev-parse HEAD)
+          if [[ "$EVENT_NAME" == push || "$PUBLISH_TARGET" == pypi ]]; then
+            tags=$(git ls-remote origin "refs/tags/$tag_name" "refs/tags/$tag_name^{}")
+            if [[ ( -n "$tags" || "$EVENT_NAME" == push ) && "$(tail -1 <<< "$tags" | cut -f1)" != "$sdk_sha" ]]; then
+              echo "::error::Existing SDK tag points at a different commit"
               exit 1
             fi
-            tag_name="$REF_NAME"
           fi
+          echo "sdk-sha=$sdk_sha" >> "$GITHUB_OUTPUT"
           out="$RUNNER_TEMP/sdk-dist"
           mkdir -p "$out"
-          uv build --out-dir "$out" packages/python-sdk
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          uv build --no-sources --out-dir "$out" packages/python-sdk
           (cd "$out" && sha256sum *.whl *.tar.gz | sort -k2 > SHA256SUMS)
           cat "$out/SHA256SUMS"
+          echo "bundle-sha=$(sha256sum "$out/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "artifact-name=yoao-sdk-dist-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "sdk-version=$sdk_ver" >> "$GITHUB_OUTPUT"
           echo "tag-name=$tag_name" >> "$GITHUB_OUTPUT"
           echo "is-prerelease=$is_pre" >> "$GITHUB_OUTPUT"
@@ -100,7 +126,7 @@ jobs:
       - name: Upload SDK distribution artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: yoao-sdk-dist
+          name: ${{ steps.meta.outputs.artifact-name }}
           path: ${{ runner.temp }}/sdk-dist/
           if-no-files-found: error
           retention-days: 14
@@ -116,17 +142,61 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - &download
+        uses: actions/download-artifact@v4
         with:
-          name: yoao-sdk-dist
+          name: ${{ needs.build.outputs.artifact-name }}
           path: dist
-      - name: Remove non-distribution checksum file before PyPI upload
-        run: rm -f dist/SHA256SUMS
+      - &verify
+        name: Check tested distributions
+        working-directory: dist
+        env:
+          BUNDLE_SHA: ${{ needs.build.outputs.bundle-sha }}
+        run: |
+          set -euo pipefail
+          echo "$BUNDLE_SHA  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum *.whl *.tar.gz | sort -k2 | diff SHA256SUMS -
+      - &pending
+        name: Stage missing packages
+        id: pending
+        shell: python
+        env:
+          INDEX: ${{ inputs.target == 'testpypi' && 'test.pypi.org' || 'pypi.org' }}
+          VERSION: ${{ needs.build.outputs.sdk-version }}
+        run: |
+          import json, os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          missing = {}
+          for line in Path("dist/SHA256SUMS").read_text().splitlines():
+              digest, name = line.split()
+              missing[name] = digest
+          url = f"https://{os.environ['INDEX']}/pypi/yoao-sdk/{os.environ['VERSION']}/json"
+          try:
+              with urlopen(url, timeout=30) as response:
+                  published = json.load(response)["urls"]
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              published = []
+          for item in published:
+              name = item["filename"]
+              if item["yanked"] or missing.pop(name, None) != item["digests"]["sha256"]:
+                  raise SystemExit(f"Conflicting or yanked SDK distribution: {name}")
+          if missing:
+              Path("pending").mkdir()
+              for name in missing:
+                  Path("dist", name).rename(Path("pending", name))
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("publish=true", file=output)
       - name: Publish yoao-sdk to TestPyPI via OIDC
+        if: steps.pending.outputs.publish == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
-          packages-dir: dist
+          packages-dir: pending/
 
   publish-pypi:
     name: Publish package
@@ -139,44 +209,69 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: yoao-sdk-dist
-          path: dist
-      - name: Remove non-distribution checksum file before PyPI upload
-        run: rm -f dist/SHA256SUMS
+      - *download
+      - *verify
+      - *pending
       - name: Publish yoao-sdk to PyPI via OIDC
+        if: steps.pending.outputs.publish == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist
+          packages-dir: pending/
 
   github-release:
     name: Create SDK release
     needs: [build, publish-pypi]
-    if: always() && needs.build.result == 'success' && (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped') && github.repository == 'YOAO-Labs/YOAO' && (github.event_name == 'push' || inputs.create_github_release == true)
+    if: needs.publish-pypi.result == 'success' && github.repository == 'YOAO-Labs/YOAO' && (github.event_name == 'push' || inputs.create_github_release == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: yoao-sdk-dist
-          path: dist
+      - *download
+      - *verify
       - name: Create or update GitHub Release for yoao-sdk
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag-name }}
           SDK_VERSION: ${{ needs.build.outputs.sdk-version }}
+          SDK_SHA: ${{ needs.build.outputs.sdk-sha }}
           IS_PRERELEASE: ${{ needs.build.outputs.is-prerelease }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum --strict -c SHA256SUMS
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; skipping."
+          tags=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          if [[ -n "$tags" && "$(tail -1 <<< "$tags" | cut -f1)" != "$SDK_SHA" ]]; then
+            echo "::error::SDK tag moved during publication"
+            exit 1
+          fi
+          release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -cs --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] |
+              if length > 1 then error("Ambiguous SDK release") else .[0] // empty end')
+          if [[ -n "$release" ]]; then
+            draft=$(jq -r '.draft' <<< "$release")
+            if [[ "$draft" == true ]]; then
+              jq -e --arg sha "$SDK_SHA" '.target_commitish == $sha' <<< "$release"
+            else
+              [[ -n "$tags" ]]
+            fi
+            missing=()
+            for file in *.whl *.tar.gz SHA256SUMS; do
+              digest=$(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest' <<< "$release")
+              if [[ -z "$digest" ]]; then
+                missing+=("$file")
+              elif [[ "$digest" != "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]; then
+                echo "::error::Conflicting SDK release asset: $file"
+                exit 1
+              fi
+            done
+            if (( ${#missing[@]} )); then
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${missing[@]}"
+            fi
+            if [[ "$draft" == true ]]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --target "$SDK_SHA" --latest=false
+            fi
             exit 0
           fi
-          flags=(--repo "$GITHUB_REPOSITORY" --title "YOAO SDK v${SDK_VERSION}" --latest=false)
+          flags=(--repo "$GITHUB_REPOSITORY" --target "$SDK_SHA" --title "YOAO SDK v${SDK_VERSION}" --latest=false)
           if [[ "$IS_PRERELEASE" == "true" ]]; then
             flags+=(--prerelease)
           fi
