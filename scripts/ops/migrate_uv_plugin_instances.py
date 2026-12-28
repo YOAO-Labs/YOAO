@@ -159,7 +159,12 @@ def _request(mapping: Doc, allowed_hosts: list[str]) -> Doc:
 
 
 def _installed_source(receipt: Doc, hosts: list[str]) -> Doc | None:
-    if any(receipt.get(key) for key in PACKAGE_KEYS) or not receipt.get("source_kind"):
+    if (
+        not receipt.get("source_kind")
+        or receipt.get("package_url")
+        or receipt.get("package_sha256")
+        or (receipt.get("package_path") and receipt.get("delivery_mode") != "ssh")
+    ):
         return None
     source = _source(receipt, hosts)
     kind = receipt["source_kind"]
