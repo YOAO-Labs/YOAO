@@ -22,6 +22,7 @@ import {
   workbenchQueueParams,
 } from "@/hooks/workbenchOpeningQueries";
 import type { WorkbenchMode } from "@/pages/Workbench/modes/types";
+import { NARROW_WORKBENCH_QUERY } from "@/utils/workbenchNavigation";
 import {
   preloadStageKind,
   readCachedProjectStageKind,
@@ -305,6 +306,12 @@ const WORKBENCH_ROUTE_RE = /^\/projects\/([^/]+)\/(annotate|review)(?:\/|$)/;
 
 export function bootstrapWorkbenchRoute(queryClient: QueryClient): void {
   if (typeof window === "undefined") return;
+  if (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(NARROW_WORKBENCH_QUERY).matches
+  ) {
+    return;
+  }
   const match = WORKBENCH_ROUTE_RE.exec(window.location.pathname);
   if (!match) return;
   const owner = captureOriginalOwner();
