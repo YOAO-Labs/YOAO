@@ -195,8 +195,7 @@ def test_asset_preparation_uses_validated_oci_command_for_any_plugin(monkeypatch
         return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
     monkeypatch.setattr("yoao.container_runtime.subprocess.run", run)
-    monkeypatch.setattr("yoao._plugin_docker.os.geteuid", lambda: 1000)
-    monkeypatch.setattr("yoao._plugin_docker.os.getegid", lambda: 1000)
+    monkeypatch.setattr(Docker, "_user", staticmethod(lambda: "1000:1000"))
     Docker().prepare_assets(
         cfg,
         (

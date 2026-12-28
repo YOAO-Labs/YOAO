@@ -170,15 +170,16 @@ def _assert_iam_absent(scope):
 
 def _verify_policy(scope, policy):
     from fixture_store import _canonical_native_output_policy
+    import s3_admin_cli
     from storage_policy_helpers import _media_storage_policy
 
     expected = _canonical_native_output_policy(
         _media_storage_policy(scope, worker=False)
     )
+    policy_doc = s3_admin_cli.unwrap_policy_document(policy)
     _require(
-        isinstance(policy, dict)
-        and policy.get("status") == "success"
-        and _canonical_native_output_policy(policy["policyInfo"]["Policy"]) == expected,
+        policy_doc is not None
+        and _canonical_native_output_policy(policy_doc) == expected,
         "fixture_native_business_iam_changed",
     )
     return hashlib.sha256(
@@ -189,12 +190,15 @@ def _verify_policy(scope, policy):
 def _verify_account(scope):
     from contextlib import closing
     from fixture_store import _client
+    import s3_admin_cli
 
-    user = _mc_info(scope, ["admin", "user", "info", "scoped", scope["access_key"]])
+    raw_user = _mc_info(scope, ["admin", "user", "info", "scoped", scope["access_key"]])
+    user = s3_admin_cli.normalize_user_info(raw_user)
     policy = _mc_info(scope, ["admin", "policy", "info", "scoped", scope["policy"]])
     policy_sha256 = _verify_policy(scope, policy)
     _require(
-        user.get("status") == "success"
+        isinstance(user, dict)
+        and user.get("status") == "success"
         and user.get("accessKey") == scope["access_key"]
         and user.get("userStatus") == "enabled"
         and user.get("policyName") == scope["policy"]

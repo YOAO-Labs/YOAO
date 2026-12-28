@@ -5,12 +5,15 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import fixture_native_business  # noqa: E402
 import s3_admin_cli  # noqa: E402
+from storage_policy_helpers import _media_storage_policy  # noqa: E402
 
 
 class S3AdminCliTests(unittest.TestCase):
@@ -95,6 +98,130 @@ class S3AdminCliTests(unittest.TestCase):
             self.assertIsNotNone(fallback)
             assert fallback is not None
             self.assertEqual(fallback[0], "mc")
+
+    def test_fixture_native_business_verify_account_handles_rc_and_mc_shapes(
+        self,
+    ) -> None:
+        scope = {
+            "access_key": "fixture-user-1",
+            "secret_key": "fixture-secret-1",
+            "policy": "aap-fixture-native-business-test",
+            "endpoint": "http://127.0.0.1:9000",
+            "inputs_bucket": "wt-inputs",
+            "bucket": "wt-media-cache",
+            "datasets_bucket": "wt-datasets",
+            "legacy_bucket": "wt-annotations",
+        }
+        expected_doc = _media_storage_policy(scope, worker=False)
+        rc_user = {
+            "accessKey": scope["access_key"],
+            "status": "enabled",
+            "policies": [scope["policy"]],
+            "memberOf": [],
+        }
+        rc_policy = {
+            "name": scope["policy"],
+            "policy": {
+                "policy_name": scope["policy"],
+                "policy": expected_doc,
+            },
+        }
+        mc_user = {
+            "status": "success",
+            "accessKey": scope["access_key"],
+            "userStatus": "enabled",
+            "policyName": scope["policy"],
+            "memberOf": [],
+        }
+        mc_policy = {
+            "status": "success",
+            "policyInfo": {"Policy": expected_doc},
+        }
+
+        class _FakeS3Client:
+            def get_bucket_versioning(self, *, Bucket: str) -> dict[str, str]:
+                assert Bucket == scope["inputs_bucket"]
+                return {"Status": "Enabled"}
+
+            def close(self) -> None:
+                pass
+
+        for label, user_payload, policy_payload in (
+            ("rc", rc_user, rc_policy),
+            ("mc", mc_user, mc_policy),
+        ):
+            with self.subTest(cli=label):
+                with (
+                    mock.patch.object(
+                        fixture_native_business,
+                        "_mc_info",
+                        side_effect=[user_payload, policy_payload],
+                    ),
+                    mock.patch("fixture_store._client", return_value=_FakeS3Client()),
+                ):
+                    evidence = fixture_native_business._verify_account(scope)
+                self.assertEqual(evidence["policy"], scope["policy"])
+                self.assertEqual(len(evidence["policy_sha256"]), 64)
+
+    def test_cleanup_storage_scope_recognizes_rustfs_s3_and_minio_compose_labels(
+        self,
+    ) -> None:
+        from types import SimpleNamespace
+        from storage_policy_helpers import _cleanup_storage_scope
+
+        for service in ("rustfs", "s3", "minio"):
+            with self.subTest(service=service):
+                container_id = f"cid-{service}"
+                inspected = {
+                    "Id": container_id,
+                    "NetworkSettings": {"Ports": {"9000/tcp": [{"HostPort": "9000"}]}},
+                }
+
+                def fake_docker(*args: str) -> str:
+                    if args[0] == "ps":
+                        if f"label=com.docker.compose.service={service}" in args:
+                            return f"{container_id}\n"
+                        return ""
+                    if args[0] == "inspect" and args[1] == container_id:
+                        return json.dumps([inspected])
+                    raise AssertionError(f"unexpected docker call: {args}")
+
+                class _FakeS3:
+                    def get_bucket_tagging(self, *, Bucket: str) -> dict:
+                        return {
+                            "TagSet": [
+                                {"Key": "yoao-worktree-owner", "Value": "owner-1"}
+                            ]
+                        }
+
+                    def get_bucket_versioning(self, *, Bucket: str) -> dict:
+                        return {"Status": "Enabled"}
+
+                backend = SimpleNamespace(
+                    settings=SimpleNamespace(
+                        s3_use_ssl=False,
+                        s3_endpoint="localhost:9000",
+                        s3_access_key="ak",
+                        s3_secret_key="sk",
+                    ),
+                    resources={
+                        "owner": "owner-1",
+                        "buckets": {
+                            "S3_MEDIA_CACHE_BUCKET": "wt-cache",
+                            "S3_INPUTS_BUCKET": "wt-inputs",
+                        },
+                    },
+                    s3=_FakeS3(),
+                )
+                with (
+                    mock.patch("worktree_resources.docker", side_effect=fake_docker),
+                    mock.patch(
+                        "worktree_resources.verified_shared_bootstrap_minio",
+                        return_value=None,
+                    ),
+                ):
+                    scope = _cleanup_storage_scope(backend)
+                self.assertEqual(scope["container"], container_id)
 
 
 if __name__ == "__main__":

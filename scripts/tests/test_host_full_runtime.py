@@ -4,12 +4,14 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS_DIR = ROOT / "scripts" / "ops"
@@ -53,7 +55,7 @@ def _write_fake_bin(path: Path, body: str) -> Path:
     return path
 
 
-class D3b1SingleSourceOfTruthTests(unittest.TestCase):
+class RuntimeManifestSingleSourceTests(unittest.TestCase):
     def test_queue_beat_and_privilege_plan_derives_from_authoritative_sources(
         self,
     ) -> None:
@@ -186,7 +188,7 @@ class D3b1SingleSourceOfTruthTests(unittest.TestCase):
         )
 
 
-class D3b1GuardrailsAndPlanTests(unittest.TestCase):
+class HostLaunchPlanGuardrailTests(unittest.TestCase):
     def test_managed_queue_scope_and_worker_limits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -387,48 +389,76 @@ class D3b1GuardrailsAndPlanTests(unittest.TestCase):
                 "S3_ACCESS_KEY": "yoao_personal_ak_01",
                 "S3_SECRET_KEY": "yoao_personal_sk_01_strong",
             }
-            plan = build_native_launch_plan(cfg, base_env=env_map)
-            self.assertTrue(plan["loopback_only"])
-            self.assertEqual(
-                [s["name"] for s in plan["infra_services"]],
-                ["postgres", "object-storage", "queue"],
-            )
-            self.assertEqual(
-                [s["readiness_probe"]["kind"] for s in plan["infra_services"]],
-                ["postgres", "http", "redis"],
-            )
-            self.assertEqual(
-                [s["name"] for s in plan["init_steps"]],
-                ["init-credentials", "migrate", "storage-check", "personal-bootstrap"],
-            )
-            app_names = [s["name"] for s in plan["services"]]
-            self.assertLess(app_names.index("inference"), app_names.index("api"))
-            self.assertLess(app_names.index("api"), app_names.index("celery-worker"))
-            self.assertLess(app_names.index("api"), app_names.index("celery-beat"))
-            self.assertLess(app_names.index("api"), app_names.index("plugin-deployer"))
-            api_entry = next(s for s in plan["services"] if s["name"] == "api")
-            self.assertEqual(api_entry["env"]["YOAO_SPA_DIST_DIR"], str(spa_dir))
-            self.assertEqual(api_entry["env"]["YOAO_S3_PROXY_PREFIX"], "/s3")
-            self.assertEqual(api_entry["env"]["S3_PUBLIC_URL"], "/s3")
+            real_which = shutil.which
 
-            bad_env = {
-                **env_map,
-                "S3_ACCESS_KEY": "minioadmin",
-                "S3_SECRET_KEY": "minioadmin",
-            }
-            with self.assertRaises(HostSupervisorError):
-                build_native_launch_plan(cfg, base_env=bad_env)
-            for key, value in (
-                ("S3_ACCESS_KEY", ""),
-                ("S3_SECRET_KEY", "rustfsadmin"),
-                ("S3_ENDPOINT", f"external.invalid:{s3_port}"),
-                ("S3_USE_SSL", "true"),
-            ):
-                with self.subTest(key=key), self.assertRaises(HostSupervisorError):
-                    build_native_launch_plan(cfg, base_env={**env_map, key: value})
+            def fake_which(name: str, *args, **kwargs):
+                if name == "bwrap":
+                    return "/usr/bin/bwrap"
+                return real_which(name, *args, **kwargs)
+
+            with mock.patch("yoao_host.shutil.which", side_effect=fake_which):
+                plan = build_native_launch_plan(cfg, base_env=env_map)
+                self.assertTrue(plan["loopback_only"])
+                self.assertEqual(
+                    [s["name"] for s in plan["infra_services"]],
+                    ["postgres", "object-storage", "queue"],
+                )
+                self.assertEqual(
+                    [s["readiness_probe"]["kind"] for s in plan["infra_services"]],
+                    ["postgres", "http", "redis"],
+                )
+                self.assertEqual(
+                    [s["name"] for s in plan["init_steps"]],
+                    [
+                        "init-credentials",
+                        "migrate",
+                        "storage-check",
+                        "personal-bootstrap",
+                    ],
+                )
+                app_names = [s["name"] for s in plan["services"]]
+                self.assertLess(app_names.index("inference"), app_names.index("api"))
+                self.assertLess(
+                    app_names.index("api"), app_names.index("celery-worker")
+                )
+                self.assertLess(app_names.index("api"), app_names.index("celery-beat"))
+                self.assertLess(
+                    app_names.index("api"), app_names.index("plugin-deployer")
+                )
+                api_entry = next(s for s in plan["services"] if s["name"] == "api")
+                self.assertEqual(api_entry["env"]["YOAO_SPA_DIST_DIR"], str(spa_dir))
+                self.assertEqual(api_entry["env"]["YOAO_S3_PROXY_PREFIX"], "/s3")
+                self.assertEqual(api_entry["env"]["S3_PUBLIC_URL"], "/s3")
+
+                bad_env = {
+                    **env_map,
+                    "S3_ACCESS_KEY": "minioadmin",
+                    "S3_SECRET_KEY": "minioadmin",
+                }
+                with self.assertRaises(HostSupervisorError):
+                    build_native_launch_plan(cfg, base_env=bad_env)
+                for key, value in (
+                    ("S3_ACCESS_KEY", ""),
+                    ("S3_SECRET_KEY", "rustfsadmin"),
+                    ("S3_ENDPOINT", f"external.invalid:{s3_port}"),
+                    ("S3_USE_SSL", "true"),
+                ):
+                    with self.subTest(key=key), self.assertRaises(HostSupervisorError):
+                        build_native_launch_plan(cfg, base_env={**env_map, key: value})
+
+            if sys.platform == "linux":
+                with mock.patch(
+                    "yoao_host.shutil.which",
+                    side_effect=lambda name, *args, **kwargs: (
+                        None if name == "bwrap" else real_which(name, *args, **kwargs)
+                    ),
+                ):
+                    with self.assertRaises(HostSupervisorError) as missing_bwrap:
+                        build_native_launch_plan(cfg, base_env=env_map)
+                    self.assertIn("host_isolation", str(missing_bwrap.exception))
 
 
-class D3b1NativeBinaryLifecycleTests(unittest.TestCase):
+class NativeHostLifecycleTests(unittest.TestCase):
     def test_native_full_runtime_from_empty_non_repo_dir_rollback_and_restart(
         self,
     ) -> None:
@@ -983,7 +1013,7 @@ while True:
             self.assertEqual(diag["rolled_back"], ["celery-worker", "api"])
 
 
-class D3b1LoopbackGatewayTests(unittest.TestCase):
+class LoopbackGatewayProxyTests(unittest.TestCase):
     def test_unified_loopback_spa_and_s3_proxy_preserves_signed_host_and_raw_path(
         self,
     ) -> None:

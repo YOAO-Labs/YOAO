@@ -22,22 +22,27 @@ def _cleanup_storage_scope(backend) -> dict:
     else:
         if endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise RuntimeError("The local MinIO endpoint must be loopback-only")
-        for candidate in docker(
-            "ps",
-            "--filter",
-            "label=com.docker.compose.service=minio",
-            "--format",
-            "{{.ID}}",
-        ).splitlines():
-            observed = json.loads(docker("inspect", candidate))[0]
-            bindings = (observed.get("NetworkSettings", {}).get("Ports") or {}).get(
-                "9000/tcp"
-            ) or []
-            if any(
-                int(binding.get("HostPort", 0)) == (endpoint.port or 9000)
-                for binding in bindings
-            ):
-                matches.append(observed)
+        seen: set[str] = set()
+        for service in ("rustfs", "s3", "minio"):
+            for candidate in docker(
+                "ps",
+                "--filter",
+                f"label=com.docker.compose.service={service}",
+                "--format",
+                "{{.ID}}",
+            ).splitlines():
+                if not candidate or candidate in seen:
+                    continue
+                seen.add(candidate)
+                observed = json.loads(docker("inspect", candidate))[0]
+                bindings = (observed.get("NetworkSettings", {}).get("Ports") or {}).get(
+                    "9000/tcp"
+                ) or []
+                if any(
+                    int(binding.get("HostPort", 0)) == (endpoint.port or 9000)
+                    for binding in bindings
+                ):
+                    matches.append(observed)
     if len(matches) != 1:
         raise RuntimeError("The local MinIO admin container is not uniquely identified")
     bucket = backend.resources["buckets"]["S3_MEDIA_CACHE_BUCKET"]
