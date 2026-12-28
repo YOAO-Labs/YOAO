@@ -21,7 +21,7 @@ PORTS = {"gsam2": 8001, "sam3": 8002, "yolo": 8003, "onnxtools": 8004, "rapidocr
 PLUGIN_COMPOSE_DIRS = {
     "gsam2": "grounded-sam2",
     "sam3": "sam3",
-    "yolo": "yolo",
+    "yolo": "ultralytics-yolo",
     "onnxtools": "onnxtools",
     "rapidocr": "rapidocr",
 }

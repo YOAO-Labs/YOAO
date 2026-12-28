@@ -14,7 +14,7 @@ export type WeightSubmission =
   | { kind: "failed"; message: string };
 
 export function isWeightPlugin(catalogId: unknown) {
-  return catalogId === "rapidocr" || catalogId === "yolo";
+  return catalogId === "rapidocr" || catalogId === "ultralytics-yolo" || catalogId === "yolo";
 }
 
 export function installsWithoutWeights(job: PluginDeployJobOut) {

@@ -36,7 +36,7 @@ class FakeRunner(runner_module.Runner):
             "maintenance-test",
             [
                 ROOT / "docker-compose.yml",
-                PLUGINS_ROOT / "plugins/inference/yolo/docker-compose.yml",
+                PLUGINS_ROOT / "plugins/inference/ultralytics-yolo/docker-compose.yml",
             ],
             store,
             plugins_root=PLUGINS_ROOT,
@@ -429,7 +429,8 @@ class QueueTests(unittest.TestCase):
                 "maintenance-test",
                 [
                     ROOT / "docker-compose.yml",
-                    PLUGINS_ROOT / "plugins/inference/yolo/../../../docker-compose.yml",
+                    PLUGINS_ROOT
+                    / "plugins/inference/ultralytics-yolo/../../../docker-compose.yml",
                 ],
                 self.store,
                 plugins_root=PLUGINS_ROOT,
@@ -440,7 +441,8 @@ class QueueTests(unittest.TestCase):
                 "maintenance-test",
                 [
                     ROOT / "docker-compose.yml",
-                    PLUGINS_ROOT / "plugins/inference/yolo/docker-compose.yml",
+                    PLUGINS_ROOT
+                    / "plugins/inference/ultralytics-yolo/docker-compose.yml",
                 ],
                 self.store,
                 plugins_root="",
@@ -450,7 +452,7 @@ class QueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
             fake_plugins = tmp / "yoao-plugins"
-            yolo_dir = fake_plugins / "plugins" / "inference" / "yolo"
+            yolo_dir = fake_plugins / "plugins" / "inference" / "ultralytics-yolo"
             yolo_dir.mkdir(parents=True)
             outside_compose = tmp / "outside-compose.yml"
             outside_compose.write_text("services: {}\n", encoding="utf-8")

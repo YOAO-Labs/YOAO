@@ -315,7 +315,7 @@ describe("registryModel helpers", () => {
           extra_params: { plugin: { manifest: { plugin_id: "YOLO-BACKEND" } } },
         }),
       ),
-    ).toBe("yolo");
+    ).toBe("ultralytics-yolo");
 
     expect(
       resolvePluginCatalogIdForBackend(makeBackend({ name: "RapidOCR", extra_params: {} })),
@@ -389,7 +389,7 @@ describe("RegisteredBackendsTab consolidated view", () => {
     expect(await within(yoloRow!).findByText("gpu-node-a · 6,000/18,000 MiB")).toBeVisible();
 
     const pluginLink = await within(yoloRow!).findByRole("link", { name: "插件详情" });
-    expect(pluginLink).toHaveAttribute("href", "/plugins?plugin=yolo&pTab=setup");
+    expect(pluginLink).toHaveAttribute("href", "/plugins?plugin=ultralytics-yolo&pTab=setup");
   });
 
   it("reveals Issue Center tab automatically when diagnostics exist", async () => {
@@ -446,7 +446,7 @@ describe("RegisteredBackendsTab consolidated view", () => {
     });
 
     const detailLink = await screen.findByRole("link", { name: /在插件详情页查看完整运维/ });
-    expect(detailLink).toHaveAttribute("href", "/plugins?plugin=yolo&pTab=setup");
+    expect(detailLink).toHaveAttribute("href", "/plugins?plugin=ultralytics-yolo&pTab=setup");
     expect(screen.queryByText(/接流 · 接流/)).not.toBeInTheDocument();
 
     await waitFor(() => {
@@ -554,7 +554,7 @@ describe("RegisteredBackendsTab consolidated view", () => {
     await user.click(within(rowA!).getByRole("button", { name: "展开受影响实例" }));
     const pluginLinks = await within(table).findAllByRole("link", { name: /插件详情/ });
     expect(pluginLinks.map((link) => link.getAttribute("href"))).toEqual([
-      "/plugins?plugin=yolo&pTab=setup",
+      "/plugins?plugin=ultralytics-yolo&pTab=setup",
       "/plugins?plugin=sam3&pTab=setup",
     ]);
   });

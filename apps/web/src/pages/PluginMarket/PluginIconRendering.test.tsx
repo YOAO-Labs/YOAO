@@ -316,10 +316,12 @@ describe("PluginIconRendering", () => {
   });
 
   it("uses verified backendMatch.icon_url on cold cache when installed, and remote catalog icon_url after sync", () => {
-    const yoloStatic = OFFICIAL_PLUGIN_CATALOG.find((item) => item.catalogId === "yolo")!;
+    const yoloStatic = OFFICIAL_PLUGIN_CATALOG.find(
+      (item) => item.catalogId === "ultralytics-yolo",
+    )!;
     const backendMatch: PublicBackendPluginStatusItem = {
       extension_point: "inference",
-      plugin_id: "yolo",
+      plugin_id: "ultralytics-yolo",
       version: "2.0.0",
       display_name: "Ultralytics YOLO",
       description: null,
@@ -357,7 +359,7 @@ describe("PluginIconRendering", () => {
       warnings: [],
       items: [
         {
-          catalog_id: "yolo",
+          catalog_id: "ultralytics-yolo",
           category: "inference",
           extension_point: "inference",
           scope_tier: "project",
@@ -368,9 +370,10 @@ describe("PluginIconRendering", () => {
           source_tier: "official",
           summary: "Synced YOLO",
           capabilities: ["detect"],
-          homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/yolo",
+          homepage:
+            "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/ultralytics-yolo",
           source_url: "https://github.com/YOAO-Labs/YOAO-Plugins",
-          repo_path: "plugins/inference/yolo",
+          repo_path: "plugins/inference/ultralytics-yolo",
           commit_sha: "abcdef1234567890",
           content_hash: "f".repeat(64),
           icon_url: ICON_B,
@@ -379,13 +382,13 @@ describe("PluginIconRendering", () => {
           artifact: null,
           files: [],
           theme_tokens: null,
-          match_plugin_ids: ["yolo"],
+          match_plugin_ids: ["ultralytics-yolo", "yolo"],
         },
       ],
     };
 
     const merged = mergeRemoteAndStaticCatalog(remoteCatalog, OFFICIAL_PLUGIN_CATALOG);
-    const mergedYolo = merged.find((item) => item.catalogId === "yolo")!;
+    const mergedYolo = merged.find((item) => item.catalogId === "ultralytics-yolo")!;
     expect(mergedYolo.brandIconSrc).toBe(ICON_B);
 
     const { container: syncedContainer } = renderWithProviders(
@@ -769,7 +772,7 @@ describe("PluginIconRendering", () => {
       warnings: [],
       items: [
         {
-          catalog_id: "yolo",
+          catalog_id: "ultralytics-yolo",
           category: "inference",
           extension_point: "inference",
           scope_tier: "project",
@@ -780,9 +783,10 @@ describe("PluginIconRendering", () => {
           source_tier: "official",
           summary: "Upgraded catalog YOLO",
           capabilities: ["detect"],
-          homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/yolo",
+          homepage:
+            "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/ultralytics-yolo",
           source_url: "https://github.com/YOAO-Labs/YOAO-Plugins",
-          repo_path: "plugins/inference/yolo",
+          repo_path: "plugins/inference/ultralytics-yolo",
           commit_sha: "1122334455667788",
           content_hash: "e".repeat(64),
           icon_url: ICON_B,
@@ -791,7 +795,7 @@ describe("PluginIconRendering", () => {
           artifact: null,
           files: [],
           theme_tokens: null,
-          match_plugin_ids: ["yolo"],
+          match_plugin_ids: ["ultralytics-yolo", "yolo"],
         },
       ],
     };
@@ -799,7 +803,7 @@ describe("PluginIconRendering", () => {
     const upgradedCatalogItem = mergeRemoteAndStaticCatalog(
       remoteCatalog,
       OFFICIAL_PLUGIN_CATALOG,
-    ).find((item) => item.catalogId === "yolo")!;
+    ).find((item) => item.catalogId === "ultralytics-yolo")!;
 
     const installedAdminEntries = normalizeInstalledPlugins({
       inference: [makeInferenceInstallation("yolo", ICON_A, "2.0.0")],

@@ -309,8 +309,8 @@ BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS: dict[str, dict[str, Any]] = {
             },
         ],
     },
-    "yolo": {
-        "catalog_id": "yolo",
+    "ultralytics-yolo": {
+        "catalog_id": "ultralytics-yolo",
         "display_name": "Ultralytics YOLO",
         "version": "0.1.0",
         "publisher": "YOAO Official",
@@ -324,12 +324,15 @@ BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS: dict[str, dict[str, Any]] = {
             "obb",
             "managed_models",
         ],
-        "repo_path": "plugins/inference/yolo",
+        "repo_path": "plugins/inference/ultralytics-yolo",
         "python_version": ">=3.11,<3.14",
         "lockfile": "uv.lock",
         "entrypoint": ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0"],
         "models": ["yolov8n", "yolov8n-seg", "yolov8s"],
         "match_plugin_ids": [
+            "ultralytics-yolo",
+            "yoao.ultralytics-yolo",
+            "yoao-ultralytics-yolo-plugin",
             "yolo",
             "yoao.yolo",
             "yolo-backend",

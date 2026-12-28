@@ -289,6 +289,7 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
     assert exc.value.reason == "no_target_artifacts_published"
 
     assert get_builtin_official_catalog_item("rapidocr") is not None
+    assert get_builtin_official_catalog_item("ultralytics-yolo") is not None
     assert get_builtin_official_catalog_item("yolo") is not None
 
 
