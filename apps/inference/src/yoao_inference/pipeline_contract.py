@@ -9,11 +9,11 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, Literal, TypeAlias
 
-from yoao_workspace_contract.project_query_values import (
+from yoao_server_core.workspace.project_query_values import (
     decode_postgres_timestamp,
 )
-from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
-from yoao_workspace_contract.wire import (
+from yoao_server_core.workspace.project_query_contract import ProjectQueryUnavailable
+from yoao_server_core.workspace.wire import (
     ClosedModel,
     _json_bytes,
     _reject_constant,

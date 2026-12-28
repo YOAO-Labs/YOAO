@@ -1,10 +1,10 @@
-"""Read-only controlled roots backed by yoao-filesystem-read and dynamic host grants."""
+"""Read-only controlled roots backed by yoao-site-storage and dynamic host grants."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 
-from yoao_filesystem_read import (
+from yoao_site_storage import (
     MAX_ENTRIES,
     FilesystemStorageError,
     RootSpec,

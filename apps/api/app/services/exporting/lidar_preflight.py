@@ -41,7 +41,7 @@ from app.services.exporting.lidar_frozen import (
 from app.services.project_access import get_workspace_project
 from app.modules.assets_catalog.axis_convention import R_NORM
 from app.modules.assets_catalog.spatial_values import calibration_digest
-from yoao_workspace_contract import derive_classes_list
+from app.modules.workspace.projections import derive_classes_list
 from app.services.labeling_scene import read_spatial_item_facts
 from app.services.assets_spatial import AssetsSpatialGateway
 from app.modules.assets_catalog.spatial_contract import (

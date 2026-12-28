@@ -23,7 +23,7 @@ import time
 from typing import Any, Protocol, runtime_checkable
 
 import psutil
-from training_contract.observability import InputMismatchError
+from yoao_training_contract.observability import InputMismatchError
 from yoao.container_runtime import (
     ContainerInspection,
     ContainerMount,

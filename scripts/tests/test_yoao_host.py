@@ -13,7 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS_DIR = ROOT / "scripts" / "ops"
-FS_SRC = ROOT / "packages" / "filesystem-read" / "src"
+FS_SRC = ROOT / "packages" / "site-storage" / "src"
 for candidate in (OPS_DIR, FS_SRC):
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
@@ -460,7 +460,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             self.assertTrue(report["ok"], report)
 
             if platform.system().lower() == "linux":
-                from yoao_filesystem_read.roots import (
+                from yoao_site_storage.roots import (
                     FilesystemStorageError,
                     _open_beneath,
                 )
@@ -1032,8 +1032,8 @@ class YoaoHostSupervisorTests(unittest.TestCase):
             ):
                 d.mkdir(parents=True)
             _shutil.copytree(
-                ROOT / "packages" / "filesystem-read" / "src" / "yoao_filesystem_read",
-                prog_dir / "lib" / "yoao_filesystem_read",
+                ROOT / "packages" / "site-storage" / "src" / "yoao_site_storage",
+                prog_dir / "lib" / "yoao_site_storage",
             )
             py_wrapper = tools_dir / "python-custom"
             py_wrapper.write_text(

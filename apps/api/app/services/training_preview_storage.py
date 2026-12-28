@@ -1,6 +1,6 @@
 """Pinned ownership of one preview's retained output namespace."""
 
-from training_contract.preview import LIMITS
+from yoao_training_contract.preview import LIMITS
 
 from app.services import training_dataset_storage as _shared
 

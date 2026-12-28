@@ -38,18 +38,16 @@ test("platform roots retain owners without collecting independent plugin reposit
       "packages/task-contract/tests",
       "plugins/custom-plugin/tests",
       "packages/sdk/tests",
-      "apps/api/experiments/tests",
       "apps/yolo-backend/vendor/upstream/tests",
     ],
     (root) => {
       const inventory = auditTestRoots(root, {
         ml_cpu: [{ paths: ["packages/task-contract/"] }],
         owner_contracts: [],
-        other_test_roots: [{ paths: ["packages/sdk/tests", "apps/api/experiments/tests"] }],
+        other_test_roots: [{ paths: ["packages/sdk/tests"] }],
       });
       assert.deepEqual(inventory.unmapped, []);
       assert.deepEqual(inventory.discovered, [
-        "apps/api/experiments/tests",
         "packages/sdk/tests",
         "packages/task-contract/tests",
       ]);
@@ -88,7 +86,7 @@ test("the owner matrix retains every suite and gives it a unique short ID", () =
   );
   const names = new Map(include.map(({ directory, id }) => [directory, id]));
   assert.equal(names.get("apps/media"), "media");
-  assert.equal(names.get("packages/audit-contract"), "audit-contract");
+  assert.equal(names.get("packages/server-core"), "server-core");
   assert.equal(new Set(names.values()).size, include.length);
   for (const id of names.values()) assert.match(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 });

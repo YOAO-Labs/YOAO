@@ -10,7 +10,6 @@ requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.10.0",
     "cryptography>=43.0.0",
-    "yoao-audit-contract",
 ]
 
 [project.optional-dependencies]
@@ -44,7 +43,6 @@ test = [
 ]
 
 [tool.uv.sources]
-yoao-audit-contract = { path = "../../packages/audit-contract", editable = true }
 yoao-media = { path = "../media", editable = true }
 
 [tool.setuptools.package-data]

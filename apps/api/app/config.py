@@ -228,7 +228,7 @@ class Settings(BaseSettings):
     def _validate_filesystem_roots(cls, value):
         import re
 
-        from yoao_filesystem_read import FilesystemStorageError, validate_absolute_root
+        from yoao_site_storage import FilesystemStorageError, validate_absolute_root
 
         for handle, path in value.items():
             if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", handle):

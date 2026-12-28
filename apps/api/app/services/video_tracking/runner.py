@@ -31,7 +31,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.util import identity_key
-from training_contract.observability import redact_text
+from yoao_training_contract.observability import redact_text
 
 from yoao_inference.tracker import TrackerFrameResult, TrackerSessionState
 from yoao_inference_contract.execution import ModelExecutionError, thaw_json

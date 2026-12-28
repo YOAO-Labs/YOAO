@@ -8,7 +8,7 @@ import sys
 import threading
 
 import pytest
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     canonical_json_digest,
     trainer_entrypoint_digest,
@@ -28,8 +28,8 @@ def _write_v1_trainer_script(pkg_dir: Path, mode: str) -> Path:
     script = pkg_dir / "trainer_v1_cli.py"
     code = f"""
 import hashlib, json, os, pathlib, subprocess, sys, time
-from training_contract.input_membership import member_records, observed_members, receipt_for
-from training_contract.trainer_plugin import (
+from yoao_training_contract.input_membership import member_records, observed_members, receipt_for
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     TrainArtifactV1,
     TrainEventV1,
@@ -99,7 +99,7 @@ if cmd == "train":
         "val": observed_members(records, "val", ["images/val/sample_2.png"]),
     }}
     # Reconstruct trial_config matching fixture for verify_receipt
-    from training_contract.input_membership import contract_for
+    from yoao_training_contract.input_membership import contract_for
     trial_cfg = {{
         "adapter_revision": 3,
         "trainer_protocol": TRAINER_PROTOCOL_VERSION,
@@ -317,7 +317,7 @@ def test_container_v1_trial_enforces_network_none_and_train_spec_cli(
                     encoding="utf-8"
                 )
             )
-            from training_contract.input_membership import (
+            from yoao_training_contract.input_membership import (
                 contract_for,
                 member_records,
                 observed_members,

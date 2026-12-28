@@ -1,0 +1,186 @@
+name: SDK publish
+
+on:
+  push:
+    tags:
+      - "sdk-v[0-9]+.[0-9]+.[0-9]+"
+      - "sdk-v[0-9]+.[0-9]+.[0-9]+rc[0-9]+"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Publish target (dry-run builds and verifies only; testpypi/pypi publish via OIDC)"
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - testpypi
+          - pypi
+      ref:
+        description: "Git ref or tag to build (blank uses workflow ref)"
+        required: false
+        default: ""
+        type: string
+      create_github_release:
+        description: "Also attach wheel, sdist, and SHA256SUMS to a GitHub Release on sdk-v* tag"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-publish-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Python SDK
+    runs-on: ubuntu-latest
+    outputs:
+      sdk-version: ${{ steps.meta.outputs.sdk-version }}
+      tag-name: ${{ steps.meta.outputs.tag-name }}
+      is-prerelease: ${{ steps.meta.outputs.is-prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+      - name: Validate SDK version and build sdist and wheel
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ inputs.ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          sdk_ver=$(python3 -c 'import ast, pathlib; tree = ast.parse(pathlib.Path("packages/python-sdk/src/yoao/_version.py").read_text()); vals = {n.targets[0].id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Constant)}; print(vals["__version__"])')
+          is_pre="false"
+          if [[ "$sdk_ver" == *rc* || "$sdk_ver" == *a* || "$sdk_ver" == *b* || "$sdk_ver" == *dev* ]]; then
+            is_pre="true"
+          fi
+          tag_name="sdk-v${sdk_ver}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            expected_tag="sdk-v${sdk_ver}"
+            if [[ "$REF_NAME" != "$expected_tag" ]]; then
+              echo "::error::Tag '$REF_NAME' does not match packages/python-sdk __version__ '$sdk_ver' (expected '$expected_tag')"
+              exit 1
+            fi
+            tag_name="$REF_NAME"
+          fi
+          out="$RUNNER_TEMP/sdk-dist"
+          mkdir -p "$out"
+          uv build --out-dir "$out" packages/python-sdk
+          (cd "$out" && sha256sum *.whl *.tar.gz | sort -k2 > SHA256SUMS)
+          cat "$out/SHA256SUMS"
+          echo "sdk-version=$sdk_ver" >> "$GITHUB_OUTPUT"
+          echo "tag-name=$tag_name" >> "$GITHUB_OUTPUT"
+          echo "is-prerelease=$is_pre" >> "$GITHUB_OUTPUT"
+      - name: Verify wheel and sdist outside checkout
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sdk-dist"
+          (cd "$out" && sha256sum --strict -c SHA256SUMS)
+          uv venv "$RUNNER_TEMP/verify-venv" --python 3.11
+          py="$RUNNER_TEMP/verify-venv/bin/python"
+          whl=("$out"/yoao_sdk-*.whl)
+          sdist=("$out"/yoao_sdk-*.tar.gz)
+          uv pip install --python "$py" twine
+          "$RUNNER_TEMP/verify-venv/bin/twine" check "${whl[0]}" "${sdist[0]}"
+          uv pip install --python "$py" "${sdist[0]}"
+          uv pip install --python "$py" --reinstall-package yoao-sdk "${whl[0]}[cli,protocol]"
+          uv pip check --python "$py"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/verify-venv/bin/yoao" --version
+          "$py" -I -c 'import yoao, yoao_inference_contract, yoao_training_contract, yoao_task_contract, yoao_lifecycle_contract; print(yoao.__version__)'
+      - name: Upload SDK distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoao-sdk-dist
+          path: ${{ runner.temp }}/sdk-dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-testpypi:
+    name: Publish test package
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi' && github.repository == 'YOAO-Labs/YOAO'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/yoao-sdk
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: yoao-sdk-dist
+          path: dist
+      - name: Publish yoao-sdk to TestPyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist
+
+  publish-pypi:
+    name: Publish package
+    needs: build
+    if: (github.event_name == 'push' || inputs.target == 'pypi') && github.repository == 'YOAO-Labs/YOAO'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/yoao-sdk
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: yoao-sdk-dist
+          path: dist
+      - name: Publish yoao-sdk to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  github-release:
+    name: Create SDK release
+    needs: [build, publish-pypi]
+    if: always() && needs.build.result == 'success' && (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped') && github.repository == 'YOAO-Labs/YOAO' && (github.event_name == 'push' || inputs.create_github_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: yoao-sdk-dist
+          path: dist
+      - name: Create or update GitHub Release for yoao-sdk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag-name }}
+          SDK_VERSION: ${{ needs.build.outputs.sdk-version }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is-prerelease }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --strict -c SHA256SUMS
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping."
+            exit 0
+          fi
+          flags=(--repo "$GITHUB_REPOSITORY" --title "YOAO SDK v${SDK_VERSION}" --latest=false)
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            flags+=(--prerelease)
+          fi
+          notes=$(printf '%s\n' \
+            "YOAO Python SDK \`yoao-sdk==${SDK_VERSION}\`。" \
+            "" \
+            "### Install from PyPI" \
+            '```bash' \
+            "pip install yoao-sdk==${SDK_VERSION}" \
+            '```')
+          gh release create "$TAG" "${flags[@]}" --notes "$notes" *.whl *.tar.gz SHA256SUMS

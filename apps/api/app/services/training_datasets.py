@@ -56,7 +56,7 @@ from app.services.training_dataset_bridge import (
     content_digest,
     native_labels,
 )
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     SEGMENTATION,
     SEGMENTATION_CONTRACT,
     DETECTION_CONTRACT,

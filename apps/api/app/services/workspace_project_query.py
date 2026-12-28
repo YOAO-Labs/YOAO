@@ -21,15 +21,15 @@ from app.db.models.task_batch import TaskBatch
 from app.db.models.user import User
 from app.services.identity_contracts import IdentityBriefsUnavailable
 from app.services.user_brief import resolve_briefs
-from yoao_workspace_contract import derive_classes_list
-from yoao_workspace_contract.access import (
+from app.modules.workspace.projections import derive_classes_list
+from yoao_server_core.workspace.access import (
     PROJECT_ROLES,
     ProjectAccess,
     ProjectAccessPolicyFailure,
     project_manager_access,
     project_member_access,
 )
-from yoao_workspace_contract.project_query_contract import (
+from yoao_server_core.workspace.project_query_contract import (
     PROJECT_ROW_COLUMNS,
     ProjectOwnerTransferEvidence,
 )

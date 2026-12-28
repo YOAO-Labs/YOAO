@@ -13,11 +13,11 @@ import time
 from typing import Any, Literal
 import uuid
 
-from training_contract.input_membership import (
+from yoao_training_contract.input_membership import (
     contract_for as input_contract_for,
     declared_contract,
 )
-from training_contract.observability import InputMismatchError
+from yoao_training_contract.observability import InputMismatchError
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")

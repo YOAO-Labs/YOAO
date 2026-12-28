@@ -7,7 +7,7 @@ from typing import Any, Literal
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     SHA256_PATTERN,
     TrainerCapabilitiesV1,
 )

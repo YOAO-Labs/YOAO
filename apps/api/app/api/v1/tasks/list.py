@@ -17,7 +17,7 @@ from app.schemas.task import (
     TaskListResponse,
 )
 from app.schemas.scene import NeighborsResponse
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccess,
     ProjectCapability,
 )

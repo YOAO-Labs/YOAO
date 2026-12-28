@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import httpx
-from training_contract.observability import InputMismatchError
+from yoao_training_contract.observability import InputMismatchError
 
 from .local_dataset_view import (
     LocalDatasetLoadMetrics as LocalDatasetLoadMetrics,

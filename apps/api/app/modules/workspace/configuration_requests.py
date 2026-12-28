@@ -295,7 +295,7 @@ class ProjectTemplateOut(BaseModel):
 
     @model_validator(mode="after")
     def _derive_flat_class_views(self) -> ProjectTemplateOut:
-        from yoao_workspace_contract import (
+        from app.modules.workspace.projections import (
             derive_attribute_schema,
             derive_classes_config,
             derive_classes_list,

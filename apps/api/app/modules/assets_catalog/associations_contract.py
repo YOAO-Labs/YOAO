@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_workspace_contract.project_read import WorkspaceProjectSnapshot
+from app.modules.workspace.project_read import WorkspaceProjectSnapshot
 
 ASSOCIATIONS_SCHEMA = "aap-assets-associations/v1"
 

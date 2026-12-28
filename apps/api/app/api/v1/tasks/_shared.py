@@ -33,7 +33,7 @@ from app.schemas.task import (
 from app.schemas.image_pyramid import ImagePyramidSummary
 from app.deps import get_current_user, get_db
 from app.services import task_access
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccess,
     ProjectCapability,
 )

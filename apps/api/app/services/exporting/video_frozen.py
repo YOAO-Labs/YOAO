@@ -16,7 +16,7 @@ from app.services.exporting.video_scope import (
     VideoExportSegment,
     clip_video_geometry,
 )
-from yoao_workspace_contract import derive_attribute_keys, derive_classes_list
+from app.modules.workspace.projections import derive_attribute_keys, derive_classes_list
 from app.services.video_canonical import (
     VideoBoundaryUnreconciledError,
     _core_scope,

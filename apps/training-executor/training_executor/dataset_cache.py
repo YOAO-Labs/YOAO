@@ -14,11 +14,11 @@ import threading
 from typing import Any
 import uuid
 
-from training_contract.input_membership import (
+from yoao_training_contract.input_membership import (
     contract_for as input_contract_for,
     declared_contract,
 )
-from training_contract.observability import InputMismatchError
+from yoao_training_contract.observability import InputMismatchError
 
 from .files import (
     atomic_json,

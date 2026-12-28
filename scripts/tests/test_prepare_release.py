@@ -30,6 +30,7 @@ def _seed_fake_repo(root: Path, *, current_version: str = "0.26.2") -> None:
     (root / "docs" / "changelogs").mkdir(parents=True)
     (root / "apps" / "api" / "app").mkdir(parents=True)
     (root / "apps" / "web").mkdir(parents=True)
+    (root / "apps" / "desktop").mkdir(parents=True)
     (root / "packages" / "python-sdk" / "src" / "yoao").mkdir(parents=True)
 
     (root / "CHANGELOG.md").write_text(
@@ -59,6 +60,11 @@ def _seed_fake_repo(root: Path, *, current_version: str = "0.26.2") -> None:
     )
     (root / "apps" / "web" / "package.json").write_text(
         json.dumps({"name": "web", "version": current_version}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (root / "apps" / "desktop" / "package.json").write_text(
+        json.dumps({"name": "@yoao/desktop", "version": current_version}, indent=2)
+        + "\n",
         encoding="utf-8",
     )
     (root / "apps" / "api" / "uv.lock").write_text(
@@ -113,6 +119,12 @@ def test_prepare_release_same_minor_promotes_unreleased_and_updates_versions(
     ).read_text(encoding="utf-8")
     assert (
         json.loads((tmp_path / "apps" / "web" / "package.json").read_text())["version"]
+        == "0.26.3"
+    )
+    assert (
+        json.loads((tmp_path / "apps" / "desktop" / "package.json").read_text())[
+            "version"
+        ]
         == "0.26.3"
     )
 
@@ -244,4 +256,6 @@ def test_release_publish_workflow_enforces_version_sync_and_rc_receipt():
     assert "validate-receipt" in raw
     assert "apps/api/openapi.snapshot.json" in raw
     assert "rc-verification-receipt.json" in raw
+    assert "SHA256SUMS" in raw
+    assert "ghcr.io/yoao-labs/yoao-api" in raw
     assert "gh release create" in raw

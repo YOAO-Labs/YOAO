@@ -1,7 +1,12 @@
 # 第三批：内部身份集成、进阶治理与高级运行策略
 
-> 状态：条件触发的规划草案（trigger-gated research-draft），未实施，未分配版本或日期。
+> 状态：条件触发的规划草案（trigger-gated research-draft），部分子项已由后续变更落地，其余未实施，未分配版本或日期。
 > 调研基线：2026-09-09，Git `25313227`。企业身份平台、部门目录及自动化规模尚未提供；本文用明确触发条件限定各工作包。
+> 进展注记（重新核对后补充）：
+>
+> - **工作包 B 的跨项目标注 / 审核角色**已由[项目级员工角色计划](../archive/1789807315_project-scoped-employee-roles.md)落地；本草案仅保留**项目副管理员 / 角色模板**等剩余项。
+> - **工作包 D 的三项运行时设置**（`ml_health_timeout`、`frame_preannotate_max_frames`、`frame_preannotate_max_boxes_per_frame`）已于提交 `670a1b064` 接入 `SystemSettingsService` 与高级设置控制台；`ml_predict_timeout` 仍为只读部署基线（`RuntimeBaselinePanel`），且 `apps/api/app/services/ml_client.py` 已移除。
+> - **尚未实施的剩余范围**：工作包 A（企业统一身份 OIDC/SAML 与目录同步）、工作包 B 剩余项（项目副管理员 / 角色模板）、工作包 C（API Key 用途、维护人、到期提醒与团队服务账号）。
 
 ## 目标与独立边界
 

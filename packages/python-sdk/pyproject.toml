@@ -5,6 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "yoao-sdk"
 dynamic = ["version"]
+readme = "README.md"
 license = { file = "LICENSE" }
 description = "YOAO 官方 Python SDK 与便携协议契约: 同步 Client、CLI / TUI 及 task / lifecycle / inference / protocol-v2 / training 共享契约"
 requires-python = ">=3.10"
@@ -16,6 +17,12 @@ dependencies = [
     "pydantic>=2.10.0",
     "tomli>=2.0; python_version < '3.11'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/YOAO-Labs/YOAO"
+Documentation = "https://yoao-labs.github.io/YOAO-Docs/sdk/"
+Repository = "https://github.com/YOAO-Labs/YOAO"
+Issues = "https://github.com/YOAO-Labs/YOAO/issues"
 
 [project.optional-dependencies]
 protocol = [

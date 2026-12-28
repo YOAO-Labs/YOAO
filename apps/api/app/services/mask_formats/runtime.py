@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.workspace.configuration_policy import lookup_classes_for_tool_unit
-from yoao_workspace_contract import derive_classes_list
+from app.modules.workspace.projections import derive_classes_list
 
 from app.services import raster_mask_storage
 from app.services.annotations_import import import_native_json_annotations

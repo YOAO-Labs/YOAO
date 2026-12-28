@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from training_contract.assets import asset_object_key, prepare_asset, read_manifest
+from yoao_training_contract.assets import asset_object_key, prepare_asset, read_manifest
 
 
 def _storage_client(args):

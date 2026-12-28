@@ -101,7 +101,7 @@ from app.services.labeling_prediction_contract import (
 )
 from app.services.prediction import PredictionService, to_video_bbox_result
 from app.services.prediction_shapes import to_internal_shape
-from yoao_workspace_contract.access import ProjectAccess, ProjectCapability
+from yoao_server_core.workspace.access import ProjectAccess, ProjectCapability
 from app.services.audit import AuditService
 from app.services.ai_mask_receipt import issue_ai_mask_receipt
 from app.services.ai_mask_prompt import resolve_authorized_mask_prompt

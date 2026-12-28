@@ -119,7 +119,7 @@ def test_publish_selects_verified_attempt(tmp_path: Path, artifacts, accepted):
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/release-publish.yml").read_text(encoding="utf-8")
     )
-    steps = workflow["jobs"]["publish"]["steps"]
+    steps = workflow["jobs"]["verify"]["steps"]
     validate = next(step["run"] for step in steps if step.get("id") == "receipt")
     receipt = gate.evaluate_rc_verdict(
         rc_version="0.26.2-rc.1",
@@ -194,6 +194,33 @@ def test_open_weekly_nightly_issue_blocks_release_only():
     assert receipt["conclusion"] == "blocked"
     assert any("#412" in p for p in receipt["problems"])
     assert gate.validate_receipt(receipt)
+
+
+def test_newer_successful_manual_full_run_supersedes_older_failed_schedule():
+    weekly = gate.evaluate_weekly_gate(
+        [],
+        [
+            {
+                "id": 100,
+                "event": "schedule",
+                "status": "completed",
+                "conclusion": "failure",
+                "head_sha": "b" * 40,
+                "created_at": "2026-12-20T23:37:36Z",
+            },
+            {
+                "id": 105,
+                "event": "workflow_dispatch",
+                "status": "completed",
+                "conclusion": "success",
+                "head_sha": "c" * 40,
+                "created_at": "2026-12-23T10:00:00Z",
+            },
+        ],
+    )
+    assert weekly["status"] == "passed"
+    assert weekly["latest_scheduled_run"]["id"] == 105
+    assert weekly["latest_scheduled_run"]["event"] == "workflow_dispatch"
 
 
 def test_any_failed_check_or_missing_digest_blocks_rc_candidate():

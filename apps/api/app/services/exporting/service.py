@@ -29,7 +29,7 @@ from app.db.models.prediction import Prediction
 from app.db.models.project import Project
 from app.db.models.scene_track import SceneTrackInterval
 from app.db.models.task import Task
-from yoao_workspace_contract import (
+from app.modules.workspace.projections import (
     derive_attribute_keys,
     derive_attribute_schema,
     derive_classes_config,

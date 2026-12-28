@@ -11,7 +11,7 @@ import uuid
 
 from fastapi.testclient import TestClient
 import pytest
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     TrainerCapabilitiesV1,
     canonical_json_digest,
@@ -49,13 +49,13 @@ def _write_fake_v1_trainer_script(pkg_dir: Path, mode: str) -> Path:
     script = pkg_dir / "trainer_cli.py"
     code = f"""
 import hashlib, json, pathlib, sys, time
-from training_contract.input_membership import (
+from yoao_training_contract.input_membership import (
     contract_for,
     member_records,
     observed_members,
     receipt_for,
 )
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     TrainArtifactV1,
     TrainEventV1,

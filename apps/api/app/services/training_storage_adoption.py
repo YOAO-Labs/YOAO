@@ -32,7 +32,7 @@ from app.services.training_dataset_bridge import (
     native_labels,
 )
 from app.services.training_datasets import MAX_IMAGE_BYTES, MAX_DATASET_BYTES
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     DatasetContractError,
     INSTANCE_RLE_LIMITS,
     instance_rle_evidence,

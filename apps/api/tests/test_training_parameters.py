@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
-from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
 
 from app.db.models.training_run import TrainingRun, TrainingAttempt
 from app.schemas.training_run import ExecutorFinish, TrainingRunCreate
@@ -46,7 +46,7 @@ def segmentation_catalog(monkeypatch):
 async def test_segmentation_requires_exact_dataset_base_schema_and_keeps_recipes_independent(
     db_session, super_admin, httpx_client, monkeypatch
 ):
-    from training_contract.dataset import SEGMENTATION_CONTRACT
+    from yoao_training_contract.dataset import SEGMENTATION_CONTRACT
     from app.services import training_recipes
 
     owner, token = super_admin

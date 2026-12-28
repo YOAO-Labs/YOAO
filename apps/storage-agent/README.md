@@ -6,13 +6,12 @@ Agent 不监听入站端口，不加载 API 配置、数据库／Redis 连接、
 
 ## 本地配置检查
 
-为 Agent 使用独立 Python 虚拟环境，安装本仓库三个本地包；不复用或修改 API 虚拟环境的依赖。需要 Python 3.11+、支持 `openat2` 的 Linux x86_64／aarch64。
+为 Agent 使用独立 Python 虚拟环境，安装本仓库两个本地包；不复用或修改 API 虚拟环境的依赖。需要 Python 3.11+、支持 `openat2` 的 Linux x86_64／aarch64。
 
 ```sh
 python3 -m venv /opt/aap-storage-agent
 /opt/aap-storage-agent/bin/pip install \
-  ./packages/filesystem-read \
-  ./packages/site-agent-contract \
+  ./packages/site-storage \
   ./apps/storage-agent
 ```
 
@@ -85,9 +84,9 @@ python3 -m venv /opt/aap-storage-agent
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 \
-PYTHONPATH=apps/storage-agent:packages/filesystem-read/src:packages/site-agent-contract/src \
+PYTHONPATH=apps/storage-agent:packages/site-storage/src \
 apps/api/.venv/bin/python -m pytest \
-  packages/site-agent-contract/tests \
+  packages/site-storage/tests \
   apps/storage-agent/tests -p no:cacheprovider
 ```
 

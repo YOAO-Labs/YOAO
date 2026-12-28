@@ -725,9 +725,8 @@ source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
     { name = "yoao-mask-store" },
-    { name = "yoao-owner-data" },
     { name = "yoao-sdk", extra = ["protocol"] },
-    { name = "yoao-workspace-contract" },
+    { name = "yoao-server-core" },
 ]
 
 [package.optional-dependencies]
@@ -778,9 +777,8 @@ requires-dist = [
     { name = "redis", marker = "extra == 'runtime'", specifier = ">=5.2.0" },
     { name = "structlog", marker = "extra == 'runtime'", specifier = ">=25.5.0" },
     { name = "yoao-mask-store", editable = "../mask-store" },
-    { name = "yoao-owner-data", editable = "../../packages/owner-data" },
     { name = "yoao-sdk", extras = ["protocol"], editable = "../../packages/python-sdk" },
-    { name = "yoao-workspace-contract", editable = "../../packages/workspace-contract" },
+    { name = "yoao-server-core", editable = "../../packages/server-core" },
 ]
 provides-extras = ["probe", "postgres", "client", "runtime", "video-restore", "test"]
 
@@ -808,11 +806,6 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'test'", specifier = ">=0.34.0" },
 ]
 provides-extras = ["client", "storage", "server", "test"]
-
-[[package]]
-name = "yoao-owner-data"
-version = "0.1.0"
-source = { editable = "../../packages/owner-data" }
 
 [[package]]
 name = "yoao-sdk"
@@ -864,9 +857,9 @@ provides-extras = ["protocol", "cli", "plugins", "streams", "tui", "test"]
 plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], path = "../../.artifacts/python/plugin-sdk/yoao_plugin_sdk-0.1.0-py3-none-any.whl" }]
 
 [[package]]
-name = "yoao-workspace-contract"
+name = "yoao-server-core"
 version = "0.1.0"
-source = { editable = "../../packages/workspace-contract" }
+source = { editable = "../../packages/server-core" }
 dependencies = [
     { name = "pydantic" },
 ]

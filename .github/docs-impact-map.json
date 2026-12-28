@@ -378,8 +378,7 @@
         "apps/web/src/pages/Datasets/**",
         "apps/web/src/pages/Storage/**",
         "apps/storage-agent/**",
-        "packages/filesystem-read/**",
-        "packages/site-agent-contract/**"
+        "packages/site-storage/**"
       ],
       "recommendDocs": [
         "YOAO-Labs/YOAO-Docs:user-guide/datasets/",

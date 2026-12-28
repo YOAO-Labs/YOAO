@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_workspace_contract.wire import ClosedModel, _json_bytes
+from yoao_server_core.workspace.wire import ClosedModel, _json_bytes
 
 PROTOCOL = "aap-workspace-scale-seed/v1"
 SOURCE_GUARD_PROTOCOL = "aap-workspace-scale-source-guard/v1"

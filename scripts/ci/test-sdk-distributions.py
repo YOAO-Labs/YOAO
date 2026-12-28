@@ -13,7 +13,6 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK = ROOT / "packages/python-sdk"
-PACKAGES = ROOT / "packages"
 REPOSITORY_ONLY = (
     "tests/test_openapi_contract.py",
     "tests/test_web_contract.py",
@@ -76,7 +75,17 @@ def main(reports: Path) -> int:
         def run(*args, cwd=work):
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
-        run(sys.executable, ROOT / "scripts/ci/fetch-python-artifacts.py")
+        staged = subprocess.run(
+            [sys.executable, ROOT / "scripts/ci/fetch-python-artifacts.py"],
+            cwd=work,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        (plugin_sdk_wheel,) = [
+            Path(line.strip()) for line in staged.stdout.splitlines() if line.strip()
+        ]
         run("uv", "build", "--python", sys.executable, "--out-dir", dist, SDK)
         with (reports / "distributions.sha256").open("w") as sums:
             for artifact in sorted((*dist.glob("*.whl"), *dist.glob("*.tar.gz"))):
@@ -121,7 +130,8 @@ import json, subprocess, sys
 from importlib.resources import files
 from pathlib import Path
 from yoao import describe_operation
-import yoao_task_contract, yoao_lifecycle_contract, training_contract, yoao_inference_contract
+import yoao_task_contract, yoao_lifecycle_contract, yoao_training_contract, yoao_training_contract.assets, training_contract, training_contract.assets, yoao_inference_contract
+assert training_contract.assets is yoao_training_contract.assets
 assert describe_operation('training_runs.create')['name'] == 'POST /api/v1/projects/{project_id}/training-runs'
 assert files('yoao').joinpath('AGENT_GUIDE.md').is_file()
 cli = Path(sys.executable).with_name('yoao')
@@ -137,10 +147,7 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
         )
         run(
             *install,
-            "--find-links",
-            ROOT / ".artifacts/python/plugin-sdk",
-            "--requirements",
-            PACKAGES / "requirements-plugin-runtime.txt",
+            f"yoao-plugin-sdk[inference-runtime] @ {plugin_sdk_wheel.as_uri()}",
         )
         run("uv", "pip", "check", "--python", python)
         run(

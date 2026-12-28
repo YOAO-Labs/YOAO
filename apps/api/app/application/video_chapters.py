@@ -15,7 +15,7 @@ from app.schemas.video_chapter import (
     VideoChapterUpdate,
 )
 from app.services import task_access
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.video_chapter_service import (
     create_chapter,
     delete_chapter,

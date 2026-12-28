@@ -304,9 +304,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Stage verified Plugin-SDK artifacts
-        env:
-          SDK_MANIFEST: ${{ vars.YOAO_INFERENCE_MANIFEST }}
-        run: python3 scripts/ci/fetch-python-artifacts.py --plugin-manifest "$SDK_MANIFEST" --output "$RUNNER_TEMP/plugin-sdk"
+        run: python3 scripts/ci/fetch-python-artifacts.py --output "$RUNNER_TEMP/plugin-sdk"
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-sdk-runtime
@@ -740,11 +738,10 @@ jobs:
         run: pip install uv
       - name: Run storage agent and portable contracts
         env:
-          PYTHONPATH: apps/storage-agent:packages/filesystem-read/src:packages/site-agent-contract/src
+          PYTHONPATH: apps/storage-agent:packages/site-storage/src
         run: >-
           uv run --no-project --with pytest pytest -q --import-mode=importlib
-          packages/filesystem-read/tests
-          packages/site-agent-contract/tests
+          packages/site-storage/tests
           apps/storage-agent/tests --junitxml=storage-agent-test-results.xml
       - name: Upload storage agent results
         if: ${{ !cancelled() }}
@@ -1167,7 +1164,7 @@ jobs:
 
   report:
     name: Report
-    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.simulate_report != 'none' && startsWith(github.ref, 'refs/heads/ci/')))
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == 'full' && github.ref == 'refs/heads/dev' && inputs.simulate_report == 'none') || (github.event_name == 'workflow_dispatch' && inputs.simulate_report != 'none' && startsWith(github.ref, 'refs/heads/ci/')))
     needs: [plan, verdict]
     runs-on: ubuntu-latest
     permissions:

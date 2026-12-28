@@ -7,7 +7,7 @@ name = "yoao-storage-agent"
 version = "0.1.0"
 description = "Outbound-only, controlled read-only dataset storage Agent"
 requires-python = ">=3.11"
-dependencies = ["yoao-filesystem-read", "yoao-site-agent-contract"]
+dependencies = ["yoao-site-storage"]
 
 [project.scripts]
 yoao-storage-agent = "storage_agent.__main__:main"
@@ -16,9 +16,8 @@ yoao-storage-agent = "storage_agent.__main__:main"
 include = ["storage_agent*"]
 
 [tool.uv.sources]
-yoao-filesystem-read = { path = "../../packages/filesystem-read", editable = true }
-yoao-site-agent-contract = { path = "../../packages/site-agent-contract", editable = true }
+yoao-site-storage = { path = "../../packages/site-storage", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "../../packages/filesystem-read/src", "../../packages/site-agent-contract/src"]
+pythonpath = [".", "../../packages/site-storage/src"]

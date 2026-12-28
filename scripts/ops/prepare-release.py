@@ -319,6 +319,17 @@ def check_release_sync(repo_root: Path, version: SemVer) -> list[str]:
             f"apps/web/package.json version={web_ver!r} != {version.text!r}"
         )
 
+    desktop_pkg_path = repo_root / "apps" / "desktop" / "package.json"
+    desktop_ver = (
+        json.loads(desktop_pkg_path.read_text(encoding="utf-8")).get("version")
+        if desktop_pkg_path.is_file()
+        else None
+    )
+    if desktop_ver != version.text:
+        problems.append(
+            f"apps/desktop/package.json version={desktop_ver!r} != {version.text!r}"
+        )
+
     uv_lock_path = repo_root / "apps" / "api" / "uv.lock"
     lock_ver = (
         _read_uv_lock_api_version(uv_lock_path.read_text(encoding="utf-8"))
@@ -378,6 +389,7 @@ def prepare_release(
     config_path = repo_root / "apps" / "api" / "app" / "config.py"
     pyproject_path = repo_root / "apps" / "api" / "pyproject.toml"
     web_pkg_path = repo_root / "apps" / "web" / "package.json"
+    desktop_pkg_path = repo_root / "apps" / "desktop" / "package.json"
 
     new_changelog, archive_spec = plan_changelog_update(
         changelog_path.read_text(encoding="utf-8"),
@@ -399,12 +411,16 @@ def prepare_release(
     new_web_pkg = _update_package_json(
         web_pkg_path.read_text(encoding="utf-8"), version.text
     )
+    new_desktop_pkg = _update_package_json(
+        desktop_pkg_path.read_text(encoding="utf-8"), version.text
+    )
 
     touched = [
         "CHANGELOG.md",
         "apps/api/app/config.py",
         "apps/api/pyproject.toml",
         "apps/web/package.json",
+        "apps/desktop/package.json",
     ]
     if archive_spec is not None:
         touched.insert(1, archive_spec[0])
@@ -426,6 +442,7 @@ def prepare_release(
     _atomic_write_text(config_path, new_config)
     _atomic_write_text(pyproject_path, new_pyproject)
     _atomic_write_text(web_pkg_path, new_web_pkg)
+    _atomic_write_text(desktop_pkg_path, new_desktop_pkg)
 
     if not skip_regen:
         uv_bin = shutil.which("uv")

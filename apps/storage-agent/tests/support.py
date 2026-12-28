@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from yoao_site_agent_contract import canonical_json, digest
+from yoao_site_storage import canonical_json, digest
 
 
 def acknowledgement(result, state="applied"):

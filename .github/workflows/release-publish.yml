@@ -20,19 +20,39 @@ on:
         required: false
         default: false
         type: boolean
+      push_images:
+        description: "Publish API and Web container images to GHCR"
+        required: false
+        default: true
+        type: boolean
+      include_desktop:
+        description: "Build and attach macOS, Linux, and Windows desktop packages"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 concurrency:
   group: release-publish-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Verify and publish
+  verify:
+    name: Verify release gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      minor: ${{ steps.meta.outputs.minor }}
+      sha: ${{ steps.sync.outputs.sha }}
+      api-image-ref: ${{ steps.receipt.outputs.api-image-ref }}
+      web-image-ref: ${{ steps.receipt.outputs.web-image-ref }}
+      sdk-version: ${{ steps.receipt.outputs.sdk-version }}
     steps:
       - name: Resolve formal release tag
         id: meta
@@ -44,8 +64,11 @@ jobs:
             echo "::error::Formal release tag must match vX.Y.Z, got '$tag'"
             exit 1
           fi
+          version="${tag#v}"
+          minor="${version%.*}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=$minor" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.meta.outputs.tag }}
@@ -118,21 +141,278 @@ jobs:
             --expected-sha "$TAG_SHA" \
             --expected-version "$RELEASE_VERSION"
           cp "${matches[0]}" "$RUNNER_TEMP/rc-verification-receipt.json"
-      - name: Create GitHub Release with OpenAPI snapshot and RC receipt
+          if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+            api_ref=$(jq -r '.artifacts.api_image.ref // ""' "$RUNNER_TEMP/rc-verification-receipt.json")
+            web_ref=$(jq -r '.artifacts.web_artifact.image_ref // ""' "$RUNNER_TEMP/rc-verification-receipt.json")
+            sdk_ver=$(jq -r '.artifacts.python_sdk.sdk_version // ""' "$RUNNER_TEMP/rc-verification-receipt.json")
+            echo "api-image-ref=$api_ref" >> "$GITHUB_OUTPUT"
+            echo "web-image-ref=$web_ref" >> "$GITHUB_OUTPUT"
+            echo "sdk-version=$sdk_ver" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Stage verified release inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verified-inputs
+          path: |
+            ${{ runner.temp }}/release-notes.md
+            ${{ runner.temp }}/rc-verification-receipt.json
+            apps/api/openapi.snapshot.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-images:
+    name: Publish GHCR images
+    needs: verify
+    if: (github.event_name == 'push' || inputs.push_images != false) && github.repository == 'YOAO-Labs/YOAO'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api-digest: ${{ steps.push.outputs.api-digest }}
+      web-digest: ${{ steps.push.outputs.web-digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+          submodules: recursive
+          fetch-depth: 1
+      - name: Promote or publish API and Web images to GHCR
+        id: push
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          DRAFT: ${{ inputs.draft }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          MINOR: ${{ needs.verify.outputs.minor }}
+          VERIFIED_API_REF: ${{ needs.verify.outputs.api-image-ref }}
+          VERIFIED_WEB_REF: ${{ needs.verify.outputs.web-image-ref }}
         run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          api_repo="ghcr.io/yoao-labs/yoao-api"
+          web_repo="ghcr.io/yoao-labs/yoao-web"
+
+          if [[ "$VERIFIED_API_REF" == ghcr.io/yoao-labs/yoao-api@sha256:* ]]; then
+            docker buildx imagetools create \
+              -t "${api_repo}:${TAG}" \
+              -t "${api_repo}:${VERSION}" \
+              -t "${api_repo}:${MINOR}" \
+              -t "${api_repo}:latest" \
+              "$VERIFIED_API_REF"
+            api_digest="${VERIFIED_API_REF#*@}"
+          else
+            docker build -f infra/docker/Dockerfile.api \
+              -t "${api_repo}:${TAG}" \
+              -t "${api_repo}:${VERSION}" \
+              -t "${api_repo}:${MINOR}" \
+              -t "${api_repo}:latest" .
+            for t in "$TAG" "$VERSION" "$MINOR" latest; do
+              docker push "${api_repo}:${t}"
+            done
+            api_repo_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "${api_repo}:${TAG}")
+            api_digest="${api_repo_digest#*@}"
+          fi
+
+          if [[ "$VERIFIED_WEB_REF" == ghcr.io/yoao-labs/yoao-web@sha256:* ]]; then
+            docker buildx imagetools create \
+              -t "${web_repo}:${TAG}" \
+              -t "${web_repo}:${VERSION}" \
+              -t "${web_repo}:${MINOR}" \
+              -t "${web_repo}:latest" \
+              "$VERIFIED_WEB_REF"
+            web_digest="${VERIFIED_WEB_REF#*@}"
+          else
+            docker build -f infra/docker/Dockerfile.web \
+              -t "${web_repo}:${TAG}" \
+              -t "${web_repo}:${VERSION}" \
+              -t "${web_repo}:${MINOR}" \
+              -t "${web_repo}:latest" .
+            for t in "$TAG" "$VERSION" "$MINOR" latest; do
+              docker push "${web_repo}:${t}"
+            done
+            web_repo_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "${web_repo}:${TAG}")
+            web_digest="${web_repo_digest#*@}"
+          fi
+
+          echo "api-digest=${api_digest}" >> "$GITHUB_OUTPUT"
+          echo "web-digest=${web_digest}" >> "$GITHUB_OUTPUT"
+
+  package-desktop:
+    name: Desktop ${{ matrix.target }}
+    needs: verify
+    if: github.event_name == 'push' || inputs.include_desktop != false
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+            package_script: package:mac
+            out_dir: release-macos
+            resources_subdir: dmg-staging/YOAO Personal.app/Contents/Resources
+          - target: linux-amd64
+            runner: ubuntu-24.04
+            package_script: package:linux
+            out_dir: release-linux
+            resources_subdir: YOAO-Personal.AppDir/resources
+          - target: windows-amd64
+            runner: windows-2022
+            package_script: package:win
+            out_dir: release-win
+            resources_subdir: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build native yoao-host binary
+        run: cargo build --release --locked --manifest-path native/Cargo.toml -p yoao-host
+      - name: Build Web SPA
+        run: pnpm --filter web build
+      - name: Verify and build Electron shell
+        run: |
+          pnpm --filter @yoao/desktop typecheck
+          pnpm --filter @yoao/desktop test
+          pnpm --filter @yoao/desktop build
+      - name: Assemble self-contained runtime bundle
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          pnpm --filter @yoao/desktop run assemble:runtime -- \
+            --out-dir "apps/desktop/assembled-runtime-${TARGET}"
+      - name: Package desktop artifact
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          PACKAGE_SCRIPT: ${{ matrix.package_script }}
+          OUT_DIR: ${{ matrix.out_dir }}
+        run: |
+          pnpm --filter @yoao/desktop run "$PACKAGE_SCRIPT" -- \
+            --out-dir "apps/desktop/${OUT_DIR}" \
+            --runtime-dir "apps/desktop/assembled-runtime-${TARGET}" \
+            --version "$RELEASE_VERSION" \
+            | tee "apps/desktop/${OUT_DIR}/package-receipt.json"
+      - name: Verify package integrity and leak checks
+        shell: bash
+        env:
+          OUT_DIR: ${{ matrix.out_dir }}
+          RESOURCES_SUBDIR: ${{ matrix.resources_subdir }}
+        run: |
+          receipt="apps/desktop/${OUT_DIR}/package-receipt.json"
+          artifact=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(r.dmgPath || r.artifactPath || "");' "$receipt")
+          if [[ -n "$RESOURCES_SUBDIR" ]]; then
+            res_dir="apps/desktop/${OUT_DIR}/${RESOURCES_SUBDIR}"
+          else
+            stage_dir=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(r.stageDir || "");' "$receipt")
+            res_dir="${stage_dir}/resources"
+          fi
+          pnpm --filter @yoao/desktop run verify:package -- \
+            --resources-dir "$res_dir" \
+            --artifact "$artifact"
+      - name: Upload desktop release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-${{ matrix.target }}
+          path: |
+            apps/desktop/${{ matrix.out_dir }}/*.dmg
+            apps/desktop/${{ matrix.out_dir }}/*.AppImage
+            apps/desktop/${{ matrix.out_dir }}/*.AppDir.tar.gz
+            apps/desktop/${{ matrix.out_dir }}/*.zip
+            apps/desktop/${{ matrix.out_dir }}/*-setup.exe
+            apps/desktop/${{ matrix.out_dir }}/*.sha256
+            apps/desktop/${{ matrix.out_dir }}/*.asc
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Create release
+    needs: [verify, publish-images, package-desktop]
+    if: always() && needs.verify.result == 'success' && (needs.publish-images.result == 'success' || needs.publish-images.result == 'skipped') && (needs.package-desktop.result == 'success' || needs.package-desktop.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: release-verified-inputs
+          path: ${{ runner.temp }}/release-inputs
+      - name: Download packaged desktop artifacts
+        if: needs.package-desktop.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-desktop-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
+      - name: Assemble release bundle and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          DRAFT: ${{ inputs.draft }}
+          API_DIGEST: ${{ needs.publish-images.outputs.api-digest }}
+          WEB_DIGEST: ${{ needs.publish-images.outputs.web-digest }}
+          SDK_VERSION: ${{ needs.verify.outputs.sdk-version }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/release-assets"
+          mkdir -p "$assets"
+          cp "$RUNNER_TEMP/release-inputs/openapi.snapshot.json" "$assets/"
+          cp "$RUNNER_TEMP/release-inputs/rc-verification-receipt.json" "$assets/"
+
+          (
+            cd "$assets"
+            files=()
+            for f in *; do
+              [[ -f "$f" && "$f" != "SHA256SUMS" && "$f" != *.sha256 ]] || continue
+              files+=("$f")
+            done
+            sha256sum "${files[@]}" | sort -k2 > SHA256SUMS
+          )
+
+          notes="$RUNNER_TEMP/final-release-notes.md"
+          cp "$RUNNER_TEMP/release-inputs/release-notes.md" "$notes"
+          {
+            echo ""
+            echo "## Distribution"
+            echo ""
+            if [[ -n "$API_DIGEST" && -n "$WEB_DIGEST" ]]; then
+              echo "### Container Images (GHCR)"
+              echo ""
+              echo "- API: \`ghcr.io/yoao-labs/yoao-api:${TAG}\` (\`${API_DIGEST}\`)"
+              echo "- Web: \`ghcr.io/yoao-labs/yoao-web:${TAG}\` (\`${WEB_DIGEST}\`)"
+              echo ""
+            fi
+            if [[ -n "$SDK_VERSION" ]]; then
+              echo "### Python SDK"
+              echo ""
+              echo "\`pip install yoao-sdk==${SDK_VERSION}\`"
+              echo ""
+            fi
+            echo "### Checksums"
+            echo ""
+            echo "Verify downloaded release assets with \`sha256sum -c SHA256SUMS\`."
+          } >> "$notes"
+
           extra_args=()
           if [[ "$DRAFT" == "true" ]]; then
             extra_args+=(--draft)
           fi
           gh release create "$TAG" \
-            apps/api/openapi.snapshot.json \
-            "$RUNNER_TEMP/rc-verification-receipt.json" \
+            "$assets"/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG" \
-            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --title "YOAO $TAG" \
+            --notes-file "$notes" \
             --verify-tag \
             "${extra_args[@]}"

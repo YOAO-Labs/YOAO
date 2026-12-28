@@ -6,7 +6,7 @@ import json
 from typing import Annotated, Any, Literal, TypeVar
 from uuid import UUID
 
-from yoao_audit_contract import ProjectDeletionAuditContext
+from .audit_context import RequestAuditContext
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -124,9 +124,7 @@ class CreateConnectionRequest(_Value):
     config: dict[str, Any]
     secret: dict[str, Any] = Field(repr=False)
     scope: ConnectionScope = "owner"
-    audit_context: ProjectDeletionAuditContext = Field(
-        default_factory=ProjectDeletionAuditContext
-    )
+    audit_context: RequestAuditContext = Field(default_factory=RequestAuditContext)
 
 
 class ConnectionAuthorityProof(_Value):
@@ -176,18 +174,14 @@ class UpdateConnectionRequest(_Value):
     secret: dict[str, Any] | None = Field(default=None, repr=False)
     api_key_id: UUID | None = None
     accepted_api_key_proof: ConnectionAuthorityProof | None = None
-    audit_context: ProjectDeletionAuditContext = Field(
-        default_factory=ProjectDeletionAuditContext
-    )
+    audit_context: RequestAuditContext = Field(default_factory=RequestAuditContext)
 
 
 class DeleteConnectionRequest(_Value):
     operation_id: UUID
     actor_id: UUID
     connection_id: UUID
-    audit_context: ProjectDeletionAuditContext = Field(
-        default_factory=ProjectDeletionAuditContext
-    )
+    audit_context: RequestAuditContext = Field(default_factory=RequestAuditContext)
 
 
 class TestConnectionRequest(DeleteConnectionRequest):
@@ -330,9 +324,7 @@ class CreateConnectionNativeRequest(_Value):
     secret_enc: SecretEnvelope = Field(repr=False)
     policy_digest: Digest
     fallback_allowlist: list[StrictStr] = Field(max_length=256)
-    audit_context: ProjectDeletionAuditContext = Field(
-        default_factory=ProjectDeletionAuditContext
-    )
+    audit_context: RequestAuditContext = Field(default_factory=RequestAuditContext)
 
 
 class UpdateConnectionNativeRequest(_Value):
@@ -345,9 +337,7 @@ class UpdateConnectionNativeRequest(_Value):
     source_snapshot: Digest
     policy_digest: Digest | None
     fallback_allowlist: list[StrictStr] = Field(max_length=256)
-    audit_context: ProjectDeletionAuditContext = Field(
-        default_factory=ProjectDeletionAuditContext
-    )
+    audit_context: RequestAuditContext = Field(default_factory=RequestAuditContext)
 
 
 class UpdateConnectionAuthorizedRequest(UpdateConnectionNativeRequest):
@@ -364,9 +354,7 @@ class RecordConnectionTestRequest(_Value):
     policy_digest: Digest
     fallback_allowlist: list[StrictStr] = Field(max_length=256)
     result: ConnectionProbeResult
-    audit_context: ProjectDeletionAuditContext = Field(
-        default_factory=ProjectDeletionAuditContext
-    )
+    audit_context: RequestAuditContext = Field(default_factory=RequestAuditContext)
 
 
 CONNECTION_NATIVE_ARGUMENTS: dict[str, tuple[str, ...]] = {

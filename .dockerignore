@@ -39,4 +39,3 @@ outputs/
 **/playwright-report/
 apps/*-backend/
 apps/audit-summary/
-apps/api/experiments/

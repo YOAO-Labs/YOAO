@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_audit_contract import ProjectDeletionAuditContext
+from .audit_context import RequestAuditContext
 
 _BUCKET_PATTERN = (
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
@@ -57,7 +57,7 @@ class DatasetSourceDeletionCommand(_Value):
     dataset_id: UUID
     item_id: UUID | None = None
     cleanup_bucket: CleanupBucket
-    audit_context: ProjectDeletionAuditContext | None = None
+    audit_context: RequestAuditContext | None = None
 
 
 class DatasetSourceDeletionReceipt(_Value):

@@ -1,35 +1,21 @@
 import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const desktopDir = path.resolve(__dirname, "..");
-const repoRoot = path.resolve(desktopDir, "..", "..");
-
-function parseArg(flag, fallback) {
-  const idx = process.argv.indexOf(flag);
-  if (idx !== -1 && idx + 1 < process.argv.length) {
-    return process.argv[idx + 1];
-  }
-  return fallback;
-}
-
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
-}
-
-function hasCommand(cmd) {
-  try {
-    execFileSync("sh", ["-c", `command -v ${cmd} >/dev/null 2>&1`]);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import {
+  auditBinaryRelocatability,
+  bundleSharedAssets,
+  copyTree,
+  desktopDir,
+  hasCommand,
+  hasFlag,
+  integrateRuntimeIntoResources,
+  normalizeReleaseArch,
+  parseArg,
+  repoRoot,
+  scanTreeForCredentialLeaks,
+  sha256File,
+  writeSha256Sidecar,
+} from "./package-common.mjs";
 
 if (process.platform !== "linux") {
   console.error("package-linux-appimage.mjs requires Linux");
@@ -41,12 +27,18 @@ const appVersion = parseArg(
   "--version",
   JSON.parse(fs.readFileSync(path.join(desktopDir, "package.json"), "utf8")).version,
 );
+const runtimeDirArg = parseArg("--runtime-dir", process.env.YOAO_DESKTOP_RUNTIME_DIR);
+const appimagetoolBin = parseArg("--appimagetool", process.env.APPIMAGETOOL_BIN || "appimagetool");
+const gpgKeyId = parseArg("--gpg-key", process.env.YOAO_GPG_KEY_ID || "");
+const strictRelease = hasFlag("--strict-release");
+
 const electronDistSrc = path.join(desktopDir, "node_modules/electron/dist");
 const desktopDistSrc = path.join(desktopDir, "dist");
 const webDistSrc = path.join(repoRoot, "apps/web/dist");
+const webIndexSrc = path.join(webDistSrc, "index.html");
 const yoaoHostSrc = path.join(repoRoot, "native/target/release/yoao-host");
 
-for (const required of [electronDistSrc, desktopDistSrc, yoaoHostSrc]) {
+for (const required of [electronDistSrc, desktopDistSrc, webIndexSrc, yoaoHostSrc]) {
   if (!fs.existsSync(required)) {
     console.error(`Missing required build artifact: ${required}`);
     process.exit(1);
@@ -56,7 +48,7 @@ for (const required of [electronDistSrc, desktopDistSrc, yoaoHostSrc]) {
 fs.rmSync(outDir, { recursive: true, force: true });
 const appDir = path.join(outDir, "YOAO-Personal.AppDir");
 fs.mkdirSync(appDir, { recursive: true });
-fs.cpSync(electronDistSrc, appDir, { recursive: true, verbatimSymlinks: true });
+copyTree(electronDistSrc, appDir);
 
 const resourcesDir = path.join(appDir, "resources");
 const defaultAsar = path.join(resourcesDir, "default_app.asar");
@@ -79,20 +71,67 @@ fs.writeFileSync(
     2,
   ) + "\n",
 );
-fs.cpSync(desktopDistSrc, path.join(bundledAppDir, "dist"), {
-  recursive: true,
-  verbatimSymlinks: true,
-});
-if (fs.existsSync(webDistSrc)) {
-  fs.cpSync(webDistSrc, path.join(resourcesDir, "web-dist"), {
-    recursive: true,
-    verbatimSymlinks: true,
-  });
-}
+copyTree(desktopDistSrc, path.join(bundledAppDir, "dist"));
+copyTree(webDistSrc, path.join(resourcesDir, "web-dist"));
 
 fs.mkdirSync(path.join(resourcesDir, "bin"), { recursive: true });
-fs.copyFileSync(yoaoHostSrc, path.join(resourcesDir, "bin/yoao-host"));
-fs.chmodSync(path.join(resourcesDir, "bin/yoao-host"), 0o755);
+const bundledHostPath = path.join(resourcesDir, "bin/yoao-host");
+fs.copyFileSync(yoaoHostSrc, bundledHostPath);
+fs.chmodSync(bundledHostPath, 0o755);
+
+const sharedAssets = bundleSharedAssets(resourcesDir);
+const runtimeIntegration = integrateRuntimeIntoResources(resourcesDir, runtimeDirArg, "linux");
+
+const pngIconSrc = path.join(resourcesDir, "icons", "yoao-personal.png");
+if (fs.existsSync(pngIconSrc)) {
+  fs.copyFileSync(pngIconSrc, path.join(appDir, "yoao-personal.png"));
+  fs.copyFileSync(pngIconSrc, path.join(appDir, ".DirIcon"));
+  const hicolorDir = path.join(appDir, "usr/share/icons/hicolor/512x512/apps");
+  fs.mkdirSync(hicolorDir, { recursive: true });
+  fs.copyFileSync(pngIconSrc, path.join(hicolorDir, "yoao-personal.png"));
+}
+
+const uninstallScriptPath = path.join(resourcesDir, "bin", "yoao-uninstall.sh");
+fs.writeFileSync(
+  uninstallScriptPath,
+  [
+    "#!/bin/sh",
+    "set -eu",
+    "# YOAO Personal Desktop safe uninstaller: preserves user data by default and never deletes authorized originals.",
+    'APP_PATH="${1:-}"',
+    'DATA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/YOAO Personal"',
+    'if [ -n "$APP_PATH" ] && [ -e "$APP_PATH" ]; then',
+    '  rm -rf "$APP_PATH"',
+    "fi",
+    'echo "YOAO Personal application removed. User data preserved at: $DATA_DIR"',
+    'echo "Authorized original folders are never touched."',
+  ].join("\n") + "\n",
+  { mode: 0o755 },
+);
+
+const complianceBlockers = [...runtimeIntegration.complianceBlockers];
+const hostReloc = auditBinaryRelocatability(bundledHostPath, "linux");
+if (!hostReloc.relocatable) {
+  complianceBlockers.push(...hostReloc.issues.map((i) => `yoao-host:${i}`));
+}
+
+const hasAppImageTool =
+  (path.isAbsolute(appimagetoolBin) && fs.existsSync(appimagetoolBin)) ||
+  hasCommand(appimagetoolBin);
+if (!hasAppImageTool) {
+  complianceBlockers.push("missing_appimagetool");
+}
+if (!gpgKeyId) {
+  complianceBlockers.push("unsigned_gpg_key_missing");
+}
+
+const credentialLeaks = scanTreeForCredentialLeaks(resourcesDir);
+if (credentialLeaks.length > 0) {
+  complianceBlockers.push(...credentialLeaks.map((f) => `credential_leak:${f}`));
+}
+
+const signing = gpgKeyId ? "verified_gpg" : "unsigned_local_dev";
+const releaseEligible = signing === "verified_gpg" && complianceBlockers.length === 0;
 
 fs.writeFileSync(
   path.join(resourcesDir, "release-metadata.json"),
@@ -102,13 +141,23 @@ fs.writeFileSync(
       version: appVersion,
       platform: "linux",
       arch: process.arch,
-      signing: "unsigned_local_dev",
+      signing,
       notarization: "not_applicable",
-      releaseEligible: false,
-      bundledComponents: ["electron-35", "apps/desktop", "yoao-host"],
+      releaseEligible,
+      runtimeIncluded: runtimeIntegration.runtimeIncluded,
+      complianceBlockers,
+      bundledComponents: [
+        "electron-35",
+        "apps/desktop",
+        "apps/web",
+        "yoao-host",
+        ...sharedAssets,
+        ...runtimeIntegration.bundledComponents,
+      ],
       licenses: {
         electron: "MIT",
         yoao: "Repository LICENSE",
+        icc: "CC0-1.0",
         postgresql: "PostgreSQL License",
         valkey: "BSD-3-Clause",
         rustfs: "Apache-2.0",
@@ -122,7 +171,7 @@ fs.writeFileSync(
 const appRunPath = path.join(appDir, "AppRun");
 fs.writeFileSync(
   appRunPath,
-  '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/electron" "$@"\n',
+  '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexport YOAO_DESKTOP_RESOURCES_DIR="$HERE/resources"\nexec "$HERE/electron" "$@"\n',
   { mode: 0o755 },
 );
 
@@ -132,30 +181,50 @@ fs.writeFileSync(
     "[Desktop Entry]",
     "Type=Application",
     "Name=YOAO Personal",
+    "Comment=Local-first multimodal annotation workbench",
+    "Icon=yoao-personal",
     "Exec=AppRun %U",
     "Categories=Graphics;Science;",
     "Terminal=false",
   ].join("\n") + "\n",
 );
 
+const releaseArch = normalizeReleaseArch(process.arch);
 let artifactPath;
 let format;
-if (hasCommand("appimagetool")) {
-  artifactPath = path.join(outDir, `YOAO-Personal-${appVersion}-linux-${process.arch}.AppImage`);
-  execFileSync("appimagetool", [appDir, artifactPath], {
+if (hasAppImageTool) {
+  artifactPath = path.join(outDir, `yoao-desktop-${appVersion}-linux-${releaseArch}.AppImage`);
+  execFileSync(appimagetoolBin, [appDir, artifactPath], {
     env: { ...process.env, ARCH: process.arch === "x64" ? "x86_64" : process.arch },
   });
   format = "appimage";
 } else {
-  artifactPath = path.join(
-    outDir,
-    `YOAO-Personal-${appVersion}-linux-${process.arch}.AppDir.tar.gz`,
-  );
+  artifactPath = path.join(outDir, `yoao-desktop-${appVersion}-linux-${releaseArch}.AppDir.tar.gz`);
   execFileSync("tar", ["-czf", artifactPath, "-C", outDir, "YOAO-Personal.AppDir"]);
   format = "appdir_tar_gz";
 }
 
 const stat = fs.statSync(artifactPath);
+const digest = sha256File(artifactPath);
+const sha256Path = writeSha256Sidecar(artifactPath, digest);
+
+let signaturePath = null;
+if (gpgKeyId) {
+  signaturePath = `${artifactPath}.asc`;
+  execFileSync("gpg", [
+    "--batch",
+    "--yes",
+    "--armor",
+    "--detach-sign",
+    "--local-user",
+    gpgKeyId,
+    "--output",
+    signaturePath,
+    artifactPath,
+  ]);
+  execFileSync("gpg", ["--verify", signaturePath, artifactPath], { stdio: "ignore" });
+}
+
 process.stdout.write(
   JSON.stringify(
     {
@@ -163,15 +232,26 @@ process.stdout.write(
       format,
       appDir,
       artifactPath,
+      sha256Path,
+      signaturePath,
       sizeBytes: stat.size,
-      sha256: sha256File(artifactPath),
+      sha256: digest,
       appVersion,
-      arch: process.arch,
-      signing: "unsigned_local_dev",
+      arch: releaseArch,
+      signing,
       notarization: "not_applicable",
-      releaseEligible: false,
+      runtimeIncluded: runtimeIntegration.runtimeIncluded,
+      complianceBlockers,
+      releaseEligible,
     },
     null,
     2,
   ) + "\n",
 );
+
+if (strictRelease && !releaseEligible) {
+  console.error(
+    `Strict release gate failed for Linux package: blockers=${complianceBlockers.join(", ")}`,
+  );
+  process.exit(1);
+}

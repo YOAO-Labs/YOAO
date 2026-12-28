@@ -30,13 +30,13 @@ from app.services.training_dataset_bridge import (
     semantic_partitions,
 )
 from app.services.training_datasets import MAX_IMAGE_BYTES, MAX_SAMPLES
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     SEGMENTATION,
     is_instance_rle,
     instance_rle_evidence,
     INSTANCE_RLE_LIMITS,
 )
-from training_contract.lineage import validate_source_lineage
+from yoao_training_contract.lineage import validate_source_lineage
 from app.services.training_dataset_sources import frozen_source_evidence
 from app.services.training_dataset_insight_adapters import (
     adapter_cache_identity,

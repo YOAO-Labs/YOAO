@@ -34,12 +34,21 @@ import { DesktopLifecycleController } from "./lifecycle.js";
 import { buildDesktopMenuTemplate } from "./menu.js";
 import { RemoteComputeCoordinator } from "./remoteCompute.js";
 import {
+  APP_SUPPORTED_MAX_SCHEMA,
+  assertPersistedSchemaCompatible,
+  discoverBundledRuntime,
+  ensureBundledRuntimeConfig,
+  initializeManagedPostgresIfNeeded,
+  resolveBundledHostBinary,
+} from "./runtimeBundle.js";
+import {
   buildStrictWebPreferences,
   isAuthorizedSender,
   isSafeExternalUrl,
   isSafeInAppRoute,
   validateRootHandle,
 } from "./security.js";
+import { DesktopUpdaterService } from "./updaterService.js";
 
 protocol.registerSchemesAsPrivileged([YOAO_ASSET_PRIVILEGE]);
 
@@ -143,24 +152,69 @@ async function runDesktopMain(): Promise<void> {
     return;
   }
 
+  const resourcesDir =
+    parseArgValue("--resources-dir") ??
+    process.env.YOAO_DESKTOP_RESOURCES_DIR ??
+    (app.isPackaged ? process.resourcesPath : undefined);
+  const bundledRuntime = discoverBundledRuntime(resourcesDir);
+
+  const explicitPlanPath = parseArgValue("--plan") ?? process.env.YOAO_DESKTOP_PLAN_PATH;
+  const explicitConfigPath = parseArgValue("--config") ?? process.env.YOAO_DESKTOP_CONFIG_PATH;
+  const userDataDir = app.getPath("userData");
+  const appInstallDir = app.isPackaged
+    ? path.dirname(app.getPath("exe"))
+    : path.resolve(__dirname, "..", "..");
+
+  const appStateDir = path.join(userDataDir, "app-state");
+  assertPersistedSchemaCompatible(appStateDir, APP_SUPPORTED_MAX_SCHEMA);
+
+  let bootstrapped: ReturnType<typeof ensureBundledRuntimeConfig> | null = null;
+  if (
+    !smokeCheck &&
+    !explicitPlanPath &&
+    !explicitConfigPath &&
+    bundledRuntime?.isCompleteManagedRuntime
+  ) {
+    bootstrapped = ensureBundledRuntimeConfig({
+      runtime: bundledRuntime,
+      appDir: appInstallDir,
+      userDataDir,
+    });
+    initializeManagedPostgresIfNeeded({
+      runtime: bundledRuntime,
+      bootstrapped,
+    });
+  }
+
   const appUrl =
-    parseArgValue("--app-url") ?? process.env.YOAO_DESKTOP_APP_URL ?? "http://127.0.0.1:8000";
-  const hostBinary =
-    parseArgValue("--host-bin") ?? process.env.YOAO_DESKTOP_HOST_BIN ?? "yoao-host";
+    parseArgValue("--app-url") ??
+    process.env.YOAO_DESKTOP_APP_URL ??
+    bootstrapped?.appUrl ??
+    "http://127.0.0.1:8000";
+  const hostBinary = resolveBundledHostBinary({
+    explicitArg: parseArgValue("--host-bin"),
+    envValue: process.env.YOAO_DESKTOP_HOST_BIN,
+    resourcesDir,
+  });
   const stateDir =
     parseArgValue("--state-dir") ??
     process.env.YOAO_DESKTOP_STATE_DIR ??
-    path.join(app.getPath("userData"), "host-state");
-  const planPath = parseArgValue("--plan") ?? process.env.YOAO_DESKTOP_PLAN_PATH;
-  const configPath = parseArgValue("--config") ?? process.env.YOAO_DESKTOP_CONFIG_PATH;
+    bootstrapped?.stateDir ??
+    path.join(userDataDir, "host-state");
+  const planPath = explicitPlanPath;
+  const configPath = explicitConfigPath ?? bootstrapped?.configPath;
   const bootstrapTokenFile =
-    parseArgValue("--bootstrap-token-file") ?? process.env.YOAO_DESKTOP_BOOTSTRAP_TOKEN_FILE;
+    parseArgValue("--bootstrap-token-file") ??
+    process.env.YOAO_DESKTOP_BOOTSTRAP_TOKEN_FILE ??
+    bootstrapped?.bootstrapTokenFile;
   const minimizeToTray = !smokeCheck && process.env.YOAO_DESKTOP_MINIMIZE_TO_TRAY !== "0";
 
   const hostController = new HostRuntimeController({
     hostBinary,
     planPath,
     configPath,
+    pythonBinary: bundledRuntime?.pythonBinary ?? undefined,
+    hostScriptPath: bundledRuntime?.hostScriptPath ?? undefined,
     stateDir,
     appUrl,
     bootstrapTokenFile,
@@ -437,6 +491,24 @@ async function runDesktopMain(): Promise<void> {
   });
 
   const remoteCompute = new RemoteComputeCoordinator();
+  const updaterService = new DesktopUpdaterService({
+    appDir: appInstallDir,
+    userDataDir,
+    resourcesDir,
+    appVersion: app.getVersion(),
+    supportedMaxSchema: APP_SUPPORTED_MAX_SCHEMA,
+    listAuthorizedRootHandles: async () => {
+      try {
+        const grants = await folderGrants.list();
+        return grants.map((g) => g.rootHandle);
+      } catch {
+        return [];
+      }
+    },
+    stopHostBeforeUpdate: async () => {
+      await hostController.shutdown(10_000);
+    },
+  });
 
   powerMonitor.on("suspend", () => {
     remoteCompute.handleSystemSuspend();
@@ -617,6 +689,22 @@ async function runDesktopMain(): Promise<void> {
       return remoteCompute.evaluateContinuity(trigger);
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.getReleaseInfo, (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, true);
+    return updaterService.getReleaseInfo();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (event, payload?: { feedUrl?: unknown }) => {
+    assertAuthorizedIpc(event, authorizedOrigin, false);
+    const feedUrl = typeof payload?.feedUrl === "string" ? payload.feedUrl : "";
+    return updaterService.checkForUpdates(feedUrl);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.prepareUninstall, async (event) => {
+    assertAuthorizedIpc(event, authorizedOrigin, false);
+    return updaterService.prepareUninstallPlan();
+  });
 
   ipcMain.handle(
     IPC_CHANNELS.showNotification,

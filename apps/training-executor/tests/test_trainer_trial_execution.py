@@ -150,7 +150,7 @@ def test_executor_supervisor_runs_container_trial_via_v1_train_spec_without_s3_u
             ds_manifest = json.loads(
                 (in_mount.source / "dataset" / "manifest.json").read_text()
             )
-            from training_contract.input_membership import (
+            from yoao_training_contract.input_membership import (
                 contract_for,
                 member_records,
                 observed_members,
@@ -657,7 +657,7 @@ def test_executor_trial_resolves_or_blocks_missing_controlled_base_weights(
         def run_detached(
             self, spec: DetachedContainerSpec, *, start: bool = True
         ) -> str:
-            from training_contract.input_membership import (
+            from yoao_training_contract.input_membership import (
                 contract_for,
                 member_records,
                 observed_members,

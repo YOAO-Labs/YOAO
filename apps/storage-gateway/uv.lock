@@ -963,21 +963,6 @@ wheels = [
 ]
 
 [[package]]
-name = "yoao-audit-contract"
-version = "0.1.0"
-source = { editable = "../../packages/audit-contract" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.0" },
-]
-provides-extras = ["test"]
-
-[[package]]
 name = "yoao-media"
 version = "0.1.0"
 source = { editable = "../media" }
@@ -1013,7 +998,6 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "pydantic" },
-    { name = "yoao-audit-contract" },
 ]
 
 [package.optional-dependencies]
@@ -1071,7 +1055,6 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.24.0" },
     { name = "ruff", marker = "extra == 'test'", specifier = "==0.15.22" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.34.0" },
-    { name = "yoao-audit-contract", editable = "../../packages/audit-contract" },
     { name = "yoao-media", marker = "extra == 'importer'", editable = "../media" },
     { name = "yoao-media", marker = "extra == 'server'", editable = "../media" },
     { name = "yoao-media", marker = "extra == 'test'", editable = "../media" },

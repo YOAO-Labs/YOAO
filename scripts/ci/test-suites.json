@@ -19,6 +19,7 @@
       "paths": [
         "scripts/ci/prepare-controlled-model-assets.py",
         "scripts/tests/test_controlled_model_assets.py",
+        "packages/python-sdk/src/yoao_training_contract/",
         "packages/python-sdk/src/training_contract/",
         "packages/python-sdk/tests/contracts/training_contract/"
       ],
@@ -29,11 +30,7 @@
   ],
   "owner_contracts": [
     {
-      "directory": "packages/audit-contract",
-      "options": "--extra test"
-    },
-    {
-      "directory": "packages/workspace-contract",
+      "directory": "packages/server-core",
       "options": "--extra test"
     },
     {
@@ -89,11 +86,7 @@
       "skip_policy": "native model qualification remains separate"
     },
     {
-      "paths": [
-        "apps/storage-agent/tests",
-        "packages/filesystem-read/tests",
-        "packages/site-agent-contract/tests"
-      ],
+      "paths": ["apps/storage-agent/tests", "packages/site-storage/tests"],
       "owner": "storage agent and portable filesystem contracts",
       "selection_source": "ci.yml storage-agent-tests",
       "resources": "temporary filesystem and local TLS",
@@ -108,13 +101,6 @@
       "selection_source": "ci.yml examples-pytest",
       "resources": "each example's test extra",
       "skip_policy": "no native model qualification"
-    },
-    {
-      "paths": ["apps/api/experiments/tests"],
-      "owner": "isolated audit experiment",
-      "selection_source": "backend-go-experiment.yml manual workflow",
-      "resources": "API test environment and Go",
-      "skip_policy": "manual experiment, not a default product gate"
     }
   ]
 }

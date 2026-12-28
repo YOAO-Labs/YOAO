@@ -11,7 +11,7 @@ import tempfile
 import time
 import uuid
 
-from yoao_site_agent_contract import (
+from yoao_site_storage import (
     CAPABILITY_EXTENDED_READS,
     EXTENDED_MAX_COMMAND_LIFETIME_SECONDS,
     EXTENDED_MAX_CONTENT_BYTES,

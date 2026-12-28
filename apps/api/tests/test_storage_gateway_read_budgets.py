@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 from sqlalchemy import text
-from yoao_site_agent_contract import (
+from yoao_site_storage import (
     ProtocolError,
     validate_command,
 )

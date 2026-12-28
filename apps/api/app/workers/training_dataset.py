@@ -49,7 +49,7 @@ from app.services.training_datasets import (
 )
 from app.services.content_snapshot import ContentError
 from app.services.reference_keys import is_reference
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     is_instance_rle,
     instance_rle_budget,
     DatasetContractError,

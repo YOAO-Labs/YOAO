@@ -12,7 +12,7 @@ from app.core.edition_guard import require_team_edition
 from app.deps import get_current_user_id, get_db, require_active_task_actor
 from app.schemas.task import ReviewClaimResponse
 from app.services.audit import audit_origin_from_request
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.api.v1.tasks._shared import require_task_review_write
 
 router = APIRouter(

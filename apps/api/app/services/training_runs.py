@@ -12,10 +12,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from training_contract.validation import CANONICAL
-from training_contract.dataset import DETECTION, SEGMENTATION
-from training_contract.observability import failure_receipt, redact_text
-from training_contract.input_membership import (
+from yoao_training_contract.validation import CANONICAL
+from yoao_training_contract.dataset import DETECTION, SEGMENTATION
+from yoao_training_contract.observability import failure_receipt, redact_text
+from yoao_training_contract.input_membership import (
     contract_for as input_contract_for,
     declared_contract as input_contract,
     verify_receipt as verify_input_receipt,
@@ -65,7 +65,10 @@ from app.services.training_adapters import (
     training_executor_configured,
 )
 from app.services.trainer_plugins_data import TrainerPluginsPostgresData
-from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION, TrainReceiptV1
+from yoao_training_contract.trainer_plugin import (
+    TRAINER_PROTOCOL_VERSION,
+    TrainReceiptV1,
+)
 from app.services import training_initialization as initialization
 from app.services import training_recipes as recipes
 from app.services.learning_context import LearningActorContext
@@ -421,7 +424,7 @@ async def observe_all_lost(db) -> None:
 
 def input_runtime_compatible(config, runtime):
     try:
-        from training_contract.initialization import saved_prefix_compatible
+        from yoao_training_contract.initialization import saved_prefix_compatible
 
         inputs = input_contract(config)
         return saved_prefix_compatible(config, runtime) and (
@@ -436,7 +439,7 @@ def runtime_compatible(config, runtime):
     if not input_runtime_compatible(config, runtime):
         return False
     if config.get("study_budget"):
-        from training_contract.budget import POLICY_DIGEST
+        from yoao_training_contract.budget import POLICY_DIGEST
 
         if (
             config["study_budget"].get("policy_digest") != POLICY_DIGEST
@@ -837,7 +840,7 @@ async def mark_terminal(db, run, attempt, status, error=None, *, failure=None):
         and attempt.resource_id is None
         and attempt.native_accounting is None
     ):
-        from training_contract.budget import receipt
+        from yoao_training_contract.budget import receipt
 
         accounting = receipt(attempt.native_budget, "not_started", seconds=0.0)
     error = redact_text(error, ())[:1000] if error else error
@@ -1116,7 +1119,7 @@ async def assignment(
             return
         accounting = None
         if current.native_budget:
-            from training_contract.budget import receipt
+            from yoao_training_contract.budget import receipt
 
             accounting = receipt(current.native_budget, "not_started", seconds=0.0)
         failure = failure_receipt(
@@ -1421,7 +1424,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             )
             continue
         if run.study_id:
-            from training_contract.budget import validate_budget
+            from yoao_training_contract.budget import validate_budget
 
             if not await claims.study_claim_allowed(db, run):
                 await mark_terminal(
@@ -1431,7 +1434,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
             try:
                 validate_budget(attempt.native_budget, attempt.id, run.config_digest)
                 previous = await data.list_attempts(db, run.id)
-                from training_contract.budget import validate_receipt
+                from yoao_training_contract.budget import validate_receipt
 
                 consumed = 0.0
                 for prior in previous:
@@ -1463,7 +1466,7 @@ async def claim(db, body, *, training_authority: TrainingAuthorityPort):
                 continue
         if config.get("initialization"):
             try:
-                from training_contract.initialization import validate_pin
+                from yoao_training_contract.initialization import validate_pin
 
                 pin = validate_pin(config["initialization"])
                 if run.initialization_model_id != initialization.model_id(pin) or pin[
@@ -1785,7 +1788,7 @@ def verify_trainer_receipt_artifact(run, attempt, artifacts, *, transport=None):
     if isinstance(getattr(run, "config", None), dict) and run.config.get(
         "initialization"
     ):
-        from training_contract.initialization import verify_evidence
+        from yoao_training_contract.initialization import verify_evidence
 
         if getattr(run, "initialization_model_id", None) != initialization.model_id(
             run.config["initialization"]
@@ -1840,7 +1843,7 @@ async def finish(db, attempt_id, body, *, training_authority: TrainingAuthorityP
     if body.failure and body.failure.config_digest != run.config_digest:
         raise HTTPException(status_code=422, detail="故障诊断与冻结配置不符")
     if attempt.native_budget:
-        from training_contract.budget import validate_receipt
+        from yoao_training_contract.budget import validate_receipt
 
         try:
             validate_receipt(body.native_accounting, attempt.native_budget)
@@ -2071,7 +2074,7 @@ async def admit(
 
 
 async def reserve_study_budget(db, attempt, run, allowance):
-    from training_contract.budget import POLICY_DIGEST, validate_budget
+    from yoao_training_contract.budget import POLICY_DIGEST, validate_budget
 
     budget = {
         "policy_digest": POLICY_DIGEST,
@@ -2495,7 +2498,7 @@ async def heartbeat_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
 
 
 async def finish_trial_for_executor(db, trial_id: uuid.UUID, body) -> dict:
-    from training_contract.trainer_plugin import TrainerCapabilitiesV1
+    from yoao_training_contract.trainer_plugin import TrainerCapabilitiesV1
     from app.schemas.trainer_plugin import RegisterTrainerPluginRequest
     from app.services.trainer_plugins import (
         build_verified_qualification_report,

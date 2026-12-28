@@ -21,12 +21,12 @@ from app.modules.workspace.seed_project_contract import (
     decode_nuscenes_seed_defaults_write,
     decode_point_cloud_seed_project_created,
 )
-from yoao_workspace_contract.project_lock import (
+from app.modules.workspace.project_lock import (
     ProjectLockUnavailable,
     decode_project_lock_reply,
 )
-from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
-from yoao_workspace_contract.project_query_values import materialize_project_base_row
+from yoao_server_core.workspace.project_query_contract import ProjectQueryUnavailable
+from yoao_server_core.workspace.project_query_values import materialize_project_base_row
 from app.db.models.project import Project
 
 _LOCK_PROJECT_ROW = text(

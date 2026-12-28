@@ -4,7 +4,7 @@ from typing import Literal
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
-from yoao_site_agent_contract import (
+from yoao_site_storage import (
     CAPABILITY_EXTENDED_READS,
     EXTENDED_MAX_CONTENT_BYTES,
     MAX_CONTENT_BYTES,

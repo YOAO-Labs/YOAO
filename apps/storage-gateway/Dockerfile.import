@@ -13,8 +13,6 @@ RUN python -m pip install --no-cache-dir "uv==0.11.29" \
 WORKDIR /app
 COPY apps/storage-gateway/pyproject.toml apps/storage-gateway/uv.lock ./apps/storage-gateway/
 COPY apps/storage-gateway/src/ ./apps/storage-gateway/src/
-COPY packages/audit-contract/pyproject.toml ./packages/audit-contract/
-COPY packages/audit-contract/src/ ./packages/audit-contract/src/
 COPY apps/media/pyproject.toml ./apps/media/
 COPY apps/media/src/ ./apps/media/src/
 

@@ -12,7 +12,7 @@ import zipfile
 
 from PIL import Image
 import pytest
-from training_contract.dataset import DETECTION_CONTRACT
+from yoao_training_contract.dataset import DETECTION_CONTRACT
 
 from app.services.training_dataset_bridge import build_training_package
 from app.services.training_dataset_local_view import (

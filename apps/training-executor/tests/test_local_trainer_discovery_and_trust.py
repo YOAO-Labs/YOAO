@@ -494,7 +494,7 @@ if cmd == "train":
     spec_doc = json.loads(spec_path.read_text(encoding="utf-8"))
     ident = json.loads((in_dir / "dataset-identity.json").read_text(encoding="utf-8"))
     ds_manifest = json.loads((in_dir / "dataset" / "manifest.json").read_text(encoding="utf-8"))
-    from training_contract.input_membership import (
+    from yoao_training_contract.input_membership import (
         contract_for,
         member_records,
         observed_members,

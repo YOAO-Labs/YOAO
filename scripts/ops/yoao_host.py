@@ -2077,7 +2077,7 @@ def check_host_environment(
                 if str(py_root) not in sys.path:
                     sys.path.insert(0, str(py_root))
         try:
-            from yoao_filesystem_read.roots import _open_beneath
+            from yoao_site_storage.roots import _open_beneath
 
             probe_target = (
                 resolved_secrets

@@ -20,7 +20,7 @@ from app.services.training_adapters import (
     FRAMEWORK_ID_PATTERN,
     supports_task_evaluation,
 )
-from training_contract.dataset import config_task
+from yoao_training_contract.dataset import config_task
 from yoao_task_contract import normalize_task, normalize_task_fields
 
 FrameworkSlug = Annotated[str, Field(pattern=FRAMEWORK_ID_PATTERN)]

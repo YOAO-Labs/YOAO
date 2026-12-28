@@ -13,7 +13,10 @@ from app.modules.jobs.publication_postgres import (
     PUBLICATION_FUNCTIONS,
     publication_database_url,
 )
-from yoao_owner_data.postgres import FunctionRoleUnavailable, verify_function_only_role
+from yoao_server_core.pg_role_guard import (
+    FunctionRoleUnavailable,
+    verify_function_only_role,
+)
 
 from app.services.jobs_queue import publish_queue_envelope
 from app.workers.celery_app import celery_app

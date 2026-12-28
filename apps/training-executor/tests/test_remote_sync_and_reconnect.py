@@ -13,8 +13,8 @@ from typing import Any
 
 import httpx
 import pytest
-from training_contract.input_membership import contract_for as input_contract_for
-from training_contract.observability import InputMismatchError
+from yoao_training_contract.input_membership import contract_for as input_contract_for
+from yoao_training_contract.observability import InputMismatchError
 
 from training_executor.dataset_cache import (
     sync_frozen_dataset,

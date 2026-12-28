@@ -10,7 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from training_contract.assets import AssetReference, asset_object_key, resolve_asset
+from yoao_training_contract.assets import (
+    AssetReference,
+    asset_object_key,
+    resolve_asset,
+)
 
 
 @pytest.fixture

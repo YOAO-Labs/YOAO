@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from training_contract.dataset import DETECTION
+from yoao_training_contract.dataset import DETECTION
 from yoao_task_contract import (
     VisualTask,
     legacy_training_task,

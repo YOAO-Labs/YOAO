@@ -118,7 +118,7 @@ from app.api.v1.tasks._shared import (
     require_task_review_write,
     logger,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 
 router = APIRouter()
 

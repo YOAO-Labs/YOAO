@@ -24,7 +24,7 @@ from app.services.task_lock import (
     TaskLockService,
     TaskLockTakenOverError,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 
 
 class TaskLifecycleWorkflow:

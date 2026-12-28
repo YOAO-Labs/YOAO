@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from training_contract.trainer_plugin import (
+from yoao_training_contract.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     canonical_json_digest,
     trainer_entrypoint_digest,

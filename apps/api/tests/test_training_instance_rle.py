@@ -23,7 +23,7 @@ from app.services.training_dataset_bridge import (
 from app.services.training_dataset_analysis import derive, read_instance_mask
 from app.services.training_dataset_insight_adapters import assert_parent_compatible
 from tests.training_original_fixtures import original_receipt, staged_image
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     INSTANCE_RLE_CONTRACT,
     SEGMENTATION_CONTRACT,
     instance_rle_evidence,

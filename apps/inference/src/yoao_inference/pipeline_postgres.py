@@ -277,7 +277,7 @@ class PipelinePostgresData:
     async def _open_verified_connection(self):
         import asyncpg
 
-        from yoao_owner_data.postgres import (
+        from yoao_server_core.pg_role_guard import (
             FunctionRoleUnavailable,
             verify_function_only_role,
         )

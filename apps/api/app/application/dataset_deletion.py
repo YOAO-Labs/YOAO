@@ -39,8 +39,8 @@ from app.db.models.video_tracker_job import VideoTrackerJob
 from app.services.assets_source import AssetsSourceGateway
 from yoao_storage_gateway.contract import SourceDeletionRequest
 from yoao_storage_gateway.deletion_contract import DatasetSourceDeletionReceipt
-from yoao_audit_contract import ProjectDeletionAuditContext
-from yoao_workspace_contract.access import (
+from yoao_storage_gateway.audit_context import RequestAuditContext
+from yoao_server_core.workspace.access import (
     ProjectAccessPolicyFailure,
     project_manager_access,
     project_member_access,
@@ -87,7 +87,7 @@ async def delete_dataset(
     cleanup_bucket: str,
     item_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
-    audit_context: ProjectDeletionAuditContext | None = None,
+    audit_context: RequestAuditContext | None = None,
 ) -> DatasetSourceDeletionReceipt:
     return await AssetsSourceGateway(db, cleanup_bucket=cleanup_bucket).delete_source(
         SourceDeletionRequest(
@@ -414,7 +414,7 @@ async def unlink_dataset_from_project(
     actor_id: uuid.UUID,
     cleanup_bucket: str,
     operation_id: uuid.UUID | None = None,
-    audit_context: ProjectDeletionAuditContext | None = None,
+    audit_context: RequestAuditContext | None = None,
 ) -> dict | None:
     op_id = operation_id or uuid.uuid4()
     await db.flush()

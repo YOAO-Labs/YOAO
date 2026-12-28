@@ -8,24 +8,24 @@ import json
 from typing import Any, Protocol
 import uuid
 
-from yoao_workspace_contract.access import (
+from yoao_server_core.workspace.access import (
     ProjectAccessPolicyFailure,
     project_manager_access,
     project_member_access,
 )
-from yoao_workspace_contract.member_values import (
+from yoao_server_core.workspace.member_values import (
     ProjectMemberRowsUnavailable,
     decode_project_member_rows,
 )
-from yoao_workspace_contract.project_query_contract import (
+from yoao_server_core.workspace.project_query_contract import (
     ProjectQueryRejected,
     ProjectQueryUnavailable,
     decode_project_query_step,
     project_query_request,
 )
-from yoao_workspace_contract.project_query_values import decode_project_row
-from yoao_workspace_contract.project_read_authority import accessible_project_row
-from yoao_workspace_contract.wire import _reject_constant, _unique_object
+from yoao_server_core.workspace.project_query_values import decode_project_row
+from yoao_server_core.workspace.project_read_authority import accessible_project_row
+from yoao_server_core.workspace.wire import _reject_constant, _unique_object
 
 from .pipeline import PipelineValidationError, validate_saved_pipeline
 from .pipeline_contract import (
@@ -967,10 +967,10 @@ class PipelineManager:
 
     @staticmethod
     def _fact_timestamp(value: Any, *, nullable: bool) -> Any:
-        from yoao_workspace_contract.project_query_contract import (
+        from yoao_server_core.workspace.project_query_contract import (
             ProjectQueryUnavailable,
         )
-        from yoao_workspace_contract.project_query_values import (
+        from yoao_server_core.workspace.project_query_values import (
             decode_postgres_timestamp,
         )
 

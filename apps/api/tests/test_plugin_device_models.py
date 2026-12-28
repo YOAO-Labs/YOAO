@@ -24,9 +24,9 @@ from app.services.training_node_registry import (
     build_slot_supervisor_env_lines,
 )
 from app.services.training_runs import runtime_compatible
-from training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
-from training_contract.input_membership import POLICY_DIGEST as INPUT_POLICY_DIGEST
-from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+from yoao_training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
+from yoao_training_contract.input_membership import POLICY_DIGEST as INPUT_POLICY_DIGEST
+from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
 from yoao.plugin_artifact_cache import (
     TargetMachineSpec,
     UnsupportedTargetError,

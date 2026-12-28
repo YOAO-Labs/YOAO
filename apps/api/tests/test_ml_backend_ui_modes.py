@@ -20,7 +20,7 @@ from yoao_inference_contract.plugin import (
     parse_inference_manifest,
 )
 from yoao_inference_contract.ui_modes import WORKBENCH_TOOL_ICON_IDS
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 
 from app.api.v1 import ml_backends as ml_backends_api
 from app.deps import (

@@ -1,14 +1,17 @@
 {
   "name": "@yoao/desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.26.2",
   "description": "YOAO Personal Desktop Electron shell reusing apps/web and yoao-host",
   "main": "dist/main/index.cjs",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "assemble:runtime": "node scripts/assemble-runtime.mjs",
+    "stage:runtime": "node scripts/stage-runtime.mjs",
     "package:mac": "node scripts/package-macos-dmg.mjs",
     "package:linux": "node scripts/package-linux-appimage.mjs",
     "package:win": "node scripts/package-windows-portable.mjs",
+    "verify:package": "node scripts/verify-desktop-package.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

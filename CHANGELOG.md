@@ -52,6 +52,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- 个人桌面版（`apps/desktop`）补齐三端自包含整包运行时装配、打包合规门禁与更新/卸载 IPC 闭环：支持打包时自动装配并重定位 PostgreSQL 16、strip 后 RustFS 1.1.0、Valkey 9.2.2（Linux/macOS）或 Garnet + 私有 .NET（Windows）、LGPL FFmpeg、`libvips`、CC0 sRGB ICC 与独立 CPython 3.12 运行时；首次启动自动完成主密钥/角色凭据初始化、PostgreSQL 建库与 14 服务受管拉起，并在主进程接入系统验签、HTTPS 更新清单校验与保护授权原图的安全卸载接口。
 - Windows 个人桌面版新增基于 Windows AppContainer 的格式适配器离线沙箱（低完整性、未提升令牌、管理员组仅拒绝、挂起入 Job Object、仅放行作业只读/输出目录且阻断外网与回环通信），支持官方与第三方格式插件按作业安全运行，隔离不可用时严格拒绝降级。
 - 桌面版 `export` 与 `image-pyramid` 专用 Worker 组接入生产按需唤醒、FastAPI 后台队列深度对账与 Celery 空闲排空退出机制（每服务独立沙箱槽位），并在三端完成满载对照验收：Linux x86_64 与 Windows x64（配合温热 Job 进程池与 25 ms 队列轮询优化）均通过 110% 尾部延迟门禁，macOS arm64 按拒收条款保留常驻 `--compact` 默认策略。
 - Windows 个人桌面版新增可选的 Celery 独立进程池，支持按任务强制取消、软超时、硬超时和进程树内存上限，并仅在严格干净退出、未触发软超时且零残留子进程时复热 Job Object 槽位（带 20 秒空闲自动过期与 25 ms 队列轮询），将重载下任务尾延迟降低约 2.9–4.7 倍而不放宽隔离边界。

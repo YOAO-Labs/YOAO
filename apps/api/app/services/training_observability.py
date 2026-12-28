@@ -9,7 +9,7 @@ import hashlib
 from datetime import timedelta
 
 from fastapi import HTTPException
-from training_contract.observability import (
+from yoao_training_contract.observability import (
     CHUNK_BYTES,
     LOG_BYTES,
     METRICS,

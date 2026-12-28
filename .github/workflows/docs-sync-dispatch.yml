@@ -10,6 +10,7 @@ on:
       - "apps/web/src/pages/Workbench/state/workbenchSettingsFields.ts"
       - "apps/web/src/pages/Workbench/state/workbenchLocalDefaults.ts"
       - "apps/web/src/api/auth.ts"
+      - "packages/python-sdk/src/yoao_training_contract/**"
       - "packages/python-sdk/src/training_contract/**"
       - "packages/python-sdk/src/yoao_task_contract/**"
       - ".env.example"

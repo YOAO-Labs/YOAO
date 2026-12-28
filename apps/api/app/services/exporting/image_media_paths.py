@@ -8,7 +8,7 @@ from app.modules.labeling.format_adapter_contract import (
     FORMAT_ID_PATTERN,
 )
 from app.services.content_snapshot import ContentError
-from yoao_workspace_contract import derive_classes_list
+from app.modules.workspace.projections import derive_classes_list
 
 TARGETS = frozenset(
     {

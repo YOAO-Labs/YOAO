@@ -46,7 +46,7 @@ async def _preannotation_actor_revoked(
 ) -> bool:
     """Check current account and project authority; task eligibility is separate."""
     from fastapi import HTTPException
-    from yoao_workspace_contract.access import ProjectCapability
+    from yoao_server_core.workspace.access import ProjectCapability
     from app.services.identity_account_lock_data import IdentityAccountLockData
     from app.services.project_access import (
         is_privileged_for_project,

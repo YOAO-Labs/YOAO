@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_workspace_contract.wire import ClosedModel, _json_bytes
+from yoao_server_core.workspace.wire import ClosedModel, _json_bytes
 
 from .project_maintenance_contract import ProjectMaintenanceUnavailable
 

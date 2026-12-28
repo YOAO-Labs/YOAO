@@ -262,7 +262,7 @@ async def _verify_endpoint_profile(
     purpose: BackendEndpointPurpose,
 ) -> None:
     opener = _ENDPOINT_OPENERS[purpose]
-    from yoao_owner_data.postgres import verify_function_only_role
+    from yoao_server_core.pg_role_guard import verify_function_only_role
 
     functions = _ENDPOINT_FUNCTIONS | {(opener[0], opener[1])}
     if purpose == "gpu_control":

@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from training_contract.dataset import (
+from yoao_training_contract.dataset import (
     DatasetContractError,
     SEGMENTATION,
     SEGMENTATION_CONTRACT,

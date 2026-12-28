@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from training_contract.input_membership import (
+from yoao_training_contract.input_membership import (
     compact_members,
     contract_for,
     declared_contract,

@@ -21,7 +21,7 @@ from app.services.labeling_core_read_relations import (
     lock_task_for_decision,
     task_row,
 )
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.services.project_access import lock_current_project_access
 from app.services.identity_contracts import IdentityActorFacts
 

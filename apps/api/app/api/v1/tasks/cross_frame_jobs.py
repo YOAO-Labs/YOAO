@@ -17,7 +17,7 @@ from app.db.models.async_job import AsyncJob
 from app.db.models.task import Task
 from app.db.models.user import User
 from app.deps import get_db, get_current_user
-from yoao_workspace_contract.access import ProjectAccess
+from yoao_server_core.workspace.access import ProjectAccess
 from app.modules.labeling.annotation_transfer_contract import (
     ANNOTATION_TRANSFER_PROTOCOL,
     ReadCameraLinks,

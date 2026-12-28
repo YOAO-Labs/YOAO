@@ -63,7 +63,7 @@ from app.services.mask_formats.service import (
     staging_owner,
     storage_call,
 )
-from yoao_workspace_contract.access import ProjectAccess, ProjectCapability
+from yoao_server_core.workspace.access import ProjectAccess, ProjectCapability
 from app.services.identity_contracts import IdentityActorFacts
 
 

@@ -215,7 +215,7 @@
       ],
       "x-invariants": ["result.item_id equals item_id", "duplicate_of never equals item_id"]
     },
-    "ProjectDeletionAuditContext": {
+    "RequestAuditContext": {
       "additionalProperties": false,
       "properties": {
         "method": {
@@ -271,7 +271,7 @@
           "title": "Request Id"
         }
       },
-      "title": "ProjectDeletionAuditContext",
+      "title": "RequestAuditContext",
       "type": "object"
     },
     "SourceDeletionRequest": {
@@ -308,7 +308,7 @@
         "audit_context": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ProjectDeletionAuditContext"
+              "$ref": "#/$defs/RequestAuditContext"
             },
             {
               "type": "null"

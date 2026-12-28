@@ -2,7 +2,7 @@ from yoao_task_contract import normalize_task
 from yoao_inference.capability_registry import INPUT_BBOX_PROMPT, INPUT_CROP
 import yoao_inference.preannotate as preannotate_schemas
 from app.modules.workspace.configuration_requests import ProjectCreate, ProjectUpdate
-from yoao_workspace_contract.project_query_contract import (
+from yoao_server_core.workspace.project_query_contract import (
     ProjectConfigurationEvidence,
 )
 import logging
@@ -45,7 +45,7 @@ from app.db.enums import (
     UserRole,
     WORKBENCH_AI_EDITABLE_TASK_STATUSES,
 )
-from yoao_workspace_contract.access import ProjectCapability
+from yoao_server_core.workspace.access import ProjectCapability
 from app.services.workspace_membership import (
     add_member as add_project_member,
     change_role as change_project_member_role,
@@ -554,7 +554,7 @@ async def delete_project(
     from app.services import guide_asset_uploads as guide_flow
     from app.services.audit import audit_origin_from_request
     from app.services.project_task_dataset import lock_project
-    from yoao_audit_contract import ProjectDeletionAuditContext
+    from yoao_storage_gateway.audit_context import RequestAuditContext
 
     current_user, proof = await guide_flow.lock_authority(db, current_user, request)
     await lock_project(db, project.id)
@@ -570,7 +570,7 @@ async def delete_project(
         db,
         project.id,
         actor_id=actor_id,
-        audit_context=ProjectDeletionAuditContext(
+        audit_context=RequestAuditContext(
             method=origin.method,
             path=origin.path,
             ip=ip,

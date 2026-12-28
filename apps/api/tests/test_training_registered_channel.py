@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from training_contract.dataset import INSTANCE_RLE_CONTRACT
+from yoao_training_contract.dataset import INSTANCE_RLE_CONTRACT
 from yoao_storage_gateway.saved_io import SavedIOError
 
 from app.services import (

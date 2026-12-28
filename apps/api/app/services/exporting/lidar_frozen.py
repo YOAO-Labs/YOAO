@@ -24,7 +24,7 @@ from app.services.exporting.service import ExportService, _export_annotation_cop
 from app.modules.assets_catalog.spatial_values import calibration_digest
 from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
 from app.services.exporting.lidar import MULTICAMERA_COCO_ALLOWED_SOURCES
-from yoao_workspace_contract import derive_attribute_keys, derive_classes_list
+from app.modules.workspace.projections import derive_attribute_keys, derive_classes_list
 
 
 class _SensorCalibrationError(ValueError):
