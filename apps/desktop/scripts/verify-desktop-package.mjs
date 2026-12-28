@@ -82,7 +82,9 @@ if (artifactPath) {
         failures.push("signature_file_missing");
       } else {
         try {
-          execFileSync("gpg", ["--verify", resolvedSig, resolvedArt], { stdio: "ignore" });
+          execFileSync("gpg", ["--batch", "--verify", resolvedSig, resolvedArt], {
+            stdio: "ignore",
+          });
           checks.gpgSignatureVerified = true;
         } catch {
           checks.gpgSignatureVerified = false;
