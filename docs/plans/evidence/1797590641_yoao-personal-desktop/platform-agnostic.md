@@ -66,5 +66,9 @@
 
 ## 平台无关待补项
 
-- `yoao-plugin-sdk` 已完成 PyPI 锁定依赖切换（`45c93d402`、`e2f88cd21`）与官方插件目录对齐（`c41212e42`）；D4c 三端自包含运行时装配与 `.github/workflows/desktop-package.yml` 已在 CI Run `52257060017` 全绿通过（`macos-arm64` 325 MiB、`linux-amd64` 482 MiB、`windows-amd64` 1,019 MiB，含三端 43/43 单测与 `verify:package` 门禁），待下载整包在三端干净普通用户环境完成实机整体验收（含 K5 跨系统冲突表与 K6 真实输入法/非美式布局）。
-- 外部正式发布门禁：Apple Developer ID 签名与公证、Windows Authenticode 签名、Linux `appimagetool` + GPG 正式密钥，以及真实物理拔盘与物理休眠硬件实测。
+- `yoao-plugin-sdk` 已完成 PyPI 锁定依赖切换（`45c93d402`、`e2f88cd21`）与官方插件目录对齐（`c41212e42`）；D4c `.github/workflows/desktop-package.yml` 已在 CI Run `52257060017` 全绿跑通三端构建并完成本地下载与 `SHA256SUMS` 校验（`macos-arm64` 328 MB、`linux-amd64` 484 MB、`windows-amd64` portable 513 MB + NSIS setup 510 MB，三端 43/43 单测通过）。已基于 Run `52257060017` 真实 Linux `YOAO-Personal.AppDir` 完成 Ubuntu 22.04 x86_64（X11 / `fcitx5`）K5/K6 实机验收（详见[Linux 实机证据](linux-x86_64.md)与[快捷键验证台账](../1797769957_yoao-personal-hotkeys/matcher-run-ledger.md)）。
+- **Run `52257060017` 发行合规收据审计（`strict_release=false` 非正式签发构建，三端 `releaseEligible=false`）**：
+  - Linux（`ubuntu-24.04` runner）：缺 `libvips`、`uv`、`appimagetool`、GPG 密钥，存在 `postgres:host_leak`（指向装配目录 `infra/postgres/bin/../lib/lib*.so*`，需排查重定位/检测逻辑），且在 Ubuntu 22.04（`glibc 2.35`）运行随包 `yoao-host` 时产生非致命 `GLIBC_2.39` 弱符号告警（正式发布构建建议改用低版本 glibc 基线或 Ubuntu 22.04 runner）。
+  - macOS（`macos-15` runner）：缺 `postgres`、`valkey`、LGPL `ffmpeg/ffprobe`、`libvips`、`uv`，未签名/未公证。
+  - Windows（`windows-2022` runner）：缺 `postgres`、`libvips`、`uv`、`windows_vcredist_dll_closure_unverified`，未 Authenticode 签名。
+- **待补实机项**：macOS arm64 与 Windows x64 真实安装包 K5/K6 实机验收（系统键冲突表、原生 IME、非美式布局、卸载/重装）、CI 运行时依赖补齐至 `--strict-release` 全绿、Apple Developer ID 签名公证 / Windows Authenticode / Linux `appimagetool` + GPG 正式密钥，以及三端真实物理拔盘与物理休眠硬件实测。
