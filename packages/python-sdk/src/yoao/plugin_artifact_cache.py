@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import errno
-from yoao_inference_contract.os_primitives import exclusive_file_lock
 import hashlib
 import ipaddress
 import json
@@ -24,6 +23,29 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+
+try:
+    from yoao_inference_contract.os_primitives import exclusive_file_lock
+except ImportError:  # pragma: no cover - standalone remote SSH execution without SDK
+    import fcntl as _fcntl
+
+    @contextmanager
+    def exclusive_file_lock(
+        path: Path | str, *, blocking: bool = True
+    ) -> Iterator[None]:
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            flags = _fcntl.LOCK_EX | (0 if blocking else _fcntl.LOCK_NB)
+            _fcntl.flock(fd, flags)
+            try:
+                yield
+            finally:
+                _fcntl.flock(fd, _fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _PY_SPEC_PART_RE = re.compile(

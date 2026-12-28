@@ -619,3 +619,48 @@ def test_bundle_weight_resolution_enforces_accepted_licenses(tmp_path: Path):
         caller_auth_scopes=("public",),
         accepted_licenses=("Apache-2.0",),
     ) == cache.blob_path(digest)
+
+
+def test_plugin_artifact_cache_runs_standalone_without_contract_package(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    if os.name != "posix":
+        pytest.skip("Standalone SSH cache execution targets POSIX remote hosts")
+
+    import subprocess
+    import venv
+
+    import httpx
+    from yoao import plugin_artifact_cache
+
+    env = tmp_path / "remote-venv"
+    venv.EnvBuilder(symlinks=True).create(env)
+    site = next(env.glob("lib/python*/site-packages"))
+    (site / "httpx.pth").write_text(f"{Path(httpx.__file__).parents[1]}\n")
+
+    source = Path(plugin_artifact_cache.__file__).read_bytes()
+    probe = (
+        b"\n"
+        b"cache = PluginArtifactCache(Path(sys.argv[1]))\n"
+        b"with cache._lock_index():\n"
+        b"    cache.release_owner_refs('installation:standalone-test')\n"
+        b"print('STANDALONE_OK')\n"
+    )
+    res = subprocess.run(
+        [
+            str(env / "bin/python"),
+            "-I",
+            "-B",
+            "-c",
+            source + probe,
+            str(tmp_path / "weights"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "STANDALONE_OK" in res.stdout

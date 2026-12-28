@@ -5,12 +5,15 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import fixture_native_business  # noqa: E402
 import s3_admin_cli  # noqa: E402
+from storage_policy_helpers import _media_storage_policy  # noqa: E402
 
 
 class S3AdminCliTests(unittest.TestCase):
@@ -95,6 +98,70 @@ class S3AdminCliTests(unittest.TestCase):
             self.assertIsNotNone(fallback)
             assert fallback is not None
             self.assertEqual(fallback[0], "mc")
+
+    def test_fixture_native_business_verify_account_handles_rc_and_mc_shapes(
+        self,
+    ) -> None:
+        scope = {
+            "access_key": "fixture-user-1",
+            "secret_key": "fixture-secret-1",
+            "policy": "aap-fixture-native-business-test",
+            "endpoint": "http://127.0.0.1:9000",
+            "inputs_bucket": "wt-inputs",
+            "bucket": "wt-media-cache",
+            "datasets_bucket": "wt-datasets",
+            "legacy_bucket": "wt-annotations",
+        }
+        expected_doc = _media_storage_policy(scope, worker=False)
+        rc_user = {
+            "accessKey": scope["access_key"],
+            "status": "enabled",
+            "policies": [scope["policy"]],
+            "memberOf": [],
+        }
+        rc_policy = {
+            "name": scope["policy"],
+            "policy": {
+                "policy_name": scope["policy"],
+                "policy": expected_doc,
+            },
+        }
+        mc_user = {
+            "status": "success",
+            "accessKey": scope["access_key"],
+            "userStatus": "enabled",
+            "policyName": scope["policy"],
+            "memberOf": [],
+        }
+        mc_policy = {
+            "status": "success",
+            "policyInfo": {"Policy": expected_doc},
+        }
+
+        class _FakeS3Client:
+            def get_bucket_versioning(self, *, Bucket: str) -> dict[str, str]:
+                assert Bucket == scope["inputs_bucket"]
+                return {"Status": "Enabled"}
+
+            def close(self) -> None:
+                pass
+
+        for label, user_payload, policy_payload in (
+            ("rc", rc_user, rc_policy),
+            ("mc", mc_user, mc_policy),
+        ):
+            with self.subTest(cli=label):
+                with (
+                    mock.patch.object(
+                        fixture_native_business,
+                        "_mc_info",
+                        side_effect=[user_payload, policy_payload],
+                    ),
+                    mock.patch("fixture_store._client", return_value=_FakeS3Client()),
+                ):
+                    evidence = fixture_native_business._verify_account(scope)
+                self.assertEqual(evidence["policy"], scope["policy"])
+                self.assertEqual(len(evidence["policy_sha256"]), 64)
 
 
 if __name__ == "__main__":

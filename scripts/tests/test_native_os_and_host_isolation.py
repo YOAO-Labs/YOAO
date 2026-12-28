@@ -53,7 +53,7 @@ def _bwrap_userns_available() -> bool:
     return proc.returncode == 0
 
 
-class D1aOsPrimitivesTests(unittest.TestCase):
+class NativeOsPrimitivesTests(unittest.TestCase):
     def test_exclusive_lock_nonblocking_conflict_and_unicode_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yoao-d1a-测试 目录-") as tmp:
             base = Path(tmp)
@@ -204,7 +204,7 @@ class D1aOsPrimitivesTests(unittest.TestCase):
             self.assertNotIn("SECRET_KEY", win_env)
 
 
-class D1aNativeSupervisorTests(unittest.TestCase):
+class NativeHostSupervisorTests(unittest.TestCase):
     def test_native_yoao_host_binary_check_up_status_logs_down_and_export_plan(
         self,
     ) -> None:
@@ -378,7 +378,7 @@ class D1aNativeSupervisorTests(unittest.TestCase):
             self.assertNotEqual(bad_proc.returncode, 0)
 
 
-class D1aCallerIsolationTests(unittest.TestCase):
+class HostCallerIsolationTests(unittest.TestCase):
     def test_stdio_runner_fails_closed_when_isolation_unavailable(self) -> None:
         from app.services.mask_formats import stdio_runner
 

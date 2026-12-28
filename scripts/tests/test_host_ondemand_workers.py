@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS_DIR = ROOT / "scripts" / "ops"
@@ -446,7 +447,7 @@ client.close()
     }
 
 
-class D3b2PlanAndPrivilegeTests(unittest.TestCase):
+class OnDemandPlanAndPrivilegeTests(unittest.TestCase):
     def _make_runtime_config(self, root: Path):
         env_file = root / "etc" / ".env"
         env_file.parent.mkdir(parents=True, exist_ok=True)
@@ -497,13 +498,22 @@ class D3b2PlanAndPrivilegeTests(unittest.TestCase):
                 "INSIGHTS_REFRESH_DATABASE_URL": "postgresql://ins:pw@127.0.0.1:25432/yoao",
                 "YOAO_MASTER_KEY": "ZmFrZS1tYXN0ZXIta2V5LTAwMDAwMDAwMDAwMDAwMDA=",
             }
-            plan = build_native_launch_plan(
-                cfg,
-                base_env=base_env,
-                compact=True,
-                on_demand=True,
-                on_demand_idle_timeout_secs=90,
-            )
+            real_which = shutil.which
+            with mock.patch(
+                "yoao_host.shutil.which",
+                side_effect=lambda name, *args, **kwargs: (
+                    "/usr/bin/bwrap"
+                    if name == "bwrap"
+                    else real_which(name, *args, **kwargs)
+                ),
+            ):
+                plan = build_native_launch_plan(
+                    cfg,
+                    base_env=base_env,
+                    compact=True,
+                    on_demand=True,
+                    on_demand_idle_timeout_secs=90,
+                )
             services = {s["name"]: s for s in plan["services"]}
             on_demand_names = {
                 name
@@ -562,6 +572,8 @@ class D3b2PlanAndPrivilegeTests(unittest.TestCase):
         host_bin = _yoao_host_bin()
         if host_bin is None:
             self.skipTest("yoao-host binary not built")
+        if sys.platform == "linux" and shutil.which("bwrap") is None:
+            self.skipTest("Linux bwrap not available")
         with tempfile.TemporaryDirectory(prefix="yoao-d3b2-cli-") as tmp:
             root = Path(tmp)
             cfg = self._make_runtime_config(root)
@@ -594,7 +606,7 @@ class D3b2PlanAndPrivilegeTests(unittest.TestCase):
             self.assertTrue(report["ok"])
 
 
-class D3b2NativeOnDemandIntegrationTests(unittest.TestCase):
+class NativeOnDemandWorkerIntegrationTests(unittest.TestCase):
     def test_real_yoao_host_concurrent_wake_reconcile_and_clean_down(self) -> None:
         host_bin = _yoao_host_bin()
         if host_bin is None:
