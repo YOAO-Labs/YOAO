@@ -141,7 +141,7 @@ test.describe("project-scoped employee roles", () => {
       await expect(page.getByText(/画布需要桌面端/)).toBeVisible();
       if (mode === "annotate") {
         await expect(page.getByRole("radio", { name: "待重做" })).toBeChecked();
-        await page.getByRole("radio", { name: "全部任务" }).click();
+        await page.getByRole("radio", { name: "全部", exact: true }).click();
         await page
           .getByText(/\d+ 个标注 · \d+ 个预测/)
           .first()

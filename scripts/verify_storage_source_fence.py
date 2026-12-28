@@ -684,8 +684,8 @@ def run_fixture(owner, summary):
             and image in inspected[0].get("RepoDigests", []),
             "pinned_image_not_cached",
         )
-    credentials = ("aap" + secrets.token_hex(12), secrets.token_urlsafe(32))
-    target_credentials = ("aap" + secrets.token_hex(12), secrets.token_urlsafe(32))
+    credentials = ("aap" + secrets.token_hex(12), secrets.token_hex(24))
+    target_credentials = ("aap" + secrets.token_hex(12), secrets.token_hex(24))
     source_env, target_env = owner.private / "source.env", owner.private / "target.env"
     for path, pair in ((source_env, credentials), (target_env, target_credentials)):
         private_write(
