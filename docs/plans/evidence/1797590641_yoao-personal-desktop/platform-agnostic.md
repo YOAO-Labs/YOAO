@@ -12,7 +12,7 @@
 以下表格记录已有实现，不等同于三端安装与场景验收。当前候选的实测结果以[三端矩阵](d3a-runtime-matrix.md)和各平台本轮记录为准。
 
 - [会话与快捷键](d3a-runtime-matrix.md#会话与快捷键)、[私有队列与远端路径](d3a-runtime-matrix.md#私有队列与远端路径)和[离线环境与候选依赖](d3a-runtime-matrix.md#离线环境与候选依赖)分别验证重启持久化、首次建立通道及独立安装入口。
-- 三端运行 `apps/desktop` 的 `desktop`、`assetProtocol`、`graphicsPolicy`、`remoteCompute`、`updaterLifecycle`、`runtimeBundle` 和 `updaterService` 七份 Vitest 文件（当前 Linux 43/43 通过，其余两平台待补跑新增 8 项）。没有据此更新实际图形后端、跨机训练、物理休眠、签名证书或公证结论。
+- 三端运行 `apps/desktop` 的 `desktop`、`assetProtocol`、`graphicsPolicy`、`remoteCompute`、`updaterLifecycle`、`runtimeBundle` 和 `updaterService` 七份 Vitest 文件（CI Run `52257060017` 中 `macos-arm64`、`linux-amd64`、`windows-amd64` 均已全量 **43/43 通过**，并产出三端自包含运行时整包与 `SHA256SUMS`）。没有据此更新实际图形后端、跨机训练、物理休眠、签名证书或公证结论。
 - 早期宿主权限、隔离和回环网关专项：Mac 5 项通过、2 项跳过，Linux 6 项通过、1 项跳过，Windows 4 项通过、3 项跳过。三端均验证代理保留签名主机和原始路径。后续已在 macOS Seatbelt、Linux `bwrap`、[Windows 内置角色](windows-x64.md#内置角色隔离)与 [Windows AppContainer 格式适配器沙箱](windows-x64.md#d1a-3windows-appcontainer-格式适配器沙箱实机闭环)下运行实际受管进程。
 
 | 阶段      | 核心交付与提交                                                                                                                                                                                                                                                                                                                       | Alembic / OpenAPI / SDK 契约                                                                                                                                                                                                                                             | 平台无关实现状态                                                                                                          |
@@ -66,5 +66,5 @@
 
 ## 平台无关待补项
 
-- `yoao-plugin-sdk` 已完成 PyPI 锁定依赖切换（`45c93d402`、`e2f88cd21`）与官方插件目录对齐（`c41212e42`）；D4c 三端自包含运行时装配（含 CC0 ICC、Valkey/Garnet、LGPL FFmpeg、libvips 与动态库重定位）与 `.github/workflows/desktop-package.yml` 预览发布流已落地，待在 macOS arm64 与 Windows amd64 复跑整包装配与新增 8 项单测并完成三端真实安装包整体验收（含 K6 真实输入法/非美式布局）。
+- `yoao-plugin-sdk` 已完成 PyPI 锁定依赖切换（`45c93d402`、`e2f88cd21`）与官方插件目录对齐（`c41212e42`）；D4c 三端自包含运行时装配与 `.github/workflows/desktop-package.yml` 已在 CI Run `52257060017` 全绿通过（`macos-arm64` 325 MiB、`linux-amd64` 482 MiB、`windows-amd64` 1,019 MiB，含三端 43/43 单测与 `verify:package` 门禁），待下载整包在三端干净普通用户环境完成实机整体验收（含 K5 跨系统冲突表与 K6 真实输入法/非美式布局）。
 - 外部正式发布门禁：Apple Developer ID 签名与公证、Windows Authenticode 签名、Linux `appimagetool` + GPG 正式密钥，以及真实物理拔盘与物理休眠硬件实测。
