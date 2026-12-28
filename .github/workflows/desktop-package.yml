@@ -385,16 +385,13 @@ jobs:
           assets="$RUNNER_TEMP/desktop-release"
           rm -f "$assets/package-receipt.json" "$assets/SHA256SUMS"
           cd "$assets"
-          files=()
-          for f in *; do
-            [[ -f "$f" && "$f" != *.sha256 && "$f" != *.asc ]] || continue
-            files+=("$f")
-          done
-          if [[ ${#files[@]} -eq 0 ]]; then
-            echo "::error::No desktop installer artifacts found to publish"
+          prefix="yoao-desktop-${PKG_VER}"
+          sha256sum "$prefix-linux-amd64.AppImage" "$prefix-macos-arm64.dmg" \
+            "$prefix-windows-amd64-portable.zip" "$prefix-windows-amd64-setup.exe" > SHA256SUMS
+          test -s "$prefix-linux-amd64.AppImage.asc" && test -s YOAO-RELEASE-KEY.asc || {
+            echo "::error::Missing Linux signature or public key"
             exit 1
-          fi
-          sha256sum "${files[@]}" | sort -k2 > SHA256SUMS
+          }
           cat SHA256SUMS
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -405,7 +402,11 @@ jobs:
           notes=$(printf '%s\n' \
             "YOAO Desktop 预览版（Pre-release）：\`${TAG}\`。" \
             "" \
-            "> 当前桌面端仍处于预览阶段，尚未正式 GA；本 Pre-release 置顶于 Releases 列表顶部，不影响正式版 \`Latest\` 标记。" \
+            "YOAO Personal is a local desktop workbench for annotating images, videos and 3D point clouds with optional AI assistance." \
+            "个人桌面版可在本机管理数据集、标注图像、视频和 3D 点云，并使用 AI 辅助标注。预览版建议使用测试数据。" \
+            "" \
+            "> Windows 安装包和随包 YOAO 主程序尚未签名。macOS 未经 Developer ID 签名或公证。Linux AppImage 附 GPG 签名。" \
+            "> [Code signing policy](https://github.com/${GITHUB_REPOSITORY}/blob/${TARGET_SHA}/CODE_SIGNING_POLICY.md) · Windows builds are unsigned. SignPath Foundation signing is planned and has not been approved for this release." \
             "" \
             "### 交付产物" \
             "- **macOS (arm64)**：\`yoao-desktop-${PKG_VER}-macos-arm64.dmg\`" \
@@ -413,7 +414,8 @@ jobs:
             "- **Windows (amd64)**：\`yoao-desktop-${PKG_VER}-windows-amd64-setup.exe\` / \`yoao-desktop-${PKG_VER}-windows-amd64-portable.zip\`" \
             "" \
             "- **来源提交**：\`${TARGET_SHA}\`" \
-            "- **完整性校验**：\`sha256sum -c SHA256SUMS\`" \
+            "- **完整性校验**：下载同一版本的 \`SHA256SUMS\`，用 Windows PowerShell \`Get-FileHash -Algorithm SHA256 <文件名>\` 或 Linux \`sha256sum -c --ignore-missing SHA256SUMS\` 核对。" \
+            "- **Linux 公钥指纹**：导入前用 \`gpg --show-keys --fingerprint YOAO-RELEASE-KEY.asc\` 核对 \`ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95\`。" \
             "- **Linux GPG 验签**：\`gpg --import YOAO-RELEASE-KEY.asc && gpg --verify yoao-desktop-${PKG_VER}-linux-amd64.AppImage.asc yoao-desktop-${PKG_VER}-linux-amd64.AppImage\`")
 
           gh release create "$TAG" \

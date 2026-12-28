@@ -162,4 +162,4 @@
 ## Linux 发布前提（非开发阻断）
 
 - **D3a 发行许可替换**：Linux 发行包以 Valkey 替代 Redis（避免 RSALv2/SSPLv1）并锁定 LGPL FFmpeg 构建。
-- **正式 `.AppImage`、签名与 VAAPI 驱动说明**：在配备 `appimagetool` 与 GPG 签名的发行环境产出正式 `.AppImage`；WebGL2 与 WebGPU（`nvidia / lovelace`）均已硬件启用，若需浏览器侧 `powerEfficient=true` VAAPI 硬解需目标系统安装 `nvidia-vaapi-driver`（HEVC 仍受 stock Electron 编解码许可限制）。
+- **正式 `.AppImage`、GPG 签名与 VAAPI 驱动说明**：CI（Run `52324651574`，提交 `72d02b950`）已启用专用 Ed25519 发布 GPG 密钥（指纹 `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`，公钥提交于 `apps/desktop/packaging/keys/yoao-release-signing-key.asc`），产出 `yoao-desktop-0.26.2-linux-amd64.AppImage`（`639,486,456 B`，SHA-256 `ffa8b32e201f72fe6901ccd0c16d7ce4c26f58fa334237bd400382d0cc155085`）、`.AppImage.asc` 与 `YOAO-RELEASE-KEY.asc`，`signing="verified_gpg"`、`complianceBlockers=[]`、`releaseEligible=true`，并在 CI 中通过 `verify-desktop-package.mjs --signature --require-release-eligible` 及全新隔离密钥环 `gpg --verify` 验证（私钥与口令仅存 GitHub Actions Secrets，作业结束后立即销毁 runner 临时密钥环）；WebGL2 与 WebGPU（`nvidia / lovelace`）均已硬件启用，若需浏览器侧 `powerEfficient=true` VAAPI 硬解需目标系统安装 `nvidia-vaapi-driver`（HEVC 仍受 stock Electron 编解码许可限制）。
