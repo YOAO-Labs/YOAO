@@ -26,9 +26,7 @@ Promotion requires a fresh decision based on the actual repository, not a few no
 
 ## 数据集与存储升级草案集
 
-[总览与推荐顺序](1792661016_dataset-storage-roadmap.md)保留 5 份研究总纲与 12 个 Epic 的原始需求、故事和验收编号。12 份实施计划均已归档，交付范围与正式文档见[实施队列结论](../archive/1792752668_dataset-storage-epic-execution.md#outcome)。生产部署和未触发的优化不计入已验收范围。
-
-共同约束：[架构与决策](1792661016_dataset-storage-architecture.md) · [信息架构](1792661016_dataset-storage-information-architecture.md) · [交付与 33 项跨 Epic 验收](1792661016_dataset-storage-delivery-acceptance.md) · [基线、来源映射与参考](1792661016_dataset-storage-baseline.md)。
+E01–E12 共 12 份实施计划均已归档，交付范围与正式文档入口见[实施队列结论](../archive/1792752668_dataset-storage-epic-execution.md#outcome)。原 5 份实施前研究总纲草案已清理；生产部署选型、迁移退役及未触发的节点缓存见[路线图](../../../ROADMAP.md)。
 
 | 草案                                                                                               | 独立结果                              | 依赖或触发条件                         |
 | -------------------------------------------------------------------------------------------------- | ------------------------------------- | -------------------------------------- |
@@ -47,10 +45,11 @@ Promotion requires a fresh decision based on the actual repository, not a few no
 
 现场部署仍需核对站点与恢复条件。新工作须重新通过本页 promotion gate，归档记录不授权生产操作。
 
-## 待评审的工作台功能
+## 待评审的平台与工作台草案
 
-- [语义与全景分割（Mask Phase 8）](2026-07-21-semantic-panoptic-mask-workflows.md) 在有明确项目需求时复核分割图模型与格式合同。
-- [跨帧批量传播回滚（Phase 3）](1797087140_cross-frame-job-rollback.md) 需先确认快照保留范围与版本冲突处理。
+- [内部身份集成、进阶治理与高级运行策略](1788952434_internal-identity-governance.md)：保留企业统一身份、项目副管理员和自动化凭据治理（跨项目角色与三项运行时设置已另行落地）。
+- [语义与全景分割（Mask Phase 8）](2026-07-21-semantic-panoptic-mask-workflows.md)：在有明确项目需求时复核分割图模型与格式合同。
+- [跨帧批量传播回滚（Phase 3）](1797087140_cross-frame-job-rollback.md)：需先确认快照保留范围与版本冲突处理。
 
 ## 在线学习闭环
 
@@ -85,31 +84,19 @@ Promotion requires a fresh decision based on the actual repository, not a few no
 
 ## 当前 3D 工作台草案集
 
-### 可在精修计划后优先转定稿
+### 已替代或转定稿的方向
 
-[持续创建与持续自动拟合](../archive/2026-08-24-v0.24.3-3d-continuous-creation.md) 已转为实施计划，不再属于 backlog。
-
-[跨帧任务中心](../archive/2026-08-25-v0.24.8-3d-cross-frame-job-center-mvp.md) 已拆出 registration 并转为实施计划，不再属于 backlog；registration 仍需单独通过准确率门。
-
-| 草案 | 独立结果 | 关键依赖 |
-| ---- | -------- | -------- |
-
-[3D 专属质量流程](../archive/2026-08-26-v0.24.13-3d-quality-workflow.md) 已完成转定稿并进入实施，不再属于 backlog。
-
-[3D 测量 Overlay MVP](../archive/2026-08-27-v0.24.19-3d-measurement-overlay.md) 已从“地面、测量与几何辅助层”拆出并转为实施计划；原草案不再属于 backlog，地面预览与几何特征只有重新满足各自触发门后才能另立草案。
-
-可信 LiDAR 导出已收缩为 [LiDAR 可信导出 MVP](../archive/2026-08-25-v0.24.9-lidar-trusted-export-mvp.md) 并转入实施；完整 nuScenes 与多相机 COCO 派生 2D 不在当前版本范围。
-
-[持久化多模态对象](2026-08-24-persistent-multimodal-object-draft.md)只保留相机 `raster_mask` 研究。[多相机持久成员](../archive/2026-08-26-v0.24.15-persistent-multicamera-members.md)和[多模态 2D 相机标注](../archive/1797143024_multimodal-2d-camera-annotation.md#outcome)已覆盖相机矩形框、多边形等矢量几何及独立相机轨迹。
+- [持续创建与持续自动拟合](../archive/2026-08-24-v0.24.3-3d-continuous-creation.md)、[跨帧任务中心](../archive/2026-08-25-v0.24.8-3d-cross-frame-job-center-mvp.md)（registration 仍需单独通过准确率门）、[3D 专属质量流程](../archive/2026-08-26-v0.24.13-3d-quality-workflow.md)、[3D 测量 Overlay MVP](../archive/2026-08-27-v0.24.19-3d-measurement-overlay.md)（地面预览与几何特征另立草案）以及 [LiDAR 可信导出 MVP](../archive/2026-08-25-v0.24.9-lidar-trusted-export-mvp.md) 均已转定稿并归档，不再属于 backlog。
+- 持久化多模态对象：矢量几何与独立相机轨迹已由[多模态 2D 相机标注](../archive/1797143024_multimodal-2d-camera-annotation.md#outcome)（及[多相机持久成员](../archive/2026-08-26-v0.24.15-persistent-multicamera-members.md)）交付，相机 `raster_mask` 见该计划[延后切片](../archive/1797143024_multimodal-2d-camera-annotation.md#延后切片与当前未验证项)与[路线图](../../../ROADMAP.md)。
+- 点云分块流式加载：已由 [ADR-0213](../../adr/0213-point-cloud-chunked-lod-manifest.md)、[跨模态媒体引擎升级](../archive/1796915659_cross-modal-media-engine-upgrade.md)与[WebGPU 统一渲染计划](../1797818587_webgpu-unified-rendering-and-desktop-readiness.md)替代实施。
+- 点云笔刷与前表面深度带：已由[3D 点云工作台优化](../archive/1796914552_point-cloud-workbench-optimization.md)交付。
 
 ### 由合同或基线触发后再转定稿
 
-| 草案                                                                          | 触发后交付                           | 触发门                                    |
-| ----------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------- |
-| [点云空间流式加载](2026-08-24-pointcloud-spatial-streaming-draft.md)          | 视口 LOD、分块解码和稳定全局点 ID    | 三档固定数据集基准证明现链路不达标        |
-| [3D AI 候选助手](2026-08-24-3d-ai-candidate-assistant-draft.md)               | 预览、调整、接受、拒绝的统一候选合同 | 本地算法验证后再开放远程模型协议          |
-| [Point Cloud Pen](2026-08-24-pointcloud-pen-draft.md)                         | 点选与笔刷共用一个点掩码工具         | 点索引稳定；若启用 tiling 则先完成全局 ID |
-| [3D Ground Truth 与 Consensus](2026-08-24-3d-ground-truth-consensus-draft.md) | 可解释的对拍、即时反馈与多人一致性   | 3D 指标合同和质量定位流程稳定             |
+| 草案                                                                          | 触发后交付                           | 触发门                           |
+| ----------------------------------------------------------------------------- | ------------------------------------ | -------------------------------- |
+| [3D AI 候选助手](2026-08-24-3d-ai-candidate-assistant-draft.md)               | 预览、调整、接受、拒绝的统一候选合同 | 本地算法验证后再开放远程模型协议 |
+| [3D Ground Truth 与 Consensus](2026-08-24-3d-ground-truth-consensus-draft.md) | 可解释的对拍、即时反馈与多人一致性   | 3D 指标合同和质量定位流程稳定    |
 
 ## 共同研究依据
 
