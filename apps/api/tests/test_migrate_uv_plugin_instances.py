@@ -145,17 +145,22 @@ class Platform:
                 "venv_path": "/v",
             },
             "phase": self.phase,
+            "execution_mode": "uv_venv",
             "host_port": 18310,
             "token": "instance-secret",
         }
         if self.ssh:
             receipt.update(
-                delivery_mode="ssh", ssh_target={**SSH, "installation_id": iid}
+                delivery_mode="ssh",
+                ssh_target={**SSH, "installation_id": iid},
+                package_path=(
+                    "/opt/yoao/plugins/ocr"
+                    if iid == OLD
+                    else f"/home/runner/.local/share/yoao/plugins/instances/{iid}/source"
+                ),
             )
-        else:
-            receipt["execution_mode"] = "uv_venv"
         if iid == OLD:
-            receipt["package_sha256"] = "f" * 64
+            receipt["package_sha256"] = None if self.ssh else "f" * 64
         else:
             receipt.update(self.identity())
         return receipt
@@ -406,6 +411,41 @@ def test_queue_and_real_runner_inventory(platform):
     assert not api.submissions
 
 
+def test_ssh_inventory_checks_the_pinned_source_not_the_snapshot_path(platform):
+    api = platform
+    api.ssh = True
+    api.active = NEW
+    api.original.unlink()
+    receipt = api.receipt(NEW)
+    _write(api.replacement, receipt)
+    (instance,) = api.run("inventory", expected=0)["instances"]
+    assert instance["classification"] == "source_native"
+    assert instance["installed_source"] == api.identity()
+
+    receipt["source_tree_sha256"] = "9" * 64
+    _write(api.replacement, receipt)
+    assert api.run("inventory")["error"]
+
+
+@pytest.mark.parametrize(
+    ("ssh", "package"),
+    [
+        (True, {"package_sha256": "f" * 64}),
+        (True, {"package_url": "https://example.org/ocr.tar.gz"}),
+        (False, {"package_path": "/opt/yoao/plugins/ocr"}),
+    ],
+)
+def test_inventory_does_not_override_legacy_package_identity(platform, ssh, package):
+    api = platform
+    api.ssh = ssh
+    api.active = NEW
+    api.original.unlink()
+    _write(api.replacement, {**api.receipt(NEW), **package})
+    (instance,) = api.run("inventory")["instances"]
+    assert instance["classification"] == "legacy_unmappable"
+    assert instance["installed_source"] is None
+
+
 @pytest.mark.parametrize(
     "fault",
     [
@@ -472,6 +512,7 @@ def test_platform_update_and_retry_keep_verified_original(platform, ssh):
         passed["cutover_ready"]
         and passed["outcomes"][0]["candidate_installation_id"] == NEW
     )
+    assert passed["instances"][0]["installed_source"] == api.identity()
     assert api.submissions[-1] == {
         "approved_source_snapshot": True,
         "migrate_legacy": True,
