@@ -330,12 +330,13 @@ function WorkbenchRoute({ mode = "annotate" }: { mode?: WorkbenchMode }) {
   const { search } = useLocation();
   const sessionId = useAuthStore((s) => s.sessionId);
   const isPersonal = useAuthStore((s) => s.user?.edition === "personal");
+  const narrow = useMediaQuery(NARROW_WORKBENCH_QUERY);
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!id || (mode === "review" && isPersonal)) return;
+    if (!id || narrow || (mode === "review" && isPersonal)) return;
     return startWorkbenchRoutePrefetch(queryClient, { projectId: id, mode, search });
-  }, [id, isPersonal, mode, queryClient, search]);
+  }, [id, isPersonal, mode, narrow, queryClient, search]);
 
   if (mode === "review" && isPersonal) {
     return <Navigate to="/unauthorized" replace />;
