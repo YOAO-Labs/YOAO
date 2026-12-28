@@ -1082,6 +1082,8 @@ def _ssh_uv_project(root: Path, *, device: str = "cpu", planned: bool = False) -
                 }
             ],
         }
+    elif device == "cuda":
+        runtime["asset_manifest_sha256"] = "2" * 64
     manifest["extension"]["runtime_targets"] = [runtime]
     (source / "manifest.json").write_text(json.dumps(manifest))
     wheel = source / "device_backend-1.0-py3-none-any.whl"
@@ -1507,7 +1509,7 @@ def test_remote_uv_legacy_rollback_requires_existing_matching_environment(
 
 
 @pytest.mark.parametrize("planned", [True, False])
-def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_hash(
+def test_remote_uv_launch_and_restart_preserve_target_asset_identity(
     uv_ssh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planned: bool
 ) -> None:
     ssh = plugin_ssh_deployer
@@ -1569,8 +1571,8 @@ def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_has
             assert observed == [
                 {"runtime_device": "cuda", "framework": "ocr", "format": None}
             ]
-            assert env.get("YOAO_PLUGIN_ASSET_MANIFEST_SHA256") == (
-                manifest.asset_manifest_sha256 if planned else None
+            assert env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] == (
+                manifest.asset_manifest_sha256 if planned else "2" * 64
             )
             assert launch["selected_extras"] == ["cuda"]
             assert launch["source_tree_sha256"] == preview.source_tree_sha256

@@ -602,6 +602,9 @@ def _can_reuse_existing_venv(venv: Path, inputs: dict[str, Any]) -> bool:
     python = venv_python_path(venv)
     if not python.is_file() or saved.get("interpreter") != str(python.resolve()):
         return False
+    if python.is_symlink() and python.readlink().is_absolute():
+        if str(python.readlink()) != saved["interpreter"]:
+            return False
     identity = _interpreter_identity(venv, venv)
     return identity is not None and saved == {**inputs, **identity}
 
@@ -754,6 +757,14 @@ def ensure_isolated_venv(
             run("sync", *locked, *links, "--only-install-local", "--inexact")
         if compute_source_tree_sha256(package_dir) != digest:
             raise UvPluginError("同步期间插件源码快照已发生变化")
+        python = venv_python_path(staging)
+        if python.is_symlink():
+            link = python.readlink()
+            if link.is_absolute() and link != (resolved := python.resolve(strict=True)):
+                if python.parent.is_symlink() or resolved.is_relative_to(staging):
+                    raise UvPluginError("独立虚拟环境的解释器链接无效")
+                python.unlink()
+                python.symlink_to(resolved)
         identity = _interpreter_identity(staging, venv_dir)
         if identity is None:
             raise UvPluginError("独立虚拟环境缺少可用的 Python 解释器")

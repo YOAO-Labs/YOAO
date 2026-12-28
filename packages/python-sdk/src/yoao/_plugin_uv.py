@@ -495,8 +495,8 @@ def spawn_uv_plugin_process(
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(auth_token)
         env["YOAO_PLUGIN_TOKEN_FILE"] = str(token_file)
-    if manifest is not None and getattr(manifest, "weight_plan", None) is not None:
-        env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = str(manifest.asset_manifest_sha256)
+    if manifest is not None and manifest.asset_manifest_sha256:
+        env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = manifest.asset_manifest_sha256
         env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"] = json.dumps(
             [m.model_dump(mode="json") for m in manifest.managed_model_compatibility]
         )
@@ -857,7 +857,6 @@ def prepare_uv_package_weights(
     accepted_licenses: Sequence[str] = (),
     downloader: DownloadOpener | None = None,
     cancel_check: Any = None,
-    enforce_license_acceptance: bool = False,
     offline: bool = False,
 ) -> list[MaterializedWeight]:
     """Ensure and materialize verified shared weights for a uv_venv plugin installation."""
@@ -875,7 +874,7 @@ def prepare_uv_package_weights(
         accepted_licenses=accepted_licenses,
         downloader=downloader,
         cancel_check=cancel_check,
-        enforce_license_acceptance=enforce_license_acceptance,
+        enforce_license_acceptance=True,
         offline=offline,
     )
 

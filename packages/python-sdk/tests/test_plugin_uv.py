@@ -165,6 +165,7 @@ def test_spawn_uses_selected_package_relative_lockfile(
     path = pkg / "manifest.json"
     manifest = json.loads(path.read_text())
     extension = manifest["extension"]
+    extension["runtime_targets"][0]["asset_manifest_sha256"] = "d" * 64
     extension["runtime_targets"][0]["entrypoint"] = [
         "python",
         "server.py",
@@ -182,6 +183,7 @@ def test_spawn_uses_selected_package_relative_lockfile(
         "assert sys.argv[1:] == ['--host', '127.0.0.1', '--port=18105']\n"
         "assert os.environ['YOAO_PLUGIN_EXECUTION_MODE'] == 'uv_venv'\n"
         "assert os.environ['YOAO_PLUGIN_HOST'] == '127.0.0.1'\n"
+        "assert os.environ['YOAO_PLUGIN_ASSET_MANIFEST_SHA256'] == 'd' * 64\n"
         "assert os.environ['YOAO_PLUGIN_INSTALLATION_ID']\n"
         "assert 'YOAO_DEPLOYER_CAP_FILE' not in os.environ\n"
         f"priv = Path({str(private)!r})\n"
@@ -239,6 +241,7 @@ def test_spawn_uses_selected_package_relative_lockfile(
         host_port=18105,
         auth_token=auth_token,
         resource=PluginResourceBinding(logical_device="cpu"),
+        manifest=validated.manifest,
         popen_fn=launch,
     )
     assert processes[0].wait(timeout=5) == 0
@@ -260,7 +263,23 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
     source = validate_uv_package_source(pkg, source_tier="official")
     venv = tmp_path / "state" / "venv"
     args = (venv, pkg, source.lockfile_path, source.lockfile_sha256)
-    py, rebuilt = ensure_isolated_venv(*args, offline=True)
+
+    def install_with_python_alias(cmd, **kwargs):
+        result = subprocess.run(cmd, **kwargs)
+        if os.name == "posix" and cmd[1] == "sync" and result.returncode == 0:
+            python = Path(kwargs["env"]["UV_PROJECT_ENVIRONMENT"]) / _VENV_INTERPRETER
+            alias = tmp_path / "local" / "bin" / "python3"
+            alias.parent.mkdir(parents=True)
+            alias.symlink_to(python.resolve(strict=True))
+            python.unlink()
+            python.symlink_to(alias)
+        return result
+
+    py, rebuilt = ensure_isolated_venv(
+        *args, offline=True, run_fn=install_with_python_alias
+    )
+    if os.name == "posix":
+        (tmp_path / "local" / "bin" / "python3").unlink()
     assert rebuilt
     assert py == venv / _VENV_INTERPRETER
     actual = subprocess.check_output(
@@ -711,6 +730,7 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
         release_uv_package_weights,
     )
     from yoao.plugin_artifact_cache import (
+        ArtifactAuthorizationError,
         DownloadStreamResponse,
         PluginArtifactCache,
         TargetMachineSpec,
@@ -781,6 +801,24 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
         cache=cache,
         downloader=fake_dl,
     )
+    restricted_path = pkg_v2 / "manifest.json"
+    restricted = json.loads(restricted_path.read_text())
+    restricted["weights"][0].update(license="NonCommercial-1.0", redistributable=False)
+    restricted_path.write_text(json.dumps(restricted))
+    unapproved = validate_uv_package_source(
+        pkg_v2, source_tier="official", target=target_ok
+    )
+    with pytest.raises(ArtifactAuthorizationError, match="尚未获批准"):
+        prepare_uv_package_weights(
+            unapproved,
+            state_dir=tmp_path / "unapproved",
+            owner_ref="installation:unapproved",
+            cache=cache,
+            offline=True,
+        )
+    assert not (tmp_path / "unapproved" / "data" / "models" / "det.onnx").exists()
+    assert cache.ref_count(shared_sha) == 1
+
     m2 = prepare_uv_package_weights(
         v2,
         state_dir=tmp_path / "state-v2",

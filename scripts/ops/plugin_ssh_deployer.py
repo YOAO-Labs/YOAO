@@ -2363,12 +2363,6 @@ def inspect_remote_uv_package(
     return _inspect_uv_source(client, package_path, {"snapshot": package_path}, target)
 
 
-def _uv_weight_plan_sha256(manifest: Any) -> str | None:
-    if getattr(manifest, "weight_plan", None) is None:
-        return None
-    return manifest.asset_manifest_sha256
-
-
 _REMOTE_UV_CACHE_LAUNCH = """
 import json, subprocess, sys
 from pathlib import Path
@@ -2749,8 +2743,8 @@ def _launch_remote_uv(
             manifest
         ),
     }
-    if digest := _uv_weight_plan_sha256(manifest):
-        env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = digest
+    if manifest.asset_manifest_sha256:
+        env["YOAO_PLUGIN_ASSET_MANIFEST_SHA256"] = manifest.asset_manifest_sha256
     if registry_id:
         env["YOAO_PLUGIN_REGISTRY_ID"] = registry_id
         env["ROUTE_REGISTRY_ID"] = registry_id
