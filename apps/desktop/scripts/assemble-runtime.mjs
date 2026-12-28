@@ -315,19 +315,28 @@ try {
       "pg_hba.conf.sample",
       "pg_ident.conf.sample",
       "information_schema.sql",
+      "system_functions.sql",
       "system_views.sql",
       "system_constraints.sql",
+      "fix-CVE-2024-4317.sql",
       "snowball_create.sql",
       "sql_features.txt",
       "conversion_create.sql",
       "errcodes.txt",
       "extension",
+      "timezone",
       "timezonesets",
       "tsearch_data",
     ]) {
       const src = path.join(pgShareSrc, item);
       if (fs.existsSync(src)) {
         copyTree(src, path.join(pgShareTarget, item));
+      }
+    }
+
+    for (const requiredShare of ["postgres.bki", "system_functions.sql", "system_views.sql"]) {
+      if (!fs.existsSync(path.join(pgShareTarget, requiredShare))) {
+        blockers.push(`postgres_missing_share:${requiredShare}`);
       }
     }
 
@@ -364,6 +373,55 @@ try {
         ...pgReloc.unresolved.map((u) => `postgres:unresolved:${u}`),
         ...pgReloc.leakedHostPaths.map((l) => `postgres:host_leak:${l}`),
       );
+    }
+
+    const initdbBin = path.join(pgBinDst, exeName("initdb"));
+    const isRootUnix =
+      platform !== "win32" && typeof process.getuid === "function" && process.getuid() === 0;
+    if (fs.existsSync(initdbBin) && !isRootUnix) {
+      const smokePgRoot = path.join(workTmp, "pg-initdb-smoke");
+      const smokePgData = path.join(smokePgRoot, "data");
+      const smokePwFile = path.join(smokePgRoot, "pg.pw");
+      fs.mkdirSync(smokePgRoot, { recursive: true });
+      fs.writeFileSync(smokePwFile, "yoao_smoke_pw_12345\n", { mode: 0o600 });
+      try {
+        if (platform === "win32") {
+          try {
+            execFileSync(
+              path.join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe"),
+              [smokePgRoot, "/grant", "BUILTIN\\Users:(OI)(CI)F", "/Q"],
+              { stdio: "ignore" },
+            );
+          } catch {}
+        }
+        execFileSync(
+          initdbBin,
+          [
+            "-D",
+            smokePgData,
+            "-U",
+            "yoao_admin",
+            `--pwfile=${smokePwFile}`,
+            "--auth=scram-sha-256",
+            "--encoding=UTF8",
+            "--no-locale",
+          ],
+          { stdio: "pipe", timeout: 60_000 },
+        );
+        if (!fs.existsSync(path.join(smokePgData, "PG_VERSION"))) {
+          blockers.push("postgres_initdb_smoke_missing_pg_version");
+        }
+      } catch (err) {
+        const stderr =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String(err.stderr ?? "")
+                .trim()
+                .slice(0, 300)
+            : String(err);
+        blockers.push(`postgres_initdb_smoke_failed:${stderr}`);
+      } finally {
+        fs.rmSync(smokePgRoot, { recursive: true, force: true });
+      }
     }
 
     const pgMainBin = path.join(pgBinDst, exeName("postgres"));
@@ -778,15 +836,76 @@ try {
       copyTree(inferenceContractSrc, path.join(sitePkgs, "yoao_inference_contract"));
     }
 
-    const existingVenvSite =
-      platform === "win32"
-        ? path.join(repoRoot, "apps", "api", ".venv", "Lib", "site-packages")
-        : path.join(repoRoot, "apps", "api", ".venv", "lib", "python3.12", "site-packages");
-    for (const pkgName of ["yoao_native"]) {
-      const srcPkg = path.join(existingVenvSite, pkgName);
-      if (fs.existsSync(srcPkg) && !fs.existsSync(path.join(sitePkgs, pkgName))) {
-        copyTree(srcPkg, path.join(sitePkgs, pkgName));
+    const explicitNativeWheel = parseArg("--yoao-native-wheel", process.env.YOAO_NATIVE_WHEEL);
+    let nativeWheelPath =
+      explicitNativeWheel && fs.existsSync(explicitNativeWheel)
+        ? path.resolve(explicitNativeWheel)
+        : null;
+    if (!nativeWheelPath) {
+      const nativeCargoToml = path.join(
+        repoRoot,
+        "native",
+        "crates",
+        "yoao-native-py",
+        "Cargo.toml",
+      );
+      if (fs.existsSync(nativeCargoToml)) {
+        console.error("[assemble-runtime] Building yoao_native wheel for bundled Python 3.12");
+        const nativeWheelDir = path.join(workTmp, "yoao-native-wheels");
+        fs.mkdirSync(nativeWheelDir, { recursive: true });
+        const maturinArgs = [
+          "tool",
+          "run",
+          ...(skipDownload ? ["--offline"] : []),
+          "maturin",
+          "build",
+          "--locked",
+          ...(skipDownload ? ["--offline"] : []),
+          "--release",
+          "--manifest-path",
+          nativeCargoToml,
+          "--interpreter",
+          bundledPy,
+          "--out",
+          nativeWheelDir,
+        ];
+        execFileSync(uvBin, maturinArgs, { cwd: repoRoot, stdio: "inherit" });
+        const builtWheel = fs
+          .readdirSync(nativeWheelDir)
+          .find((name) => name.startsWith("yoao_native-") && name.endsWith(".whl"));
+        if (builtWheel) {
+          nativeWheelPath = path.join(nativeWheelDir, builtWheel);
+        }
       }
+    }
+    if (nativeWheelPath) {
+      execFileSync(
+        uvBin,
+        [
+          "pip",
+          "install",
+          "--python",
+          bundledPy,
+          "--target",
+          sitePkgs,
+          "--no-deps",
+          "--reinstall",
+          nativeWheelPath,
+        ],
+        { cwd: repoRoot, stdio: "inherit" },
+      );
+    } else {
+      const existingVenvSite =
+        platform === "win32"
+          ? path.join(repoRoot, "apps", "api", ".venv", "Lib", "site-packages")
+          : path.join(repoRoot, "apps", "api", ".venv", "lib", "python3.12", "site-packages");
+      const srcPkg = path.join(existingVenvSite, "yoao_native");
+      if (fs.existsSync(srcPkg) && !fs.existsSync(path.join(sitePkgs, "yoao_native"))) {
+        copyTree(srcPkg, path.join(sitePkgs, "yoao_native"));
+      }
+    }
+    if (!fs.existsSync(path.join(sitePkgs, "yoao_native"))) {
+      blockers.push("missing_yoao_native_extension");
     }
 
     if (platform !== "win32") {
@@ -842,6 +961,7 @@ try {
       "yoao_runtime_config.py",
       "yoao_credentials.py",
       "yoao-init.py",
+      "yoao_windows_role.py",
       "plugin-deployer-runner.py",
       "macos_sandbox.py",
     ]) {
@@ -850,6 +970,12 @@ try {
         fs.copyFileSync(src, path.join(opsDst, name));
       }
     }
+    if (platform === "win32" && !fs.existsSync(path.join(opsDst, "yoao_windows_role.py"))) {
+      blockers.push("missing_yoao_windows_role_launcher");
+    }
+
+    const relAppFromSite = path.relative(sitePkgs, appDst);
+    fs.writeFileSync(path.join(sitePkgs, "yoao_runtime_app.pth"), `${relAppFromSite}\n`, "utf8");
 
     function prunePycache(dir) {
       if (!fs.existsSync(dir)) return;
@@ -867,23 +993,40 @@ try {
     prunePycache(appDst);
     prunePycache(opsDst);
 
-    const importEnv = { ...process.env, PYTHONPATH: appDst, VIPSHOME: path.join(outDir, "media") };
+    const trackEvalEntry = path.join(appDst, "app", "vendor", "TrackEval", "trackeval_metrics.py");
+    if (!fs.existsSync(trackEvalEntry)) {
+      blockers.push("missing_trackeval_submodule");
+    }
+
+    const importEnv = {
+      ...process.env,
+      VIPSHOME: path.join(outDir, "media"),
+      YOAO_DISABLE_DOTENV: "1",
+      YOAO_EDITION: "personal",
+      YOAO_RUNTIME: "desktop",
+      SECRET_KEY: "0".repeat(64),
+      DATABASE_URL: "postgresql+asyncpg://yoao_admin:probe@127.0.0.1:15432/yoao",
+    };
+    delete importEnv.PYTHONPATH;
     if (platform === "linux") {
       importEnv.LD_LIBRARY_PATH = mediaLibDir;
     } else if (platform === "darwin") {
       importEnv.DYLD_FALLBACK_LIBRARY_PATH = mediaLibDir;
     } else if (platform === "win32") {
-      importEnv.PATH = `${mediaLibDir};${importEnv.PATH ?? ""}`;
+      importEnv.PATH = `${process.env.SystemRoot || "C:\\Windows"}\\System32;${process.env.SystemRoot || "C:\\Windows"}`;
+      importEnv.YOAO_LIBVIPS_DIR = mediaLibDir;
     }
     execFileSync(
       bundledPy,
       [
-        "-I",
+        "-IB",
         "-c",
-        `import os, sys; sys.path.insert(0, ${JSON.stringify(appDst)}); ` +
-          `_dll_dirs = [os.add_dll_directory(d) for d in [${JSON.stringify(mediaLibDir)}] if hasattr(os, "add_dll_directory") and os.path.isdir(d)]; ` +
+        "import sys; " +
           `assert sys.prefix.startswith(${JSON.stringify(path.resolve(pyDstRoot))}), f"prefix leaked: {sys.prefix}"; ` +
-          "import app.assembly.runtime_manifest, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
+          "from app.services.media_process import prepare_windows_libvips_dll_path; " +
+          "prepare_windows_libvips_dll_path(); " +
+          "import app.assembly.runtime_manifest, app.main, app.workers.celery_app, yoao_native, yoao_site_storage, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
+          "assert yoao_site_storage.NATIVE_SAFE_ROOT_AVAILABLE, 'yoao_native safe root unavailable'; " +
           "img = pyvips.Image.black(8, 8, bands=3); " +
           "assert img.width == 8; " +
           "print('ASSEMBLED_PYTHON_AND_LIBVIPS_OK', sys.prefix)",

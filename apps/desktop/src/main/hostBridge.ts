@@ -186,7 +186,8 @@ export class HostRuntimeController {
       this.setState("starting_infra", "正在启动本地数据库、队列与核心服务");
       const upArgs = [...this.baseArgs(), "up"];
       if (this.options.compact) upArgs.push("--compact");
-      await this.runner(this.options.hostBinary, upArgs, { timeoutMs: 120_000, signal });
+      const upTimeoutMs = process.platform === "win32" ? 240_000 : 180_000;
+      await this.runner(this.options.hostBinary, upArgs, { timeoutMs: upTimeoutMs, signal });
 
       this.setState("handshake", "正在完成个人桌面会话握手");
       if (this.options.bootstrapTokenFile) {

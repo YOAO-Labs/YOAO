@@ -1918,6 +1918,8 @@ def _child_environment() -> dict[str, str]:
                 "USERPROFILE",
                 "NUMBER_OF_PROCESSORS",
                 "PROCESSOR_ARCHITECTURE",
+                "YOAO_LIBVIPS_DIR",
+                "VIPSHOME",
             }
         )
         return {

@@ -39,7 +39,9 @@ import {
   discoverBundledRuntime,
   ensureBundledRuntimeConfig,
   initializeManagedPostgresIfNeeded,
+  prepareManagedWindowsRuntimePermissions,
   resolveBundledHostBinary,
+  resolveDefaultDesktopUserDataDir,
   resolveDesktopResourcesDir,
 } from "./runtimeBundle.js";
 import {
@@ -148,6 +150,18 @@ function assertAuthorizedIpc(
 async function runDesktopMain(): Promise<void> {
   const smokeCheck = process.argv.includes("--smoke-check");
   const smokeShowWindow = process.argv.includes("--smoke-show-window");
+
+  const defaultUserDataDir = resolveDefaultDesktopUserDataDir({
+    platform: process.platform,
+    explicitUserDataArg: parseArgValue("--user-data-dir"),
+    localAppData: process.env.LOCALAPPDATA,
+    appData: app.getPath("appData"),
+  });
+  if (defaultUserDataDir) {
+    app.setName("YOAO Personal");
+    app.setPath("userData", defaultUserDataDir);
+  }
+
   if (!smokeCheck && !app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -183,6 +197,10 @@ async function runDesktopMain(): Promise<void> {
       runtime: bundledRuntime,
       appDir: appInstallDir,
       userDataDir,
+    });
+    prepareManagedWindowsRuntimePermissions({
+      runtime: bundledRuntime,
+      bootstrapped,
     });
     initializeManagedPostgresIfNeeded({
       runtime: bundledRuntime,

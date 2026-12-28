@@ -290,8 +290,33 @@ def _directory_size(
     return total
 
 
+_WINDOWS_DLL_HANDLES: list[object] = []
+_WINDOWS_DLL_REGISTERED: set[str] = set()
+
+
+def _prepare_windows_libvips_dll_path() -> None:
+    if sys.platform != "win32":
+        return
+    raw_dir = os.environ.get("YOAO_LIBVIPS_DIR", "").strip()
+    if not raw_dir:
+        return
+    resolved = os.path.abspath(raw_dir)
+    if not os.path.isdir(resolved):
+        return
+    norm = os.path.normcase(resolved)
+    if norm not in _WINDOWS_DLL_REGISTERED:
+        add_dll_directory = getattr(os, "add_dll_directory", None)
+        if callable(add_dll_directory):
+            _WINDOWS_DLL_HANDLES.append(add_dll_directory(resolved))
+        _WINDOWS_DLL_REGISTERED.add(norm)
+    existing = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if not any(os.path.normcase(p) == norm for p in existing):
+        os.environ["PATH"] = os.pathsep.join([resolved, *existing])
+
+
 def _normalized_image(source: Path, *, policy: ImagePolicy, srgb_profile: Path):
     os.environ["VIPS_CONCURRENCY"] = str(policy.vips_concurrency)
+    _prepare_windows_libvips_dll_path()
     try:
         import pyvips
     except (ImportError, OSError) as exc:

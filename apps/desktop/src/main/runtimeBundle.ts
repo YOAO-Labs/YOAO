@@ -11,6 +11,7 @@ import {
 } from "./updaterLifecycle.js";
 
 export const APP_SUPPORTED_MAX_SCHEMA = 4;
+const WINDOWS_RUNTIME_RESTRICTING_SID = "S-1-9-1498366287-1";
 
 export interface BundledReleaseMetadata {
   readonly name: string;
@@ -85,6 +86,28 @@ function existingDir(candidate: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function resolveDefaultDesktopUserDataDir(options: {
+  platform?: NodeJS.Platform;
+  explicitUserDataArg?: string;
+  localAppData?: string;
+  appData?: string;
+}): string | undefined {
+  if (options.explicitUserDataArg && options.explicitUserDataArg.trim().length > 0) {
+    return undefined;
+  }
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") {
+    return undefined;
+  }
+  const baseDir =
+    (options.localAppData && options.localAppData.trim()) ||
+    (options.appData && options.appData.trim());
+  if (!baseDir) {
+    return undefined;
+  }
+  return path.join(baseDir, "YOAO Personal");
 }
 
 export function resolveDesktopResourcesDir(options: {
@@ -211,10 +234,24 @@ export function discoverBundledRuntime(
     ? existingFile(path.join(runtimeDir, "infra", "rustfs", exeName("rustfs", platform)))
     : null;
 
+  let manifestQueueCandidate: string | null = null;
+  const manifestQueueRel = manifest?.components?.queue?.relativePath;
+  if (runtimeDir && typeof manifestQueueRel === "string" && manifestQueueRel.trim().length > 0) {
+    const resolvedRuntime = path.resolve(runtimeDir);
+    const normalizedRel = manifestQueueRel.replace(/\\/g, path.sep);
+    const candidate = path.resolve(resolvedRuntime, normalizedRel);
+    if (candidate.startsWith(resolvedRuntime + path.sep)) {
+      manifestQueueCandidate = existingFile(candidate);
+    }
+  }
+
   const queueBinary = runtimeDir
     ? platform === "win32"
-      ? existingFile(path.join(runtimeDir, "infra", "queue", "GarnetServer.exe"))
-      : existingFile(path.join(runtimeDir, "infra", "queue", "valkey-server"))
+      ? (manifestQueueCandidate ??
+        existingFile(path.join(runtimeDir, "infra", "queue", "net10.0", "GarnetServer.exe")) ??
+        existingFile(path.join(runtimeDir, "infra", "queue", "GarnetServer.exe")))
+      : (manifestQueueCandidate ??
+        existingFile(path.join(runtimeDir, "infra", "queue", "valkey-server")))
     : null;
 
   const queueDotnetRoot =
@@ -299,7 +336,12 @@ export function ensureBundledRuntimeConfig(options: {
   if (!runtime.runtimeDir || !runtime.pythonBinary) {
     throw new Error("Bundled runtime is missing runtime directory or Python binary");
   }
-  const layout = resolveDesktopLayout(options.appDir, options.userDataDir);
+  fs.mkdirSync(options.userDataDir, { recursive: true, mode: 0o700 });
+  const effectiveUserDataDir =
+    process.platform === "win32"
+      ? fs.realpathSync.native(options.userDataDir)
+      : options.userDataDir;
+  const layout = resolveDesktopLayout(options.appDir, effectiveUserDataDir);
   const dataDir = path.join(layout.userDataDir, "data");
   const cacheDir = path.join(layout.userDataDir, "cache");
   const tmpDir = path.join(layout.userDataDir, "tmp");
@@ -329,41 +371,42 @@ export function ensureBundledRuntimeConfig(options: {
   const databaseUrl = `postgresql+asyncpg://yoao_admin:${pgPassword}@127.0.0.1:${postgresPort}/yoao`;
   const redisUrl = `redis://:${redisPassword}@127.0.0.1:${queuePort}/0`;
   const s3EndpointHostPort = `127.0.0.1:${s3Port}`;
-  const s3EndpointUrl = `http://${s3EndpointHostPort}`;
 
-  const envLines = [
-    "YOAO_EDITION=personal",
-    "YOAO_RUNTIME=desktop",
-    "YOAO_DISABLE_DOTENV=1",
-    `SECRET_KEY=${secretKey}`,
-    "POSTGRES_USER=yoao_admin",
-    `POSTGRES_PASSWORD=${pgPassword}`,
-    "POSTGRES_DB=yoao",
-    `DATABASE_URL=${databaseUrl}`,
-    `MIGRATION_DATABASE_URL=${databaseUrl}`,
-    `YOAO_MANAGED_REDIS_PASSWORD=${redisPassword}`,
-    `REDIS_URL=${redisUrl}`,
-    `CELERY_BROKER_URL=${redisUrl}`,
-    `CELERY_RESULT_BACKEND=${redisUrl}`,
-    `S3_ENDPOINT=${s3EndpointHostPort}`,
-    "S3_USE_SSL=false",
-    `S3_ACCESS_KEY=${s3AccessKey}`,
-    `S3_SECRET_KEY=${s3SecretKey}`,
-    "S3_BUCKET=yoao-personal",
-  ];
+  const mergedEnv: Record<string, string> = {
+    ...existingEnv,
+    YOAO_EDITION: "personal",
+    YOAO_RUNTIME: "desktop",
+    YOAO_DISABLE_DOTENV: "1",
+    SECRET_KEY: secretKey,
+    POSTGRES_USER: "yoao_admin",
+    POSTGRES_PASSWORD: pgPassword,
+    POSTGRES_DB: "yoao",
+    DATABASE_URL: databaseUrl,
+    MIGRATION_DATABASE_URL: databaseUrl,
+    YOAO_MANAGED_REDIS_PASSWORD: redisPassword,
+    REDIS_URL: redisUrl,
+    CELERY_BROKER_URL: redisUrl,
+    CELERY_RESULT_BACKEND: redisUrl,
+    S3_ENDPOINT: s3EndpointHostPort,
+    S3_USE_SSL: "false",
+    S3_ACCESS_KEY: s3AccessKey,
+    S3_SECRET_KEY: s3SecretKey,
+    S3_BUCKET: "yoao-personal",
+  };
   if (runtime.iccProfilePath) {
-    envLines.push(`IMAGE_PYRAMID_SRGB_PROFILE=${runtime.iccProfilePath}`);
+    mergedEnv.IMAGE_PYRAMID_SRGB_PROFILE = runtime.iccProfilePath;
   }
   if (runtime.mediaLibDir) {
-    envLines.push(`VIPSHOME=${path.dirname(runtime.mediaLibDir)}`);
+    mergedEnv.VIPSHOME = path.dirname(runtime.mediaLibDir);
     if (process.platform === "darwin") {
-      envLines.push(`DYLD_FALLBACK_LIBRARY_PATH=${runtime.mediaLibDir}`);
+      mergedEnv.DYLD_FALLBACK_LIBRARY_PATH = runtime.mediaLibDir;
     } else if (process.platform === "linux") {
-      envLines.push(`LD_LIBRARY_PATH=${runtime.mediaLibDir}`);
+      mergedEnv.LD_LIBRARY_PATH = runtime.mediaLibDir;
     } else if (process.platform === "win32") {
-      envLines.push(`YOAO_LIBVIPS_DIR=${runtime.mediaLibDir}`);
+      mergedEnv.YOAO_LIBVIPS_DIR = runtime.mediaLibDir;
     }
   }
+  const envLines = Object.entries(mergedEnv).map(([k, v]) => `${k}=${v}`);
   fs.writeFileSync(envFilePath, envLines.join("\n") + "\n", { mode: 0o600 });
 
   const configPath = path.join(configDir, "runtime-config.json");
@@ -425,6 +468,79 @@ export function ensureBundledRuntimeConfig(options: {
     postgresPort,
     appUrl: `http://127.0.0.1:${apiPort}`,
   };
+}
+
+function ensureWindowsPrivateDirs(pythonBinary: string, dirs: string[]): void {
+  if (dirs.length === 0) return;
+  execFileSync(
+    pythonBinary,
+    [
+      "-IB",
+      "-c",
+      "import sys, yoao_native; [yoao_native.ensure_private_dir(p) for p in sys.argv[1:]]",
+      ...dirs,
+    ],
+    { stdio: "pipe", timeout: 30_000 },
+  );
+}
+
+export function prepareManagedWindowsRuntimePermissions(options: {
+  runtime: DiscoveredBundledRuntime;
+  bootstrapped: BootstrappedRuntimeConfig;
+  platform?: NodeJS.Platform;
+}): void {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") {
+    return;
+  }
+  const { runtime, bootstrapped } = options;
+  if (runtime.pythonBinary) {
+    const privateDirs = [
+      bootstrapped.dataDir,
+      bootstrapped.cacheDir,
+      bootstrapped.tmpDir,
+      bootstrapped.stateDir,
+    ];
+    const infraDir = path.join(bootstrapped.dataDir, "infra");
+    if (fs.existsSync(infraDir)) {
+      privateDirs.push(infraDir);
+    }
+    ensureWindowsPrivateDirs(runtime.pythonBinary, privateDirs);
+  }
+
+  if (runtime.runtimeDir) {
+    try {
+      const stat = fs.lstatSync(runtime.runtimeDir);
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        const icaclsBin = path.join(
+          process.env.SystemRoot || "C:\\Windows",
+          "System32",
+          "icacls.exe",
+        );
+        const currentAcl = execFileSync(icaclsBin, [runtime.runtimeDir], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 15_000,
+        });
+        if (!currentAcl.includes(WINDOWS_RUNTIME_RESTRICTING_SID)) {
+          execFileSync(
+            icaclsBin,
+            [
+              runtime.runtimeDir,
+              "/grant",
+              `*${WINDOWS_RUNTIME_RESTRICTING_SID}:(OI)(CI)(RX)`,
+              "/T",
+              "/C",
+              "/Q",
+            ],
+            { stdio: "ignore", timeout: 60_000 },
+          );
+        }
+      }
+    } catch {
+      return;
+    }
+  }
 }
 
 export function initializeManagedPostgresIfNeeded(options: {
@@ -495,6 +611,12 @@ export function initializeManagedPostgresIfNeeded(options: {
     );
   }
 
+  const infraDir = path.join(bootstrapped.dataDir, "infra");
+  if (platform === "win32" && runtime.pythonBinary) {
+    ensureWindowsPrivateDirs(runtime.pythonBinary, [infraDir]);
+  } else {
+    fs.mkdirSync(infraDir, { recursive: true, mode: 0o700 });
+  }
   fs.mkdirSync(bootstrapped.postgresDataDir, { recursive: true, mode: 0o700 });
   const initdbBin = path.join(runtime.postgresBinDir, exeName("initdb", platform));
   const pgCtlBin = path.join(runtime.postgresBinDir, exeName("pg_ctl", platform));
@@ -529,7 +651,7 @@ export function initializeManagedPostgresIfNeeded(options: {
   execFileSync(
     pgCtlBin,
     ["-D", bootstrapped.postgresDataDir, "-l", initLog, "-o", pgOpts, "start", "-w", "-t", "30"],
-    { stdio: "pipe", timeout: 40_000 },
+    { stdio: "ignore", timeout: 40_000 },
   );
   try {
     const pgEnv = { ...process.env, PGPASSWORD: bootstrapped.postgresPassword };

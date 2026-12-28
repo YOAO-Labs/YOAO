@@ -35,6 +35,12 @@ InstallDirRegKey HKCU "Software\YOAO\PersonalDesktop" "InstallDir"
 !insertmacro MUI_LANGUAGE "English"
 
 Section "YOAO Personal Desktop" SecMain
+  ; Pre-create resources\runtime with inheritable RX for the YOAO Windows runtime restricting SID
+  ; (S-1-9-1498366287-1 in native/crates/yoao-os/src/windows_role.rs) so restricted service roles
+  ; can execute bundled Python and read runtime libraries under per-user %LOCALAPPDATA%\Programs.
+  CreateDirectory "$INSTDIR\resources\runtime"
+  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR\resources\runtime" /grant "*S-1-9-1498366287-1:(OI)(CI)(RX)" /Q'
+
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*.*"
 
@@ -68,7 +74,7 @@ Section "Uninstall"
 
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 \
     "YOAO Personal 程序已卸载。您的项目数据与已缓存模型默认保留在：$LOCALAPPDATA\YOAO Personal（已授权的本地原图目录永不删除）。$\r$\n$\r$\n是否同时删除应用数据目录（不含本地原图）？" \
-    IDYES remove_data IDNO keep_data
+    /SD IDNO IDYES remove_data IDNO keep_data
   remove_data:
     RMDir /r "$LOCALAPPDATA\YOAO Personal"
   keep_data:
