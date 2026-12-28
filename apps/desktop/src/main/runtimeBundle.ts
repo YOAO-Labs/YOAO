@@ -523,17 +523,29 @@ export function prepareManagedWindowsRuntimePermissions(options: {
           timeout: 15_000,
         });
         if (!currentAcl.includes(WINDOWS_RUNTIME_RESTRICTING_SID)) {
+          const psBin = path.join(
+            process.env.SystemRoot || "C:\\Windows",
+            "System32",
+            "WindowsPowerShell",
+            "v1.0",
+            "powershell.exe",
+          );
+          const psScript = [
+            "$p = $env:YOAO_TARGET_RUNTIME_DIR",
+            "$acl = Get-Acl -LiteralPath $p",
+            `$sid = [System.Security.Principal.SecurityIdentifier]'${WINDOWS_RUNTIME_RESTRICTING_SID}'`,
+            "$rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')",
+            "$acl.AddAccessRule($rule)",
+            "Set-Acl -LiteralPath $p -AclObject $acl",
+          ].join("; ");
           execFileSync(
-            icaclsBin,
-            [
-              runtime.runtimeDir,
-              "/grant",
-              `*${WINDOWS_RUNTIME_RESTRICTING_SID}:(OI)(CI)(RX)`,
-              "/T",
-              "/C",
-              "/Q",
-            ],
-            { stdio: "ignore", timeout: 60_000 },
+            psBin,
+            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", psScript],
+            {
+              env: { ...process.env, YOAO_TARGET_RUNTIME_DIR: runtime.runtimeDir },
+              stdio: "ignore",
+              timeout: 60_000,
+            },
           );
         }
       }

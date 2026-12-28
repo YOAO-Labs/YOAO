@@ -993,7 +993,14 @@ try {
     prunePycache(appDst);
     prunePycache(opsDst);
 
-    const trackEvalEntry = path.join(appDst, "app", "vendor", "TrackEval", "trackeval_metrics.py");
+    const trackEvalEntry = path.join(
+      appDst,
+      "app",
+      "vendor",
+      "TrackEval",
+      "trackeval_metrics",
+      "__init__.py",
+    );
     if (!fs.existsSync(trackEvalEntry)) {
       blockers.push("missing_trackeval_submodule");
     }

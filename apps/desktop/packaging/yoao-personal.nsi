@@ -39,7 +39,7 @@ Section "YOAO Personal Desktop" SecMain
   ; (S-1-9-1498366287-1 in native/crates/yoao-os/src/windows_role.rs) so restricted service roles
   ; can execute bundled Python and read runtime libraries under per-user %LOCALAPPDATA%\Programs.
   CreateDirectory "$INSTDIR\resources\runtime"
-  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR\resources\runtime" /grant "*S-1-9-1498366287-1:(OI)(CI)(RX)" /Q'
+  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$p='$INSTDIR\resources\runtime'; $$acl=Get-Acl -LiteralPath $$p; $$sid=[System.Security.Principal.SecurityIdentifier]'S-1-9-1498366287-1'; $$rule=New-Object System.Security.AccessControl.FileSystemAccessRule($$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'); $$acl.AddAccessRule($$rule); Set-Acl -LiteralPath $$p -AclObject $$acl"`
 
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*.*"
