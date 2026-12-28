@@ -163,6 +163,66 @@ class S3AdminCliTests(unittest.TestCase):
                 self.assertEqual(evidence["policy"], scope["policy"])
                 self.assertEqual(len(evidence["policy_sha256"]), 64)
 
+    def test_cleanup_storage_scope_recognizes_rustfs_s3_and_minio_compose_labels(
+        self,
+    ) -> None:
+        from types import SimpleNamespace
+        from storage_policy_helpers import _cleanup_storage_scope
+
+        for service in ("rustfs", "s3", "minio"):
+            with self.subTest(service=service):
+                container_id = f"cid-{service}"
+                inspected = {
+                    "Id": container_id,
+                    "NetworkSettings": {"Ports": {"9000/tcp": [{"HostPort": "9000"}]}},
+                }
+
+                def fake_docker(*args: str) -> str:
+                    if args[0] == "ps":
+                        if f"label=com.docker.compose.service={service}" in args:
+                            return f"{container_id}\n"
+                        return ""
+                    if args[0] == "inspect" and args[1] == container_id:
+                        return json.dumps([inspected])
+                    raise AssertionError(f"unexpected docker call: {args}")
+
+                class _FakeS3:
+                    def get_bucket_tagging(self, *, Bucket: str) -> dict:
+                        return {
+                            "TagSet": [
+                                {"Key": "yoao-worktree-owner", "Value": "owner-1"}
+                            ]
+                        }
+
+                    def get_bucket_versioning(self, *, Bucket: str) -> dict:
+                        return {"Status": "Enabled"}
+
+                backend = SimpleNamespace(
+                    settings=SimpleNamespace(
+                        s3_use_ssl=False,
+                        s3_endpoint="localhost:9000",
+                        s3_access_key="ak",
+                        s3_secret_key="sk",
+                    ),
+                    resources={
+                        "owner": "owner-1",
+                        "buckets": {
+                            "S3_MEDIA_CACHE_BUCKET": "wt-cache",
+                            "S3_INPUTS_BUCKET": "wt-inputs",
+                        },
+                    },
+                    s3=_FakeS3(),
+                )
+                with (
+                    mock.patch("worktree_resources.docker", side_effect=fake_docker),
+                    mock.patch(
+                        "worktree_resources.verified_shared_bootstrap_minio",
+                        return_value=None,
+                    ),
+                ):
+                    scope = _cleanup_storage_scope(backend)
+                self.assertEqual(scope["container"], container_id)
+
 
 if __name__ == "__main__":
     unittest.main()
