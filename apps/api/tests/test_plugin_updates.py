@@ -5180,6 +5180,101 @@ async def test_checked_local_source_requires_approval_of_current_snapshot(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("installed", "override", "added"),
+    [
+        (["inference", "detection"], ["inference", "ocr"], "ocr"),
+        (["inference"], None, "detection"),
+        (["inference"], ["inference"], None),
+    ],
+)
+async def test_official_uv_update_approves_only_selected_runtime_capabilities(
+    f08_updates, tmp_path, monkeypatch, installed, override, added
+):
+    from fastapi import HTTPException
+    from app.services import plugin_catalog_sync as catalog
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    inst = _sample_installation(
+        inst_id=iid, execution_mode="uv_venv", capabilities=installed
+    )
+    topology.get_plugin_installation.return_value = inst
+    topology.list_plugin_installations.return_value = [inst]
+    target = {
+        "arch": "amd64",
+        "device": "cpu",
+        "execution_mode": "uv_venv",
+        "entrypoint": inst.installation.manifest.entrypoint,
+    }
+    if override is not None:
+        target["capabilities"] = override
+    files = inference_source_files(
+        "rapidocr",
+        "1.1.0",
+        [
+            {**target, "arch": "arm64", "capabilities": ["inference", "pose"]},
+            target,
+        ],
+    )
+    subdir = "plugins/inference/rapidocr"
+
+    async def fetch_json(url):
+        if "/commits/" in url:
+            return 200, {"sha": "1" * 40}
+        return 200, {
+            "tree": [
+                {"type": "blob", "mode": "100644", "path": f"{subdir}/{name}"}
+                for name in files
+            ]
+        }
+
+    async def fetch_bytes(url, _limit):
+        return 200, files[url.rsplit("/", 1)[1]]
+
+    cache = catalog.PluginCatalogCacheStore(tmp_path / "catalog")
+    synced = await cache.sync(json_fetcher=fetch_json, bytes_fetcher=fetch_bytes)
+    monkeypatch.setattr(catalog, "get_cached_official_plugin_catalog", cache.read)
+    git = {
+        "repo": synced.source_repo,
+        "ref": synced.ref,
+        "subdir": subdir,
+        "commit_sha": "0" * 40,
+    }
+    states = PluginUpdateStateStore(store.directory)
+    states.record_installed_source_snapshot(
+        str(iid),
+        source_tree_sha256="e" * 64,
+        commit_sha=git["commit_sha"],
+        tracked_source={"git_source": git, "source_tier": "official"},
+    )
+    states.set_policy(str(iid), policy="auto_compatible_idle")
+
+    (status,), jobs = await _f08_beat()
+    if added:
+        assert not jobs
+        assert status.update_available and status.compatible
+        assert not status.can_auto_execute
+        assert status.reconfirmation_reasons == [f"新增权限或能力范围：{added}"]
+        with pytest.raises(HTTPException) as denied:
+            await _apply_uv_update(iid, checked_at=status.last_checked_at)
+        assert (
+            denied.value.detail["error_code"]
+            == "plugin_update_permission_reconfirm_required"
+        )
+        queued = await _apply_uv_update(
+            iid, checked_at=status.last_checked_at, confirm_permission_expansion=True
+        )
+        job_id = queued.id
+    else:
+        assert not status.requires_reconfirmation
+        (job,) = jobs
+        job_id = job["id"]
+    proof = store.read(f"{job_id}.json")["payload"]["catalog_expected_identity"]
+    assert proof["permissions"] == (override or ["inference", "detection"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("ssh", [False, True])
 async def test_checked_uv_source_rejects_substitution_and_invalidates_incomplete_successor(
     f08_updates, monkeypatch, ssh
@@ -5304,6 +5399,13 @@ async def test_checked_uv_source_rejects_substitution_and_invalidates_incomplete
     assert valid.update_available and valid.upstream_digest == "9" * 64
     assert valid.installed_digest == "e" * 64
     assert valid.can_auto_execute
+    legacy = states.read(str(iid))
+    legacy["upstream_identity"].pop("permissions", None)
+    states.write(str(iid), legacy)
+    with pytest.raises(HTTPException) as stale_proof:
+        await _apply_uv_update(iid, checked_at=valid.last_checked_at)
+    assert stale_proof.value.status_code == 409
+    valid = await check()
     with pytest.raises(HTTPException) as substituted:
         await _apply_uv_update(
             iid,

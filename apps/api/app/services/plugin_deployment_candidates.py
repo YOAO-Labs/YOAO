@@ -312,9 +312,7 @@ async def check_update_candidate(
                     upstream_version=proof["expected_version"],
                     upstream_artifact=proof.get("expected_image"),
                     upstream_image_ref=proof.get("image_ref"),
-                    upstream_permissions=sorted(
-                        set(entry.capabilities).union(proof.get("permissions") or [])
-                    ),
+                    upstream_permissions=proof["permissions"],
                     upstream_models=sorted(
                         set(entry.models).union(proof.get("models") or [])
                     ),

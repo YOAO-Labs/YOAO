@@ -520,6 +520,7 @@ class TargetArtifactSpec:
     weights: tuple[WeightArtifactSpec, ...] = ()
     extras: tuple[str, ...] = ()
     system_dependencies: tuple[str, ...] = ()
+    capabilities: tuple[str, ...] | None = None
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> TargetArtifactSpec:
@@ -555,6 +556,13 @@ class TargetArtifactSpec:
             and not isinstance(raw_sys_deps, (str, bytes))
             else ()
         )
+        capabilities = data.get("capabilities")
+        if capabilities is not None and (
+            not isinstance(capabilities, (list, tuple))
+            or not capabilities
+            or not all(isinstance(cap, str) and cap.strip() for cap in capabilities)
+        ):
+            raise ArtifactCacheError("运行目标的能力声明无效")
         lock_sha = data.get("lockfile_sha256")
         return cls(
             os=normalize_target_os(str(data.get("os") or "linux")),
@@ -590,6 +598,7 @@ class TargetArtifactSpec:
             weights=tuple(weights),
             extras=extras,
             system_dependencies=system_dependencies,
+            capabilities=tuple(capabilities) if capabilities is not None else None,
         )
 
     def summary_dict(self) -> dict[str, Any]:
@@ -615,6 +624,7 @@ class TargetArtifactSpec:
             if self.entrypoint is not None
             else None,
             "weights": [w.to_dict() for w in self.weights],
+            **({"capabilities": list(self.capabilities)} if self.capabilities else {}),
             **({"extras": list(self.extras)} if self.extras else {}),
             **(
                 {"system_dependencies": list(self.system_dependencies)}

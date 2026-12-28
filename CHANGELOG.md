@@ -67,7 +67,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
-- 无 Docker 推理插件改用固定源码快照安装，停止接收旧安装包地址。官方插件由市场选择提交；自建 Git、受控目录和离线归档须由管理员核对并授权。更新只比较当前插件的源码，其他插件提交不再触发更新。升级前请用 `scripts/ops/migrate_uv_plugin_instances.py` 盘点旧实例，逐个验证切流和恢复，保留尚未迁移的运行环境。
+- 无 Docker 推理插件改用固定源码快照安装，停止接收旧安装包地址。官方插件由市场选择提交；自建 Git、受控目录和离线归档须由管理员核对并授权。更新只比较当前插件的源码，其他插件提交不再触发更新。当前运行目标新增能力时，管理员须先确认再更新。升级前请用 `scripts/ops/migrate_uv_plugin_instances.py` 盘点旧实例，逐个验证切流和恢复，保留尚未迁移的运行环境。
 - 插件市场全面优化实例更新体验与容器镜像更新链路：顶部「更新」按钮在同步官方目录后自动联动检查超管已部署推理实例的上游更新状态，并在插件目录卡片、插件详情抽屉与已安装实例表格统一展示「可更新 / 更新中 / 待核查」徽章与直达「一键更新」入口；为 `container` 容器实例补充「跟踪镜像引用（自建 / Compose 容器）」配置与「重新构建镜像」入口，支持 `yolo` → `ultralytics-yolo` 官方别名平滑升级，统一默认自建仓库前缀为 `yoao/` 并更新宿主机 CLI 自建镜像说明；宿主机部署器（`plugin-deployer-runner.py`）新增国内 PyPI/uv 索引源自动探测（兼容 `--require-hashes` 校验）。
 - 个人版工作台快捷键默认不再将单键 `E` 绑定为任务完成（保留按钮触发，避免沿用团队版提交质检肌肉记忆误完成），同时保留 Mask 橡皮 `E` 与视频 `E` 行为、在个人版速查表隐藏团队审核与提交质检条目，并为工作台工具栏按有效字符模式绑定补充 `aria-keyshortcuts` 无障碍声明。
 - 将推理插件运行时依赖 `yoao-plugin-sdk` 锁定至上游 `YOAO-Labs/Plugin-SDK` 预发布版 `v0.1.0-rc.20261227`（同步 `scripts/ci/fetch-python-artifacts.py`、`packages/requirements-plugin-runtime.txt` 与 `packages/python-sdk/uv.lock`），对齐 Apple Silicon `mps` 清单契约并解除 Windows 平台受管模型存储的 `fcntl` 导入阻断。

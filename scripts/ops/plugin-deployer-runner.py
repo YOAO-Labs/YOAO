@@ -2055,6 +2055,10 @@ class _CatalogIdentity:
         if manifest.entrypoint != expected["expected_entrypoint"]:
             raise DeployerRunnerError("制品入口命令与官方目录不一致", rolled_back=True)
         if uv_package is not None:
+            if manifest.capabilities != expected.get("permissions"):
+                raise DeployerRunnerError(
+                    "源码运行目标能力与官方目录不一致", rolled_back=True
+                )
             if (
                 expected.get("expected_python_version")
                 and uv_package.python_requirement != expected["expected_python_version"]

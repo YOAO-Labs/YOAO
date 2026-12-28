@@ -56,7 +56,7 @@ MAX_GIT_REFS_BYTES = 4 * 1024 * 1024
 MAX_CATALOG_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_PYPROJECT_BYTES = 262_144
 MAX_PLUGIN_INPUT_BYTES = 32 * 1024 * 1024
-_TARGET_ARTIFACTS_SOURCE = "source-v2"
+_TARGET_ARTIFACTS_SOURCE = "source-v3"
 
 _CATALOG_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,64}$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -140,6 +140,7 @@ class CatalogTargetArtifactOut(BaseModel):
     lockfile: str | None = None
     lockfile_sha256: str | None = None
     entrypoint: list[str] | None = None
+    capabilities: list[str] | None = Field(default=None, min_length=1)
     weights: list[CatalogWeightAssetOut] = Field(default_factory=list)
     extras: list[str] = Field(default_factory=list)
     system_dependencies: list[str] = Field(default_factory=list)
@@ -431,6 +432,7 @@ def _parse_catalog_target_artifacts(
                 ),
                 lockfile_sha256=lock_sha,
                 entrypoint=entrypoint,
+                capabilities=item.get("capabilities") if source_manifest else None,
                 weights=weights,
                 extras=extras,
                 system_dependencies=system_dependencies,

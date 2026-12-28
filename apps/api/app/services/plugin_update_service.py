@@ -539,6 +539,13 @@ class PluginUpdateStateStore:
             return base
         if not isinstance(data, dict):
             return base
+        identity = data.get("upstream_identity")
+        if (
+            isinstance(identity, dict)
+            and identity.get("expected_execution_mode") == "uv_venv"
+            and not identity.get("permissions")
+        ):
+            _clear_check_snapshot(data)
         merged = {**base, **data, "installation_id": installation_id}
         if merged.get("policy") not in VALID_UPDATE_POLICIES:
             merged["policy"] = "notify_only"

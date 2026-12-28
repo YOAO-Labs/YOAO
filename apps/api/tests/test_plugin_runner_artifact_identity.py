@@ -415,6 +415,7 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
             "expected_git_source": dict(GIT),
             "expected_source_tree_sha256": digest,
             "expected_extras": [],
+            "permissions": ["inference"],
         }
         payload.update(git_source=dict(GIT), candidate_git_source=dict(GIT))
         receipt.update(
@@ -505,6 +506,7 @@ def test_rejects_uv_manifest_before_install_or_stop(deployment, install, changes
         ("expected_target_arch", "riscv64"),
         ("expected_extras", ["cpu"]),
         ("expected_python_version", ">=3.12"),
+        ("permissions", ["inference", "ocr"]),
     ],
 )
 def test_rejects_mismatched_snapshot_proof(deployment, install, field, value):

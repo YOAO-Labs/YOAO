@@ -340,6 +340,7 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
     x86 = _uv_target("amd64")
     arm = {
         **_uv_target("arm64"),
+        "capabilities": ["inference", "ocr"],
         "extras": ["cpu"],
         "system_dependencies": ["libglib2.0-0"],
     }
@@ -375,6 +376,7 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
         "expected_source_tree_sha256": entry.source_tree_sha256,
         "expected_extras": ["cpu"],
         "expected_system_dependencies": ["libglib2.0-0"],
+        "permissions": ["inference", "ocr"],
         "source_repo": catalog.source_repo,
         "commit_sha": "1" * 40,
         "content_hash": entry.content_hash,
@@ -388,6 +390,7 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
     )
     assert [c["expected_target_arch"] for c in candidates] == ["amd64", "arm64"]
     assert candidates[0]["expected_extras"] == []
+    assert candidates[0]["permissions"] == ["inference", "detection"]
     assert candidates[1] == proof
     local = await resolve_official_candidate(
         catalog=catalog,
@@ -489,12 +492,14 @@ async def test_rejects_unbound_catalog_and_duplicate_source_targets(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_legacy_cache_does_not_turn_builtin_templates_into_official_proof(
-    tmp_path: Path,
-):
+@pytest.mark.parametrize("source", [None, "source-v2"])
+async def test_legacy_cache_cannot_prove_runtime_targets(tmp_path: Path, source):
     catalog = await _publish_targets(tmp_path, rapidocr=[_uv_target("amd64")])
     store = PluginCatalogCacheStore(tmp_path)
-    store.snapshot_path.write_text(catalog.model_dump_json(), encoding="utf-8")
+    snapshot = catalog.model_dump()
+    if source:
+        snapshot["_target_artifacts_source"] = source
+    store.snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
     cached = store.read()
     assert not cached.items
     assert get_official_catalog_item("rapidocr", catalog_cache_dir=tmp_path) is None
@@ -522,7 +527,12 @@ async def test_official_tag_pins_fresh_digest_and_rejects_wrong_image_metadata(
             target=TargetMachineSpec(execution_mode="uv_venv", python_version="3.12"),
             allowed_image_hosts=[],
         )
-    labels = {"plugin_id": "testocr", "version": "2.0.0", "models": ["ocr"]}
+    labels = {
+        "plugin_id": "testocr",
+        "version": "2.0.0",
+        "models": ["ocr"],
+        "capabilities": ["inference", "ocr"],
+    }
     target = TargetMachineSpec(execution_mode="container")
     revision = 0
     offline = False
@@ -563,6 +573,7 @@ async def test_official_tag_pins_fresh_digest_and_rejects_wrong_image_metadata(
         assert first["expected_image"].startswith("ghcr.io/yoao-labs/testocr@sha256:")
         assert first["expected_image"] != second["expected_image"]
         assert second["models"] == ["ocr"]
+        assert second["permissions"] == ["detection", "inference", "ocr"]
         labels["version"] = "3.0.0"
         with pytest.raises(ImageResolveError):
             await resolve_official_candidate(**args)

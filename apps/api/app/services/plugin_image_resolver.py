@@ -1010,6 +1010,11 @@ class _OfficialRelease:
     ) -> dict[str, Any]:
         if not spec.entrypoint:
             raise ImageResolveError("官方目标制品缺少启动入口 entrypoint")
+        capabilities = (
+            spec.capabilities
+            if spec.capabilities is not None
+            else self.entry.capabilities
+        )
         proof: dict[str, Any] = {
             "catalog_id": self.entry.catalog_id,
             "expected_plugin_ids": self.plugin_ids,
@@ -1050,6 +1055,7 @@ class _OfficialRelease:
             }
             proof["expected_source_tree_sha256"] = self.entry.source_tree_sha256
             proof["expected_extras"] = list(spec.extras)
+            proof["permissions"] = list(capabilities)
             if spec.system_dependencies:
                 proof["expected_system_dependencies"] = list(spec.system_dependencies)
             return proof
@@ -1086,7 +1092,10 @@ class _OfficialRelease:
             raise ImageResolveError("镜像中的插件版本与官方目录不符")
         proof["expected_image"] = image
         proof["image_ref"] = spec.artifact
-        for field in ("models", "permissions", "asset_manifest_sha256"):
+        proof["permissions"] = sorted(
+            set(capabilities).union(oci.get("permissions") or [])
+        )
+        for field in ("models", "asset_manifest_sha256"):
             if oci.get(field) is not None:
                 proof[field] = oci[field]
         return proof
