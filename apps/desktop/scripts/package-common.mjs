@@ -34,6 +34,12 @@ export function hasFlag(flag) {
   return process.argv.includes(flag);
 }
 
+export function normalizeReleaseArch(arch = process.arch) {
+  if (arch === "x64" || arch === "x86_64") return "amd64";
+  if (arch === "arm64" || arch === "aarch64") return "arm64";
+  return arch;
+}
+
 export function sha256File(filePath) {
   const hash = crypto.createHash("sha256");
   const fd = fs.openSync(filePath, "r");

@@ -39,12 +39,12 @@ jobs:
             package_script: package:mac
             out_dir: release-macos
             resources_subdir: dmg-staging/YOAO Personal.app/Contents/Resources
-          - target: linux-x64
+          - target: linux-amd64
             runner: ubuntu-24.04
             package_script: package:linux
             out_dir: release-linux
             resources_subdir: YOAO-Personal.AppDir/resources
-          - target: windows-x64
+          - target: windows-amd64
             runner: windows-2022
             package_script: package:win
             out_dir: release-win
@@ -119,6 +119,24 @@ jobs:
             verify_args+=(--require-release-eligible)
           fi
           pnpm --filter @yoao/desktop run verify:package -- "${verify_args[@]}"
+      - name: Generate target SHA256SUMS
+        shell: bash
+        env:
+          OUT_DIR: ${{ matrix.out_dir }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = path.resolve(process.argv[1]);
+            const lines = [];
+            for (const entry of fs.readdirSync(dir).sort()) {
+              if (!entry.endsWith(".sha256")) continue;
+              lines.push(fs.readFileSync(path.join(dir, entry), "utf8").trim());
+            }
+            if (lines.length > 0) {
+              fs.writeFileSync(path.join(dir, "SHA256SUMS"), lines.join("\n") + "\n");
+            }
+          ' "apps/desktop/${OUT_DIR}"
       - name: Upload desktop package receipt and artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -131,5 +149,6 @@ jobs:
             apps/desktop/${{ matrix.out_dir }}/*-setup.exe
             apps/desktop/${{ matrix.out_dir }}/*.sha256
             apps/desktop/${{ matrix.out_dir }}/*.asc
+            apps/desktop/${{ matrix.out_dir }}/SHA256SUMS
             apps/desktop/${{ matrix.out_dir }}/package-receipt.json
           retention-days: 14

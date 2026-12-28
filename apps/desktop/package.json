@@ -1,7 +1,7 @@
 {
   "name": "@yoao/desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.26.2",
   "description": "YOAO Personal Desktop Electron shell reusing apps/web and yoao-host",
   "main": "dist/main/index.cjs",
   "scripts": {

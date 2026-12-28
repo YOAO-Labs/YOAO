@@ -9,6 +9,7 @@ import {
   hasCommand,
   hasFlag,
   integrateRuntimeIntoResources,
+  normalizeReleaseArch,
   parseArg,
   repoRoot,
   scanTreeForCredentialLeaks,
@@ -240,7 +241,8 @@ if (signing === "verified_developer_id") {
 
 fs.symlinkSync("/Applications", path.join(stagingDir, "Applications"));
 
-const dmgPath = path.join(outDir, `YOAO-Personal-${appVersion}-mac-${process.arch}.dmg`);
+const releaseArch = normalizeReleaseArch(process.arch);
+const dmgPath = path.join(outDir, `yoao-desktop-${appVersion}-macos-${releaseArch}.dmg`);
 execFileSync("hdiutil", [
   "create",
   "-volname",
@@ -287,7 +289,7 @@ const result = {
   sizeBytes: stat.size,
   sha256: digest,
   appVersion,
-  arch: process.arch,
+  arch: releaseArch,
   signing,
   notarization,
   runtimeIncluded: finalMeta.runtimeIncluded,

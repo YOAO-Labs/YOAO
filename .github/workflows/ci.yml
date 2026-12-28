@@ -304,9 +304,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Stage verified Plugin-SDK artifacts
-        env:
-          SDK_MANIFEST: ${{ vars.YOAO_INFERENCE_MANIFEST }}
-        run: python3 scripts/ci/fetch-python-artifacts.py --plugin-manifest "$SDK_MANIFEST" --output "$RUNNER_TEMP/plugin-sdk"
+        run: python3 scripts/ci/fetch-python-artifacts.py --output "$RUNNER_TEMP/plugin-sdk"
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-sdk-runtime
@@ -1166,7 +1164,7 @@ jobs:
 
   report:
     name: Report
-    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.simulate_report != 'none' && startsWith(github.ref, 'refs/heads/ci/')))
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == 'full' && github.ref == 'refs/heads/dev' && inputs.simulate_report == 'none') || (github.event_name == 'workflow_dispatch' && inputs.simulate_report != 'none' && startsWith(github.ref, 'refs/heads/ci/')))
     needs: [plan, verdict]
     runs-on: ubuntu-latest
     permissions:

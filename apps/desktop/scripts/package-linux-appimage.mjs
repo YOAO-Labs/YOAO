@@ -9,6 +9,7 @@ import {
   hasCommand,
   hasFlag,
   integrateRuntimeIntoResources,
+  normalizeReleaseArch,
   parseArg,
   repoRoot,
   scanTreeForCredentialLeaks,
@@ -188,19 +189,17 @@ fs.writeFileSync(
   ].join("\n") + "\n",
 );
 
+const releaseArch = normalizeReleaseArch(process.arch);
 let artifactPath;
 let format;
 if (hasAppImageTool) {
-  artifactPath = path.join(outDir, `YOAO-Personal-${appVersion}-linux-${process.arch}.AppImage`);
+  artifactPath = path.join(outDir, `yoao-desktop-${appVersion}-linux-${releaseArch}.AppImage`);
   execFileSync(appimagetoolBin, [appDir, artifactPath], {
     env: { ...process.env, ARCH: process.arch === "x64" ? "x86_64" : process.arch },
   });
   format = "appimage";
 } else {
-  artifactPath = path.join(
-    outDir,
-    `YOAO-Personal-${appVersion}-linux-${process.arch}.AppDir.tar.gz`,
-  );
+  artifactPath = path.join(outDir, `yoao-desktop-${appVersion}-linux-${releaseArch}.AppDir.tar.gz`);
   execFileSync("tar", ["-czf", artifactPath, "-C", outDir, "YOAO-Personal.AppDir"]);
   format = "appdir_tar_gz";
 }
@@ -238,7 +237,7 @@ process.stdout.write(
       sizeBytes: stat.size,
       sha256: digest,
       appVersion,
-      arch: process.arch,
+      arch: releaseArch,
       signing,
       notarization: "not_applicable",
       runtimeIncluded: runtimeIntegration.runtimeIncluded,

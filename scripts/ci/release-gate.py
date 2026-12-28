@@ -78,16 +78,26 @@ def evaluate_weekly_gate(
         and issue.get("state", "open") == "open"
     ]
     latest_run = None
-    for run in scheduled_runs or []:
-        if run.get("status") == "completed" or run.get("conclusion") is not None:
-            latest_run = {
-                "id": run.get("id"),
-                "head_sha": run.get("head_sha"),
-                "conclusion": run.get("conclusion"),
-                "html_url": run.get("html_url", ""),
-                "created_at": run.get("created_at", ""),
-            }
-            break
+    completed = [
+        run
+        for run in (scheduled_runs or [])
+        if isinstance(run, dict)
+        and (run.get("status") == "completed" or run.get("conclusion") is not None)
+    ]
+    completed.sort(
+        key=lambda r: (str(r.get("created_at", "")), int(r.get("id") or 0)),
+        reverse=True,
+    )
+    if completed:
+        run = completed[0]
+        latest_run = {
+            "id": run.get("id"),
+            "event": run.get("event", "schedule"),
+            "head_sha": run.get("head_sha"),
+            "conclusion": run.get("conclusion"),
+            "html_url": run.get("html_url", ""),
+            "created_at": run.get("created_at", ""),
+        }
     reasons: list[str] = []
     if blocking_issues:
         nums = ", ".join(f"#{i['number']}" for i in blocking_issues)
@@ -411,7 +421,35 @@ def _cmd_check_weekly(args: argparse.Namespace) -> int:
             f"/repos/{args.repo}/actions/workflows/{args.workflow_file}/runs?{run_q}",
             token,
         )
-        scheduled_runs = runs_payload.get("workflow_runs") or []
+        scheduled_runs = list(runs_payload.get("workflow_runs") or [])
+
+        dispatch_q = urlencode(
+            {"event": "workflow_dispatch", "branch": args.branch, "per_page": "10"}
+        )
+        dispatch_payload = _github_get(
+            args.api_base,
+            f"/repos/{args.repo}/actions/workflows/{args.workflow_file}/runs?{dispatch_q}",
+            token,
+        )
+        for run in dispatch_payload.get("workflow_runs") or []:
+            if run.get("status") != "completed" and run.get("conclusion") is None:
+                continue
+            run_id = run.get("id")
+            if not run_id:
+                continue
+            jobs_payload = _github_get(
+                args.api_base,
+                f"/repos/{args.repo}/actions/runs/{run_id}/jobs?per_page=100",
+                token,
+            )
+            has_full_report = any(
+                job.get("name") == "Report"
+                and job.get("conclusion") not in (None, "skipped", "cancelled")
+                for job in (jobs_payload.get("jobs") or [])
+            )
+            if has_full_report:
+                scheduled_runs.append(run)
+                break
     result = evaluate_weekly_gate(open_issues, scheduled_runs)
     if args.out is not None:
         _atomic_write_json(args.out, result)

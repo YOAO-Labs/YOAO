@@ -8,6 +8,7 @@ import {
   hasCommand,
   hasFlag,
   integrateRuntimeIntoResources,
+  normalizeReleaseArch,
   parseArg,
   repoRoot,
   scanTreeForCredentialLeaks,
@@ -49,7 +50,8 @@ for (const required of [electronDistSrc, desktopDistSrc, webIndexSrc, yoaoHostSr
 }
 
 fs.rmSync(outDir, { recursive: true, force: true });
-const stageName = `YOAO-Personal-${appVersion}-win-${process.arch}`;
+const releaseArch = normalizeReleaseArch(process.arch);
+const stageName = `yoao-desktop-${appVersion}-windows-${releaseArch}`;
 const stageDir = path.join(outDir, stageName);
 fs.mkdirSync(stageDir, { recursive: true });
 copyTree(electronDistSrc, stageDir);
@@ -173,7 +175,7 @@ fs.writeFileSync(
   ) + "\n",
 );
 
-const zipPath = path.join(outDir, `${stageName}.zip`);
+const zipPath = path.join(outDir, `${stageName}-portable.zip`);
 execFileSync("tar.exe", ["-a", "-cf", zipPath, "-C", outDir, stageName]);
 const zipDigest = sha256File(zipPath);
 const zipSha256Path = writeSha256Sidecar(zipPath, zipDigest);
@@ -182,7 +184,7 @@ let installerPath = null;
 let installerDigest = null;
 let installerSha256Path = null;
 if (hasMakensis && fs.existsSync(nsisScript)) {
-  installerPath = path.join(outDir, `YOAO-Personal-${appVersion}-win-${process.arch}-setup.exe`);
+  installerPath = path.join(outDir, `${stageName}-setup.exe`);
   execFileSync(makensisBin, [
     `/DAPP_VERSION=${appVersion}`,
     `/DSTAGE_DIR=${stageDir}`,
@@ -211,7 +213,7 @@ process.stdout.write(
       installerSha256: installerDigest,
       installerSha256Path,
       appVersion,
-      arch: process.arch,
+      arch: releaseArch,
       signing,
       notarization: "not_applicable",
       runtimeIncluded: runtimeIntegration.runtimeIncluded,
