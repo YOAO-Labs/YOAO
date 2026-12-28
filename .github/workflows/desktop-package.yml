@@ -180,10 +180,17 @@ jobs:
             echo "YOAO_FFPROBE_LGPL_BIN=${pixi_env}/bin/ffprobe" >> "$GITHUB_ENV"
             echo "YOAO_QUEUE_BIN=/opt/homebrew/opt/valkey/bin/valkey-server" >> "$GITHUB_ENV"
           elif [[ "$TARGET" == "windows-amd64" ]]; then
-            "$PIXI" add "postgresql>=16,<17" "libvips>=8.15" vs2015_runtime
+            "$PIXI" add "postgresql>=16,<17" vs2015_runtime
             pixi_env="$(cygpath -w "${deps_dir}/.pixi/envs/default")"
             echo "YOAO_POSTGRES_PREFIX=${pixi_env}\\Library" >> "$GITHUB_ENV"
-            echo "YOAO_LIBVIPS_DIR=${pixi_env}\\Library\\bin" >> "$GITHUB_ENV"
+
+            vips_dir="${RUNNER_TEMP}/libvips-win"
+            mkdir -p "$vips_dir"
+            curl -fsSL --retry 3 -o "${vips_dir}/vips.zip" \
+              "https://github.com/libvips/build-win64-mxe/releases/download/v8.19.0/vips-dev-x64-web-8.19.0.zip"
+            /c/Windows/System32/tar.exe -xf "${vips_dir}/vips.zip" -C "$vips_dir"
+            vips_bin="$(find "$vips_dir" -name "libvips-42.dll" -printf '%h\n' | head -n 1)"
+            echo "YOAO_LIBVIPS_DIR=$(cygpath -w "$vips_bin")" >> "$GITHUB_ENV"
           fi
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile

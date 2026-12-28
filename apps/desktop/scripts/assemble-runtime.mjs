@@ -881,7 +881,7 @@ try {
         "-I",
         "-c",
         `import os, sys; sys.path.insert(0, ${JSON.stringify(appDst)}); ` +
-          `hasattr(os, "add_dll_directory") and os.path.isdir(${JSON.stringify(mediaLibDir)}) and os.add_dll_directory(${JSON.stringify(mediaLibDir)}); ` +
+          `_dll_dirs = [os.add_dll_directory(d) for d in [${JSON.stringify(mediaLibDir)}] if hasattr(os, "add_dll_directory") and os.path.isdir(d)]; ` +
           `assert sys.prefix.startswith(${JSON.stringify(path.resolve(pyDstRoot))}), f"prefix leaked: {sys.prefix}"; ` +
           "import app.assembly.runtime_manifest, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
           "img = pyvips.Image.black(8, 8, bands=3); " +
