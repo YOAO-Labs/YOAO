@@ -56,7 +56,11 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
 )
 from yoao._plugin_offline import verify_and_extract_offline_uv_source_bundle  # noqa: E402
 from yoao._plugin_uv import compute_source_tree_sha256  # noqa: E402
-from yoao.plugin_artifact_cache import TargetMachineSpec  # noqa: E402
+from yoao.plugin_artifact_cache import (  # noqa: E402
+    PluginArtifactCache,
+    TargetMachineSpec,
+    WeightArtifactSpec,
+)
 import plugin_bundle_exporter  # noqa: E402
 from plugin_bundle_exporter import (  # noqa: E402
     HttpBundleExportTransport,
@@ -1187,6 +1191,19 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
     }
     assert (unpacked / "package" / "serve_custom_entry.py").stat().st_mode & 0o111
     assert (Path(snapshot["wheels_dir"]) / backend[0].name).is_file()
+    data_dir = tmp_path / "installation" / "data"
+    weight = WeightArtifactSpec(id="det", path="models/det.onnx", sha256=weight_sha)
+    PluginArtifactCache(tmp_path / "cold-cache").materialize_weights_for_owner(
+        [weight],
+        target_data_dir=data_dir,
+        bundle_data_dir=unpacked / "data",
+        owner_ref="installation:offline",
+        plugin_id=snapshot["plugin_id"],
+        plugin_version=snapshot["plugin_version"],
+        offline=True,
+    )
+    assert (data_dir / weight.path).read_bytes() == weight_file.read_bytes()
+    assert not (unpacked / "data" / "models" / "restricted-cls.bin").exists()
     with pytest.raises(OfflineBundleError, match="归档摘要"):
         verify_and_extract_offline_uv_source_bundle(
             archive_path,

@@ -136,7 +136,7 @@ def _verify_members(
             tree.update(name.removeprefix("package/").encode("utf-8"))
             tree.update(b"\x001\x00" if executable else b"\x000\x00")
         out = None
-        if dest is not None and (source or name.startswith("wheels/")):
+        if dest is not None and (source or name.startswith(("wheels/", "data/"))):
             out = dest / name
             out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         extracted = tar.extractfile(member)
