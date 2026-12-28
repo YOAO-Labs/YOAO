@@ -158,6 +158,22 @@ def _request(mapping: Doc, allowed_hosts: list[str]) -> Doc:
     return body
 
 
+def _approved_cutover(request: Doc, payload: Doc) -> bool:
+    if any(
+        payload.get(key, False) is not request.get(key, False) for key in CONFIRMATIONS
+    ):
+        return False
+    requested = request.get("cutover_strategy", "blue_green")
+    accepted = payload.get("cutover_strategy")
+    if accepted == "blue_green":
+        return requested == "blue_green"
+    return (
+        accepted == "drain_and_replace"
+        and requested in ("blue_green", "drain_and_replace")
+        and request.get("confirm_interruption") is True
+    )
+
+
 def _installed_source(receipt: Doc, hosts: list[str]) -> Doc | None:
     if (
         not receipt.get("source_kind")
@@ -605,14 +621,20 @@ class Migration:
 
     def wait(self, job_id: str, before: Doc, action: str, request: Doc) -> Doc:
         raw = _read(self.operations / f"{_uuid(job_id)}.json")
-        payload = raw["payload"]
+        payload = _object(raw["payload"])
+        update = action == "update_inference_plugin"
         _require(
             raw["id"] == job_id
             and raw["action"] == action
             and raw["runner_id"] == before["runner_id"]
             and raw["deployment"] == before["deployment"]
             and payload["installation_id"] == before["installation_id"]
-            and all(payload.get(k) == v for k, v in request.items()),
+            and (not update or _approved_cutover(request, payload))
+            and all(
+                type(payload.get(k)) is type(v) and payload[k] == v
+                for k, v in request.items()
+                if not (update and k == "cutover_strategy")
+            ),
             f"Deployment job {job_id} is not the approved operation",
         )
         deadline = time.monotonic() + self.timeout

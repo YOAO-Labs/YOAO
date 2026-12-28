@@ -27,6 +27,7 @@ GIT = {
     "commit_sha": "a" * 40,
 }
 LOCAL = {"path": "/controlled/ocr", "source_tree_sha256": "b" * 64}
+CONFIRMED = {"cutover_strategy": "blue_green", "confirm_interruption": True}
 RESOURCE = {"logical_device": "cpu", "physical_gpu_uuid": None, "gpu_resource_id": None}
 BINDINGS = {"enabled": [PROJECT], "primary": [PROJECT]}
 SSH = {
@@ -89,14 +90,16 @@ class Platform:
         self.failure = None
         self.job = None
         self.submissions = []
+        self.queued_update = {}
         self.mapping = root / "mappings.json"
         self.save_original()
 
-    def save_original(self):
+    def save_original(self, **options):
         _write(self.original, self.receipt(OLD))
         (self.original.parent / "data").mkdir(exist_ok=True)
         (self.original.parent / "data" / "token").write_text("instance-secret")
-        _write(self.mapping, {OLD: {"approved_by_admin": True, self.kind: self.source}})
+        mapping = {"approved_by_admin": True, self.kind: self.source, **options}
+        _write(self.mapping, {OLD: mapping})
 
     def installation(self, iid):
         return {
@@ -300,7 +303,13 @@ class Platform:
             payload = (
                 body.get("manage_ssh")
                 or body.get("manage_inference")
-                or {**body, "installation_id": OLD, "expected_revision": 3}
+                or {
+                    "cutover_strategy": "blue_green",
+                    **body,
+                    "installation_id": OLD,
+                    "expected_revision": 3,
+                    **self.queued_update,
+                }
             )
             self.job = {
                 "id": str(uuid4()),
@@ -556,6 +565,62 @@ def test_deferred_job_can_retry_without_claiming_a_replacement(platform):
     api.failure = None
     assert api.run(*args, expected=0)["cutover_ready"]
     assert len(api.submissions) == 2
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_confirmed_cutover_fallback_verifies_same_job(platform, resume):
+    api = platform
+    api.save_original(**CONFIRMED)
+    api.queued_update = {"cutover_strategy": "drain_and_replace"}
+    args = ("migrate", "--mapping-file", str(api.mapping))
+    if resume:
+        api.failure = "cutover"
+        api.run(*args)
+        assert api.job["status"] == "succeeded"
+        api.failure = None
+        args = ("migrate",)
+    report = api.run(*args, expected=0)
+    (outcome,) = report["outcomes"]
+    assert report["cutover_ready"] and outcome["status"] == "migrated"
+    assert outcome["job_id"] == api.job["id"]
+    assert outcome["candidate_installation_id"] == NEW
+    (request,) = api.submissions
+    assert request["cutover_strategy"] == "blue_green"
+    manifest = json.loads(Path(outcome["backup_manifest"]).read_text())
+    assert manifest["request"] == request
+
+
+@pytest.mark.parametrize(
+    ("requested", "queued"),
+    [
+        ({"cutover_strategy": "blue_green"}, {}),
+        ({"cutover_strategy": "drain_and_replace"}, {}),
+        ({"confirm_interruption": False}, {}),
+        ({}, {"confirm_interruption": True}),
+        (CONFIRMED, {"confirm_interruption": False}),
+        (CONFIRMED, {"confirm_interruption": 1}),
+        (CONFIRMED, {"cutover_strategy": "unknown"}),
+        (
+            {**CONFIRMED, "cutover_strategy": "drain_and_replace"},
+            {"cutover_strategy": "blue_green"},
+        ),
+        (CONFIRMED, {"expected_revision": 4}),
+        (CONFIRMED, {"approved_source_snapshot": 1}),
+        (CONFIRMED, {"candidate_local_source": {**LOCAL, "path": "/other"}}),
+        (CONFIRMED, {"confirm_permission_expansion": True}),
+    ],
+)
+def test_cutover_rejects_unapproved_job_on_apply_and_resume(
+    platform, requested, queued
+):
+    api = platform
+    api.save_original(**requested)
+    api.queued_update = {"cutover_strategy": "drain_and_replace", **queued}
+    args = ("migrate", "--mapping-file", str(api.mapping))
+    assert api.run(*args)["error"]
+    assert api.run("migrate")["error"]
+    assert api.job["status"] == "queued"
+    assert len(api.submissions) == 1
 
 
 def test_lost_poll_resumes_same_job(platform):
