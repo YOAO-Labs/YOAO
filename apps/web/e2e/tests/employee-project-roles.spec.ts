@@ -536,11 +536,9 @@ test.describe("project-scoped employee roles", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dashboard");
 
-    const projectCard = page
-      .getByTestId("viewer-project-card")
-      .filter({ hasText: "E2E Project Roles A" });
-    await expect(projectCard).toBeVisible({ timeout: 20_000 });
-    await projectCard.getByRole("button", { name: "打开", exact: true }).click();
+    const projectRow = page.getByRole("row").filter({ hasText: "E2E Project Roles A" });
+    await expect(projectRow).toBeVisible({ timeout: 20_000 });
+    await projectRow.click();
     await expect(page).toHaveURL(
       new RegExp(`/projects/${data.projects.a.project_id}/data-manager`),
       { timeout: 15_000 },
