@@ -1,4 +1,4 @@
-snapshot = "0.26.1"
+snapshot = "0.26.2"
 watched_tags = ["*"]
 
 [operations]
@@ -872,6 +872,8 @@ watched_tags = ["*"]
 "POST /api/v1/admin/plugin-deployments/runners/jobs/{job_id}/progress" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/resolve-image" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/resolve-target" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/inspect-source" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/plugin-deployments/updates/{installation_id}/bindings" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/nodes/pair" = { status = "uncovered", reason = "not-implemented" }

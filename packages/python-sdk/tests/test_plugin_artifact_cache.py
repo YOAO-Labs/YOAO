@@ -157,15 +157,23 @@ def test_target_artifact_selection_and_python_specifiers():
     assert arch_exc.value.reason == "unsupported_arch"
     assert len(arch_exc.value.supported_targets) == 2
 
+    assert (
+        select_target_artifact(
+            matrix,
+            TargetMachineSpec(python_version="3.10.9", execution_mode="uv_venv"),
+            plugin_id="yolo",
+        )
+        == picked
+    )
     with pytest.raises(UnsupportedTargetError) as py_exc:
         select_target_artifact(
             matrix,
             TargetMachineSpec(
                 os="linux",
                 arch="amd64",
-                device="cpu",
+                device="cuda",
                 python_version="3.10.9",
-                execution_mode="uv_venv",
+                execution_mode="container",
             ),
             plugin_id="yolo",
         )
@@ -363,6 +371,44 @@ def test_concurrent_download_dedup_cross_version_reuse_and_ref_counted_cleanup(
         assert shared_sha in report_v2.deleted_digests
         assert not cache.blob_path(shared_sha).exists()
         assert cache.ref_count(shared_sha) == 0
+
+
+def test_cold_bundle_weights_require_consent_and_verified_content(tmp_path: Path):
+    cache = PluginArtifactCache(tmp_path / "cache")
+    bundled = tmp_path / "bundle" / "models" / "model.pt"
+    bundled.parent.mkdir(parents=True)
+    data = tmp_path / "instance" / "data"
+    digest = hashlib.sha256(b"valid").hexdigest()
+    spec = WeightArtifactSpec(
+        id="detection", path="models/model.pt", sha256=digest, auth_scope="licensed"
+    )
+
+    def materialize(*scopes):
+        return cache.materialize_weights_for_owner(
+            [spec],
+            target_data_dir=data,
+            bundle_data_dir=tmp_path / "bundle",
+            owner_ref="installation:one",
+            plugin_id="detection",
+            plugin_version="1",
+            caller_auth_scopes=scopes,
+            offline=True,
+        )
+
+    bundled.write_bytes(b"corrupt")
+    with pytest.raises(ArtifactAuthorizationError):
+        materialize()
+    with pytest.raises(ArtifactIntegrityError):
+        materialize("licensed")
+    assert not (data / spec.path).exists()
+    bundled.write_bytes(b"valid")
+    [weight] = materialize("licensed")
+    assert not weight.downloaded and not weight.cache_hit
+    assert (data / spec.path).read_bytes() == b"valid"
+    bundled.unlink()
+    assert materialize("licensed")[0].cache_hit
+    with pytest.raises(ArtifactAuthorizationError):
+        materialize()
 
 
 def test_weight_materialization_rejects_symlink_to_another_installed_file(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import configparser
 import hashlib
 import io
 import json
@@ -11,16 +12,18 @@ import re
 import stat
 import tarfile
 import tempfile
-from collections.abc import Awaitable, Callable
+import tomllib
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao._plugin_uv import is_source_tree_input, update_source_tree_digest
 from yoao.plugin_artifact_cache import normalize_target_arch
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
@@ -51,8 +54,9 @@ MAX_CONCURRENT_PLUGIN_FETCHES = 8
 MAX_GITHUB_API_JSON_BYTES = 16 * 1024 * 1024
 MAX_GIT_REFS_BYTES = 4 * 1024 * 1024
 MAX_CATALOG_ARCHIVE_BYTES = 32 * 1024 * 1024
-MAX_ARCHIVE_MEMBER_BYTES = 1 * 1024 * 1024
-MAX_ARCHIVE_PLUGIN_TOTAL_BYTES = 32 * 1024 * 1024
+MAX_PYPROJECT_BYTES = 262_144
+MAX_PLUGIN_INPUT_BYTES = 32 * 1024 * 1024
+_TARGET_ARTIFACTS_SOURCE = "source-v2"
 
 _CATALOG_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,64}$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -133,15 +137,15 @@ class CatalogTargetArtifactOut(BaseModel):
     execution_mode: Literal["container", "uv_venv"] = "container"
     python_version: str | None = None
     artifact: str | None = None
-    package_url: str | None = None
-    package_sha256: str | None = None
     lockfile: str | None = None
     lockfile_sha256: str | None = None
     entrypoint: list[str] | None = None
     weights: list[CatalogWeightAssetOut] = Field(default_factory=list)
+    extras: list[str] = Field(default_factory=list)
+    system_dependencies: list[str] = Field(default_factory=list)
 
 
-class _ReleaseMetadata(BaseModel, extra="forbid"):
+class _ContainerMetadata(BaseModel, extra="forbid"):
     schema_version: Literal[1] = 1
     python_version: str | None = None
     lockfile: str | None = None
@@ -172,6 +176,7 @@ class RemoteCatalogPluginItemOut(BaseModel):
     repo_path: str
     commit_sha: str
     content_hash: str
+    source_tree_sha256: str | None = None
     icon_url: str | None = None
     readme_markdown: str = ""
     readme_markdown_zh_cn: str | None = None
@@ -215,182 +220,17 @@ _SYNC_LOCK = asyncio.Lock()
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _NON_REDISTRIBUTABLE_LICENSES = frozenset({"unverified", "restricted", "proprietary"})
 
-BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS: dict[str, dict[str, Any]] = {
-    "rapidocr": {
-        "catalog_id": "rapidocr",
-        "display_name": "RapidOCR",
-        "version": "0.1.0",
-        "publisher": "YOAO Official",
-        "license": "Apache-2.0",
-        "summary": "YOAO RapidOCR inference plugin for OCR detection, recognition and end-to-end composition.",
-        "capabilities": ["inference", "ocr", "detection"],
-        "repo_path": "plugins/inference/rapidocr",
-        "python_version": ">=3.10",
-        "lockfile": "uv.lock",
-        "entrypoint": ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0"],
-        "models": ["ocr-det", "ocr-rec", "ocr-e2e"],
-        "match_plugin_ids": ["rapidocr", "yoao.rapidocr", "yoao-rapidocr-plugin"],
-        "weights": [
-            {
-                "id": "v5/det/ch_PP-OCRv5_mobile_det.onnx",
-                "path": "models/v5/det/ch_PP-OCRv5_mobile_det.onnx",
-                "size_bytes": 4819576,
-                "sha256": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
-                "license": "Apache-2.0",
-                "redistributable": True,
-                "auth_scope": "public",
-                "license_terms": "https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/",
-                "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_mobile_det.onnx",
-            },
-            {
-                "id": "v4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-                "path": "models/v4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-                "size_bytes": 9929594,
-                "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
-                "license": "Apache-2.0",
-                "redistributable": True,
-                "auth_scope": "public",
-                "license_terms": "https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/",
-                "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-            },
-            {
-                "id": "v5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
-                "path": "models/v5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
-                "size_bytes": 16631306,
-                "sha256": "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5",
-                "license": "Apache-2.0",
-                "redistributable": True,
-                "auth_scope": "public",
-                "license_terms": "https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/",
-                "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile_infer.onnx",
-            },
-        ],
-        "target_artifacts": [
-            {
-                "os": "linux",
-                "arch": "amd64",
-                "device": "cpu",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.10",
-                "lockfile": "uv.lock",
-                "entrypoint": [
-                    "python",
-                    "-m",
-                    "uvicorn",
-                    "main:app",
-                    "--host",
-                    "0.0.0.0",
-                ],
-            },
-            {
-                "os": "linux",
-                "arch": "amd64",
-                "device": "cuda",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.10",
-                "lockfile": "uv.lock",
-                "entrypoint": [
-                    "python",
-                    "-m",
-                    "uvicorn",
-                    "main:app",
-                    "--host",
-                    "0.0.0.0",
-                ],
-            },
-            {
-                "os": "linux",
-                "arch": "arm64",
-                "device": "cpu",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.10",
-                "lockfile": "uv.lock",
-                "entrypoint": [
-                    "python",
-                    "-m",
-                    "uvicorn",
-                    "main:app",
-                    "--host",
-                    "0.0.0.0",
-                ],
-            },
-        ],
-    },
-    "ultralytics-yolo": {
-        "catalog_id": "ultralytics-yolo",
-        "display_name": "Ultralytics YOLO",
-        "version": "0.1.0",
-        "publisher": "YOAO Official",
-        "license": "AGPL-3.0-only",
-        "summary": "YOLO (Ultralytics) inference plugin for YOAO — det/seg/pose/obb multi-task, multi-series.",
-        "capabilities": [
-            "inference",
-            "detection",
-            "segmentation",
-            "pose",
-            "obb",
-            "managed_models",
-        ],
-        "repo_path": "plugins/inference/ultralytics-yolo",
-        "python_version": ">=3.11,<3.14",
-        "lockfile": "uv.lock",
-        "entrypoint": ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0"],
-        "models": ["yolov8n", "yolov8n-seg", "yolov8s"],
-        "match_plugin_ids": [
-            "ultralytics-yolo",
-            "yoao.ultralytics-yolo",
-            "yoao-ultralytics-yolo-plugin",
-            "yolo",
-            "yoao.yolo",
-            "yolo-backend",
-            "ultralytics-inference",
-            "yoao-yolo-plugin",
-        ],
-        "weights": [
-            {
-                "id": "yolov8n.pt",
-                "path": "models/yolov8n.pt",
-                "size_bytes": 6549796,
-                "sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
-                "license": "AGPL-3.0-only",
-                "redistributable": False,
-                "auth_scope": "license:agpl-3.0",
-                "license_terms": "Ultralytics AGPL-3.0-only; verify commercial or AGPL compliance before use or redistribution.",
-                "source_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt",
-                "acquisition_instructions": "按 Ultralytics AGPL-3.0 或商业授权条款获取 yolov8n.pt 并放入 data/models/yolov8n.pt，启动前将核验 SHA-256。",
-            },
-            {
-                "id": "yolov8n-seg.pt",
-                "path": "models/yolov8n-seg.pt",
-                "size_bytes": 7071756,
-                "sha256": "a7cd8f929e1903d78a12a48efecab430209f18dc46cb96c3599a5980c63c423c",
-                "license": "AGPL-3.0-only",
-                "redistributable": False,
-                "auth_scope": "license:agpl-3.0",
-                "license_terms": "Ultralytics AGPL-3.0-only; verify commercial or AGPL compliance before use or redistribution.",
-                "source_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n-seg.pt",
-                "acquisition_instructions": "按 Ultralytics AGPL-3.0 或商业授权条款获取 yolov8n-seg.pt 并放入 data/models/yolov8n-seg.pt，启动前将核验 SHA-256。",
-            },
-        ],
-        "target_artifacts": [
-            {
-                "os": "linux",
-                "arch": "amd64",
-                "device": "cuda",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.11,<3.14",
-                "lockfile": "uv.lock",
-                "entrypoint": [
-                    "python",
-                    "-m",
-                    "uvicorn",
-                    "main:app",
-                    "--host",
-                    "0.0.0.0",
-                ],
-            },
-        ],
-    },
+OFFICIAL_PLUGIN_ALIASES = {
+    "rapidocr": ("yoao.rapidocr", "yoao-rapidocr-plugin"),
+    "ultralytics-yolo": (
+        "yoao.ultralytics-yolo",
+        "yoao-ultralytics-yolo-plugin",
+        "yolo",
+        "yoao.yolo",
+        "yolo-backend",
+        "ultralytics-inference",
+        "yoao-yolo-plugin",
+    ),
 }
 
 
@@ -511,7 +351,8 @@ def _catalog_model_ids(models: Any) -> list[str]:
 def _parse_catalog_target_artifacts(
     raw_targets: Any,
     *,
-    default_license: str = "Apache-2.0",
+    source_manifest: bool,
+    default_license: str,
 ) -> list[CatalogTargetArtifactOut]:
     if not isinstance(raw_targets, list):
         return []
@@ -520,7 +361,7 @@ def _parse_catalog_target_artifacts(
         if not isinstance(item, dict):
             continue
         raw_arch = item.get("arch", item.get("target_arch"))
-        raw_os = item.get("os")
+        raw_os = item.get("os", "linux" if source_manifest else None)
         raw_dev = item.get("device")
         raw_mode = item.get("execution_mode")
         if not all(
@@ -529,7 +370,7 @@ def _parse_catalog_target_artifacts(
         ):
             continue
         raw_mode = raw_mode.strip().lower()
-        if raw_mode not in {"container", "uv_venv"}:
+        if raw_mode != "container" and not (source_manifest and raw_mode == "uv_venv"):
             continue
         raw_entry = item.get("entrypoint")
         entrypoint = (
@@ -541,8 +382,29 @@ def _parse_catalog_target_artifacts(
         lock_sha = _normalize_catalog_sha256(item.get("lockfile_sha256"))
         if "lockfile_sha256" in item and not lock_sha:
             continue
+        raw_extras = item.get("extras")
+        extras = (
+            [tok.strip() for tok in raw_extras if isinstance(tok, str) and tok.strip()]
+            if isinstance(raw_extras, list)
+            else []
+        )
+        raw_sys_deps = item.get("system_dependencies")
+        system_dependencies = (
+            [
+                str(tok).strip()
+                for tok in raw_sys_deps
+                if isinstance(tok, str) and tok.strip()
+            ]
+            if isinstance(raw_sys_deps, list)
+            else []
+        )
         weights = _parse_catalog_weight_list(
-            item.get("weights"),
+            item.get("weights")
+            or (
+                item.get("weight_plan", {}).get("weights")
+                if isinstance(item.get("weight_plan"), dict)
+                else None
+            ),
             default_license=default_license,
         )
         out.append(
@@ -562,13 +424,6 @@ def _parse_catalog_target_artifacts(
                     and item["artifact"].strip()
                     else None
                 ),
-                package_url=(
-                    str(item["package_url"]).strip()
-                    if isinstance(item.get("package_url"), str)
-                    and item["package_url"].strip()
-                    else None
-                ),
-                package_sha256=_normalize_catalog_sha256(item.get("package_sha256")),
                 lockfile=(
                     item["lockfile"].strip()
                     if isinstance(item.get("lockfile"), str)
@@ -577,62 +432,11 @@ def _parse_catalog_target_artifacts(
                 lockfile_sha256=lock_sha,
                 entrypoint=entrypoint,
                 weights=weights,
+                extras=extras,
+                system_dependencies=system_dependencies,
             )
         )
     return out
-
-
-def get_builtin_official_catalog_item(
-    plugin_id: str,
-) -> RemoteCatalogPluginItemOut | None:
-    """Return built-in official target/weight catalog item for known official plugins."""
-    needle = (plugin_id or "").strip().lower()
-    if not needle:
-        return None
-    for spec in BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.values():
-        cid = str(spec["catalog_id"]).lower()
-        matches = {str(m).lower() for m in spec.get("match_plugin_ids") or ()}
-        if needle != cid and needle not in matches:
-            continue
-        weights = _parse_catalog_weight_list(
-            spec.get("weights"),
-            default_license=str(spec.get("license") or "Apache-2.0"),
-        )
-        targets = _parse_catalog_target_artifacts(
-            spec.get("target_artifacts"),
-            default_license=str(spec.get("license") or "Apache-2.0"),
-        )
-        payload_hash = hashlib.sha256(
-            json.dumps(spec, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
-        repo_path = str(spec["repo_path"])
-        return RemoteCatalogPluginItemOut(
-            catalog_id=str(spec["catalog_id"]),
-            category="inference",
-            extension_point="inference",
-            scope_tier="project",
-            display_name=str(spec["display_name"]),
-            version=str(spec["version"]),
-            publisher=str(spec["publisher"]),
-            license=str(spec["license"]),
-            source_tier="official",
-            summary=str(spec["summary"]),
-            capabilities=list(spec["capabilities"]),
-            homepage=f"https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/{repo_path}",
-            source_url=f"https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/{repo_path}",
-            repo_path=repo_path,
-            commit_sha="builtin",
-            content_hash=payload_hash,
-            artifact=targets[0].artifact if targets else None,
-            lockfile=spec.get("lockfile"),
-            python_version=spec.get("python_version"),
-            entrypoint=list(spec["entrypoint"]) if spec.get("entrypoint") else None,
-            target_artifacts=targets,
-            weights=weights,
-            models=list(spec.get("models") or ()),
-            match_plugin_ids=list(spec.get("match_plugin_ids") or ()),
-        )
-    return None
 
 
 def get_official_catalog_item(
@@ -640,18 +444,11 @@ def get_official_catalog_item(
     *,
     catalog_cache_dir: Path | None = None,
 ) -> RemoteCatalogPluginItemOut | None:
-    """Load a snapshot item, using offline templates only before the first sync."""
+    """Return the unique synced plugin matching the requested ID or alias."""
     needle = (plugin_id or "").strip().lower()
     if not needle:
         return None
-    cache_root = (
-        catalog_cache_dir
-        if catalog_cache_dir is not None
-        else plugin_catalog_cache_directory()
-    )
-    snapshot = PluginCatalogCacheStore(cache_root).read()
-    if not snapshot.cached:
-        return get_builtin_official_catalog_item(needle)
+    snapshot = get_cached_official_plugin_catalog(cache_dir=catalog_cache_dir)
     matches = [
         item
         for item in snapshot.items
@@ -741,7 +538,7 @@ def validate_catalog_ref(raw: str) -> str:
         not isinstance(raw, str)
         or not _CATALOG_REF_RE.fullmatch(raw)
         or ".." in raw
-        or raw.startswith("/")
+        or raw.startswith(("/", "-"))
         or raw.endswith("/")
         or "//" in raw
         or raw in {".", ".."}
@@ -884,28 +681,110 @@ async def _fetch_commit_and_tree(
     return commit_sha, tree_payload
 
 
+@dataclass(frozen=True)
+class _CatalogBlob:
+    executable: bool
+    size: int | None
+
+
+def _plugin_path(path: str) -> tuple[str, str, str] | None:
+    parts = path.split("/", 3)
+    if len(parts) != 4 or parts[0] != "plugins":
+        return None
+    _, kind, slug, rel = parts
+    if kind not in _DIR_KIND_SPECS or not _SLUG_RE.fullmatch(slug):
+        return None
+    try:
+        validate_safe_relative_path(rel)
+    except ValueError as exc:
+        raise PluginCatalogSyncError(
+            502, "catalog_upstream_unavailable", f"官方插件目录路径非法：{path}"
+        ) from exc
+    return kind, slug, rel
+
+
+class _SubmoduleSnapshot(BaseModel):
+    gitlinks: dict[str, str]
+    base_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_tree_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+async def _submodule_snapshots(
+    entries: list[dict[str, Any]], raw_base: str, fetch: BytesFetcher
+) -> dict[str, _SubmoduleSnapshot]:
+    links: dict[str, dict[str, str | None]] = {}
+    for entry in entries:
+        if entry.get("type") != "commit" or entry.get("mode") != "160000":
+            continue
+        parsed = _plugin_path(entry["path"])
+        if parsed and parsed[0] == "inference":
+            kind, slug, rel = parsed
+            links.setdefault(f"plugins/{kind}/{slug}", {})[rel] = entry.get("sha")
+    if not links:
+        return {}
+    status, body = await _safe_fetch_bytes(
+        fetch, f"{raw_base}/catalog-index.json", MAX_PLUGIN_INPUT_BYTES
+    )
+    try:
+        if status != 200:
+            raise ValueError(f"catalog-index.json HTTP {status}")
+        index = json.loads(body)
+        snapshots = {
+            item["repo_path"]: _SubmoduleSnapshot.model_validate(
+                item["submodule_snapshot"]
+            )
+            for item in index["plugins"]
+            if item["repo_path"] in links
+        }
+        for path, commits in links.items():
+            published = snapshots[path].gitlinks
+            if published.keys() != commits.keys() or any(
+                not re.fullmatch("[0-9a-f]{40}", published[name])
+                or (sha is not None and sha != published[name])
+                for name, sha in commits.items()
+            ):
+                raise ValueError(path)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PluginCatalogSyncError(
+            502,
+            "catalog_upstream_unavailable",
+            "官方目录缺少匹配的 Git 子模块快照证明。",
+        ) from exc
+    return snapshots
+
+
 def _discover_plugin_directories(
     tree_entries: list[Any],
-) -> dict[tuple[str, str], set[str]]:
-    discovered: dict[tuple[str, str], set[str]] = {}
+) -> dict[tuple[str, str], dict[str, _CatalogBlob]]:
+    discovered: dict[tuple[str, str], dict[str, _CatalogBlob]] = {}
     for entry in tree_entries:
-        if not isinstance(entry, dict) or entry.get("type") != "blob":
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise PluginCatalogSyncError(
+                502, "catalog_upstream_unavailable", "官方插件目录文件树不完整。"
+            )
+        if entry.get("type") == "tree" or (
+            entry.get("type") == "commit" and entry.get("mode") == "160000"
+        ):
             continue
-        raw_path = entry.get("path")
-        if not isinstance(raw_path, str):
+        path = entry["path"]
+        parsed = _plugin_path(path)
+        if parsed is None:
             continue
-        parts = raw_path.split("/")
-        if len(parts) < 4 or parts[0] != "plugins":
-            continue
-        dir_kind, slug = parts[1], parts[2]
-        if dir_kind not in _DIR_KIND_SPECS or not _SLUG_RE.fullmatch(slug):
-            continue
-        rel_path = "/".join(parts[3:])
-        try:
-            canonical_rel = validate_safe_relative_path(rel_path)
-        except ValueError:
-            continue
-        discovered.setdefault((dir_kind, slug), set()).add(canonical_rel)
+        kind, slug, rel = parsed
+        files = discovered.setdefault((kind, slug), {})
+        mode = entry.get("mode")
+        if entry.get("type") != "blob" or mode not in ("100644", "100755"):
+            if kind == "inference":
+                raise PluginCatalogSyncError(
+                    502, "catalog_upstream_unavailable", f"插件源码文件权限无效：{path}"
+                )
+            if entry.get("type") != "blob" or mode is not None:
+                continue
+        if rel in files:
+            raise PluginCatalogSyncError(
+                502, "catalog_upstream_unavailable", f"插件文件重复：{path}"
+            )
+        files[rel] = _CatalogBlob(mode == "100755", entry.get("size"))
     return discovered
 
 
@@ -921,7 +800,7 @@ async def _safe_fetch_bytes(
 async def _fetch_docs_and_license(
     *,
     raw_base: str,
-    rel_files: set[str],
+    rel_files: Mapping[str, _CatalogBlob],
     bytes_fetcher: BytesFetcher,
 ) -> tuple[dict[str, bytes], bytes | None]:
     docs_bytes: dict[str, bytes] = {}
@@ -948,7 +827,7 @@ async def _fetch_docs_and_license(
 async def _fetch_and_sanitize_icon(
     *,
     raw_base: str,
-    rel_files: set[str],
+    rel_files: Mapping[str, _CatalogBlob],
     declared_icon: str | None,
     bytes_fetcher: BytesFetcher,
     files: list[DetectedPluginFileOut],
@@ -984,7 +863,7 @@ async def _fetch_and_sanitize_icon(
         return None
 
     i_code, i_body = await _safe_fetch_bytes(
-        bytes_fetcher, f"{raw_base}/{canonical}", MAX_ICON_BYTES + 1
+        bytes_fetcher, f"{raw_base}/{quote(canonical)}", MAX_ICON_BYTES + 1
     )
     if i_code == 200 and i_body:
         try:
@@ -1016,6 +895,40 @@ async def _fetch_and_sanitize_icon(
     return None
 
 
+async def _source_tree_sha256(
+    raw_base: str,
+    rel_files: Mapping[str, _CatalogBlob],
+    fetched: Mapping[str, bytes],
+    bytes_fetcher: BytesFetcher,
+) -> str:
+    digest = hashlib.sha256()
+    remaining = MAX_PLUGIN_INPUT_BYTES
+    for rel in sorted(rel_files):
+        if not is_source_tree_input(rel):
+            continue
+        blob = rel_files[rel]
+        body = fetched.get(rel)
+        if body is None:
+            status, body = await _safe_fetch_bytes(
+                bytes_fetcher, f"{raw_base}/{quote(rel)}", remaining
+            )
+            if status != 200:
+                raise PluginCatalogSyncError(
+                    502,
+                    "catalog_upstream_unavailable",
+                    f"拉取插件源码 {rel} 失败（HTTP {status}）。",
+                )
+        remaining -= len(body)
+        if remaining < 0 or (blob.size is not None and len(body) != blob.size):
+            raise PluginCatalogSyncError(
+                502,
+                "catalog_upstream_unavailable",
+                f"插件源码超出安全上限或文件长度不符：{rel}",
+            )
+        update_source_tree_digest(digest, rel, blob.executable, (body,))
+    return digest.hexdigest()
+
+
 async def _sync_single_plugin(
     *,
     owner: str,
@@ -1024,7 +937,7 @@ async def _sync_single_plugin(
     commit_sha: str,
     dir_kind: str,
     slug: str,
-    rel_files: set[str],
+    rel_files: Mapping[str, _CatalogBlob],
     bytes_fetcher: BytesFetcher,
     semaphore: asyncio.Semaphore,
 ) -> tuple[RemoteCatalogPluginItemOut | None, str | None, SanitizedPluginIcon | None]:
@@ -1116,24 +1029,57 @@ async def _sync_single_plugin(
         )
         if raw_lock_sha:
             lockfile_sha256 = raw_lock_sha
-        raw_entry = manifest.extension.get("entrypoint")
+        raw_entry = manifest.extension.get("entrypoint") or parsed_manifest.get(
+            "entrypoint"
+        )
         if isinstance(raw_entry, list):
             cleaned_entry = [str(tok).strip() for tok in raw_entry if str(tok).strip()]
             if cleaned_entry:
                 entrypoint = cleaned_entry
+        raw_weight_plan = manifest.extension.get("weight_plan")
         catalog_weights = _parse_catalog_weight_list(
-            manifest.extension.get("weights"),
-            default_license=license_name,
-        )
-        target_artifacts = _parse_catalog_target_artifacts(
-            manifest.extension.get(
-                "target_artifacts", manifest.extension.get("targets")
+            manifest.extension.get("weights")
+            or (
+                raw_weight_plan.get("weights")
+                if isinstance(raw_weight_plan, dict)
+                else None
             ),
             default_license=license_name,
         )
+        target_artifacts = _parse_catalog_target_artifacts(
+            manifest.extension.get("runtime_targets"),
+            source_manifest=True,
+            default_license=license_name,
+        )
+        uv_targets = [t for t in target_artifacts if t.execution_mode == "uv_venv"]
+        for target in uv_targets:
+            if not target.weights:
+                target.weights = catalog_weights
+        if not catalog_weights:
+            catalog_weights = next((t.weights for t in uv_targets if t.weights), [])
+        project: dict[str, Any] = {}
+        if "pyproject.toml" in rel_files:
+            py_code, py_body = await _safe_fetch_bytes(
+                bytes_fetcher, f"{raw_base}/pyproject.toml", MAX_PYPROJECT_BYTES
+            )
+            if py_code == 200 and py_body:
+                hashed_files["pyproject.toml"] = py_body
+                try:
+                    raw_project = tomllib.loads(py_body.decode("utf-8")).get("project")
+                    if isinstance(raw_project, dict):
+                        project = raw_project
+                    req_py = project.get("requires-python")
+                    if isinstance(req_py, str) and req_py.strip():
+                        python_version = req_py.strip()
+                except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+                    aux_parse_warnings.append(
+                        f"{repo_path}/pyproject.toml: 解析失败（{exc}）"
+                    )
         catalog_models = _catalog_model_ids(manifest.extension.get("models"))
 
         match_ids = [manifest.plugin_id]
+        if spec.extension_point == "inference":
+            match_ids.extend(OFFICIAL_PLUGIN_ALIASES.get(catalog_id, ()))
         if spec.extension_point == "format_adapter":
             fmt_id = manifest.extension.get("format_id")
             if isinstance(fmt_id, str):
@@ -1149,7 +1095,7 @@ async def _sync_single_plugin(
             if tokens_file not in rel_files:
                 return None, f"{repo_path}: 缺少主题令牌文件 {tokens_file}", None
             t_code, tokens_bytes = await _safe_fetch_bytes(
-                bytes_fetcher, f"{raw_base}/{tokens_file}", MAX_TOKENS_BYTES
+                bytes_fetcher, f"{raw_base}/{quote(tokens_file)}", MAX_TOKENS_BYTES
             )
             if t_code != 200 or not tokens_bytes:
                 return (
@@ -1206,7 +1152,7 @@ async def _sync_single_plugin(
             else:
                 hashed_files[name] = body
                 try:
-                    release = _ReleaseMetadata.model_validate(
+                    release = _ContainerMetadata.model_validate(
                         loads_strict_json(
                             body, max_bytes=MAX_MANIFEST_BYTES, label=name
                         )
@@ -1216,31 +1162,52 @@ async def _sync_single_plugin(
                         f"{repo_path}/{name}: 清单 JSON 解析失败（{exc}）"
                     )
                 else:
-                    python_version = release.python_version
-                    lockfile_name = release.lockfile
-                    lockfile_sha256 = release.lockfile_sha256
-                    artifact = release.artifact
-                    entrypoint = release.entrypoint
-                    catalog_weights = _parse_catalog_weight_list(
-                        release.weights, default_license=license_name
+                    containers = _parse_catalog_target_artifacts(
+                        release.target_artifacts,
+                        source_manifest=False,
+                        default_license=license_name,
                     )
-                    target_artifacts = _parse_catalog_target_artifacts(
-                        release.target_artifacts, default_license=license_name
-                    )
+                    if containers:
+                        artifact = release.artifact or artifact
+                        image_weights = _parse_catalog_weight_list(
+                            release.weights, default_license=license_name
+                        )
+                        if not uv_targets:
+                            python_version = release.python_version or python_version
+                            lockfile_name = release.lockfile
+                            lockfile_sha256 = release.lockfile_sha256
+                            entrypoint = release.entrypoint or entrypoint
+                            catalog_weights = image_weights or catalog_weights
+                        declared = {
+                            (t.os, t.arch, t.device): t
+                            for t in target_artifacts
+                            if t.execution_mode == "container"
+                        }
+                        for image in containers:
+                            runtime = declared.get((image.os, image.arch, image.device))
+                            if not image.weights:
+                                image.weights = image_weights
+                            if runtime is None:
+                                target_artifacts.append(image)
+                            else:
+                                runtime.artifact = image.artifact
+                                runtime.weights = image.weights
+                                runtime.python_version = image.python_version
+                                runtime.lockfile = image.lockfile
+                                runtime.lockfile_sha256 = image.lockfile_sha256
 
         lock_digests: dict[str, str] = {}
         for name in dict.fromkeys(
             (
                 lockfile_name,
                 "uv.lock",
-                "requirements.lock",
                 *(t.lockfile for t in target_artifacts),
             )
         ):
             if not name or name not in rel_files:
                 continue
             status, body = await _safe_fetch_bytes(
-                bytes_fetcher, f"{raw_base}/{name}", MAX_README_BYTES
+                bytes_fetcher, f"{raw_base}/{quote(name)}", MAX_PLUGIN_INPUT_BYTES
             )
             if status != 200 or not body:
                 continue
@@ -1250,6 +1217,28 @@ async def _sync_single_plugin(
                 lockfile_name = name
             if name == lockfile_name and not lockfile_sha256:
                 lockfile_sha256 = lock_digests[name]
+        if uv_targets:
+            extras = project.get("optional-dependencies", {})
+            if (
+                not project.get("name")
+                or project.get("version") != version
+                or not python_version
+                or not isinstance(extras, dict)
+                or any(extra not in extras for t in uv_targets for extra in t.extras)
+                or "uv.lock" not in lock_digests
+            ):
+                aux_parse_warnings.append(
+                    f"{repo_path}: uv 目标缺少有效的 pyproject.toml、设备依赖或 uv.lock"
+                )
+                target_artifacts = [
+                    t for t in target_artifacts if t.execution_mode == "container"
+                ]
+            else:
+                lockfile_name = "uv.lock"
+                lockfile_sha256 = lock_digests[lockfile_name]
+                for target in uv_targets:
+                    target.python_version = python_version
+                    target.lockfile = lockfile_name
         for target in target_artifacts:
             if not target.lockfile or target.lockfile not in lock_digests:
                 continue
@@ -1291,15 +1280,11 @@ async def _sync_single_plugin(
         )
 
         content_hash = _compute_content_hash(hashed_files)
-        builtin_aliases = (
-            BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.get(catalog_id, {}).get(
-                "match_plugin_ids"
+        source_tree_sha256 = None
+        if spec.extension_point == "inference":
+            source_tree_sha256 = await _source_tree_sha256(
+                raw_base, rel_files, hashed_files, bytes_fetcher
             )
-            or ()
-        )
-        merged_match_plugin_ids = list(
-            dict.fromkeys([*match_plugin_ids, *builtin_aliases])
-        )
         return (
             RemoteCatalogPluginItemOut(
                 catalog_id=catalog_id,
@@ -1318,6 +1303,7 @@ async def _sync_single_plugin(
                 repo_path=repo_path,
                 commit_sha=commit_sha,
                 content_hash=content_hash,
+                source_tree_sha256=source_tree_sha256,
                 icon_url=sanitized_icon.icon_url
                 if sanitized_icon is not None
                 else None,
@@ -1338,7 +1324,7 @@ async def _sync_single_plugin(
                 models=catalog_models,
                 files=files,
                 theme_tokens=theme_tokens,
-                match_plugin_ids=merged_match_plugin_ids,
+                match_plugin_ids=match_plugin_ids,
             ),
             " ; ".join(aux_parse_warnings) if aux_parse_warnings else None,
             sanitized_icon,
@@ -1402,11 +1388,11 @@ class PluginCatalogCacheStore:
             parsed = RemotePluginCatalogResponse.model_validate(raw_data)
         except ValidationError:
             return self._empty_response(source_repo=source_repo, ref=ref)
-        if raw_data.get("_target_artifacts_source") != "layered-v1":
+        if raw_data.get("_target_artifacts_source") != _TARGET_ARTIFACTS_SOURCE:
             parsed.items = [
                 item for item in parsed.items if item.extension_point != "inference"
             ]
-            parsed.warnings.append("推理目录需要重新同步 manifest.json 和发布制品")
+            parsed.warnings.append("推理目录需要重新同步插件源码和运行目标")
         return parsed.model_copy(update={"cached": True})
 
     def _write_atomic(self, snapshot: RemotePluginCatalogResponse) -> None:
@@ -1448,7 +1434,7 @@ class PluginCatalogCacheStore:
         serialized = json.dumps(
             {
                 **snapshot.model_dump(mode="json"),
-                "_target_artifacts_source": "layered-v1",
+                "_target_artifacts_source": _TARGET_ARTIFACTS_SOURCE,
             },
             ensure_ascii=False,
             indent=2,
@@ -1561,6 +1547,7 @@ class PluginCatalogCacheStore:
                 if (
                     prev_item.version != curr_item.version
                     or prev_item.content_hash != curr_item.content_hash
+                    or prev_item.source_tree_sha256 != curr_item.source_tree_sha256
                 ):
                     updated_ids.append(cid)
                 else:
@@ -1629,59 +1616,75 @@ def _select_commit_sha_from_refs(refs: dict[str, str], ref: str) -> str | None:
     return None
 
 
-def _extract_plugin_blobs_from_tarball(
+def _read_catalog_archive(
     archive_bytes: bytes,
-) -> dict[str, bytes | None]:
-    """Safely index regular files under plugins/<kind>/<slug>/ from a .tar.gz archive in memory."""
-    blobs: dict[str, bytes | None] = {}
-    total_retained = 0
+) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
+    tree: list[dict[str, Any]] = []
+    blobs: dict[str, bytes] = {}
+    remaining = MAX_PLUGIN_INPUT_BYTES
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
             for member in tf:
-                if not member.isfile():
+                if member.isdir():
                     continue
-                raw_name = member.name.lstrip("./")
-                _, sep, rel_repo_path = raw_name.partition("/")
-                if not sep:
+                prefix, _, path = member.name.removeprefix("./").partition("/")
+                parsed = _plugin_path(path)
+                if parsed is None and path not in {".gitmodules", "catalog-index.json"}:
                     continue
-                parts = rel_repo_path.split("/")
-                if len(parts) < 4 or parts[0] != "plugins":
+                kind, _, rel = parsed or ("index", "", path)
+                if not member.isfile() and kind != "inference":
                     continue
-                dir_kind, slug = parts[1], parts[2]
-                if dir_kind not in _DIR_KIND_SPECS or not _SLUG_RE.fullmatch(slug):
+                if prefix in ("", ".", "..") or not member.isfile() or path in blobs:
+                    raise PluginCatalogSyncError(
+                        502,
+                        "catalog_upstream_unavailable",
+                        f"插件压缩包中包含重复或非法文件：{path}",
+                    )
+                if kind == "inference" and not is_source_tree_input(rel):
                     continue
-                try:
-                    canonical_rel = validate_safe_relative_path("/".join(parts[3:]))
-                except ValueError:
-                    continue
-                canonical_repo_path = f"plugins/{dir_kind}/{slug}/{canonical_rel}"
-                if member.size > MAX_ARCHIVE_MEMBER_BYTES:
-                    blobs[canonical_repo_path] = None
-                    continue
-                extracted = tf.extractfile(member)
-                if extracted is None:
-                    continue
-                data = extracted.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
-                if len(data) > MAX_ARCHIVE_MEMBER_BYTES:
-                    blobs[canonical_repo_path] = None
-                    continue
-                total_retained += len(data)
-                if total_retained > MAX_ARCHIVE_PLUGIN_TOTAL_BYTES:
+                remaining -= member.size
+                if remaining < 0 or member.size < 0:
                     raise PluginCatalogSyncError(
                         502,
                         "catalog_upstream_unavailable",
                         "官方插件目录压缩包体积超出安全上限。",
                     )
-                blobs[canonical_repo_path] = data
-    except PluginCatalogSyncError:
-        raise
+                extracted = tf.extractfile(member)
+                if extracted is None:
+                    raise tarfile.ReadError(path)
+                with extracted:
+                    blobs[path] = extracted.read()
+                tree.append(
+                    {
+                        "type": "blob",
+                        "path": path,
+                        "mode": "100755" if member.mode & 0o111 else "100644",
+                        "size": member.size,
+                    }
+                )
     except (tarfile.TarError, EOFError, OSError):
         raise PluginCatalogSyncError(
             502,
             "catalog_upstream_unavailable",
             "解析官方插件目录压缩包失败。",
         ) from None
-    return blobs
+    if ".gitmodules" in blobs:
+        modules = configparser.ConfigParser(interpolation=None)
+        try:
+            modules.read_string(blobs[".gitmodules"].decode())
+            for section in modules.sections():
+                tree.append(
+                    {
+                        "type": "commit",
+                        "mode": "160000",
+                        "path": modules.get(section, "path"),
+                    }
+                )
+        except (UnicodeError, configparser.Error) as exc:
+            raise PluginCatalogSyncError(
+                502, "catalog_upstream_unavailable", "无法解析 Git 子模块路径。"
+            ) from exc
+    return tree, blobs
 
 
 async def _stream_bounded_bytes(
@@ -1786,21 +1789,16 @@ async def _fetch_remote_catalog_via_archive(
     if status_code != 200:
         raise _map_github_api_error(status_code, None, ref=ref)
 
-    blobs = await asyncio.to_thread(_extract_plugin_blobs_from_tarball, archive_bytes)
-    tree_payload: dict[str, Any] = {
-        "tree": [{"type": "blob", "path": path} for path in sorted(blobs)],
-        "truncated": False,
-    }
+    tree, blobs = await asyncio.to_thread(_read_catalog_archive, archive_bytes)
     raw_prefix = f"https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/"
 
     async def _archive_bytes_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
         if not url.startswith(raw_prefix):
             return 404, b""
-        rel_path = url[len(raw_prefix) :]
-        if rel_path not in blobs:
+        data = blobs.get(unquote(url[len(raw_prefix) :]))
+        if data is None:
             return 404, b""
-        data = blobs[rel_path]
-        if data is None or len(data) > max_bytes:
+        if len(data) > max_bytes:
             return 413, b""
         return 200, data
 
@@ -1809,7 +1807,7 @@ async def _fetch_remote_catalog_via_archive(
         repo=repo,
         ref=ref,
         commit_sha=commit_sha,
-        tree_payload=tree_payload,
+        tree_payload={"tree": tree},
         bytes_fetcher=_archive_bytes_fetcher,
     )
 
@@ -1952,9 +1950,19 @@ async def _build_catalog_from_tree(
 ]:
     warnings: list[str] = []
     if tree_payload.get("truncated") is True:
-        warnings.append("GitHub 仓库文件树返回已截断，部分插件目录可能未被发现。")
+        raise PluginCatalogSyncError(
+            502,
+            "catalog_upstream_unavailable",
+            "GitHub 仓库文件树已截断，无法核验插件源码。",
+        )
 
-    discovered = _discover_plugin_directories(tree_payload.get("tree") or [])
+    entries = tree_payload.get("tree") or []
+    discovered = _discover_plugin_directories(entries)
+    snapshots = await _submodule_snapshots(
+        entries,
+        f"https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}",
+        bytes_fetcher,
+    )
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_PLUGIN_FETCHES)
     tasks = [
         _sync_single_plugin(
@@ -1981,6 +1989,14 @@ async def _build_catalog_from_tree(
             warnings.append(warning)
         if item is None:
             continue
+        if snapshot := snapshots.get(item.repo_path):
+            if item.source_tree_sha256 != snapshot.base_sha256:
+                raise PluginCatalogSyncError(
+                    502,
+                    "catalog_upstream_unavailable",
+                    f"{item.repo_path} 的子模块快照证明与源码不符。",
+                )
+            item.source_tree_sha256 = snapshot.source_tree_sha256
         key = item.catalog_id.lower()
         if key in seen_catalog_ids:
             duplicate_ids.add(key)

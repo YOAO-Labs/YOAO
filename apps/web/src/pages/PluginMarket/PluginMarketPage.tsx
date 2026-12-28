@@ -2122,7 +2122,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       void deployerStatusQ.refetch();
     } catch (err) {
       pushToast({
-        msg: err instanceof Error ? err.message : "提交宿主机容器操作失败",
+        msg: err instanceof Error ? err.message : `提交「${actionLabel}」操作失败`,
         kind: "error",
       });
     }
@@ -2329,6 +2329,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_inference_container" ||
       action === "deploy_inference_uv" ||
+      action === "inspect_inference_source" ||
       action === "deploy_inference_ssh" ||
       action === "manage_inference_ssh" ||
       action === "prepare_inference_weights" ||
@@ -2375,7 +2376,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         matchesTokenText(summary.name) ||
         matchesTokenText(summary.image_repo) ||
         matchesTokenText(summary.image) ||
-        matchesTokenText(summary.package_path) ||
+        (typeof summary.local_source === "object" &&
+          summary.local_source !== null &&
+          "path" in summary.local_source &&
+          matchesTokenText(summary.local_source.path)) ||
+        (typeof summary.git_source === "object" &&
+          summary.git_source !== null &&
+          "subdir" in summary.git_source &&
+          matchesTokenText(summary.git_source.subdir)) ||
         matchesTokenText(summary.source_path) ||
         matchesTokenText(result.image)
       );
@@ -2818,15 +2826,20 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       );
       void queryClient.invalidateQueries({ queryKey: PLUGIN_REMOTE_CATALOG_QUERY_KEY });
       const activeItems = checked.items.filter((item) => !item.superseded_by_installation_id);
-      const updatable = activeItems.filter((item) => item.update_available).length;
+      const failed = activeItems.filter((item) => item.offline || item.last_check_error).length;
+      const updatable = activeItems.filter(
+        (item) => !item.offline && !item.last_check_error && item.update_available,
+      ).length;
       const msg =
-        updatable > 0
-          ? `已完成上游更新检查：发现 ${updatable} 个实例可更新`
-          : activeItems.length > 0
-            ? `已完成上游更新检查：全部 ${activeItems.length} 个推理实例均为最新`
-            : "已完成上游更新检查：当前暂无已部署推理实例";
+        failed > 0
+          ? `有 ${failed} 个实例检查失败，另有 ${updatable} 个实例可更新`
+          : updatable > 0
+            ? `已完成上游更新检查：发现 ${updatable} 个实例可更新`
+            : activeItems.length > 0
+              ? `已完成上游更新检查：全部 ${activeItems.length} 个推理实例均为最新`
+              : "已完成上游更新检查：当前暂无已部署推理实例";
       setPoliteNotice(msg);
-      pushToast({ msg, kind: "success" });
+      pushToast({ msg, kind: failed > 0 ? "warning" : "success" });
     } catch (err) {
       pushToast({
         msg: "检查上游更新失败",
@@ -2848,14 +2861,15 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       ? isInferenceGpuEntry(matchedEntry)
       : status?.recommended_strategy === "drain_and_replace";
     const uid = matchedEntry?.uid ?? `inference:${installationId}`;
-    if (!canOneClickUpdateDirectly(status, isGpu)) {
+    if (!status || !canOneClickUpdateDirectly(status, isGpu)) {
       openUpdateDetailByUid(uid);
       return;
     }
     setUpdatingInstallationId(installationId);
     try {
       const job = await adminPluginDeploymentsApi.applyUpdate(installationId, {
-        cutover_strategy: resolveEffectiveCutoverStrategy(status!, isGpu),
+        ...(status.execution_mode === "uv_venv" ? { checked_at: status.last_checked_at } : {}),
+        cutover_strategy: resolveEffectiveCutoverStrategy(status, isGpu),
         confirm_interruption: false,
         confirm_permission_expansion: false,
         allow_incompatible: false,

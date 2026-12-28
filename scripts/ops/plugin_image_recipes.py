@@ -882,9 +882,9 @@ def stage_rapidocr_managed_context(
     injected_wheels = [w.name.lower() for w in wheels_dir.glob("*.whl")]
     pypi_first_party: list[str] = []
     if not any(name.startswith("yoao_sdk-") for name in injected_wheels):
-        pypi_first_party.append("yoao-sdk[protocol]>=0.20.0,<0.21")
+        pypi_first_party.append("yoao-sdk[protocol]>=0.21.0,<0.22")
     if not any(name.startswith("yoao_plugin_sdk-") for name in injected_wheels):
-        pypi_first_party.append("yoao-plugin-sdk[inference-runtime]>=0.1.0,<0.2")
+        pypi_first_party.append("yoao-plugin-sdk[inference-runtime]>=0.2.0,<0.3")
     pypi_install_line = (
         "RUN python3 -m pip install --no-cache-dir "
         + " ".join(f"'{spec}'" for spec in pypi_first_party)

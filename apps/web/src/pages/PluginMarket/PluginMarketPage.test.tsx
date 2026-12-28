@@ -966,7 +966,7 @@ describe("PluginMarketPage", () => {
     });
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
 
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("部署器在线")).toBeInTheDocument();
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
 
@@ -1023,7 +1023,7 @@ describe("PluginMarketPage", () => {
       within(drawer).getByRole("heading", { name: "内部缺陷检测", level: 2 }),
     ).toBeInTheDocument();
     expect(
-      await within(drawer).findByRole("button", { name: /宿主机容器部署/ }),
+      await within(drawer).findByRole("button", { name: /部署推理服务（uv 或容器）/ }),
     ).toBeInTheDocument();
     expect(within(drawer).getByRole("button", { name: /HTTP 直连端点接入/ })).toBeInTheDocument();
     expect(regDirectSpy).not.toHaveBeenCalled();
@@ -1189,7 +1189,7 @@ describe("PluginMarketPage", () => {
     });
     renderMarket("/plugins?plugin=rapidocr&pTab=setup");
 
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("2 台部署节点在线")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /接入远程部署节点/ }));
@@ -4340,7 +4340,7 @@ describe("PluginMarketPage", () => {
     );
 
     const first = renderMarket("/plugins?plugin=libreyolo&pTab=setup");
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("部署器在线")).toBeInTheDocument();
     fireEvent.click(await screen.findByLabelText(/检测项目甲/));
     await waitFor(() => expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled());
@@ -4355,7 +4355,7 @@ describe("PluginMarketPage", () => {
     window.sessionStorage.clear();
     jobFinished = true;
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     await waitFor(() => {
       expect(enableSpy).toHaveBeenCalledWith("job-persist-1");
     });
@@ -4711,6 +4711,64 @@ describe("PluginMarketPage", () => {
         }),
       ),
     );
+  });
+
+  it("only offers direct source updates for checked official candidates on the instances table", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const ids = ["managed", "custom", "unchecked"];
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue(
+      ids.map((id) => {
+        const entry = buildInstallation(id, 1);
+        entry.installation.execution_mode = "uv_venv";
+        if (id === "custom") entry.installation.source_tier = "third_party";
+        return entry;
+      }),
+    );
+    const git = {
+      repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      subdir: "plugins/inference/rapidocr",
+      commit_sha: "a".repeat(40),
+    };
+    const checkedAt = "2026-12-18T10:07:00Z";
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: ids.map((id) =>
+        buildStatus({
+          installation_id: id,
+          execution_mode: "uv_venv",
+          upstream_available_version: "1.0.0",
+          change_classification: "tag_digest_drift",
+          installed_commit_sha: git.commit_sha,
+          upstream_commit_sha: "b".repeat(40),
+          installed_source_tree_sha256: "c".repeat(64),
+          upstream_source_tree_sha256: "d".repeat(64),
+          tracked_source: {
+            source_tier: id === "custom" ? "third_party" : "official",
+            git_source: git,
+          },
+          candidate_git_source: { ...git, commit_sha: "b".repeat(40) },
+          last_checked_at: id === "unchecked" ? null : checkedAt,
+        }),
+      ),
+    });
+    const apply = vi.spyOn(adminPluginDeploymentsApi, "applyUpdate").mockResolvedValue(buildJob());
+    renderMarket("/plugins?tab=instances");
+
+    const direct = await screen.findByRole("button", { name: "一键更新：RapidOCR managed" });
+    expect(screen.getByRole("button", { name: "更新：RapidOCR custom" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "更新：RapidOCR unchecked" })).toBeInTheDocument();
+    expect(screen.getAllByText("新源码快照")).toHaveLength(3);
+    fireEvent.click(direct);
+    await waitFor(() =>
+      expect(apply).toHaveBeenCalledWith(
+        "managed",
+        expect.objectContaining({
+          checked_at: checkedAt,
+          cutover_strategy: "blue_green",
+        }),
+      ),
+    );
+    expect(apply.mock.calls[0][1]).not.toHaveProperty("approved_source_snapshot");
   });
 
   it("shows 可更新 badge, 检查上游更新 button, and row-level 一键更新 on installed instances table", async () => {

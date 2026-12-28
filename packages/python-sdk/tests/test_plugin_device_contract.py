@@ -90,8 +90,6 @@ def test_unsupported_target_error_lists_available_devices_and_consent_flag() -> 
             "device": "cpu",
             "execution_mode": "uv_venv",
             "python_version": ">=3.11,<3.13",
-            "package_url": "https://example.com/cpu.tar.gz",
-            "package_sha256": _hex64("a"),
             "lockfile_sha256": _hex64("b"),
             "entrypoint": ["python", "-m", "demo"],
         },

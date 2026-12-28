@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
+import io
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -52,6 +54,9 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
     verify_offline_bundle_tar_gz_path,
     write_offline_bundle_tar_gz_to_path,
 )
+from yoao._plugin_offline import verify_and_extract_offline_uv_source_bundle  # noqa: E402
+from yoao._plugin_uv import compute_source_tree_sha256  # noqa: E402
+from yoao.plugin_artifact_cache import TargetMachineSpec  # noqa: E402
 import plugin_bundle_exporter  # noqa: E402
 from plugin_bundle_exporter import (  # noqa: E402
     HttpBundleExportTransport,
@@ -109,13 +114,14 @@ def _build_pure_python_wheel(
     version: str = "0.2.1",
     banner: str = "wheel-installed-offline-v0.2.1",
     license_name: str = "BSD-3-Clause",
+    module_source: str | None = None,
 ) -> tuple[Path, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     wheel_name = f"{dist_name}-{version}-py3-none-any.whl"
     wheel_path = out_dir / wheel_name
     dist_info = f"{dist_name}-{version}.dist-info"
 
-    mod_bytes = f'OFFLINE_DEP_BANNER = "{banner}"\n'.encode("utf-8")
+    mod_bytes = (module_source or f'OFFLINE_DEP_BANNER = "{banner}"\n').encode("utf-8")
     metadata_bytes = (
         "Metadata-Version: 2.1\n"
         f"Name: {dist_name.replace('_', '-')}\n"
@@ -127,7 +133,9 @@ def _build_pure_python_wheel(
     ).encode("utf-8")
 
     def _rec_line(rel: str, data: bytes) -> str:
-        digest = hashlib.sha256(data).hexdigest()
+        digest = (
+            base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        )
         return f"{rel},sha256={digest},{len(data)}"
 
     record_lines = [
@@ -150,31 +158,37 @@ def _build_pure_python_wheel(
 
 @contextmanager
 def _serve_pep503_wheel_index(
-    wheel_path: Path, wheel_sha: str, *, pkg_slug: str = "offline-helper-dep"
+    *wheels: tuple[Path, str],
 ) -> Iterator[str]:
-    wheel_bytes = wheel_path.read_bytes()
-    wheel_fname = wheel_path.name
+    pages = {}
+    payloads = {}
+    for wheel, digest in wheels:
+        slug = wheel.name.split("-", 1)[0].replace("_", "-")
+        pages[f"/simple/{slug}"] = (
+            f'<!DOCTYPE html><html><body><a href="/files/{wheel.name}#sha256={digest}">'
+            f"{wheel.name}</a></body></html>"
+        ).encode("utf-8")
+        payloads[f"/files/{wheel.name}"] = wheel.read_bytes()
 
     class _IndexHandler(BaseHTTPRequestHandler):
+        def do_HEAD(self) -> None:
+            self.do_GET()
+
         def do_GET(self) -> None:
-            if self.path.rstrip("/") == f"/simple/{pkg_slug}":
-                html = (
-                    "<!DOCTYPE html><html><body>"
-                    f'<a href="/files/{wheel_fname}#sha256={wheel_sha}">{wheel_fname}</a>'
-                    "</body></html>"
-                ).encode("utf-8")
+            path = self.path.rstrip("/")
+            if path in pages or path in payloads:
+                content_type = (
+                    "text/html; charset=utf-8"
+                    if path in pages
+                    else "application/octet-stream"
+                )
+                data = pages.get(path) or payloads[path]
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(html)))
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(html)
-                return
-            if self.path == f"/files/{wheel_fname}":
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(len(wheel_bytes)))
-                self.end_headers()
-                self.wfile.write(wheel_bytes)
+                if self.command != "HEAD":
+                    self.wfile.write(data)
                 return
             self.send_response(404)
             self.end_headers()
@@ -192,6 +206,67 @@ def _serve_pep503_wheel_index(
         server.shutdown()
         server.server_close()
         thread.join(timeout=3.0)
+
+
+_OFFLINE_BACKEND = """
+from pathlib import Path
+from zipfile import ZipFile
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    output = 'yoao_rapidocr_fixture-1.2.0-py3-none-any.whl'
+    info = 'yoao_rapidocr_fixture-1.2.0.dist-info/'
+    with ZipFile(Path(wheel_directory) / output, 'w') as wheel:
+        wheel.writestr('fixture_app.py', 'BUILT = True')
+        wheel.writestr(info + 'WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
+        wheel.writestr(info + 'METADATA', 'Metadata-Version: 2.1\\nName: yoao-rapidocr-fixture\\nVersion: 1.2.0\\n')
+        wheel.writestr(info + 'RECORD', ''.join(name + ',,\\n' for name in wheel.namelist() + [info + 'RECORD']))
+    return output
+
+
+build_editable = build_wheel
+"""
+
+
+def _lock_uv_fixture(
+    pkg_dir: Path, index: str, monkeypatch: pytest.MonkeyPatch, *, build: bool = False
+) -> None:
+    project = pkg_dir / "pyproject.toml"
+    project.write_text(
+        '[project]\nname = "yoao-rapidocr-fixture"\nversion = "1.2.0"\n'
+        'requires-python = ">=3.11"\ndependencies = []\n'
+        '[project.optional-dependencies]\ncpu = ["offline-helper-dep==0.2.1"]\n'
+        '[[tool.uv.index]]\nname = "fixture"\ndefault = true\n'
+        f'url = "{index}/simple"\n'
+        + (
+            '[build-system]\nrequires = ["fixture-backend==0.2.1"]\nbuild-backend = "fixture_backend"\n'
+            if build
+            else ""
+        ),
+        encoding="utf-8",
+    )
+    for key in (
+        "UV_INDEX",
+        "UV_DEFAULT_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_OFFLINE",
+        "UV_NO_INDEX",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("UV_CACHE_DIR", str(pkg_dir.parent / "lock-cache"))
+    subprocess.run(
+        ["uv", "lock", "--no-python-downloads", "--no-build"],
+        cwd=pkg_dir,
+        check=True,
+        capture_output=True,
+        timeout=15,
+    )
+    for file in (project, pkg_dir / "uv.lock"):
+        text = file.read_text(encoding="utf-8").replace(
+            index, "https://fixtures.invalid"
+        )
+        file.write_text(text, encoding="utf-8")
 
 
 def _create_official_uv_plugin_fixture(
@@ -230,9 +305,9 @@ def _create_official_uv_plugin_fixture(
         "HTTPServer(('127.0.0.1', port), Handler).serve_forever()\n"
     )
     (pkg_dir / "serve_custom_entry.py").write_text(server_code, encoding="utf-8")
-    (pkg_dir / "requirements.lock").write_text(
-        "# Pinned offline lockfile (stdlib-only test fixture)\n",
-        encoding="utf-8",
+    (pkg_dir / "serve_custom_entry.py").chmod(0o755)
+    (pkg_dir / "cuda.py").write_text(
+        "raise SystemExit('wrong device')\n", encoding="utf-8"
     )
 
     weight_bytes = b"redistributable-det-weights-payload-v2"
@@ -259,6 +334,22 @@ def _create_official_uv_plugin_fixture(
         },
         "extension": {
             "execution_mode": "uv_venv",
+            "runtime_targets": [
+                {
+                    "execution_mode": "uv_venv",
+                    "arch": arch,
+                    "device": selected,
+                    "entrypoint": [
+                        "python",
+                        "serve_custom_entry.py" if selected == "cpu" else "cuda.py",
+                    ],
+                    "gpu_memory_mb": 2048 if selected == "cuda" else 0,
+                    "extras": ["cpu"] if selected == "cpu" else [],
+                    "system_dependencies": ["libc"],
+                }
+                for arch in ("amd64", "arm64")
+                for selected in ("cuda", "cpu")
+            ],
             "compute": {
                 "device": device,
                 "gpu_memory_mb": 2048 if device == "cuda" else 0,
@@ -472,21 +563,8 @@ async def test_shared_target_resolution_pins_target_arch_and_never_swallows_erro
                 http_client=oci_client,
             )
 
-        with pytest.raises(ImageResolveError, match="不支持交付方式 container"):
-            await resolve_plugin_delivery_target(
-                plugin_id="rapidocr",
-                execution_mode="container",
-                image_ref="ghcr.io/yoao-labs/rapidocr:cpu",
-                device="cpu",
-                target_arch="arm64",
-                host_port=18108,
-                online_nodes=[{"allowed_image_hosts": ["ghcr.io"]}],
-                catalog_cache_dir=tmp_path / "empty-catalog",
-                oci_http_client=oci_client,
-            )
-
         plan = await resolve_plugin_delivery_target(
-            plugin_id="custom-rapidocr",
+            plugin_id="rapidocr",
             execution_mode="container",
             image_ref="ghcr.io/yoao-labs/rapidocr:cpu",
             device="cpu",
@@ -514,6 +592,18 @@ async def test_shared_target_resolution_pins_target_arch_and_never_swallows_erro
             execution_mode="uv_venv",
             uv_entrypoint=None,
         )
+
+
+def _mutate_disk_tar(src_tar: Path, dst_tar: Path, mutator) -> Path:
+    with tarfile.open(src_tar, "r:gz") as src, tarfile.open(dst_tar, "w:gz") as dst:
+        for member in src:
+            raw = src.extractfile(member).read() if member.isfile() else b""
+            action = mutator(member, raw)
+            if action is not None:
+                new_member, new_raw = action
+                new_member.size = len(new_raw)
+                dst.addfile(new_member, fileobj=io.BytesIO(new_raw))
+    return dst_tar
 
 
 def test_disk_bundle_verifies_arch_missing_tampered_license_symlinks_escapes_and_secrets(
@@ -617,27 +707,6 @@ def test_disk_bundle_verifies_arch_missing_tampered_license_symlinks_escapes_and
 
     with pytest.raises(OfflineBundleError, match="目标架构不匹配"):
         verify_offline_bundle_tar_gz_path(out_bundle, expected_arch="arm64")
-
-    def _mutate_disk_tar(src_tar: Path, dst_tar: Path, mutator) -> Path:
-        stage = tmp_path / f"mut-{uuid4().hex[:8]}"
-        stage.mkdir()
-        with (
-            tarfile.open(name=str(src_tar), mode="r:gz") as src,
-            tarfile.open(name=str(dst_tar), mode="w:gz") as dst,
-        ):
-            for idx, member in enumerate(src.getmembers()):
-                raw = src.extractfile(member).read() if member.isfile() else b""
-                action = mutator(member, raw)
-                if action is None:
-                    continue
-                new_member, new_raw = action
-                tmp_member_file = stage / f"m-{idx}"
-                tmp_member_file.write_bytes(new_raw)
-                new_member.size = len(new_raw)
-                with tmp_member_file.open("rb") as fh:
-                    dst.addfile(new_member, fileobj=fh)
-        shutil.rmtree(stage, ignore_errors=True)
-        return dst_tar
 
     missing_tar = _mutate_disk_tar(
         out_bundle,
@@ -948,6 +1017,7 @@ async def _async_return(value):
 @pytest.mark.asyncio
 async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boots_offline(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     if not shutil.which("uv"):
         pytest.skip("uv CLI not installed in test environment")
@@ -974,12 +1044,16 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
     host_arch = "arm64" if os.uname().machine in {"aarch64", "arm64"} else "amd64"
     free_port = _find_free_tcp_port()
 
-    with _serve_pep503_wheel_index(built_wheel_path, built_wheel_sha) as idx_base:
-        (pkg_dir / "requirements.lock").write_text(
-            f"--index-url {idx_base}/simple\n"
-            f"offline-helper-dep==0.2.1 --hash=sha256:{built_wheel_sha}\n",
-            encoding="utf-8",
-        )
+    backend = _build_pure_python_wheel(
+        wheel_repo_dir,
+        dist_name="fixture_backend",
+        module_source=_OFFLINE_BACKEND,
+    )
+    with _serve_pep503_wheel_index(
+        (built_wheel_path, built_wheel_sha), backend
+    ) as idx_base:
+        _lock_uv_fixture(pkg_dir, idx_base, monkeypatch, build=True)
+        monkeypatch.setattr(settings, "plugin_security_profile", "strict")
 
         plan = await resolve_plugin_delivery_target(
             plugin_id="rapidocr",
@@ -987,7 +1061,7 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
             device="cpu",
             target_arch=host_arch,
             host_port=free_port,
-            uv_package_dir="rapidocr",
+            uv_source_dir="rapidocr",
             weights=[
                 BundleWeightSpec(
                     path="models/det.onnx",
@@ -1018,6 +1092,10 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
         )
 
         assert plan["uv_entrypoint"] == ["python", "serve_custom_entry.py"]
+        assert plan["selected_extras"] == ["cpu"]
+        assert "--extra cpu" in plan["uv_command"]
+        assert plan["system_dependencies"] == ["libc"]
+        assert plan["source_tree_sha256"] == compute_source_tree_sha256(pkg_dir)
         assert "serve_custom_entry.py" in (plan["uv_command"] or "")
         assert "python -m server" not in (plan["uv_command"] or "")
         assert plan["complete"] is False
@@ -1043,10 +1121,33 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
             deployment="local",
             runner_id="runner-uv",
             allowed_build_roots=[build_root],
+            wheel_search_dirs=[wheel_repo_dir],
             temp_root=runner_tmp,
         )
         assert completed["status"] == "succeeded"
         assert list(runner_tmp.iterdir()) == []
+
+        export_store.create_job(
+            plan=plan,
+            deployment="local",
+            runner_id="runner-uv",
+            acknowledge_restricted_weights=True,
+        )
+        drifted = transport.claim_next(deployment="local", runner_id="runner-uv")
+        entry = pkg_dir / "serve_custom_entry.py"
+        original = entry.read_bytes()
+        entry.write_bytes(original + b"# changed since preflight\n")
+        with pytest.raises(OfflineBundleError, match="摘要"):
+            execute_offline_bundle_export_job(
+                drifted,
+                transport=transport,
+                deployment="local",
+                runner_id="runner-uv",
+                allowed_build_roots=[build_root],
+                wheel_search_dirs=[wheel_repo_dir],
+                temp_root=runner_tmp,
+            )
+        entry.write_bytes(original)
 
     _, archive_path = export_store.archive_path_for_download(job["id"])
     verified = verify_offline_bundle_tar_gz_path(archive_path, expected_arch=host_arch)
@@ -1062,6 +1163,86 @@ async def test_real_airgapped_uv_venv_bundle_verifies_restricted_weights_and_boo
     assert wheel_rel in included_paths
     assert included_paths[wheel_rel]["sha256"] == built_wheel_sha
     assert included_paths[wheel_rel]["license"] == "BSD-3-Clause"
+
+    assert included_paths[f"wheels/{backend[0].name}"]["sha256"] == backend[1]
+    target = TargetMachineSpec(
+        os="linux", arch=host_arch, device="cpu", execution_mode="uv_venv"
+    )
+    unpacked = tmp_path / "verified"
+    snapshot = verify_and_extract_offline_uv_source_bundle(
+        archive_path,
+        unpacked,
+        target=target,
+        expected_archive_sha256=completed["archive_sha256"],
+    )
+    assert snapshot["selected_extras"] == ["cpu"]
+    assert (
+        verified["runtime_prerequisites"]["python_runtime"]["target_python_version"]
+        == snapshot["target_python_version"]
+    )
+    assert snapshot["local_source"] == {
+        "path": str(unpacked / "package"),
+        "source_tree_sha256": compute_source_tree_sha256(pkg_dir),
+        "offline_bundle_sha256": completed["archive_sha256"],
+    }
+    assert (unpacked / "package" / "serve_custom_entry.py").stat().st_mode & 0o111
+    assert (Path(snapshot["wheels_dir"]) / backend[0].name).is_file()
+    with pytest.raises(OfflineBundleError, match="归档摘要"):
+        verify_and_extract_offline_uv_source_bundle(
+            archive_path,
+            tmp_path / "replaced",
+            target=target,
+            expected_archive_sha256="0" * 64,
+        )
+    assert not (tmp_path / "replaced").exists()
+    with pytest.raises(OfflineBundleError, match="设备"):
+        verify_and_extract_offline_uv_source_bundle(
+            archive_path,
+            tmp_path / "cuda",
+            target=TargetMachineSpec(arch=host_arch, device="cuda"),
+        )
+    assert not (tmp_path / "cuda").exists()
+    with pytest.raises(OfflineBundleError, match="全新私有目录"):
+        verify_and_extract_offline_uv_source_bundle(
+            archive_path, unpacked, target=target
+        )
+
+    def flip_mode(member, raw):
+        if member.name == "package/serve_custom_entry.py":
+            member.mode = 0o644
+        return member, raw
+
+    changed = _mutate_disk_tar(
+        archive_path, tmp_path / "mode-changed.tar.gz", flip_mode
+    )
+    with pytest.raises(OfflineBundleError, match="source_tree_sha256"):
+        verify_and_extract_offline_uv_source_bundle(
+            changed, tmp_path / "tampered", target=target
+        )
+    assert not (tmp_path / "tampered").exists()
+
+    for key, invalid, message in (
+        ("selected_extras", [], "extras"),
+        ("uv_lockfile_sha256", "0" * 64, "uv.lock"),
+        ("source_tree_sha256", None, "source_tree_sha256"),
+        ("plugin_version", "9.0.0", "版本"),
+    ):
+        forged = json.dumps({**verified, key: invalid}).encode()
+        forged_digest = hashlib.sha256(forged).hexdigest()
+
+        def forge(member, raw):
+            if member.name == "bundle-manifest.json":
+                raw = forged
+            elif member.name == "SHA256SUMS":
+                raw = forged_digest.encode() + raw[64:]
+            return member, raw
+
+        changed = _mutate_disk_tar(archive_path, tmp_path / f"{key}.tar.gz", forge)
+        with pytest.raises(OfflineBundleError, match=message):
+            verify_and_extract_offline_uv_source_bundle(
+                changed, tmp_path / key, target=target
+            )
+        assert not (tmp_path / key).exists()
 
     airgapped_host_dir = tmp_path / "airgapped-target"
     airgapped_host_dir.mkdir()
@@ -1184,42 +1365,6 @@ async def test_uv_lock_wheel_download_and_split_api_runner_directory_lookup(
     catalog_dir.mkdir()
     monkeypatch.setattr(settings, "plugin_catalog_cache_dir", str(catalog_dir))
 
-    raw_catalog_manifest = json.dumps(
-        {
-            "plugin_id": "yoao.rapidocr",
-            "version": "1.2.0",
-            "license": "Apache-2.0",
-            "entrypoint": ["python", "serve_custom_entry.py"],
-            "weights": [
-                {
-                    "path": "models/det.onnx",
-                    "license": "Apache-2.0",
-                    "redistributable": True,
-                }
-            ],
-        }
-    )
-    (catalog_dir / "official-catalog.json").write_text(
-        json.dumps(
-            {
-                "source_repo": "YOAO-Labs/YOAO-Plugins",
-                "ref": "main",
-                "items": [
-                    {
-                        "catalog_id": "yoao.rapidocr",
-                        "version": "1.2.0",
-                        "license": "Apache-2.0",
-                        "source_tier": "official",
-                        "repo_path": "plugins/inference/rapidocr",
-                        "raw_manifest_json": raw_catalog_manifest,
-                        "match_plugin_ids": ["yoao.rapidocr", "rapidocr"],
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-
     wheel_dir = tmp_path / "uv-lock-wheels"
     built_whl, built_sha = _build_pure_python_wheel(wheel_dir)
 
@@ -1230,13 +1375,6 @@ async def test_uv_lock_wheel_download_and_split_api_runner_directory_lookup(
         plugin_id="yoao.rapidocr",
         require_helper_dep=True,
     )
-    (pkg_dir / "requirements.lock").unlink(missing_ok=True)
-    (pkg_dir / "pyproject.toml").write_text(
-        '[project]\nname = "yoao-rapidocr-fixture"\nversion = "1.2.0"\n'
-        'requires-python = ">=3.11"\ndependencies = ["offline-helper-dep==0.2.1"]\n',
-        encoding="utf-8",
-    )
-
     deploy_store = PluginDeployJobStore(ops_dir)
     unmounted_api_view_root = tmp_path / "unmounted-on-api-container"
     _write_runner_heartbeat(
@@ -1266,23 +1404,70 @@ async def test_uv_lock_wheel_download_and_split_api_runner_directory_lookup(
     from fastapi.testclient import TestClient
 
     host_arch = "arm64" if os.uname().machine in {"aarch64", "arm64"} else "amd64"
-    with _serve_pep503_wheel_index(built_whl, built_sha) as idx_base:
-        whl_url = f"{idx_base}/files/{built_whl.name}"
-        (pkg_dir / "uv.lock").write_text(
-            'version = 1\nrequires-python = ">=3.11"\n\n'
-            "[[package]]\n"
-            'name = "offline-helper-dep"\n'
-            'version = "0.2.1"\n'
-            f'source = {{ registry = "{idx_base}/simple" }}\n'
-            f'wheels = [{{ url = "{whl_url}", hash = "sha256:{built_sha}", size = {built_whl.stat().st_size} }}]\n\n'
-            "[[package]]\n"
-            'name = "yoao-rapidocr-fixture"\n'
-            'version = "1.2.0"\n'
-            'source = { virtual = "." }\n'
-            'dependencies = [{ name = "offline-helper-dep" }]\n',
-            encoding="utf-8",
+    with _serve_pep503_wheel_index((built_whl, built_sha)) as idx_base:
+        _lock_uv_fixture(pkg_dir, idx_base, monkeypatch)
+        from app.services.plugin_catalog_sync import (
+            PluginCatalogCacheStore,
+            RemoteCatalogPluginItemOut,
+            RemotePluginCatalogResponse,
         )
 
+        commit = "b" * 40
+        lock = hashlib.sha256((pkg_dir / "uv.lock").read_bytes()).hexdigest()
+        tree = compute_source_tree_sha256(pkg_dir)
+        item = RemoteCatalogPluginItemOut(
+            catalog_id="yoao.rapidocr",
+            category="inference",
+            extension_point="inference",
+            scope_tier="project",
+            display_name="RapidOCR",
+            version="1.2.0",
+            publisher="YOAO Labs",
+            license="Apache-2.0",
+            summary="RapidOCR",
+            capabilities=["inference", "ocr"],
+            homepage="https://github.com/YOAO-Labs/YOAO-Plugins",
+            source_url="https://github.com/YOAO-Labs/YOAO-Plugins",
+            repo_path="plugins/inference/rapidocr",
+            commit_sha=commit,
+            content_hash="a" * 64,
+            source_tree_sha256=tree,
+            raw_manifest_json=(pkg_dir / "manifest.json").read_text(encoding="utf-8"),
+            match_plugin_ids=["yoao.rapidocr", "rapidocr"],
+            lockfile="uv.lock",
+            lockfile_sha256=lock,
+            python_version=">=3.11",
+            target_artifacts=[
+                {
+                    "execution_mode": "uv_venv",
+                    "arch": host_arch,
+                    "device": "cpu",
+                    "lockfile": "uv.lock",
+                    "lockfile_sha256": lock,
+                    "entrypoint": ["python", "serve_custom_entry.py"],
+                    "extras": ["cpu"],
+                    "system_dependencies": ["libc"],
+                    "weights": [
+                        {
+                            "id": "det",
+                            "path": "models/det.onnx",
+                            "sha256": weight_sha,
+                            "size_bytes": _weight_file.stat().st_size,
+                            "license": "Apache-2.0",
+                            "redistributable": True,
+                        }
+                    ],
+                }
+            ],
+        )
+        PluginCatalogCacheStore(catalog_dir)._write_atomic(
+            RemotePluginCatalogResponse(
+                source_repo="YOAO-Labs/YOAO-Plugins",
+                ref="main",
+                commit_sha=commit,
+                items=[item],
+            )
+        )
         with TestClient(app) as sync_client:
             plan_resp = sync_client.post(
                 "/api/v1/admin/plugin-bundles/manual-plan",
@@ -1296,6 +1481,8 @@ async def test_uv_lock_wheel_download_and_split_api_runner_directory_lookup(
             )
             assert plan_resp.status_code == 200, plan_resp.text
             assert "serve_custom_entry.py" in (plan_resp.json()["uv_command"] or "")
+            assert plan_resp.json()["source_tree_sha256"] == tree
+            assert plan_resp.json()["selected_extras"] == ["cpu"]
 
             export_resp = sync_client.post(
                 "/api/v1/admin/plugin-bundles/exports",
@@ -1325,6 +1512,22 @@ async def test_uv_lock_wheel_download_and_split_api_runner_directory_lookup(
                 allowed_image_hosts=[],
                 allowed_build_roots=[str(host_runner_root)],
                 state_root=tmp_path / "split-runner-state",
+            )
+
+            def respond(request: httpx.Request) -> httpx.Response:
+                assert (
+                    str(request.url)
+                    == f"https://fixtures.invalid/files/{built_whl.name}"
+                )
+                return httpx.Response(200, content=built_whl.read_bytes())
+
+            real_client = httpx.Client
+            monkeypatch.setattr(
+                plugin_bundle_exporter.httpx,
+                "Client",
+                lambda **kwargs: real_client(
+                    transport=httpx.MockTransport(respond), **kwargs
+                ),
             )
             done_job = plugin_bundle_exporter.poll_and_execute_bundle_export_once(
                 fake_http_runner
@@ -1583,12 +1786,10 @@ def test_runner_failure_and_poll_helper_clean_up_all_temp_files(tmp_path: Path):
     assert hook_res["status"] == "succeeded"
 
 
-def test_official_uv_package_url_resumable_download_no_fallback_and_container_weight_cache_bundle(
+def test_container_weight_cache_bundle_enforces_authorization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R6: Official uv package_url+package_sha256 resumable download/verify without allowed_build_roots, no false no_change fallback, manifest-driven container weight cache ingest, and bundle auth/license enforcement."""
     import importlib.util
-    from http.server import ThreadingHTTPServer
 
     runner_spec = importlib.util.spec_from_file_location(
         "plugin_deployer_runner_r6",
@@ -1598,270 +1799,161 @@ def test_official_uv_package_url_resumable_download_no_fallback_and_container_we
     runner_mod = importlib.util.module_from_spec(runner_spec)
     runner_spec.loader.exec_module(runner_mod)
 
-    src_pkg = tmp_path / "pkg-src" / "libreyolo-uv"
-    src_pkg.mkdir(parents=True)
-    (src_pkg / "manifest.json").write_text(
+    ops_dir = tmp_path / "ops"
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700, exist_ok=True)
+    store = PluginDeployJobStore(ops_dir)
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18250],
+        allowed_build_roots=[],
+        runner_id="runner-r6",
+    )
+    reporter = runner_mod._JobProgressReporter(
+        runner.transport,
+        job={"id": "job-r6-1", "payload": {}},
+        deployment="local",
+        runner_id="runner-r6",
+    )
+
+    inst_a = str(uuid4())
+    inst_b = str(uuid4())
+    inst_dir = state_root / f"inst-{inst_a[:8]}"
+    data_dir = inst_dir / "data"
+    (data_dir / "models").mkdir(parents=True)
+    w_public_bytes = b"public-weight-data" * 32
+    w_public_sha = hashlib.sha256(w_public_bytes).hexdigest()
+    (data_dir / "models" / "det.onnx").write_bytes(w_public_bytes)
+
+    w_restricted_bytes = b"restricted-weight-data" * 32
+    w_restricted_sha = hashlib.sha256(w_restricted_bytes).hexdigest()
+    (data_dir / "models" / "pro.onnx").write_bytes(w_restricted_bytes)
+
+    stray_bytes = b"secret-not-in-manifest"
+    stray_sha = hashlib.sha256(stray_bytes).hexdigest()
+    (data_dir / "models" / "stray.bin").write_bytes(stray_bytes)
+
+    (data_dir / "pretrained-assets.json").write_text(
         json.dumps(
             {
-                "manifest_schema": "yoao-extension-manifest/v1",
-                "extension_point": "inference",
-                "plugin_id": "libreyolo",
-                "version": "1.2.0",
-                "protocol_version": "yoao-inference/v2",
-                "entrypoint": ["python", "-m", "app"],
+                "weights": [
+                    {
+                        "id": "det",
+                        "path": "models/det.onnx",
+                        "sha256": w_public_sha,
+                        "size_bytes": len(w_public_bytes),
+                        "license": "Apache-2.0",
+                        "redistributable": True,
+                    },
+                    {
+                        "id": "pro",
+                        "path": "models/pro.onnx",
+                        "sha256": w_restricted_sha,
+                        "size_bytes": len(w_restricted_bytes),
+                        "license": "AGPL-3.0",
+                        "redistributable": True,
+                        "auth_scope": "enterprise:weights",
+                    },
+                ]
             }
         ),
         encoding="utf-8",
     )
-    (src_pkg / "uv.lock").write_text("version = 1\n", encoding="utf-8")
-    (src_pkg / "app.py").write_text("print('ok')\n", encoding="utf-8")
 
-    archive_bytes_path = tmp_path / "libreyolo-1.2.0.tar.gz"
-    with tarfile.open(archive_bytes_path, "w:gz") as tf:
-        tf.add(src_pkg, arcname="libreyolo-uv")
-    archive_bytes = archive_bytes_path.read_bytes()
-    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+    ingested_cnt = runner._ingest_container_manifest_weights_into_cache(
+        inst_dir,
+        installation_id=inst_a,
+        payload={
+            "caller_auth_scopes": ["enterprise:weights"],
+            "accepted_licenses": ["AGPL-3.0"],
+        },
+        reporter=reporter,
+    )
+    assert ingested_cnt == 2
+    assert runner.artifact_cache.ref_count(w_public_sha) == 1
+    assert runner.artifact_cache.ref_count(w_restricted_sha) == 1
+    assert runner.artifact_cache.ref_count(stray_sha) == 0
 
-    bad_tar = tmp_path / "evil.tar.gz"
-    with tarfile.open(bad_tar, "w:gz") as tf:
-        info = tarfile.TarInfo(name="../escape.txt")
-        data = b"pwn"
-        info.size = len(data)
-        tf.addfile(info, __import__("io").BytesIO(data))
-    bad_tar_bytes = bad_tar.read_bytes()
-    bad_tar_sha = hashlib.sha256(bad_tar_bytes).hexdigest()
+    runner._ingest_container_manifest_weights_into_cache(
+        inst_dir,
+        installation_id=inst_b,
+        payload={
+            "caller_auth_scopes": ["enterprise:weights"],
+            "accepted_licenses": ["AGPL-3.0"],
+        },
+        reporter=reporter,
+    )
+    assert runner.artifact_cache.ref_count(w_public_sha) == 2
 
-    range_headers_seen: list[str] = []
-
-    class _PkgHandler(BaseHTTPRequestHandler):
-        def log_message(self, format, *args):
-            return
-
-        def do_GET(self):
-            payload = archive_bytes if self.path == "/pkg.tar.gz" else bad_tar_bytes
-            rng = self.headers.get("Range")
-            if rng and rng.startswith("bytes="):
-                range_headers_seen.append(rng)
-                start = int(rng.split("=", 1)[1].split("-", 1)[0])
-                chunk = payload[start:]
-                self.send_response(206)
-                self.send_header(
-                    "Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}"
-                )
-                self.send_header("Content-Length", str(len(chunk)))
-                self.end_headers()
-                self.wfile.write(chunk)
-                return
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), _PkgHandler)
-    port = srv.server_address[1]
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    try:
-        ops_dir = tmp_path / "ops"
-        state_root = tmp_path / "state"
-        state_root.mkdir(mode=0o700, exist_ok=True)
-        store = PluginDeployJobStore(ops_dir)
-        runner = runner_mod.PluginDeployerRunner(
-            deployment="local",
-            api_url="http://127.0.0.1:8000",
-            store=store,
-            state_root=state_root,
-            allowed_image_hosts=["ghcr.io"],
-            docker_network="yoao-plugins",
-            allowed_ports=[18250],
-            allowed_build_roots=[],
-            runner_id="runner-r6",
-        )
-        reporter = runner_mod._JobProgressReporter(
-            runner.transport,
-            job={"id": "job-r6-1", "payload": {}},
-            deployment="local",
-            runner_id="runner-r6",
-        )
-
-        uv_pkg_cache = state_root / "artifact-cache" / "uv-packages"
-        uv_pkg_cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-        part_file = uv_pkg_cache / f"{archive_sha}.archive.part"
-        part_file.write_bytes(archive_bytes[:16])
-
-        pkg_dir, roots, arc_path = runner._resolve_uv_package_directory(
-            package_path_raw="",
-            package_url=f"http://127.0.0.1:{port}/pkg.tar.gz",
-            package_sha256=archive_sha,
-            reporter=reporter,
-        )
-        assert range_headers_seen == ["bytes=16-"]
-        assert pkg_dir.is_dir() and (pkg_dir / "manifest.json").is_file()
-        assert arc_path is not None and arc_path.is_file()
-        assert roots
-
-        wrong_sha = "0" * 64
-        with pytest.raises(runner_mod.DeployerRunnerError, match="SHA-256"):
-            runner._resolve_uv_package_directory(
-                package_path_raw="",
-                package_url=f"http://127.0.0.1:{port}/pkg.tar.gz",
-                package_sha256=wrong_sha,
-                reporter=reporter,
+    export_store = OfflineBundleExportStore(ops_dir)
+    pinned_img = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
+    plan_public = build_manual_install_plan(
+        plugin_id="rapidocr",
+        image_ref=pinned_img,
+        execution_mode="container",
+        target_arch="amd64",
+        weights=[
+            BundleWeightSpec(
+                path="models/det.onnx",
+                sha256=w_public_sha,
+                size_bytes=len(w_public_bytes),
+                license="Apache-2.0",
+                redistributable=True,
             )
-        assert not (uv_pkg_cache / f"{wrong_sha}.archive.part").exists()
+        ],
+    )
+    pub_job = export_store.create_job(
+        plan=plan_public,
+        deployment="local",
+        runner_id="runner-r6",
+        acknowledge_restricted_weights=False,
+    )
+    monkeypatch.setattr(
+        plugin_bundle_exporter,
+        "_export_container_image_archive",
+        lambda **kwargs: kwargs["output_image_tar"].write_bytes(b"oci-tar-bytes"),
+    )
+    pub_res = plugin_bundle_exporter.poll_and_execute_bundle_export_once(runner)
+    assert (
+        pub_res is not None
+        and pub_res["id"] == pub_job["id"]
+        and pub_res["status"] == "succeeded"
+    )
 
-        with pytest.raises(runner_mod.DeployerRunnerError, match="越界路径"):
-            runner._resolve_uv_package_directory(
-                package_path_raw="",
-                package_url=f"http://127.0.0.1:{port}/evil.tar.gz",
-                package_sha256=bad_tar_sha,
-                reporter=reporter,
+    plan_restricted = build_manual_install_plan(
+        plugin_id="rapidocr",
+        image_ref=pinned_img,
+        execution_mode="container",
+        target_arch="amd64",
+        weights=[
+            BundleWeightSpec(
+                path="models/pro.onnx",
+                sha256=w_restricted_sha,
+                size_bytes=len(w_restricted_bytes),
+                license="AGPL-3.0",
+                redistributable=True,
+                auth_scope="enterprise:weights",
             )
+        ],
+    )
+    res_job = export_store.create_job(
+        plan=plan_restricted,
+        deployment="local",
+        runner_id="runner-r6",
+        acknowledge_restricted_weights=False,
+    )
+    with pytest.raises(OfflineBundleError, match="授权范围|许可"):
+        plugin_bundle_exporter.poll_and_execute_bundle_export_once(runner)
+    assert export_store.get_job(res_job["id"])["status"] == "failed"
 
-        with pytest.raises(runner_mod.DeployerRunnerError, match="缺少官方插件包来源"):
-            runner._resolve_uv_package_directory(
-                package_path_raw="",
-                package_url="",
-                package_sha256="",
-                reporter=reporter,
-            )
-
-        inst_a = str(uuid4())
-        inst_b = str(uuid4())
-        inst_dir = state_root / f"inst-{inst_a[:8]}"
-        data_dir = inst_dir / "data"
-        (data_dir / "models").mkdir(parents=True)
-        w_public_bytes = b"public-weight-data" * 32
-        w_public_sha = hashlib.sha256(w_public_bytes).hexdigest()
-        (data_dir / "models" / "det.onnx").write_bytes(w_public_bytes)
-
-        w_restricted_bytes = b"restricted-weight-data" * 32
-        w_restricted_sha = hashlib.sha256(w_restricted_bytes).hexdigest()
-        (data_dir / "models" / "pro.onnx").write_bytes(w_restricted_bytes)
-
-        stray_bytes = b"secret-not-in-manifest"
-        stray_sha = hashlib.sha256(stray_bytes).hexdigest()
-        (data_dir / "models" / "stray.bin").write_bytes(stray_bytes)
-
-        (data_dir / "pretrained-assets.json").write_text(
-            json.dumps(
-                {
-                    "weights": [
-                        {
-                            "id": "det",
-                            "path": "models/det.onnx",
-                            "sha256": w_public_sha,
-                            "size_bytes": len(w_public_bytes),
-                            "license": "Apache-2.0",
-                            "redistributable": True,
-                        },
-                        {
-                            "id": "pro",
-                            "path": "models/pro.onnx",
-                            "sha256": w_restricted_sha,
-                            "size_bytes": len(w_restricted_bytes),
-                            "license": "AGPL-3.0",
-                            "redistributable": True,
-                            "auth_scope": "enterprise:weights",
-                        },
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-
-        ingested_cnt = runner._ingest_container_manifest_weights_into_cache(
-            inst_dir,
-            installation_id=inst_a,
-            payload={
-                "caller_auth_scopes": ["enterprise:weights"],
-                "accepted_licenses": ["AGPL-3.0"],
-            },
-            reporter=reporter,
-        )
-        assert ingested_cnt == 2
-        assert runner.artifact_cache.ref_count(w_public_sha) == 1
-        assert runner.artifact_cache.ref_count(w_restricted_sha) == 1
-        assert runner.artifact_cache.ref_count(stray_sha) == 0
-
-        runner._ingest_container_manifest_weights_into_cache(
-            inst_dir,
-            installation_id=inst_b,
-            payload={
-                "caller_auth_scopes": ["enterprise:weights"],
-                "accepted_licenses": ["AGPL-3.0"],
-            },
-            reporter=reporter,
-        )
-        assert runner.artifact_cache.ref_count(w_public_sha) == 2
-
-        export_store = OfflineBundleExportStore(ops_dir)
-        pinned_img = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
-        plan_public = build_manual_install_plan(
-            plugin_id="rapidocr",
-            image_ref=pinned_img,
-            execution_mode="container",
-            target_arch="amd64",
-            weights=[
-                BundleWeightSpec(
-                    path="models/det.onnx",
-                    sha256=w_public_sha,
-                    size_bytes=len(w_public_bytes),
-                    license="Apache-2.0",
-                    redistributable=True,
-                )
-            ],
-        )
-        pub_job = export_store.create_job(
-            plan=plan_public,
-            deployment="local",
-            runner_id="runner-r6",
-            acknowledge_restricted_weights=False,
-        )
-        monkeypatch.setattr(
-            plugin_bundle_exporter,
-            "_export_container_image_archive",
-            lambda **kwargs: kwargs["output_image_tar"].write_bytes(b"oci-tar-bytes"),
-        )
-        pub_res = plugin_bundle_exporter.poll_and_execute_bundle_export_once(runner)
-        assert (
-            pub_res is not None
-            and pub_res["id"] == pub_job["id"]
-            and pub_res["status"] == "succeeded"
-        )
-
-        plan_restricted = build_manual_install_plan(
-            plugin_id="rapidocr",
-            image_ref=pinned_img,
-            execution_mode="container",
-            target_arch="amd64",
-            weights=[
-                BundleWeightSpec(
-                    path="models/pro.onnx",
-                    sha256=w_restricted_sha,
-                    size_bytes=len(w_restricted_bytes),
-                    license="AGPL-3.0",
-                    redistributable=True,
-                    auth_scope="enterprise:weights",
-                )
-            ],
-        )
-        res_job = export_store.create_job(
-            plan=plan_restricted,
-            deployment="local",
-            runner_id="runner-r6",
-            acknowledge_restricted_weights=False,
-        )
-        with pytest.raises(OfflineBundleError, match="授权范围|许可"):
-            plugin_bundle_exporter.poll_and_execute_bundle_export_once(runner)
-        assert export_store.get_job(res_job["id"])["status"] == "failed"
-
-        c1 = runner.artifact_cache.release_owner_refs(f"installation:{inst_a}")
-        assert w_public_sha in c1.retained_digests
-        assert runner.artifact_cache.blob_path(w_public_sha).is_file()
-        c2 = runner.artifact_cache.release_owner_refs(f"installation:{inst_b}")
-        assert w_public_sha in c2.deleted_digests
-        assert not runner.artifact_cache.blob_path(w_public_sha).exists()
-    finally:
-        srv.shutdown()
-        srv.server_close()
+    c1 = runner.artifact_cache.release_owner_refs(f"installation:{inst_a}")
+    assert w_public_sha in c1.retained_digests
+    assert runner.artifact_cache.blob_path(w_public_sha).is_file()
+    c2 = runner.artifact_cache.release_owner_refs(f"installation:{inst_b}")
+    assert w_public_sha in c2.deleted_digests
+    assert not runner.artifact_cache.blob_path(w_public_sha).exists()

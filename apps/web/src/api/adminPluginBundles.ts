@@ -40,7 +40,7 @@ export interface ManualBundlePlanIn {
   target_python_version?: string | null;
   host_port?: number;
   container_port?: number;
-  uv_package_dir?: string | null;
+  uv_source_dir?: string | null;
   uv_entrypoint?: string[] | null;
   uv_lockfile_name?: string | null;
   uv_lockfile_sha256?: string | null;
@@ -84,7 +84,14 @@ export interface BundleRuntimePrerequisitesOut {
   network_access_required: boolean;
 }
 
-export interface ManualBundlePlanOut {
+interface BundleSourceDetails {
+  source_tree_sha256?: string | null;
+  target_python_version?: string | null;
+  selected_extras: string[];
+  system_dependencies: string[];
+}
+
+export interface ManualBundlePlanOut extends BundleSourceDetails {
   plugin_id: string;
   plugin_version?: string | null;
   plugin_license: string;
@@ -94,7 +101,7 @@ export interface ManualBundlePlanOut {
   target_arch: BundleTargetArch;
   host_port: number;
   container_port: number;
-  uv_package_dir: string;
+  uv_source_dir: string;
   uv_entrypoint?: string[] | null;
   uv_lockfile_name?: string | null;
   uv_lockfile_sha256?: string | null;
@@ -119,7 +126,7 @@ export interface BundleIncludedFileOut {
   license: string;
 }
 
-export interface BundleManifestOut {
+export interface BundleManifestOut extends BundleSourceDetails {
   schema_version: number;
   plugin_id: string;
   plugin_version?: string | null;

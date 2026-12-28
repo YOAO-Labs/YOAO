@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 import errno
 import hashlib
 import ipaddress
@@ -514,12 +514,12 @@ class TargetArtifactSpec:
     execution_mode: str = "container"
     python_version: str | None = None
     artifact: str | None = None
-    package_url: str | None = None
-    package_sha256: str | None = None
     lockfile: str | None = None
     lockfile_sha256: str | None = None
     entrypoint: tuple[str, ...] | None = None
     weights: tuple[WeightArtifactSpec, ...] = ()
+    extras: tuple[str, ...] = ()
+    system_dependencies: tuple[str, ...] = ()
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> TargetArtifactSpec:
@@ -541,8 +541,21 @@ class TargetArtifactSpec:
                     weights.append(item)
                 elif isinstance(item, Mapping) and item.get("sha256"):
                     weights.append(WeightArtifactSpec.from_mapping(item))
+        raw_extras = data.get("extras") or ()
+        extras: tuple[str, ...] = (
+            tuple(str(tok).strip() for tok in raw_extras if str(tok).strip())
+            if isinstance(raw_extras, Sequence)
+            and not isinstance(raw_extras, (str, bytes))
+            else ()
+        )
+        raw_sys_deps = data.get("system_dependencies") or ()
+        system_dependencies: tuple[str, ...] = (
+            tuple(str(tok).strip() for tok in raw_sys_deps if str(tok).strip())
+            if isinstance(raw_sys_deps, Sequence)
+            and not isinstance(raw_sys_deps, (str, bytes))
+            else ()
+        )
         lock_sha = data.get("lockfile_sha256")
-        pkg_sha = data.get("package_sha256")
         return cls(
             os=normalize_target_os(str(data.get("os") or "linux")),
             arch=normalize_target_arch(
@@ -563,17 +576,6 @@ class TargetArtifactSpec:
                 if isinstance(data.get("artifact"), str) and data["artifact"].strip()
                 else None
             ),
-            package_url=(
-                str(data["package_url"]).strip()
-                if isinstance(data.get("package_url"), str)
-                and data["package_url"].strip()
-                else None
-            ),
-            package_sha256=(
-                normalize_sha256(str(pkg_sha), label="package_sha256")
-                if isinstance(pkg_sha, str) and pkg_sha.strip()
-                else None
-            ),
             lockfile=(
                 str(data["lockfile"]).strip()
                 if isinstance(data.get("lockfile"), str) and data["lockfile"].strip()
@@ -586,6 +588,8 @@ class TargetArtifactSpec:
             ),
             entrypoint=entrypoint,
             weights=tuple(weights),
+            extras=extras,
+            system_dependencies=system_dependencies,
         )
 
     def summary_dict(self) -> dict[str, Any]:
@@ -605,14 +609,18 @@ class TargetArtifactSpec:
             "execution_mode": self.execution_mode,
             "python_version": self.python_version,
             "artifact": self.artifact,
-            "package_url": self.package_url,
-            "package_sha256": self.package_sha256,
             "lockfile": self.lockfile,
             "lockfile_sha256": self.lockfile_sha256,
             "entrypoint": list(self.entrypoint)
             if self.entrypoint is not None
             else None,
             "weights": [w.to_dict() for w in self.weights],
+            **({"extras": list(self.extras)} if self.extras else {}),
+            **(
+                {"system_dependencies": list(self.system_dependencies)}
+                if self.system_dependencies
+                else {}
+            ),
         }
 
 
@@ -622,7 +630,7 @@ def select_target_artifact(
     *,
     plugin_id: str,
 ) -> TargetArtifactSpec:
-    """Select the exact artifact matching target machine (os, arch, device, execution_mode, python)."""
+    """Match runtime targets; uv selects the project's Python independently of the host."""
     norm = target.normalized()
     specs: list[TargetArtifactSpec] = [
         item
@@ -687,7 +695,8 @@ def select_target_artifact(
     by_python = [
         s
         for s in by_device
-        if python_version_satisfies(norm.python_version, s.python_version)
+        if s.execution_mode == "uv_venv"
+        or python_version_satisfies(norm.python_version, s.python_version)
     ]
     if not by_python:
         req_list = ", ".join(sorted({s.python_version or "*" for s in by_device}))
@@ -1184,7 +1193,7 @@ class PluginArtifactCache:
         actual_size: int,
     ) -> None:
         digest = normalize_sha256(spec.sha256)
-        now = datetime.now(UTC).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         with self._lock_index():
             idx = self._read_index_unlocked()
             blobs = idx["blobs"]
@@ -1317,6 +1326,7 @@ class PluginArtifactCache:
         cancel_check: Callable[[], bool] | None = None,
         enforce_license_acceptance: bool = False,
         offline: bool = False,
+        bundle_data_dir: Path | None = None,
     ) -> list[MaterializedWeight]:
         """Ensure and hardlink/copy all verified weights into an installation's data dir."""
         resolved_data = Path(target_data_dir).expanduser().absolute()
@@ -1329,18 +1339,40 @@ class PluginArtifactCache:
             dest = resolved_data / rel
             if dest.resolve() != dest:
                 raise ArtifactCacheError(f"权重落盘路径不得使用符号链接：{rel}")
-            cached = self.ensure_weight(
-                spec,
-                owner_ref=owner_ref,
-                plugin_id=plugin_id,
-                plugin_version=plugin_version,
-                caller_auth_scopes=caller_auth_scopes,
-                accepted_licenses=accepted_licenses,
-                downloader=downloader,
-                cancel_check=cancel_check,
-                enforce_license_acceptance=enforce_license_acceptance,
-                offline=offline,
+            bundled = (
+                bundle_data_dir / rel
+                if offline and bundle_data_dir and spec.redistributable
+                else None
             )
+            if bundled is not None and bundled.is_file():
+                if bundled.resolve() != bundled:
+                    raise ArtifactIntegrityError(
+                        f"离线权重路径不得使用符号链接：{rel}",
+                        expected_sha256=spec.sha256,
+                    )
+                cached = self.ingest_verified_local_file(
+                    spec,
+                    bundled,
+                    owner_ref=owner_ref,
+                    plugin_id=plugin_id,
+                    plugin_version=plugin_version,
+                    caller_auth_scopes=caller_auth_scopes,
+                    accepted_licenses=accepted_licenses,
+                    enforce_license_acceptance=enforce_license_acceptance,
+                )
+            else:
+                cached = self.ensure_weight(
+                    spec,
+                    owner_ref=owner_ref,
+                    plugin_id=plugin_id,
+                    plugin_version=plugin_version,
+                    caller_auth_scopes=caller_auth_scopes,
+                    accepted_licenses=accepted_licenses,
+                    downloader=downloader,
+                    cancel_check=cancel_check,
+                    enforce_license_acceptance=enforce_license_acceptance,
+                    offline=offline,
+                )
             linked = dest.exists() and dest.samefile(cached.blob_path)
             if not linked:
                 dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -1400,17 +1432,20 @@ class PluginArtifactCache:
         st = src.lstat()
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             raise ArtifactIntegrityError(
-                f"权重源文件必须为普通文件且禁止符号链接：{src}"
+                f"权重源文件必须为普通文件且禁止符号链接：{src}",
+                expected_sha256=spec.sha256,
             )
         digest = normalize_sha256(spec.sha256, label=f"权重 {spec.path} sha256")
         actual_sha, actual_size = _hash_file_streaming(src, chunk_size=self._chunk_size)
-        if actual_sha != digest:
+        if actual_sha != digest or (
+            spec.size_bytes is not None and actual_size != spec.size_bytes
+        ):
             raise ArtifactIntegrityError(
-                f"本地权重 {spec.path} 摘要校验失败：期望 {digest}，实际 {actual_sha}"
-            )
-        if spec.size_bytes is not None and actual_size != spec.size_bytes:
-            raise ArtifactIntegrityError(
-                f"本地权重 {spec.path} 大小校验失败：期望 {spec.size_bytes}，实际 {actual_size}"
+                f"本地权重 {spec.path} 大小或 SHA-256 摘要校验失败",
+                expected_sha256=digest,
+                actual_sha256=actual_sha,
+                expected_size=spec.size_bytes,
+                actual_size=actual_size,
             )
 
         with self._lock_digest(digest):

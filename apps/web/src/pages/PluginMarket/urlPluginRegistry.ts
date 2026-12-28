@@ -691,7 +691,7 @@ ${networkPolicyZh}
 
 ## 角色协作流程
 
-1. **超级管理员**：在「部署与启动」完成容器部署或 HTTP 直连登记、凭据托管与实例启用。
+1. **超级管理员**：在「部署与启动」部署新实例或登记 HTTP 端点，托管凭据并启用实例。
 2. **项目管理员**：实例启用后，在项目设置、模型市场或训练队列中按需选用该插件能力。
 3. **项目成员**：在日常标注、预标注或通知订阅中直接使用已授权能力，无需接触底层主机凭据。
 `,
@@ -706,7 +706,7 @@ ${networkPolicyEn}
 
 ## Role Workflow
 
-1. **Super admin**: Deploy the container or register the direct HTTP endpoint, manage credentials, and enable the instance under **Deploy & Start**.
+1. **Super admin**: Under **Deploy & Start**, deploy a new instance or register an HTTP endpoint, manage credentials, and enable the instance.
 2. **Project admin**: Once enabled, bind and use this plugin's capabilities in project settings, Model Market, or training queues.
 3. **Project member**: Use authorized preannotation, labeling, or notification features directly without accessing host credentials.
 `,

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 import venv
+from zipfile import ZipFile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -53,13 +55,10 @@ from app.services.remote_compute_nodes import (
 import importlib.util
 
 OPS_DIR = Path(__file__).resolve().parents[3] / "scripts/ops"
-_SSH_SPEC = importlib.util.spec_from_file_location(
-    "plugin_ssh_deployer", OPS_DIR / "plugin_ssh_deployer.py"
-)
-assert _SSH_SPEC is not None and _SSH_SPEC.loader is not None
-plugin_ssh_deployer = importlib.util.module_from_spec(_SSH_SPEC)
-sys.modules["plugin_ssh_deployer"] = plugin_ssh_deployer
-_SSH_SPEC.loader.exec_module(plugin_ssh_deployer)
+if str(OPS_DIR) not in sys.path:
+    sys.path.insert(0, str(OPS_DIR))
+
+import plugin_ssh_deployer  # noqa: E402
 
 _RUNNER_SPEC = importlib.util.spec_from_file_location(
     "plugin_deployer_runner_ssh_test", OPS_DIR / "plugin-deployer-runner.py"
@@ -480,6 +479,25 @@ def test_strict_host_key_policy_rejects_changed_fingerprint() -> None:
     policy.missing_host_key(dummy_client, "192.168.1.50", key1)
     with pytest.raises(plugin_ssh_deployer.SshHostKeyMismatchError):
         policy.missing_host_key(dummy_client, "192.168.1.50", key2)
+
+
+def test_uv_preflight_compares_driver_and_toolkit_independently(tmp_path, monkeypatch):
+    for name, line in (
+        ("nvidia-smi", "Driver Version: 570.86  CUDA Version: 12.8"),
+        ("nvcc", "Cuda compilation tools, release 12.1, V12.1.105"),
+    ):
+        tool = tmp_path / name
+        tool.write_text(f"#!/bin/sh\necho '{line}'\n")
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert plugin_ssh_deployer.missing_uv_system_dependencies(
+        [
+            "cuda-driver>=12.8",
+            "cuda-toolkit>=12.1",
+            "cuda-toolkit>=12.2",
+            "cuda-driver>=12.10",
+        ]
+    ) == ["cuda-toolkit>=12.2", "cuda-driver>=12.10"]
 
 
 def test_remote_preflight_blocks_arch_mismatch_disk_port_and_missing_gpu_runtime() -> (
@@ -1022,118 +1040,96 @@ def test_runner_ssh_container_deploy_registers_real_installation_disconnects_and
     assert not (runner.state_root / "ssh-targets" / f"{inst_id}.json").exists()
 
 
+def _ssh_uv_project(root: Path, *, device: str = "cpu", planned: bool = False) -> Path:
+    source = root / "rapidocr"
+    source.mkdir(parents=True)
+    (source / "serve.py").write_text(
+        "import signal\nimport device_backend\nsignal.alarm(30)\nsignal.pause()\n"
+    )
+    manifest = _sample_oci_manifest_dict()
+    runtime = {
+        "execution_mode": "uv_venv",
+        "os": "linux",
+        "arch": "amd64",
+        "device": device,
+        "entrypoint": ["python", "serve.py", "--workers", "1"],
+        "extras": [device],
+        "gpu_memory_mb": 1024 if device == "cuda" else 0,
+        "capabilities": ["inference", "ocr", "managed_models"],
+        "managed_model_compatibility": [
+            {"runtime_device": device, "framework": "ocr", "format": None}
+        ],
+    }
+    if planned:
+        asset = {"path": "models/ocr.onnx", "size_bytes": 4, "sha256": "b" * 64}
+        runtime["weight_plan"] = {
+            "weights": [
+                {
+                    **asset,
+                    "id": "ocr",
+                    "license": "Apache-2.0",
+                    "redistributable": True,
+                    "auth_scope": "public",
+                    "source_url": "https://models.example.org/ocr.onnx",
+                }
+            ],
+            "selections": [
+                {
+                    "model_id": "rapidocr-ppv4",
+                    "variants": {"version": "v1"},
+                    "asset_free": False,
+                    "assets": [asset],
+                }
+            ],
+        }
+    manifest["extension"]["runtime_targets"] = [runtime]
+    (source / "manifest.json").write_text(json.dumps(manifest))
+    wheel = source / "device_backend-1.0-py3-none-any.whl"
+    info = "device_backend-1.0.dist-info"
+    with ZipFile(wheel, "w") as archive:
+        records = []
+        for path, body in {
+            "device_backend.py": f"DEVICE = {device!r}\n",
+            f"{info}/METADATA": "Metadata-Version: 2.1\nName: device-backend\nVersion: 1.0\n",
+            f"{info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        }.items():
+            archive.writestr(path, body)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(body.encode()).digest())
+            records.append(f"{path},sha256={digest.decode().rstrip('=')},{len(body)}\n")
+        archive.writestr(f"{info}/RECORD", "".join(records) + f"{info}/RECORD,,\n")
+    (source / "pyproject.toml").write_text(
+        '[project]\nname = "rapidocr"\nversion = "1.2.0"\nrequires-python = ">=3.10"\n'
+        f'[project.optional-dependencies]\n{device} = ["device-backend"]\n'
+        f'[tool.uv.sources]\ndevice-backend = {{path = "{wheel.name}"}}\n'
+    )
+    subprocess.run(
+        ["uv", "lock", "--offline", "--no-python-downloads"],
+        cwd=source,
+        env={"PATH": os.environ["PATH"], "HOME": str(root)},
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    return source
+
+
 def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional_return_probe(
     tmp_path: Path,
+    uv_ssh,
 ) -> None:
+    from yoao._plugin_uv import compute_source_tree_sha256
+
     store = PluginDeployJobStore(tmp_path / "queue")
     plugins_api = _FakePluginsApi()
     fp = f"SHA256:{'D' * 43}"
-    lock_sha = "e" * 64
-    ep_sha = "f" * 64
-    uv_manifest = _sample_oci_manifest_dict(
-        entrypoint=["serve_ocr.py", "--workers", "1"]
-    )
-    uv_manifest["extension"].pop("asset_manifest_sha256")
-    uv_manifest["extension"].update(
-        execution_mode="uv_venv", lockfile="uv.lock", lockfile_sha256=lock_sha
-    )
-
-    uv_remote: dict[str, object] = {
-        "venv_builds": 0,
-        "recorded_lock_sha": None,
-        "pid": 41001,
-        "pgid": 41001,
-        "start_ticks": "987654",
-        "alive": False,
-        "reused_pid_ticks": None,
-    }
-
-    def _uv_ssh_handler(cmd: str, client: _FakeSshClient) -> tuple[int, str, str]:
-        if cmd == "uname -sm":
-            return 0, "Linux x86_64\n", ""
-        if cmd.startswith("cat /proc/sys/kernel/random/boot_id"):
-            return 0, "boot-uv-1\n", ""
-        if "docker info --format" in cmd:
-            return 1, "", ""
-        if "command -v uv" in cmd:
-            return 0, "/usr/local/bin/uv\n", ""
-        if "df -Pm ." in cmd:
-            return 0, "40000\n", ""
-        if "nvidia-smi" in cmd:
-            return 1, "", ""
-        if "in_use=(c.connect_ex" in cmd:
-            return 1, "", ""
-        if "python3 -c" in cmd and "entrypoint_sha256" in cmd:
-            return (
-                0,
-                json.dumps(
-                    {
-                        "real_pkg": "/opt/yoao-plugins/rapidocr",
-                        "lock_name": "uv.lock",
-                        "lock_sha256": lock_sha,
-                        "entrypoint_sha256": ep_sha,
-                        "manifest": uv_manifest,
-                    }
-                )
-                + "\n",
-                "",
-            )
-        if "mkdir -p -m 0700" in cmd and "realpath" in cmd:
-            return 0, "/home/ubuntu/.local/share/yoao/plugins/instances/uv-inst\n", ""
-        if ".yoao-lock-sha256" in cmd and "cat " in cmd:
-            cur = uv_remote["recorded_lock_sha"]
-            return (0, f"{cur}\n", "") if cur else (0, "\n", "")
-        if "uv venv" in cmd:
-            uv_remote["venv_builds"] = int(uv_remote["venv_builds"]) + 1  # type: ignore[arg-type]
-            uv_remote["recorded_lock_sha"] = lock_sha
-            return 0, "built\n", ""
-        if "test -x " in cmd:
-            return 0, "", ""
-        if "start_new_session=True" in cmd:
-            assert "python -m server" not in cmd
-            next_pid = int(uv_remote["pid"]) + 1  # type: ignore[arg-type]
-            uv_remote["pid"] = next_pid
-            uv_remote["pgid"] = next_pid
-            uv_remote["start_ticks"] = str(int(str(uv_remote["start_ticks"])) + 100)
-            uv_remote["alive"] = True
-            return (
-                0,
-                json.dumps(
-                    {
-                        "pid": next_pid,
-                        "pgid": next_pid,
-                        "start_ticks": uv_remote["start_ticks"],
-                        "host_boot_id": "boot-uv-1",
-                    }
-                )
-                + "\n",
-                "",
-            )
-        if "scan_tree" in cmd:
-            if uv_remote["reused_pid_ticks"] is not None:
-                return (
-                    1,
-                    "",
-                    f"mismatch:pid_reused:{uv_remote['reused_pid_ticks']}!={uv_remote['start_ticks']}",
-                )
-            if not uv_remote["alive"]:
-                return 0, json.dumps({"status": "exited", "alive": False}) + "\n", ""
-            if '"stop": true' in cmd or '"stop":true' in cmd:
-                uv_remote["alive"] = False
-                return 0, json.dumps({"status": "stopped", "alive": False}) + "\n", ""
-            return 0, json.dumps({"status": "running", "alive": True}) + "\n", ""
-        if "tail -n" in cmd:
-            return 0, "uv worker listening on 8006\n", ""
-        if cmd.startswith("rm -rf "):
-            return 0, "", ""
-        return 0, "", ""
-
+    source = _ssh_uv_project(tmp_path / "authorized")
+    digest = compute_source_tree_sha256(source)
     uv_remote_node_id = str(uuid.uuid4())
     runner = runner_mod.PluginDeployerRunner(
         deployment="local",
         api_url="http://127.0.0.1:8000",
         state_root=tmp_path / "runner-uv-state",
-        allowed_build_roots=["/opt/yoao-plugins"],
+        allowed_build_roots=[str(source.parent)],
         allowed_image_hosts=["ghcr.io"],
         docker_network="yoao-plugins",
         allowed_ports=[18100],
@@ -1147,7 +1143,7 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
             "auth_method": "private_key",
             "ssh_private_key": "paired-uv-private-key",
         },
-        ssh_client_factory=lambda **_kw: _FakeSshClient(_uv_ssh_handler),
+        ssh_client_factory=lambda **_kw: uv_ssh,
         remote_endpoint_prober=lambda _h, _p, _t: (
             {"ready": True, "compute": {"effective_device": "cpu"}},
             {},
@@ -1158,7 +1154,7 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     j_uv = store.reserve(
         action="deploy_inference_ssh",
         payload={
-            "catalog_id": "rapidocr",
+            "manual_catalog_id": "yoao.ocr.rapidocr",
             "name": "remote-uv-ocr",
             "remote_node_id": uv_remote_node_id,
             "ssh_host": "192.168.10.60",
@@ -1166,9 +1162,17 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
             "ssh_username": "ubuntu",
             "expected_host_key_fingerprint": fp,
             "runtime_mode": "uv_venv",
-            "package_path": "/opt/yoao-plugins/rapidocr",
+            "local_source": {"path": str(source), "source_tree_sha256": digest},
+            "approved_source_snapshot": True,
             "host_port": 8006,
-            "source_tier": "official",
+            "source_tier": "third_party",
+            "catalog_verified_official": False,
+            "catalog_expected_identity": {
+                "expected_plugin_ids": ["yoao.ocr.rapidocr"],
+                "expected_target_device": "cpu",
+                "expected_execution_mode": "uv_venv",
+            },
+            "offline": True,
         },
         requested_by_id=str(uuid.uuid4()),
         requested_by_role="super_admin",
@@ -1182,10 +1186,21 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     inst_id = uv_res["installation_id"]
     assert uv_res["rebuilt_venv"] is True
     assert uv_res["launch_generation"] == 1
-    assert uv_res["entrypoint"] == ["serve_ocr.py", "--workers", "1"]
+    assert uv_res["entrypoint"] == ["python", "serve.py", "--workers", "1"]
+    assert uv_res["source_tree_sha256"] == digest
+    assert uv_res["selected_extras"] == ["cpu"]
+    assert uv_res["source_tier"] == "third_party"
+    assert uv_res["python_version"]
+    remote_state = uv_ssh.root / inst_id
+    assert (
+        next(
+            (remote_state / "venv").glob("lib/python*/site-packages/device_backend.py")
+        ).read_text()
+        == "DEVICE = 'cpu'\n"
+    )
+    source.rename(source.with_name("moved"))
     assert uv_res["trial_ready"] is False
     assert uv_res["failed_direction"] == "remote_to_platform"
-    assert uv_remote["venv_builds"] == 1
 
     j_restart = store.reserve(
         action="manage_inference_ssh",
@@ -1212,9 +1227,12 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     )
     assert done_restart["result"]["launch_generation"] == 2
     assert done_restart["result"]["rebuilt_venv"] is False
-    assert uv_remote["venv_builds"] == 1
 
-    uv_remote["reused_pid_ticks"] = "111111"
+    receipt_path = runner.state_root / inst_id / "receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    pid = receipt["launch"]["pid"]
+    wrong = {**receipt, "launch": {**receipt["launch"], "start_ticks": "0"}}
+    receipt_path.write_text(json.dumps(wrong))
     j_pid_reuse = store.reserve(
         action="manage_inference_ssh",
         payload={
@@ -1238,9 +1256,9 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
     assert reuse_fail is not None and reuse_fail["status"] == "failed"
     assert "pid_reused" in (reuse_fail["error"] or "")
     assert "拒绝误杀无关进程" in (reuse_fail["error"] or "")
-    assert uv_remote["alive"] is True
+    assert Path(f"/proc/{pid}").exists()
 
-    uv_remote["reused_pid_ticks"] = None
+    receipt_path.write_text(json.dumps(receipt))
     j_uv_uninst = store.reserve(
         action="manage_inference_ssh",
         payload={
@@ -1264,7 +1282,7 @@ def test_runner_ssh_uv_venv_real_entrypoint_venv_reuse_pid_guard_and_directional
         done_uv_uninst
     )
     assert done_uv_uninst["result"]["status"] == "retired"
-    assert uv_remote["alive"] is False
+    assert not remote_state.exists()
     assert plugins_api.get(inst_id).installation.status == "retired"
 
 
@@ -1277,6 +1295,11 @@ def uv_ssh(tmp_path: Path):
     home = tmp_path / "ssh home"
     root = home / ".local/share/yoao/plugins/instances"
     root.mkdir(parents=True)
+    tools = home / ".local/bin"
+    tools.mkdir()
+    (tools / "python3").symlink_to(Path(sys.executable).resolve())
+    if uv := shutil.which("uv"):
+        (tools / "uv").symlink_to(uv)
     commands = []
     with ExitStack() as stack:
 
@@ -1286,7 +1309,7 @@ def uv_ssh(tmp_path: Path):
                 Popen(
                     ["/bin/sh", "-c", command],
                     cwd=home,
-                    env={"HOME": str(home), "PATH": defpath},
+                    env={"HOME": str(home), "PATH": f"{tools}:{defpath}"},
                     stdin=PIPE,
                     stdout=PIPE,
                     stderr=PIPE,
@@ -1298,7 +1321,9 @@ def uv_ssh(tmp_path: Path):
             )
             return proc.stdin, proc.stdout, proc.stderr
 
-        yield SimpleNamespace(exec_command=exec_command, root=root, commands=commands)
+        yield SimpleNamespace(
+            exec_command=exec_command, root=root, commands=commands, close=stack.close
+        )
 
 
 def _installed_uv_state(client, installation_id: str) -> Path:
@@ -1314,42 +1339,206 @@ def _installed_uv_state(client, installation_id: str) -> Path:
     return state
 
 
+def test_remote_uv_source_preview_and_stage_check_policy_and_snapshot(
+    uv_ssh,
+    tmp_path: Path,
+) -> None:
+    from yoao._plugin_uv import compute_source_tree_sha256
+
+    ssh = plugin_ssh_deployer
+    source = _ssh_uv_project(tmp_path / "controlled")
+    facts = ssh.RemoteHostFacts("amd64", False, True, 1000, [], False)
+    target = facts.to_target_machine_spec(execution_mode="uv_venv")
+    git = {
+        "repo": "YOAO-Labs/YOAO-Plugins",
+        "subdir": "plugin",
+        "commit_sha": "1" * 40,
+        "ref": "main",
+    }
+    for repo, hosts in (("file:///tmp/repo", ["github.com"]), (git["repo"], [])):
+        with pytest.raises(ssh.SshDeployError):
+            ssh.stage_remote_uv_source_snapshot(
+                uv_ssh,
+                installation_id="ocr",
+                git_source={**git, "repo": repo},
+                allowed_git_hosts=hosts,
+            )
+    assert not uv_ssh.commands
+    for roots in ([], ["/"], [str(tmp_path / "other")]):
+        with pytest.raises(ssh.SshDeployError):
+            ssh.inspect_remote_uv_local_source(
+                uv_ssh,
+                local_source={"path": str(source)},
+                allowed_build_roots=roots,
+                target=target,
+            )
+    roots = [str(source.parent)]
+    local = {"path": str(source)}
+    with pytest.raises(ssh.SshDeployError, match="source_tree_sha256"):
+        ssh.stage_remote_uv_source_snapshot(
+            uv_ssh,
+            installation_id="ocr",
+            local_source=local,
+            allowed_build_roots=roots,
+        )
+    preview = ssh.inspect_remote_uv_local_source(
+        uv_ssh,
+        local_source=local,
+        allowed_build_roots=roots,
+        target=target,
+    )
+    assert preview.source_tree_sha256 == compute_source_tree_sha256(source)
+    assert preview.selected_extras == ("cpu",)
+    assert preview.python_requirement == ">=3.10"
+    assert preview.manifest.entrypoint == ["python", "serve.py", "--workers", "1"]
+    assert not list(uv_ssh.root.iterdir())
+    local["source_tree_sha256"] = preview.source_tree_sha256
+    args = {
+        "installation_id": "ocr",
+        "local_source": local,
+        "allowed_build_roots": roots,
+    }
+    (source / "extra.py").write_text("changed\n")
+    with pytest.raises(ssh.SshDeployError):
+        ssh.stage_remote_uv_source_snapshot(uv_ssh, **args)
+    (source / "extra.py").unlink()
+    (source / "link").symlink_to(source / "serve.py")
+    with pytest.raises(ssh.SshDeployError):
+        ssh.stage_remote_uv_source_snapshot(uv_ssh, **args)
+    (source / "link").unlink()
+    assert not list(uv_ssh.root.iterdir())
+    snapshot, tree = ssh.stage_remote_uv_source_snapshot(uv_ssh, **args)
+    assert tree == preview.source_tree_sha256
+    assert Path(snapshot) == uv_ssh.root / "ocr/source"
+    with pytest.raises(ssh.SshDeployError):
+        ssh.stage_remote_uv_source_snapshot(uv_ssh, **args)
+    with pytest.raises(ssh.SshDeployError):
+        ssh.inspect_remote_uv_package(
+            uv_ssh,
+            package_path=snapshot,
+            target=facts.to_target_machine_spec(
+                device="cuda", execution_mode="uv_venv"
+            ),
+        )
+    (Path(snapshot) / "uv.lock").write_text("invalid")
+    with pytest.raises(ssh.SshDeployError, match="source_tree_sha256"):
+        ssh.inspect_remote_uv_package(uv_ssh, package_path=snapshot, target=target)
+    ssh.remove_remote_uv_snapshot(uv_ssh, installation_id="ocr")
+    ssh.remove_remote_uv_snapshot(uv_ssh, installation_id="ocr")
+    assert source.exists() and not list(uv_ssh.root.iterdir())
+
+
+def test_remote_uv_offline_preview_and_staging_reject_invalid_bundle(
+    uv_ssh,
+    tmp_path: Path,
+) -> None:
+    ssh = plugin_ssh_deployer
+    facts = ssh.RemoteHostFacts("amd64", False, True, 1000, [], False)
+    target = facts.to_target_machine_spec(execution_mode="uv_venv")
+    archive = tmp_path / "source.tar.gz"
+    archive.write_bytes(b"invalid")
+    with pytest.raises(ssh.SshDeployError):
+        ssh.inspect_remote_uv_local_source(
+            uv_ssh,
+            local_source={"path": str(archive), "offline_bundle": True},
+            allowed_build_roots=[str(tmp_path)],
+            target=target,
+        )
+    with pytest.raises(ssh.SshDeployError):
+        ssh.stage_remote_uv_source_snapshot(
+            uv_ssh,
+            installation_id="ocr",
+            allowed_build_roots=[str(tmp_path)],
+            local_source={
+                "path": str(archive),
+                "source_tree_sha256": "a" * 64,
+                "offline_bundle_sha256": hashlib.sha256(
+                    archive.read_bytes()
+                ).hexdigest(),
+            },
+            target=target,
+        )
+    assert archive.read_bytes() == b"invalid"
+    assert not list(uv_ssh.root.iterdir())
+
+
+def test_remote_uv_legacy_rollback_requires_existing_matching_environment(
+    uv_ssh,
+    tmp_path: Path,
+) -> None:
+    ssh = plugin_ssh_deployer
+    state = _installed_uv_state(uv_ssh, "ocr")
+    package = tmp_path / "installed"
+    package.mkdir()
+    lock = package / "uv.lock"
+    lock.write_bytes(b"previous lock")
+    digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+    marker = state / "venv/.yoao-lock-sha256"
+    marker.write_text(digest)
+    script = package / "serve.py"
+    script.write_bytes(b"print('ready')\n")
+    entry_digest = hashlib.sha256(
+        b'["python","serve.py"]\0serve.py\0' + script.read_bytes()
+    )
+    receipt = {
+        "runtime_mode": "uv_venv",
+        "installation_id": "ocr",
+        "package_path": str(package),
+        "venv_path": str(state / "venv"),
+        "python_executable": str(state / "venv/bin/python"),
+        "lockfile_path": str(lock),
+        "lockfile_sha256": digest,
+        "entrypoint": ["python", "serve.py"],
+        "entrypoint_sha256": entry_digest.hexdigest(),
+        "host_port": 8799,
+    }
+    (state / "launch-meta.json").write_text(json.dumps(receipt))
+    ssh.inspect_remote_legacy_uv(uv_ssh, installation_id="ocr", receipt=receipt)
+    for path in (lock, script, marker):
+        original = path.read_bytes()
+        path.write_bytes(b"changed")
+        with pytest.raises(ssh.SshDeployError):
+            ssh.inspect_remote_legacy_uv(uv_ssh, installation_id="ocr", receipt=receipt)
+        path.write_bytes(original)
+    shutil.rmtree(state / "venv")
+    with pytest.raises(ssh.SshDeployError):
+        ssh.inspect_remote_legacy_uv(uv_ssh, installation_id="ocr", receipt=receipt)
+    assert not (state / "venv").exists()
+
+
 @pytest.mark.parametrize("planned", [True, False])
 def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_hash(
     uv_ssh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planned: bool
 ) -> None:
     ssh = plugin_ssh_deployer
-    state = _installed_uv_state(uv_ssh, "ocr")
-    (tmp_path / "serve.py").write_text(
-        "import signal\nsignal.alarm(20)\nsignal.pause()\n"
-    )
-    compatibility = [{"runtime_device": "cuda", "model_family": "ocr"}]
-    manifest = SimpleNamespace(
-        plugin_id="yoao.ocr.rapidocr",
-        version="1.2.0",
-        managed_model_compatibility=compatibility,
-        asset_manifest_sha256="b" * 64,
-    )
-    if planned:
-        manifest.weight_plan = object()
-    package = ssh.RemoteUvPackageFacts(
-        package_path=str(tmp_path),
-        manifest=manifest,
-        lockfile_name="uv.lock",
-        lockfile_path=str(tmp_path / "uv.lock"),
-        lockfile_sha256="a" * 64,
-        entrypoint=["python", "serve.py"],
-        entrypoint_sha256="c" * 64,
-    )
+    source = _ssh_uv_project(tmp_path / "approved", device="cuda", planned=planned)
     facts = ssh.RemoteHostFacts("amd64", False, True, 1000, [], False)
     monkeypatch.setattr(ssh, "inspect_remote_host", lambda *a, **kw: facts)
-    monkeypatch.setattr(ssh, "inspect_remote_uv_package", lambda *a, **kw: package)
+    target = facts.to_target_machine_spec(device="cuda", execution_mode="uv_venv")
+    local = {"path": str(source)}
+    roots = [str(source.parent)]
+    preview = ssh.inspect_remote_uv_local_source(
+        uv_ssh,
+        local_source=local,
+        allowed_build_roots=roots,
+        target=target,
+    )
+    local["source_tree_sha256"] = preview.source_tree_sha256
+    snapshot, _ = ssh.stage_remote_uv_source_snapshot(
+        uv_ssh,
+        installation_id="ocr",
+        local_source=local,
+        allowed_build_roots=roots,
+    )
+    state = uv_ssh.root / "ocr"
+    manifest = preview.manifest
     spec = {
-        "package_path": str(tmp_path),
+        "package_path": snapshot,
         "host_port": 8799,
         "gpu_uuid": "GPU-00000000-0000-0000-0000-000000000001",
         "registry_id": "remote",
         "auth_token": "test-token",
+        "offline": True,
     }
     launch = ssh.deploy_remote_uv(uv_ssh, installation_id="ocr", facts=facts, **spec)
     try:
@@ -1377,10 +1566,17 @@ def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_has
             assert "YOAO_PLUGIN_AUTH_TOKEN_FILE" not in env
             assert "ROUTE_CONTROL_TOKEN_FILE" not in env
             observed = json.loads(env["YOAO_PLUGIN_MANAGED_MODEL_COMPATIBILITY"])
-            assert observed == compatibility
+            assert observed == [
+                {"runtime_device": "cuda", "framework": "ocr", "format": None}
+            ]
             assert env.get("YOAO_PLUGIN_ASSET_MANIFEST_SHA256") == (
-                "b" * 64 if planned else None
+                manifest.asset_manifest_sha256 if planned else None
             )
+            assert launch["selected_extras"] == ["cuda"]
+            assert launch["source_tree_sha256"] == preview.source_tree_sha256
+            assert launch["rebuilt_venv"] is (generation == 1)
+            assert launch["python_version"]
+            assert not any("test-token" in cmd for cmd in uv_ssh.commands)
             models = state / "data/models"
             if generation == 1:
                 assert not models.exists()
@@ -1388,6 +1584,33 @@ def test_remote_uv_launch_and_restart_preserve_identity_and_only_expose_plan_has
                 (models / "prepared").write_bytes(b"prepared model")
             else:
                 assert (models / "prepared").read_bytes() == b"prepared model"
+        with pytest.raises(ssh.SshDeployError):
+            ssh.remove_remote_uv_snapshot(uv_ssh, installation_id="ocr")
+        for override in (
+            {"device": "cpu"},
+            {"selected_extras": []},
+            {"entrypoint_sha256": "f" * 64},
+        ):
+            with pytest.raises(ssh.SshTargetIdentityMismatchError):
+                ssh.manage_remote_instance(
+                    uv_ssh,
+                    runtime_mode="uv_venv",
+                    installation_id="ocr",
+                    operation="restart",
+                    expected_process=launch,
+                    restart_spec={**spec, **override},
+                )
+        (state / "source/other.py").write_text("changed\n")
+        with pytest.raises(ssh.SshDeployError, match="source_tree_sha256"):
+            ssh.manage_remote_instance(
+                uv_ssh,
+                runtime_mode="uv_venv",
+                installation_id="ocr",
+                operation="restart",
+                expected_process=launch,
+                restart_spec=spec,
+            )
+        assert Path(f"/proc/{launch['pid']}").exists()
     finally:
         ssh.manage_remote_instance(
             uv_ssh,

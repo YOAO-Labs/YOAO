@@ -10,6 +10,7 @@ import {
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
   type ResolvePluginImageOut,
+  type UvDevice,
 } from "@/api/adminPluginDeployments";
 import type { RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
 import { pluginsApi } from "@/api/plugins";
@@ -32,12 +33,9 @@ import { RemoteNodePairingSection } from "./RemoteNodePairingSection";
 import { installsWithoutWeights, isWeightPlugin } from "./inferenceWeights";
 import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
-import {
-  isTargetUnsupportedError,
-  selectUvPackage,
-  useInferenceDeployTarget,
-  type UvChoice,
-} from "./useInferenceDeployTarget";
+import { UvSourceFields } from "./UvSourceFields";
+import { isTargetUnsupportedError, useInferenceDeployTarget } from "./useInferenceDeployTarget";
+import { initialUvChoice, useUvSource, type UvChoice } from "./useUvSource";
 
 interface InferenceDeployDraft {
   deployment?: string;
@@ -54,6 +52,7 @@ interface InferenceDeployDraft {
   sshRuntimeMode?: "container" | "uv_venv";
   sshTargetPort?: string;
   sshGpuUuid?: string;
+  sshDevice?: UvDevice;
 }
 
 function parseHeartbeatMs(lastSeenAt?: string | null): number {
@@ -195,7 +194,6 @@ export function InferenceContainerDeployModal({
   const prefill = useMemo<InferenceContainerDeployPrefill | null>(() => {
     if (!retryJob) return initialPrefill;
     const summary = retryJob.request_summary ?? {};
-    const uv = retryJob.action === "deploy_inference_uv" || summary.runtime_mode === "uv_venv";
     return {
       displayName: initialPrefill?.displayName,
       deployment: retryJob.deployment,
@@ -205,9 +203,7 @@ export function InferenceContainerDeployModal({
       sourceTier:
         summary.source_tier === "official" || summary.source_tier === "third_party"
           ? summary.source_tier
-          : uv
-            ? "official"
-            : undefined,
+          : undefined,
       retryJob,
     };
   }, [initialPrefill, retryJob]);
@@ -238,6 +234,7 @@ export function InferenceContainerDeployModal({
   const [selectedRemoteNode, setSelectedRemoteNode] = useState<RemoteComputeNodeOut | null>(null);
   const [sshTargetPort, setSshTargetPort] = useState("8005");
   const [sshGpuUuid, setSshGpuUuid] = useState("");
+  const [sshDevice, setSshDevice] = useState<UvDevice>("cpu");
   const [sshRuntimeMode, setSshRuntimeMode] = useState<"container" | "uv_venv">("container");
   const [completedReachabilityWarning, setCompletedReachabilityWarning] = useState<string | null>(
     null,
@@ -248,18 +245,6 @@ export function InferenceContainerDeployModal({
   });
   const [portManuallyEdited, setPortManuallyEdited] = useState(false);
   const editing = open && !activeJobId && draftFor === prefill;
-
-  const projectsQ = useQuery({
-    queryKey: ["plugins", "manageable-projects", "deploy", prefill?.catalogId ?? null],
-    queryFn: () =>
-      pluginsApi.listManageableProjects(prefill?.catalogId ? { plugin_id: prefill.catalogId } : {}),
-    staleTime: 30_000,
-    enabled: open,
-  });
-  const manageableProjects = projectsQ.data?.items ?? [];
-  const effectiveEdition: "team" | "personal" =
-    projectsQ.data?.edition ?? editionProp ?? userEdition ?? "team";
-  const isPersonalEdition = effectiveEdition === "personal";
 
   const nodes = useMemo(() => {
     const raw = resolveDeployerNodes(deployerStatus);
@@ -307,9 +292,13 @@ export function InferenceContainerDeployModal({
     const port = typeof summary.host_port === "number" ? String(summary.host_port) : "";
     setHostPort(port || savedDraft?.hostPort || "");
     const initialGpu =
-      typeof summary.gpu_resource_id === "string"
-        ? summary.gpu_resource_id
-        : savedDraft?.gpuChoice || "cpu";
+      summary.device === "mps" || summary.device === "cpu"
+        ? summary.device
+        : typeof summary.gpu_resource_id === "string"
+          ? summary.gpu_resource_id
+          : summary.device === "cuda"
+            ? "cuda"
+            : savedDraft?.gpuChoice || "cpu";
     setGpuChoice(initialGpu);
     setPrepareAssets(
       typeof summary.prepare_assets === "boolean"
@@ -328,15 +317,20 @@ export function InferenceContainerDeployModal({
       : retry?.action === "deploy_inference_uv";
     setInstallLocation(remote ? "ssh" : savedDraft?.installLocation === "ssh" ? "ssh" : "local");
     setPreferredRuntimeMode(
-      !remote && (uv || savedDraft?.installRuntimeMode === "uv_venv") ? "uv_venv" : "container",
+      retry
+        ? uv && !remote
+          ? "uv_venv"
+          : "container"
+        : (savedDraft?.installRuntimeMode ?? (initialImage ? "container" : "uv_venv")),
     );
     setSshRuntimeMode(
       remote && uv ? "uv_venv" : savedDraft?.sshRuntimeMode === "uv_venv" ? "uv_venv" : "container",
     );
     setUvChoice(
-      uv && typeof summary.package_path === "string" && summary.package_path.trim()
-        ? { kind: "directory", path: summary.package_path }
-        : { kind: "official" },
+      initialUvChoice(
+        prefill?.sourceTier === "official" && Boolean(prefill.catalogId),
+        uv ? summary : undefined,
+      ),
     );
     const retryRemoteNodeId =
       typeof summary.remote_node_id === "string" && summary.remote_node_id.trim()
@@ -344,8 +338,13 @@ export function InferenceContainerDeployModal({
         : null;
     setSelectedRemoteNodeId(retryRemoteNodeId ?? savedDraft?.remoteNodeId ?? null);
     setSelectedRemoteNode(null);
-    setSshGpuUuid(
-      typeof summary.gpu_uuid === "string" ? summary.gpu_uuid : savedDraft?.sshGpuUuid || "",
+    const remoteGpu =
+      typeof summary.gpu_uuid === "string" ? summary.gpu_uuid : savedDraft?.sshGpuUuid || "";
+    setSshGpuUuid(remoteGpu);
+    setSshDevice(
+      remote && (summary.device === "cpu" || summary.device === "cuda" || summary.device === "mps")
+        ? summary.device
+        : (savedDraft?.sshDevice ?? (remoteGpu ? "cuda" : "cpu")),
     );
     setSshTargetPort(remote && port ? port : savedDraft?.sshTargetPort || "8005");
   }, [open, prefill, defaultProjectId]);
@@ -393,7 +392,6 @@ export function InferenceContainerDeployModal({
     installLocation === "local" && selectedNode && !supportsContainer && !supportsUv
       ? `节点 ${selectedNode.deployment} 既未启用 Docker 也未检测到 uv，无法在本机部署推理插件。`
       : null;
-  const configuredBuildRoots = selectedNode?.allowed_build_roots;
   const installRuntimeMode = !supportsUv
     ? "container"
     : !supportsContainer
@@ -444,7 +442,7 @@ export function InferenceContainerDeployModal({
   const effectiveSourceTier = useMemo<ExternalPluginSourceTier>(() => {
     const catalogId = prefill?.catalogId?.trim();
     if (prefill?.sourceTier !== "official" || !catalogId) return "third_party";
-    if (runtimeMode === "uv_venv") return "official";
+    if (runtimeMode === "uv_venv") return uvChoice.kind === "official" ? "official" : "third_party";
     if (prefill.retryJob) {
       return prefill.image && image.trim() === prefill.image.trim() ? "official" : "third_party";
     }
@@ -480,6 +478,7 @@ export function InferenceContainerDeployModal({
     prefill?.image,
     prefill?.retryJob,
     runtimeMode,
+    uvChoice.kind,
     image,
     selectedNode,
     matchedCatalogImage,
@@ -529,6 +528,7 @@ export function InferenceContainerDeployModal({
         setHostPort(String(nextPort));
       }
     }
+    if (installRuntimeMode === "uv_venv") return;
     if (requiredDevice === "cuda") {
       if (
         selectedNode.available_gpus.length > 0 &&
@@ -554,7 +554,16 @@ export function InferenceContainerDeployModal({
         setRunQualify(false);
       }
     }
-  }, [open, selectedNode, hostPort, gpuChoice, freePorts, occupiedPortSet, requiredDevice]);
+  }, [
+    open,
+    selectedNode,
+    hostPort,
+    gpuChoice,
+    freePorts,
+    occupiedPortSet,
+    requiredDevice,
+    installRuntimeMode,
+  ]);
 
   useEffect(() => {
     if (!open || !selectedNode || !image.trim()) return;
@@ -584,6 +593,7 @@ export function InferenceContainerDeployModal({
       sshRuntimeMode,
       sshTargetPort,
       sshGpuUuid,
+      sshDevice,
     });
   }, [
     editing,
@@ -604,6 +614,7 @@ export function InferenceContainerDeployModal({
     sshRuntimeMode,
     sshTargetPort,
     sshGpuUuid,
+    sshDevice,
   ]);
 
   const selectedGpuSlot = useMemo(() => {
@@ -643,36 +654,69 @@ export function InferenceContainerDeployModal({
   };
 
   const catalogId = prefill?.catalogId?.trim() ?? "";
-  const officialCatalogId = effectiveSourceTier === "official" ? catalogId : "";
-  const installWithoutWeights = runtimeMode === "uv_venv" && isWeightPlugin(officialCatalogId);
+  const officialCatalogId = prefill?.sourceTier === "official" ? catalogId : "";
   const autoUv = runtimeMode === "uv_venv" && uvChoice.kind === "official";
-  const remoteUv = installLocation === "ssh" && autoUv;
+  const installWithoutWeights = autoUv && isWeightPlugin(officialCatalogId);
+  const remoteUv = installLocation === "ssh" && runtimeMode === "uv_venv";
   const pairedRemoteNodeId =
     installLocation === "ssh" && selectedRemoteNode?.status === "paired"
       ? selectedRemoteNode.id
       : null;
   const deviceId =
     installLocation === "ssh" ? sshGpuUuid.trim() : gpuChoice === "cpu" ? "" : gpuChoice;
+  const device: UvDevice = remoteUv
+    ? sshDevice
+    : runtimeMode === "uv_venv" && gpuChoice === "mps"
+      ? "mps"
+      : deviceId
+        ? "cuda"
+        : "cpu";
+  const missingGpu =
+    runtimeMode === "uv_venv" &&
+    device === "cuda" &&
+    (remoteUv ? !sshGpuUuid.trim() : !selectedGpuSlot);
   const { resolution, resolve } = useInferenceDeployTarget({
     node: editing && selectedNode?.online ? selectedNode : null,
     catalogId: runtimeMode === "container" ? catalogId : autoUv ? officialCatalogId : "",
     mode: runtimeMode,
     location: installLocation,
     deviceId: deviceId || null,
+    device,
     image: runtimeMode === "container" ? image.trim() : "",
     remoteNodeId: pairedRemoteNodeId,
     sshTargetPort: remoteUv ? sshTargetPort : undefined,
   });
-  const uvSource =
-    runtimeMode === "uv_venv"
-      ? selectUvPackage({
-          choice: uvChoice,
-          catalogId: officialCatalogId,
-          roots: configuredBuildRoots,
-          device: deviceId ? "cuda" : "cpu",
-          resolution,
-        })
-      : null;
+  const canInspectSource =
+    editing &&
+    runtimeMode === "uv_venv" &&
+    selectedNode?.online &&
+    selectedNode.available &&
+    !selectedNode.requires_inspection &&
+    (!remoteUv || pairedRemoteNodeId) &&
+    !missingGpu;
+  const selection = useUvSource({
+    node: canInspectSource ? selectedNode : null,
+    choice: uvChoice,
+    catalogId: officialCatalogId,
+    device,
+    deviceId: remoteUv ? deviceId : (selectedGpuSlot?.physical_gpu_uuid ?? deviceId),
+    remoteNodeId: pairedRemoteNodeId,
+    resolution,
+  });
+  const uvSource = runtimeMode === "uv_venv" ? selection : null;
+  const manualSource = uvSource !== null && !autoUv;
+  const targetPluginId = manualSource ? uvSource.ready?.result.plugin_id : catalogId;
+  const projectsQ = useQuery({
+    queryKey: ["plugins", "manageable-projects", "deploy", targetPluginId || null],
+    queryFn: () =>
+      pluginsApi.listManageableProjects(targetPluginId ? { plugin_id: targetPluginId } : {}),
+    staleTime: 30_000,
+    enabled: open && (!manualSource || Boolean(targetPluginId)),
+  });
+  const manageableProjects = projectsQ.data?.items ?? [];
+  const effectiveEdition: "team" | "personal" =
+    projectsQ.data?.edition ?? editionProp ?? userEdition ?? "team";
+  const isPersonalEdition = effectiveEdition === "personal";
   const targetUnsupportedReason =
     resolution?.status === "failed" && resolution.unsupported
       ? resolution.message
@@ -692,6 +736,8 @@ export function InferenceContainerDeployModal({
     isOfficialPlugin &&
     installLocation === "local" &&
     !prefill?.retryJob &&
+    (runtimeMode !== "uv_venv" ||
+      (!missingGpu && selectedNode?.host_os !== "darwin" && !hasMultipleLocalTargets)) &&
     (Boolean(resolvedTargetArtifact?.single_target_auto) || !hasMultipleLocalTargets);
 
   useEffect(() => {
@@ -788,6 +834,8 @@ export function InferenceContainerDeployModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
+    if (!editing || submitting || missingGpu || targetUnsupportedReason || noExecutionModeReason)
+      return;
     if (!selectedNode?.online || !selectedNode.available || selectedNode.requires_inspection) {
       setErrorMsg(
         selectedNode?.reason ?? "所选部署节点当前离线、心跳已过期或待核查，请刷新在线节点后重试。",
@@ -812,7 +860,8 @@ export function InferenceContainerDeployModal({
       let source;
       if (uvSource) {
         if (!uvSource.payload) return;
-        source = { runtime_mode: "uv_venv", source_tier: "official", ...uvSource.payload } as const;
+        source = { runtime_mode: "uv_venv", ...uvSource.payload } as const;
+        uvSource.approve(false);
       } else {
         let candidate =
           image.trim() ||
@@ -848,7 +897,7 @@ export function InferenceContainerDeployModal({
             name: trimmedName,
             remote_node_id: pairedRemoteNodeId,
             host_port: parsedTargetPort,
-            gpu_uuid: sshGpuUuid.trim() || null,
+            gpu_uuid: device === "cuda" ? sshGpuUuid.trim() || null : null,
           },
         });
         setActiveJobId(created.id);
@@ -873,6 +922,7 @@ export function InferenceContainerDeployModal({
         setErrorMsg(`端口 ${parsedPort} 已被占用，请选择标记为空闲的其他端口。`);
         return;
       }
+      uvSource.approve(false);
       setSubmitting(true);
       try {
         const created = await adminPluginDeploymentsApi.submitJob({
@@ -886,7 +936,6 @@ export function InferenceContainerDeployModal({
             host_port: parsedPort,
             gpu_resource_id: selectedGpuSlot?.gpu_resource_id ?? null,
             physical_gpu_uuid: selectedGpuSlot?.physical_gpu_uuid ?? null,
-            source_tier: "official",
           },
         });
         setActiveJobId(created.id);
@@ -974,7 +1023,7 @@ export function InferenceContainerDeployModal({
     if (job.requires_inspection || jobNode?.requires_inspection) {
       onRefreshStatus();
       setErrorMsg(
-        "该中断任务存在待核查的宿主机容器状态，请等待 Runner 自动对账或核实容器状态解除锁定后再重试。",
+        "该中断任务的实例状态待核查。请等待 Runner 自动对账，或核实目标机上的实例状态并解除锁定后再重试。",
       );
       return;
     }
@@ -1067,9 +1116,6 @@ export function InferenceContainerDeployModal({
   const imageId = `${idPrefix}-image`;
   const imageHintId = `${idPrefix}-image-hint`;
   const cpusId = `${idPrefix}-cpus`;
-  const uvSourceHintId = `${idPrefix}-uv-source-hint`;
-  const uvPackageId = `${idPrefix}-uv-package`;
-  const uvPackageHintId = `${idPrefix}-uv-package-hint`;
   const sshTargetPortId = `${idPrefix}-ssh-target-port`;
   const sshGpuUuidId = `${idPrefix}-ssh-gpu-uuid`;
 
@@ -1092,7 +1138,6 @@ export function InferenceContainerDeployModal({
               ? undefined
               : (deployment) => {
                   setSelectedDeployment(deployment);
-                  setUvChoice({ kind: "official" });
                   setErrorMsg(null);
                 }
           }
@@ -1185,7 +1230,6 @@ export function InferenceContainerDeployModal({
                   onValueChange={(next) => {
                     setInstallLocation(next === "ssh" ? "ssh" : "local");
                     if (next === "ssh") setSshRuntimeMode(installRuntimeMode);
-                    setUvChoice({ kind: "official" });
                     setErrorMsg(null);
                   }}
                   items={[
@@ -1209,8 +1253,9 @@ export function InferenceContainerDeployModal({
                     const prevId = selectedRemoteNode?.id ?? selectedRemoteNodeId;
                     setSelectedRemoteNode(node);
                     setSelectedRemoteNodeId(node?.id ?? null);
-                    if (prevId && node?.id !== prevId && uvChoice.kind === "directory") {
-                      setUvChoice({ kind: "directory", path: "" });
+                    if (prevId && node?.id !== prevId) {
+                      setSshGpuUuid("");
+                      setSshDevice("cpu");
                     }
                   }}
                   disabled={submitting}
@@ -1225,12 +1270,11 @@ export function InferenceContainerDeployModal({
                       value={sshRuntimeMode}
                       onValueChange={(next) => {
                         setSshRuntimeMode(next === "uv_venv" ? "uv_venv" : "container");
-                        setUvChoice({ kind: "official" });
                         setErrorMsg(null);
                       }}
                       items={[
                         { value: "container", label: "Docker 容器（复用 / 直拉 / SSH 推送）" },
-                        { value: "uv_venv", label: "独立 uv 环境（无 Docker，官方包）" },
+                        { value: "uv_venv", label: "独立 uv 环境（无 Docker）" },
                       ]}
                     />
                   </div>
@@ -1252,18 +1296,44 @@ export function InferenceContainerDeployModal({
                       required
                     />
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor={sshGpuUuidId} className="text-xs font-medium text-foreground">
-                      远端 GPU UUID（可选）
-                    </label>
-                    <Input
-                      id={sshGpuUuidId}
-                      value={sshGpuUuid}
-                      onChange={(e) => setSshGpuUuid(e.target.value)}
-                      placeholder="留空为 CPU"
-                      className="font-mono"
-                    />
-                  </div>
+                  {remoteUv && (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-xs font-medium text-foreground">远端运行设备</span>
+                      <Select<UvDevice>
+                        label="远端运行设备"
+                        className="w-full"
+                        value={sshDevice}
+                        onValueChange={(next) => {
+                          setSshDevice(next);
+                          if (next !== "cuda") setSshGpuUuid("");
+                        }}
+                        items={[
+                          { value: "cpu", label: "CPU" },
+                          { value: "cuda", label: "CUDA GPU" },
+                          { value: "mps", label: "Apple MPS" },
+                        ]}
+                      />
+                    </div>
+                  )}
+                  {(!remoteUv || sshDevice !== "mps") && (
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor={sshGpuUuidId} className="text-xs font-medium text-foreground">
+                        远端 GPU UUID{remoteUv ? "（CUDA 必填）" : "（可选）"}
+                      </label>
+                      <Input
+                        id={sshGpuUuidId}
+                        value={sshGpuUuid}
+                        onChange={(e) => {
+                          setSshGpuUuid(e.target.value);
+                          if (e.target.value.trim()) setSshDevice("cuda");
+                          else if (!remoteUv) setSshDevice("cpu");
+                        }}
+                        required={remoteUv && sshDevice === "cuda"}
+                        placeholder={remoteUv ? "GPU-…" : "留空为 CPU"}
+                        className="font-mono"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1277,7 +1347,6 @@ export function InferenceContainerDeployModal({
                   value={installRuntimeMode}
                   onValueChange={(next) => {
                     setPreferredRuntimeMode(next === "uv_venv" ? "uv_venv" : "container");
-                    setUvChoice({ kind: "official" });
                     setErrorMsg(null);
                   }}
                   items={[
@@ -1287,8 +1356,7 @@ export function InferenceContainerDeployModal({
                 />
                 {!supportsContainer && (
                   <span className="text-xs text-muted-foreground">
-                    当前节点未检测到 Docker，已自动切换为独立 uv
-                    虚拟环境模式（仅允许受信任的官方锁文件包）。
+                    当前节点未检测到 Docker，将从固定源码快照创建独立 uv 环境。
                   </span>
                 )}
               </div>
@@ -1297,7 +1365,7 @@ export function InferenceContainerDeployModal({
             {installWithoutWeights && (
               <div className="flex flex-col gap-1 border-l-2 border-primary pl-3">
                 <span className="text-sm font-medium text-foreground">
-                  带按需权重清单的插件包只安装推理服务，不下载模型权重
+                  本次只安装推理服务，不下载模型权重
                 </span>
                 <p className="m-0 text-xs text-muted-foreground">
                   安装后打开「实例详情」中的「模型权重」，选择需要的模型和变体，确认许可后再下载。未授权的组合不能用于推理。
@@ -1306,103 +1374,29 @@ export function InferenceContainerDeployModal({
             )}
 
             {uvSource && (
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">插件包来源</span>
-                <Select
-                  label="插件包来源"
-                  className="w-full"
-                  value={uvSource.kind}
-                  aria-describedby={uvSourceHintId}
-                  items={[
-                    { value: "official", label: "官方自动取包" },
-                    { value: "directory", label: "目标机受控目录" },
-                  ]}
-                  onValueChange={(next) => {
-                    setUvChoice(
-                      next === "directory" ? { kind: "directory", path: "" } : { kind: "official" },
-                    );
-                    setErrorMsg(null);
-                  }}
-                />
-                <span id={uvSourceHintId} className="text-xs text-muted-foreground">
-                  {uvSource.kind === "directory"
-                    ? "仅安装目标机受控目录中的官方插件。uv 隔离依赖，不隔离不可信代码。"
-                    : remoteUv
-                      ? "选定已配对远端节点后自动预检远端系统、架构和 Python 版本并匹配官方插件包。"
-                      : "按本机系统、架构、设备和 Python 版本下载并校验官方插件包。"}
-                </span>
-                {uvSource.kind === "directory" ? (
-                  <>
-                    <label
-                      htmlFor={uvPackageId}
-                      className="mt-2 text-xs font-medium text-foreground"
-                    >
-                      官方插件包目录（目标机路径）
-                    </label>
-                    <Input
-                      id={uvPackageId}
-                      value={uvSource.path}
-                      onChange={(e) => {
-                        setUvChoice({ kind: "directory", path: e.target.value });
-                        setErrorMsg(null);
-                      }}
-                      aria-describedby={uvPackageHintId}
-                      aria-invalid={Boolean(uvSource.error)}
-                      className="font-mono"
-                      required
-                    />
-                    <span id={uvPackageHintId} className="text-xs text-muted-foreground">
-                      目录须包含 manifest.json 和 uv.lock 或 requirements.lock。
-                      {configuredBuildRoots?.length
-                        ? `受控包根目录：${configuredBuildRoots.join("、")}`
-                        : null}
-                    </span>
-                  </>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    {remoteUv && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={
-                          !pairedRemoteNodeId ||
-                          !officialCatalogId ||
-                          !selectedNode?.online ||
-                          resolution?.status === "pending" ||
-                          submitting
-                        }
-                        onClick={() => {
-                          setErrorMsg(null);
-                          void resolve();
-                        }}
-                      >
-                        重新预检远端并匹配插件包
-                      </Button>
-                    )}
-                    {resolution?.status === "pending" && (
-                      <span role="status">
-                        {remoteUv ? "正在预检远端主机…" : "正在匹配官方插件包…"}
-                      </span>
-                    )}
-                    {uvSource.payload && (
-                      <span role="status" className="text-status-positive">
-                        已匹配官方插件包
-                      </span>
-                    )}
-                    {!remoteUv &&
-                      officialCatalogId &&
-                      !resolution &&
-                      (!selectedNode?.host_os || !selectedNode.host_arch) && (
-                        <span>尚未收到目标机系统和架构，请刷新部署节点信息。</span>
-                      )}
-                    {!remoteUv && uvSource.error && officialCatalogId && (
-                      <Button type="button" size="sm" onClick={() => void resolve()}>
-                        重新匹配插件包
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
+              <UvSourceFields
+                choice={uvChoice}
+                onChange={(next) => {
+                  setUvChoice(next);
+                  setSelectedProjectIds([]);
+                  setErrorMsg(null);
+                }}
+                source={uvSource}
+                node={selectedNode}
+                official={Boolean(officialCatalogId)}
+                remote={remoteUv}
+                disabled={submitting || !editing || (remoteUv && !pairedRemoteNodeId)}
+                resolution={resolution}
+                resolve={resolve}
+              />
+            )}
+
+            {missingGpu && (
+              <span role="alert" className="text-xs text-status-danger">
+                {remoteUv
+                  ? "请填写远端 GPU UUID，或切换运行设备。"
+                  : "所选 GPU 不可用，请重新选择运行设备。"}
+              </span>
             )}
 
             {targetUnsupportedReason && (
@@ -1418,7 +1412,7 @@ export function InferenceContainerDeployModal({
             {resolvedTargetArtifact && !targetUnsupportedReason && !uvSource?.error && (
               <div className="flex flex-wrap items-center gap-3 border-t border-border pt-2 text-xs text-muted-foreground">
                 <span>
-                  目标制品解析：
+                  部署目标：
                   <span className="font-mono text-foreground">
                     {resolvedTargetArtifact.target.os}/{resolvedTargetArtifact.target.arch}/
                     {resolvedTargetArtifact.target.device}
@@ -1431,6 +1425,12 @@ export function InferenceContainerDeployModal({
                       {resolvedTargetArtifact.python_version}
                     </span>
                   </span>
+                )}
+                {uvSource && !!resolvedTargetArtifact.extras?.length && (
+                  <span>可选依赖：{resolvedTargetArtifact.extras.join("、")}</span>
+                )}
+                {uvSource && !!resolvedTargetArtifact.system_dependencies?.length && (
+                  <span>系统依赖：{resolvedTargetArtifact.system_dependencies.join("、")}</span>
                 )}
                 {resolvedTargetArtifact.weights.length > 0 && (
                   <span className="font-sans tabular-nums">
@@ -1480,13 +1480,16 @@ export function InferenceContainerDeployModal({
                     label="运行设备"
                     className="w-full"
                     placeholder={requiredDevice === "cuda" ? "无可用 GPU" : "选择运行设备"}
-                    value={gpuChoice || null}
+                    value={missingGpu ? null : gpuChoice || null}
                     onValueChange={handleGpuChoiceChange}
                     disabled={Boolean(cudaGpuMissingReason)}
                     items={[
                       ...(requiredDevice === "cuda"
                         ? []
                         : [{ value: "cpu", label: "仅 CPU（不绑定 GPU）" }]),
+                      ...(uvSource && (selectedNode?.host_os === "darwin" || gpuChoice === "mps")
+                        ? [{ value: "mps", label: "Apple MPS" }]
+                        : []),
                       ...(selectedNode?.available_gpus ?? []).map((slot) => ({
                         value: slot.gpu_resource_id,
                         label: slot.name
@@ -1577,7 +1580,12 @@ export function InferenceContainerDeployModal({
                     {(installLocation === "ssh" ? sshTargetPort : hostPort) || "-"}
                   </span>
                 </span>
-                {!uvSource && (
+                {uvSource ? (
+                  <span>
+                    运行设备：
+                    <span className="font-mono text-foreground">{device.toUpperCase()}</span>
+                  </span>
+                ) : (
                   <span>
                     CPU：<span className="font-sans tabular-nums text-foreground">{cpus}</span>
                   </span>
@@ -1863,6 +1871,7 @@ export function InferenceContainerDeployModal({
                   !selectedNode.available ||
                   selectedNode.requires_inspection ||
                   Boolean(noExecutionModeReason) ||
+                  missingGpu ||
                   (uvSource !== null && !uvSource.payload) ||
                   Boolean(targetUnsupportedReason) ||
                   (installLocation === "local" && Boolean(cudaGpuMissingReason)) ||

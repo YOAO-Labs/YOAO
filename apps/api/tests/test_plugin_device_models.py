@@ -319,8 +319,6 @@ def test_preinstall_compatibility_reports_alternatives_and_requires_consent() ->
             "device": "cpu",
             "execution_mode": "uv_venv",
             "python_version": ">=3.11,<3.13",
-            "package_url": "https://example.com/pkg-cpu.tar.gz",
-            "package_sha256": _hex64("1"),
             "lockfile_sha256": _hex64("2"),
             "entrypoint": ["python", "-m", "demo"],
         },

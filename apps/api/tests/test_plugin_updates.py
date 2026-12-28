@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import secrets
+import sys
 import uuid
 from io import BytesIO
 from pathlib import Path
@@ -29,6 +30,7 @@ from app.services.plugin_update_service import (
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import text
+from yoao.plugin_artifact_cache import detect_local_target_machine
 from yoao_inference_contract.master_key import generate_master_key
 from yoao_inference_contract.os_primitives import ensure_private_dir
 from yoao_inference_contract.plugin import (
@@ -51,7 +53,10 @@ from yoao_inference_contract.plugin_assets import (
     PluginWeightPlan,
 )
 
-from tests.plugin_catalog_fixtures import inference_manifest_bytes
+from tests.plugin_catalog_fixtures import (
+    inference_manifest_bytes,
+    inference_source_files,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_PATH = REPO_ROOT / "scripts/ops/plugin-deployer-runner.py"
@@ -59,8 +64,6 @@ OPS_DIR = REPO_ROOT / "scripts/ops"
 
 
 def _load_runner_module():
-    import sys
-
     if str(OPS_DIR) not in sys.path:
         sys.path.insert(0, str(OPS_DIR))
     spec = importlib.util.spec_from_file_location("plugin_deployer_runner", RUNNER_PATH)
@@ -90,7 +93,11 @@ def _pending_cutover_job(tmp_path, monkeypatch, old_id, cand_id, revision):
     )
     job = store.reserve(
         action="update_inference_plugin",
-        payload={"installation_id": str(old_id), "expected_revision": 3},
+        payload={
+            "installation_id": str(old_id),
+            "expected_revision": 3,
+            "candidate_image": f"ghcr.io/yoao-labs/rapidocr@sha256:{'b' * 64}",
+        },
         requested_by_id=str(uuid.uuid4()),
         requested_by_role="super_admin",
         expected_deployment=node["deployment"],
@@ -480,6 +487,21 @@ def test_dead_coordinator_deleted_and_policy_semantics() -> None:
     assert tag_drift.update_available is True
     assert tag_drift.change_classification == "tag_digest_drift"
     assert tag_drift.can_auto_execute is True
+
+    custom_image = evaluate_installation_update_status(
+        installation_id="custom",
+        plugin_id="rapidocr",
+        execution_mode="container",
+        policy="auto_compatible_idle",
+        installed_version="1.0.0",
+        installed_artifact=artifact_a,
+        upstream_version="1.0.0",
+        upstream_artifact=artifact_b,
+        installed_source_tier="third_party",
+        upstream_source_tier="third_party",
+    )
+    assert custom_image.can_auto_execute
+    assert not custom_image.requires_reconfirmation
 
     follow_dev = evaluate_installation_update_status(
         installation_id="inst-1",
@@ -1328,6 +1350,20 @@ def _ocr_assets(version, *, approved):
     )
 
 
+def _manual_uv_update() -> dict:
+    return {
+        "source_tier": "third_party",
+        "catalog_verified_official": False,
+        "approved_source_snapshot": True,
+        "confirm_permission_expansion": True,
+        "catalog_expected_identity": {
+            "expected_plugin_ids": ["rapidocr"],
+            "expected_target_device": "cpu",
+            "expected_execution_mode": "uv_venv",
+        },
+    }
+
+
 @pytest.mark.parametrize(
     "lose_ssh_response,planned", [(False, False), (True, False), (False, True)]
 )
@@ -1347,12 +1383,23 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     pkg_v1 = pkg_root / "ocr-v1"
     pkg_v2 = pkg_root / "ocr-v2"
     plan = _ocr_plan() if planned else None
-    for pdir, ver, lock_body in (
-        (pkg_v1, "1.0.0", "pkg==1.0.0\n"),
-        (pkg_v2, "1.1.0", "pkg==1.1.0\n"),
-    ):
+    monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
+    target = detect_local_target_machine(execution_mode="uv_venv")
+    runtime_targets = [
+        {
+            "execution_mode": "uv_venv",
+            "os": target.os,
+            "arch": target.arch,
+            "device": "cpu",
+            "gpu_memory_mb": 0,
+            "entrypoint": ["python", "server.py", "--port", "18100"],
+        }
+    ]
+    for pdir, ver in ((pkg_v1, "1.0.0"), (pkg_v2, "1.1.0")):
         pdir.mkdir(parents=True, exist_ok=True)
-        (pdir / "uv.lock").write_text(lock_body, encoding="utf-8")
+        project = inference_source_files("rapidocr", ver, runtime_targets)
+        for name in ("pyproject.toml", "uv.lock"):
+            (pdir / name).write_bytes(project[name])
         (pdir / "server.py").write_text(f"VERSION = {ver!r}\n", encoding="utf-8")
         (pdir / "manifest.json").write_text(
             json.dumps(
@@ -1370,6 +1417,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
                     "resource": {"memory_mb": 512},
                     "extension": {
                         "execution_mode": "uv_venv",
+                        "runtime_targets": runtime_targets,
                         "compute": {"device": "cpu", "gpu_memory_mb": 0},
                         "pools": {"default": {"cap": 1}},
                         "models": [
@@ -1404,11 +1452,11 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     pid_seq = {"n": 42000}
 
     def _fake_ensure_venv(
-        venv_dir: Path, pkg_dir: Path, lock_path: Path, lock_sha: str
+        venv_dir: Path, pkg_dir: Path, lock_path: Path, lock_sha: str, **_kwargs
     ):
         (venv_dir / "bin").mkdir(parents=True, exist_ok=True)
         py = venv_dir / "bin" / "python"
-        py.write_text("#!/bin/sh\n", encoding="utf-8")
+        py.symlink_to(sys.executable)
         return py, True
 
     def _fake_spawn_uv(**kwargs):
@@ -1449,9 +1497,34 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         lambda pid, pgid=None: [pid] if pid in live_pids else [],
     )
 
-    validated_v1 = uv_mod.validate_uv_package_source(
-        pkg_v1, source_tier="official", allowed_roots=[pkg_root]
+    uv_old_dir = state_root / "uv-old"
+    ensure_private_dir(state_root)
+    ensure_private_dir(uv_old_dir)
+    v1_digest = uv_mod.compute_source_tree_sha256(pkg_v1)
+    v2_digest = uv_mod.compute_source_tree_sha256(pkg_v2)
+    installed_dir, _ = uv_mod.materialize_local_source_snapshot(
+        pkg_v1,
+        uv_old_dir / "source",
+        allowed_roots=[pkg_root],
+        expected_source_tree_sha256=v1_digest,
     )
+    validated_v1 = uv_mod.validate_uv_package_source(
+        installed_dir,
+        source_tier="third_party",
+        allow_authorized_third_party=True,
+        allowed_roots=[uv_old_dir],
+        target=target,
+    )
+    validated_v2 = uv_mod.validate_uv_package_source(
+        pkg_v2,
+        source_tier="third_party",
+        allow_authorized_third_party=True,
+        allowed_roots=[pkg_root],
+        target=target,
+    )
+    local_v1 = {"path": str(pkg_v1), "source_tree_sha256": v1_digest}
+    local_v2 = {"path": str(pkg_v2), "source_tree_sha256": v2_digest}
+    states = PluginUpdateStateStore(store.directory)
     uv_old_id = uuid.uuid4()
     uv_candidate_id = str(uuid.uuid4())
     ssh_uv_candidate_id = str(uuid.uuid4())
@@ -1475,7 +1548,7 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             status="active",
             revision=2,
             execution_mode="uv_venv",
-            source_tier="official",
+            source_tier="third_party",
             manifest=validated_v1.manifest,
             resource=PluginResourceBinding(logical_device="cpu"),
         ),
@@ -1497,9 +1570,11 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     plugins_api.rows[str(uv_old_id)] = uv_old_resp
     plugins_api.launches[str(uv_old_id)] = uv_old_launch.model_dump(mode="json")
 
-    uv_old_dir = state_root / "uv-old"
-    ensure_private_dir(state_root)
-    ensure_private_dir(uv_old_dir)
+    states.record_installed_source_snapshot(
+        str(uv_old_id),
+        source_tree_sha256=v1_digest,
+        tracked_source={"local_source": local_v1, "source_tier": "third_party"},
+    )
     (uv_old_dir / "receipt.json").write_text(
         json.dumps(
             {
@@ -1512,7 +1587,13 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
                 "token": "t" * 48,
                 "phase": "active",
                 "launch_generation": 1,
-                "package_dir": str(pkg_v1),
+                "package_dir": str(installed_dir),
+                "source_kind": "local_source",
+                "local_source": local_v1,
+                "source_tree_sha256": v1_digest,
+                "source_tier": "third_party",
+                "device": "cpu",
+                "selected_extras": [],
                 "venv_path": str(uv_old_dir / "venv"),
                 "host_port": 18100,
                 "entrypoint": list(validated_v1.manifest.entrypoint or []),
@@ -1806,7 +1887,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
                 else {}
             ),
             "expected_revision": 2,
-            "candidate_package_path": str(pkg_v2),
+            **_manual_uv_update(),
+            "candidate_local_source": local_v2,
             "cutover_strategy": "drain_and_replace",
             "confirm_interruption": True,
             "defer_when_busy": True,
@@ -1818,9 +1900,25 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     )
     store.publish(uv_job["id"])
     uv_done = runner.poll_once()
-    assert uv_done is not None and uv_done["status"] == "succeeded"
+    assert uv_done is not None and uv_done["status"] == "succeeded", uv_done
     assert uv_done["result"]["outcome"] == "succeeded"
-    assert uv_done["result"]["candidate_installation_id"] != str(uv_old_id)
+    new_id = uv_done["result"]["candidate_installation_id"]
+    assert new_id != str(uv_old_id)
+    _, new_dir, receipt = runner._require_owned_state(new_id)
+    assert Path(receipt["package_dir"]).is_relative_to(new_dir)
+    for evidence in (receipt, uv_done["result"]):
+        assert evidence["source_kind"] == "local_source"
+        assert evidence["source_tree_sha256"] == v2_digest
+        assert evidence["local_source"] == local_v2
+        assert evidence["lockfile_sha256"] == validated_v2.lockfile_sha256
+    installed = states.read(new_id)
+    assert installed["installed_source_tree_sha256"] == v2_digest
+    assert installed["installed_commit_sha"] is None
+    assert installed["tracked_source"] == {
+        "local_source": local_v2,
+        "source_tier": "third_party",
+    }
+    assert states.read(str(uv_old_id))["installed_source_tree_sha256"] == v1_digest
     if planned:
         assert uv_done["result"]["candidate_installation_id"] == uv_candidate_id
     assert 41001 not in live_pids
@@ -1867,6 +1965,18 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     ssh_cand_id = ssh_done["result"]["candidate_installation_id"]
 
     ssh_uv_id = uuid.uuid4()
+    remote_root = "/home/yoao/.local/share/yoao/plugins/instances"
+    old_snapshot = f"{remote_root}/{ssh_uv_id}/source"
+    remote_v1 = {
+        "path": "/opt/yoao/plugins/rapidocr-uv",
+        "source_tree_sha256": v1_digest,
+    }
+    remote_v2 = {**remote_v1, "source_tree_sha256": v2_digest}
+    states.record_installed_source_snapshot(
+        str(ssh_uv_id),
+        source_tree_sha256=v1_digest,
+        tracked_source={"local_source": remote_v1, "source_tier": "third_party"},
+    )
     ssh_uv_manifest = validated_v1.manifest
     ssh_uv_prep = plugins_api.prepare(
         PreparePluginInstallation(
@@ -1887,9 +1997,9 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         launch_generation=1,
         python_executable="/opt/yoao/uv/bin/python",
         venv_path="/opt/yoao/uv",
-        entrypoint=["python", "plugin_main.py"],
-        lockfile_sha256="7" * 64,
-        entrypoint_sha256="8" * 64,
+        entrypoint=ssh_uv_manifest.entrypoint,
+        lockfile_sha256=validated_v1.lockfile_sha256,
+        entrypoint_sha256=validated_v1.entrypoint_sha256,
         resource=PluginResourceBinding(logical_device="cpu"),
     )
     plugins_api.activate(
@@ -1926,9 +2036,16 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
                 "host_port": 18250,
                 "cpus": 2.0,
                 "token": "w" * 40,
-                "package_path": "/opt/yoao/plugins/rapidocr-uv",
-                "lockfile_sha256": "7" * 64,
-                "entrypoint_sha256": "8" * 64,
+                "package_path": old_snapshot,
+                "source_kind": "local_source",
+                "local_source": remote_v1,
+                "source_tree_sha256": v1_digest,
+                "source_tier": "third_party",
+                "device": "cpu",
+                "selected_extras": [],
+                "entrypoint": ssh_uv_manifest.entrypoint,
+                "lockfile_sha256": validated_v1.lockfile_sha256,
+                "entrypoint_sha256": validated_v1.entrypoint_sha256,
                 "resource": {"logical_device": "cpu"},
                 "launch": plugins_api.launches[str(ssh_uv_id)],
                 "ssh_target": ssh_uv_target,
@@ -1936,18 +2053,38 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
         ),
         encoding="utf-8",
     )
+
+    def stage_remote(client, *, installation_id, local_source, **kwargs):
+        assert local_source == remote_v2
+        return f"{remote_root}/{installation_id}/source", v2_digest
+
+    def inspect_remote(client, *, package_path, **kwargs):
+        old = package_path == old_snapshot
+        source = validated_v1 if old else validated_v2
+        return SimpleNamespace(
+            package_path=package_path,
+            source_tree_sha256=v1_digest if old else v2_digest,
+            selected_extras=source.selected_extras,
+            offline_bundle_sha256=None,
+            python_requirement=source.python_requirement,
+            declared_execution_mode="uv_venv",
+            system_dependencies=source.system_dependencies,
+            lockfile_name="uv.lock",
+            lockfile_path=f"{package_path}/uv.lock",
+            lockfile_sha256=source.lockfile_sha256,
+            entrypoint=source.manifest.entrypoint,
+            entrypoint_sha256=source.entrypoint_sha256,
+            manifest=source.manifest,
+        )
+
     monkeypatch.setattr(
-        plugin_ssh_deployer,
-        "inspect_remote_uv_package",
-        lambda *a, **kw: SimpleNamespace(
-            package_path="/opt/yoao/plugins/rapidocr-uv",
-            lockfile_sha256="7" * 64,
-            entrypoint=["python", "plugin_main.py"],
-            entrypoint_sha256="8" * 64,
-            manifest=uv_mod.validate_uv_package_source(
-                pkg_v2, allowed_roots=[str(pkg_root)], source_tier="official"
-            ).manifest,
-        ),
+        plugin_ssh_deployer, "stage_remote_uv_source_snapshot", stage_remote
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "inspect_remote_uv_package", inspect_remote
+    )
+    monkeypatch.setattr(
+        plugin_ssh_deployer, "remove_remote_uv_snapshot", lambda *a, **kw: None
     )
     if planned:
         approvals[str(ssh_uv_id)] = _ocr_assets("1.0.0", approved=True)
@@ -1955,7 +2092,15 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
             plugin_ssh_deployer,
             "deploy_remote_uv",
             lambda client, **kw: (
-                ssh_uv_proc.model_dump(mode="json") | {"pid": 51002, "pgid": 51002}
+                ssh_uv_proc.model_dump(mode="json")
+                | {
+                    "installation_id": kw["installation_id"],
+                    "registry_id": kw["registry_id"],
+                    "pid": 51002,
+                    "pgid": 51002,
+                    "lockfile_sha256": validated_v2.lockfile_sha256,
+                    "entrypoint_sha256": validated_v2.entrypoint_sha256,
+                }
             ),
         )
 
@@ -1981,7 +2126,8 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
                 if planned
                 else {}
             ),
-            "candidate_package_path": "/opt/yoao/plugins/rapidocr-uv",
+            **_manual_uv_update(),
+            "candidate_local_source": remote_v2,
             "cutover_strategy": "drain_and_replace",
             "is_ssh_managed": True,
             "runtime_mode": "uv_venv",
@@ -1998,6 +2144,11 @@ def test_runner_uv_venv_and_ssh_update_paths_and_interrupted_cutover_recovery(
     if planned:
         assert ssh_uv_done["status"] == "succeeded", ssh_uv_done["error"]
         assert ssh_uv_done["result"]["active_installation_id"] == ssh_uv_candidate_id
+        assert ssh_uv_done["result"]["source_tree_sha256"] == v2_digest
+        assert states.read(ssh_uv_candidate_id)["tracked_source"] == {
+            "local_source": remote_v2,
+            "source_tier": "third_party",
+        }
     else:
         assert ssh_uv_done is not None and ssh_uv_done["status"] == "failed"
         assert "confirm_interruption" in ssh_uv_done["error"]
@@ -3829,7 +3980,16 @@ def test_runner_lost_cutover_response_reconciles_committed_uncommitted_and_incon
                     with pytest.raises(DeployerConflict):
                         store.reserve(
                             action=action,
-                            payload={"installation_id": old},
+                            payload={
+                                "installation_id": old,
+                                **(
+                                    {
+                                        "candidate_image": f"ghcr.io/yoao-labs/rapidocr@sha256:{'b' * 64}"
+                                    }
+                                    if action == "update_inference_plugin"
+                                    else {}
+                                ),
+                            },
                             requested_by_id=str(uuid.uuid4()),
                             requested_by_role="super_admin",
                             expected_deployment="local",
@@ -4740,10 +4900,12 @@ async def test_catalog_refresh_signature_target_artifacts_offline_and_identity_b
                 "tree": [
                     {
                         "type": "blob",
+                        "mode": "100644",
                         "path": "plugins/inference/libreyolo/manifest.json",
                     },
                     {
                         "type": "blob",
+                        "mode": "100644",
                         "path": "plugins/inference/libreyolo/catalog-artifacts.json",
                     },
                 ]
@@ -4864,9 +5026,162 @@ async def test_catalog_refresh_signature_target_artifacts_offline_and_identity_b
             assert identity["commit_sha"] == "2" * 40
 
 
+async def _apply_uv_update(iid: uuid.UUID, **kwargs):
+    return await deployments_api.enqueue_plugin_installation_update_job(
+        AsyncMock(),
+        installation_id=iid,
+        actor=IdentityActorFacts(
+            id=uuid.uuid4(),
+            name="Admin",
+            role=UserRole.SUPER_ADMIN,
+            email="admin@example.com",
+            is_active=True,
+        ),
+        request=None,
+        apply_in=deployments_api.PluginUpdateApplyIn(
+            confirm_interruption=True,
+            **kwargs,
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_legacy_git_migration_binds_pinned_commit_and_inspected_tree(
+    f08_updates, monkeypatch
+):
+    from fastapi import HTTPException
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    inst = _sample_installation(inst_id=iid, execution_mode="uv_venv")
+    topology.list_plugin_installations.return_value = [inst]
+    topology.get_plugin_installation.return_value = inst
+    git = {
+        "repo": "team/plugins",
+        "ref": "main",
+        "subdir": "plugins/rapidocr",
+        "commit_sha": "a" * 40,
+    }
+    preview = deployments_api.InspectedPluginSourceOut(
+        plugin_id="rapidocr",
+        version="1.1.0",
+        source_tree_sha256="1" * 64,
+        lockfile_sha256="2" * 64,
+        models=[],
+        permissions=[],
+        git_source={**git, "commit_sha": "b" * 40},
+    )
+    monkeypatch.setattr(
+        deployments_api, "_inspect_source", AsyncMock(return_value=preview)
+    )
+
+    async def apply():
+        return await _apply_uv_update(
+            iid,
+            candidate_git_source=git,
+            migrate_legacy=True,
+            approved_source_snapshot=True,
+            confirm_permission_expansion=True,
+            allow_incompatible=True,
+        )
+
+    with pytest.raises(HTTPException, match="提交或插件标识"):
+        await apply()
+    assert not store.jobs()
+    preview.git_source = deployments_api.GitPluginSourceIn(**git)
+    queued = await apply()
+    payload = store.read(f"{queued.id}.json")["payload"]
+    assert payload["candidate_git_source"] == git
+    assert not payload.get("candidate_local_source")
+    assert (
+        payload["catalog_expected_identity"]["expected_source_tree_sha256"]
+        == preview.source_tree_sha256
+    )
+    assert (
+        payload["catalog_expected_identity"]["expected_lockfile_sha256"]
+        == preview.lockfile_sha256
+    )
+
+
+@pytest.mark.asyncio
+async def test_checked_local_source_requires_approval_of_current_snapshot(
+    f08_updates, tmp_path
+):
+    from fastapi import HTTPException
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    inst = _sample_installation(inst_id=iid, execution_mode="uv_venv")
+    inst = inst.model_copy(
+        update={
+            "installation": inst.installation.model_copy(
+                update={"source_tier": "third_party"}
+            )
+        }
+    )
+    topology.list_plugin_installations.return_value = [inst]
+    topology.get_plugin_installation.return_value = inst
+    store.record_node_heartbeat(
+        {**store.heartbeat("local"), "allowed_build_roots": [str(tmp_path)]}
+    )
+    states = PluginUpdateStateStore(store.directory)
+    installed = {"path": str(tmp_path / "rapidocr"), "source_tree_sha256": "a" * 64}
+    states.record_installed_source_snapshot(
+        str(iid),
+        source_tree_sha256=installed["source_tree_sha256"],
+        tracked_source={"local_source": installed, "source_tier": "third_party"},
+    )
+    states.set_policy(str(iid), policy="auto_compatible_idle")
+    candidate = {**installed, "source_tree_sha256": "b" * 64}
+    checked_at = "2026-12-28T11:00:00+00:00"
+    states.merge_check_state(
+        str(iid),
+        {
+            "last_checked_at": checked_at,
+            "last_successful_check_at": checked_at,
+            "upstream_local_source": candidate,
+            "upstream_source_tier": "third_party",
+            "upstream_source_tree_sha256": candidate["source_tree_sha256"],
+            "upstream_lockfile_sha256": "c" * 64,
+            "upstream_version": "1.0.0",
+            "upstream_device": "cpu",
+        },
+    )
+    status = (await deployments_api.list_plugin_update_statuses(AsyncMock())).items[0]
+    assert status.update_available and not status.can_auto_execute
+    assert status.requires_reconfirmation
+    with pytest.raises(HTTPException) as unapproved:
+        await _apply_uv_update(
+            iid, checked_at=checked_at, confirm_permission_expansion=True
+        )
+    assert unapproved.value.status_code == 422
+    with pytest.raises(HTTPException) as stale:
+        await _apply_uv_update(
+            iid,
+            checked_at="2026-12-28T10:00:00+00:00",
+            approved_source_snapshot=True,
+            confirm_permission_expansion=True,
+        )
+    assert stale.value.status_code == 409
+    assert not store.jobs()
+    queued = await _apply_uv_update(
+        iid,
+        checked_at=checked_at,
+        approved_source_snapshot=True,
+        confirm_permission_expansion=True,
+    )
+    payload = store.read(f"{queued.id}.json")["payload"]
+    assert payload["candidate_local_source"] == candidate
+    assert payload["approved_source_snapshot"] is True
+    assert payload["source_tier"] == "third_party"
+    assert not payload["catalog_verified_official"]
+    assert not payload["auto_approve_official_assets"]
+    assert states.read(str(iid))["tracked_source"]["local_source"] == installed
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ssh", [False, True])
-async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplete_successor(
+async def test_checked_uv_source_rejects_substitution_and_invalidates_incomplete_successor(
     f08_updates, monkeypatch, ssh
 ):
     from fastapi import HTTPException
@@ -4878,7 +5193,7 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
         inst_id=iid, execution_mode="uv_venv", weight_plan=_ocr_plan()
     )
     topology.get_plugin_asset_approval = AsyncMock(
-        return_value=_ocr_assets("1.0.0", approved=False)
+        return_value=_ocr_assets("1.0.0", approved=True)
     )
     topology.list_plugin_installations.return_value = [inst]
     topology.get_plugin_installation.return_value = inst
@@ -4922,16 +5237,12 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
             arch=arch,
             device="cpu",
             execution_mode="uv_venv",
-            python_version=python,
+            python_version=">=3.10",
             entrypoint=inst.installation.manifest.entrypoint,
+            lockfile="uv.lock",
             lockfile_sha256="a" * 64,
-            package_url=f"https://releases.example/{arch}.tar.gz",
-            package_sha256=digest * 64,
         )
-        for arch, python, digest in (
-            ("amd64", ">=3.12", "b"),
-            ("arm64", ">=3.11,<3.12", "c"),
-        )
+        for arch in ("amd64", "arm64")
     ]
     entry = catalog.RemoteCatalogPluginItemOut(
         catalog_id="rapidocr",
@@ -4949,26 +5260,36 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
         repo_path="plugins/inference/rapidocr",
         commit_sha="a" * 40,
         content_hash="d" * 64,
+        source_tree_sha256="9" * 64,
+        lockfile="uv.lock",
+        lockfile_sha256="a" * 64,
+        python_version=">=3.10",
         target_artifacts=targets,
     )
-    release = catalog.RemotePluginCatalogResponse(
+    snapshot = catalog.RemotePluginCatalogResponse(
         source_repo="YOAO-Labs/YOAO-Plugins",
         ref="main",
         commit_sha=entry.commit_sha,
+        cached=True,
         items=[entry],
     )
-    monkeypatch.setattr(catalog, "get_cached_official_plugin_catalog", lambda: release)
+    monkeypatch.setattr(catalog, "get_cached_official_plugin_catalog", lambda: snapshot)
+    git_source = {
+        "repo": snapshot.source_repo,
+        "ref": snapshot.ref,
+        "subdir": entry.repo_path,
+        "commit_sha": entry.commit_sha,
+    }
+    installed_git = {**git_source, "commit_sha": "0" * 40}
     states = PluginUpdateStateStore(store.directory)
-    states.record_installed_package(str(iid), "e" * 64)
+    states.record_installed_source_snapshot(
+        str(iid),
+        source_tree_sha256="e" * 64,
+        commit_sha=installed_git["commit_sha"],
+        tracked_source={"git_source": installed_git, "source_tier": "official"},
+    )
     states.set_policy(str(iid), policy="auto_compatible_idle")
     db = AsyncMock()
-    actor = IdentityActorFacts(
-        id=uuid.uuid4(),
-        name="Admin",
-        role=UserRole.SUPER_ADMIN,
-        email="admin@example.com",
-        is_active=True,
-    )
 
     async def check():
         return (
@@ -4979,68 +5300,56 @@ async def test_checked_uv_release_rejects_substitution_and_invalidates_incomplet
             )
         )[0]
 
-    async def apply(**kwargs):
-        return await deployments_api.enqueue_plugin_installation_update_job(
-            db,
-            installation_id=iid,
-            actor=actor,
-            request=None,
-            apply_in=deployments_api.PluginUpdateApplyIn(
-                confirm_interruption=True,
-                **kwargs,
-            ),
-        )
-
     valid = await check()
-    chosen = targets[int(ssh)]
-    assert valid.update_available and valid.upstream_digest == chosen.package_sha256
-    assert valid.can_auto_execute is True
-    for override in (
-        {"candidate_package_url": "https://other.example/replaced.tar.gz"},
-        {"candidate_package_sha256": "f" * 64},
-        {
-            "candidate_package_url": "https://other.example/replaced.tar.gz",
-            "candidate_package_sha256": "f" * 64,
-        },
-    ):
-        with pytest.raises(HTTPException) as denied:
-            await apply(**override)
-        assert denied.value.detail["error_code"] == "plugin_catalog_artifact_mismatch"
+    assert valid.update_available and valid.upstream_digest == "9" * 64
+    assert valid.installed_digest == "e" * 64
+    assert valid.can_auto_execute
+    with pytest.raises(HTTPException) as substituted:
+        await _apply_uv_update(
+            iid,
+            checked_at=valid.last_checked_at,
+            candidate_git_source={**git_source, "commit_sha": "f" * 40},
+        )
+    assert substituted.value.status_code == 422
     assert not store.jobs()
 
-    expected_sha = chosen.package_sha256
-    chosen.package_sha256 = None
+    entry.source_tree_sha256 = None
     entry.version = "1.1.0"
     incomplete = await check()
-    assert incomplete.last_check_error and incomplete.upstream_digest is None
     assert not incomplete.can_auto_execute
+    assert incomplete.last_check_error
     assert incomplete.last_successful_check_at == valid.last_successful_check_at
-    with pytest.raises(HTTPException) as missing:
-        await apply()
-    assert missing.value.detail["error_code"] == "plugin_update_no_candidate"
+    assert incomplete.installed_digest == "e" * 64
     assert not store.jobs()
 
-    chosen.package_sha256 = expected_sha
-    assert (await check()).upstream_available_version == "1.1.0"
-    chosen.package_sha256 = "f" * 64
-    entry.version = "1.2.0"
+    entry.source_tree_sha256 = "9" * 64
+    checked = await check()
+    assert checked.upstream_available_version == "1.1.0"
+    with pytest.raises(HTTPException) as stale:
+        await _apply_uv_update(iid, checked_at=valid.last_checked_at)
+    assert stale.value.status_code == 409
+    topology.get_plugin_asset_approval.return_value = _ocr_assets(
+        "1.0.0", approved=False
+    )
     with pytest.raises(HTTPException) as unapproved:
-        await apply()
+        await _apply_uv_update(iid, checked_at=checked.last_checked_at)
     assert unapproved.value.status_code == 422
     assert not store.jobs()
     topology.get_plugin_asset_approval.return_value = _ocr_assets(
         "1.0.0", approved=True
     )
-    queued = await apply()
+    queued = await _apply_uv_update(iid, checked_at=checked.last_checked_at)
     payload = store.read(f"{queued.id}.json")["payload"]
     assert uuid.UUID(payload["candidate_installation_id"]) != iid
     assert payload["expected_asset_revision"] == 2
     assert payload["candidate_version"] == "1.1.0"
-    assert payload["candidate_package_url"] == chosen.package_url
-    assert payload["candidate_package_sha256"] == expected_sha
+    assert payload["candidate_git_source"] == git_source
+    assert payload["catalog_verified_official"] is True
     proof = payload["catalog_expected_identity"]
+    assert proof["expected_git_source"] == git_source
+    assert proof["expected_source_tree_sha256"] == "9" * 64
+    assert proof["expected_lockfile_sha256"] == "a" * 64
     assert proof["expected_target_arch"] == ("arm64" if ssh else "amd64")
-    assert proof["expected_package_sha256"] == expected_sha
     if ssh:
         assert payload["remote_node_id"] == str(ssh_remote_node_id)
         assert "ephemeral_credential_id" not in payload
@@ -5078,6 +5387,13 @@ async def test_uv_candidate_approval_is_job_scoped_and_smoke_uses_approved_varia
             "expected_revision": 2,
             "candidate_installation_id": str(target),
             "expected_asset_revision": 2,
+            **_manual_uv_update(),
+            "candidate_git_source": {
+                "repo": "team/plugins",
+                "ref": "main",
+                "subdir": "plugins/inference/rapidocr",
+                "commit_sha": "a" * 40,
+            },
         },
         requested_by_id=str(uuid.uuid4()),
         requested_by_role="super_admin",
@@ -5268,6 +5584,9 @@ def f08_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "host_arch": "amd64",
             "docker_network": "yoao-plugins",
             "allowed_image_hosts": ["ghcr.io"],
+            "allowed_git_hosts": ["github.com"],
+            "uv_available": True,
+            "execution_modes": ["container", "uv_venv"],
             "allowed_ports": [18210, 18211],
             "occupied_ports": [18210],
             "available_gpus": [],
@@ -5675,3 +5994,157 @@ def test_f08_successor_keeps_newer_outcome_and_check_during_carry(
     )
     assert states.read("c")["upstream_device"] == "cpu"
     assert states.read("c")["supported_targets"] == [target]
+
+
+@pytest.mark.parametrize(
+    "installed,upstream,version,tier,available,automatic",
+    [
+        ("a", "a", "1.0.0", "official", False, False),
+        ("a", "a", "2.0.0", "official", False, False),
+        ("a", "b", "1.0.0", "official", True, True),
+        ("a", "b", "1.0.0", "third_party", True, False),
+        (None, "b", "1.1.0", "official", False, False),
+        ("a", None, "1.1.0", "official", False, False),
+    ],
+)
+def test_uv_updates_compare_only_installed_and_checked_trees(
+    installed, upstream, version, tier, available, automatic
+):
+    status = evaluate_installation_update_status(
+        installation_id="inst-rapidocr",
+        plugin_id="rapidocr",
+        execution_mode="uv_venv",
+        policy="auto_compatible_idle",
+        installed_version="1.0.0",
+        installed_artifact=None,
+        installed_source_tree_sha256=installed and installed * 64,
+        installed_commit_sha="1" * 40 if installed else None,
+        installed_content_hash="a" * 64,
+        installed_source_tier=tier,
+        upstream_version=version,
+        upstream_source_tree_sha256=upstream and upstream * 64,
+        upstream_commit_sha="2" * 40,
+        upstream_content_hash="b" * 64,
+        upstream_source_tier=tier,
+    )
+    assert status.update_available is available
+    assert status.can_auto_execute is automatic
+    assert status.change_classification == ("tag_digest_drift" if available else "none")
+    assert status.requires_reconfirmation is (tier == "third_party")
+    if not installed:
+        assert not status.can_platform_update
+        assert any("迁移" in reason for reason in status.blocked_reasons)
+
+
+@pytest.mark.parametrize("has_receipt", [True, False])
+def test_uv_cutover_uses_candidate_receipt_not_latest_check(tmp_path, has_receipt):
+    states = PluginUpdateStateStore(tmp_path)
+    git = {
+        "repo": "YOAO-Labs/YOAO-Plugins",
+        "ref": "main",
+        "subdir": "plugins/inference/rapidocr",
+        "commit_sha": "1" * 40,
+    }
+    old = {"git_source": git, "source_tier": "official"}
+    deployed = {
+        "git_source": {**git, "commit_sha": "2" * 40},
+        "source_tier": "official",
+    }
+    states.set_policy("old", policy="auto_compatible_idle")
+    states.record_installed_source_snapshot(
+        "old", source_tree_sha256="a" * 64, commit_sha="1" * 40, tracked_source=old
+    )
+    states.merge_check_state(
+        "old",
+        {
+            "last_checked_at": "2026-12-28T11:00:00Z",
+            "upstream_source_tree_sha256": "c" * 64,
+            "upstream_commit_sha": "3" * 40,
+        },
+    )
+    if has_receipt:
+        states.record_installed_source_snapshot(
+            "new",
+            source_tree_sha256="b" * 64,
+            commit_sha="2" * 40,
+            tracked_source=deployed,
+        )
+    states.record_cutover_outcome(
+        "old",
+        job_id="cutover",
+        status="succeeded",
+        message="updated",
+        candidate_installation_id="new",
+        carry_to_candidate=True,
+        at="2026-12-28T12:00:00Z",
+    )
+    successor = states.read("new")
+    assert successor["policy"] == "auto_compatible_idle"
+    assert successor["installed_source_tree_sha256"] == (
+        "b" * 64 if has_receipt else None
+    )
+    assert successor["installed_commit_sha"] == ("2" * 40 if has_receipt else None)
+    assert successor["tracked_source"] == (deployed if has_receipt else None)
+    assert successor["last_checked_at"] is None
+    assert states.read("old")["tracked_source"] == old
+
+
+def test_uv_rebind_discards_stale_checks_and_preserves_receipt_on_failure(tmp_path):
+    states = PluginUpdateStateStore(tmp_path)
+    old = {
+        "source_tier": "third_party",
+        "git_source": {
+            "repo": "team/plugins",
+            "ref": "main",
+            "subdir": "plugins/inference/rapidocr",
+            "commit_sha": "a" * 40,
+        },
+    }
+    states.record_installed_source_snapshot(
+        "one", source_tree_sha256="1" * 64, commit_sha="a" * 40, tracked_source=old
+    )
+    pending = {
+        "tracked_source": old,
+        "installed_source_tree_sha256": "1" * 64,
+        "installed_commit_sha": "a" * 40,
+        "upstream_source_tree_sha256": "2" * 64,
+        "upstream_commit_sha": "b" * 40,
+    }
+    states.merge_check_state(
+        "one", {**pending, "last_checked_at": "2026-12-28T09:00:00Z"}
+    )
+    local = {
+        "source_tier": "third_party",
+        "local_source": {"path": "/opt/ocr", "source_tree_sha256": "3" * 64},
+    }
+    rebound = states.record_installed_source_snapshot(
+        "one", source_tree_sha256="3" * 64, tracked_source=local
+    )
+    assert rebound["installed_commit_sha"] is None
+    assert rebound["upstream_source_tree_sha256"] is None
+    assert rebound["last_checked_at"] is None
+    assert (
+        states.merge_check_state(
+            "one", {**pending, "last_checked_at": "2026-12-28T11:00:00Z"}
+        )
+        == rebound
+    )
+    failed = states.merge_check_state(
+        "one",
+        {
+            "tracked_source": local,
+            "last_checked_at": "2026-12-28T12:00:00Z",
+            "last_check_error": "upstream timeout",
+            "offline": True,
+        },
+    )
+    assert failed["installed_source_tree_sha256"] == "3" * 64
+    assert failed["tracked_source"] == local
+    assert failed["offline"] is True
+    assert failed["last_check_error"] == "upstream timeout"
+    assert (
+        states.record_installed_source_snapshot(
+            "one", source_tree_sha256="3" * 64, tracked_source=local
+        )
+        == failed
+    )

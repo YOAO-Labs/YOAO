@@ -1374,7 +1374,7 @@ export function PluginDetailView({
                             ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此配置与开启，无需部署容器。`
                             : item.category === "format_adapter"
                               ? `当前尚未启用或安装「${item.displayName}」。官方格式插件支持一键启用，第三方格式插件请在下方安装插件包。`
-                              : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
+                              : `当前尚未部署「${item.displayName}」的平台实例。请在下方部署新实例或连接已有服务。`}
                       </p>
                     ) : (
                       <Table containerClassName={listStyles.surface}>
@@ -1638,7 +1638,7 @@ export function PluginDetailView({
                             <InfoHint
                               kind="help"
                               label="查看部署与接入说明"
-                              content="容器拉起、端点探活与训练器执行器自动核验均在此页发起。"
+                              content="在此部署推理服务、连接已有端点或核验训练器执行器。"
                             />
                           )}
                         </div>
@@ -1667,7 +1667,7 @@ export function PluginDetailView({
                                 }
                               >
                                 <Icon name="box" size={13} />
-                                宿主机容器部署
+                                部署推理服务（uv 或容器）
                               </Button>
                               <Button
                                 type="button"
@@ -1883,7 +1883,7 @@ export function PluginDetailView({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
                             <h2 className="m-0 text-sm font-semibold text-foreground">
-                              当前插件的容器部署与构建记录
+                              当前插件的部署与构建记录
                             </h2>
                             <InfoHint
                               kind="help"
@@ -1991,6 +1991,8 @@ export function PluginDetailView({
                                       {(job.status === "failed" || job.status === "interrupted") &&
                                         job.request_summary &&
                                         (job.action === "deploy_inference_container" ||
+                                          job.action === "deploy_inference_uv" ||
+                                          job.action === "deploy_inference_ssh" ||
                                           job.action === "build_plugin_image") &&
                                         onRetryDeployJob && (
                                           <Button

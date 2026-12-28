@@ -26,7 +26,17 @@ from app.services.plugin_image_resolver import (
     resolve_oci_image_reference,
 )
 from app.services.private_queue import PrivateJobStore
+from yoao._plugin_offline import (
+    STREAM_CHUNK_BYTES,
+    _SECRET_SCAN_OVERLAP_BYTES,
+    _scan_text_for_secrets,
+    OfflineBundleError,
+    validate_bundle_relpath,
+    verify_offline_bundle_tar_gz_path,
+)
 from yoao.plugin_artifact_cache import (
+    WeightArtifactSpec,
+    python_version_satisfies,
     TargetMachineSpec,
     UnsupportedTargetError,
     normalize_target_os,
@@ -51,9 +61,6 @@ ExportJobPhase = Literal[
     "failed",
 ]
 
-STREAM_CHUNK_BYTES = 256 * 1024
-_SECRET_SCAN_OVERLAP_BYTES = 512
-_MAX_METADATA_MEMBER_BYTES = 4 * 1024 * 1024
 _MAX_EXPORT_EVENTS = 60
 
 _PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
@@ -69,21 +76,6 @@ _ARCH_UNAME_MAP: dict[TargetArch, tuple[str, ...]] = {
     "amd64": ("x86_64", "amd64"),
     "arm64": ("aarch64", "arm64"),
 }
-
-_FORBIDDEN_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"PLUGIN_DEPLOYER_RUNNER_TOKEN\s*=\s*\S+"),
-    re.compile(r"TRAINING_EXECUTOR_TOKEN\s*=\s*\S+"),
-    re.compile(r"YOAO_PLUGIN_AUTH_TOKEN\s*=\s*\S+"),
-    re.compile(r"ROUTE_CONTROL_TOKEN\s*=\s*\S+"),
-    re.compile(r"SECRET_KEY\s*=\s*\S+"),
-    re.compile(r"DATABASE_URL\s*=\s*postgresql"),
-    re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
-    re.compile(r"yoao_tn_[A-Za-z0-9_-]{16,}"),
-)
-
-
-class OfflineBundleError(ValueError):
-    """Raised when offline bundle parameters, contents, or security invariants fail."""
 
 
 class BundleExportCancelledError(OfflineBundleError):
@@ -126,20 +118,6 @@ def normalize_oci_architecture(raw: str | None) -> TargetArch | None:
     if cleaned in {"arm64", "aarch64"}:
         return "arm64"
     return None
-
-
-def validate_bundle_relpath(raw: str) -> str:
-    if not isinstance(raw, str):
-        raise OfflineBundleError(f"非法离线包路径：{raw!r}")
-    cleaned = raw.strip()
-    if not cleaned or "\x00" in cleaned or "\\" in cleaned:
-        raise OfflineBundleError(f"非法离线包路径：{raw!r}")
-    if cleaned.startswith("/") or cleaned.startswith("~"):
-        raise OfflineBundleError(f"离线包路径禁止使用绝对路径：{raw!r}")
-    posix = PurePosixPath(cleaned)
-    if posix.is_absolute() or any(part in {"..", "", "."} for part in posix.parts):
-        raise OfflineBundleError(f"离线包路径包含路径穿越片段：{raw!r}")
-    return posix.as_posix()
 
 
 def _validate_plugin_id(plugin_id: str) -> str:
@@ -246,14 +224,6 @@ def validate_manifest_entrypoint(
     return tokens
 
 
-def _scan_text_for_secrets(text: str, *, relpath_label: str) -> None:
-    for pattern in _FORBIDDEN_SECRET_PATTERNS:
-        if pattern.search(text):
-            raise OfflineBundleError(
-                f"检测到离线包文件 {relpath_label} 包含敏感平台凭据或密钥，已拒绝导出"
-            )
-
-
 def bundle_file_opener(path: str, flags: int) -> int:
     """Open a bundle input or staging file without following the final link."""
     if os.name != "nt":
@@ -338,7 +308,7 @@ def build_runtime_prerequisites(
     if execution_mode == "container":
         required_commands.append("docker")
     else:
-        required_commands.extend(["uv", "python3"])
+        required_commands.extend(["uv", "python3 (>=3.11)"])
     if device == "cuda":
         required_commands.append("nvidia-smi")
 
@@ -361,7 +331,7 @@ def build_runtime_prerequisites(
         ),
         "python_runtime": (
             {
-                "uv": ">=0.4",
+                "uv": ">=0.11",
                 "python": (python_requirement or ">=3.11").strip(),
                 "offline_wheelhouse": "wheels/",
                 "index_policy": "offline_no_index",
@@ -534,184 +504,74 @@ def load_catalog_plugin_metadata(
     *,
     catalog_cache_dir: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Load verified official catalog entry metadata (synced cache or built-in target matrix)."""
+    """Read the same validated, synced snapshot as the marketplace."""
     from app.services.plugin_catalog_sync import (
-        CACHE_FILENAME,
-        get_official_catalog_item,
+        PluginCatalogCacheStore,
         plugin_catalog_cache_directory,
     )
 
-    safe_id = _validate_plugin_id(plugin_id)
-    cache_root = (
-        catalog_cache_dir
-        if catalog_cache_dir is not None
-        else plugin_catalog_cache_directory()
+    snapshot = PluginCatalogCacheStore(
+        catalog_cache_dir or plugin_catalog_cache_directory()
+    ).read()
+    matches = [
+        item
+        for item in snapshot.items
+        if plugin_id == item.catalog_id.lower()
+        or any(plugin_id == alias.lower() for alias in item.match_plugin_ids)
+    ]
+    if len(matches) != 1:
+        return None
+    entry = matches[0]
+    metadata = entry.model_dump(mode="json")
+    metadata["python_requirement"] = entry.python_version
+    metadata["weights"] = [_weight_spec(weight) for weight in entry.weights]
+    metadata["source_repo"] = snapshot.source_repo
+    metadata["ref"] = snapshot.ref
+    return metadata
+
+
+def _weight_spec(weight: WeightArtifactSpec) -> BundleWeightSpec:
+    return BundleWeightSpec(
+        path=weight.path,
+        sha256=weight.sha256,
+        size_bytes=weight.size_bytes,
+        license=weight.license,
+        redistributable=weight.redistributable,
+        preparation_hint=weight.acquisition_instructions,
+        acquisition_instructions=weight.acquisition_instructions,
+        auth_scope=weight.auth_scope,
+        source_url=weight.source_url,
     )
-    cache_file = cache_root / CACHE_FILENAME
-    raw_entry: Mapping[str, Any] | None = None
-    if cache_file.is_file() and not cache_file.is_symlink():
-        try:
-            raw_doc = json.loads(cache_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw_doc = None
-        if isinstance(raw_doc, Mapping) and isinstance(raw_doc.get("items"), list):
-            for entry in raw_doc["items"]:
-                if not isinstance(entry, Mapping):
-                    continue
-                cid = str(entry.get("catalog_id") or "").strip().lower()
-                mids = {
-                    str(m).strip().lower()
-                    for m in (entry.get("match_plugin_ids") or [])
-                    if isinstance(m, str) and m.strip()
-                }
-                if safe_id == cid or safe_id in mids:
-                    raw_entry = entry
-                    break
 
-    from_builtin = False
-    if raw_entry is None:
-        official_item = get_official_catalog_item(
-            safe_id, catalog_cache_dir=catalog_cache_dir
-        )
-        if official_item is None:
-            return None
-        raw_entry = official_item.model_dump(mode="json")
-        from_builtin = official_item.commit_sha == "builtin"
 
-    manifest_details: dict[str, Any] = {
-        "entrypoint": None,
-        "license": None,
-        "python_requirement": None,
-        "lockfile_sha256": None,
-        "weights": [],
-    }
-    raw_manifest_str = raw_entry.get("raw_manifest_json")
-    if isinstance(raw_manifest_str, str) and raw_manifest_str.strip():
-        try:
-            parsed_manifest = json.loads(raw_manifest_str)
-            if isinstance(parsed_manifest, Mapping):
-                manifest_details = _extract_manifest_details_from_doc(parsed_manifest)
-        except ValueError:
-            pass
-
-    if manifest_details["entrypoint"] is None and isinstance(
-        raw_entry.get("entrypoint"), list
-    ):
-        try:
-            manifest_details["entrypoint"] = validate_manifest_entrypoint(
-                raw_entry["entrypoint"]
+def merge_source_weights(
+    declared: Sequence[BundleWeightSpec],
+    requested: Sequence[BundleWeightSpec],
+) -> list[BundleWeightSpec]:
+    by_path = {weight.path: weight for weight in declared}
+    for weight in requested:
+        original = by_path.get(weight.path)
+        if original is None:
+            by_path[weight.path] = weight
+        elif (
+            weight.redistributable != original.redistributable
+            or weight.license != original.license
+            or weight.auth_scope != original.auth_scope
+            or weight.sha256 not in (None, original.sha256)
+        ):
+            raise OfflineBundleError(
+                f"权重 {weight.path} 授权、许可或摘要与源码清单不一致"
             )
-        except OfflineBundleError:
-            pass
-    if manifest_details["python_requirement"] is None and isinstance(
-        raw_entry.get("python_version"), str
-    ):
-        manifest_details["python_requirement"] = (
-            raw_entry["python_version"].strip() or None
-        )
-    if manifest_details["lockfile_sha256"] is None and isinstance(
-        raw_entry.get("lockfile_sha256"), str
-    ):
-        manifest_details["lockfile_sha256"] = _validate_optional_sha256(
-            raw_entry["lockfile_sha256"], label="lockfile_sha256"
-        )
-    if not manifest_details["weights"] and isinstance(raw_entry.get("weights"), list):
-        parsed_w: list[BundleWeightSpec] = []
-        for w_item in raw_entry["weights"]:
-            if not isinstance(w_item, Mapping) or not w_item.get("path"):
-                continue
-            try:
-                rel_p = validate_bundle_relpath(str(w_item["path"]))
-            except OfflineBundleError:
-                continue
-            parsed_w.append(
-                BundleWeightSpec(
-                    path=rel_p,
-                    sha256=_validate_optional_sha256(
-                        w_item.get("sha256"), label=f"权重 {rel_p} sha256"
-                    ),
-                    size_bytes=(
-                        int(w_item["size_bytes"])
-                        if isinstance(w_item.get("size_bytes"), int)
-                        and not isinstance(w_item.get("size_bytes"), bool)
-                        else None
-                    ),
-                    license=_validate_license_label(
-                        str(
-                            w_item.get("license")
-                            or raw_entry.get("license")
-                            or "Apache-2.0"
-                        )
-                    ),
-                    redistributable=bool(w_item.get("redistributable", True)),
-                    preparation_hint=(
-                        str(
-                            w_item.get("acquisition_instructions")
-                            or w_item.get("preparation_hint")
-                            or ""
-                        ).strip()
-                        or None
-                    ),
-                    acquisition_instructions=(
-                        str(
-                            w_item.get("acquisition_instructions")
-                            or w_item.get("preparation_hint")
-                            or ""
-                        ).strip()
-                        or None
-                    ),
-                    auth_scope=(
-                        str(w_item["auth_scope"]).strip()
-                        if isinstance(w_item.get("auth_scope"), str)
-                        and w_item["auth_scope"].strip()
-                        else None
-                    ),
-                    source_url=(
-                        str(w_item["source_url"]).strip()
-                        if isinstance(w_item.get("source_url"), str)
-                        and w_item["source_url"].strip()
-                        else None
-                    ),
-                )
-            )
-        manifest_details["weights"] = parsed_w
-
-    catalog_id = str(raw_entry.get("catalog_id") or safe_id).strip().lower()
-    artifact = raw_entry.get("artifact")
-    return {
-        "catalog_id": catalog_id or safe_id,
-        "version": str(raw_entry["version"]).strip()
-        if isinstance(raw_entry.get("version"), str) and raw_entry["version"].strip()
-        else None,
-        "license": _validate_license_label(
-            str(raw_entry["license"])
-            if isinstance(raw_entry.get("license"), str)
-            else manifest_details.get("license")
-        ),
-        "source_tier": str(raw_entry.get("source_tier") or "official"),
-        "artifact": str(artifact).strip()
-        if isinstance(artifact, str) and artifact.strip()
-        else None,
-        "lockfile": str(raw_entry["lockfile"]).strip()
-        if isinstance(raw_entry.get("lockfile"), str) and raw_entry["lockfile"].strip()
-        else None,
-        "repo_path": str(raw_entry["repo_path"]).strip()
-        if isinstance(raw_entry.get("repo_path"), str)
-        and raw_entry["repo_path"].strip()
-        else None,
-        "target_artifacts": list(raw_entry.get("target_artifacts") or []),
-        "from_builtin": from_builtin,
-        **manifest_details,
-    }
+    return list(by_path.values())
 
 
-def candidate_uv_package_relpaths(
+def candidate_uv_source_relpaths(
     plugin_id: str,
     *,
-    explicit_uv_package_dir: str | None = None,
+    explicit_uv_source_dir: str | None = None,
     catalog_repo_path: str | None = None,
 ) -> list[str]:
-    """Return prioritized relative directory candidates for locating an official uv package."""
+    """Locate a controlled checkout by catalog subdirectory or plugin id."""
     safe_id = _validate_plugin_id(plugin_id)
     candidates: list[str] = []
 
@@ -728,7 +588,7 @@ def candidate_uv_package_relpaths(
         if rel not in candidates:
             candidates.append(rel)
 
-    _add(explicit_uv_package_dir)
+    _add(explicit_uv_source_dir)
     _add(catalog_repo_path)
     _add(safe_id)
     _add(f"plugins/{safe_id}")
@@ -750,34 +610,39 @@ def candidate_uv_package_relpaths(
     return candidates
 
 
-def resolve_uv_package_metadata(
+def resolve_uv_source_metadata(
     package_dir: Path,
     *,
     allowed_roots: Sequence[str | Path],
+    target: TargetMachineSpec,
 ) -> dict[str, Any]:
-    """Validate an official uv plugin directory and extract its real entrypoint, lockfile, and weights."""
-    from yoao._plugin_uv import UvPluginError, validate_uv_package_source
+    """Validate a controlled checkout and project it onto the requested target."""
+    from yoao._plugin_uv import (
+        UvPluginError,
+        compute_source_tree_sha256,
+        validate_uv_package_source,
+    )
 
     try:
         validated = validate_uv_package_source(
             package_dir,
-            source_tier="official",
+            source_tier="manual",
+            allow_authorized_third_party=True,
             allowed_roots=allowed_roots,
+            target=target,
         )
-    except UvPluginError as exc:
+        tree = compute_source_tree_sha256(validated.package_dir)
+    except (UvPluginError, UnsupportedTargetError) as exc:
         raise OfflineBundleError(str(exc)) from exc
-
-    manifest_doc: dict[str, Any] = {}
-    candidate = validated.package_dir / "manifest.json"
-    if candidate.is_file() and not candidate.is_symlink():
-        try:
-            loaded = json.loads(candidate.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                manifest_doc = loaded
-        except (OSError, ValueError):
-            pass
-
-    details = _extract_manifest_details_from_doc(manifest_doc)
+    if not python_version_satisfies(
+        target.python_version, validated.python_requirement
+    ):
+        raise OfflineBundleError(
+            f"目标 Python {target.python_version} 不满足项目要求 {validated.python_requirement}"
+        )
+    manifest_doc = json.loads(
+        (validated.package_dir / "manifest.json").read_text(encoding="utf-8")
+    )
     assert validated.manifest.entrypoint is not None
     entrypoint = validate_manifest_entrypoint(
         validated.manifest.entrypoint,
@@ -787,13 +652,16 @@ def resolve_uv_package_metadata(
         "plugin_id": validated.manifest.plugin_id,
         "version": validated.manifest.version,
         "device": validated.manifest.resource.device,
-        "license": _validate_license_label(details.get("license")),
+        "license": _validate_license_label(manifest_doc.get("license")),
         "entrypoint": entrypoint,
         "entrypoint_sha256": validated.entrypoint_sha256,
         "lockfile_name": validated.lockfile_path.name,
         "lockfile_sha256": validated.lockfile_sha256,
-        "python_requirement": details.get("python_requirement"),
-        "weights": details.get("weights") or [],
+        "source_tree_sha256": tree,
+        "selected_extras": list(validated.selected_extras),
+        "system_dependencies": list(validated.system_dependencies),
+        "python_requirement": validated.python_requirement,
+        "weights": [_weight_spec(weight) for weight in validated.weights],
         "package_dir": validated.package_dir,
         "icon": validated.manifest.icon,
         "icon_path": validated.icon_path,
@@ -864,13 +732,17 @@ def build_manual_install_plan(
     target_arch: TargetArch = "amd64",
     host_port: int = 8005,
     container_port: int = 8000,
-    uv_package_dir: str | None = None,
+    uv_source_dir: str | None = None,
     uv_entrypoint: Sequence[str] | None = None,
     uv_lockfile_name: str | None = None,
     uv_lockfile_sha256: str | None = None,
     uv_icon_rel: str | None = None,
     python_requirement: str | None = None,
     plugin_version: str | None = None,
+    selected_extras: Sequence[str] = (),
+    system_dependencies: Sequence[str] = (),
+    target_python_version: str | None = None,
+    source_tree_sha256: str | None = None,
     plugin_license: str = "Apache-2.0",
     weights: Sequence[BundleWeightSpec] = (),
 ) -> dict[str, Any]:
@@ -899,10 +771,10 @@ def build_manual_install_plan(
     validated_lock_sha = _validate_optional_sha256(
         uv_lockfile_sha256, label="uv 依赖锁文件 sha256"
     )
-    normalized_lock_name: str | None = None
+    normalized_lock_name = "uv.lock" if execution_mode == "uv_venv" else None
     if uv_lockfile_name is not None and uv_lockfile_name.strip():
         cleaned_lock = uv_lockfile_name.strip()
-        if cleaned_lock not in {"uv.lock", "requirements.lock"}:
+        if cleaned_lock != "uv.lock":
             raise OfflineBundleError(f"不支持的 uv 锁文件名：{cleaned_lock!r}")
         normalized_lock_name = cleaned_lock
 
@@ -987,19 +859,16 @@ def build_manual_install_plan(
         )
 
     pkg_dir_label = (
-        validate_bundle_relpath(uv_package_dir)
-        if uv_package_dir and uv_package_dir.strip()
+        validate_bundle_relpath(uv_source_dir)
+        if uv_source_dir and uv_source_dir.strip()
         else f"plugins/{safe_id}"
     )
     uv_command: str | None = None
     if validated_entrypoint is not None:
-        lock_name = normalized_lock_name or "uv.lock"
-        if lock_name == "requirements.lock":
-            install_step = (
-                "uv pip install --python .venv/bin/python -r requirements.lock"
-            )
-        else:
-            install_step = "uv sync --frozen --no-dev"
+        lock_name = "uv.lock"
+        install_step = "uv sync --locked --no-dev --no-default-groups" + "".join(
+            f" --extra {shlex.quote(extra)}" for extra in selected_extras
+        )
         lock_verify_step = (
             f"echo {shlex.quote(f'{validated_lock_sha}  {lock_name}')} | sha256sum -c - && "
             if validated_lock_sha
@@ -1019,7 +888,6 @@ def build_manual_install_plan(
         uv_command = (
             f"cd {shlex.quote(pkg_dir_label)} && "
             f"{lock_verify_step}"
-            "UV_PROJECT_ENVIRONMENT=.venv uv venv --no-project .venv && "
             f"UV_PROJECT_ENVIRONMENT=.venv {install_step} && "
             f"{cuda_prefix}YOAO_PLUGIN_DATA_DIR=./data YOAO_PLUGIN_DEVICE={device} "
             f"YOAO_PLUGIN_PORT={host_port} {quoted_argv}"
@@ -1044,6 +912,12 @@ def build_manual_install_plan(
         device=device,
         python_requirement=python_requirement,
     )
+
+    if execution_mode == "uv_venv":
+        runtime_prerequisites["python_runtime"]["target_python_version"] = (
+            target_python_version
+        )
+        runtime_prerequisites["system_dependencies"] = list(system_dependencies)
 
     planned_files: list[dict[str, Any]] = []
     if execution_mode == "container":
@@ -1077,7 +951,17 @@ def build_manual_install_plan(
             }
         )
     else:
-        lock_rel = f"package/{normalized_lock_name or 'uv.lock'}"
+        lock_rel = "package/uv.lock"
+        planned_files.append(
+            {
+                "path": "package/pyproject.toml",
+                "role": "uv_project",
+                "size_bytes": None,
+                "sha256": None,
+                "license": normalized_license,
+                "included": True,
+            }
+        )
         planned_files.append(
             {
                 "path": "package/manifest.json",
@@ -1185,7 +1069,12 @@ def build_manual_install_plan(
         "target_arch": target_arch,
         "host_port": host_port,
         "container_port": container_port,
-        "uv_package_dir": pkg_dir_label,
+        "uv_source_dir": pkg_dir_label,
+        "source_tree_sha256": source_tree_sha256,
+        "selected_extras": list(selected_extras),
+        "system_dependencies": list(system_dependencies),
+        "target_python_version": target_python_version,
+        "target_os": "linux",
         "uv_entrypoint": validated_entrypoint,
         "uv_lockfile_name": normalized_lock_name,
         "uv_lockfile_sha256": validated_lock_sha,
@@ -1217,7 +1106,7 @@ async def resolve_plugin_delivery_target(
     target_python_version: str | None = None,
     host_port: int = 8005,
     container_port: int = 8000,
-    uv_package_dir: str | None = None,
+    uv_source_dir: str | None = None,
     uv_entrypoint: Sequence[str] | None = None,
     uv_lockfile_name: str | None = None,
     uv_lockfile_sha256: str | None = None,
@@ -1235,24 +1124,27 @@ async def resolve_plugin_delivery_target(
         safe_id, catalog_cache_dir=catalog_cache_dir
     )
 
-    selected_catalog_target = None
-    catalog_targets = (
-        list(catalog_meta.get("target_artifacts") or [])
-        if catalog_meta is not None
-        else []
+    if execution_mode == "uv_venv" and uv_source_dir:
+        catalog_meta = None
+    target = TargetMachineSpec(
+        os=normalized_os,
+        arch=target_arch,
+        device=device,
+        python_version=target_python_version,
+        execution_mode=execution_mode,
     )
+    if (
+        execution_mode == "uv_venv"
+        and target_python_version is not None
+        and not re.fullmatch(r"3\.\d+(?:\.\d+)?", target_python_version)
+    ):
+        raise OfflineBundleError("目标 Python 版本必须为 3.x 或 3.x.y")
+    selected_catalog_target = None
+    catalog_targets = (catalog_meta or {}).get("target_artifacts")
     if catalog_targets:
         try:
             selected_catalog_target = select_target_artifact(
-                catalog_targets,
-                TargetMachineSpec(
-                    os=normalized_os,
-                    arch=target_arch,
-                    device=device,
-                    python_version=target_python_version,
-                    execution_mode=execution_mode,
-                ),
-                plugin_id=safe_id,
+                catalog_targets, target, plugin_id=safe_id
             )
         except UnsupportedTargetError as exc:
             raise TargetUnsupportedImageError(
@@ -1262,7 +1154,7 @@ async def resolve_plugin_delivery_target(
                 supported_targets=exc.supported_targets,
                 reason=exc.reason,
             ) from None
-    elif normalized_os != "linux":
+    if normalized_os != "linux":
         raise TargetUnsupportedImageError(
             f"插件 {safe_id} 当前不支持目标操作系统 {normalized_os}（已发布目标：linux/{target_arch}）。",
             plugin_id=safe_id,
@@ -1321,30 +1213,13 @@ async def resolve_plugin_delivery_target(
             catalog_meta.get("python_requirement") if catalog_meta is not None else None
         )
     )
-    target_level_weights = (
-        [
-            BundleWeightSpec(
-                path=w.path,
-                sha256=w.sha256,
-                size_bytes=w.size_bytes,
-                license=w.license,
-                redistributable=w.redistributable,
-                preparation_hint=w.acquisition_instructions,
-                acquisition_instructions=w.acquisition_instructions,
-                auth_scope=w.auth_scope,
-                source_url=w.source_url,
-            )
-            for w in selected_catalog_target.weights
-        ]
-        if selected_catalog_target is not None and selected_catalog_target.weights
-        else []
+    declared_weights = (
+        [_weight_spec(weight) for weight in selected_catalog_target.weights]
+        if selected_catalog_target and selected_catalog_target.weights
+        else (catalog_meta or {}).get("weights", [])
     )
-    merged_weights: list[BundleWeightSpec] = (
-        list(weights)
-        or target_level_weights
-        or list((catalog_meta.get("weights") or []) if catalog_meta is not None else [])
-    )
-    resolved_uv_dir_label: str | None = uv_package_dir
+    merged_weights = list(weights) or declared_weights
+    resolved_uv_dir_label: str | None = uv_source_dir
 
     allowed_hosts = sorted(
         {
@@ -1384,9 +1259,7 @@ async def resolve_plugin_delivery_target(
     )
 
     resolved_image: str | None = None
-    if execution_mode == "container" or (
-        candidate_image is not None and execution_mode != "uv_venv"
-    ):
+    if execution_mode == "container":
         if not candidate_image:
             raise OfflineBundleError(
                 f"插件 {safe_id} 未声明可用容器镜像制品，无法生成容器启动命令或离线镜像包"
@@ -1412,15 +1285,9 @@ async def resolve_plugin_delivery_target(
                 plugin_version = str(resolved_doc["version"])
             if resolved_doc.get("license"):
                 plugin_license = _validate_license_label(str(resolved_doc["license"]))
-            is_builtin_catalog = bool(catalog_meta and catalog_meta.get("from_builtin"))
-            if resolved_doc.get("entrypoint") and (
-                resolved_entrypoint is None
-                or (uv_entrypoint is None and is_builtin_catalog)
-            ):
+            if resolved_doc.get("entrypoint") and not resolved_entrypoint:
                 resolved_entrypoint = list(resolved_doc["entrypoint"])
-            if resolved_doc.get("weights") and (
-                not merged_weights or (not weights and is_builtin_catalog)
-            ):
+            if resolved_doc.get("weights") and not merged_weights:
                 merged_weights = list(resolved_doc["weights"])
 
     catalog_repo_path = (
@@ -1428,102 +1295,86 @@ async def resolve_plugin_delivery_target(
         if catalog_meta is not None and catalog_meta.get("repo_path")
         else None
     )
-    uv_candidates = candidate_uv_package_relpaths(
+    uv_candidates = candidate_uv_source_relpaths(
         safe_id,
-        explicit_uv_package_dir=uv_package_dir,
+        explicit_uv_source_dir=uv_source_dir,
         catalog_repo_path=catalog_repo_path,
     )
 
-    if execution_mode == "uv_venv" or (
-        uv_package_dir and allowed_build_roots and resolved_entrypoint is None
-    ):
-        matched_pkg_path: Path | None = None
-        if uv_package_dir and Path(uv_package_dir.strip()).is_absolute():
-            matched_pkg_path = Path(uv_package_dir.strip())
-        elif uv_package_dir and uv_package_dir.strip():
-            rel_pkg = validate_bundle_relpath(uv_package_dir)
-            resolved_uv_dir_label = rel_pkg
+    resolved_icon_rel = uv_icon_rel
+    matched_pkg_path: Path | None = None
+    tree = None
+    extras: Sequence[str] = ()
+    dependencies: Sequence[str] = ()
+    if execution_mode == "uv_venv":
+        if uv_lockfile_name not in (None, "uv.lock"):
+            raise OfflineBundleError("uv_venv 仅支持 uv.lock")
+        if uv_source_dir:
+            path = Path(uv_source_dir)
+            if path.is_absolute():
+                matched_pkg_path = path if path.is_dir() else None
+                resolved_uv_dir_label = path.name
+            else:
+                uv_candidates = [validate_bundle_relpath(uv_source_dir)]
+        if matched_pkg_path is None and not (
+            uv_source_dir and Path(uv_source_dir).is_absolute()
+        ):
             for root in allowed_build_roots:
-                cand = Path(root) / rel_pkg
-                if cand.is_dir():
-                    matched_pkg_path = cand
-                    break
-        else:
-            for root in allowed_build_roots:
-                for rel_cand in uv_candidates:
-                    cand = Path(root) / rel_cand
-                    if (cand / "manifest.json").is_file():
-                        matched_pkg_path = cand
-                        resolved_uv_dir_label = rel_cand
+                for rel in uv_candidates:
+                    candidate = Path(root) / rel
+                    if (candidate / "manifest.json").is_file():
+                        matched_pkg_path = candidate
+                        resolved_uv_dir_label = rel
                         break
                 if matched_pkg_path is not None:
                     break
-            if matched_pkg_path is None:
-                for root in allowed_build_roots:
-                    for rel_cand in uv_candidates:
-                        cand = Path(root) / rel_cand
-                        if cand.is_dir():
-                            matched_pkg_path = cand
-                            resolved_uv_dir_label = rel_cand
-                            break
-                    if matched_pkg_path is not None:
-                        break
-
-        resolved_icon_rel: str | None = None
-        if matched_pkg_path is not None and allowed_build_roots:
-            uv_meta = resolve_uv_package_metadata(
-                matched_pkg_path,
-                allowed_roots=allowed_build_roots,
-            )
-            if uv_meta["device"] in {"cpu", "cuda"} and uv_meta["device"] != device:
+        if catalog_meta:
+            tree = catalog_meta.get("source_tree_sha256")
+            if not selected_catalog_target or not tree or not resolved_lock_sha:
                 raise OfflineBundleError(
-                    f"uv 插件包清单声明运行设备为 {uv_meta['device']}，与请求的目标设备 {device} 不匹配"
+                    "插件目录缺少 uv 源码目标或摘要，请先重新同步目录"
                 )
-            resolved_entrypoint = list(uv_meta["entrypoint"])
-            resolved_lock_name = str(uv_meta["lockfile_name"])
-            resolved_lock_sha = str(uv_meta["lockfile_sha256"])
-            resolved_icon_rel = (
-                str(uv_meta["icon"]) if isinstance(uv_meta.get("icon"), str) else None
+            safe_id = (catalog_meta.get("match_plugin_ids") or [safe_id])[0]
+            resolved_lock_sha = (
+                selected_catalog_target.lockfile_sha256
+                or catalog_meta.get("lockfile_sha256")
             )
-            plugin_version = plugin_version or uv_meta.get("version")
-            plugin_license = uv_meta.get("license") or plugin_license
-            resolved_python_req = resolved_python_req or uv_meta.get(
-                "python_requirement"
+            resolved_python_req = (
+                catalog_meta.get("python_requirement")
+                or selected_catalog_target.python_version
             )
-            is_builtin_catalog = bool(catalog_meta and catalog_meta.get("from_builtin"))
-            if uv_meta.get("weights") and (
-                not merged_weights or (not weights and is_builtin_catalog)
-            ):
-                merged_weights = list(uv_meta["weights"])
-            if (
-                resolved_uv_dir_label is None
-                or Path(resolved_uv_dir_label).is_absolute()
-            ):
-                resolved_uv_dir_label = (
-                    catalog_repo_path or uv_candidates[0]
-                    if uv_candidates
-                    else f"plugins/{safe_id}"
-                )
-        elif resolved_uv_dir_label is None:
-            resolved_uv_dir_label = catalog_repo_path or f"plugins/{safe_id}"
-
-        if execution_mode == "uv_venv" and resolved_entrypoint is None:
+            extras = selected_catalog_target.extras
+            dependencies = selected_catalog_target.system_dependencies
+            resolved_entrypoint = list(selected_catalog_target.entrypoint or ())
+            resolved_uv_dir_label = resolved_uv_dir_label or catalog_repo_path
+        if matched_pkg_path is not None and allowed_build_roots:
+            meta = resolve_uv_source_metadata(
+                matched_pkg_path, allowed_roots=allowed_build_roots, target=target
+            )
+            if meta["plugin_id"] != safe_id or meta["device"] != device:
+                raise OfflineBundleError("请求的插件或设备与源码清单不一致")
+            if tree and tree != meta["source_tree_sha256"]:
+                raise OfflineBundleError("受控目录与已同步目录的源码快照摘要不一致")
+            tree = meta["source_tree_sha256"]
+            resolved_entrypoint = meta["entrypoint"]
+            resolved_lock_sha = meta["lockfile_sha256"]
+            resolved_icon_rel = meta["icon"]
+            plugin_version = meta["version"]
+            plugin_license = meta["license"]
+            resolved_python_req = meta["python_requirement"]
+            extras = meta["selected_extras"]
+            dependencies = meta["system_dependencies"]
+            declared_weights = merge_source_weights(meta["weights"], declared_weights)
+        if not tree or not resolved_entrypoint:
             raise OfflineBundleError(
-                f"无法为插件 {safe_id} 解析已验证的 uv_venv 清单启动入口（entrypoint），拒绝回退硬编码命令"
+                "未找到可核验的受控源码目录或已同步的 uv 目标，请检查源码路径和目录同步状态"
             )
-        if (
-            execution_mode == "container"
-            and candidate_image
-            and resolved_image is None
-            and _PINNED_IMAGE_REF_RE.fullmatch(candidate_image)
-        ):
-            resolved_image = candidate_image
-    elif (
-        execution_mode == "uv_venv"
-        and candidate_image
-        and _PINNED_IMAGE_REF_RE.fullmatch(candidate_image)
-    ):
-        resolved_image = candidate_image
+        if uv_entrypoint is not None and list(uv_entrypoint) != resolved_entrypoint:
+            raise OfflineBundleError("启动入口与目标源码清单不一致")
+        if uv_lockfile_sha256 and uv_lockfile_sha256 != resolved_lock_sha:
+            raise OfflineBundleError("uv.lock 摘要与目标源码不一致")
+        resolved_lock_name = "uv.lock"
+        merged_weights = merge_source_weights(declared_weights, weights)
 
     plan = build_manual_install_plan(
         plugin_id=safe_id,
@@ -1533,29 +1384,41 @@ async def resolve_plugin_delivery_target(
         target_arch=target_arch,
         host_port=host_port,
         container_port=container_port,
-        uv_package_dir=resolved_uv_dir_label,
+        uv_source_dir=resolved_uv_dir_label,
         uv_entrypoint=resolved_entrypoint,
         uv_lockfile_name=resolved_lock_name,
         uv_lockfile_sha256=resolved_lock_sha,
-        uv_icon_rel=resolved_icon_rel if "resolved_icon_rel" in locals() else None,
+        uv_icon_rel=resolved_icon_rel,
+        selected_extras=extras,
+        system_dependencies=dependencies,
+        target_python_version=target_python_version,
+        source_tree_sha256=tree,
         python_requirement=resolved_python_req,
         plugin_version=plugin_version,
         plugin_license=plugin_license,
         weights=merged_weights,
     )
-    plan["explicit_uv_package_dir"] = (
-        uv_package_dir.strip()
-        if isinstance(uv_package_dir, str) and uv_package_dir.strip()
+    plan["explicit_uv_source_dir"] = (
+        uv_source_dir.strip()
+        if isinstance(uv_source_dir, str) and uv_source_dir.strip()
         else None
     )
     plan["catalog_repo_path"] = catalog_repo_path
-    plan["uv_package_candidates"] = uv_candidates
-    if matched_abs := (
-        str(matched_pkg_path)
-        if "matched_pkg_path" in locals() and matched_pkg_path is not None
-        else None
-    ):
-        plan["resolved_uv_source_path"] = matched_abs
+    plan["uv_source_candidates"] = uv_candidates
+    if execution_mode == "uv_venv":
+        from app.services.plugin_egress_settings import get_inference_security_profile
+
+        strict = get_inference_security_profile() == "strict"
+        plan["offline_export_only"] = strict
+        if matched_pkg_path is not None:
+            plan["resolved_uv_source_path"] = str(matched_pkg_path)
+        elif catalog_meta and not strict:
+            plan["git_source"] = {
+                "repo": catalog_meta["source_repo"],
+                "ref": catalog_meta["ref"],
+                "commit_sha": catalog_meta["commit_sha"],
+                "subdir": catalog_meta["repo_path"],
+            }
     return plan
 
 
@@ -1747,30 +1610,23 @@ def render_start_offline_script(plan: Mapping[str, Any]) -> str:
                 "export TRANSFORMERS_OFFLINE=1",
                 "export PYTHONNOUSERSITE=1",
                 'export UV_PROJECT_ENVIRONMENT="$BUNDLE_DIR/.venv"',
-                'uv venv --offline --no-project --allow-existing "$BUNDLE_DIR/.venv"',
+                "python3 -I - <<'PY'",
+                "import json, sys",
+                "from pathlib import Path",
+                "root = Path.cwd()",
+                "sys.path.insert(0, str(root / 'runtime'))",
+                "from _plugin_uv_source import ensure_isolated_venv",
+                "manifest = json.loads((root / 'bundle-manifest.json').read_text(encoding='utf-8'))",
+                "source = root / 'package'",
+                "ensure_isolated_venv(",
+                "    root / '.venv', source, source / 'uv.lock', manifest['uv_lockfile_sha256'],",
+                "    extras=manifest['selected_extras'], device=manifest['device'],",
+                "    source_tree_sha256=manifest['source_tree_sha256'],",
+                "    offline=True, wheels_dir=root / 'wheels',",
+                ")",
+                "PY",
             ]
         )
-        if lock_name == "uv.lock":
-            lines.append(
-                'if [ -f "wheels/requirements.offline.txt" ]; then\n'
-                '  uv pip install --directory "$BUNDLE_DIR/wheels" --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
-                '--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/wheels/requirements.offline.txt"\n'
-                "else\n"
-                '  uv sync --frozen --no-dev --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
-                '--project "$BUNDLE_DIR/package"\n'
-                "fi"
-            )
-        else:
-            lines.append(
-                'if [ -f "wheels/requirements.offline.txt" ]; then\n'
-                '  uv pip install --directory "$BUNDLE_DIR/wheels" --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
-                '--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/wheels/requirements.offline.txt"\n'
-                "else\n"
-                '  uv pip install --offline --no-index --find-links "$BUNDLE_DIR/wheels" '
-                f'--python "$BUNDLE_DIR/.venv/bin/python" -r "$BUNDLE_DIR/{lock_rel}"\n'
-                "fi"
-            )
-
         if device == "cpu":
             lines.extend(
                 [
@@ -1846,6 +1702,9 @@ def render_offline_readme(plan: Mapping[str, Any]) -> str:
         else (
             f"- uv 启动入口：`{' '.join(plan['uv_entrypoint'] or [])}`"
             f"（包内附 `package/`、锁文件与 `wheels/` 离线轮子库）\n"
+            f"- 目标 Python：`{plan.get('target_python_version')}`（项目要求 `{plan.get('python_requirement')}`）\n"
+            f"- 系统依赖：{', '.join(plan.get('system_dependencies') or []) or '无'}\n"
+            f"- 选定 extras：{', '.join(plan.get('selected_extras') or []) or '无'}\n"
         )
     )
     completeness_line = (
@@ -2010,16 +1869,30 @@ def write_offline_bundle_tar_gz_to_path(
                 mode=0o644,
             )
         else:
-            has_manifest_file = "package/manifest.json" in staged_specs
-            has_lock_file = any(
-                p in staged_specs
-                for p in ("package/uv.lock", "package/requirements.lock")
+            from yoao import _plugin_uv_source
+
+            for required in (
+                "package/manifest.json",
+                "package/pyproject.toml",
+                "package/uv.lock",
+            ):
+                if required not in staged_specs:
+                    raise OfflineBundleError(f"uv_venv 离线包缺少源码文件：{required}")
+            if not plan.get("source_tree_sha256") or not plan.get("uv_lockfile_sha256"):
+                raise OfflineBundleError("uv_venv 离线包必须固定源码与 uv.lock 摘要")
+            if not plan.get("target_python_version"):
+                raise OfflineBundleError("uv_venv 离线包必须固定目标 Python 版本")
+            if any(
+                path.startswith("wheels/") and not path.endswith(".whl")
+                for path in staged_specs
+            ):
+                raise OfflineBundleError("wheelhouse 仅接受锁定的 wheel 文件")
+            runtime = "runtime/_plugin_uv_source.py"
+            staged_specs[runtime] = BundleDiskFileSpec(
+                bundle_path=runtime,
+                source_path=Path(_plugin_uv_source.__file__),
+                license="Apache-2.0",
             )
-            has_wheelhouse = any(p.startswith("wheels/") for p in staged_specs)
-            if not (has_manifest_file and has_lock_file and has_wheelhouse):
-                raise OfflineBundleError(
-                    "uv_venv 离线包必须包含受信任 package 清单、锁定依赖文件（uv.lock/requirements.lock）及 wheels/ 离线依赖"
-                )
 
         weight_by_rel: dict[str, BundleWeightSpec] = {}
         for w in weight_files:
@@ -2118,20 +1991,56 @@ def write_offline_bundle_tar_gz_to_path(
                 pct = 60 + int((idx / total_items) * 20)
                 on_progress(pct, f"已校验离线包成员摘要：{rel}")
 
+        if execution_mode == "uv_venv":
+            metadata_path = meta_stage_dir / "metadata.json"
+            metadata = {
+                key: plan[key]
+                for key in (
+                    "target_os",
+                    "target_arch",
+                    "device",
+                    "target_python_version",
+                    "selected_extras",
+                    "uv_lockfile_sha256",
+                    "source_tree_sha256",
+                )
+            }
+            metadata["wheels"] = {
+                path.removeprefix("wheels/"): digest
+                for digest, path in sha_entries
+                if path.startswith("wheels/")
+            }
+            metadata_path.write_text(
+                json.dumps(metadata, sort_keys=True), encoding="utf-8"
+            )
+            name = "wheels/metadata.json"
+            digest, size = stream_hash_and_scan_file(metadata_path, relpath_label=name)
+            staged_specs[name] = BundleDiskFileSpec(name, metadata_path, plugin_license)
+            measured_sizes[name] = size
+            included_files.append(
+                {
+                    "path": name,
+                    "sha256": digest,
+                    "size_bytes": size,
+                    "license": plugin_license,
+                }
+            )
+            sha_entries.append((digest, name))
+            sorted_paths.append(name)
+            total_items += 1
+
         complete = len(restricted_list) == 0
         completeness_status: CompletenessStatus = (
             "complete" if complete else "incomplete_restricted_weights"
         )
-        lock_rel = (
-            f"package/{plan.get('uv_lockfile_name') or 'uv.lock'}"
-            if execution_mode == "uv_venv"
-            else None
-        )
+        lock_rel = "package/uv.lock" if execution_mode == "uv_venv" else None
         manifest_doc: dict[str, Any] = {
             "schema_version": 1,
             "plugin_id": plan["plugin_id"],
             "plugin_version": plan.get("plugin_version"),
             "plugin_license": plugin_license,
+            "target_os": plan.get("target_os", "linux"),
+            "target_python_version": plan.get("target_python_version"),
             "execution_mode": execution_mode,
             "target_arch": target_arch,
             "device": device,
@@ -2139,6 +2048,29 @@ def write_offline_bundle_tar_gz_to_path(
             "uv_entrypoint": plan.get("uv_entrypoint"),
             "uv_lockfile": lock_rel,
             "uv_lockfile_sha256": plan.get("uv_lockfile_sha256"),
+            "source_tree_sha256": plan.get("source_tree_sha256")
+            if execution_mode == "uv_venv"
+            else None,
+            "selected_extras": list(plan.get("selected_extras") or [])
+            if execution_mode == "uv_venv"
+            else [],
+            "python_requirement": plan.get("python_requirement")
+            if execution_mode == "uv_venv"
+            else None,
+            "system_dependencies": list(plan.get("system_dependencies") or [])
+            if execution_mode == "uv_venv"
+            else [],
+            "source_origin": (
+                plan.get("source_origin")
+                or {
+                    "local_source": {
+                        "path": plan["uv_source_dir"],
+                        "source_tree_sha256": plan["source_tree_sha256"],
+                    }
+                }
+            )
+            if execution_mode == "uv_venv"
+            else None,
             "host_port": int(plan["host_port"]),
             "container_port": int(plan["container_port"]),
             "complete": complete,
@@ -2218,247 +2150,6 @@ def write_offline_bundle_tar_gz_to_path(
     finally:
         tmp_tar_path.unlink(missing_ok=True)
         shutil.rmtree(meta_stage_dir, ignore_errors=True)
-
-
-def verify_offline_bundle_tar_gz_path(
-    archive_path: Path,
-    *,
-    expected_arch: TargetArch | None = None,
-) -> dict[str, Any]:
-    """Stream-verify a disk tar.gz offline bundle without buffering payloads in RAM."""
-    try:
-        st = archive_path.lstat()
-    except OSError as exc:
-        raise OfflineBundleError(f"离线包文件不存在或不可读：{archive_path}") from exc
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise OfflineBundleError(
-            f"离线包路径必须为非符号链接的普通文件：{archive_path}"
-        )
-
-    member_digests: dict[str, tuple[str, int]] = {}
-    small_meta_texts: dict[str, str] = {}
-
-    with tarfile.open(name=str(archive_path), mode="r:gz") as tar:
-        for member in tar:
-            if (
-                member.issym()
-                or member.islnk()
-                or member.isdev()
-                or member.isfifo()
-                or member.ischr()
-                or member.isblk()
-            ):
-                raise OfflineBundleError(
-                    f"离线包禁止包含符号链接或特殊设备节点：{member.name}"
-                )
-            if member.isdir():
-                validate_bundle_relpath(member.name.rstrip("/"))
-                continue
-            if not member.isfile():
-                raise OfflineBundleError(f"离线包包含不支持的成员类型：{member.name}")
-            safe_name = validate_bundle_relpath(member.name)
-            if safe_name in member_digests:
-                raise OfflineBundleError(f"离线包存在重复成员路径：{safe_name}")
-
-            extracted = tar.extractfile(member)
-            if extracted is None:
-                raise OfflineBundleError(f"无法读取离线包成员：{safe_name}")
-
-            hasher = hashlib.sha256()
-            size_bytes = 0
-            tail = b""
-            meta_chunks: list[bytes] | None = (
-                [] if safe_name in {"bundle-manifest.json", "SHA256SUMS"} else None
-            )
-            while True:
-                chunk = extracted.read(STREAM_CHUNK_BYTES)
-                if not chunk:
-                    break
-                hasher.update(chunk)
-                size_bytes += len(chunk)
-                window = tail + chunk
-                _scan_text_for_secrets(
-                    window.decode("utf-8", errors="ignore"),
-                    relpath_label=safe_name,
-                )
-                tail = chunk[-_SECRET_SCAN_OVERLAP_BYTES:]
-                if meta_chunks is not None:
-                    if size_bytes > _MAX_METADATA_MEMBER_BYTES:
-                        raise OfflineBundleError(f"离线包清单文件过大：{safe_name}")
-                    meta_chunks.append(chunk)
-
-            member_digests[safe_name] = (hasher.hexdigest(), size_bytes)
-            if meta_chunks is not None:
-                small_meta_texts[safe_name] = b"".join(meta_chunks).decode("utf-8")
-
-    if "bundle-manifest.json" not in small_meta_texts:
-        raise OfflineBundleError("离线包缺少 bundle-manifest.json")
-    if "SHA256SUMS" not in small_meta_texts:
-        raise OfflineBundleError("离线包缺少 SHA256SUMS 校验清单")
-
-    try:
-        manifest = json.loads(small_meta_texts["bundle-manifest.json"])
-    except ValueError as exc:
-        raise OfflineBundleError(f"无效的 bundle-manifest.json JSON：{exc}") from exc
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
-        raise OfflineBundleError("无效的 bundle-manifest.json 格式")
-    if manifest.get("contains_platform_secrets") is not False:
-        raise OfflineBundleError("离线包清单必须声明 contains_platform_secrets=false")
-
-    bundle_arch = manifest.get("target_arch")
-    if bundle_arch not in {"amd64", "arm64"}:
-        raise OfflineBundleError(f"离线包清单 target_arch 无效：{bundle_arch!r}")
-    if expected_arch is not None and bundle_arch != expected_arch:
-        raise OfflineBundleError(
-            f"目标架构不匹配：离线包为 {bundle_arch}，目标机为 {expected_arch}"
-        )
-
-    execution_mode = manifest.get("execution_mode")
-    if execution_mode not in {"container", "uv_venv"}:
-        raise OfflineBundleError(f"离线包清单 execution_mode 无效：{execution_mode!r}")
-
-    prereqs = manifest.get("runtime_prerequisites")
-    if (
-        not isinstance(prereqs, Mapping)
-        or prereqs.get("target_arch") != bundle_arch
-        or prereqs.get("execution_mode") != execution_mode
-        or prereqs.get("network_access_required") is not False
-    ):
-        raise OfflineBundleError("离线包清单缺少有效的 runtime_prerequisites")
-
-    restricted_weights = manifest.get("restricted_weights")
-    if not isinstance(restricted_weights, list):
-        raise OfflineBundleError("离线包清单缺少 restricted_weights 列表")
-    complete_flag = manifest.get("complete")
-    if not isinstance(complete_flag, bool):
-        raise OfflineBundleError("离线包清单缺少布尔字段 complete")
-    if restricted_weights and complete_flag is True:
-        raise OfflineBundleError(
-            "包含未随包分发的受限许可权重时，离线包严禁标记为完整包（complete=true）"
-        )
-    expected_status = "complete" if complete_flag else "incomplete_restricted_weights"
-    if manifest.get("completeness_status") != expected_status:
-        raise OfflineBundleError(
-            "离线包清单 completeness_status 与 complete 标记不一致"
-        )
-
-    sha_map: dict[str, str] = {}
-    for line in small_meta_texts["SHA256SUMS"].splitlines():
-        cleaned = line.strip()
-        if not cleaned:
-            continue
-        parts = cleaned.split(None, 1)
-        if len(parts) != 2:
-            raise OfflineBundleError(f"SHA256SUMS 格式无效：{line}")
-        rel_key = validate_bundle_relpath(parts[1])
-        digest_val = parts[0].strip().lower()
-        if not _SHA256_HEX_RE.fullmatch(digest_val):
-            raise OfflineBundleError(f"SHA256SUMS 摘要格式无效：{line}")
-        sha_map[rel_key] = digest_val
-
-    if "bundle-manifest.json" in sha_map:
-        actual_manifest_sha, _ = member_digests["bundle-manifest.json"]
-        if sha_map["bundle-manifest.json"] != actual_manifest_sha:
-            raise OfflineBundleError(
-                "离线包文件校验失败（疑似被篡改）：bundle-manifest.json"
-            )
-
-    included = manifest.get("included_files")
-    if not isinstance(included, list) or not included:
-        raise OfflineBundleError("离线包清单缺少 included_files")
-
-    listed_paths: set[str] = set()
-    for entry in included:
-        if not isinstance(entry, Mapping):
-            raise OfflineBundleError("离线包 included_files 条目格式无效")
-        rel = validate_bundle_relpath(str(entry.get("path") or ""))
-        expected_sha = str(entry.get("sha256") or "").strip().lower()
-        expected_size = entry.get("size_bytes")
-        lic = entry.get("license")
-        if not _SHA256_HEX_RE.fullmatch(expected_sha):
-            raise OfflineBundleError(f"离线包清单文件缺少合法 sha256：{rel}")
-        if (
-            isinstance(expected_size, bool)
-            or not isinstance(expected_size, int)
-            or expected_size < 0
-        ):
-            raise OfflineBundleError(f"离线包清单文件缺少合法 size_bytes：{rel}")
-        if not isinstance(lic, str) or not lic.strip():
-            raise OfflineBundleError(f"离线包清单文件缺少许可声明 license：{rel}")
-        if rel not in member_digests:
-            raise OfflineBundleError(f"离线包缺件：{rel}")
-        actual_sha, actual_size = member_digests[rel]
-        if (
-            actual_sha != expected_sha
-            or actual_size != expected_size
-            or sha_map.get(rel) != actual_sha
-        ):
-            raise OfflineBundleError(f"离线包文件校验失败（疑似被篡改）：{rel}")
-        listed_paths.add(rel)
-
-    extra_unlisted = (
-        set(member_digests) - listed_paths - {"bundle-manifest.json", "SHA256SUMS"}
-    )
-    if extra_unlisted:
-        raise OfflineBundleError(
-            f"离线包存在未登记到清单的未知文件：{', '.join(sorted(extra_unlisted))}"
-        )
-
-    for required_common in ("start-offline.sh", "README-OFFLINE.md"):
-        if required_common not in listed_paths:
-            raise OfflineBundleError(f"离线包缺件：{required_common}")
-
-    if execution_mode == "container":
-        for required_container in ("image.tar", "docker-compose.yml"):
-            if required_container not in listed_paths:
-                raise OfflineBundleError(f"容器离线包缺件：{required_container}")
-    else:
-        has_pkg_manifest = "package/manifest.json" in listed_paths
-        has_lock = any(
-            p in listed_paths for p in ("package/uv.lock", "package/requirements.lock")
-        )
-        has_wheels = any(p.startswith("wheels/") for p in listed_paths)
-        if not (has_pkg_manifest and has_lock and has_wheels):
-            raise OfflineBundleError(
-                "uv_venv 离线包缺件：必须包含 package 清单、依赖锁与 wheels/ 离线依赖"
-            )
-
-    for r_weight in restricted_weights:
-        if not isinstance(r_weight, Mapping) or not r_weight.get("path"):
-            continue
-        r_rel = validate_bundle_relpath(str(r_weight["path"]))
-        for bad_candidate in (
-            r_rel,
-            f"data/{r_rel}",
-            f"package/{r_rel}",
-            f"package/data/{r_rel}",
-        ):
-            if bad_candidate in listed_paths:
-                raise OfflineBundleError(
-                    f"受限许可权重严禁包含在离线包内：{bad_candidate}"
-                )
-
-    for declared_weight in manifest.get("redistributable_weights") or []:
-        if not isinstance(declared_weight, Mapping):
-            continue
-        raw_w_rel = declared_weight.get("path")
-        target_rel = validate_bundle_relpath(
-            str(declared_weight.get("target_path") or f"data/{raw_w_rel or ''}")
-        )
-        if target_rel not in listed_paths:
-            raise OfflineBundleError(f"离线包缺少声明的可分发权重文件：{target_rel}")
-        if isinstance(raw_w_rel, str) and raw_w_rel.strip():
-            clean_w_rel = validate_bundle_relpath(raw_w_rel)
-            for dup_candidate in (
-                f"package/{clean_w_rel}",
-                f"package/data/{clean_w_rel}",
-            ):
-                if dup_candidate in listed_paths:
-                    raise OfflineBundleError(
-                        f"离线包权重文件重复打包在 package/ 下：{dup_candidate}"
-                    )
-
-    return manifest
 
 
 class ExportJobNotFoundError(OfflineBundleError):
@@ -2804,6 +2495,30 @@ class OfflineBundleExportStore(PrivateJobStore):
                 staged_path,
                 expected_arch=job_snapshot["target_arch"],
             )
+            plan = job_snapshot["resolved_plan"]
+            if plan["execution_mode"] == "uv_venv":
+                for key in (
+                    "plugin_id",
+                    "plugin_version",
+                    "execution_mode",
+                    "target_os",
+                    "device",
+                    "source_tree_sha256",
+                    "uv_lockfile_sha256",
+                    "uv_entrypoint",
+                    "selected_extras",
+                    "system_dependencies",
+                    "python_requirement",
+                    "restricted_weights",
+                    "redistributable_weights",
+                ):
+                    if plan.get(key) is not None and plan[key] != manifest.get(key):
+                        raise OfflineBundleError(f"离线包与已选源码目标不匹配：{key}")
+                version = plan.get("target_python_version")
+                if version and not (manifest["target_python_version"] + ".").startswith(
+                    version + "."
+                ):
+                    raise OfflineBundleError("离线包目标 Python 版本与导出请求不一致")
         except BundleExportCancelledError:
             staged_path.unlink(missing_ok=True)
             with self.lock():

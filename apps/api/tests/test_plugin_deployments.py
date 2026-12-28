@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -25,6 +26,10 @@ from app.services.plugin_deploy_operations import (
     PluginDeployJobStore,
     validate_digest_pinned_image,
 )
+from app.services.plugin_update_service import PluginUpdateStateStore
+from tests.plugin_catalog_fixtures import inference_source_files
+from yoao._plugin_uv import compute_source_tree_sha256
+from yoao.plugin_artifact_cache import detect_local_target_machine
 from yoao_inference_contract.master_key import generate_master_key
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1958,7 +1963,47 @@ def test_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspection(
     assert store.status()["requires_inspection"] is True
 
 
-def test_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
+def _local_uv_deployment(
+    directory: Path, plugin_id: str, version: str = "1.0.0"
+) -> dict:
+    target = detect_local_target_machine()
+    files = inference_source_files(
+        plugin_id,
+        version,
+        [
+            {
+                "execution_mode": "uv_venv",
+                "os": target.os,
+                "arch": target.arch,
+                "device": "cpu",
+                "entrypoint": ["python", "serve.py"],
+                "gpu_memory_mb": 0,
+            }
+        ],
+    )
+    directory.mkdir(parents=True)
+    for name, data in files.items():
+        (directory / name).write_bytes(data)
+    return {
+        "local_source": {
+            "path": str(directory),
+            "source_tree_sha256": compute_source_tree_sha256(directory),
+        },
+        "approved_source_snapshot": True,
+        "source_tier": "third_party",
+        "catalog_verified_official": False,
+        "catalog_expected_identity": {
+            "expected_plugin_ids": [plugin_id],
+            "expected_target_device": "cpu",
+            "expected_execution_mode": "uv_venv",
+        },
+    }
+
+
+@pytest.mark.parametrize("change_before_start", [False, True])
+def test_uv_venv_queue_validation_and_runner_lifecycle(
+    tmp_path, monkeypatch, change_before_start
+):
     import yoao._plugin_uv as uv_mod
 
     runner_mod = _load_runner_module()
@@ -1966,41 +2011,8 @@ def test_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
     state_root = tmp_path / "state"
     pkg_root = tmp_path / "plugins"
     pkg_dir = pkg_root / "uv-ocr"
-    pkg_dir.mkdir(parents=True)
-    (pkg_dir / "server.py").write_text("print('uv-ocr')\n", encoding="utf-8")
-    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "manifest_schema": "yoao-extension-manifest/v1",
-                "extension_point": "inference",
-                "plugin_id": "yoao.infer.uvocr",
-                "version": "1.0.0",
-                "publisher": "YOAO",
-                "license": "Apache-2.0",
-                "protocol_version": "yoao-inference/v2",
-                "entrypoint": ["python", "server.py", "--port", "18105"],
-                "capabilities": ["inference", "ocr"],
-                "resource": {"memory_mb": 1024},
-                "extension": {
-                    "execution_mode": "uv_venv",
-                    "compute": {"device": "cpu", "gpu_memory_mb": 0},
-                    "models": [
-                        {
-                            "id": "ocr-v1",
-                            "task": "ocr",
-                            "is_interactive": False,
-                            "supported_prompts": ["auto"],
-                            "supported_inputs": ["image"],
-                            "supported_geometric_outputs": ["bbox"],
-                        }
-                    ],
-                    "pools": {"ocr": {"cap": 1}},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    source = _local_uv_deployment(pkg_dir, "yoao.infer.uvocr")
+    monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
 
     api_state: dict[str, object] = {"status": "prepared", "rev": 1, "inst_id": None}
     api_calls: list[str] = []
@@ -2066,7 +2078,7 @@ def test_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
             return py, False
         venv_builds.append(lock_sha)
         py.parent.mkdir(parents=True, exist_ok=True)
-        py.write_text("#!/bin/sh\n", encoding="utf-8")
+        py.symlink_to(sys.executable)
         marker.write_text(lock_sha + "\n", encoding="utf-8")
         return py, True
 
@@ -2131,42 +2143,59 @@ def test_uv_venv_queue_validation_and_runner_lifecycle(tmp_path, monkeypatch):
     assert status_doc["nodes"][0]["uv_available"] is True
     assert status_doc["nodes"][0]["execution_modes"] == ["uv_venv"]
 
-    with pytest.raises(DeployerValidationError, match="官方插件包"):
-        store.reserve(
+    def reserve(**overrides):
+        return store.reserve(
             action="deploy_inference_uv",
-            payload={
-                "name": "untrusted-uv",
-                "package_path": str(pkg_dir),
-                "host_port": 18105,
-                "source_tier": "third_party",
-            },
+            payload={"name": "uv-ocr-1", "host_port": 18105, **source, **overrides},
             requested_by_id=str(uuid4()),
             requested_by_role="super_admin",
             expected_deployment="uv-node",
             expected_runner_id=runner.runner_id,
         )
 
-    j_dep = store.reserve(
-        action="deploy_inference_uv",
-        payload={
-            "name": "uv-ocr-1",
-            "package_path": str(pkg_dir),
-            "host_port": 18105,
-            "source_tier": "official",
-        },
-        requested_by_id=str(uuid4()),
-        requested_by_role="super_admin",
-        expected_deployment="uv-node",
-        expected_runner_id=runner.runner_id,
-    )
+    with pytest.raises(DeployerValidationError):
+        reserve(local_source={"path": str(pkg_dir)})
+    with pytest.raises(DeployerValidationError):
+        reserve(approved_source_snapshot=False)
+    j_dep = reserve()
     store.publish(j_dep["id"])
+    if change_before_start:
+        (pkg_dir / "serve.py").write_text("print('changed')\n", encoding="utf-8")
     done_dep = runner.poll_once()
+    if change_before_start:
+        assert done_dep["status"] == "failed"
+        assert not api_calls
+        assert not venv_builds
+        assert not runner.discover_owned_installations()
+        return
     assert done_dep is not None and done_dep["status"] == "succeeded", (
         done_dep.get("error") if done_dep else None
     )
     assert done_dep["result"]["execution_mode"] == "uv_venv"
     assert len(venv_builds) == 1
     inst_id = done_dep["result"]["installation_id"]
+    _, state_dir, receipt = runner._require_owned_state(inst_id)
+    local = source["local_source"]
+    lock_sha = hashlib.sha256((pkg_dir / "uv.lock").read_bytes()).hexdigest()
+    for evidence in (receipt, done_dep["result"]):
+        assert evidence["source_kind"] == "local_source"
+        assert evidence["local_source"] == local
+        assert evidence["source_tree_sha256"] == local["source_tree_sha256"]
+        assert evidence["source_tier"] == "third_party"
+        assert evidence["device"] == "cpu"
+        assert evidence["selected_extras"] == []
+        assert evidence["lockfile_sha256"] == lock_sha
+    snapshot = Path(receipt["package_dir"])
+    assert snapshot.is_relative_to(state_dir)
+    assert compute_source_tree_sha256(snapshot) == local["source_tree_sha256"]
+    saved = PluginUpdateStateStore(store.directory).read(inst_id)
+    assert saved["installed_source_tree_sha256"] == local["source_tree_sha256"]
+    assert saved["installed_commit_sha"] is None
+    assert saved["tracked_source"] == {
+        "local_source": local,
+        "source_tier": "third_party",
+    }
+    pkg_dir.rename(pkg_root / "moved")
 
     j_logs = store.reserve(
         action="logs_inference_container",
@@ -3109,16 +3138,14 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
 
     runner_mod = _load_runner_module()
     store = PluginDeployJobStore(tmp_path / "ops")
-    controlled_root = tmp_path / "controlled-packages"
+    controlled_root = tmp_path / "controlled-sources"
     controlled_root.mkdir(mode=0o700)
-    pkg_dir = controlled_root / "rapidocr"
-    pkg_dir.mkdir(parents=True)
-    (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
-    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "manifest.json").write_text("{}", encoding="utf-8")
-
-    outside_dir = tmp_path / "uncontrolled" / "rapidocr"
-    outside_dir.mkdir(parents=True)
+    local = _local_uv_deployment(controlled_root / "rapidocr", "rapidocr")[
+        "local_source"
+    ]
+    outside = _local_uv_deployment(tmp_path / "uncontrolled" / "rapidocr", "rapidocr")[
+        "local_source"
+    ]
 
     monkeypatch.setenv("YOAO_MASTER_KEY", generate_master_key())
     runner_token = internal_capability_token("deployer_runner")
@@ -3272,13 +3299,7 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
         assert reject_container.status_code == 422
         assert "Docker" in reject_container.text
 
-        monkeypatch.setattr(
-            "app.services.plugin_catalog_sync.get_official_catalog_item",
-            __import__(
-                "app.services.plugin_catalog_sync",
-                fromlist=["get_builtin_official_catalog_item"],
-            ).get_builtin_official_catalog_item,
-        )
+        _install_uv_catalog(monkeypatch)
         reject_unverified_catalog = await async_client.post(
             "/api/v1/admin/plugin-deployments/jobs",
             json={
@@ -3288,14 +3309,15 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
                 "deploy_uv": {
                     "catalog_id": "unverified-third-party",
                     "name": "untrusted-uv",
-                    "package_path": str(pkg_dir),
+                    "local_source": local,
+                    "approved_source_snapshot": False,
                     "host_port": 18105,
                     "source_tier": "official",
                 },
             },
         )
         assert reject_unverified_catalog.status_code == 422
-        assert "官方插件包" in reject_unverified_catalog.text
+        assert "授权" in reject_unverified_catalog.text
 
         reject_outside = await async_client.post(
             "/api/v1/admin/plugin-deployments/jobs",
@@ -3306,7 +3328,8 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
                 "deploy_uv": {
                     "catalog_id": "rapidocr",
                     "name": "outside-uv",
-                    "package_path": str(outside_dir),
+                    "local_source": outside,
+                    "approved_source_snapshot": True,
                     "host_port": 18105,
                     "source_tier": "official",
                 },
@@ -3332,7 +3355,8 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
                 "deploy_uv": {
                     "catalog_id": "rapidocr",
                     "name": "empty-roots-uv",
-                    "package_path": str(pkg_dir),
+                    "local_source": local,
+                    "approved_source_snapshot": True,
                     "host_port": 18105,
                     "source_tier": "official",
                 },
@@ -3350,7 +3374,8 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
                 "deploy_uv": {
                     "catalog_id": "rapidocr",
                     "name": "valid-uv-ocr",
-                    "package_path": str(pkg_dir),
+                    "local_source": local,
+                    "approved_source_snapshot": True,
                     "host_port": 18105,
                     "source_tier": "official",
                 },
@@ -3360,6 +3385,9 @@ async def test_docker_free_runner_http_heartbeat_capabilities_and_controlled_roo
         accepted = store.read(f"{accept_uv.json()['id']}.json")["payload"]
         assert not accepted["catalog_verified_official"]
         assert not accepted["auto_approve_official_assets"]
+        assert accepted["source_tier"] == "third_party"
+        assert accepted["local_source"] == local
+        assert accepted["approved_source_snapshot"] is True
 
 
 def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_preserves_inspection_on_retire(
@@ -3372,45 +3400,11 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
     state_root = tmp_path / "state"
     pkg_root = tmp_path / "packages"
     pkg_dir = pkg_root / "rapidocr"
-    pkg_dir.mkdir(parents=True)
+    source = _local_uv_deployment(pkg_dir, "yoao.infer.rapidocr")
+    monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
     shared_weight = tmp_path / "shared-weights" / "ocr.onnx"
     shared_weight.parent.mkdir(parents=True)
     shared_weight.write_bytes(b"immutable-shared-weights")
-
-    (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
-    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "manifest_schema": "yoao-extension-manifest/v1",
-                "extension_point": "inference",
-                "plugin_id": "yoao.infer.rapidocr",
-                "version": "1.0.0",
-                "publisher": "YOAO",
-                "license": "Apache-2.0",
-                "protocol_version": "yoao-inference/v2",
-                "entrypoint": ["python", "server.py", "--port", "18105"],
-                "capabilities": ["inference", "ocr"],
-                "resource": {"memory_mb": 1024},
-                "extension": {
-                    "execution_mode": "uv_venv",
-                    "compute": {"device": "cpu", "gpu_memory_mb": 0},
-                    "models": [
-                        {
-                            "id": "ocr-v1",
-                            "task": "ocr",
-                            "is_interactive": False,
-                            "supported_prompts": ["auto"],
-                            "supported_inputs": ["image"],
-                            "supported_geometric_outputs": ["bbox"],
-                        }
-                    ],
-                    "pools": {"ocr": {"cap": 1}},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
 
     api_state: dict[str, object] = {
         "status": "prepared",
@@ -3474,12 +3468,15 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
 
     uv_subprocess_calls: list[list[str]] = []
 
-    def fake_uv_run(cmd, **_kwargs):
+    def fake_uv_run(cmd, **kwargs):
         uv_subprocess_calls.append(list(cmd))
         if cmd[1] == "venv":
             target = Path(cmd[-1])
             (target / "bin").mkdir(parents=True, exist_ok=True)
-            (target / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+            (target / "bin" / "python").symlink_to(sys.executable)
+        if cmd[1] == "sync":
+            assert "UV_PROJECT_ENVIRONMENT" in kwargs["env"]
+            assert "--locked" in cmd and "--no-dev" in cmd
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     orig_ensure = uv_mod.ensure_isolated_venv
@@ -3567,9 +3564,8 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
         action="deploy_inference_uv",
         payload={
             "name": "rapidocr-uv",
-            "package_path": str(pkg_dir),
             "host_port": 18105,
-            "source_tier": "official",
+            **source,
         },
         requested_by_id=str(uuid4()),
         requested_by_role="super_admin",
@@ -3581,10 +3577,9 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
     assert ran_dep is not None and ran_dep["status"] == "succeeded"
     assert ran_dep["result"]["launch_generation"] == 1
     assert ran_dep["result"]["rebuilt_venv"] is True
-    assert len(uv_subprocess_calls) == 2
-    create = uv_subprocess_calls[0]
-    assert Path(create[create.index("--python") + 1]) == Path(sys.executable).resolve()
+    assert [cmd[1] for cmd in uv_subprocess_calls] == ["venv", "sync"]
     inst_id = ran_dep["result"]["installation_id"]
+    (pkg_dir / "serve.py").write_text("print('new version')\n", encoding="utf-8")
 
     restart_job = store.reserve(
         action="start_inference_container",
@@ -3664,7 +3659,9 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
     assert "token" not in saved_final
     assert not (inst_state_dir / "venv").exists()
     assert not (inst_state_dir / "data" / "token").exists()
-    assert (pkg_dir / "server.py").is_file()
+    assert (pkg_dir / "serve.py").read_text(
+        encoding="utf-8"
+    ) == "print('new version')\n"
     assert shared_weight.read_bytes() == b"immutable-shared-weights"
 
 
@@ -4151,37 +4148,8 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
     state_root.mkdir(mode=0o700, exist_ok=True)
     pkg_root = tmp_path / "packages"
     pkg_dir = pkg_root / "rapidocr-uv"
-    pkg_dir.mkdir(parents=True, exist_ok=True)
-    (pkg_dir / "requirements.lock").write_text("httpx==0.28.1\n", encoding="utf-8")
-    (pkg_dir / "serve.py").write_text("print('ok')\n", encoding="utf-8")
-    manifest_uv = {
-        "manifest_schema": "yoao-extension-manifest/v1",
-        "extension_point": "inference",
-        "plugin_id": "yoao.ocr.rapidocr",
-        "version": "1.2.0",
-        "publisher": "YOAO Official",
-        "license": "Apache-2.0",
-        "protocol_version": "yoao-inference/v2",
-        "entrypoint": ["python", "serve.py"],
-        "capabilities": ["inference"],
-        "resource": {"memory_mb": 512},
-        "extension": {
-            "execution_mode": "uv_venv",
-            "compute": {"device": "cpu", "gpu_memory_mb": 0},
-            "pools": {"default": {"cap": 1}},
-            "models": [
-                {
-                    "id": "rapidocr-v4",
-                    "task": "ocr",
-                    "is_interactive": False,
-                    "supported_prompts": ["auto"],
-                    "supported_inputs": ["image"],
-                    "supported_geometric_outputs": ["bbox"],
-                }
-            ],
-        },
-    }
-    (pkg_dir / "manifest.json").write_text(json.dumps(manifest_uv), encoding="utf-8")
+    source = _local_uv_deployment(pkg_dir, "yoao.ocr.rapidocr", "1.2.0")
+    monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
 
     store = PluginDeployJobStore(ops_dir)
     api_calls: list[tuple[str, int]] = []
@@ -4290,7 +4258,8 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
     def fake_ensure_venv(venv_dir: Path, *_a, **_k):
         (venv_dir / "bin").mkdir(parents=True, exist_ok=True)
         py = venv_dir / "bin" / "python"
-        py.write_text("#!/bin/sh\n", encoding="utf-8")
+        if not py.exists():
+            py.symlink_to(sys.executable)
         return py, False
 
     def fake_spawn(**kw):
@@ -4323,7 +4292,6 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
     monkeypatch.setattr(uv_mod, "ensure_isolated_venv", fake_ensure_venv)
     monkeypatch.setattr(uv_mod, "spawn_uv_plugin_process", fake_spawn)
     monkeypatch.setattr(uv_mod, "stop_uv_plugin_process", fake_stop)
-    monkeypatch.setattr(uv_mod, "prepare_uv_package_weights", lambda *a, **k: [])
 
     runner = runner_mod.PluginDeployerRunner(
         deployment="r3-node",
@@ -4347,9 +4315,8 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
         action="deploy_inference_uv",
         payload={
             "name": "rapidocr-uv-r3",
-            "package_path": str(pkg_dir),
             "host_port": 18120,
-            "source_tier": "official",
+            **source,
         },
         requested_by_id=str(uuid4()),
         requested_by_role="super_admin",
@@ -4709,3 +4676,251 @@ async def test_server_frozen_project_scope_enable_retry_and_revocation(
         await db_session.scalar(select(Project.id).where(Project.id == proj_ok.id))
         == proj_ok.id
     )
+
+
+def _install_uv_catalog(monkeypatch):
+    from app.services import plugin_catalog_sync as catalogs
+
+    commit_sha = "e" * 40
+    snapshot = catalogs.RemotePluginCatalogResponse(
+        source_repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        commit_sha=commit_sha,
+        synced_at="2026-12-28T00:00:00Z",
+        cached=True,
+        items=[
+            catalogs.RemoteCatalogPluginItemOut(
+                catalog_id="rapidocr",
+                category="inference",
+                extension_point="inference",
+                scope_tier="project",
+                display_name="RapidOCR",
+                version="1.0.0",
+                publisher="YOAO Official",
+                license="Apache-2.0",
+                source_tier="official",
+                summary="RapidOCR",
+                capabilities=["inference", "ocr"],
+                homepage="https://github.com/YOAO-Labs/YOAO-Plugins",
+                source_url=f"https://github.com/YOAO-Labs/YOAO-Plugins/tree/{commit_sha}/plugins/inference/rapidocr",
+                repo_path="plugins/inference/rapidocr",
+                commit_sha=commit_sha,
+                content_hash="f" * 64,
+                source_tree_sha256="9" * 64,
+                python_version=">=3.10,<3.14",
+                lockfile="uv.lock",
+                lockfile_sha256="1" * 64,
+                target_artifacts=[
+                    catalogs.CatalogTargetArtifactOut(
+                        os="linux",
+                        arch="amd64",
+                        device="cpu",
+                        execution_mode="uv_venv",
+                        python_version=">=3.10,<3.14",
+                        lockfile="uv.lock",
+                        lockfile_sha256="1" * 64,
+                        entrypoint=["python", "-m", "uvicorn", "main:app"],
+                        extras=["cpu"],
+                    )
+                ],
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        catalogs, "get_cached_official_plugin_catalog", lambda *a, **kw: snapshot
+    )
+    monkeypatch.setattr(
+        catalogs,
+        "get_official_catalog_item",
+        lambda pid, **kw: snapshot.items[0] if pid == "rapidocr" else None,
+    )
+    return snapshot
+
+
+@pytest.mark.asyncio
+async def test_uv_source_mutual_exclusivity_trust_and_queue_validation(
+    tmp_path, monkeypatch
+):
+    from app.services.plugin_deployment_candidates import bind_install_source
+    from app.services.plugin_image_resolver import ImageResolveError
+
+    snapshot = _install_uv_catalog(monkeypatch)
+    commit_sha = snapshot.commit_sha
+    allowed_root = tmp_path / "allowed"
+    local = _local_uv_deployment(allowed_root / "custom-plugin", "rapidocr")[
+        "local_source"
+    ]
+    node = {
+        "allowed_build_roots": [str(allowed_root)],
+        "allowed_git_hosts": ["github.com", "git.example.org"],
+        "host_os": "linux",
+        "host_arch": "amd64",
+        "python_version": "3.13.18",
+        "allowed_image_hosts": ["ghcr.io"],
+    }
+
+    official_payload: dict = {
+        "catalog_id": "rapidocr",
+        "name": "RapidOCR CPU",
+        "host_port": 18005,
+        "device": "cpu",
+        "source_tier": "third_party",
+    }
+    await bind_install_source(official_payload, mode="uv_venv", ssh=False, node=node)
+    assert official_payload["source_tier"] == "official"
+    assert official_payload["catalog_verified_official"] is True
+    assert official_payload["git_source"] == {
+        "repo": "YOAO-Labs/YOAO-Plugins",
+        "ref": "main",
+        "subdir": "plugins/inference/rapidocr",
+        "commit_sha": commit_sha,
+    }
+
+    identity = official_payload["catalog_expected_identity"]
+    assert identity["expected_git_source"] == official_payload["git_source"]
+    assert identity["expected_source_tree_sha256"] == "9" * 64
+    assert identity["expected_lockfile_sha256"] == "1" * 64
+    assert identity["expected_extras"] == ["cpu"]
+
+    with pytest.raises(ImageResolveError, match="授权"):
+        await bind_install_source(
+            {
+                "name": "Custom Local",
+                "local_source": local,
+                "source_tier": "official",
+            },
+            mode="uv_venv",
+            ssh=False,
+            node=node,
+        )
+
+    with pytest.raises(ImageResolveError, match="插件 ID"):
+        await bind_install_source(
+            {"local_source": local, "approved_source_snapshot": True},
+            mode="uv_venv",
+            ssh=False,
+            node=node,
+        )
+
+    local_payload: dict = {
+        "name": "Custom Local",
+        "catalog_id": "rapidocr",
+        "local_source": local,
+        "approved_source_snapshot": True,
+        "source_tier": "official",
+    }
+    await bind_install_source(local_payload, mode="uv_venv", ssh=False, node=node)
+    assert local_payload["source_tier"] == "third_party"
+    assert local_payload["catalog_verified_official"] is False
+
+    with pytest.raises(ImageResolveError):
+        await bind_install_source(
+            {
+                "name": "Both Sources",
+                "git_source": official_payload["git_source"],
+                "local_source": local,
+                "approved_source_snapshot": True,
+            },
+            mode="uv_venv",
+            ssh=False,
+            node=node,
+        )
+
+    store = PluginDeployJobStore(tmp_path / "ops")
+    store.write(
+        "heartbeat.json",
+        {
+            "timestamp": time.time(),
+            "deployment": "local-test",
+            "runner_id": "runner-1",
+            "docker_network": "yoao-plugins",
+            "docker_available": False,
+            "uv_available": True,
+            "execution_modes": ["uv_venv"],
+            "allowed_ports": [18005, 18006],
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_git_hosts": node["allowed_git_hosts"],
+            "allowed_build_roots": [str(allowed_root)],
+            "available_gpus": [],
+            "owned_installations": [],
+            "host_os": "linux",
+            "host_arch": "amd64",
+        },
+    )
+
+    def reserve(payload):
+        return store.reserve(
+            action="deploy_inference_uv",
+            payload=payload,
+            requested_by_id="admin-1",
+            requested_by_role="super_admin",
+            expected_deployment="local-test",
+            expected_runner_id="runner-1",
+        )
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(DeployerValidationError):
+        reserve(
+            {
+                **local_payload,
+                "host_port": 18005,
+                "local_source": {**local, "path": str(outside)},
+            }
+        )
+
+    manual_git = {
+        "name": "Custom Git",
+        "host_port": 18006,
+        "git_source": {
+            **official_payload["git_source"],
+            "repo": "https://git.example.org/team/plugins",
+        },
+        "source_tier": "third_party",
+        "approved_source_snapshot": True,
+        "catalog_verified_official": False,
+        "catalog_expected_identity": local_payload["catalog_expected_identity"],
+    }
+    for repo in ("file:///tmp/plugins", "https://untrusted.example.org/team/plugins"):
+        with pytest.raises(DeployerValidationError):
+            reserve(
+                {
+                    **manual_git,
+                    "git_source": {**manual_git["git_source"], "repo": repo},
+                }
+            )
+
+    manual_job = reserve(manual_git)
+    assert manual_job["payload"]["git_source"] == manual_git["git_source"]
+    store.abort_reservation(manual_job["id"])
+    job = reserve(official_payload)
+    assert job["payload"]["git_source"]["commit_sha"] == commit_sha
+
+    store.publish(job["id"])
+    runner = {"deployment": "local-test", "runner_id": "runner-1"}
+    assert store.claim_next_job(**runner)["id"] == job["id"]
+    installation_id = str(uuid4())
+    receipt = {
+        "installation_id": installation_id,
+        "execution_mode": "uv_venv",
+        "source_kind": "git_source",
+        "git_source": job["payload"]["git_source"],
+        "source_tier": "official",
+        "source_tree_sha256": "9" * 64,
+        "lockfile_sha256": "1" * 64,
+        "device": "cpu",
+        "selected_extras": ["cpu"],
+    }
+    states = PluginUpdateStateStore(store.directory)
+    store.append_progress(job_id=job["id"], **runner, status="running", result=receipt)
+    assert states.read(installation_id)["installed_source_tree_sha256"] is None
+    store.append_progress(
+        job_id=job["id"], **runner, phase="complete", status="succeeded", result=receipt
+    )
+    installed = states.read(installation_id)
+    assert installed["installed_commit_sha"] == commit_sha
+    assert installed["installed_source_tree_sha256"] == "9" * 64
+    assert installed["tracked_source"] == {
+        "source_tier": "official",
+        "git_source": official_payload["git_source"],
+    }

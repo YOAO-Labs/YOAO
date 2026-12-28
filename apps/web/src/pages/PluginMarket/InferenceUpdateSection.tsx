@@ -14,6 +14,12 @@ import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import {
+  hasCheckedSource,
+  needsSourceApproval,
+  resolveEffectiveCutoverStrategy,
+} from "./pluginUpdateHelpers";
+import { pinnedGitSource } from "./useUvSource";
 
 const POLICY_OPTIONS: Array<{ value: PluginUpdatePolicy; label: string }> = [
   { value: "notify_only", label: "仅通知" },
@@ -70,6 +76,7 @@ const APPLY_ERROR_CODE_MESSAGES: Record<string, string> = {
   plugin_update_strict_approval_required: "当前安全档要求先勾选人工审批确认项。",
   plugin_update_interruption_unconfirmed: "当前切流策略会产生短暂中断，请先勾选中断确认项。",
   plugin_update_no_candidate: "未找到可用的候选升级制品，请先检查上游更新。",
+  plugin_update_source_approval_required: "请重新检查并授权本次源码快照。",
   plugin_deploy_conflict: "当前节点或实例已有部署任务正在运行，请稍后重试。",
 };
 
@@ -101,6 +108,43 @@ function renderVersionWithDigest(version?: string | null, digest?: string | null
       <span className="font-mono">{version || "-"}</span>
       {digest && <span className="block break-all font-mono text-muted-foreground">{digest}</span>}
     </>
+  );
+}
+
+function SourceUpdateDetails({ status }: { status: PluginInstallationUpdateStatusOut }) {
+  const tracked = status.tracked_source;
+  const git = pinnedGitSource(tracked?.git_source);
+  const candidate = pinnedGitSource(status.candidate_git_source);
+  const local = status.candidate_local_source;
+  return (
+    <div className="flex min-w-0 flex-col gap-1 break-all text-xs text-muted-foreground">
+      {git && (
+        <span>
+          跟踪仓库：{git.repo} · {git.ref} · {git.subdir}
+        </span>
+      )}
+      {tracked?.local_source && <span>跟踪路径：{tracked.local_source.path}</span>}
+      {status.installed_commit_sha && <span>已安装提交：{status.installed_commit_sha}</span>}
+      {status.installed_source_tree_sha256 && (
+        <span>已安装源码 SHA-256：{status.installed_source_tree_sha256}</span>
+      )}
+      {candidate && (
+        <span>
+          候选仓库：{candidate.repo} · {candidate.ref} · {candidate.subdir}
+        </span>
+      )}
+      {local && <span>候选路径：{local.path}</span>}
+      {local?.offline_bundle_sha256 && (
+        <span>候选离线包 SHA-256：{local.offline_bundle_sha256}</span>
+      )}
+      {status.upstream_commit_sha && <span>上游提交：{status.upstream_commit_sha}</span>}
+      {status.upstream_source_tree_sha256 && (
+        <span>上游源码 SHA-256：{status.upstream_source_tree_sha256}</span>
+      )}
+      {status.update_available && !hasCheckedSource(status) && (
+        <span className="text-status-caution">候选源码尚未核实，请重新检查上游更新。</span>
+      )}
+    </div>
   );
 }
 
@@ -169,6 +213,9 @@ function InstallationUpdates({
   const [confirmReconfirm, setConfirmReconfirm] = useState(false);
   const [allowIncompatible, setAllowIncompatible] = useState(false);
   const [confirmStrictApproval, setConfirmStrictApproval] = useState(false);
+  const [approvedSource, setApprovedSource] = useState<PluginInstallationUpdateStatusOut | null>(
+    null,
+  );
   const [trackedRefDraft, setTrackedRefDraft] = useState("");
   const [trackedRefDirty, setTrackedRefDirty] = useState(false);
 
@@ -176,6 +223,9 @@ function InstallationUpdates({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const status = view.kind === "current" ? view.status : null;
+  const uv = status?.execution_mode === "uv_venv";
+  const sourceApprovalRequired = status && needsSourceApproval(status);
+  const sourceApproved = !!sourceApprovalRequired && status === approvedSource;
   const loading = view.kind === "loading";
   const successor = view.kind === "superseded" ? view.successor : null;
   const job = status?.active_job;
@@ -257,6 +307,11 @@ function InstallationUpdates({
 
   const handleCheck = async () => {
     setAction("check");
+    setApprovedSource(null);
+    setConfirmInterruption(false);
+    setConfirmReconfirm(false);
+    setAllowIncompatible(false);
+    setConfirmStrictApproval(false);
     setErrorMsg(null);
     setNotice(null);
     try {
@@ -268,13 +323,19 @@ function InstallationUpdates({
       setView(next);
       onStatusChanged?.();
       if (next.kind !== "current") return;
-      if (next.status.offline) {
-        setNotice("上游仓库当前不可达，已保留上次成功检查结果。");
-      } else {
-        setNotice("已完成上游版本与制品摘要检查。");
+      if (!next.status.offline && !next.status.last_check_error) {
+        setNotice(uv ? "已检查插件源码快照。" : "已完成上游版本与制品摘要检查。");
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "检查上游更新失败。");
+      const message = err instanceof Error ? err.message : "检查上游更新失败。";
+      if (uv) {
+        setView({
+          kind: "current",
+          status: { ...status, last_checked_at: null, last_check_error: message },
+        });
+      } else {
+        setErrorMsg(message);
+      }
     } finally {
       setAction(null);
     }
@@ -330,18 +391,20 @@ function InstallationUpdates({
     }
   };
 
-  const effectiveStrategy =
-    status?.recommended_strategy ?? (isGpuInstance ? "drain_and_replace" : "blue_green");
+  const effectiveStrategy = status ? resolveEffectiveCutoverStrategy(status, isGpuInstance) : null;
   const needsInterruptionConfirm =
     Boolean(status?.interruption_expected) || effectiveStrategy === "drain_and_replace";
 
   const handleApplyUpdate = async () => {
-    if (!status) return;
+    if (!status || !hasCheckedSource(status) || (sourceApprovalRequired && !sourceApproved)) return;
     setAction("apply");
+    setApprovedSource(null);
     setErrorMsg(null);
     setNotice(null);
     try {
       const payload: PluginUpdateApplyIn = {
+        ...(uv ? { checked_at: status.last_checked_at } : {}),
+        ...(sourceApproved ? { approved_source_snapshot: sourceApproved } : {}),
         cutover_strategy: effectiveStrategy,
         confirm_interruption: needsInterruptionConfirm ? confirmInterruption : false,
         confirm_permission_expansion: status.requires_reconfirmation ? confirmReconfirm : false,
@@ -489,7 +552,7 @@ function InstallationUpdates({
           {!readOnly && status && (
             <Badge
               variant={
-                status.offline || status.last_check_error || !status.target_supported
+                status.offline || status.last_check_error || status.target_supported === false
                   ? "warning"
                   : status.update_available
                     ? status.compatible
@@ -500,13 +563,15 @@ function InstallationUpdates({
             >
               {status.offline
                 ? "上游离线（缓存态）"
-                : !status.target_supported
+                : status.target_supported === false
                   ? "当前机器不支持"
                   : status.last_check_error
                     ? "检查失败"
                     : !status.last_successful_check_at && status.change_classification === "none"
                       ? "尚未检查"
-                      : CLASSIFICATION_LABEL[status.change_classification]}
+                      : uv && status.change_classification === "tag_digest_drift"
+                        ? "源码已变化"
+                        : CLASSIFICATION_LABEL[status.change_classification]}
             </Badge>
           )}
         </div>
@@ -552,7 +617,7 @@ function InstallationUpdates({
                   {status.upstream_available_version ? (
                     renderVersionWithDigest(
                       status.upstream_available_version,
-                      status.upstream_digest,
+                      uv ? null : status.upstream_digest,
                     )
                   ) : (
                     <span className="text-muted-foreground">未检测到</span>
@@ -562,13 +627,19 @@ function InstallationUpdates({
               <div className="flex flex-col gap-0.5">
                 <dt className="text-xs text-muted-foreground">已安装版本</dt>
                 <dd className="m-0 text-xs text-foreground">
-                  {renderVersionWithDigest(status.installed_version, status.installed_digest)}
+                  {renderVersionWithDigest(
+                    status.installed_version,
+                    uv ? null : status.installed_digest,
+                  )}
                 </dd>
               </div>
               <div className="flex flex-col gap-0.5">
                 <dt className="text-xs text-muted-foreground">实际运行版本</dt>
                 <dd className="m-0 text-xs text-foreground">
-                  {renderVersionWithDigest(status.running_version, status.running_digest)}
+                  {renderVersionWithDigest(
+                    status.running_version,
+                    uv ? null : status.running_digest,
+                  )}
                 </dd>
               </div>
               <div className="flex flex-col gap-0.5">
@@ -585,7 +656,9 @@ function InstallationUpdates({
             {status.execution_mode === "direct" && blockedReasons}
           </details>
 
-          {(status.offline || status.last_check_error || status.candidate_artifact) && (
+          {uv && <SourceUpdateDetails status={status} />}
+
+          {(status.offline || status.last_check_error || (!uv && status.candidate_artifact)) && (
             <div className="flex flex-col gap-1 text-xs text-muted-foreground">
               {status.offline && (
                 <span className="text-status-caution">
@@ -596,7 +669,7 @@ function InstallationUpdates({
               {!status.offline && status.last_check_error && (
                 <span className="text-status-caution">上次检查异常：{status.last_check_error}</span>
               )}
-              {status.candidate_artifact && (
+              {!uv && status.candidate_artifact && (
                 <span>
                   候选制品：
                   <span className="font-mono text-foreground">{status.candidate_artifact}</span>
@@ -659,7 +732,9 @@ function InstallationUpdates({
                 items={POLICY_OPTIONS}
               />
               <span id={policyHintId} className="text-xs text-muted-foreground">
-                {POLICY_HINTS[status.policy]}
+                {uv && status.policy === "notify_only"
+                  ? "仅提示插件源码变化。版本号不变时也会检查源码摘要。"
+                  : POLICY_HINTS[status.policy]}
               </span>
               {status.execution_mode === "container" && (
                 <div className="mt-2 flex flex-col gap-1">
@@ -717,6 +792,21 @@ function InstallationUpdates({
             </div>
           )}
 
+          {status.can_platform_update &&
+            status.update_available &&
+            sourceApprovalRequired &&
+            hasCheckedSource(status) && (
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                <Checkbox
+                  checked={sourceApproved}
+                  disabled={!writable}
+                  onCheckedChange={(checked) => setApprovedSource(checked === true ? status : null)}
+                  data-agent-confirm="授权目标机构建并运行候选源码快照"
+                />
+                <span>我已核对来源和摘要，授权目标机构建并运行此候选源码快照</span>
+              </label>
+            )}
+
           {status.can_platform_update && needsInterruptionConfirm && (
             <div className="flex flex-col gap-1.5 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution">
               <span>
@@ -773,6 +863,8 @@ function InstallationUpdates({
                   !writable ||
                   !status.update_available ||
                   !status.can_platform_update ||
+                  !hasCheckedSource(status) ||
+                  (sourceApprovalRequired && !sourceApproved) ||
                   (needsInterruptionConfirm && !confirmInterruption) ||
                   (status.requires_reconfirmation && !confirmReconfirm) ||
                   (!status.compatible && !allowIncompatible) ||
@@ -796,7 +888,9 @@ function InstallationUpdates({
               <span className="text-xs text-muted-foreground">
                 {status.can_platform_update
                   ? "试跑通过后切换流量，失败时自动回滚。"
-                  : "请在服务所在主机升级后，重新探活。"}
+                  : uv
+                    ? "请检查节点与源码来源后重试。"
+                    : "请在服务所在主机升级后，重新探活。"}
               </span>
             </div>
           )}

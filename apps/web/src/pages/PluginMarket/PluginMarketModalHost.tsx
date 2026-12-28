@@ -321,9 +321,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           statusLoading={props.deployerStatusLoading}
           onRefreshStatus={props.onRefreshDeployerStatus}
           onClose={props.onCloseDeployModal}
-          onJobCompleted={() =>
-            props.onDeployJobCompleted("宿主机容器任务已完成，插件状态已同步刷新")
-          }
+          onJobCompleted={() => props.onDeployJobCompleted("节点任务已完成，插件状态已刷新")}
           onOpenInstallationDetail={props.onOpenInstallationDetail}
           onRetryJob={props.onRetryDeployJob}
           onDeployBuiltImage={props.onDeployBuiltImage}

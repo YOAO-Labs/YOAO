@@ -4,6 +4,7 @@ import type {
 } from "@/api/adminPluginDeployments";
 
 import type { InstalledPluginEntry, StaticCatalogPluginManifest } from "./pluginMarketTypes";
+import { pinnedGitSource } from "./useUvSource";
 
 export const PLUGIN_UPDATES_STATUS_QUERY_KEY = [
   "admin",
@@ -40,6 +41,39 @@ export function resolveEffectiveCutoverStrategy(
   return status.recommended_strategy ?? (isGpuInstance ? "drain_and_replace" : "blue_green");
 }
 
+export function needsSourceApproval(status: PluginInstallationUpdateStatusOut): boolean {
+  return (
+    status.execution_mode === "uv_venv" &&
+    (status.tracked_source?.source_tier !== "official" || Boolean(status.candidate_local_source))
+  );
+}
+
+export function hasCheckedSource(status: PluginInstallationUpdateStatusOut): boolean {
+  if (status.execution_mode !== "uv_venv") return true;
+  if (
+    !status.last_checked_at ||
+    status.last_check_error ||
+    status.offline ||
+    status.target_supported === false ||
+    !/^[0-9a-f]{64}$/.test(status.upstream_source_tree_sha256 ?? "")
+  )
+    return false;
+  const local = status.candidate_local_source;
+  if (local) {
+    const archive = local.offline_bundle_sha256;
+    return (
+      !status.candidate_git_source &&
+      !!local.path &&
+      local.source_tree_sha256 === status.upstream_source_tree_sha256 &&
+      (archive != null
+        ? /^[0-9a-f]{64}$/.test(archive)
+        : !status.tracked_source?.local_source?.offline_bundle_sha256)
+    );
+  }
+  const git = pinnedGitSource(status.candidate_git_source);
+  return !!git && git.commit_sha === status.upstream_commit_sha;
+}
+
 export function needsUpdateConfirmation(
   status: PluginInstallationUpdateStatusOut,
   isGpuInstance: boolean,
@@ -49,6 +83,7 @@ export function needsUpdateConfirmation(
     Boolean(status.interruption_expected) || strategy === "drain_and_replace";
   return (
     needsInterruptionConfirm ||
+    needsSourceApproval(status) ||
     Boolean(status.requires_reconfirmation) ||
     !status.compatible ||
     Boolean(status.requires_approval)
@@ -64,6 +99,7 @@ export function canOneClickUpdateDirectly(
     status.update_available &&
     status.can_platform_update &&
     status.execution_mode !== "direct" &&
+    hasCheckedSource(status) &&
     !isPluginUpdateJobActive(status) &&
     !isPluginUpdateJobPendingInspection(status) &&
     !needsUpdateConfirmation(status, isGpuInstance)
@@ -75,7 +111,14 @@ export function formatUpdateTargetVersion(
 ): string | null {
   if (!status?.update_available) return null;
   const upstream = status.upstream_available_version?.trim();
-  const current = (status.running_version || status.installed_version || "").trim();
+  const current = (
+    status.execution_mode === "uv_venv"
+      ? (status.installed_version ?? "")
+      : status.running_version || status.installed_version || ""
+  ).trim();
+  if (status.execution_mode === "uv_venv" && (!upstream || upstream === current)) {
+    return "新源码快照";
+  }
   if (upstream && upstream !== current) {
     return upstream.startsWith("v") ? upstream : `v${upstream}`;
   }

@@ -127,6 +127,11 @@ class UpdateCandidateEvaluation:
     supported_targets: tuple[dict[str, Any], ...] = ()
     superseded_by_installation_id: str | None = None
     supersedes_installation_id: str | None = None
+    installed_source_tree_sha256: str | None = None
+    upstream_source_tree_sha256: str | None = None
+    installed_commit_sha: str | None = None
+    upstream_commit_sha: str | None = None
+    tracked_source: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -167,6 +172,13 @@ class UpdateCandidateEvaluation:
             "supported_targets": [dict(t) for t in self.supported_targets],
             "superseded_by_installation_id": self.superseded_by_installation_id,
             "supersedes_installation_id": self.supersedes_installation_id,
+            "installed_source_tree_sha256": self.installed_source_tree_sha256,
+            "upstream_source_tree_sha256": self.upstream_source_tree_sha256,
+            "installed_commit_sha": self.installed_commit_sha,
+            "upstream_commit_sha": self.upstream_commit_sha,
+            "tracked_source": dict(self.tracked_source)
+            if self.tracked_source is not None
+            else None,
         }
 
 
@@ -178,15 +190,18 @@ def evaluate_installation_update_status(
     policy: PluginUpdatePolicy,
     installed_version: str | None,
     installed_artifact: str | None,
-    installed_package_sha256: str | None = None,
     running_version: str | None = None,
     running_artifact: str | None = None,
     upstream_version: str | None = None,
     upstream_artifact: str | None = None,
-    upstream_package_sha256: str | None = None,
     tracked_image_ref: str | None = None,
     installed_content_hash: str | None = None,
     upstream_content_hash: str | None = None,
+    installed_source_tree_sha256: str | None = None,
+    upstream_source_tree_sha256: str | None = None,
+    installed_commit_sha: str | None = None,
+    upstream_commit_sha: str | None = None,
+    tracked_source: Mapping[str, Any] | None = None,
     installed_permissions: Sequence[str] = (),
     upstream_permissions: Sequence[str] = (),
     installed_source_tier: str = "official",
@@ -216,27 +231,32 @@ def evaluate_installation_update_status(
     superseded_by_installation_id: str | None = None,
     supersedes_installation_id: str | None = None,
 ) -> UpdateCandidateEvaluation:
-    installed_digest = _extract_digest(installed_artifact) or installed_package_sha256
-    running_digest = _extract_digest(running_artifact) or installed_digest
-    upstream_digest = _extract_digest(upstream_artifact) or upstream_package_sha256
+    is_uv = execution_mode == "uv_venv"
+    if is_uv:
+        installed_digest = running_digest = installed_source_tree_sha256
+        upstream_digest = upstream_source_tree_sha256
+    else:
+        installed_digest = _extract_digest(installed_artifact)
+        running_digest = _extract_digest(running_artifact) or installed_digest
+        upstream_digest = _extract_digest(upstream_artifact)
 
     effective_policy: PluginUpdatePolicy = (
         "external_manual" if execution_mode == "direct" else policy
     )
-
-    version_changed = bool(
-        upstream_version
-        and installed_version
-        and upstream_version.strip() != installed_version.strip()
-    )
-    unknown_package = bool(upstream_package_sha256 and not installed_package_sha256)
-    digest_changed = unknown_package or bool(
+    digest_changed = bool(
         upstream_digest
         and installed_digest
         and upstream_digest.strip().lower() != installed_digest.strip().lower()
     )
+    version_changed = bool(
+        (not is_uv or digest_changed)
+        and upstream_version
+        and installed_version
+        and upstream_version.strip() != installed_version.strip()
+    )
     metadata_only_changed = bool(
-        not version_changed
+        not is_uv
+        and not version_changed
         and not digest_changed
         and upstream_content_hash
         and installed_content_hash
@@ -257,14 +277,14 @@ def evaluate_installation_update_status(
         incompatibility_reason = f"上游主版本由 v{inst_major} 变更为 v{up_major}，可能存在不兼容变更，需人工确认升级"
 
     reconfirm_reasons: list[str] = []
-    if unknown_package:
-        reconfirm_reasons.append("当前安装没有可核验的插件包摘要，请确认后更新")
     added_perms = sorted(
         _normalize_str_set(upstream_permissions)
         - _normalize_str_set(installed_permissions)
     )
     if added_perms:
         reconfirm_reasons.append(f"新增权限或能力范围：{', '.join(added_perms)}")
+    if is_uv and digest_changed and installed_source_tier != "official":
+        reconfirm_reasons.append("非官方源码快照发生变更，需管理员重新确认授权")
     if upstream_source_tier and upstream_source_tier != installed_source_tier:
         reconfirm_reasons.append(
             f"插件来源层级由 {installed_source_tier} 变更为 {upstream_source_tier}"
@@ -316,15 +336,17 @@ def evaluate_installation_update_status(
     )
     requires_approval = security_profile == "strict"
 
-    resolved_candidate = candidate_artifact
-    if resolved_candidate is None:
-        if upstream_artifact and "@sha256:" in upstream_artifact:
-            resolved_candidate = upstream_artifact
+    resolved_candidate = None if is_uv else candidate_artifact
+    if not is_uv and resolved_candidate is None and upstream_digest:
+        resolved_candidate = upstream_artifact
 
     interruption_expected = recommended_strategy == "drain_and_replace"
 
     blocked: list[str] = []
-    if not can_platform_update:
+    if is_uv and not installed_digest:
+        can_platform_update = False
+        blocked.append("当前实例缺少已安装源码快照摘要，请先由管理员核验并迁移实例")
+    elif not can_platform_update:
         blocked.append("外部自行维护服务仅提示版本变化，平台不会代为升级")
     elif effective_policy == "pinned":
         blocked.append("当前策略为固定版本（pinned），不跟随上游变更")
@@ -351,7 +373,7 @@ def evaluate_installation_update_status(
     if not target_supported:
         unsupported_msg = (
             target_unsupported_reason
-            or "上游候选版本未提供适配当前目标机器（系统/架构/设备/Python）的制品包"
+            or "上游候选版本不支持当前目标机器（系统/架构/设备/Python）"
         )
         blocked.append(unsupported_msg)
     for extra in additional_blocked_reasons:
@@ -367,10 +389,15 @@ def evaluate_installation_update_status(
         and can_platform_update
         and not requires_approval
         and not offline
+        and not last_check_error
         and not traffic_halted
         and not interruption_expected
         and not additional_blocked_reasons
-        and (resolved_candidate is not None or bool(upstream_package_sha256))
+        and (
+            upstream_source_tier == "official"
+            if is_uv
+            else resolved_candidate is not None
+        )
     )
 
     return UpdateCandidateEvaluation(
@@ -411,6 +438,11 @@ def evaluate_installation_update_status(
         supported_targets=tuple(dict(t) for t in supported_targets),
         superseded_by_installation_id=superseded_by_installation_id,
         supersedes_installation_id=supersedes_installation_id,
+        installed_source_tree_sha256=installed_source_tree_sha256,
+        upstream_source_tree_sha256=upstream_source_tree_sha256,
+        installed_commit_sha=installed_commit_sha,
+        upstream_commit_sha=upstream_commit_sha,
+        tracked_source=dict(tracked_source) if tracked_source is not None else None,
     )
 
 
@@ -425,6 +457,23 @@ def _newer_result(at: str, saved: Mapping[str, Any] | None) -> bool:
     return saved is None or _event_time(at) > _event_time(saved.get("at"))
 
 
+_CHECK_FIELDS = {
+    "last_checked_at",
+    "last_check_error",
+    "offline",
+    "target_supported",
+    "target_unsupported_reason",
+    "supported_targets",
+}
+
+
+def _clear_check_snapshot(state: dict[str, Any]) -> None:
+    for key in tuple(state):
+        if key.startswith("upstream_") or key in _CHECK_FIELDS:
+            del state[key]
+    state["last_successful_check_at"] = None
+
+
 def _merge_check_snapshot(state: dict[str, Any], check: Mapping[str, Any]) -> bool:
     checked_at = state["last_checked_at"]
     if checked_at and _event_time(check.get("last_checked_at")) <= _event_time(
@@ -435,14 +484,7 @@ def _merge_check_snapshot(state: dict[str, Any], check: Mapping[str, Any]) -> bo
         if key.startswith("upstream_") and key not in check:
             del state[key]
     for key, value in check.items():
-        if key.startswith("upstream_") or key in {
-            "last_checked_at",
-            "last_check_error",
-            "offline",
-            "target_supported",
-            "target_unsupported_reason",
-            "supported_targets",
-        }:
+        if key.startswith("upstream_") or key in _CHECK_FIELDS:
             state[key] = value
     if _event_time(check.get("last_successful_check_at")) > _event_time(
         state["last_successful_check_at"]
@@ -466,13 +508,16 @@ class PluginUpdateStateStore:
             "installation_id": installation_id,
             "policy": "notify_only",
             "tracked_image_ref": None,
-            "tracked_package_path": None,
+            "tracked_source": None,
+            "installed_source_tree_sha256": None,
+            "installed_commit_sha": None,
             "last_checked_at": None,
             "last_successful_check_at": None,
             "last_check_error": None,
             "upstream_version": None,
             "upstream_artifact": None,
-            "upstream_package_sha256": None,
+            "upstream_source_tree_sha256": None,
+            "upstream_commit_sha": None,
             "upstream_content_hash": None,
             "upstream_permissions": [],
             "upstream_models": [],
@@ -527,11 +572,28 @@ class PluginUpdateStateStore:
         with self._lock():
             return self._write_unlocked(installation_id, data)
 
-    def record_installed_package(self, installation_id: str, sha256: str) -> None:
+    def record_installed_source_snapshot(
+        self,
+        installation_id: str,
+        *,
+        source_tree_sha256: str,
+        commit_sha: str | None = None,
+        tracked_source: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         with self._lock():
             state = self.read(installation_id)
-            state["installed_package_sha256"] = sha256
-            self._write_unlocked(installation_id, state)
+            if state["superseded_by_installation_id"] or (
+                state["installed_source_tree_sha256"] == source_tree_sha256
+                and state["installed_commit_sha"] == commit_sha
+                and state["tracked_source"] == tracked_source
+            ):
+                return state
+            _clear_check_snapshot(state)
+            state["installed_source_tree_sha256"] = source_tree_sha256
+            state["installed_commit_sha"] = commit_sha
+            state["tracked_source"] = dict(tracked_source) if tracked_source else None
+            state["updated_at"] = _utc_now_iso()
+            return self._write_unlocked(installation_id, state)
 
     def merge_check_state(
         self, installation_id: str, check_fields: Mapping[str, Any]
@@ -540,11 +602,14 @@ class PluginUpdateStateStore:
             current = self.read(installation_id)
             if current["superseded_by_installation_id"]:
                 return current
-            if (
-                "tracked_image_ref" in check_fields
-                and check_fields["tracked_image_ref"] != current["tracked_image_ref"]
+            for key in (
+                "tracked_image_ref",
+                "tracked_source",
+                "installed_source_tree_sha256",
+                "installed_commit_sha",
             ):
-                return current
+                if key in check_fields and check_fields[key] != current[key]:
+                    return current
             if not _merge_check_snapshot(current, check_fields):
                 return current
             return self._write_unlocked(installation_id, current)
@@ -555,7 +620,6 @@ class PluginUpdateStateStore:
         *,
         policy: PluginUpdatePolicy,
         tracked_image_ref: str | None = None,
-        tracked_package_path: str | None = None,
     ) -> dict[str, Any]:
         if policy not in VALID_UPDATE_POLICIES:
             raise PluginUpdateRejectedError(f"不支持的更新策略：{policy!r}")
@@ -570,16 +634,7 @@ class PluginUpdateStateStore:
                 cleaned = tracked_image_ref.strip()
                 if state["tracked_image_ref"] != (cleaned or None):
                     state["tracked_image_ref"] = cleaned or None
-                    state = {
-                        key: value
-                        for key, value in state.items()
-                        if not key.startswith("upstream_")
-                    }
-                    state["last_checked_at"] = None
-                    state["last_check_error"] = None
-            if tracked_package_path is not None:
-                cleaned_pkg = tracked_package_path.strip()
-                state["tracked_package_path"] = cleaned_pkg or None
+                    _clear_check_snapshot(state)
             state["policy_updated_at"] = state["updated_at"] = _utc_now_iso()
             return self._write_unlocked(installation_id, state)
 
@@ -629,19 +684,25 @@ class PluginUpdateStateStore:
         candidate = self.read(candidate_id)
         candidate["supersedes_installation_id"] = state["installation_id"]
         result = state["last_result"]
+        source_cutover = bool(
+            candidate["installed_source_tree_sha256"]
+            or state["installed_source_tree_sha256"]
+            or state["tracked_source"]
+        )
         if _event_time(candidate.get("policy_updated_at")) < _event_time(result["at"]):
-            for key in ("policy", "tracked_image_ref", "tracked_package_path"):
-                candidate[key] = state[key]
-        _merge_check_snapshot(candidate, state)
+            candidate["policy"] = state["policy"]
+            if not source_cutover:
+                candidate["tracked_image_ref"] = state["tracked_image_ref"]
+        if not source_cutover and (
+            candidate["tracked_image_ref"] == state["tracked_image_ref"]
+        ):
+            _merge_check_snapshot(candidate, state)
         if _newer_result(result["at"], candidate["last_result"]):
             candidate["last_result"] = result
             candidate["traffic_halted"] = False
             candidate["updated_at"] = state["updated_at"]
-            candidate["installed_content_hash"] = (
-                content_hash
-                or state.get("upstream_content_hash")
-                or state.get("installed_content_hash")
-            )
+            if content_hash:
+                candidate["installed_content_hash"] = content_hash
         self._write_unlocked(candidate_id, candidate)
 
 

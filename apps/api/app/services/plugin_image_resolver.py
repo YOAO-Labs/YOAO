@@ -24,6 +24,7 @@ from app.services.plugin_catalog_sync import (
     RemotePluginCatalogResponse,
     get_cached_official_plugin_catalog,
     parse_github_repo,
+    validate_catalog_ref,
 )
 from app.services.plugin_egress_settings import (
     get_inference_security_profile,
@@ -908,6 +909,7 @@ async def resolve_oci_image_reference(
 class _OfficialRelease:
     entry: RemoteCatalogPluginItemOut
     source_repo: str
+    ref: str
     plugin_ids: list[str]
     targets: list[TargetArtifactSpec]
 
@@ -917,8 +919,9 @@ class _OfficialRelease:
     ) -> _OfficialRelease:
         try:
             repo = "/".join(parse_github_repo(settings.plugin_official_catalog_repo))
+            ref = validate_catalog_ref(catalog.ref)
         except (PluginCatalogSyncError, ValueError) as exc:
-            raise ImageResolveError("官方插件目录仓库配置无效") from exc
+            raise ImageResolveError("官方插件目录仓库或引用无效") from exc
         if (
             catalog.source_repo.lower() != repo.lower()
             or entry.source_tier != "official"
@@ -926,6 +929,7 @@ class _OfficialRelease:
             or entry.category != "inference"
             or not re.fullmatch("[0-9a-f]{40}", entry.commit_sha)
             or entry.commit_sha != catalog.commit_sha
+            or (re.fullmatch("[0-9a-f]{40}", ref) and entry.commit_sha != ref)
             or not re.fullmatch("[0-9a-f]{64}", entry.content_hash)
             or not entry.version.strip()
         ):
@@ -960,7 +964,7 @@ class _OfficialRelease:
                 specs.append(TargetArtifactSpec.from_mapping(item.model_dump()))
             except ArtifactCacheError as exc:
                 raise ImageResolveError(str(exc)) from exc
-        return cls(entry, catalog.source_repo, plugin_ids, specs)
+        return cls(entry, catalog.source_repo, ref, plugin_ids, specs)
 
     def select(self, target: TargetMachineSpec) -> TargetArtifactSpec:
         norm = target.normalized()
@@ -981,15 +985,16 @@ class _OfficialRelease:
                 supported_targets=exc.supported_targets,
                 reason=exc.reason,
             ) from None
-        if norm.execution_mode == "uv_venv" and not norm.python_version:
-            raise ImageResolveError("目标机器未提供 Python 版本，无法核对官方制品要求")
         if any(
             spec is not selected
             and spec.execution_mode == norm.execution_mode
             and spec.os == norm.os
             and spec.arch == norm.arch
             and spec.device == norm.device
-            and python_version_satisfies(norm.python_version, spec.python_version)
+            and (
+                norm.execution_mode == "uv_venv"
+                or python_version_satisfies(norm.python_version, spec.python_version)
+            )
             for spec in self.targets
         ):
             raise ImageResolveError("官方目录中存在多个适用于目标机器的制品")
@@ -1024,24 +1029,29 @@ class _OfficialRelease:
             proof["expected_lockfile_sha256"] = spec.lockfile_sha256
 
         if spec.execution_mode == "uv_venv":
-            if not spec.python_version or not spec.lockfile_sha256:
-                raise ImageResolveError("官方 uv 制品缺少 Python 版本要求或依赖锁摘要")
-            if not spec.package_url or not spec.package_sha256:
-                raise ImageResolveError("官方 uv 制品缺少下载地址或安装包 SHA-256 摘要")
-            try:
-                url = httpx.URL(spec.package_url)
-            except httpx.InvalidURL as exc:
-                raise ImageResolveError("官方 uv 制品下载地址无效") from exc
             if (
-                url.scheme not in {"http", "https"}
-                or not url.host
-                or url.userinfo
-                or url.fragment
-                or any(c.isspace() for c in spec.package_url)
+                not re.fullmatch(
+                    r"plugins/inference/[a-z0-9]+(?:[._-][a-z0-9]+)*",
+                    self.entry.repo_path,
+                )
+                or not re.fullmatch("[0-9a-f]{64}", self.entry.source_tree_sha256 or "")
+                or spec.lockfile != "uv.lock"
+                or not spec.lockfile_sha256
+                or self.entry.lockfile_sha256 not in (None, spec.lockfile_sha256)
             ):
-                raise ImageResolveError("官方 uv 制品下载地址无效")
-            proof["expected_package_url"] = spec.package_url
-            proof["expected_package_sha256"] = spec.package_sha256
+                raise ImageResolveError(
+                    "官方目标的源码路径、源码摘要或 uv.lock 摘要无效"
+                )
+            proof["expected_git_source"] = {
+                "repo": self.source_repo,
+                "ref": self.ref,
+                "subdir": self.entry.repo_path,
+                "commit_sha": self.entry.commit_sha,
+            }
+            proof["expected_source_tree_sha256"] = self.entry.source_tree_sha256
+            proof["expected_extras"] = list(spec.extras)
+            if spec.system_dependencies:
+                proof["expected_system_dependencies"] = list(spec.system_dependencies)
             return proof
 
         if not spec.artifact:
@@ -1127,9 +1137,15 @@ async def resolve_ssh_install_candidates(
             supported_targets=[spec.summary_dict() for spec in release.targets],
             reason="no_matching_target",
         )
-    if len({(spec.os, spec.arch, spec.python_version) for spec in selected}) != len(
-        selected
-    ):
+    keys = {
+        (
+            spec.os,
+            spec.arch,
+            None if execution_mode == "uv_venv" else spec.python_version,
+        )
+        for spec in selected
+    }
+    if len(keys) != len(selected):
         raise ImageResolveError("官方目录包含重复的远端目标制品")
     return [
         await release.identity_for(spec, allowed_image_hosts=allowed_image_hosts)
@@ -1211,14 +1227,17 @@ async def resolve_plugin_target_artifact(
         "supported_targets": [spec.summary_dict() for spec in release.targets],
         "resolved_image": image,
         "digest": image.partition("@")[2] if image else None,
-        "package_url": proof.get("expected_package_url"),
-        "package_sha256": proof.get("expected_package_sha256"),
+        "git_source": proof.get("expected_git_source"),
+        "source_tree_sha256": proof.get("expected_source_tree_sha256"),
+        "extras": list(selected.extras),
+        "system_dependencies": list(selected.system_dependencies),
         "lockfile": selected.lockfile,
         "lockfile_sha256": selected.lockfile_sha256,
         "python_version": selected.python_version,
         "entrypoint": proof["expected_entrypoint"],
         "weights": [w.to_dict() for w in selected.weights]
-        or [w.model_dump() for w in entry.weights],
+        if selected.weights or selected.execution_mode == "uv_venv"
+        else [w.model_dump() for w in entry.weights],
     }
 
 

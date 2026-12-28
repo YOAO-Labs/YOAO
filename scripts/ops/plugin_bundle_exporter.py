@@ -6,12 +6,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 import email.parser
 import hashlib
-from html.parser import HTMLParser
 import ipaddress
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shlex
 import shutil
 import signal
 import stat
@@ -21,10 +19,14 @@ import tempfile
 import time
 import tomllib
 from typing import Any, Protocol
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 import zipfile
 
 import httpx
+from packaging.markers import Marker
+from packaging.requirements import Requirement
+from packaging.tags import Tag, compatible_tags, cpython_tags
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 for _extra_path in (
@@ -48,36 +50,27 @@ from app.services.plugin_offline_bundle import (  # noqa: E402
     STREAM_CHUNK_BYTES,
     TargetArch,
     bundle_file_opener,
-    candidate_uv_package_relpaths,
+    candidate_uv_source_relpaths,
     iter_disk_file_chunks,
     normalize_oci_architecture,
+    resolve_uv_source_metadata,
     stream_hash_and_scan_file,
     validate_bundle_relpath,
     write_offline_bundle_tar_gz_to_path,
 )
-from yoao._plugin_uv import UvPluginError, validate_uv_package_source  # noqa: E402
+from yoao._plugin_uv import (  # noqa: E402
+    UvPluginError,
+    GitPluginSource,
+    materialize_git_source_snapshot,
+    materialize_local_source_snapshot,
+)
 from yoao.plugin_artifact_cache import (  # noqa: E402
     ArtifactAuthorizationError,
     ArtifactOfflineMissError,
     PluginArtifactCache,
+    TargetMachineSpec,
     WeightArtifactSpec,
-)
-
-_SKIP_PACKAGE_DIRS = frozenset(
-    {
-        ".venv",
-        "venv",
-        ".git",
-        "__pycache__",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-        "wheels",
-        "data",
-    }
-)
-_PINNED_REQ_RE = re.compile(
-    r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9._!+-]*)$"
+    python_version_satisfies,
 )
 
 
@@ -221,7 +214,6 @@ class HttpBundleExportTransport:
     def _client(self) -> Any:
         if self._external_client is not None:
             return self._external_client
-        import httpx
         from urllib.parse import urlparse
 
         host = (urlparse(self.api_url).hostname or "").strip().lower()
@@ -564,157 +556,60 @@ def _export_container_image_archive(
         raise OfflineBundleError("导出的 image.tar 为空或不是有效普通文件")
 
 
-def _stage_clean_uv_package_tree(
-    source_pkg_dir: Path,
-    dest_pkg_dir: Path,
+def _target_python(
     *,
-    plugin_license: str,
-    excluded_relpaths: frozenset[str] = frozenset(),
+    plan: Mapping[str, Any],
+    env: Mapping[str, str],
     cancel_check: Callable[[], bool],
-) -> list[BundleDiskFileSpec]:
-    specs: list[BundleDiskFileSpec] = []
-    dest_pkg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for root_str, dirnames, filenames in os.walk(source_pkg_dir, followlinks=False):
-        if cancel_check():
-            raise BundleExportCancelledError("离线包导出已取消")
-        cur_root = Path(root_str)
-        kept_dirs: list[str] = []
-        for dname in sorted(dirnames):
-            if dname in _SKIP_PACKAGE_DIRS or dname.endswith(".egg-info"):
-                continue
-            dpath = cur_root / dname
-            dst_stat = dpath.lstat()
-            if stat.S_ISLNK(dst_stat.st_mode):
-                raise OfflineBundleError(f"uv 插件包目录禁止包含符号链接：{dpath}")
-            kept_dirs.append(dname)
-        dirnames[:] = kept_dirs
-
-        for fname in sorted(filenames):
-            if fname.endswith((".pyc", ".pyo")) or fname.startswith(".yoao-"):
-                continue
-            fpath = cur_root / fname
-            fst = fpath.lstat()
-            if stat.S_ISLNK(fst.st_mode) or not stat.S_ISREG(fst.st_mode):
-                raise OfflineBundleError(
-                    f"uv 插件包成员必须为普通非符号链接文件：{fpath}"
-                )
-            rel_in_pkg = fpath.relative_to(source_pkg_dir).as_posix()
-            if rel_in_pkg in excluded_relpaths:
-                continue
-            bundle_rel = validate_bundle_relpath(f"package/{rel_in_pkg}")
-            staged_target = dest_pkg_dir / rel_in_pkg
-            staged_target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            shutil.copy2(fpath, staged_target, follow_symlinks=False)
-            mode = 0o755 if (fst.st_mode & 0o111) else 0o644
-            specs.append(
-                BundleDiskFileSpec(
-                    bundle_path=bundle_rel,
-                    source_path=staged_target,
-                    license=plugin_license,
-                    mode=mode,
-                )
-            )
-    return specs
-
-
-def _normalize_dist_name(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name.strip()).lower()
-
-
-def _resolve_target_py_minor(python_requirement: str | None) -> int:
-    if python_requirement:
-        exact_match = re.search(r"==\s*3\.(\d+)", python_requirement)
-        if exact_match:
-            return int(exact_match.group(1))
-    return sys.version_info.minor
-
-
-def _score_wheel_filename(
-    filename: str,
-    *,
-    expected_dist: str | None,
-    expected_version: str | None,
-    target_arch: TargetArch,
-    target_py_minor: int,
-) -> int:
-    if not filename.endswith(".whl"):
-        return 0
-    stem = filename[:-4]
-    parts = stem.split("-")
-    if len(parts) not in {5, 6}:
-        return 0
-    dist_part = parts[0]
-    ver_part = parts[1]
-    py_tag = parts[-3].lower()
-    abi_tag = parts[-2].lower()
-    plat_tag = parts[-1].lower()
-
-    if expected_dist is not None and _normalize_dist_name(
-        dist_part
-    ) != _normalize_dist_name(expected_dist):
-        return 0
-    if expected_version is not None and ver_part != expected_version:
-        return 0
-
-    plat_score = 0
-    for plat in plat_tag.split("."):
-        if plat == "any":
-            plat_score = max(plat_score, 10)
-        elif target_arch == "amd64" and (
-            plat == "linux_x86_64"
-            or (plat.startswith("manylinux") and plat.endswith("_x86_64"))
-        ):
-            plat_score = max(plat_score, 20)
-        elif target_arch == "arm64" and (
-            plat == "linux_aarch64"
-            or (plat.startswith("manylinux") and plat.endswith("_aarch64"))
-        ):
-            plat_score = max(plat_score, 20)
-    if plat_score == 0:
-        return 0
-
-    py_tags = py_tag.split(".")
-    abi_tags = abi_tag.split(".")
-    py_score = 0
-    if f"cp3{target_py_minor}" in py_tags and f"cp3{target_py_minor}" in abi_tags:
-        py_score = 10
-    elif "abi3" in abi_tags and any(
-        pt.startswith("cp3") and pt[3:].isdigit() and int(pt[3:]) <= target_py_minor
-        for pt in py_tags
-    ):
-        py_score = 8
-    elif "none" in abi_tags and any(
-        pt in {"py3", "cp3", f"py3{target_py_minor}", f"cp3{target_py_minor}"}
-        or (
-            pt.startswith("py3") and pt[3:].isdigit() and int(pt[3:]) <= target_py_minor
+) -> tuple[str, str]:
+    requested = plan.get("target_python_version")
+    requirement = str(plan["python_requirement"])
+    spec = requirement
+    if requested:
+        spec += f",=={requested}" + (".*" if requested.count(".") == 1 else "")
+    interpreter = (
+        _run_cancellable_command(
+            [
+                "uv",
+                "python",
+                "find",
+                "--no-project",
+                "--offline",
+                "--no-python-downloads",
+                spec,
+            ],
+            env=env,
+            cancel_check=cancel_check,
+            failure_label=f"查找满足 {spec} 的 Python 解释器",
         )
-        for pt in py_tags
-    ):
-        py_score = 5
-
-    if py_score == 0:
-        return 0
-    return plat_score + py_score
-
-
-class _SimpleIndexParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.hrefs: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.lower() != "a":
-            return
-        for key, val in attrs:
-            if key.lower() == "href" and val:
-                self.hrefs.append(val)
+        .strip()
+        .splitlines()[-1]
+    )
+    version = _run_cancellable_command(
+        [
+            interpreter,
+            "-I",
+            "-S",
+            "-c",
+            "import platform; print(platform.python_version())",
+        ],
+        env=env,
+        cancel_check=cancel_check,
+        failure_label="读取目标 Python 版本",
+    ).strip()
+    if not python_version_satisfies(version, spec):
+        raise OfflineBundleError(f"Python {version} 不满足项目要求 {spec}")
+    return interpreter, version
 
 
-def _normalize_sha256_prefix(raw_hash: str) -> str:
-    cleaned = raw_hash.strip().lower()
-    if cleaned.startswith("sha256:"):
-        cleaned = cleaned.split(":", 1)[1]
-    return cleaned
+def _wheel_tags(machine: str, version: str) -> dict[Tag, int]:
+    py = (3, int(version.split(".")[1]))
+    platforms = [f"linux_{machine}"]
+    tags = [
+        *cpython_tags(py, abis=[f"cp3{py[1]}"], platforms=platforms),
+        *compatible_tags(py, interpreter=f"cp3{py[1]}", platforms=platforms),
+    ]
+    return {tag: i for i, tag in enumerate(tags)}
 
 
 def _is_private_url(raw_url: str) -> bool:
@@ -737,19 +632,18 @@ def _stream_fetch_wheel_to_disk(
     dest_file: Path,
     *,
     base_dir: Path,
-    expected_sha256s: Sequence[str],
+    expected_sha256: str | None,
     cancel_check: Callable[[], bool],
-) -> None:
-    expected_set = {
-        _normalize_sha256_prefix(item)
-        for item in expected_sha256s
-        if item and _normalize_sha256_prefix(item)
-    }
+) -> str:
     parsed = urlsplit(source_url_or_path)
     hasher = hashlib.sha256()
 
     try:
-        if parsed.scheme in {"http", "https"}:
+        if parsed.scheme == "https":
+            if not expected_sha256 or parsed.username or parsed.password:
+                raise OfflineBundleError(
+                    "离线 wheel 下载地址不得包含凭据且必须提供 SHA-256"
+                )
             with httpx.Client(
                 follow_redirects=True,
                 timeout=120.0,
@@ -771,12 +665,13 @@ def _stream_fetch_wheel_to_disk(
                         dst.flush()
                         os.fsync(dst.fileno())
         else:
-            local_raw = (
-                unquote(parsed.path) if parsed.scheme == "file" else source_url_or_path
-            )
-            local_src = Path(local_raw)
-            if not local_src.is_absolute():
-                local_src = (base_dir / local_src).resolve()
+            if parsed.scheme:
+                raise OfflineBundleError(
+                    "离线 wheel 只能从锁定的网络地址或受控目录读取"
+                )
+            local_src = (base_dir / source_url_or_path).resolve()
+            if not local_src.is_relative_to(base_dir.resolve()):
+                raise OfflineBundleError("离线 wheel 路径越出受控目录")
             lst = local_src.lstat()
             if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
                 raise OfflineBundleError(
@@ -798,573 +693,299 @@ def _stream_fetch_wheel_to_disk(
                 os.fsync(dst.fileno())
 
         actual_sha = hasher.hexdigest()
-        if expected_set and actual_sha not in expected_set:
+        if expected_sha256 and actual_sha != expected_sha256:
             raise OfflineBundleError(
                 f"下载的 wheel {dest_file.name} SHA-256 校验失败（实际 {actual_sha}）"
             )
+        return actual_sha
     except Exception:
         dest_file.unlink(missing_ok=True)
         raise
 
 
-def _parse_exported_requirements_lines(
-    raw_text: str,
-) -> tuple[
-    list[str],
-    list[str],
-    list[Path],
-    list[tuple[str, str | None, str | None, list[str]]],
-]:
-    """Parse requirements lines into (index_urls, clean_offline_lines, find_links_dirs, req_entries)."""
-    logical_lines: list[str] = []
-    acc = ""
-    for raw_line in raw_text.splitlines():
-        stripped_comment = raw_line.split(" #", 1)[0].strip()
-        if stripped_comment.startswith("#"):
-            continue
-        if stripped_comment.endswith("\\"):
-            acc += stripped_comment[:-1].strip() + " "
-        else:
-            full = (acc + stripped_comment).strip()
-            acc = ""
-            if full:
-                logical_lines.append(full)
-    if acc.strip():
-        logical_lines.append(acc.strip())
-
-    index_urls: list[str] = []
-    find_links_dirs: list[Path] = []
-    clean_offline_lines: list[str] = []
-    req_entries: list[tuple[str, str | None, str | None, list[str]]] = []
-
-    for env_idx in (
-        os.environ.get("UV_INDEX_URL"),
-        os.environ.get("PIP_INDEX_URL"),
-    ):
-        if env_idx and env_idx.strip():
-            index_urls.append(env_idx.strip())
-
-    for env_fl in (
-        os.environ.get("UV_FIND_LINKS"),
-        os.environ.get("PIP_FIND_LINKS"),
-    ):
-        if env_fl and env_fl.strip():
-            for part in env_fl.split():
-                cand = Path(part.strip())
-                if cand.is_dir():
-                    find_links_dirs.append(cand)
-
-    for line in logical_lines:
-        tokens = shlex.split(line)
-        if not tokens:
-            continue
-        head = tokens[0]
-        if head in {"-i", "--index-url", "--extra-index-url"} and len(tokens) >= 2:
-            index_urls.append(tokens[1])
-            continue
-        if head.startswith("--index-url=") or head.startswith("--extra-index-url="):
-            index_urls.append(head.split("=", 1)[1])
-            continue
-        if head in {"-f", "--find-links"} and len(tokens) >= 2:
-            target_fl = tokens[1]
-            if target_fl.startswith(("http://", "https://")):
-                index_urls.append(target_fl)
-            else:
-                find_links_dirs.append(Path(target_fl))
-            continue
-        if head.startswith("--find-links="):
-            target_fl = head.split("=", 1)[1]
-            if target_fl.startswith(("http://", "https://")):
-                index_urls.append(target_fl)
-            else:
-                find_links_dirs.append(Path(target_fl))
-            continue
-        if head.startswith("-"):
-            continue
-
-        hashes: list[str] = []
-        spec_parts: list[str] = []
-        idx = 0
-        while idx < len(tokens):
-            tok = tokens[idx]
-            if tok == "--hash" and idx + 1 < len(tokens):
-                hashes.append(_normalize_sha256_prefix(tokens[idx + 1]))
-                idx += 2
+def _build_requirements(package_dir: Path, lock: Mapping[str, Any]) -> list[str]:
+    requirements: set[str] = set()
+    for package in lock["package"]:
+        source = package["source"]
+        for field in ("editable", "directory", "virtual"):
+            if field not in source:
                 continue
-            if tok.startswith("--hash="):
-                hashes.append(_normalize_sha256_prefix(tok.split("=", 1)[1]))
-                idx += 1
-                continue
-            spec_parts.append(tok)
-            idx += 1
-
-        spec_str = " ".join(spec_parts).strip()
-        if ";" in spec_str:
-            req_core, marker = spec_str.split(";", 1)
-            marker_low = marker.lower()
-            if (
-                "win32" in marker_low or "darwin" in marker_low
-            ) and "linux" not in marker_low:
-                continue
-            spec_str = req_core.strip()
-        if not spec_str:
-            continue
-
-        if spec_str.endswith(".whl") or ".whl#" in spec_str:
-            url_no_frag, _, frag = spec_str.partition("#")
-            if frag.startswith("sha256="):
-                hashes.append(frag.split("=", 1)[1].strip().lower())
-            whl_name = PurePosixPath(unquote(urlsplit(url_no_frag).path)).name
-            clean_offline_lines.append(f"./{whl_name}")
-            req_entries.append((whl_name, None, url_no_frag, hashes))
-            continue
-
-        matched_pin = _PINNED_REQ_RE.fullmatch(spec_str)
-        if not matched_pin:
+            project = (package_dir / source[field] / "pyproject.toml").resolve()
+            if not project.is_relative_to(package_dir):
+                raise OfflineBundleError("本地构建依赖越出源码快照")
+            if project.is_file():
+                doc = tomllib.loads(project.read_text(encoding="utf-8"))
+                requirements.update(doc.get("build-system", {}).get("requires", []))
+                for deps in (
+                    doc.get("tool", {})
+                    .get("uv", {})
+                    .get("extra-build-dependencies", {})
+                    .values()
+                ):
+                    for dep in deps:
+                        requirements.add(
+                            dep if isinstance(dep, str) else dep["requirement"]
+                        )
+            if field != "virtual" and not project.is_file():
+                requirements.add("setuptools>=40.8.0")
+    for spec in requirements:
+        if Requirement(spec).url:
             raise OfflineBundleError(
-                f"离线依赖锁文件必须精确固定版本号（name==version）：{spec_str!r}"
+                f"离线构建依赖必须从受控索引或 wheel 目录解析：{spec}"
             )
-        dist_name, dist_ver = matched_pin.group(1), matched_pin.group(2)
-        clean_offline_lines.append(f"{dist_name}=={dist_ver}")
-        req_entries.append((dist_name, dist_ver, None, hashes))
-
-    if not index_urls:
-        index_urls.append("https://pypi.org/simple")
-    return index_urls, clean_offline_lines, find_links_dirs, req_entries
-
-
-def _download_wheels_from_uv_lock(
-    *,
-    uv_lock_path: Path,
-    req_entries: Sequence[tuple[str, str | None, str | None, list[str]]],
-    target_arch: TargetArch,
-    target_py_minor: int,
-    dest_wheels_dir: Path,
-    cancel_check: Callable[[], bool],
-) -> None:
-    lock_doc = tomllib.loads(uv_lock_path.read_text(encoding="utf-8"))
-    packages = lock_doc.get("package") or []
-    by_name_ver: dict[tuple[str, str], Mapping[str, Any]] = {}
-    for pkg in packages:
-        if not isinstance(pkg, Mapping):
-            continue
-        pname = pkg.get("name")
-        pver = pkg.get("version")
-        if isinstance(pname, str) and isinstance(pver, str):
-            by_name_ver[(_normalize_dist_name(pname), pver)] = pkg
-
-    for dist_name, dist_ver, direct_url, req_hashes in req_entries:
-        if direct_url is not None:
-            _stream_fetch_wheel_to_disk(
-                direct_url,
-                dest_wheels_dir / dist_name,
-                base_dir=uv_lock_path.parent,
-                expected_sha256s=req_hashes,
-                cancel_check=cancel_check,
-            )
-            continue
-        assert dist_ver is not None
-        pkg_entry = by_name_ver.get((_normalize_dist_name(dist_name), dist_ver))
-        if pkg_entry is None:
-            raise OfflineBundleError(
-                f"uv.lock 中未找到已导出依赖项：{dist_name}=={dist_ver}"
-            )
-        best_score = 0
-        best_wheel: Mapping[str, Any] | None = None
-        best_filename = ""
-        for whl in pkg_entry.get("wheels") or []:
-            if not isinstance(whl, Mapping):
-                continue
-            raw_ref = str(whl.get("url") or whl.get("path") or "").strip()
-            if not raw_ref:
-                continue
-            fname = PurePosixPath(unquote(urlsplit(raw_ref).path)).name
-            score = _score_wheel_filename(
-                fname,
-                expected_dist=dist_name,
-                expected_version=dist_ver,
-                target_arch=target_arch,
-                target_py_minor=target_py_minor,
-            )
-            if score > best_score:
-                best_score = score
-                best_wheel = whl
-                best_filename = fname
-
-        if best_wheel is None or not best_filename:
-            raise OfflineBundleError(
-                f"依赖 {dist_name}=={dist_ver} 在 uv.lock 中未提供目标架构 linux/{target_arch} 的兼容 wheel"
-            )
-        source_ref = str(best_wheel.get("url") or best_wheel.get("path"))
-        expected_hashes = list(req_hashes)
-        if isinstance(best_wheel.get("hash"), str):
-            expected_hashes.append(_normalize_sha256_prefix(str(best_wheel["hash"])))
-        _stream_fetch_wheel_to_disk(
-            source_ref,
-            dest_wheels_dir / best_filename,
-            base_dir=uv_lock_path.parent,
-            expected_sha256s=expected_hashes,
-            cancel_check=cancel_check,
-        )
-
-
-def _download_wheels_from_simple_or_find_links(
-    *,
-    base_dir: Path,
-    index_urls: Sequence[str],
-    find_links_dirs: Sequence[Path],
-    req_entries: Sequence[tuple[str, str | None, str | None, list[str]]],
-    target_arch: TargetArch,
-    target_py_minor: int,
-    dest_wheels_dir: Path,
-    cancel_check: Callable[[], bool],
-) -> None:
-    resolved_fl_dirs = [
-        (d if d.is_absolute() else (base_dir / d).resolve()) for d in find_links_dirs
-    ]
-    for dist_name, dist_ver, direct_url, req_hashes in req_entries:
-        if cancel_check():
-            raise BundleExportCancelledError("离线包导出已取消")
-        if direct_url is not None:
-            _stream_fetch_wheel_to_disk(
-                direct_url,
-                dest_wheels_dir / dist_name,
-                base_dir=base_dir,
-                expected_sha256s=req_hashes,
-                cancel_check=cancel_check,
-            )
-            continue
-        assert dist_ver is not None
-
-        best_local: Path | None = None
-        best_local_score = 0
-        for fl_dir in resolved_fl_dirs:
-            if not fl_dir.is_dir() or fl_dir.is_symlink():
-                continue
-            for cand_whl in sorted(fl_dir.glob("*.whl")):
-                score = _score_wheel_filename(
-                    cand_whl.name,
-                    expected_dist=dist_name,
-                    expected_version=dist_ver,
-                    target_arch=target_arch,
-                    target_py_minor=target_py_minor,
-                )
-                if score > best_local_score:
-                    best_local_score = score
-                    best_local = cand_whl
-
-        if best_local is not None:
-            _stream_fetch_wheel_to_disk(
-                str(best_local),
-                dest_wheels_dir / best_local.name,
-                base_dir=base_dir,
-                expected_sha256s=req_hashes,
-                cancel_check=cancel_check,
-            )
-            continue
-
-        norm_name = _normalize_dist_name(dist_name)
-        best_remote_url: str | None = None
-        best_remote_fname = ""
-        best_remote_sha: str | None = None
-        best_remote_score = 0
-
-        for raw_idx_url in index_urls:
-            page_url = f"{raw_idx_url.rstrip('/')}/{norm_name}/"
-            with httpx.Client(
-                follow_redirects=True,
-                timeout=30.0,
-                trust_env=not _is_private_url(page_url),
-            ) as client:
-                try:
-                    resp = client.get(page_url)
-                except httpx.HTTPError:
-                    continue
-            if resp.status_code != 200:
-                continue
-            parser = _SimpleIndexParser()
-            parser.feed(resp.text)
-            for href in parser.hrefs:
-                full_url = urljoin(str(resp.url), href)
-                url_no_frag, _, frag = full_url.partition("#")
-                fname = PurePosixPath(unquote(urlsplit(url_no_frag).path)).name
-                score = _score_wheel_filename(
-                    fname,
-                    expected_dist=dist_name,
-                    expected_version=dist_ver,
-                    target_arch=target_arch,
-                    target_py_minor=target_py_minor,
-                )
-                if score > best_remote_score:
-                    best_remote_score = score
-                    best_remote_url = url_no_frag
-                    best_remote_fname = fname
-                    best_remote_sha = (
-                        frag.split("=", 1)[1].strip().lower()
-                        if frag.startswith("sha256=")
-                        else None
-                    )
-            if best_remote_url is not None:
-                break
-
-        if best_remote_url is None or not best_remote_fname:
-            raise OfflineBundleError(
-                f"无法从软件源为 {dist_name}=={dist_ver} 解析目标架构 linux/{target_arch} 的离线 wheel"
-            )
-        expected_hashes = list(req_hashes)
-        if best_remote_sha:
-            expected_hashes.append(best_remote_sha)
-        _stream_fetch_wheel_to_disk(
-            best_remote_url,
-            dest_wheels_dir / best_remote_fname,
-            base_dir=base_dir,
-            expected_sha256s=expected_hashes,
-            cancel_check=cancel_check,
-        )
+    return sorted(requirements)
 
 
 def _export_uv_wheelhouse(
     *,
     package_dir: Path,
-    lockfile_path: Path,
-    target_arch: TargetArch,
+    plan: dict[str, Any],
     dest_wheels_dir: Path,
-    plugin_license: str,
-    python_requirement: str | None = None,
     wheel_search_dirs: Sequence[Path],
     cancel_check: Callable[[], bool],
 ) -> list[BundleDiskFileSpec]:
-    dest_wheels_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
+    if not shutil.which("uv"):
         raise OfflineBundleError("当前部署节点未安装 uv，无法导出 uv_venv 离线依赖包")
-
-    clean_env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX"}
+    dest_wheels_dir.mkdir(mode=0o700, parents=True)
+    work_dir = dest_wheels_dir.parent
+    env = {
+        key: os.environ[key]
+        for key in (
+            "PATH",
+            "HOME",
+            "UV_PYTHON_INSTALL_DIR",
+            "SSL_CERT_FILE",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "UV_INDEX_URL",
+            "UV_DEFAULT_INDEX",
+            "UV_CACHE_DIR",
+        )
+        if key in os.environ
     }
-
-    for candidate_dir in (
-        package_dir / "wheels" / target_arch,
+    interpreter, version = _target_python(plan=plan, env=env, cancel_check=cancel_check)
+    plan["target_python_version"] = version
+    plan["runtime_prerequisites"]["python_runtime"]["target_python_version"] = version
+    arch = plan["target_arch"]
+    machine = "x86_64" if arch == "amd64" else "aarch64"
+    strict = plan.get("offline_export_only", False)
+    candidates = [
+        package_dir / "wheels" / arch,
         package_dir / "wheels",
         *wheel_search_dirs,
-    ):
-        if not candidate_dir.is_dir() or candidate_dir.is_symlink():
-            continue
-        found_wheels = sorted(candidate_dir.glob("*.whl"))
-        if found_wheels:
-            for whl in found_wheels:
-                wst = whl.lstat()
-                if stat.S_ISLNK(wst.st_mode) or not stat.S_ISREG(wst.st_mode):
-                    raise OfflineBundleError(f"离线轮子文件禁止为符号链接：{whl}")
-                shutil.copy2(whl, dest_wheels_dir / whl.name, follow_symlinks=False)
-            req_offline = candidate_dir / "requirements.offline.txt"
-            if req_offline.is_file() and not req_offline.is_symlink():
-                shutil.copy2(
-                    req_offline,
-                    dest_wheels_dir / "requirements.offline.txt",
-                    follow_symlinks=False,
+    ]
+    local_dirs = [d.resolve() for d in candidates if d.is_dir() and not d.is_symlink()]
+    links = [
+        part for directory in local_dirs for part in ("--find-links", str(directory))
+    ]
+    tags = _wheel_tags(machine, version)
+    manylinux = re.compile(rf"manylinux(?:1|2010|2014|_\d+_\d+)_{machine}")
+    markers = {
+        "python_full_version": version,
+        "python_version": version.rsplit(".", 1)[0],
+        "implementation_version": version,
+        "implementation_name": "cpython",
+        "platform_python_implementation": "CPython",
+        "platform_machine": machine,
+        "sys_platform": "linux",
+        "platform_system": "Linux",
+        "os_name": "posix",
+    }
+    specs: dict[str, BundleDiskFileSpec] = {}
+
+    def collect_wheel(package: Mapping[str, Any], *, build_dependency: bool) -> None:
+        choices: list[tuple[int, str, str, str]] = []
+        for wheel in package.get("wheels", ()):
+            ref = wheel.get("url") or wheel.get("path")
+            digest = wheel.get("hashes", {}).get("sha256", "")
+            if not ref:
+                continue
+            parsed = urlsplit(ref)
+            name = PurePosixPath(unquote(parsed.path)).name
+            if parsed.scheme == "file":
+                local = Path(unquote(parsed.path))
+                if (
+                    not build_dependency
+                    or local.parent not in local_dirs
+                    or local.is_symlink()
+                ):
+                    raise OfflineBundleError(f"离线 wheel 不在受控目录中：{name}")
+                ref = str(local)
+            elif not digest:
+                continue
+            distribution, wheel_version, _, wheel_tags = parse_wheel_filename(name)
+            if (
+                distribution != canonicalize_name(package["name"])
+                or str(wheel_version) != package["version"]
+            ):
+                continue
+            ranks = []
+            for tag in wheel_tags:
+                if manylinux.fullmatch(tag.platform):
+                    tag = Tag(tag.interpreter, tag.abi, f"linux_{machine}")
+                if tag in tags:
+                    ranks.append(tags[tag])
+            if ranks:
+                choices.append((min(ranks), name, ref, digest))
+        if not choices:
+            raise OfflineBundleError(
+                f"{package['name']}=={package.get('version')} 缺少带 SHA-256 的 linux/{arch} Python {version} 兼容 wheel"
+            )
+        _, name, ref, digest = min(choices)
+        if name in specs:
+            if digest and digest != specs[name].expected_sha256:
+                raise OfflineBundleError(f"运行和构建依赖 wheel 摘要冲突：{name}")
+            return
+        dest = dest_wheels_dir / name
+        for directory in local_dirs:
+            local = directory / name
+            if local.is_file() and not local.is_symlink():
+                ref = str(local)
+                break
+        else:
+            directory = package_dir
+            if strict and urlsplit(ref).scheme:
+                raise OfflineBundleError(
+                    f"严格安全档禁止下载依赖，本地缺少 wheel：{name}"
                 )
-            break
+        digest = _stream_fetch_wheel_to_disk(
+            ref,
+            dest,
+            base_dir=directory,
+            expected_sha256=digest or None,
+            cancel_check=cancel_check,
+        )
+        specs[name] = BundleDiskFileSpec(
+            bundle_path=f"wheels/{name}",
+            source_path=dest,
+            license=_extract_wheel_license(dest, fallback=plan["plugin_license"]),
+            expected_sha256=digest,
+        )
 
-    pyproject_path = package_dir / "pyproject.toml"
-    has_build_system = False
-    pyproj_requires_python: str | None = None
-    if pyproject_path.is_file() and not pyproject_path.is_symlink():
-        try:
-            pyproj = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-            has_build_system = isinstance(pyproj.get("build-system"), Mapping)
-            raw_req_py = (pyproj.get("project") or {}).get("requires-python")
-            if isinstance(raw_req_py, str) and raw_req_py.strip():
-                pyproj_requires_python = raw_req_py.strip()
-        except (OSError, ValueError):
-            pass
-
-    target_py_minor = _resolve_target_py_minor(
-        python_requirement or pyproj_requires_python
+    runtime = work_dir / "pylock.runtime.toml"
+    _run_cancellable_command(
+        [
+            "uv",
+            "export",
+            "--project",
+            str(package_dir),
+            "--locked",
+            "--offline",
+            "--no-build",
+            "--no-dev",
+            "--no-default-groups",
+            "--no-emit-local",
+            "--python",
+            interpreter,
+            *[arg for extra in plan["selected_extras"] for arg in ("--extra", extra)],
+            "--format",
+            "pylock.toml",
+            "-o",
+            str(runtime),
+            "-q",
+        ],
+        cwd=package_dir,
+        env=env,
+        cancel_check=cancel_check,
+        failure_label="从 uv.lock 导出锁定离线依赖清单",
     )
-
-    if not list(dest_wheels_dir.glob("*.whl")):
-        req_export_path = dest_wheels_dir / "requirements.offline.txt"
-        if lockfile_path.name == "uv.lock" and pyproject_path.is_file():
-            raw_exported = dest_wheels_dir / ".uv-exported.txt"
-            _run_cancellable_command(
-                [
-                    uv_bin,
-                    "export",
-                    "--frozen",
-                    "--no-dev",
-                    "--no-emit-project",
-                    "--no-hashes",
-                    "--format",
-                    "requirements.txt",
-                    "--project",
-                    str(package_dir),
-                    "-o",
-                    str(raw_exported),
-                ],
-                cancel_check=cancel_check,
-                cwd=package_dir,
-                env=clean_env,
-                timeout_seconds=120.0,
-                failure_label="从 uv.lock 导出锁定离线依赖清单",
-            )
-            exported_text = raw_exported.read_text(encoding="utf-8")
-            raw_exported.unlink(missing_ok=True)
-            _idx_urls, clean_lines, _fl_dirs, req_entries = (
-                _parse_exported_requirements_lines(exported_text)
-            )
-            if req_entries:
-                _download_wheels_from_uv_lock(
-                    uv_lock_path=lockfile_path,
-                    req_entries=req_entries,
-                    target_arch=target_arch,
-                    target_py_minor=target_py_minor,
-                    dest_wheels_dir=dest_wheels_dir,
-                    cancel_check=cancel_check,
-                )
-        else:
-            lock_text = lockfile_path.read_text(encoding="utf-8")
-            idx_urls, clean_lines, fl_dirs, req_entries = (
-                _parse_exported_requirements_lines(lock_text)
-            )
-            if req_entries:
-                _download_wheels_from_simple_or_find_links(
-                    base_dir=lockfile_path.parent,
-                    index_urls=idx_urls,
-                    find_links_dirs=fl_dirs,
-                    req_entries=req_entries,
-                    target_arch=target_arch,
-                    target_py_minor=target_py_minor,
-                    dest_wheels_dir=dest_wheels_dir,
-                    cancel_check=cancel_check,
-                )
-
-        if has_build_system:
-            before_wheels = {p.name for p in dest_wheels_dir.glob("*.whl")}
-            _run_cancellable_command(
-                [
-                    uv_bin,
-                    "build",
-                    "--wheel",
-                    "--no-build-isolation",
-                    "--out-dir",
-                    str(dest_wheels_dir),
-                    str(package_dir),
-                ],
-                cancel_check=cancel_check,
-                cwd=package_dir,
-                env=clean_env,
-                timeout_seconds=180.0,
-                failure_label="构建插件本地离线 wheel",
-            )
-            built_wheels = sorted(
-                p.name
-                for p in dest_wheels_dir.glob("*.whl")
-                if p.name not in before_wheels
-            )
-            for whl_name in built_wheels:
-                clean_lines.append(f"./{whl_name}")
-
-        if clean_lines:
-            req_export_path.write_text(
-                "\n".join(clean_lines) + "\n",
-                encoding="utf-8",
-            )
-        else:
-            req_export_path.write_text(
-                "# Verified zero external wheel dependencies for offline uv_venv startup\n",
-                encoding="utf-8",
-            )
-
-    specs: list[BundleDiskFileSpec] = []
-    for item in sorted(dest_wheels_dir.iterdir()):
-        ist = item.lstat()
-        if stat.S_ISLNK(ist.st_mode) or not stat.S_ISREG(ist.st_mode):
-            raise OfflineBundleError(f"离线 wheelhouse 成员必须为普通文件：{item}")
-        lic = (
-            _extract_wheel_license(item, fallback=plugin_license)
-            if item.suffix == ".whl"
-            else plugin_license
+    reports = [runtime]
+    lock = tomllib.loads((package_dir / "uv.lock").read_text(encoding="utf-8"))
+    requirements = _build_requirements(package_dir, lock)
+    if requirements:
+        build = work_dir / "pylock.build.toml"
+        req_file = work_dir / "build.in"
+        req_file.write_text("\n".join(requirements) + "\n", encoding="utf-8")
+        _run_cancellable_command(
+            [
+                "uv",
+                "pip",
+                "compile",
+                "--no-build",
+                "--python",
+                interpreter,
+                "--python-platform",
+                f"{machine}-unknown-linux-gnu",
+                "--format",
+                "pylock.toml",
+                *(["--offline", "--no-index"] if strict else []),
+                *links,
+                "-o",
+                str(build),
+                str(req_file),
+                "-q",
+            ],
+            cwd=package_dir,
+            env=env,
+            cancel_check=cancel_check,
+            failure_label="解析离线构建依赖 " + ", ".join(requirements),
         )
-        specs.append(
-            BundleDiskFileSpec(
-                bundle_path=validate_bundle_relpath(f"wheels/{item.name}"),
-                source_path=item,
-                license=lic,
-                mode=0o644,
-            )
-        )
-    if not specs:
-        raise OfflineBundleError("导出 uv_venv 离线依赖失败：wheels/ 目录为空")
-    return specs
+        reports.append(build)
+    for report in reports:
+        doc = tomllib.loads(report.read_text(encoding="utf-8"))
+        for package in doc.get("packages", []):
+            if package.get("marker") and not Marker(package["marker"]).evaluate(
+                markers
+            ):
+                continue
+            collect_wheel(package, build_dependency=report != runtime)
+    return list(specs.values())
 
 
-def _resolve_runner_uv_package_dir(
-    plan: Mapping[str, Any],
+def _stage_uv_source(
+    plan: dict[str, Any],
     *,
+    dest: Path,
     allowed_build_roots: Sequence[str | Path],
+    allowed_git_hosts: Sequence[str],
 ) -> Path:
-    resolved_abs = plan.get("resolved_uv_source_path")
-    if isinstance(resolved_abs, str) and resolved_abs.strip():
-        abs_candidate = Path(resolved_abs.strip())
-        if abs_candidate.is_absolute() and abs_candidate.is_dir():
-            return abs_candidate
-
-    explicit_dir = plan.get("explicit_uv_package_dir")
-    if isinstance(explicit_dir, str) and explicit_dir.strip():
-        raw_explicit = Path(explicit_dir.strip())
-        if raw_explicit.is_absolute():
-            return raw_explicit
-        rel_explicit = validate_bundle_relpath(explicit_dir)
+    pinned = plan["source_tree_sha256"]
+    explicit = plan.get("resolved_uv_source_path") or plan.get("explicit_uv_source_dir")
+    relative_paths = plan.get("uv_source_candidates") or candidate_uv_source_relpaths(
+        plan["plugin_id"],
+        catalog_repo_path=plan.get("catalog_repo_path"),
+    )
+    checkout = Path(explicit) if explicit and Path(explicit).is_absolute() else None
+    if checkout is None:
         for root in allowed_build_roots:
-            cand = Path(root) / rel_explicit
-            if cand.is_dir():
-                return cand
-        if allowed_build_roots:
-            return Path(allowed_build_roots[0]) / rel_explicit
-
-    plugin_id = str(plan["plugin_id"])
-    raw_candidates = plan.get("uv_package_candidates")
-    candidates: list[str] = []
-    if isinstance(raw_candidates, list):
-        for item in raw_candidates:
-            if isinstance(item, str) and item.strip():
-                candidates.append(validate_bundle_relpath(item))
-    for fallback_rel in candidate_uv_package_relpaths(
-        plugin_id,
-        explicit_uv_package_dir=(
-            str(explicit_dir) if isinstance(explicit_dir, str) else None
-        ),
-        catalog_repo_path=(
-            str(plan["catalog_repo_path"])
-            if isinstance(plan.get("catalog_repo_path"), str)
-            else None
-        ),
-    ):
-        if fallback_rel not in candidates:
-            candidates.append(fallback_rel)
-    if isinstance(plan.get("uv_package_dir"), str) and plan["uv_package_dir"].strip():
-        rel_plan_dir = validate_bundle_relpath(str(plan["uv_package_dir"]))
-        if rel_plan_dir not in candidates:
-            candidates.append(rel_plan_dir)
-
-    for root in allowed_build_roots:
-        for rel_cand in candidates:
-            probe = Path(root) / rel_cand
-            if (probe / "manifest.json").is_file():
-                return probe
-
-    for root in allowed_build_roots:
-        for rel_cand in candidates:
-            probe = Path(root) / rel_cand
-            if probe.is_dir():
-                return probe
-
-    if allowed_build_roots and candidates:
-        return Path(allowed_build_roots[0]) / candidates[0]
-    raise OfflineBundleError("uv_venv 离线包缺少受控插件包路径")
+            for rel in relative_paths:
+                candidate = Path(root) / validate_bundle_relpath(rel)
+                if (candidate / "manifest.json").is_file():
+                    checkout = candidate
+                    break
+            if checkout is not None:
+                break
+    try:
+        if checkout is not None:
+            materialize_local_source_snapshot(
+                checkout,
+                dest,
+                allowed_roots=allowed_build_roots,
+                expected_source_tree_sha256=pinned,
+            )
+            plan["source_origin"] = {
+                "local_source": {
+                    "path": plan["uv_source_dir"],
+                    "source_tree_sha256": pinned,
+                }
+            }
+            return checkout
+        if plan.get("git_source") and not plan["offline_export_only"]:
+            _, digest = materialize_git_source_snapshot(
+                GitPluginSource(**plan["git_source"]),
+                dest,
+                allowed_git_hosts=allowed_git_hosts,
+            )
+            if digest != pinned:
+                raise OfflineBundleError("Git 源码快照摘要与已同步目录不一致")
+            plan["source_origin"] = {"git_source": plan["git_source"]}
+            return dest
+    except UvPluginError as exc:
+        raise OfflineBundleError(str(exc)) from exc
+    raise OfflineBundleError(
+        "部署节点未找到已固定的受控源码目录，严格安全档禁止联网获取源码"
+    )
 
 
 def _locate_redistributable_weights(
@@ -1479,6 +1100,7 @@ def execute_offline_bundle_export_job(
     runner_id: str,
     allowed_image_hosts: Sequence[str] = (),
     allowed_build_roots: Sequence[str | Path] = (),
+    allowed_git_hosts: Sequence[str] = ("github.com",),
     state_root: Path | None = None,
     temp_root: Path | None = None,
     weight_search_roots: Sequence[Path] = (),
@@ -1489,10 +1111,6 @@ def execute_offline_bundle_export_job(
     accepted_licenses: Sequence[str] = (),
     container_image_exporter: Callable[
         [str, TargetArch, Path, Callable[[], bool]], None
-    ]
-    | None = None,
-    wheelhouse_exporter: Callable[
-        [Path, Path, TargetArch, Path, Callable[[], bool]], list[BundleDiskFileSpec]
     ]
     | None = None,
 ) -> dict[str, Any]:
@@ -1587,86 +1205,84 @@ def execute_offline_bundle_export_job(
                 )
             )
         elif execution_mode == "uv_venv":
-            candidate_pkg = _resolve_runner_uv_package_dir(
+            source = work_dir / "package"
+            checkout = _stage_uv_source(
                 plan,
+                dest=source,
                 allowed_build_roots=allowed_build_roots,
+                allowed_git_hosts=allowed_git_hosts,
             )
-            try:
-                validated_uv = validate_uv_package_source(
-                    candidate_pkg,
-                    source_tier="official",
-                    allowed_roots=allowed_build_roots,
-                )
-            except UvPluginError as exc:
-                raise OfflineBundleError(str(exc)) from exc
-
-            if (
-                validated_uv.manifest.resource.device in {"cpu", "cuda"}
-                and validated_uv.manifest.resource.device != device
+            meta = resolve_uv_source_metadata(
+                source,
+                allowed_roots=[work_dir],
+                target=TargetMachineSpec(
+                    os=plan["target_os"],
+                    arch=target_arch,
+                    device=device,
+                    python_version=plan.get("target_python_version"),
+                    execution_mode="uv_venv",
+                ),
+            )
+            for key, field in (
+                ("plugin_id", "plugin_id"),
+                ("plugin_version", "version"),
+                ("device", "device"),
+                ("uv_entrypoint", "entrypoint"),
+                ("uv_lockfile_sha256", "lockfile_sha256"),
+                ("source_tree_sha256", "source_tree_sha256"),
+                ("selected_extras", "selected_extras"),
+                ("system_dependencies", "system_dependencies"),
+                ("python_requirement", "python_requirement"),
             ):
-                raise OfflineBundleError(
-                    f"uv 插件包声明设备为 {validated_uv.manifest.resource.device}，与请求设备 {device} 不一致"
-                )
-            assert validated_uv.manifest.entrypoint is not None
-            plan["uv_entrypoint"] = list(validated_uv.manifest.entrypoint)
-            plan["uv_lockfile_name"] = validated_uv.lockfile_path.name
-            plan["uv_lockfile_sha256"] = validated_uv.lockfile_sha256
-            search_roots.insert(0, validated_uv.package_dir / "data")
-            search_roots.insert(0, validated_uv.package_dir)
-
-            excluded_pkg_relpaths: set[str] = set()
-            for w_group in (
-                plan.get("redistributable_weights") or [],
-                plan.get("restricted_weights") or [],
-            ):
-                for w_item in w_group:
-                    if isinstance(w_item, Mapping) and w_item.get("path"):
-                        w_rel = validate_bundle_relpath(str(w_item["path"]))
-                        excluded_pkg_relpaths.add(w_rel)
-                        excluded_pkg_relpaths.add(f"data/{w_rel}")
-
-            _report(
-                "exporting_artifacts",
-                25,
-                f"正在归档已核验的 uv 插件包与锁文件（{validated_uv.lockfile_path.name}）",
-            )
-            pkg_specs = _stage_clean_uv_package_tree(
-                validated_uv.package_dir,
-                work_dir / "package",
-                plugin_license=plugin_license,
-                excluded_relpaths=frozenset(excluded_pkg_relpaths),
-                cancel_check=_check_cancelled,
-            )
-            artifact_specs.extend(pkg_specs)
-
+                if plan.get(key) is not None and plan[key] != meta[field]:
+                    raise OfflineBundleError(f"导出源码与已选目标不匹配：{key}")
+            plan["python_requirement"] = meta["python_requirement"]
+            plan["runtime_prerequisites"]["python_runtime"]["python"] = meta[
+                "python_requirement"
+            ]
+            declared = {weight.path: weight for weight in meta["weights"]}
+            for entry in plan["redistributable_weights"] + plan["restricted_weights"]:
+                weight = declared.pop(entry["path"], None)
+                if weight is not None and (
+                    entry["redistributable"] != weight.redistributable
+                    or entry["license"] != weight.license
+                    or entry["auth_scope"] != weight.auth_scope
+                    or entry["sha256"] != weight.sha256
+                ):
+                    raise OfflineBundleError(
+                        f"导出权重与源码清单授权不符：{weight.path}"
+                    )
+            if declared:
+                raise OfflineBundleError("离线导出计划未包含所有已声明权重")
+            search_roots[:0] = [checkout / "data", checkout]
+            _report("exporting_artifacts", 25, "正在归档已验证的源码快照与 uv.lock")
+            for file in source.rglob("*"):
+                if file.is_file():
+                    artifact_specs.append(
+                        BundleDiskFileSpec(
+                            bundle_path=file.relative_to(work_dir).as_posix(),
+                            source_path=file,
+                            license=plugin_license,
+                            mode=0o755 if file.stat().st_mode & 0o111 else 0o644,
+                        )
+                    )
             _report(
                 "exporting_artifacts",
                 45,
-                f"正在为目标架构 linux/{target_arch} 准备离线 wheelhouse（wheels/）",
+                f"正在准备 linux/{target_arch} 离线依赖与构建依赖",
             )
-            if wheelhouse_exporter is not None:
-                wheel_specs = wheelhouse_exporter(
-                    validated_uv.package_dir,
-                    validated_uv.lockfile_path,
-                    target_arch,
-                    work_dir / "wheels",
-                    _check_cancelled,
+            wheel_dirs = list(wheel_search_dirs)
+            if state_root is not None:
+                wheel_dirs.extend(
+                    [state_root / "wheels" / target_arch, state_root / "wheels"]
                 )
-            else:
-                wheel_specs = _export_uv_wheelhouse(
-                    package_dir=validated_uv.package_dir,
-                    lockfile_path=validated_uv.lockfile_path,
-                    target_arch=target_arch,
-                    dest_wheels_dir=work_dir / "wheels",
-                    plugin_license=plugin_license,
-                    python_requirement=(
-                        str(plan["python_requirement"])
-                        if plan.get("python_requirement")
-                        else None
-                    ),
-                    wheel_search_dirs=wheel_search_dirs,
-                    cancel_check=_check_cancelled,
-                )
+            wheel_specs = _export_uv_wheelhouse(
+                package_dir=source,
+                plan=plan,
+                dest_wheels_dir=work_dir / "wheels",
+                wheel_search_dirs=wheel_dirs,
+                cancel_check=_check_cancelled,
+            )
             artifact_specs.extend(wheel_specs)
         else:
             raise OfflineBundleError(f"不支持的离线导出模式：{execution_mode}")
@@ -1789,6 +1405,7 @@ def poll_and_execute_bundle_export_once(runner: Any) -> dict[str, Any] | None:
             runner_id=runner.runner_id,
             allowed_image_hosts=list(getattr(runner, "allowed_image_hosts", ()) or ()),
             allowed_build_roots=list(getattr(runner, "allowed_build_roots", ()) or ()),
+            allowed_git_hosts=getattr(runner, "allowed_git_hosts", ("github.com",)),
             state_root=getattr(runner, "state_root", None),
             artifact_cache=getattr(runner, "artifact_cache", None),
             caller_auth_scopes=list(claimed.get("caller_auth_scopes") or ()),

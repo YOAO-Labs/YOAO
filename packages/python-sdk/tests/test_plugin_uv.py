@@ -11,6 +11,7 @@ import sys
 import time
 from types import SimpleNamespace
 from uuid import uuid4
+import zipfile
 
 import pytest
 
@@ -18,6 +19,7 @@ from yoao._plugin_uv import (
     UvEntrypointDriftError,
     UvPluginError,
     UvProcessIdentityMismatch,
+    compute_source_tree_sha256,
     ensure_isolated_venv,
     find_process_group_members,
     find_process_tree_members,
@@ -46,16 +48,24 @@ from yoao_inference_contract.plugin import (
 )
 
 
-def _write_valid_uv_package(pkg_dir: Path, *, device: str = "cpu") -> Path:
+def _write_valid_uv_package(
+    pkg_dir: Path, *, device: str = "cpu", version: str = "1.0.0"
+) -> Path:
     pkg_dir.mkdir(parents=True, exist_ok=True)
     (pkg_dir / "server.py").write_text("print('ready')\n", encoding="utf-8")
-    (pkg_dir / "requirements.lock").write_bytes(b"httpx==0.28.1\n")
+    (pkg_dir / "pyproject.toml").write_text(
+        f'[project]\nname = "demo"\nversion = "{version}"\nrequires-python = ">=3.10"\n'
+    )
+    (pkg_dir / "uv.lock").write_text(
+        'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n\n'
+        f'[[package]]\nname = "demo"\nversion = "{version}"\nsource = {{ virtual = "." }}\n'
+    )
     manifest = {
         "manifest_schema": "yoao-extension-manifest/v1",
         "extension_point": "inference",
         "protocol_version": "yoao-inference/v2",
         "plugin_id": "yoao.infer.uvdemo",
-        "version": "1.0.0",
+        "version": version,
         "display_name": "UV Demo",
         "publisher": "YOAO",
         "license": "Apache-2.0",
@@ -66,6 +76,16 @@ def _write_valid_uv_package(pkg_dir: Path, *, device: str = "cpu") -> Path:
         },
         "extension": {
             "execution_mode": "uv_venv",
+            "runtime_targets": [
+                {
+                    "os": "linux",
+                    "arch": "amd64",
+                    "device": device,
+                    "execution_mode": "uv_venv",
+                    "entrypoint": ["python", "server.py", "--port", "18105"],
+                    "gpu_memory_mb": 2048 if device == "cuda" else 0,
+                }
+            ],
             "models": [
                 {
                     "id": "demo-ocr",
@@ -92,9 +112,12 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
     validated = validate_uv_package_source(pkg, source_tier="official")
     assert validated.manifest.execution_mode == "uv_venv"
     assert validated.manifest.artifact is None
-    assert validated.lockfile_sha256 == hashlib.sha256(b"httpx==0.28.1\n").hexdigest()
+    assert (
+        validated.lockfile_sha256
+        == hashlib.sha256((pkg / "uv.lock").read_bytes()).hexdigest()
+    )
 
-    with pytest.raises(UvPluginError, match="受信任的官方插件包"):
+    with pytest.raises(UvPluginError, match="受信任的官方"):
         validate_uv_package_source(pkg, source_tier="third_party")
 
     flat = _write_valid_uv_package(tmp_path / "flat")
@@ -102,14 +125,15 @@ def test_uv_package_validation_trust_lockfile_and_shell_rejection(tmp_path):
     with pytest.raises(UvPluginError, match="extension.execution_mode"):
         validate_uv_package_source(flat, source_tier="official")
 
-    no_lock = _write_valid_uv_package(tmp_path / "no-lock")
-    (no_lock / "requirements.lock").unlink()
-    with pytest.raises(UvPluginError, match="锁定依赖文件"):
-        validate_uv_package_source(no_lock, source_tier="official")
+    for filename in ("pyproject.toml", "uv.lock"):
+        missing = _write_valid_uv_package(tmp_path / f"missing-{filename}")
+        (missing / filename).unlink()
+        with pytest.raises(UvPluginError, match=filename):
+            validate_uv_package_source(missing, source_tier="official")
 
     shell_pkg = _write_valid_uv_package(tmp_path / "shell-pkg")
     raw = json.loads((shell_pkg / "manifest.json").read_text(encoding="utf-8"))
-    raw["entrypoint"] = ["bash", "-c", "id"]
+    raw["extension"]["runtime_targets"][0]["entrypoint"] = ["bash", "-c", "id"]
     (shell_pkg / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(UvPluginError, match="shell"):
         validate_uv_package_source(shell_pkg, source_tier="official")
@@ -138,20 +162,16 @@ def test_spawn_uses_selected_package_relative_lockfile(
     tmp_path, monkeypatch, auth_token
 ):
     pkg = _write_valid_uv_package(tmp_path / "pkg")
-    (pkg / "uv.lock").write_bytes(b"selected")
     path = pkg / "manifest.json"
     manifest = json.loads(path.read_text())
-    manifest["entrypoint"] = ["python", "server.py", "--host", "0.0.0.0", "--port=1"]
     extension = manifest["extension"]
-    extension.update(lockfile="missing.lock", lockfile_sha256="0" * 64)
-    path.write_text(json.dumps(manifest))
-    with pytest.raises(UvPluginError, match="缺少锁定"):
-        validate_uv_package_source(pkg, source_tier="official")
-    extension["lockfile"] = "uv.lock"
-    path.write_text(json.dumps(manifest))
-    with pytest.raises(UvPluginError, match="lockfile_sha256"):
-        validate_uv_package_source(pkg, source_tier="official")
-    extension["lockfile_sha256"] = hashlib.sha256(b"selected").hexdigest()
+    extension["runtime_targets"][0]["entrypoint"] = [
+        "python",
+        "server.py",
+        "--host",
+        "0.0.0.0",
+        "--port=1",
+    ]
     path.write_text(json.dumps(manifest))
     private = tmp_path / "deployer-runner.cap"
     private.write_text("runner-only")
@@ -197,7 +217,7 @@ def test_spawn_uses_selected_package_relative_lockfile(
         alias.symlink_to(python.parent.parent, target_is_directory=True)
         python = alias / "bin" / python.name
     (venv / "bin/python").symlink_to(python)
-    monkeypatch.setenv("YOAO_PLUGIN_LOCKFILE", "requirements.lock")
+    monkeypatch.setenv("YOAO_PLUGIN_LOCKFILE", "/outside-the-snapshot")
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     processes = []
 
@@ -222,90 +242,54 @@ def test_spawn_uses_selected_package_relative_lockfile(
         popen_fn=launch,
     )
     assert processes[0].wait(timeout=5) == 0
-    assert (state / "logs/plugin.log").read_text().strip() == "selected"
+    assert (state / "logs/plugin.log").read_text().strip() == (
+        pkg / "uv.lock"
+    ).read_text().strip()
     assert (state / "data/started").read_text() == "ready"
 
 
 _VENV_INTERPRETER = Path("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def _stage_interpreter(target: Path) -> None:
-    executable = target / _VENV_INTERPRETER
-    executable.parent.mkdir(parents=True, exist_ok=True)
-    executable.touch()
-
-
+@pytest.mark.skipif(not shutil.which("uv"), reason="requires uv")
 def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
     tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
     pkg = _write_valid_uv_package(tmp_path / "pkg")
-    validated = validate_uv_package_source(pkg, source_tier="official")
-    venv_dir = tmp_path / "state" / "venv"
-    venv_dir.parent.mkdir(parents=True)
-
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, **_kwargs):
-        calls.append(list(cmd))
-        if cmd[1] == "venv":
-            _stage_interpreter(Path(cmd[-1]))
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    py1, rebuilt1 = ensure_isolated_venv(
-        venv_dir,
-        validated.package_dir,
-        validated.lockfile_path,
-        validated.lockfile_sha256,
-        uv_bin="/usr/bin/uv",
-        run_fn=fake_run,
+    source = validate_uv_package_source(pkg, source_tier="official")
+    venv = tmp_path / "state" / "venv"
+    args = (venv, pkg, source.lockfile_path, source.lockfile_sha256)
+    py, rebuilt = ensure_isolated_venv(*args, offline=True)
+    assert rebuilt
+    assert py == venv / _VENV_INTERPRETER
+    actual = subprocess.check_output(
+        [py, "-I", "-c", "import platform; print(platform.python_version())"], text=True
+    ).strip()
+    assert (
+        json.loads((venv / ".yoao-venv-meta.json").read_text())["pyvenv_version"]
+        == actual
     )
-    assert rebuilt1 is True
-    assert py1 == venv_dir / _VENV_INTERPRETER
-    assert len(calls) == 2
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "new-runner-python"))
+    assert ensure_isolated_venv(*args, uv_bin="nonexistent") == (py, False)
 
-    py2, rebuilt2 = ensure_isolated_venv(
-        venv_dir,
-        validated.package_dir,
-        validated.lockfile_path,
-        validated.lockfile_sha256,
-        uv_bin="/usr/bin/uv",
-        run_fn=fake_run,
-    )
-    assert rebuilt2 is False
-    assert py2 == py1
-    assert len(calls) == 2
-
-    def failing_install(cmd, **_kwargs):
+    def failing_install(cmd, **kwargs):
         if cmd[1] == "venv":
-            _stage_interpreter(Path(cmd[-1]))
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return subprocess.run(cmd, **kwargs)
         return SimpleNamespace(returncode=1, stdout="", stderr="hash mismatch in lock")
 
-    with pytest.raises(UvPluginError, match="安装锁定依赖失败"):
-        ensure_isolated_venv(
-            venv_dir,
-            validated.package_dir,
-            validated.lockfile_path,
-            "f" * 64,
-            uv_bin="/usr/bin/uv",
-            run_fn=failing_install,
-        )
-    assert (venv_dir / ".yoao-lock-sha256").read_text(encoding="utf-8").strip() == (
-        validated.lockfile_sha256
-    )
+    with pytest.raises(UvPluginError, match="hash mismatch in lock"):
+        ensure_isolated_venv(*args, run_fn=failing_install, offline=True, device="cuda")
+    assert ensure_isolated_venv(*args, uv_bin="nonexistent") == (py, False)
 
-    from yoao import _plugin_uv as plugin_uv_mod
-
-    monkeypatch.setattr(plugin_uv_mod, "is_unix_root", lambda: True)
-    with pytest.raises(UvPluginError, match="非 root"):
-        ensure_isolated_venv(
-            tmp_path / "state" / "venv-root",
-            validated.package_dir,
-            validated.lockfile_path,
-            validated.lockfile_sha256,
-            uv_bin="/usr/bin/uv",
-            run_fn=fake_run,
-        )
+    (pkg / "server.py").write_text("print('updated')\n")
+    assert ensure_isolated_venv(*args, offline=True) == (py, True)
+    with pytest.raises(UvPluginError, match="SHA-256"):
+        ensure_isolated_venv(venv, pkg, source.lockfile_path, "f" * 64, offline=True)
+    if os.name == "posix":
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+        with pytest.raises(UvPluginError, match="非 root"):
+            ensure_isolated_venv(*args, offline=True)
 
 
 def test_entrypoint_drift_detected(tmp_path):
@@ -511,7 +495,7 @@ def test_p2b_controlled_allowed_roots_never_allows_empty_or_outside(tmp_path):
             inside_pkg, source_tier="official", allowed_roots=("/",)
         )
 
-    with pytest.raises(UvPluginError, match="不在受控包根目录白名单"):
+    with pytest.raises(UvPluginError, match="不在受控源码根目录白名单"):
         validate_uv_package_source(
             outside_pkg, source_tier="official", allowed_roots=(controlled_root,)
         )
@@ -535,9 +519,7 @@ def test_p2b_controlled_allowed_roots_never_allows_empty_or_outside(tmp_path):
     assert validated.package_dir == inside_pkg.resolve()
 
 
-def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
-    tmp_path, monkeypatch
-):
+def test_p2b_no_fake_alive_clock(monkeypatch):
     from yoao import _plugin_uv as plugin_uv_mod
 
     monkeypatch.setattr(
@@ -554,55 +536,6 @@ def test_p2b_no_fake_alive_clock_and_interpreter_preference_rebuild(
     )
     assert read_proc_start_ticks(os.getpid()) is None
     assert is_pid_alive(os.getpid()) is True
-    monkeypatch.undo()
-
-    pkg = _write_valid_uv_package(tmp_path / "pkg")
-    validated = validate_uv_package_source(pkg, source_tier="official")
-    venv_dir = tmp_path / "state" / "venv"
-    venv_dir.parent.mkdir(parents=True)
-    uv_calls: list[list[str]] = []
-
-    def fake_run(cmd, **_kwargs):
-        uv_calls.append(list(cmd))
-        if cmd[1] == "venv":
-            _stage_interpreter(Path(cmd[-1]))
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    _, rebuilt1 = ensure_isolated_venv(
-        venv_dir,
-        validated.package_dir,
-        validated.lockfile_path,
-        validated.lockfile_sha256,
-        uv_bin="/usr/bin/uv",
-        run_fn=fake_run,
-    )
-    assert rebuilt1 is True
-    assert len(uv_calls) == 2
-
-    _, rebuilt2 = ensure_isolated_venv(
-        venv_dir,
-        validated.package_dir,
-        validated.lockfile_path,
-        validated.lockfile_sha256,
-        uv_bin="/usr/bin/uv",
-        run_fn=fake_run,
-    )
-    assert rebuilt2 is False
-    assert len(uv_calls) == 2
-
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "new-runner-python"))
-    _, rebuilt3 = ensure_isolated_venv(
-        venv_dir,
-        validated.package_dir,
-        validated.lockfile_path,
-        validated.lockfile_sha256,
-        uv_bin="/usr/bin/uv",
-        run_fn=fake_run,
-    )
-    assert rebuilt3 is True
-    assert len(uv_calls) == 4
-    create = uv_calls[2]
-    assert create[create.index("--python") + 1] == sys.executable
 
 
 @pytest.mark.skipif(
@@ -788,21 +721,8 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
     shared_sha = hashlib.sha256(shared_bytes).hexdigest()
 
     def _make_version_pkg(version: str) -> Path:
-        pkg = _write_valid_uv_package(tmp_path / f"rapidocr-{version}")
+        pkg = _write_valid_uv_package(tmp_path / f"rapidocr-{version}", version=version)
         raw = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
-        raw["version"] = version
-        raw["requires_python"] = ">=3.11,<3.14"
-        raw["target_artifacts"] = [
-            {
-                "os": "linux",
-                "arch": "amd64",
-                "device": "cpu",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.11,<3.14",
-                "lockfile": "requirements.lock",
-                "entrypoint": ["python", "server.py", "--port", "18105"],
-            }
-        ]
         raw["weights"] = [
             {
                 "id": "det.onnx",
@@ -835,25 +755,11 @@ def test_uv_target_matrix_and_shared_weight_reuse_across_versions(tmp_path: Path
         )
     assert arch_err.value.error_code == "plugin_target_unsupported"
 
-    with pytest.raises(UnsupportedTargetError) as py_err:
-        validate_uv_package_source(
-            pkg_v1,
-            source_tier="official",
-            target=TargetMachineSpec(
-                os="linux",
-                arch="amd64",
-                device="cpu",
-                python_version="3.10.12",
-                execution_mode="uv_venv",
-            ),
-        )
-    assert py_err.value.reason == "unsupported_python_version"
-
     target_ok = TargetMachineSpec(
         os="linux",
         arch="amd64",
         device="cpu",
-        python_version="3.12.4",
+        python_version="3.9.12",
         execution_mode="uv_venv",
     )
     v1 = validate_uv_package_source(pkg_v1, source_tier="official", target=target_ok)
@@ -966,3 +872,577 @@ def test_safe_macos_runtime_ro_paths_excludes_home_local_and_homebrew_var(tmp_pa
     assert "/opt/homebrew" not in ro_brew
     assert "/opt/homebrew/var" not in ro_brew
     assert "/opt/homebrew/etc" not in ro_brew
+
+
+def _write_source_uv_plugin(
+    root: Path,
+    *,
+    version: str = "1.0.0",
+    lock_version: str = "1.0.0",
+    include_uv_target: bool = True,
+    weight_model_id: str = "ocr-det",
+    include_cpu_extra_in_lock: bool = True,
+) -> Path:
+    pkg = root / "rapidocr-src"
+    pkg.mkdir(parents=True, exist_ok=True)
+    (pkg / "main.py").write_text("app = None\n", encoding="utf-8")
+    (pkg / "pyproject.toml").write_text(
+        f"""[project]
+name = "yoao-rapidocr-plugin"
+version = "{version}"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.110"]
+
+[project.optional-dependencies]
+cpu = ["onnxruntime==1.23.2"]
+cuda = ["onnxruntime-gpu==1.23.2"]
+""",
+        encoding="utf-8",
+    )
+    opt_block = (
+        '[package.optional-dependencies]\ncpu = [{ name = "onnxruntime" }]\n'
+        if include_cpu_extra_in_lock
+        else ""
+    )
+    (pkg / "uv.lock").write_text(
+        f"""version = 1
+requires-python = ">=3.10"
+
+[[package]]
+name = "yoao-rapidocr-plugin"
+version = "{lock_version}"
+source = {{ editable = "." }}
+dependencies = [{{ name = "fastapi" }}]
+{opt_block}
+[[package]]
+name = "fastapi"
+version = "0.115.0"
+source = {{ registry = "https://pypi.org/simple" }}
+""",
+        encoding="utf-8",
+    )
+    weight = {
+        "id": "det.onnx",
+        "path": "models/det.onnx",
+        "size_bytes": 1234,
+        "sha256": "1" * 64,
+        "license": "Apache-2.0",
+        "redistributable": True,
+        "auth_scope": "public",
+        "source_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/det.onnx",
+    }
+    plan = {
+        "weights": [weight],
+        "selections": [
+            {
+                "model_id": weight_model_id,
+                "variants": {"version": "PP-OCRv5"},
+                "asset_free": False,
+                "assets": [
+                    {
+                        "path": weight["path"],
+                        "size_bytes": weight["size_bytes"],
+                        "sha256": weight["sha256"],
+                    }
+                ],
+            }
+        ],
+    }
+    plan_sha = hashlib.sha256(
+        json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    runtime_targets = [
+        {
+            "execution_mode": "container",
+            "os": "linux",
+            "arch": "amd64",
+            "device": "cpu",
+            "entrypoint": ["python3", "-m", "uvicorn", "main:app", "--port", "8005"],
+            "gpu_memory_mb": 0,
+        }
+    ]
+    if include_uv_target:
+        runtime_targets.append(
+            {
+                "execution_mode": "uv_venv",
+                "os": "linux",
+                "arch": "amd64",
+                "device": "cpu",
+                "entrypoint": [
+                    "python",
+                    "-m",
+                    "uvicorn",
+                    "main:app",
+                    "--host",
+                    "0.0.0.0",
+                ],
+                "gpu_memory_mb": 0,
+                "extras": ["cpu"],
+                "system_dependencies": ["libglib2.0-0"],
+                "asset_manifest_sha256": plan_sha,
+            }
+        )
+    manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
+        "plugin_id": "rapidocr",
+        "version": version,
+        "display_name": "RapidOCR",
+        "publisher": "YOAO Official",
+        "license": "Apache-2.0",
+        "protocol_version": "yoao-inference/v2",
+        "entrypoint": ["python3", "-m", "uvicorn", "main:app", "--port", "8005"],
+        "capabilities": ["inference", "ocr"],
+        "resource": {"memory_mb": 2048},
+        "extension": {
+            "execution_mode": "container",
+            "models": [
+                {
+                    "id": "ocr-det",
+                    "task": "detect",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": ["polygon"],
+                }
+            ],
+            "pools": {"engines": {"cap": 2}},
+            "compute": {"device": "cpu", "gpu_memory_mb": 0},
+            "asset_manifest_sha256": "2" * 64,
+            "allowed_asset_sources": [],
+            "managed_model_compatibility": [],
+            "runtime_targets": runtime_targets,
+            **({"weight_plan": plan} if include_uv_target else {}),
+        },
+    }
+    (pkg / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return pkg
+
+
+def test_source_manifest_runtime_targets_resolve_and_reject_mismatches(tmp_path):
+    from yoao.plugin_artifact_cache import TargetMachineSpec, UnsupportedTargetError
+    from yoao_inference_contract.plugin import parse_inference_manifest
+
+    pkg = _write_source_uv_plugin(tmp_path)
+    validated = validate_uv_package_source(
+        pkg,
+        source_tier="official",
+        allowed_roots=[tmp_path],
+        target=TargetMachineSpec(
+            os="linux",
+            arch="amd64",
+            device="cpu",
+            python_version="3.12.11",
+            execution_mode="uv_venv",
+        ),
+    )
+    assert validated.manifest.version == "1.0.0"
+    assert validated.manifest.execution_mode == "uv_venv"
+    assert validated.manifest.entrypoint == [
+        "python",
+        "-m",
+        "uvicorn",
+        "main:app",
+        "--host",
+        "0.0.0.0",
+    ]
+    assert validated.manifest.resource.device == "cpu"
+    assert validated.manifest.weight_plan is not None
+    assert validated.selected_extras == ("cpu",)
+    assert validated.system_dependencies == ("libglib2.0-0",)
+    assert validated.python_requirement == ">=3.10"
+
+    raw = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+    container_manifest = parse_inference_manifest(
+        raw, artifact="ghcr.io/yoao-labs/rapidocr@sha256:" + "a" * 64
+    )
+    assert container_manifest.execution_mode == "container"
+    assert container_manifest.version == "1.0.0"
+
+    with pytest.raises(UnsupportedTargetError):
+        validate_uv_package_source(
+            pkg,
+            source_tier="official",
+            allowed_roots=[tmp_path],
+            target=TargetMachineSpec(
+                os="linux",
+                arch="amd64",
+                device="cuda",
+                python_version="3.12.11",
+                execution_mode="uv_venv",
+            ),
+        )
+
+    pkg_no_uv = _write_source_uv_plugin(tmp_path / "no-uv", include_uv_target=False)
+    with pytest.raises(UnsupportedTargetError):
+        validate_uv_package_source(
+            pkg_no_uv,
+            source_tier="official",
+            allowed_roots=[tmp_path],
+            target=TargetMachineSpec(
+                os="linux",
+                arch="amd64",
+                device="cpu",
+                python_version="3.12.11",
+                execution_mode="uv_venv",
+            ),
+        )
+
+    pkg_bad_wp = _write_source_uv_plugin(
+        tmp_path / "bad-wp", weight_model_id="unknown-model"
+    )
+    with pytest.raises(UvPluginError, match="weight_plan"):
+        validate_uv_package_source(
+            pkg_bad_wp,
+            source_tier="official",
+            allowed_roots=[tmp_path],
+            target=TargetMachineSpec(
+                os="linux",
+                arch="amd64",
+                device="cpu",
+                python_version="3.12.11",
+                execution_mode="uv_venv",
+            ),
+        )
+
+    pkg_stale = _write_source_uv_plugin(
+        tmp_path / "stale-lock", version="1.0.0", lock_version="0.1.0"
+    )
+    with pytest.raises(UvPluginError, match="uv.lock 已过期"):
+        validate_uv_package_source(
+            pkg_stale,
+            source_tier="official",
+            allowed_roots=[tmp_path],
+            target=TargetMachineSpec(
+                os="linux",
+                arch="amd64",
+                device="cpu",
+                python_version="3.12.11",
+                execution_mode="uv_venv",
+            ),
+        )
+
+    pkg_missing_extra = _write_source_uv_plugin(
+        tmp_path / "missing-extra", include_cpu_extra_in_lock=False
+    )
+    with pytest.raises(UvPluginError, match="uv.lock 已过期"):
+        validate_uv_package_source(
+            pkg_missing_extra,
+            source_tier="official",
+            allowed_roots=[tmp_path],
+            target=TargetMachineSpec(
+                os="linux",
+                arch="amd64",
+                device="cpu",
+                python_version="3.12.11",
+                execution_mode="uv_venv",
+            ),
+        )
+
+
+def test_local_source_snapshot_isolation_and_digest(tmp_path):
+    from yoao._plugin_uv import materialize_local_source_snapshot
+
+    allowed = tmp_path / "allowed"
+    src = allowed / "my-plugin"
+    src.mkdir(parents=True)
+    (src / "main.py").write_text("print('v1')\n", encoding="utf-8")
+    (src / ".git").mkdir()
+    (src / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (src / "__pycache__").mkdir()
+    (src / "__pycache__" / "main.cpython-312.pyc").write_bytes(b"\x00\x01")
+    (src / "logs").mkdir()
+    (src / "logs" / "run.log").write_text("ignored\n", encoding="utf-8")
+
+    expected_sha = compute_source_tree_sha256(src)
+    (src / "logs" / "run.log").write_text("changed\n", encoding="utf-8")
+    assert compute_source_tree_sha256(src) == expected_sha
+
+    snapshot_dir = tmp_path / "instances" / "inst-1" / "source"
+    materialized, actual_sha = materialize_local_source_snapshot(
+        src,
+        snapshot_dir,
+        allowed_roots=[allowed],
+        expected_source_tree_sha256=expected_sha,
+    )
+    assert materialized == snapshot_dir
+    assert actual_sha == expected_sha
+    assert not (snapshot_dir / ".git").exists()
+    assert not (snapshot_dir / "logs").exists()
+
+    (src / "main.py").write_text("print('v2')\n", encoding="utf-8")
+    assert compute_source_tree_sha256(src) != expected_sha
+    shutil.rmtree(src)
+    assert (snapshot_dir / "main.py").read_text(encoding="utf-8") == "print('v1')\n"
+    assert compute_source_tree_sha256(snapshot_dir) == expected_sha
+
+    src2 = allowed / "my-plugin-2"
+    src2.mkdir(parents=True)
+    (src2 / "main.py").write_text("print('other')\n", encoding="utf-8")
+    with pytest.raises(UvPluginError, match="摘要不匹配"):
+        materialize_local_source_snapshot(
+            src2,
+            tmp_path / "instances" / "inst-2" / "source",
+            allowed_roots=[allowed],
+            expected_source_tree_sha256=expected_sha,
+        )
+
+
+def test_git_source_snapshot_pins_commit_even_when_branch_moves(tmp_path):
+    import subprocess as _sp
+    from yoao._plugin_uv import (
+        GitPluginSource,
+        materialize_git_source_snapshot,
+        validate_git_source,
+    )
+
+    with pytest.raises(UvPluginError, match="不在允许列表"):
+        validate_git_source(
+            GitPluginSource(
+                repo="https://evil.example.com/a/b",
+                ref="main",
+                subdir="plugins/inference/rapidocr",
+                commit_sha="a" * 40,
+            ),
+            allowed_git_hosts=("github.com",),
+        )
+    with pytest.raises(UvPluginError, match="凭据"):
+        validate_git_source(
+            GitPluginSource(
+                repo="https://user:pass@github.com/a/b",
+                ref="main",
+                subdir="plugins/inference/rapidocr",
+                commit_sha="a" * 40,
+            ),
+        )
+    with pytest.raises(UvPluginError, match="相对子目录"):
+        validate_git_source(
+            GitPluginSource(
+                repo="YOAO-Labs/YOAO-Plugins",
+                ref="main",
+                subdir="../escape",
+                commit_sha="a" * 40,
+            ),
+        )
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    _sp.run(["git", "init", "-b", "main", str(origin)], check=True, capture_output=True)
+    plugin_sub = origin / "plugins" / "inference" / "demo"
+    plugin_sub.mkdir(parents=True)
+    (plugin_sub / "main.py").write_text("VERSION = 'commit-1'\n", encoding="utf-8")
+    _sp.run(["git", "-C", str(origin), "add", "."], check=True, capture_output=True)
+    _sp.run(
+        ["git", "-C", str(origin), "commit", "-m", "c1"],
+        check=True,
+        env=git_env,
+        capture_output=True,
+    )
+    commit1 = _sp.check_output(
+        ["git", "-C", str(origin), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+    (plugin_sub / "main.py").write_text("VERSION = 'commit-2'\n", encoding="utf-8")
+    _sp.run(["git", "-C", str(origin), "add", "."], check=True, capture_output=True)
+    _sp.run(
+        ["git", "-C", str(origin), "commit", "-m", "c2"],
+        check=True,
+        env=git_env,
+        capture_output=True,
+    )
+
+    with pytest.raises(UvPluginError, match="https"):
+        validate_git_source(
+            GitPluginSource(origin.as_uri(), "main", "plugins/inference/demo", commit1)
+        )
+    with pytest.raises(UvPluginError, match="允许列表"):
+        validate_git_source(
+            GitPluginSource("demo/repo", "main", "plugins/inference/demo", commit1),
+            allowed_git_hosts=(),
+        )
+
+    def local_transport(cmd, *, env, **kwargs):
+        if cmd[-1] == "https://github.com/demo/repo":
+            cmd = [*cmd[:-1], origin.as_uri()]
+        return subprocess.run(cmd, env={**env, "GIT_ALLOW_PROTOCOL": "file"}, **kwargs)
+
+    snap_dir = tmp_path / "snap-c1"
+    out_dir, tree_sha = materialize_git_source_snapshot(
+        GitPluginSource("demo/repo", "main", "plugins/inference/demo", commit1),
+        snap_dir,
+        run_fn=local_transport,
+    )
+    assert out_dir == snap_dir
+    assert len(tree_sha) == 64
+    assert (snap_dir / "main.py").read_text(
+        encoding="utf-8"
+    ) == "VERSION = 'commit-1'\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires executable symlinks")
+def test_ensure_isolated_venv_project_sync_extras_and_zero_rebuild_reuse(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://host-index.invalid/simple")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/private/socket")
+    pkg = _write_source_uv_plugin(tmp_path)
+    lock_path = pkg / "uv.lock"
+    lock_sha = hashlib.sha256(lock_path.read_bytes()).hexdigest()
+    venv_dir = tmp_path / "inst" / ".venv"
+    calls = []
+
+    def fake_run(cmd, *, env, **kwargs):
+        calls.append((cmd, env))
+        if cmd[1] == "venv":
+            python = Path(env["UV_PROJECT_ENVIRONMENT"]) / _VENV_INTERPRETER
+            python.parent.mkdir(parents=True)
+            python.symlink_to(Path(sys.executable).resolve())
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def ensure(*, device="cpu", extras=("cpu",)):
+        return ensure_isolated_venv(
+            venv_dir,
+            pkg,
+            lock_path,
+            lock_sha,
+            uv_bin="uv",
+            run_fn=fake_run,
+            extras=extras,
+            device=device,
+            source_tree_sha256=compute_source_tree_sha256(pkg),
+            uv_cache_dir=tmp_path / "uv-cache",
+            pip_index_url="https://mirror.example/simple",
+        )
+
+    python, rebuilt = ensure()
+    assert rebuilt
+    assert python == venv_dir / _VENV_INTERPRETER
+    cmd, env = calls[-1]
+    assert cmd[1] == "sync"
+    assert "--locked" in cmd and "--no-dev" in cmd
+    assert cmd[cmd.index("--extra") + 1] == "cpu"
+    assert (
+        not {"UV_PYTHON", "UV_DEFAULT_INDEX", "SSH_AUTH_SOCK", "DATABASE_URL"}
+        & env.keys()
+    )
+    assert env["UV_CACHE_DIR"] == str(tmp_path / "uv-cache")
+    calls.clear()
+    assert ensure() == (python, False)
+    assert not calls
+    assert ensure(extras=()) == (python, True)
+    assert ensure(device="cuda", extras=()) == (python, True)
+    python.unlink()
+    assert ensure(device="cuda", extras=()) == (python, True)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        '[tool.uv.sources]\ndemo = [{path = "../outside"}]',
+        '[build-system]\nrequires = ["dep @ file:///outside"]',
+        '[build-system]\nbackend-path = ["../outside"]',
+        '[tool.uv]\nfind-links = ["file:///outside"]',
+        '[tool.uv.workspace]\nmembers = ["../outside/*"]',
+        'dependencies = ["dep @ file:///outside"]',
+        'dependencies = ["dep @ git+https://github.com/example/repo@main"]',
+        'dependencies = ["dep @ git+file:///outside@' + "a" * 40 + '"]',
+        'dependencies = ["dep @ git+https://user:token@github.com/team/repo@'
+        + "a" * 40
+        + '"]',
+    ],
+)
+def test_dependency_sources_must_stay_inside_snapshot(tmp_path, declaration):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    with (pkg / "pyproject.toml").open("a") as project:
+        project.write(declaration + "\n")
+    with pytest.raises(UvPluginError):
+        validate_uv_package_source(pkg, source_tier="official")
+
+
+def test_cpu_target_cannot_select_cuda_extra(tmp_path):
+    pkg = _write_source_uv_plugin(tmp_path)
+    path = pkg / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["extension"]["runtime_targets"][1]["extras"] = ["cuda"]
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(UvPluginError, match="目标设备 cpu"):
+        validate_uv_package_source(pkg, source_tier="official")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires symlinks")
+def test_dependency_sources_reject_symlink_ancestors(tmp_path):
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    (pkg / "vendor").symlink_to(tmp_path, target_is_directory=True)
+    with (pkg / "pyproject.toml").open("a") as project:
+        project.write('[tool.uv.sources]\ndemo = {path = "vendor/lib"}\n')
+    with pytest.raises(UvPluginError, match="符号链接"):
+        validate_uv_package_source(pkg, source_tier="official")
+
+
+@pytest.mark.skipif(not shutil.which("uv"), reason="requires uv")
+def test_native_uv_imports_locked_wheel_cold_and_rejects_constraint_drift(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    pkg = _write_valid_uv_package(tmp_path / "pkg")
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    version = ".".join(map(str, sys.version_info[:3]))
+    (wheels / "metadata.json").write_text(
+        json.dumps({"target_python_version": version})
+    )
+    wheel = wheels / "tinyexample-1.0.0-py3-none-any.whl"
+    info = "tinyexample-1.0.0.dist-info"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("tinyexample.py", "answer = 42\n")
+        archive.writestr(
+            f"{info}/METADATA",
+            "Metadata-Version: 2.1\nName: tinyexample\nVersion: 1.0.0\n",
+        )
+        archive.writestr(
+            f"{info}/WHEEL",
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+        archive.writestr(
+            f"{info}/RECORD",
+            f"tinyexample.py,,\n{info}/METADATA,,\n{info}/WHEEL,,\n{info}/RECORD,,\n",
+        )
+    wheel_hash = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    project = pkg / "pyproject.toml"
+    lock = pkg / "uv.lock"
+    with project.open("a") as stream:
+        stream.write('dependencies = ["tinyexample==1.0.0"]\n')
+    with lock.open("a") as stream:
+        stream.write(
+            'dependencies = [{ name = "tinyexample" }]\n'
+            '[package.metadata]\nrequires-dist = [{ name = "tinyexample", specifier = "==1.0.0" }]\n'
+            '[[package]]\nname = "tinyexample"\nversion = "1.0.0"\n'
+            'source = { registry = "https://pypi.org/simple" }\n'
+            f'wheels = [{{ url = "https://files.pythonhosted.org/{wheel.name}", hash = "sha256:{wheel_hash}" }}]\n'
+        )
+    args = (tmp_path / "venv", pkg, lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    options = dict(
+        offline=True, uv_cache_dir=tmp_path / "empty-cache", wheels_dir=wheels
+    )
+    python, rebuilt = ensure_isolated_venv(*args, **options)
+    assert rebuilt
+    assert (
+        subprocess.check_output(
+            [python, "-I", "-c", "import tinyexample; print(tinyexample.answer)"],
+            text=True,
+        ).strip()
+        == "42"
+    )
+    project.write_text(project.read_text().replace("tinyexample==", "tinyexample>="))
+    with pytest.raises(UvPluginError):
+        ensure_isolated_venv(*args, **options)
+    assert hashlib.sha256(lock.read_bytes()).hexdigest() == args[-1]
