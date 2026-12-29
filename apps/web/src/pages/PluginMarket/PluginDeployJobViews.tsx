@@ -1,4 +1,3 @@
-import { RotateCcw, Rocket, Server, Terminal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -7,6 +6,7 @@ import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 import { useOptionalNavigate } from "@/lib/infraReturnFlow";
 import { cn } from "@/lib/utils";
@@ -285,7 +285,7 @@ export function DeployJobProgressPanel({
               }}
               className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2 py-1 font-mono leading-none text-foreground hover:underline"
             >
-              <Server size={12} className="text-muted-foreground" />
+              <Icon name="server" size={12} className="text-muted-foreground" />
               {activeJob.deployment}
               {activeJob.endpoint_host ? ` · ${activeJob.endpoint_host}` : ""}
             </a>
@@ -390,10 +390,10 @@ export function DeployJobProgressPanel({
         </div>
       )}
 
-      <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-secondary">
+      <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-secondary">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-(--sc-pad-box-x) py-1.5 text-xs">
           <div className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <Terminal size={13} className="text-muted-foreground" />
+            <Icon name="terminal" size={13} className="text-muted-foreground" />
             <span>实时部署日志</span>
             <span className="font-sans tabular-nums text-muted-foreground">
               ({logRows.length} 行)
@@ -405,6 +405,8 @@ export function DeployJobProgressPanel({
               type="button"
               size="xs"
               variant={logFilter === "all" ? "default" : "ghost"}
+              aria-pressed={logFilter === "all"}
+              className="toggle-on:bg-selected toggle-on:text-foreground"
               onClick={() => setLogFilter("all")}
             >
               全部输出
@@ -413,6 +415,8 @@ export function DeployJobProgressPanel({
               type="button"
               size="xs"
               variant={logFilter === "events" ? "default" : "ghost"}
+              aria-pressed={logFilter === "events"}
+              className="toggle-on:bg-selected toggle-on:text-foreground"
               onClick={() => setLogFilter("events")}
             >
               阶段摘要
@@ -421,6 +425,8 @@ export function DeployJobProgressPanel({
               type="button"
               size="xs"
               variant={autoScroll ? "default" : "ghost"}
+              aria-pressed={autoScroll}
+              className="toggle-on:bg-selected toggle-on:text-foreground"
               onClick={() => setAutoScroll((prev) => !prev)}
             >
               {autoScroll ? "自动滚底：开" : "自动滚底：关"}
@@ -431,7 +437,7 @@ export function DeployJobProgressPanel({
 
         <div
           ref={logViewportRef}
-          className="max-h-60 overflow-y-auto px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
+          className="max-h-60 overflow-y-auto overscroll-contain px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
         >
           {logRows.length > 0 ? (
             <ul
@@ -551,7 +557,7 @@ export function DeployJobProgressPanel({
             disabled={activeJobQ.isError}
             onClick={() => onDeleteJob(activeJob)}
           >
-            <Trash2 size={13} />
+            <Icon name="trash" size={13} />
             删除此记录
           </Button>
         )}
@@ -563,7 +569,7 @@ export function DeployJobProgressPanel({
             disabled={activeJobQ.isError}
             onClick={() => onRetryJob(activeJob)}
           >
-            <RotateCcw size={13} />
+            <Icon name="rotate-ccw" size={13} />
             修改参数并重试
           </Button>
         )}
@@ -574,7 +580,7 @@ export function DeployJobProgressPanel({
             variant="primary"
             onClick={() => onDeployBuiltImage(resultBuiltImage, activeJob)}
           >
-            <Rocket size={13} />
+            <Icon name="rocket" size={13} />
             立即使用此镜像部署
           </Button>
         )}

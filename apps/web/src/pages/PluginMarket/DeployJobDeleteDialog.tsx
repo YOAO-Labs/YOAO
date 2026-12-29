@@ -79,14 +79,7 @@ export function DeployJobDeleteDialog({
       stopEscapePropagation
       title={single ? "删除部署任务记录" : `清理 ${target.job_ids.length} 条历史任务记录`}
       width={480}
-    >
-      <div className="flex flex-col gap-4 text-sm">
-        <p className="m-0 text-muted-foreground">
-          {single
-            ? `删除节点 ${target.deployment} 上任务 ${target.id.slice(0, 8)} 的历史记录？`
-            : `删除当前页已选中的 ${target.job_ids.length} 条已结束任务记录？未选中、其他页、进行中或待核查的记录不受影响。`}
-          仅删除任务记录，不停止正在运行的服务。
-        </p>
+      footer={
         <div className="flex justify-end gap-2">
           <Button type="button" size="sm" variant="default" disabled={deleting} onClick={onClose}>
             取消
@@ -101,7 +94,14 @@ export function DeployJobDeleteDialog({
             {deleting ? "删除中…" : single ? "删除任务记录" : "确认删除记录"}
           </Button>
         </div>
-      </div>
+      }
+    >
+      <p className="m-0 text-sm text-muted-foreground">
+        {single
+          ? `删除节点 ${target.deployment} 上任务 ${target.id.slice(0, 8)} 的历史记录？`
+          : `删除当前页已选中的 ${target.job_ids.length} 条已结束任务记录？未选中、其他页、进行中或待核查的记录不受影响。`}
+        仅删除任务记录，不停止正在运行的服务。
+      </p>
     </Modal>
   );
 }

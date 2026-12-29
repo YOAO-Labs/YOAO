@@ -1,19 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ExternalLink,
-  KeyRound,
-  MoreHorizontal,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Unlink,
-} from "lucide-react";
 
 import {
   adminPluginDeploymentsApi,
@@ -22,8 +9,11 @@ import {
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
   type PluginDeployJobOut,
 } from "@/api/adminPluginDeployments";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,8 +21,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/shadcn/ui/dropdown-menu";
-import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Switch } from "@/components/shadcn/ui/switch";
 import {
   Table,
   TableBody,
@@ -44,6 +34,8 @@ import {
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
+import { listStyles } from "@/components/ui/listStyles";
 import { Modal } from "@/components/ui/Modal";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
@@ -69,6 +61,21 @@ import { PluginDeployJobProgressModal } from "./PluginDeployJobViews";
 import { usePluginMarketActor } from "./pluginMarketTypes";
 
 type NodeStatusFilter = "all" | "online" | "attention" | "offline" | "revoked";
+
+const NODE_STATUS_FILTER_OPTIONS: FilterComboboxOption[] = [
+  { value: "all", label: "全部状态" },
+  { value: "online", label: "在线" },
+  { value: "attention", label: "异常 / 待核查" },
+  { value: "offline", label: "离线 / 等待接入" },
+  { value: "revoked", label: "已吊销" },
+];
+
+const NODE_STATUS_FILTER_LABELS: Record<Exclude<NodeStatusFilter, "all">, string> = {
+  online: "在线",
+  attention: "异常 / 待核查",
+  offline: "离线 / 等待接入",
+  revoked: "已吊销",
+};
 
 function statusBadgeForNode(node: MergedDeployerNode): {
   label: string;
@@ -106,17 +113,23 @@ function PluginDeployersContent(): ReactNode {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const returnFlowAction = useInfraReturnAction();
 
+  const rawTab = searchParams.get("tab");
+  const activeTab: "nodes" | "jobs" = rawTab === "jobs" ? "jobs" : "nodes";
+  const prevTabRef = useRef(activeTab);
+
   useEffect(() => {
     const prevTitle = document.title;
     document.title = "部署器 · 插件市场";
-    headingRef.current?.focus();
     return () => {
       document.title = prevTitle;
     };
   }, []);
 
-  const rawTab = searchParams.get("tab");
-  const activeTab: "nodes" | "jobs" = rawTab === "jobs" ? "jobs" : "nodes";
+  useEffect(() => {
+    if (prevTabRef.current === activeTab) return;
+    prevTabRef.current = activeTab;
+    headingRef.current?.focus();
+  }, [activeTab]);
   const urlNodeDep = searchParams.get("node")?.trim() ?? "";
   const urlNodeId = searchParams.get("node_id");
   const urlRunnerId = searchParams.get("runner_id");
@@ -133,6 +146,7 @@ function PluginDeployersContent(): ReactNode {
   const [searchQuery, setSearchQuery] = useState("");
   const [nodeStatusFilter, setNodeStatusFilter] = useState<NodeStatusFilter>("all");
   const [showRevoked, setShowRevoked] = useState(false);
+  const [nodeFilterOpen, setNodeFilterOpen] = useState(false);
 
   const [pairMode, setPairModalMode] = useState<DeployerPairModalMode | null>(null);
   const pairModalMode: DeployerPairModalMode | null =
@@ -351,6 +365,29 @@ function PluginDeployersContent(): ReactNode {
   };
 
   const hasNodeFilter = searchQuery.trim().length > 0 || nodeStatusFilter !== "all" || showRevoked;
+  const nodePanelFilterCount = Number(nodeStatusFilter !== "all") + Number(showRevoked);
+  const showSummaryStrip = mergedNodes.length > 0 || inspectionCount > 0 || inProgressJobsCount > 0;
+
+  const clearNodeFilters = () => {
+    setSearchQuery("");
+    setNodeStatusFilter("all");
+    setShowRevoked(false);
+  };
+
+  const viewSwitcher = (
+    <SegmentedControl
+      aria-label="部署器管理视角"
+      value={activeTab}
+      onValueChange={(next) => {
+        if (next === "nodes" || next === "jobs") {
+          patchParams({ tab: next === "nodes" ? null : "jobs" });
+        }
+      }}
+    >
+      <SegmentedControlItem value="nodes">部署节点</SegmentedControlItem>
+      <SegmentedControlItem value="jobs">部署任务</SegmentedControlItem>
+    </SegmentedControl>
+  );
 
   return (
     <Page>
@@ -361,12 +398,18 @@ function PluginDeployersContent(): ReactNode {
       <PageHeader
         title="部署器"
         headingRef={headingRef}
-        description="管理宿主机容器插件 Runner、独立凭据、连通性自检与全局部署任务。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看部署器说明",
+            content: "管理宿主机容器插件 Runner、独立凭据、连通性自检与全局部署任务。",
+          },
+        ]}
         actions={
           <>
             {returnFlowAction && (
               <Button type="button" size="sm" variant="default" onClick={returnFlowAction.onReturn}>
-                <ArrowLeft size={14} aria-hidden="true" />
+                <Icon name="arrowLeft" size={14} />
                 {returnFlowAction.label}
               </Button>
             )}
@@ -375,6 +418,7 @@ function PluginDeployersContent(): ReactNode {
               size="sm"
               variant="ghost"
               aria-pressed={!autoRefresh}
+              className="toggle-on:bg-selected toggle-on:text-foreground"
               onClick={() => {
                 setAutoRefresh((prev) => {
                   const next = !prev;
@@ -383,11 +427,7 @@ function PluginDeployersContent(): ReactNode {
                 });
               }}
             >
-              {autoRefresh ? (
-                <Pause size={14} aria-hidden="true" />
-              ) : (
-                <Play size={14} aria-hidden="true" />
-              )}
+              <Icon name={autoRefresh ? "pause" : "play"} size={14} />
               {autoRefresh ? "暂停自动刷新" : "恢复自动刷新"}
             </Button>
             <Button
@@ -397,7 +437,7 @@ function PluginDeployersContent(): ReactNode {
               disabled={statusQ.isFetching || nodesLedgerQ.isFetching}
               onClick={refreshAll}
             >
-              <RefreshCw size={14} aria-hidden="true" />
+              <Icon name="refresh" size={14} />
               刷新状态
             </Button>
             <Button
@@ -406,52 +446,54 @@ function PluginDeployersContent(): ReactNode {
               variant="primary"
               onClick={() => setPairModalMode({ kind: "create" })}
             >
-              <Plus size={14} aria-hidden="true" />
+              <Icon name="plus" size={14} />
               配对部署器
             </Button>
           </>
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 text-xs">
-        <dl className="m-0 flex flex-wrap items-center gap-x-6 gap-y-1.5">
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">在线部署器（不含已吊销）</dt>
-            <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
-              {onlineCount} / {activeNonRevokedNodes.length}
-            </dd>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">待核查阻塞</dt>
-            <dd
-              className={`m-0 font-sans font-medium tabular-nums ${
-                inspectionCount > 0 ? "text-status-danger" : "text-foreground"
-              }`}
-            >
-              {inspectionCount}
-            </dd>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">可用节点上报 GPU</dt>
-            <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
-              {availableReportedGpuCount} 张
-            </dd>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">全局进行中任务</dt>
-            <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
-              {inProgressJobsCount}
-            </dd>
-          </div>
-        </dl>
-        <Link
-          to="/admin/health?tab=performance"
-          className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-        >
-          <span>性能监控</span>
-          <ExternalLink size={12} aria-hidden="true" />
-        </Link>
-      </div>
+      {showSummaryStrip && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 text-xs">
+          <dl className="m-0 flex flex-wrap items-center gap-x-6 gap-y-1.5">
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">在线部署器（不含已吊销）</dt>
+              <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
+                {onlineCount} / {activeNonRevokedNodes.length}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">待核查阻塞</dt>
+              <dd
+                className={`m-0 font-sans font-medium tabular-nums ${
+                  inspectionCount > 0 ? "text-status-danger" : "text-foreground"
+                }`}
+              >
+                {inspectionCount}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">可用节点上报 GPU</dt>
+              <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
+                {availableReportedGpuCount} 张
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">全局进行中任务</dt>
+              <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
+                {inProgressJobsCount}
+              </dd>
+            </div>
+          </dl>
+          <Link
+            to="/admin/health?tab=performance"
+            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+          >
+            <span>性能监控</span>
+            <Icon name="externalLink" size={12} />
+          </Link>
+        </div>
+      )}
 
       {(statusQ.isError || nodesLedgerQ.isError) && (
         <div
@@ -482,25 +524,12 @@ function PluginDeployersContent(): ReactNode {
           </div>
         )}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          aria-label="部署器管理视角"
-          value={activeTab}
-          onValueChange={(next) => {
-            if (next === "nodes" || next === "jobs") {
-              patchParams({ tab: next === "nodes" ? null : "jobs" });
-            }
-          }}
-        >
-          <SegmentedControlItem value="nodes">部署节点</SegmentedControlItem>
-          <SegmentedControlItem value="jobs">部署任务</SegmentedControlItem>
-        </SegmentedControl>
-      </div>
-
       {activeTab === "nodes" ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="max-w-full overflow-x-auto">{viewSwitcher}</div>
+
+            <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
               <SearchInput
                 ariaLabel="搜索部署器节点"
                 placeholder="搜索标识、主机名或 IP"
@@ -508,45 +537,87 @@ function PluginDeployersContent(): ReactNode {
                 onChange={setSearchQuery}
                 width={240}
               />
-              <Select
-                label="按状态筛选部署器"
-                className="w-36"
-                value={nodeStatusFilter}
-                onValueChange={(next) => setNodeStatusFilter(next as NodeStatusFilter)}
-                items={[
-                  { value: "all", label: "全部状态" },
-                  { value: "online", label: "在线" },
-                  { value: "attention", label: "异常 / 待核查" },
-                  { value: "offline", label: "离线 / 等待接入" },
-                  { value: "revoked", label: "已吊销" },
-                ]}
-              />
-              <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1.5 px-2 text-xs text-foreground">
-                <Checkbox
-                  checked={showRevoked}
-                  onCheckedChange={(checked) => setShowRevoked(Boolean(checked))}
-                />
-                <span>显示已吊销记录</span>
-              </label>
-              {hasNodeFilter && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setNodeStatusFilter("all");
-                    setShowRevoked(false);
-                  }}
-                >
-                  清除筛选
-                </Button>
+              <FilterPanel
+                open={nodeFilterOpen}
+                onOpenChange={setNodeFilterOpen}
+                trigger={<FilterTrigger count={nodePanelFilterCount} />}
+                title="筛选部署器节点"
+                className="w-72"
+                footer={
+                  hasNodeFilter ? (
+                    <div className="flex justify-end">
+                      <Button type="button" size="sm" variant="ghost" onClick={clearNodeFilters}>
+                        清除筛选
+                      </Button>
+                    </div>
+                  ) : undefined
+                }
+              >
+                <div className="flex flex-col gap-3">
+                  <FilterCombobox
+                    label="节点状态"
+                    placeholder="全部状态"
+                    options={NODE_STATUS_FILTER_OPTIONS}
+                    value={nodeStatusFilter}
+                    emptyValue="all"
+                    onValueChange={(next) =>
+                      setNodeStatusFilter((next ?? "all") as NodeStatusFilter)
+                    }
+                    className="w-full"
+                  />
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <label
+                      htmlFor="deployers-show-revoked"
+                      className="cursor-pointer text-xs font-medium text-foreground"
+                    >
+                      显示已吊销记录
+                    </label>
+                    <Switch
+                      id="deployers-show-revoked"
+                      size="sm"
+                      checked={showRevoked}
+                      onCheckedChange={setShowRevoked}
+                    />
+                  </div>
+                </div>
+              </FilterPanel>
+              {mergedNodes.length > 0 && (
+                <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                  显示 {visibleNodes.length} 个节点
+                </span>
               )}
             </div>
-            <span className="font-sans text-xs tabular-nums text-muted-foreground">
-              显示 {visibleNodes.length} 个节点
-            </span>
           </div>
+
+          {hasNodeFilter && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {nodeStatusFilter !== "all" && (
+                <ActiveFilterChip
+                  label="状态"
+                  value={NODE_STATUS_FILTER_LABELS[nodeStatusFilter]}
+                  onClick={() => setNodeFilterOpen(true)}
+                  onRemove={() => setNodeStatusFilter("all")}
+                />
+              )}
+              {showRevoked && (
+                <ActiveFilterChip
+                  label="历史"
+                  value="包含已吊销"
+                  onRemove={() => setShowRevoked(false)}
+                />
+              )}
+              {searchQuery.trim() && (
+                <ActiveFilterChip
+                  label="关键词"
+                  value={searchQuery.trim()}
+                  onRemove={() => setSearchQuery("")}
+                />
+              )}
+              <Button type="button" size="xs" variant="ghost" onClick={clearNodeFilters}>
+                清除筛选
+              </Button>
+            </div>
+          )}
 
           {urlNodeDep && !selectedDetailNode && !statusQ.isPending && !nodesLedgerQ.isPending && (
             <div
@@ -566,22 +637,27 @@ function PluginDeployersContent(): ReactNode {
           {statusQ.isPending && nodesLedgerQ.isPending && mergedNodes.length === 0 ? (
             <div
               role="status"
-              className="flex items-center justify-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+              className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
             >
               <Spinner className="size-4" />
               正在加载部署器状态…
             </div>
           ) : visibleNodes.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 border-t border-border py-(--sc-pad-empty-y) text-center">
+            <div className="sc-empty-enter flex flex-col items-center gap-2.5 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+              <Icon
+                name={mergedNodes.length === 0 ? "cpu" : "search"}
+                size={22}
+                className="text-muted-foreground"
+              />
               <p className="m-0 text-sm font-medium text-foreground">
                 {mergedNodes.length === 0
                   ? "尚未接入容器插件部署器"
                   : "当前筛选条件下没有匹配的部署器"}
               </p>
-              <p className="m-0 text-xs text-muted-foreground">
+              <p className="m-0 max-w-md text-xs text-muted-foreground">
                 {mergedNodes.length === 0
                   ? "在宿主机运行 plugin-deployer-runner 后，即可通过平台安全部署推理容器、uv 服务与构建镜像。"
-                  : "调整筛选条件或勾选「显示已吊销记录」查看历史台账。"}
+                  : "调整筛选条件或开启「显示已吊销记录」查看历史台账。"}
               </p>
               {mergedNodes.length === 0 ? (
                 <Button
@@ -590,245 +666,230 @@ function PluginDeployersContent(): ReactNode {
                   variant="primary"
                   onClick={() => setPairModalMode({ kind: "create" })}
                 >
+                  <Icon name="plus" size={14} />
                   配对部署器
                 </Button>
               ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setNodeStatusFilter("all");
-                    setShowRevoked(false);
-                  }}
-                >
+                <Button type="button" size="sm" variant="default" onClick={clearNodeFilters}>
                   清除筛选
                 </Button>
               )}
             </div>
           ) : (
-            <div className="w-full overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>节点</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>能力与资源</TableHead>
-                    <TableHead>纳管与心跳</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleNodes.map((node) => {
-                    const statusBadge = statusBadgeForNode(node);
-                    const issue = describeDeployerNodeIssue(node, "any_online");
-                    return (
-                      <TableRow key={node.key}>
-                        <TableCell className="min-w-0">
-                          <div className="flex flex-col gap-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                className="font-mono text-sm font-medium text-foreground hover:underline"
-                                onClick={() => handleOpenDetail(node)}
-                              >
-                                {node.deployment}
-                              </button>
-                              {node.transport && (
-                                <Badge variant="outline">
-                                  {node.transport === "http" ? "HTTP" : "本机"}
-                                </Badge>
-                              )}
-                              {node.credentialState === "unpaired" && (
-                                <Badge variant="outline">未配对</Badge>
-                              )}
-                            </div>
-                            <span
-                              className={`truncate text-xs text-muted-foreground ${
-                                node.endpointHost || node.hostname || node.nodeId
-                                  ? "font-mono"
-                                  : "font-sans"
-                              }`}
+            <Table containerClassName={listStyles.surface}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>节点</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead>能力与资源</TableHead>
+                  <TableHead>纳管与心跳</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleNodes.map((node) => {
+                  const statusBadge = statusBadgeForNode(node);
+                  const issue = describeDeployerNodeIssue(node, "any_online");
+                  return (
+                    <TableRow key={node.key}>
+                      <TableCell className="min-w-0">
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              className="font-mono text-sm font-medium text-foreground hover:underline"
+                              onClick={() => handleOpenDetail(node)}
                             >
-                              {node.endpointHost ||
-                                node.hostname ||
-                                (!node.hasIdentityConflict && node.nodeId) ||
-                                "未上报地址"}
-                            </span>
-                            {node.hasIdentityConflict && (
-                              <span className="break-all font-mono text-xs text-status-caution">
-                                {node.nodeId ?? node.heartbeat?.runner_id}
-                              </span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="max-w-xs">
-                          <div className="flex flex-col gap-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant={statusBadge.variant} dot>
-                                {statusBadge.label}
+                              {node.deployment}
+                            </button>
+                            {node.transport && (
+                              <Badge variant="outline">
+                                {node.transport === "http" ? "HTTP" : "本机"}
                               </Badge>
-                            </div>
-                            {issue && (
-                              <span className="text-xs text-muted-foreground">{issue}</span>
+                            )}
+                            {node.credentialState === "unpaired" && (
+                              <Badge variant="outline">未配对</Badge>
                             )}
                           </div>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
-                          {node.heartbeat ? (
-                            <div className="flex flex-col gap-0.5">
-                              <span className="text-foreground">
-                                {[
-                                  node.heartbeat.execution_modes?.includes("container")
-                                    ? "容器"
-                                    : null,
-                                  node.heartbeat.execution_modes?.includes("uv_venv") ? "uv" : null,
-                                  node.heartbeat.build_enabled ? "构建" : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") || "无运行环境"}
-                              </span>
-                              <span className="font-sans tabular-nums text-muted-foreground">
-                                GPU {node.gpuCount ?? 0} · 端口 {node.freePortCount ?? 0}/
-                                {node.allowedPortCount ?? 0}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground">暂无心跳观测</span>
+                          <span
+                            className={`truncate text-xs text-muted-foreground ${
+                              node.endpointHost || node.hostname || node.nodeId
+                                ? "font-mono"
+                                : "font-sans"
+                            }`}
+                          >
+                            {node.endpointHost ||
+                              node.hostname ||
+                              (!node.hasIdentityConflict && node.nodeId) ||
+                              "未上报地址"}
+                          </span>
+                          {node.hasIdentityConflict && (
+                            <span className="break-all font-mono text-xs text-status-caution">
+                              {node.nodeId ?? node.heartbeat?.runner_id}
+                            </span>
                           )}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap font-sans text-xs tabular-nums">
+                        </div>
+                      </TableCell>
+                      <TableCell className="max-w-xs">
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={statusBadge.variant} dot>
+                              {statusBadge.label}
+                            </Badge>
+                          </div>
+                          {issue && <span className="text-xs text-muted-foreground">{issue}</span>}
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs">
+                        {node.heartbeat ? (
                           <div className="flex flex-col gap-0.5">
                             <span className="text-foreground">
-                              实例{" "}
-                              {node.ownedInstallationsCount === null
-                                ? "未知"
-                                : `${node.ownedInstallationsCount} 个`}
+                              {[
+                                node.heartbeat.execution_modes?.includes("container")
+                                  ? "容器"
+                                  : null,
+                                node.heartbeat.execution_modes?.includes("uv_venv") ? "uv" : null,
+                                node.heartbeat.build_enabled ? "构建" : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || "无运行环境"}
                             </span>
-                            <span
-                              className="text-muted-foreground"
-                              title={formatExactTimestamp(node.lastSeenAt)}
-                            >
-                              {formatRelativeTimestamp(node.lastSeenAt)}
+                            <span className="font-sans tabular-nums text-muted-foreground">
+                              GPU {node.gpuCount ?? 0} · 端口 {node.freePortCount ?? 0}/
+                              {node.allowedPortCount ?? 0}
                             </span>
                           </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            {node.requiresInspection ? (
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="primary"
-                                onClick={() => handleViewNodeJobs(node.deployment, true)}
-                              >
-                                <ShieldAlert size={12} aria-hidden="true" />
-                                处理待核查
-                              </Button>
-                            ) : node.connectivity === "online" ? (
-                              <>
-                                {node.canRunCheck && !node.hasIdentityConflict && (
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    variant="ghost"
-                                    onClick={() => handleOpenDetail(node, true)}
-                                  >
-                                    <ShieldCheck size={12} aria-hidden="true" />
-                                    运行自检
-                                  </Button>
-                                )}
+                        ) : (
+                          <span className="text-muted-foreground">暂无心跳观测</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-sans text-xs tabular-nums">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-foreground">
+                            实例{" "}
+                            {node.ownedInstallationsCount === null
+                              ? "未知"
+                              : `${node.ownedInstallationsCount} 个`}
+                          </span>
+                          <span
+                            className="text-muted-foreground"
+                            title={formatExactTimestamp(node.lastSeenAt)}
+                          >
+                            {formatRelativeTimestamp(node.lastSeenAt)}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {node.requiresInspection ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="primary"
+                              onClick={() => handleViewNodeJobs(node.deployment, true)}
+                            >
+                              <Icon name="shieldAlert" size={12} />
+                              处理待核查
+                            </Button>
+                          ) : node.connectivity === "online" ? (
+                            <>
+                              {node.canRunCheck && !node.hasIdentityConflict && (
                                 <Button
                                   type="button"
                                   size="xs"
                                   variant="ghost"
-                                  onClick={() => handleOpenDetail(node)}
+                                  onClick={() => handleOpenDetail(node, true)}
                                 >
-                                  详情
+                                  <Icon name="shieldCheck" size={12} />
+                                  运行自检
                                 </Button>
-                              </>
-                            ) : (
+                              )}
                               <Button
                                 type="button"
                                 size="xs"
                                 variant="ghost"
                                 onClick={() => handleOpenDetail(node)}
                               >
-                                {node.connectivity === "waiting_for_first_heartbeat"
-                                  ? "查看接入"
-                                  : "检查连接"}
+                                详情
                               </Button>
-                            )}
+                            </>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => handleOpenDetail(node)}
+                            >
+                              {node.connectivity === "waiting_for_first_heartbeat"
+                                ? "查看接入"
+                                : "检查连接"}
+                            </Button>
+                          )}
 
-                            <DropdownMenu>
-                              <DropdownMenuTrigger
-                                aria-label={`更多操作 ${node.deployment}`}
-                                className="inline-flex size-6 items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              aria-label={`更多操作 ${node.deployment}`}
+                              className="inline-flex size-6 items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+                            >
+                              <Icon name="more" size={14} />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onSelect={() => handleOpenDetail(node)}>
+                                查看详情
+                              </DropdownMenuItem>
+                              {node.canRunCheck && !node.hasIdentityConflict && (
+                                <DropdownMenuItem onSelect={() => handleOpenDetail(node, true)}>
+                                  运行自检
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem onSelect={() => void handleCopyBootstrapCmd(node)}>
+                                复制接入命令
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => handleViewNodeJobs(node.deployment)}
                               >
-                                <MoreHorizontal size={14} aria-hidden="true" />
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => handleOpenDetail(node)}>
-                                  查看详情
-                                </DropdownMenuItem>
-                                {node.canRunCheck && !node.hasIdentityConflict && (
-                                  <DropdownMenuItem onSelect={() => handleOpenDetail(node, true)}>
-                                    运行自检
-                                  </DropdownMenuItem>
+                                查看该节点任务
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => navigate("/admin/health?tab=performance")}
+                              >
+                                查看性能监控
+                              </DropdownMenuItem>
+                              {credentialsReady &&
+                                (node.canRotateCredential || node.canRevokeCredential) && (
+                                  <DropdownMenuSeparator />
                                 )}
+                              {credentialsReady && node.canRotateCredential && (
                                 <DropdownMenuItem
-                                  onSelect={() => void handleCopyBootstrapCmd(node)}
+                                  onSelect={() =>
+                                    setPairModalMode({ kind: "rotate", target: node })
+                                  }
                                 >
-                                  复制接入命令
+                                  轮换凭据
                                 </DropdownMenuItem>
+                              )}
+                              {credentialsReady && node.canRevokeCredential && (
                                 <DropdownMenuItem
-                                  onSelect={() => handleViewNodeJobs(node.deployment)}
+                                  className="text-status-danger focus:text-status-danger"
+                                  onSelect={() => setRevokeTarget(node)}
                                 >
-                                  查看该节点任务
+                                  吊销凭据
                                 </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onSelect={() => navigate("/admin/health?tab=performance")}
-                                >
-                                  查看性能监控
-                                </DropdownMenuItem>
-                                {credentialsReady &&
-                                  (node.canRotateCredential || node.canRevokeCredential) && (
-                                    <DropdownMenuSeparator />
-                                  )}
-                                {credentialsReady && node.canRotateCredential && (
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      setPairModalMode({ kind: "rotate", target: node })
-                                    }
-                                  >
-                                    <KeyRound size={14} aria-hidden="true" />
-                                    轮换凭据
-                                  </DropdownMenuItem>
-                                )}
-                                {credentialsReady && node.canRevokeCredential && (
-                                  <DropdownMenuItem
-                                    className="text-status-danger focus:text-status-danger"
-                                    onSelect={() => setRevokeTarget(node)}
-                                  >
-                                    <Unlink size={14} aria-hidden="true" />
-                                    吊销凭据
-                                  </DropdownMenuItem>
-                                )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           )}
         </div>
       ) : (
         <DeployerJobsSection
+          toolbarStart={viewSwitcher}
           deploymentFilter={urlDeploymentFilter}
           statusFilter={urlStatusFilter}
           requiresInspectionOnly={urlRequiresInspection}
@@ -889,8 +950,30 @@ function PluginDeployersContent(): ReactNode {
         }}
         title={`吊销部署器凭据 · ${revokeTarget?.deployment ?? ""}`}
         width={500}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={revoking}
+              onClick={() => setRevokeTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="danger"
+              disabled={revoking || !canRevoke}
+              onClick={() => void handleConfirmRevoke()}
+            >
+              {revoking ? "吊销中…" : "吊销凭据"}
+            </Button>
+          </div>
+        }
       >
-        <div className="flex flex-col gap-4 text-sm">
+        <div className="flex flex-col gap-3 text-sm">
           <p className="m-0 text-muted-foreground">
             吊销后，部署器{" "}
             <span className="font-mono text-foreground">{revokeTarget?.deployment}</span>{" "}
@@ -915,26 +998,6 @@ function PluginDeployersContent(): ReactNode {
               无法确认节点身份或凭据已失效，请返回列表核对。
             </p>
           )}
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={revoking}
-              onClick={() => setRevokeTarget(null)}
-            >
-              取消
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="danger"
-              disabled={revoking || !canRevoke}
-              onClick={() => void handleConfirmRevoke()}
-            >
-              {revoking ? "吊销中…" : "吊销凭据"}
-            </Button>
-          </div>
         </div>
       </Modal>
 

@@ -1,17 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Check,
-  ExternalLink,
-  KeyRound,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  Unlink,
-} from "lucide-react";
 
 import {
   ADMIN_REMOTE_NODES_QUERY_KEY_PREFIX,
@@ -22,8 +11,11 @@ import {
 } from "@/api/adminRemoteNodes";
 import { ApiError } from "@/api/client";
 import { DesktopRemoteComputeSection } from "@/components/desktop/DesktopRemoteComputeSection";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,8 +23,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/shadcn/ui/dropdown-menu";
-import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Switch } from "@/components/shadcn/ui/switch";
 import {
   Table,
   TableBody,
@@ -44,6 +36,8 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
+import { listStyles } from "@/components/ui/listStyles";
 import { Modal } from "@/components/ui/Modal";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
@@ -68,6 +62,23 @@ type StatusFilter =
   | "cleanup"
   | "unpaired";
 
+const REMOTE_STATUS_FILTER_OPTIONS: FilterComboboxOption[] = [
+  { value: "all", label: "全部状态" },
+  { value: "paired", label: "已配对" },
+  { value: "pending_pair", label: "待确认配对" },
+  { value: "fingerprint_mismatch", label: "指纹变化" },
+  { value: "cleanup", label: "待远端清理" },
+  { value: "unpaired", label: "已解绑" },
+];
+
+const REMOTE_STATUS_FILTER_LABELS: Record<Exclude<StatusFilter, "all">, string> = {
+  paired: "已配对",
+  pending_pair: "待确认配对",
+  fingerprint_mismatch: "指纹变化",
+  cleanup: "待远端清理",
+  unpaired: "已解绑",
+};
+
 type UnpairReceipt = UnpairRemoteComputeNodeOut & {
   manualCleanup?: "submitting" | "confirmed" | "unknown";
 };
@@ -83,7 +94,6 @@ export function RemoteNodesPage(): ReactNode {
   useEffect(() => {
     const prevTitle = document.title;
     document.title = "远端节点 · 智能与模型";
-    headingRef.current?.focus();
     return () => {
       document.title = prevTitle;
     };
@@ -96,6 +106,7 @@ export function RemoteNodesPage(): ReactNode {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [includeUnpaired, setIncludeUnpaired] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [pairModalMode, setPairModalMode] = useState<RemoteNodePairModalMode | null>(null);
   const [unpairTarget, setUnpairTarget] = useState<RemoteComputeNodeOut | null>(null);
   const [unpairing, setUnpairing] = useState(false);
@@ -231,6 +242,12 @@ export function RemoteNodesPage(): ReactNode {
   };
 
   const hasFilters = searchQuery.trim().length > 0 || statusFilter !== "all" || includeUnpaired;
+  const panelFilterCount = Number(statusFilter !== "all") + Number(includeUnpaired);
+  const clearFilters = () => {
+    setSearchQuery("");
+    setStatusFilter("all");
+    setIncludeUnpaired(false);
+  };
 
   return (
     <Page>
@@ -241,12 +258,18 @@ export function RemoteNodesPage(): ReactNode {
       <PageHeader
         title="远端节点"
         headingRef={headingRef}
-        description="管理通过 SSH 配对的远端 GPU 算力主机，供在线训练与 SSH 推理部署复用。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看远端节点说明",
+            content: "管理通过 SSH 配对的远端 GPU 算力主机，供在线训练与 SSH 推理部署复用。",
+          },
+        ]}
         actions={
           <>
             {returnFlowAction && (
               <Button type="button" size="sm" variant="default" onClick={returnFlowAction.onReturn}>
-                <ArrowLeft size={14} aria-hidden="true" />
+                <Icon name="arrowLeft" size={14} />
                 {returnFlowAction.label}
               </Button>
             )}
@@ -257,7 +280,7 @@ export function RemoteNodesPage(): ReactNode {
               disabled={nodesQ.isFetching}
               onClick={invalidateNodes}
             >
-              <RefreshCw size={14} aria-hidden="true" />
+              <Icon name="refresh" size={14} />
               刷新状态
             </Button>
             <Button
@@ -267,58 +290,60 @@ export function RemoteNodesPage(): ReactNode {
               disabled={!listReady}
               onClick={() => setPairModalMode({ kind: "pair" })}
             >
-              <Plus size={14} aria-hidden="true" />
+              <Icon name="plus" size={14} />
               配对远端节点
             </Button>
           </>
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 text-xs">
-        <dl className="m-0 flex flex-wrap items-center gap-x-6 gap-y-1.5">
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">已配对</dt>
-            <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
-              {nodesQ.data ? pairedCount : "—"}
-            </dd>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">指纹异常待处理</dt>
-            <dd
-              className={`m-0 font-sans font-medium tabular-nums ${
-                mismatchCount > 0 ? "text-status-danger" : "text-foreground"
-              }`}
+      {nodes.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 text-xs">
+          <dl className="m-0 flex flex-wrap items-center gap-x-6 gap-y-1.5">
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">已配对</dt>
+              <dd className="m-0 font-sans font-medium tabular-nums text-foreground">
+                {pairedCount}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">指纹异常待处理</dt>
+              <dd
+                className={`m-0 font-sans font-medium tabular-nums ${
+                  mismatchCount > 0 ? "text-status-danger" : "text-foreground"
+                }`}
+              >
+                {mismatchCount}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">待远端清理</dt>
+              <dd
+                className={`m-0 font-sans font-medium tabular-nums ${
+                  pendingCleanupCount > 0 ? "text-status-caution" : "text-foreground"
+                }`}
+              >
+                {pendingCleanupCount}
+              </dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to="/plugins/deployers"
+              className="text-xs text-muted-foreground hover:text-foreground hover:underline"
             >
-              {nodesQ.data ? mismatchCount : "—"}
-            </dd>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">待远端清理</dt>
-            <dd
-              className={`m-0 font-sans font-medium tabular-nums ${
-                pendingCleanupCount > 0 ? "text-status-caution" : "text-foreground"
-              }`}
+              容器部署器
+            </Link>
+            <Link
+              to="/admin/health?tab=performance"
+              className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
             >
-              {nodesQ.data ? pendingCleanupCount : "—"}
-            </dd>
+              <span>性能监控</span>
+              <Icon name="externalLink" size={12} />
+            </Link>
           </div>
-        </dl>
-        <div className="flex flex-wrap items-center gap-3">
-          <Link
-            to="/plugins/deployers"
-            className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-          >
-            容器部署器
-          </Link>
-          <Link
-            to="/admin/health?tab=performance"
-            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-          >
-            <span>性能监控</span>
-            <ExternalLink size={12} aria-hidden="true" />
-          </Link>
         </div>
-      </div>
+      )}
 
       <DesktopRemoteComputeSection scope="all" />
 
@@ -365,68 +390,110 @@ export function RemoteNodesPage(): ReactNode {
               onChange={setSearchQuery}
               width={240}
             />
-            <Select
-              label="按状态筛选远端节点"
-              className="w-40"
-              value={statusFilter}
-              onValueChange={(next) => setStatusFilter(next as StatusFilter)}
-              items={[
-                { value: "all", label: "全部状态" },
-                { value: "paired", label: "已配对" },
-                { value: "pending_pair", label: "待确认配对" },
-                { value: "fingerprint_mismatch", label: "指纹变化" },
-                { value: "cleanup", label: "待远端清理" },
-                { value: "unpaired", label: "已解绑" },
-              ]}
-            />
-            <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1.5 px-2 text-xs text-foreground">
-              <Checkbox
-                checked={includeUnpaired}
-                onCheckedChange={(checked) => setIncludeUnpaired(Boolean(checked))}
-              />
-              <span>显示已解绑节点</span>
-            </label>
-            {hasFilters && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setSearchQuery("");
-                  setStatusFilter("all");
-                  setIncludeUnpaired(false);
-                }}
-              >
-                清除筛选
-              </Button>
-            )}
+            <FilterPanel
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              trigger={<FilterTrigger count={panelFilterCount} />}
+              title="筛选远端节点"
+              className="w-72"
+              footer={
+                hasFilters ? (
+                  <div className="flex justify-end">
+                    <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+                      清除筛选
+                    </Button>
+                  </div>
+                ) : undefined
+              }
+            >
+              <div className="flex flex-col gap-3">
+                <FilterCombobox
+                  label="节点状态"
+                  placeholder="全部状态"
+                  options={REMOTE_STATUS_FILTER_OPTIONS}
+                  value={statusFilter}
+                  emptyValue="all"
+                  onValueChange={(next) => setStatusFilter((next ?? "all") as StatusFilter)}
+                  className="w-full"
+                />
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <label
+                    htmlFor="remote-nodes-show-unpaired"
+                    className="cursor-pointer text-xs font-medium text-foreground"
+                  >
+                    显示已解绑节点
+                  </label>
+                  <Switch
+                    id="remote-nodes-show-unpaired"
+                    size="sm"
+                    checked={includeUnpaired}
+                    onCheckedChange={setIncludeUnpaired}
+                  />
+                </div>
+              </div>
+            </FilterPanel>
           </div>
-          {nodesQ.data && (
+          {nodesQ.data && nodes.length > 0 && (
             <span className="font-sans text-xs tabular-nums text-muted-foreground">
               显示 {visibleNodes.length} 个节点
             </span>
           )}
         </div>
 
+        {hasFilters && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {statusFilter !== "all" && (
+              <ActiveFilterChip
+                label="状态"
+                value={REMOTE_STATUS_FILTER_LABELS[statusFilter]}
+                onClick={() => setFilterOpen(true)}
+                onRemove={() => setStatusFilter("all")}
+              />
+            )}
+            {includeUnpaired && (
+              <ActiveFilterChip
+                label="历史"
+                value="包含已解绑"
+                onRemove={() => setIncludeUnpaired(false)}
+              />
+            )}
+            {searchQuery.trim() && (
+              <ActiveFilterChip
+                label="关键词"
+                value={searchQuery.trim()}
+                onRemove={() => setSearchQuery("")}
+              />
+            )}
+            <Button type="button" size="xs" variant="ghost" onClick={clearFilters}>
+              清除筛选
+            </Button>
+          </div>
+        )}
+
         {nodesQ.isPending && nodes.length === 0 ? (
           <div
             role="status"
-            className="flex items-center justify-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+            className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
           >
             <Spinner className="size-4" />
             正在加载 SSH 远端算力节点…
           </div>
         ) : !nodesQ.data || (nodesQ.isError && !nodes.length) ? null : visibleNodes.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 border-t border-border py-(--sc-pad-empty-y) text-center">
+          <div className="sc-empty-enter flex flex-col items-center gap-2.5 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+            <Icon
+              name={nodes.length === 0 ? "server" : "search"}
+              size={22}
+              className="text-muted-foreground"
+            />
             <p className="m-0 text-sm font-medium text-foreground">
               {nodes.length === 0
                 ? "尚未配对 SSH 远端算力节点"
                 : "当前筛选条件下没有匹配的远端节点"}
             </p>
-            <p className="m-0 text-xs text-muted-foreground">
+            <p className="m-0 max-w-md text-xs text-muted-foreground">
               {nodes.length === 0
                 ? "配对远端主机后，即可在在线训练与 SSH 推理部署中直接免密复用。"
-                : "调整筛选条件或勾选「显示已解绑节点」查看历史记录。"}
+                : "调整筛选条件或开启「显示已解绑节点」查看历史记录。"}
             </p>
             {nodes.length === 0 ? (
               <Button
@@ -436,189 +503,175 @@ export function RemoteNodesPage(): ReactNode {
                 disabled={!listReady}
                 onClick={() => setPairModalMode({ kind: "pair" })}
               >
+                <Icon name="plus" size={14} />
                 配对远端节点
               </Button>
             ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                onClick={() => {
-                  setSearchQuery("");
-                  setStatusFilter("all");
-                  setIncludeUnpaired(false);
-                }}
-              >
+              <Button type="button" size="sm" variant="default" onClick={clearFilters}>
                 清除筛选
               </Button>
             )}
           </div>
         ) : (
-          <div className="w-full overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>节点</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>指纹与最近校验</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleNodes.map((node) => {
-                  const statusMeta = REMOTE_NODE_STATUS_META[node.status];
-                  const needsCleanup = remoteNodeNeedsCleanup(node);
-                  return (
-                    <TableRow key={node.id}>
-                      <TableCell className="min-w-0">
-                        <div className="flex flex-col gap-0.5">
-                          <button
+          <Table containerClassName={listStyles.surface}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>节点</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>指纹与最近校验</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleNodes.map((node) => {
+                const statusMeta = REMOTE_NODE_STATUS_META[node.status];
+                const needsCleanup = remoteNodeNeedsCleanup(node);
+                return (
+                  <TableRow key={node.id}>
+                    <TableCell className="min-w-0">
+                      <div className="flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          className="self-start text-left text-sm font-medium text-foreground hover:underline"
+                          onClick={() => patchParams({ node: node.id })}
+                        >
+                          {node.name}
+                        </button>
+                        <span className="truncate font-mono text-xs text-muted-foreground">
+                          {node.ssh_username}@{node.ssh_host}:{node.ssh_port}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col gap-0.5">
+                        <div>
+                          <Badge variant={statusMeta.variant} dot>
+                            {statusMeta.label}
+                          </Badge>
+                        </div>
+                        {node.status === "fingerprint_mismatch" && (
+                          <span className="text-xs text-status-danger">
+                            主机指纹已变化，部署已暂停。请核对新指纹。
+                          </span>
+                        )}
+                        {node.status === "pending_pair" && (
+                          <span className="text-xs text-muted-foreground">
+                            等待在远端执行单行配对命令并验证连接。
+                          </span>
+                        )}
+                        {needsCleanup && (
+                          <span className="text-xs text-muted-foreground">
+                            本地凭据已撤销，待确认远端公钥已移除。
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-w-xs text-xs">
+                      <div className="flex flex-col gap-0.5">
+                        <span
+                          className="truncate font-mono text-foreground"
+                          title={node.host_key_fingerprint}
+                        >
+                          {node.host_key_fingerprint}
+                        </span>
+                        <span
+                          className="font-sans tabular-nums text-muted-foreground"
+                          title={formatExactTimestamp(node.last_verified_at)}
+                        >
+                          代次 g{node.key_generation} · 最近校验{" "}
+                          {formatRelativeTimestamp(node.last_verified_at)}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        {node.status === "fingerprint_mismatch" ? (
+                          <Button
                             type="button"
-                            className="self-start text-left text-sm font-medium text-foreground hover:underline"
+                            size="xs"
+                            variant="primary"
+                            disabled={!listReady}
+                            onClick={() => setPairModalMode({ kind: "re-pair", target: node })}
+                          >
+                            <Icon name="shieldAlert" size={12} />
+                            核对并重新配对
+                          </Button>
+                        ) : node.status === "pending_pair" ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="primary"
                             onClick={() => patchParams({ node: node.id })}
                           >
-                            {node.name}
-                          </button>
-                          <span className="truncate font-mono text-xs text-muted-foreground">
-                            {node.ssh_username}@{node.ssh_host}:{node.ssh_port}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <div>
-                            <Badge variant={statusMeta.variant} dot>
-                              {statusMeta.label}
-                            </Badge>
-                          </div>
-                          {node.status === "fingerprint_mismatch" && (
-                            <span className="text-xs text-status-danger">
-                              主机指纹已变化，部署已暂停。请核对新指纹。
-                            </span>
-                          )}
-                          {node.status === "pending_pair" && (
-                            <span className="text-xs text-muted-foreground">
-                              等待在远端执行单行配对命令并验证连接。
-                            </span>
-                          )}
-                          {needsCleanup && (
-                            <span className="text-xs text-muted-foreground">
-                              本地凭据已撤销，待确认远端公钥已移除。
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="max-w-xs text-xs">
-                        <div className="flex flex-col gap-0.5">
-                          <span
-                            className="truncate font-mono text-foreground"
-                            title={node.host_key_fingerprint}
+                            查看命令并验证
+                          </Button>
+                        ) : needsCleanup ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="primary"
+                            onClick={() => patchParams({ node: node.id })}
                           >
-                            {node.host_key_fingerprint}
-                          </span>
-                          <span
-                            className="font-sans tabular-nums text-muted-foreground"
-                            title={formatExactTimestamp(node.last_verified_at)}
+                            处理远端清理
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => patchParams({ node: node.id })}
                           >
-                            代次 g{node.key_generation} · 最近校验{" "}
-                            {formatRelativeTimestamp(node.last_verified_at)}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex items-center justify-end gap-1">
-                          {node.status === "fingerprint_mismatch" ? (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="primary"
-                              disabled={!listReady}
-                              onClick={() => setPairModalMode({ kind: "re-pair", target: node })}
-                            >
-                              <ShieldAlert size={12} aria-hidden="true" />
-                              核对并重新配对
-                            </Button>
-                          ) : node.status === "pending_pair" ? (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="primary"
-                              onClick={() => patchParams({ node: node.id })}
-                            >
-                              查看命令并验证
-                            </Button>
-                          ) : needsCleanup ? (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="primary"
-                              onClick={() => patchParams({ node: node.id })}
-                            >
-                              处理远端清理
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => patchParams({ node: node.id })}
-                            >
-                              详情
-                            </Button>
-                          )}
+                            详情
+                          </Button>
+                        )}
 
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              aria-label={`更多操作 ${node.name}`}
-                              className="inline-flex size-6 items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
-                            >
-                              <MoreHorizontal size={14} aria-hidden="true" />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onSelect={() => patchParams({ node: node.id })}>
-                                查看详情
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            aria-label={`更多操作 ${node.name}`}
+                            className="inline-flex size-6 items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+                          >
+                            <Icon name="more" size={14} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => patchParams({ node: node.id })}>
+                              查看详情
+                            </DropdownMenuItem>
+                            {node.status !== "unpaired" && (
+                              <DropdownMenuItem
+                                disabled={!listReady}
+                                onSelect={() => setPairModalMode({ kind: "re-pair", target: node })}
+                              >
+                                重新配对
                               </DropdownMenuItem>
-                              {node.status !== "unpaired" && (
+                            )}
+                            <DropdownMenuItem
+                              onSelect={() => navigate("/admin/health?tab=performance")}
+                            >
+                              查看性能监控
+                            </DropdownMenuItem>
+                            {(node.status === "paired" ||
+                              node.status === "pending_pair" ||
+                              node.status === "fingerprint_mismatch") && (
+                              <>
+                                <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                   disabled={!listReady}
-                                  onSelect={() =>
-                                    setPairModalMode({ kind: "re-pair", target: node })
-                                  }
+                                  className="text-status-danger focus:text-status-danger"
+                                  onSelect={() => setUnpairTarget(node)}
                                 >
-                                  <KeyRound size={14} aria-hidden="true" />
-                                  重新配对
+                                  解绑节点
                                 </DropdownMenuItem>
-                              )}
-                              <DropdownMenuItem
-                                onSelect={() => navigate("/admin/health?tab=performance")}
-                              >
-                                查看性能监控
-                              </DropdownMenuItem>
-                              {(node.status === "paired" ||
-                                node.status === "pending_pair" ||
-                                node.status === "fingerprint_mismatch") && (
-                                <>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem
-                                    disabled={!listReady}
-                                    className="text-status-danger focus:text-status-danger"
-                                    onSelect={() => setUnpairTarget(node)}
-                                  >
-                                    <Unlink size={14} aria-hidden="true" />
-                                    解绑节点
-                                  </DropdownMenuItem>
-                                </>
-                              )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
       </div>
 
@@ -651,21 +704,7 @@ export function RemoteNodesPage(): ReactNode {
         }}
         title={`解绑远端节点 · ${unpairTarget?.name ?? ""}`}
         width={520}
-      >
-        <div className="flex flex-col gap-4 text-sm">
-          <p className="m-0 text-muted-foreground">
-            解绑{" "}
-            <span className="font-mono text-foreground">
-              {unpairTarget?.ssh_username}@{unpairTarget?.ssh_host}:{unpairTarget?.ssh_port}
-            </span>{" "}
-            将立即执行以下操作，可能影响该主机上正在进行的任务：
-          </p>
-          <ul className="m-0 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-            <li>立即销毁平台侧保存的节点专用私钥。</li>
-            <li>关闭匹配的推理与训练数据通道。</li>
-            <li>撤销关联的远端训练节点注册。</li>
-            <li>尝试自动从目标主机移除平台专用公钥；若远端不可达将生成手动清理命令。</li>
-          </ul>
+        footer={
           <div className="flex justify-end gap-2">
             <Button
               type="button"
@@ -686,6 +725,22 @@ export function RemoteNodesPage(): ReactNode {
               {unpairing ? "解绑中…" : "确认解绑节点"}
             </Button>
           </div>
+        }
+      >
+        <div className="flex flex-col gap-3 text-sm">
+          <p className="m-0 text-muted-foreground">
+            解绑{" "}
+            <span className="font-mono text-foreground">
+              {unpairTarget?.ssh_username}@{unpairTarget?.ssh_host}:{unpairTarget?.ssh_port}
+            </span>{" "}
+            将立即执行以下操作，可能影响该主机上正在进行的任务：
+          </p>
+          <ul className="m-0 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+            <li>立即销毁平台侧保存的节点专用私钥。</li>
+            <li>关闭匹配的推理与训练数据通道。</li>
+            <li>撤销关联的远端训练节点注册。</li>
+            <li>尝试自动从目标主机移除平台专用公钥；若远端不可达将生成手动清理命令。</li>
+          </ul>
         </div>
       </Modal>
 
@@ -696,6 +751,33 @@ export function RemoteNodesPage(): ReactNode {
         }}
         title={`解绑结果 · ${unpairReceipt?.node.name ?? ""}`}
         width={600}
+        footer={
+          unpairReceipt ? (
+            <div className="flex justify-end gap-2">
+              {unpairReceipt.node.remote_cleanup_status !== "verified" &&
+                (!unpairReceipt.manualCleanup || markingReceiptCleaned) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    disabled={markingReceiptCleaned}
+                    onClick={() => void handleMarkReceiptCleaned()}
+                  >
+                    {markingReceiptCleaned ? "提交中…" : "已完成远端清理"}
+                  </Button>
+                )}
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={markingReceiptCleaned}
+                onClick={() => setUnpairReceipt(null)}
+              >
+                完成
+              </Button>
+            </div>
+          ) : undefined
+        }
       >
         {unpairReceipt && (
           <div className="flex flex-col gap-4 text-sm">
@@ -726,21 +808,23 @@ export function RemoteNodesPage(): ReactNode {
               </div>
             ) : unpairReceipt.node.remote_cleanup_status === "verified" ? (
               <div className="flex items-center gap-2 rounded-lg bg-status-positive-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-positive">
-                <Check size={14} className="shrink-0" aria-hidden="true" />
+                <Icon name="check" size={14} className="shrink-0" />
                 <span>已解绑本地凭据，并已自动从远端主机清除平台专用公钥。</span>
               </div>
             ) : (
-              <div className="flex flex-col gap-2 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
-                <span className="font-medium text-status-caution">
-                  本地凭据已撤销，但远端公钥自动清理未完成
-                  {unpairReceipt.node.remote_cleanup_error
-                    ? `（${unpairReceipt.node.remote_cleanup_error}）`
-                    : ""}
-                </span>
-                <p className="m-0 text-foreground">
-                  请在远端主机执行下方清理命令后点击「已完成远端清理」。稍后也可在节点详情中重新获取此命令。
-                </p>
-                <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-background px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
+              <div className="flex flex-col gap-2 text-xs">
+                <div className="flex flex-col gap-1 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
+                  <span className="font-medium text-status-caution">
+                    本地凭据已撤销，但远端公钥自动清理未完成
+                    {unpairReceipt.node.remote_cleanup_error
+                      ? `（${unpairReceipt.node.remote_cleanup_error}）`
+                      : ""}
+                  </span>
+                  <p className="m-0 text-foreground">
+                    请在远端主机执行下方清理命令后点击「已完成远端清理」。稍后也可在节点详情中重新获取此命令。
+                  </p>
+                </div>
+                <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
                   <code className="min-w-0 flex-1 break-all font-mono text-foreground">
                     {unpairReceipt.cleanup_command}
                   </code>
@@ -779,30 +863,6 @@ export function RemoteNodesPage(): ReactNode {
                 </dd>
               </div>
             </dl>
-
-            <div className="flex justify-end gap-2 border-t border-border pt-3">
-              {unpairReceipt.node.remote_cleanup_status !== "verified" &&
-                (!unpairReceipt.manualCleanup || markingReceiptCleaned) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    disabled={markingReceiptCleaned}
-                    onClick={() => void handleMarkReceiptCleaned()}
-                  >
-                    {markingReceiptCleaned ? "提交中…" : "已完成远端清理"}
-                  </Button>
-                )}
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                disabled={markingReceiptCleaned}
-                onClick={() => setUnpairReceipt(null)}
-              >
-                完成
-              </Button>
-            </div>
           </div>
         )}
       </Modal>

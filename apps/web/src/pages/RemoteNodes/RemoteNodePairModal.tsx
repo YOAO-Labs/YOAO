@@ -1,5 +1,4 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, KeyRound, ShieldAlert, ShieldCheck } from "lucide-react";
 
 import {
   adminRemoteNodesApi,
@@ -16,6 +15,7 @@ import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
 const BOOTSTRAP_AUTH_ITEMS: Array<{ value: RemoteBootstrapAuthMethod; label: string }> = [
@@ -227,10 +227,13 @@ export function RemoteNodePairModal({
     }
   };
 
+  const formId = `${idPrefix}-form`;
   const nameId = `${idPrefix}-name`;
   const hostId = `${idPrefix}-host`;
   const portId = `${idPrefix}-port`;
   const userId = `${idPrefix}-user`;
+  const authMethodId = `${idPrefix}-auth-method`;
+  const authHintId = `${idPrefix}-auth-hint`;
   const pwdId = `${idPrefix}-pwd`;
   const keyId = `${idPrefix}-key`;
   const passId = `${idPrefix}-pass`;
@@ -243,6 +246,65 @@ export function RemoteNodePairModal({
         ? `重新配对远端节点 · ${target?.name ?? ""}`
         : "配对 SSH 远端算力节点";
 
+  const modalFooter = completedNode ? (
+    <div className="flex justify-end gap-2">
+      {returnFlowAction && (
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            onClose();
+            returnFlowAction.onReturn();
+          }}
+        >
+          {returnFlowAction.label}
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        variant={returnFlowAction ? "default" : "primary"}
+        onClick={onClose}
+      >
+        完成
+      </Button>
+    </div>
+  ) : manualPending ? (
+    <div className="flex justify-end gap-2">
+      <Button type="button" size="sm" variant="default" disabled={submitting} onClick={onClose}>
+        稍后验证
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="primary"
+        disabled={submitting}
+        onClick={() => void handleConfirmManual()}
+      >
+        {submitting ? "验证中…" : "已执行，验证连接"}
+      </Button>
+    </div>
+  ) : (
+    <div className="flex items-center justify-end gap-2">
+      <Button type="button" size="sm" variant="default" disabled={submitting} onClick={onClose}>
+        取消
+      </Button>
+      <Button type="submit" form={formId} size="sm" variant="primary" disabled={submitting}>
+        <Icon name="keyRound" size={14} />
+        {submitting
+          ? isRePair
+            ? "重新配对中…"
+            : "配对中…"
+          : bootstrapMethod === "manual_command"
+            ? "生成单行配对命令"
+            : isRePair
+              ? "确认重新配对"
+              : "开始配对"}
+      </Button>
+    </div>
+  );
+
   return (
     <Modal
       open
@@ -251,42 +313,18 @@ export function RemoteNodePairModal({
       }}
       title={modalTitle}
       width={640}
+      footer={modalFooter}
     >
       {completedNode ? (
-        <div className="flex flex-col gap-4 text-sm">
-          <div className="flex items-center gap-2 rounded-lg bg-status-positive-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-positive">
-            <Check size={14} className="shrink-0" aria-hidden="true" />
-            <span>
-              远端节点 <strong className="font-medium">{completedNode.name}</strong>（
-              <span className="font-mono">
-                {completedNode.ssh_username}@{completedNode.ssh_host}:{completedNode.ssh_port}
-              </span>
-              ）已通过免密连接验证，可用于在线训练与 SSH 推理部署。
+        <div className="flex items-center gap-2 rounded-lg bg-status-positive-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-positive">
+          <Icon name="check" size={14} className="shrink-0" />
+          <span>
+            远端节点 <strong className="font-medium">{completedNode.name}</strong>（
+            <span className="font-mono">
+              {completedNode.ssh_username}@{completedNode.ssh_host}:{completedNode.ssh_port}
             </span>
-          </div>
-          <div className="flex justify-end gap-2">
-            {returnFlowAction && (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() => {
-                  onClose();
-                  returnFlowAction.onReturn();
-                }}
-              >
-                {returnFlowAction.label}
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant={returnFlowAction ? "default" : "primary"}
-              onClick={onClose}
-            >
-              完成
-            </Button>
-          </div>
+            ）已通过免密连接验证，可用于在线训练与 SSH 推理部署。
+          </span>
         </div>
       ) : manualPending ? (
         <div className="flex flex-col gap-4 text-sm">
@@ -306,33 +344,18 @@ export function RemoteNodePairModal({
           <p className="m-0 text-xs text-muted-foreground">
             若离开页面，稍后仍可在「远端节点」详情中重新复制同一条命令，无需重新生成密钥。
           </p>
-          <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={submitting}
-              onClick={onClose}
-            >
-              稍后验证
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="primary"
-              disabled={submitting}
-              onClick={() => void handleConfirmManual()}
-            >
-              {submitting ? "验证中…" : "已执行，验证连接"}
-            </Button>
-          </div>
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4" noValidate>
+        <form
+          id={formId}
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex flex-col gap-4"
+          noValidate
+        >
           {isRePair && target && (
             <div className="flex flex-col gap-1.5 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
               <div className="flex items-center gap-1.5 font-medium text-status-caution">
-                <ShieldAlert size={14} className="shrink-0" aria-hidden="true" />
+                <Icon name="shieldAlert" size={14} className="shrink-0" />
                 <span>重新配对将轮换平台专用密钥并替换旧公钥代次</span>
               </div>
               <p className="m-0 text-foreground">
@@ -439,7 +462,7 @@ export function RemoteNodePairModal({
                 disabled={probe === "probing" || submitting}
                 onClick={() => void handleProbeFingerprint()}
               >
-                <ShieldCheck size={12} aria-hidden="true" />
+                <Icon name="shieldCheck" size={12} />
                 {probe === "probing" ? "探测中…" : probeResult ? "重新探测指纹" : "探测主机指纹"}
               </Button>
             </div>
@@ -484,11 +507,13 @@ export function RemoteNodePairModal({
           {probeResult && fingerprintConfirmed && (
             <div className="flex flex-col gap-2 border-t border-border pt-3">
               <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">
+                <label htmlFor={authMethodId} className="text-xs font-medium text-foreground">
                   第 2 步：选择一次性引导授权方式
-                </span>
+                </label>
                 <Select
+                  id={authMethodId}
                   label="一次性引导授权方式"
+                  aria-describedby={authHintId}
                   className="w-full"
                   disabled={submitting}
                   value={bootstrapMethod}
@@ -498,7 +523,7 @@ export function RemoteNodePairModal({
                   }}
                   items={BOOTSTRAP_AUTH_ITEMS}
                 />
-                <p className="m-0 text-xs text-muted-foreground">
+                <p id={authHintId} className="m-0 text-xs text-muted-foreground">
                   {BOOTSTRAP_AUTH_HINTS[bootstrapMethod]}
                 </p>
               </div>
@@ -564,30 +589,6 @@ export function RemoteNodePairModal({
               {errorMsg}
             </div>
           )}
-
-          <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={submitting}
-              onClick={onClose}
-            >
-              取消
-            </Button>
-            <Button type="submit" size="sm" variant="primary" disabled={submitting}>
-              <KeyRound size={14} aria-hidden="true" />
-              {submitting
-                ? isRePair
-                  ? "重新配对中…"
-                  : "配对中…"
-                : bootstrapMethod === "manual_command"
-                  ? "生成单行配对命令"
-                  : isRePair
-                    ? "确认重新配对"
-                    : "开始配对"}
-            </Button>
-          </div>
         </form>
       )}
     </Modal>

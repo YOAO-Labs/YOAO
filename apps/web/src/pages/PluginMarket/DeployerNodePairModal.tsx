@@ -1,12 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  KeyRound,
-  RefreshCw,
-  ShieldAlert,
-} from "lucide-react";
 
 import {
   adminPluginDeploymentsApi,
@@ -18,6 +10,7 @@ import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
 import {
@@ -178,6 +171,7 @@ export function DeployerNodePairModal({
     }
   };
 
+  const formId = `${idPrefix}-form`;
   const depInputId = `${idPrefix}-deployment`;
   const depHintId = `${idPrefix}-deployment-hint`;
   const depErrId = `${idPrefix}-deployment-err`;
@@ -186,6 +180,63 @@ export function DeployerNodePairModal({
   const apiUrlId = `${idPrefix}-api-url`;
   const portsId = `${idPrefix}-ports`;
   const imageHostsId = `${idPrefix}-image-hosts`;
+
+  const modalFooter = issued ? (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {verifiedNode && (
+        <Button
+          type="button"
+          size="sm"
+          variant="default"
+          onClick={() => onOpenDetail(verifiedNode, true)}
+        >
+          运行首次自检
+        </Button>
+      )}
+      {verifiedNode && returnFlowAction && (
+        <Button
+          type="button"
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            onClose();
+            returnFlowAction.onReturn();
+          }}
+        >
+          {returnFlowAction.label}
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        variant={verifiedNode && returnFlowAction ? "default" : "primary"}
+        onClick={onClose}
+      >
+        我已保存凭据，完成
+      </Button>
+    </div>
+  ) : (
+    <div className="flex items-center justify-end gap-2">
+      <Button type="button" size="sm" variant="default" disabled={submitting} onClick={onClose}>
+        取消
+      </Button>
+      {rotationUnconfirmed && ledgerMatch ? (
+        <Button type="button" size="sm" variant="primary" onClick={() => onOpenDetail(ledgerMatch)}>
+          查看节点
+        </Button>
+      ) : (
+        <Button type="submit" form={formId} size="sm" variant="primary" disabled={!canSubmit}>
+          {submitting
+            ? isRotate
+              ? "轮换中…"
+              : "签发中…"
+            : isRotate
+              ? "确认轮换凭据"
+              : "登记并签发凭据"}
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <Modal
@@ -201,6 +252,7 @@ export function DeployerNodePairModal({
             : "配对新部署器"
       }
       width={660}
+      footer={modalFooter}
     >
       {issued ? (
         <div className="flex flex-col gap-4">
@@ -209,7 +261,7 @@ export function DeployerNodePairModal({
             className="flex flex-col gap-2 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
           >
             <div className="flex items-center gap-1.5 font-medium">
-              <KeyRound size={14} className="shrink-0" aria-hidden="true" />
+              <Icon name="keyRound" size={14} className="shrink-0" />
               <span>独立凭据仅本次展示，关闭弹窗后无法再次查看</span>
             </div>
             <p className="m-0 text-foreground">
@@ -228,7 +280,7 @@ export function DeployerNodePairModal({
               </code>
               <CopyValueButton value={issued.token} label="复制一次性独立凭据" />
             </div>
-            <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-background px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
+            <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
               <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-xs text-muted-foreground">
                 {buildTokenFileInstallHint()}
               </code>
@@ -246,6 +298,8 @@ export function DeployerNodePairModal({
                   type="button"
                   size="xs"
                   variant={cmdMode === "script" ? "default" : "ghost"}
+                  aria-pressed={cmdMode === "script"}
+                  className="toggle-on:bg-selected toggle-on:text-foreground"
                   onClick={() => setCmdMode("script")}
                 >
                   一键引导脚本
@@ -254,6 +308,8 @@ export function DeployerNodePairModal({
                   type="button"
                   size="xs"
                   variant={cmdMode === "runner" ? "default" : "ghost"}
+                  aria-pressed={cmdMode === "runner"}
+                  className="toggle-on:bg-selected toggle-on:text-foreground"
                   onClick={() => setCmdMode("runner")}
                 >
                   手动 Runner 命令
@@ -261,7 +317,7 @@ export function DeployerNodePairModal({
               </div>
             </div>
 
-            <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-background px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
+            <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
               <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
                 {bootstrapCmd ?? invalidBootstrapMessage}
               </code>
@@ -274,7 +330,7 @@ export function DeployerNodePairModal({
               aria-expanded={advancedOpen}
               className="inline-flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground"
             >
-              {advancedOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <Icon name={advancedOpen ? "chevDown" : "chevRight"} size={14} />
               <span>调整端口池、镜像白名单与平台 API 地址</span>
             </button>
 
@@ -321,11 +377,7 @@ export function DeployerNodePairModal({
             <div className="flex items-center gap-2">
               {verifiedNode ? (
                 <>
-                  <CheckCircle2
-                    size={15}
-                    className="shrink-0 text-status-positive"
-                    aria-hidden="true"
-                  />
+                  <Icon name="checkCircle" size={15} className="shrink-0 text-status-positive" />
                   <Badge variant="success" dot>
                     已收到新凭据心跳
                   </Badge>
@@ -346,51 +398,22 @@ export function DeployerNodePairModal({
               )}
             </div>
             <Button type="button" size="xs" variant="ghost" onClick={onRefresh}>
-              <RefreshCw size={12} aria-hidden="true" />
+              <Icon name="refresh" size={12} />
               立即检测
-            </Button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
-            {verifiedNode && (
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                onClick={() => onOpenDetail(verifiedNode, true)}
-              >
-                运行首次自检
-              </Button>
-            )}
-            {verifiedNode && returnFlowAction && (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() => {
-                  onClose();
-                  returnFlowAction.onReturn();
-                }}
-              >
-                {returnFlowAction.label}
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant={verifiedNode && returnFlowAction ? "default" : "primary"}
-              onClick={onClose}
-            >
-              我已保存凭据，完成
             </Button>
           </div>
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4" noValidate>
+        <form
+          id={formId}
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex flex-col gap-4"
+          noValidate
+        >
           {isRotate ? (
             <div className="flex flex-col gap-1.5 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-foreground">
               <div className="flex items-center gap-1.5 font-medium text-status-caution">
-                <ShieldAlert size={14} className="shrink-0" aria-hidden="true" />
+                <Icon name="shieldAlert" size={14} className="shrink-0" />
                 <span>轮换凭据将立即使当前独立 Token 失效</span>
               </div>
               <p className="m-0 text-muted-foreground">
@@ -538,38 +561,6 @@ export function DeployerNodePairModal({
               {submitError}
             </div>
           )}
-
-          <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={submitting}
-              onClick={onClose}
-            >
-              取消
-            </Button>
-            {rotationUnconfirmed && ledgerMatch ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() => onOpenDetail(ledgerMatch)}
-              >
-                查看节点
-              </Button>
-            ) : (
-              <Button type="submit" size="sm" variant="primary" disabled={!canSubmit}>
-                {submitting
-                  ? isRotate
-                    ? "轮换中…"
-                    : "签发中…"
-                  : isRotate
-                    ? "确认轮换凭据"
-                    : "登记并签发凭据"}
-              </Button>
-            )}
-          </div>
         </form>
       )}
     </Modal>

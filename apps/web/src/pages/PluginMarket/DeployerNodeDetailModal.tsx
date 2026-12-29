@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import {
-  CheckCircle2,
-  ExternalLink,
-  KeyRound,
-  ShieldAlert,
-  ShieldCheck,
-  Unlink,
-} from "lucide-react";
 
 import {
   adminPluginDeploymentsApi,
@@ -16,6 +8,7 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
 
@@ -82,7 +75,57 @@ export function DeployerNodeDetailModal({
   const visibleReport = report && report.deployment === node.deployment ? report : null;
 
   return (
-    <Modal open onClose={onClose} title={`部署器详情 · ${node.deployment}`} width={740}>
+    <Modal
+      open
+      onClose={onClose}
+      title={`部署器详情 · ${node.deployment}`}
+      width={740}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              onClick={() => onViewNodeJobs(node.deployment)}
+            >
+              查看该节点任务
+            </Button>
+            {credentialsReady && node.canRotateCredential && (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={() => {
+                  onClose();
+                  onRotate(node);
+                }}
+              >
+                <Icon name="keyRound" size={14} />
+                轮换凭据
+              </Button>
+            )}
+            {credentialsReady && node.canRevokeCredential && (
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  onClose();
+                  onRevoke(node);
+                }}
+              >
+                <Icon name="unlink" size={14} />
+                吊销凭据
+              </Button>
+            )}
+          </div>
+          <Button type="button" size="sm" variant="default" onClick={onClose}>
+            关闭
+          </Button>
+        </div>
+      }
+    >
       <div className="flex flex-col gap-4 text-sm">
         {issue && (
           <div
@@ -205,7 +248,7 @@ export function DeployerNodeDetailModal({
               className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
             >
               <span>查看性能监控</span>
-              <ExternalLink size={12} aria-hidden="true" />
+              <Icon name="externalLink" size={12} />
             </Link>
           </div>
           {hb ? (
@@ -305,7 +348,7 @@ export function DeployerNodeDetailModal({
               disabled={!canRunCheck || checking}
               onClick={() => void handleRunCheck()}
             >
-              <ShieldCheck size={12} aria-hidden="true" />
+              <Icon name="shieldCheck" size={12} />
               {checking ? "自检中…" : "运行自检"}
             </Button>
           </div>
@@ -343,18 +386,18 @@ export function DeployerNodeDetailModal({
                 {visibleReport.checks.map((item) => (
                   <li key={item.key} className="flex items-start gap-2">
                     {item.status === "ok" ? (
-                      <CheckCircle2
+                      <Icon
+                        name="checkCircle"
                         size={14}
                         className="mt-0.5 shrink-0 text-status-positive"
-                        aria-hidden="true"
                       />
                     ) : (
-                      <ShieldAlert
+                      <Icon
+                        name="shieldAlert"
                         size={14}
                         className={`mt-0.5 shrink-0 ${
                           item.status === "warn" ? "text-status-caution" : "text-status-danger"
                         }`}
-                        aria-hidden="true"
                       />
                     )}
                     <div className="min-w-0 flex-1">
@@ -378,7 +421,7 @@ export function DeployerNodeDetailModal({
                       label="复制 GPU Arbiter 配置 JSON"
                     />
                   </div>
-                  <code className="block max-h-24 overflow-y-auto rounded bg-secondary px-2 py-1.5 font-mono text-xs break-all text-foreground">
+                  <code className="block max-h-24 overflow-y-auto overscroll-contain rounded-md bg-secondary px-2 py-1.5 font-mono text-xs break-all text-foreground">
                     {visibleReport.suggested_gpu_arbiter_resources_json}
                   </code>
                 </div>
@@ -391,7 +434,7 @@ export function DeployerNodeDetailModal({
           )}
         </section>
 
-        <section className="flex flex-col gap-2 border-b border-border pb-4">
+        <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="m-0 text-sm font-semibold text-foreground">接入命令（不重新发证）</h2>
             <div className="flex items-center gap-1">
@@ -399,6 +442,8 @@ export function DeployerNodeDetailModal({
                 type="button"
                 size="xs"
                 variant={cmdMode === "script" ? "default" : "ghost"}
+                aria-pressed={cmdMode === "script"}
+                className="toggle-on:bg-selected toggle-on:text-foreground"
                 onClick={() => setCmdMode("script")}
               >
                 一键引导脚本
@@ -407,6 +452,8 @@ export function DeployerNodeDetailModal({
                 type="button"
                 size="xs"
                 variant={cmdMode === "runner" ? "default" : "ghost"}
+                aria-pressed={cmdMode === "runner"}
+                className="toggle-on:bg-selected toggle-on:text-foreground"
                 onClick={() => setCmdMode("runner")}
               >
                 手动 Runner 命令
@@ -426,50 +473,6 @@ export function DeployerNodeDetailModal({
               "若已遗失一次性 Token，请点击下方「轮换凭据」。"}
           </p>
         </section>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              onClick={() => onViewNodeJobs(node.deployment)}
-            >
-              查看该节点任务
-            </Button>
-            {credentialsReady && node.canRotateCredential && (
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                onClick={() => {
-                  onClose();
-                  onRotate(node);
-                }}
-              >
-                <KeyRound size={14} aria-hidden="true" />
-                轮换凭据
-              </Button>
-            )}
-            {credentialsReady && node.canRevokeCredential && (
-              <Button
-                type="button"
-                size="sm"
-                variant="danger"
-                onClick={() => {
-                  onClose();
-                  onRevoke(node);
-                }}
-              >
-                <Unlink size={14} aria-hidden="true" />
-                吊销凭据
-              </Button>
-            )}
-          </div>
-          <Button type="button" size="sm" variant="default" onClick={onClose}>
-            关闭
-          </Button>
-        </div>
       </div>
     </Modal>
   );

@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 
 import {
   adminPluginDeploymentsApi,
@@ -10,9 +9,13 @@ import {
   type PluginDeployJobOut,
   type PluginDeployJobSummaryOut,
 } from "@/api/adminPluginDeployments";
+import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
-import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Switch } from "@/components/shadcn/ui/switch";
 import {
   Table,
   TableBody,
@@ -23,6 +26,8 @@ import {
 } from "@/components/shadcn/ui/table";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
+import { listStyles } from "@/components/ui/listStyles";
 
 import { formatExactTimestamp, formatRelativeTimestamp } from "./deployerBootstrap";
 import {
@@ -66,7 +71,17 @@ const STATUS_BADGE: Record<
   interrupted: { label: "中断", variant: "warning" },
 };
 
+const JOB_STATUS_FILTER_OPTIONS: FilterComboboxOption[] = [
+  { value: "__all__", label: "全部状态" },
+  { value: "queued", label: "排队中" },
+  { value: "running", label: "执行中" },
+  { value: "succeeded", label: "成功" },
+  { value: "failed", label: "失败" },
+  { value: "interrupted", label: "中断" },
+];
+
 export interface DeployerJobsSectionProps {
+  toolbarStart?: ReactNode;
   deploymentFilter: string;
   statusFilter: PluginDeployJobOut["status"] | "";
   requiresInspectionOnly: boolean;
@@ -93,6 +108,7 @@ export function DeployerJobsSection(props: DeployerJobsSectionProps): ReactNode 
 }
 
 function FilteredDeployJobs({
+  toolbarStart,
   deploymentFilter,
   statusFilter,
   requiresInspectionOnly,
@@ -107,6 +123,7 @@ function FilteredDeployJobs({
   const [cursors, setCursors] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = useState<DeployJobDeleteTarget | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const params = {
     deployment: deploymentFilter || undefined,
@@ -160,7 +177,7 @@ function FilteredDeployJobs({
     });
   };
 
-  const deploymentOptions = useMemo(() => {
+  const deploymentOptions = useMemo<FilterComboboxOption[]>(() => {
     const set = new Set<string>(availableDeployments);
     if (deploymentFilter) set.add(deploymentFilter);
     return [
@@ -171,82 +188,90 @@ function FilteredDeployJobs({
     ];
   }, [availableDeployments, deploymentFilter]);
 
+  const activeFilterCount =
+    Number(Boolean(deploymentFilter)) +
+    Number(Boolean(statusFilter)) +
+    Number(requiresInspectionOnly);
+
+  const clearAllFilters = () =>
+    onChangeFilters({
+      deployment: "",
+      status: "",
+      requiresInspection: false,
+      catalogId: "",
+    });
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            label="按部署节点筛选"
-            className="w-44"
-            value={deploymentFilter || "__all__"}
-            onValueChange={(next) =>
-              onChangeFilters({ deployment: next === "__all__" ? "" : next })
-            }
-            items={deploymentOptions}
-          />
-          <Select
-            label="按任务状态筛选"
-            className="w-36"
-            value={statusFilter || "__all__"}
-            onValueChange={(next) =>
-              onChangeFilters({
-                status: next === "__all__" ? "" : (next as PluginDeployJobOut["status"]),
-              })
-            }
-            items={[
-              { value: "__all__", label: "全部状态" },
-              { value: "queued", label: "排队中" },
-              { value: "running", label: "执行中" },
-              { value: "succeeded", label: "成功" },
-              { value: "failed", label: "失败" },
-              { value: "interrupted", label: "中断" },
-            ]}
-          />
-          <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1.5 px-2 text-xs text-foreground">
-            <Checkbox
-              checked={requiresInspectionOnly}
-              onCheckedChange={(checked) =>
-                onChangeFilters({ requiresInspection: Boolean(checked) })
-              }
-            />
-            <span>仅看待核查</span>
-          </label>
-          {catalogIdFilter && (
-            <Badge variant="outline">
-              插件：<span className="font-mono">{catalogIdFilter}</span>
-              <button
-                type="button"
-                className="ml-1 text-muted-foreground hover:text-foreground"
-                aria-label={`清除插件筛选 ${catalogIdFilter}`}
-                onClick={() => onChangeFilters({ catalogId: "" })}
-              >
-                ×
-              </button>
-            </Badge>
-          )}
-          {hasFilters && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                onChangeFilters({
-                  deployment: "",
-                  status: "",
-                  requiresInspection: false,
-                  catalogId: "",
-                })
-              }
-            >
-              清除筛选
-            </Button>
-          )}
-        </div>
+        {toolbarStart ? <div className="max-w-full overflow-x-auto">{toolbarStart}</div> : <div />}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-sans text-xs tabular-nums text-muted-foreground">
-            {total != null ? `共 ${total} 条` : null}
-          </span>
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          {total != null && (
+            <span className="font-sans text-xs tabular-nums text-muted-foreground">
+              共 {total} 条
+            </span>
+          )}
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={<FilterTrigger count={activeFilterCount} />}
+            title="筛选部署任务"
+            className="w-72"
+            footer={
+              hasFilters ? (
+                <div className="flex justify-end">
+                  <Button type="button" size="sm" variant="ghost" onClick={clearAllFilters}>
+                    清除筛选
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
+            <div className="flex flex-col gap-3">
+              <FilterCombobox
+                label="部署节点"
+                placeholder="全部部署节点"
+                options={deploymentOptions}
+                value={deploymentFilter || "__all__"}
+                emptyValue="__all__"
+                onValueChange={(next) =>
+                  onChangeFilters({ deployment: !next || next === "__all__" ? "" : next })
+                }
+                className="w-full"
+              />
+              <FilterCombobox
+                label="任务状态"
+                placeholder="全部状态"
+                options={JOB_STATUS_FILTER_OPTIONS}
+                value={statusFilter || "__all__"}
+                emptyValue="__all__"
+                onValueChange={(next) =>
+                  onChangeFilters({
+                    status:
+                      !next || next === "__all__" ? "" : (next as PluginDeployJobOut["status"]),
+                  })
+                }
+                className="w-full"
+              />
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <label
+                  htmlFor="deployer-jobs-inspection-only"
+                  className="cursor-pointer text-xs font-medium text-foreground"
+                >
+                  仅看待核查
+                </label>
+                <Switch
+                  id="deployer-jobs-inspection-only"
+                  size="sm"
+                  checked={requiresInspectionOnly}
+                  onCheckedChange={(checked) =>
+                    onChangeFilters({ requiresInspection: Boolean(checked) })
+                  }
+                />
+              </div>
+            </div>
+          </FilterPanel>
           <Button
             type="button"
             size="sm"
@@ -254,12 +279,50 @@ function FilteredDeployJobs({
             disabled={selectedDeletableItems.length === 0 || jobsQ.isError}
             onClick={confirmPrune}
           >
-            <Trash2 size={14} aria-hidden="true" />
+            <Icon name="trash" size={14} />
             清理已选记录
             {selectedDeletableItems.length > 0 ? ` (${selectedDeletableItems.length})` : ""}
           </Button>
         </div>
       </div>
+
+      {hasFilters && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {deploymentFilter && (
+            <ActiveFilterChip
+              label="部署节点"
+              value={deploymentFilter}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => onChangeFilters({ deployment: "" })}
+            />
+          )}
+          {statusFilter && (
+            <ActiveFilterChip
+              label="状态"
+              value={STATUS_BADGE[statusFilter].label}
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => onChangeFilters({ status: "" })}
+            />
+          )}
+          {requiresInspectionOnly && (
+            <ActiveFilterChip
+              label="核查"
+              value="仅看待核查"
+              onRemove={() => onChangeFilters({ requiresInspection: false })}
+            />
+          )}
+          {catalogIdFilter && (
+            <ActiveFilterChip
+              label="插件"
+              value={catalogIdFilter}
+              onRemove={() => onChangeFilters({ catalogId: "" })}
+            />
+          )}
+          <Button type="button" size="xs" variant="ghost" onClick={clearAllFilters}>
+            清除筛选
+          </Button>
+        </div>
+      )}
 
       {jobsQ.isError && (
         <div
@@ -279,17 +342,22 @@ function FilteredDeployJobs({
       {jobsQ.isPending && items.length === 0 ? (
         <div
           role="status"
-          className="flex items-center justify-center gap-2 py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+          className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
         >
           <Spinner className="size-4" />
           正在加载部署任务…
         </div>
       ) : !jobsQ.data ? null : items.length === 0 && cursors.length > 0 ? (
-        <p className="m-0 py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+        <p className="m-0 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           本页已无任务记录，请返回上一页。
         </p>
       ) : items.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 border-t border-border py-(--sc-pad-empty-y) text-center">
+        <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+          <Icon
+            name={hasFilters ? "search" : "history"}
+            size={22}
+            className="text-muted-foreground"
+          />
           <p className="m-0 text-sm font-medium text-foreground">
             {hasFilters ? "当前筛选条件下没有匹配的部署任务" : "暂无部署任务记录"}
           </p>
@@ -298,155 +366,151 @@ function FilteredDeployJobs({
               ? "可清除筛选条件查看全部节点的部署、构建与运维记录。"
               : "容器部署、镜像构建、升级和宿主机运维任务会集中记录在此处。"}
           </p>
+          {hasFilters && (
+            <Button type="button" size="sm" variant="default" onClick={clearAllFilters}>
+              清除筛选
+            </Button>
+          )}
         </div>
       ) : (
-        <>
-          <div className="w-full overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-9">
+        <Table containerClassName={listStyles.surface}>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-9">
+                <Checkbox
+                  aria-label="全选本页可清理记录"
+                  checked={allPageDeletableSelected}
+                  disabled={deletableOnPage.length === 0 || jobsQ.isError}
+                  onCheckedChange={(checked) => toggleSelectAllOnPage(Boolean(checked))}
+                />
+              </TableHead>
+              <TableHead>任务与目标</TableHead>
+              <TableHead>所属节点</TableHead>
+              <TableHead>状态与阶段</TableHead>
+              <TableHead>更新时间</TableHead>
+              <TableHead className="text-right">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((job) => {
+              const statusMeta = STATUS_BADGE[job.status];
+              const inspection = deployJobInspection(job, deployerStatus);
+              const canDelete = canDeleteDeployJob(job);
+              const targetName =
+                typeof job.request_summary?.name === "string" && job.request_summary.name
+                  ? job.request_summary.name
+                  : job.catalog_id || job.plugin_id || job.id.slice(0, 8);
+              return (
+                <TableRow key={job.id}>
+                  <TableCell>
                     <Checkbox
-                      aria-label="全选本页可清理记录"
-                      checked={allPageDeletableSelected}
-                      disabled={deletableOnPage.length === 0 || jobsQ.isError}
-                      onCheckedChange={(checked) => toggleSelectAllOnPage(Boolean(checked))}
+                      aria-label={`选择任务 ${job.id.slice(0, 8)}`}
+                      checked={canDelete && selectedIds.has(job.id)}
+                      disabled={!canDelete || jobsQ.isError}
+                      onCheckedChange={(checked) => toggleSelectOne(job.id, Boolean(checked))}
                     />
-                  </TableHead>
-                  <TableHead>任务与目标</TableHead>
-                  <TableHead>所属节点</TableHead>
-                  <TableHead>状态与阶段</TableHead>
-                  <TableHead>更新时间</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((job) => {
-                  const statusMeta = STATUS_BADGE[job.status];
-                  const inspection = deployJobInspection(job, deployerStatus);
-                  const canDelete = canDeleteDeployJob(job);
-                  const targetName =
-                    typeof job.request_summary?.name === "string" && job.request_summary.name
-                      ? job.request_summary.name
-                      : job.catalog_id || job.plugin_id || job.id.slice(0, 8);
-                  return (
-                    <TableRow key={job.id}>
-                      <TableCell>
-                        <Checkbox
-                          aria-label={`选择任务 ${job.id.slice(0, 8)}`}
-                          checked={canDelete && selectedIds.has(job.id)}
-                          disabled={!canDelete || jobsQ.isError}
-                          onCheckedChange={(checked) => toggleSelectOne(job.id, Boolean(checked))}
-                        />
-                      </TableCell>
-                      <TableCell className="min-w-0 max-w-xs">
-                        <div className="flex flex-col gap-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-foreground">
-                              {ACTION_LABELS[job.action] ?? job.action}
-                            </span>
-                            <span className="truncate font-mono text-xs text-muted-foreground">
-                              {targetName}
-                            </span>
-                          </div>
-                          {inspection ? (
-                            <span className="text-xs text-status-danger">
-                              {inspection.description}
-                            </span>
-                          ) : job.error ? (
-                            <span className="truncate text-xs text-status-danger" title={job.error}>
-                              {job.error}
-                            </span>
-                          ) : (
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {job.id.slice(0, 8)}
-                              {job.catalog_id ? ` · ${job.catalog_id}` : ""}
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="font-mono text-xs text-foreground">{job.deployment}</span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant={statusMeta.variant} dot>
-                            {statusMeta.label}
-                          </Badge>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {job.phase}
-                          </span>
-                          {inspection && <Badge variant="danger">{inspection.label}</Badge>}
-                        </div>
-                      </TableCell>
-                      <TableCell
-                        className="whitespace-nowrap font-sans text-xs tabular-nums text-muted-foreground"
-                        title={formatExactTimestamp(job.updated_at)}
+                  </TableCell>
+                  <TableCell className="min-w-0 max-w-xs">
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-foreground">
+                          {ACTION_LABELS[job.action] ?? job.action}
+                        </span>
+                        <span className="truncate font-mono text-xs text-muted-foreground">
+                          {targetName}
+                        </span>
+                      </div>
+                      {inspection ? (
+                        <span className="text-xs text-status-danger">{inspection.description}</span>
+                      ) : job.error ? (
+                        <span className="truncate text-xs text-status-danger" title={job.error}>
+                          {job.error}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {job.id.slice(0, 8)}
+                          {job.catalog_id ? ` · ${job.catalog_id}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <span className="font-mono text-xs text-foreground">{job.deployment}</span>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={statusMeta.variant} dot>
+                        {statusMeta.label}
+                      </Badge>
+                      <span className="font-mono text-xs text-muted-foreground">{job.phase}</span>
+                      {inspection && <Badge variant="danger">{inspection.label}</Badge>}
+                    </div>
+                  </TableCell>
+                  <TableCell
+                    className="whitespace-nowrap font-sans text-xs tabular-nums text-muted-foreground"
+                    title={formatExactTimestamp(job.updated_at)}
+                  >
+                    {formatRelativeTimestamp(job.updated_at)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      {inspection?.actionType === "acknowledge" && inspection.canAcknowledge && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="primary"
+                          disabled={acknowledge.isPending || jobsQ.isError}
+                          onClick={() => acknowledge.mutate(job.id)}
+                        >
+                          {acknowledge.isPending && acknowledge.variables === job.id
+                            ? "提交中…"
+                            : "已核实，解除锁定"}
+                        </Button>
+                      )}
+                      {inspection?.installationUrl && (
+                        <Link
+                          to={inspection.installationUrl}
+                          className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded-md px-2 text-xs font-medium text-primary hover:underline"
+                        >
+                          前往实例治理
+                        </Link>
+                      )}
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() =>
+                          onOpenJob(
+                            job.id,
+                            `${ACTION_LABELS[job.action] ?? job.action} · ${job.deployment}`,
+                          )
+                        }
                       >
-                        {formatRelativeTimestamp(job.updated_at)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {inspection?.actionType === "acknowledge" &&
-                            inspection.canAcknowledge && (
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="primary"
-                                disabled={acknowledge.isPending || jobsQ.isError}
-                                onClick={() => acknowledge.mutate(job.id)}
-                              >
-                                {acknowledge.isPending && acknowledge.variables === job.id
-                                  ? "提交中…"
-                                  : "已核实，解除锁定"}
-                              </Button>
-                            )}
-                          {inspection?.installationUrl && (
-                            <Link
-                              to={inspection.installationUrl}
-                              className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded-md px-2 text-xs font-medium text-primary hover:underline"
-                            >
-                              前往实例治理
-                            </Link>
-                          )}
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            onClick={() =>
-                              onOpenJob(
-                                job.id,
-                                `${ACTION_LABELS[job.action] ?? job.action} · ${job.deployment}`,
-                              )
-                            }
-                          >
-                            查看日志
-                          </Button>
-                          {canDelete && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              aria-label={`删除任务 ${job.id.slice(0, 8)}`}
-                              disabled={jobsQ.isError}
-                              onClick={() => setDeleteTarget(job)}
-                            >
-                              删除
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        </>
+                        查看日志
+                      </Button>
+                      {canDelete && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          aria-label={`删除任务 ${job.id.slice(0, 8)}`}
+                          disabled={jobsQ.isError}
+                          onClick={() => setDeleteTarget(job)}
+                        >
+                          删除
+                        </Button>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       )}
 
       {(cursors.length > 0 || items.length > 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="font-sans tabular-nums">
             第 {cursors.length + 1} 页{jobsQ.data ? ` · 本页 ${items.length} 条` : ""}
           </span>
@@ -461,7 +525,7 @@ function FilteredDeployJobs({
                 setCursors(cursors.slice(0, -1));
               }}
             >
-              <ChevronLeft size={14} aria-hidden="true" />
+              <Icon name="chevLeft" size={14} />
               上一页
             </Button>
             <Button
@@ -477,7 +541,7 @@ function FilteredDeployJobs({
               }}
             >
               下一页
-              <ChevronRight size={14} aria-hidden="true" />
+              <Icon name="chevRight" size={14} />
             </Button>
           </div>
         </div>

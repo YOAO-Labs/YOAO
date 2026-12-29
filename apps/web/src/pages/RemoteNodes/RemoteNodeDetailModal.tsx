@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, KeyRound, ShieldAlert, Unlink } from "lucide-react";
 
 import {
   adminRemoteNodeDetailQueryKey,
@@ -13,6 +12,7 @@ import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
 import {
@@ -116,6 +116,59 @@ export function RemoteNodeDetailModal({
     }
   };
 
+  const modalFooter =
+    !node && !detailQ.isError ? undefined : !node ? (
+      <div className="flex justify-end gap-2">
+        {!missing && (
+          <Button type="button" size="sm" variant="primary" onClick={() => void detailQ.refetch()}>
+            重试
+          </Button>
+        )}
+        <Button type="button" size="sm" variant="default" onClick={onClose}>
+          返回列表
+        </Button>
+      </div>
+    ) : (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {(node.status === "paired" ||
+            (node.status === "pending_pair" && node.pairing_command)) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={submitting}
+              onClick={() => {
+                onClose();
+                onRequestRePair(node);
+              }}
+            >
+              <Icon name="keyRound" size={14} />
+              重新配对
+            </Button>
+          )}
+          {(node.status === "paired" || node.status === "pending_pair") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="danger"
+              disabled={submitting}
+              onClick={() => {
+                onClose();
+                onRequestUnpair(node);
+              }}
+            >
+              <Icon name="unlink" size={14} />
+              解绑节点
+            </Button>
+          )}
+        </div>
+        <Button type="button" size="sm" variant="default" disabled={submitting} onClick={onClose}>
+          关闭
+        </Button>
+      </div>
+    );
+
   return (
     <Modal
       open
@@ -124,6 +177,7 @@ export function RemoteNodeDetailModal({
       }}
       title={node ? `远端节点详情 · ${node.name}` : "远端节点详情"}
       width={700}
+      footer={modalFooter}
     >
       {!node && !detailQ.isError ? (
         <div
@@ -134,26 +188,9 @@ export function RemoteNodeDetailModal({
           正在读取节点详情…
         </div>
       ) : !node ? (
-        <div className="flex flex-col gap-3 text-sm">
-          <p role="alert" className="m-0 text-muted-foreground">
-            {missing ? "未找到该远端节点记录。" : "读取节点详情失败，请重试。"}
-          </p>
-          <div className="flex justify-end gap-2">
-            {!missing && (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() => void detailQ.refetch()}
-              >
-                重试
-              </Button>
-            )}
-            <Button type="button" size="sm" variant="default" onClick={onClose}>
-              返回列表
-            </Button>
-          </div>
-        </div>
+        <p role="alert" className="m-0 text-sm text-muted-foreground">
+          {missing ? "未找到该远端节点记录。" : "读取节点详情失败，请重试。"}
+        </p>
       ) : (
         <div className="flex flex-col gap-4 text-sm">
           {node.status === "fingerprint_mismatch" && (
@@ -162,7 +199,7 @@ export function RemoteNodeDetailModal({
               className="flex flex-col gap-2 rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs"
             >
               <div className="flex items-center gap-1.5 font-medium text-status-danger">
-                <ShieldAlert size={14} className="shrink-0" aria-hidden="true" />
+                <Icon name="shieldAlert" size={14} className="shrink-0" />
                 <span>远端主机 SSH 指纹已变化，新任务派发已暂停</span>
               </div>
               <div className="flex flex-col gap-1 font-mono">
@@ -231,7 +268,7 @@ export function RemoteNodeDetailModal({
                       disabled={submitting}
                       onClick={() => void handleConfirm("pair")}
                     >
-                      <Check size={12} aria-hidden="true" />
+                      <Icon name="check" size={12} />
                       {submitting ? "验证中…" : "已执行，验证连接"}
                     </Button>
                   </div>
@@ -304,7 +341,7 @@ export function RemoteNodeDetailModal({
             </section>
           )}
 
-          <section className="flex flex-col gap-2 border-b border-border pb-4">
+          <section className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="m-0 text-sm font-semibold text-foreground">节点连接与信任信息</h2>
               <div className="flex items-center gap-2">
@@ -318,7 +355,7 @@ export function RemoteNodeDetailModal({
                   className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
                 >
                   <span>性能监控</span>
-                  <ExternalLink size={12} aria-hidden="true" />
+                  <Icon name="externalLink" size={12} />
                 </Link>
               </div>
             </div>
@@ -370,51 +407,6 @@ export function RemoteNodeDetailModal({
               </div>
             </dl>
           </section>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              {(node.status === "paired" ||
-                (node.status === "pending_pair" && node.pairing_command)) && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  disabled={submitting}
-                  onClick={() => {
-                    onClose();
-                    onRequestRePair(node);
-                  }}
-                >
-                  <KeyRound size={14} aria-hidden="true" />
-                  重新配对
-                </Button>
-              )}
-              {(node.status === "paired" || node.status === "pending_pair") && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="danger"
-                  disabled={submitting}
-                  onClick={() => {
-                    onClose();
-                    onRequestUnpair(node);
-                  }}
-                >
-                  <Unlink size={14} aria-hidden="true" />
-                  解绑节点
-                </Button>
-              )}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={submitting}
-              onClick={onClose}
-            >
-              关闭
-            </Button>
-          </div>
         </div>
       )}
     </Modal>
