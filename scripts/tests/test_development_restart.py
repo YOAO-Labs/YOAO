@@ -194,6 +194,18 @@ class DevelopmentRestartTests(unittest.TestCase):
             list(m.WORKERS),
         )
 
+    def test_custom_compose_project_accepted_when_explicitly_configured(self):
+        for container in self.containers:
+            container["Config"]["Labels"]["com.docker.compose.project"] = (
+                "yoao-development"
+            )
+        with self.assertRaises(RuntimeError):
+            m.validate(self.containers, self.root)
+        self.assertEqual(
+            m.validate(self.containers, self.root, compose_project="yoao-development"),
+            list(m.WORKERS),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

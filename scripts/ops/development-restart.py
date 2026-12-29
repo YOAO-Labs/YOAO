@@ -73,7 +73,13 @@ def docker(*args, timeout=30, env=None):
     return command("docker", "--context", "default", *args, timeout=timeout, env=env)
 
 
-def validate(containers, project_dir, *, allowed_config_files=None):
+def validate(
+    containers,
+    project_dir,
+    *,
+    allowed_config_files=None,
+    compose_project="ai-annotation-platform",
+):
     allowed = {
         str(project_dir / "docker-compose.yml"),
         str(
@@ -97,7 +103,7 @@ def validate(containers, project_dir, *, allowed_config_files=None):
             if f
         ]
         if (
-            labels.get("com.docker.compose.project") != "ai-annotation-platform"
+            labels.get("com.docker.compose.project") != compose_project
             or labels.get("com.docker.compose.project.working_dir") != str(project_dir)
             or labels.get("com.docker.compose.oneoff", "").lower() != "false"
             or str(project_dir / "docker-compose.yml") not in files
@@ -272,8 +278,8 @@ def _restart_host_services_in_order(
 
 
 def _recreate_worker_groups(manifest: guard.DeploymentManifest) -> None:
-    """Recreate ONLY registered worker compose groups (never minio/postgres/redis/plugins)."""
-    forbidden = set(guard.BASE_INFRA_SERVICES) | set(guard.OPTIONAL_INFRA_SERVICES)
+    """Recreate ONLY registered worker compose groups (never rustfs/minio/postgres/redis/plugins)."""
+    forbidden = set(guard.ALL_BASE_INFRA_SERVICES) | set(guard.OPTIONAL_INFRA_SERVICES)
     for group in manifest.compose_groups:
         if not group.recreate_on_storage_repair:
             continue
@@ -321,6 +327,7 @@ def _wait_for_workers_healthy(
             containers,
             manifest.project_dir.resolve(),
             allowed_config_files=manifest.all_registered_compose_files,
+            compose_project=manifest.compose_project,
         )
         id_set = set(worker_ids)
         worker_objs = [c for c in containers if c["Id"] in id_set]
@@ -341,7 +348,7 @@ def _ensure_base_infra_restart_policy(manifest: guard.DeploymentManifest) -> lis
     """Update RestartPolicy=unless-stopped in-place on running base infra containers without recreating them."""
     updated: list[str] = []
     containers = _inspect_all_project_containers(manifest.compose_project)
-    targets = set(guard.BASE_INFRA_SERVICES) | set(guard.OPTIONAL_INFRA_SERVICES)
+    targets = set(guard.ALL_BASE_INFRA_SERVICES) | set(guard.OPTIONAL_INFRA_SERVICES)
     for c in containers:
         labels = c.get("Config", {}).get("Labels") or {}
         svc = labels.get("com.docker.compose.service")
@@ -509,7 +516,9 @@ def _install_host_guard(args) -> int:
     workers_override = manifest.storage_guard_dir / "workers-restart.override.yml"
     guard._atomic_write_text(
         workers_override,
-        guard.render_workers_restart_override_yml(),
+        guard.render_workers_restart_override_yml(
+            shared_network=manifest.shared_network
+        ),
         mode=0o644,
     )
 
@@ -678,6 +687,7 @@ def run(args):
             all_containers,
             args.project_dir.resolve(),
             allowed_config_files=allowed_compose_files,
+            compose_project=compose_project,
         )
         print(
             f"Validated {len(workers)} development worker/beat containers; shared services excluded.",

@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-GUARD_VERSION = "2026.12.22.1"
+GUARD_VERSION = "2026.12.29.1"
 
 LEGACY_LOCATION_ID = "4fcc68cb-ce7a-5da2-ab39-143a6de6d0f7"
 
@@ -48,6 +48,7 @@ ALL_MANAGED_WORKERS = (
     RECOVERY_WORKER,
 )
 BASE_INFRA_SERVICES = ("postgres", "redis", "minio")
+ALL_BASE_INFRA_SERVICES = ("postgres", "redis", "minio", "rustfs")
 OPTIONAL_INFRA_SERVICES = ("mailpit",)
 
 API_STORAGE_KEYS = (
@@ -236,6 +237,7 @@ class DeploymentManifest:
     web_base_url: str = "http://127.0.0.1:3000"
     assets_source_base_url: str = "http://127.0.0.1:8767"
     ml_probe: dict[str, Any] | None = None
+    shared_network: str | None = None
 
     @property
     def storage_guard_dir(self) -> Path:
@@ -287,6 +289,7 @@ class DeploymentManifest:
             "web_base_url": self.web_base_url,
             "assets_source_base_url": self.assets_source_base_url,
             "ml_probe": self.ml_probe,
+            **({"shared_network": self.shared_network} if self.shared_network else {}),
         }
 
 
@@ -637,7 +640,21 @@ def load_deployment_manifest(
             raw.get("assets_source_base_url", "http://127.0.0.1:8767")
         ).rstrip("/"),
         ml_probe=raw.get("ml_probe") if isinstance(raw.get("ml_probe"), dict) else None,
+        shared_network=(
+            str(raw["shared_network"]).strip() if raw.get("shared_network") else None
+        ),
     )
+
+
+def manifest_base_infra_services(manifest: DeploymentManifest) -> tuple[str, ...]:
+    """Return expected base infrastructure services (supporting both rustfs and legacy minio)."""
+    infra_group = next((g for g in manifest.compose_groups if g.name == "infra"), None)
+    if infra_group is not None:
+        if "rustfs" in infra_group.services and "minio" not in infra_group.services:
+            return ("postgres", "redis", "rustfs")
+        if "minio" in infra_group.services and "rustfs" not in infra_group.services:
+            return ("postgres", "redis", "minio")
+    return BASE_INFRA_SERVICES
 
 
 def default_deployment_manifest(
@@ -1733,7 +1750,7 @@ def evaluate_compose_and_containers(
         else None
     )
 
-    for infra_svc in BASE_INFRA_SERVICES:
+    for infra_svc in manifest_base_infra_services(manifest):
         matches = by_service.get(infra_svc, [])
         if not matches:
             findings.append(
@@ -2344,7 +2361,7 @@ def _format_env_file(header: str, values: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_workers_restart_override_yml() -> str:
+def render_workers_restart_override_yml(*, shared_network: str | None = None) -> str:
     lines = [
         "# Managed by primary_dev_storage_guard.py — cold-boot auto-restart for primary dev workers.",
         "# GPU inference plugins remain restart: no and are not included here.",
@@ -2353,6 +2370,15 @@ def render_workers_restart_override_yml() -> str:
     for svc in ALL_MANAGED_WORKERS:
         lines.append(f"  {svc}:")
         lines.append('    restart: "unless-stopped"')
+    if shared_network:
+        lines.extend(
+            [
+                "networks:",
+                "  default:",
+                "    external: true",
+                f"    name: {shared_network}",
+            ]
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -2527,7 +2553,7 @@ def publish_storage_config_generation(
 
     _atomic_write_text(
         manifest.storage_guard_dir / "workers-restart.override.yml",
-        render_workers_restart_override_yml(),
+        render_workers_restart_override_yml(shared_network=manifest.shared_network),
         mode=0o644,
     )
 
@@ -2663,7 +2689,7 @@ def ensure_infra_restart_policy_override(infra_yml_path: Path) -> bool:
             if m:
                 svc = m.group(1)
                 if svc in (
-                    *BASE_INFRA_SERVICES,
+                    *ALL_BASE_INFRA_SERVICES,
                     *OPTIONAL_INFRA_SERVICES,
                 ) and not service_has_restart.get(svc):
                     out.append('    restart: "unless-stopped"')
