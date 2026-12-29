@@ -25,7 +25,9 @@ async def test_list_pools_available_returns_all_pools_with_enablement(
     """All pools appear (LEFT JOIN); enablement reflects project_ml_backend_pool rows."""
     user, token = super_admin
     proj = await create_project(db_session, owner_id=user.id)
-    backend1, pool1 = await create_registry_with_pool(db_session, name="bk1")
+    backend1, pool1 = await create_registry_with_pool(
+        db_session, name="bk1", enabled_pool=True
+    )
     backend2, pool2 = await create_registry_with_pool(db_session, name="bk2")
     db_session.add(
         ProjectMLBackendPool(project_id=proj.id, pool_id=pool1.id, enabled=True)
@@ -134,3 +136,39 @@ async def test_disable_pool_clears_enablement(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_isolated_fixture_attaches_only_its_own_plugin(db_session, monkeypatch):
+    from fastapi import HTTPException
+    from app.config import settings
+    from app.api.v1._test_seed import _set_fixture_plugin
+    from app.services.inference_topology_data import InferenceTopologyData
+    from yoao_inference_contract.plugin import plugin_is_active
+    from yoao_inference_contract.plugin_assets import plugin_requires_asset_approval
+
+    backend, _ = await create_registry_with_pool(
+        db_session,
+        name="mock-provider",
+        enabled_pool=True,
+        extra_params={"e2e_mock": True, "ml_storage_host": "fixture.test:9000"},
+    )
+    real, _ = await create_registry_with_pool(db_session, name="other-plugin")
+    monkeypatch.setattr(settings, "e2e_seed_enabled", False)
+    with pytest.raises(HTTPException) as exc:
+        await _set_fixture_plugin(db_session, backend.id, install=True)
+    assert exc.value.status_code == 403
+    monkeypatch.setattr(settings, "e2e_seed_enabled", True)
+    await _set_fixture_plugin(db_session, backend.id, install=True)
+    topology = InferenceTopologyData(db_session)
+    installed = await topology.registry_facts(backend.id)
+    assert plugin_is_active(installed.extra_params)
+    assert not plugin_requires_asset_approval(installed.extra_params)
+    await _set_fixture_plugin(db_session, backend.id, install=False)
+    restored = await topology.registry_facts(backend.id)
+    assert restored.extra_params == {
+        "e2e_mock": True,
+        "ml_storage_host": "fixture.test:9000",
+    }
+    await _set_fixture_plugin(db_session, real.id, install=False)
+    assert plugin_is_active((await topology.registry_facts(real.id)).extra_params)

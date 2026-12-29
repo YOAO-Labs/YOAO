@@ -1,3 +1,5 @@
+from io import BytesIO
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -8,6 +10,7 @@ from uuid import uuid4
 from yoao_media_inputs import contract as c
 from yoao_media_inputs.client import InputClient
 from yoao_media_inputs_runtime.api import install_input_routes
+from yoao_media_inputs_runtime.storage import S3InputStorage
 from input_fixtures import BODY, input_reference, input_request, input_work
 
 TOKEN = "input-owner-test-token-" + "x" * 32
@@ -48,7 +51,9 @@ async def test_http_never_exposes_private_capabilities():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body", [BODY, b"corrupt", BODY[:-1], BODY + b"trailing"])
+@pytest.mark.parametrize(
+    "body", [BODY, b"!" * len(BODY), BODY[:-1], BODY + b"trailing"]
+)
 async def test_download_proves_digest_and_never_forwards_control_credentials(
     tmp_path, body
 ):
@@ -90,3 +95,40 @@ async def test_missing_accepted_version_does_not_fetch_latest(tmp_path):
         with pytest.raises(c.InputFailure, match="input_corrupt"):
             await client.download(input_reference(input_work()), tmp_path / "source")
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["digest", "version", "existing"])
+async def test_blob_failure_closes_stream_and_preserves_existing_files(
+    tmp_path, failure
+):
+    blob = input_work().blob
+    body = BytesIO(b"!" * len(BODY) if failure == "digest" else BODY)
+    response = {
+        "Body": body,
+        "ContentLength": len(BODY),
+        "ETag": blob.etag,
+        "VersionId": "wrong" if failure == "version" else blob.version_id,
+    }
+    storage = S3InputStorage(
+        SimpleNamespace(
+            inputs_bucket="inputs",
+            datasets_bucket="ds",
+            legacy_bucket="legacy",
+            cache_bucket="cache",
+        ),
+        source_storage=None,
+        client=SimpleNamespace(get_object=lambda **kwargs: response),
+        signer=object(),
+    )
+    target = tmp_path / "source"
+    if failure == "existing":
+        target.write_bytes(b"preserve")
+    with pytest.raises(c.InputFailure) as error:
+        await storage.download_blob(blob, target)
+    assert body.closed
+    if failure == "existing":
+        assert target.read_bytes() == b"preserve"
+    else:
+        assert error.value.code == "input_corrupt"
+        assert not target.exists()

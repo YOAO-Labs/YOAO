@@ -55,6 +55,7 @@ def _publish(run_id, task_id, node):
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.dataset_scan.run_dataset_scan",
     acks_late=True,

@@ -218,6 +218,7 @@ async def _run_video_tracker_job(job_id: str, celery_task_id: str | None) -> Non
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     max_retries=None,
     default_retry_delay=30,

@@ -494,7 +494,9 @@ async def with_factory(callback, *args):
         await engine.dispose()
 
 
-@celery_app.task(bind=True, name="app.workers.active_learning.run_round")
+@celery_app.task(
+    tracks_async_job=True, bind=True, name="app.workers.active_learning.run_round"
+)
 def run_round(self, attempt_id):
     return asyncio.run(with_factory(execute, uuid.UUID(attempt_id), self.request.id))
 

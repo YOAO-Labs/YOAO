@@ -26,6 +26,7 @@ from yoao_inference_contract.routing_client import RoutingHttpClient
 from yoao_protocol_v2.routing_runtime import install_backend_routing_controller
 
 from tests.conftest import create_registry_with_pool
+from tests.plugin_catalog_fixtures import active_plugin_extra_params
 from tests.factory import create_user
 from tests.grant_script import apply_grant_script, named_login
 
@@ -130,12 +131,23 @@ async def test_begin_recovers_lost_http_ack_without_committing_the_issuing_trans
     key_path = write_derived_credential_file(tmp_path / "inference.key", key)
     monkeypatch.setenv(INFERENCE_KEY_FILE_ENV_VAR, str(key_path))
     token = uuid4().hex
+    extra = active_plugin_extra_params()
+    plugin = extra["plugin"]
+    plugin["installation_id"] = str(registry_id)
+    plugin["execution_mode"] = "container"
+    plugin["manifest"].update(
+        execution_mode="container",
+        artifact="registry.example/plugin@sha256:" + "a" * 64,
+        entrypoint=["python", "-m", "plugin"],
+        resource={"device": "cpu", "memory_mb": 128},
+        asset_manifest_sha256="b" * 64,
+    )
     identity = {
         "url": f"http://127.0.0.1:{backend_port}",
         "auth_method": "token",
         "auth_token": encrypt_plugin_token(token, key),
         "gpu_resource_id": None,
-        "extra_params": {"max_concurrency": 2},
+        "extra_params": {**extra, "max_concurrency": 2},
     }
     async with sessions.begin() as db:
         await create_registry_with_pool(

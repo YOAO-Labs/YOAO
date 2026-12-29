@@ -5,19 +5,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import builtins
-from contextlib import AsyncExitStack, contextmanager, suppress
+from contextlib import AsyncExitStack, suppress
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import random
-import shutil
 import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,6 +25,7 @@ from yoao_media_inputs_runtime.storage import S3InputStorage
 from yoao_media_inputs_runtime.worker import InputExecutor
 from yoao_media_inputs.contract import InputFailure
 from yoao_media_runtime.fixture_native_outputs import FixtureNativeRunSealed
+from yoao_media_runtime.workspace import temporary_workspace
 from yoao_media_images.policy import image_policy_from_environment
 
 from yoao_media_images.contract import (
@@ -613,7 +612,7 @@ class ImageExecutor:
                     height=dimensions[1],
                 )
             self._validate_metadata_probe_size(claim, source.object_identity)
-            with _temp_workspace(prefix="image-dimensions-") as workspace:
+            with temporary_workspace(prefix="image-dimensions-") as workspace:
                 source_path = workspace / _source_filename(source.file_name)
                 download = await self._download_source(
                     claim, source_path, heartbeat, source_storage
@@ -674,7 +673,7 @@ class ImageExecutor:
                 self._validate_thumbnail_dimensions(claim, thumbnail_dimensions)
                 self._validate_known_dimensions(source, thumbnail_dimensions)
 
-        with _temp_workspace(prefix="image-job-") as workspace:
+        with temporary_workspace(prefix="image-job-") as workspace:
             source_path = workspace / _source_filename(source.file_name)
             download = await self._download_source(
                 claim, source_path, heartbeat, source_storage
@@ -1868,26 +1867,6 @@ async def _run_child_windows(
                 with suppress(BaseException):
                     await task
         raise
-
-
-@contextmanager
-def _temp_workspace(*, prefix: str):
-    if os.name == "nt":
-        temporary = Path(tempfile.gettempdir()) / f"{prefix}{uuid4().hex}"
-        temporary.mkdir()
-    else:
-        temporary = Path(tempfile.mkdtemp(prefix=prefix))
-        temporary.chmod(0o700)
-    try:
-        yield temporary
-    finally:
-        if os.name == "nt":
-            for current, dirs, files in os.walk(temporary):
-                cur_path = Path(current)
-                for name in (*files, *dirs):
-                    with suppress(OSError):
-                        os.chmod(cur_path / name, stat.S_IWRITE | stat.S_IREAD)
-        shutil.rmtree(temporary)
 
 
 def _child_environment() -> dict[str, str]:

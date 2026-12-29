@@ -1890,6 +1890,31 @@ async def _delete_owned_project_data(db, scope, run_id):
         raise HTTPException(409, detail={"code": "fixture_datasets_not_removed"})
 
 
+async def _set_fixture_plugin(db, registry_id, *, install: bool):
+    """Only the isolated seed owner can attach or remove this exact synthetic installation."""
+    from sqlalchemy import update
+    from app.db.models.ml_backend_registry import MLBackendRegistry
+    from app.services.e2e_fixture_backend import fixture_installation
+
+    await assert_isolated_test_seed_database(db)
+    extra = MLBackendRegistry.extra_params
+    plugin = fixture_installation(registry_id)
+    stmt = update(MLBackendRegistry).where(
+        MLBackendRegistry.id == registry_id, extra.contains({"e2e_mock": True})
+    )
+    if install:
+        stmt = stmt.where(extra["plugin"].is_(None)).values(
+            extra_params=extra.concat({"plugin": plugin})
+        )
+    else:
+        stmt = stmt.where(extra["plugin"] == plugin).values(
+            extra_params=extra.op("-")("plugin")
+        )
+    result = await db.execute(stmt.execution_options(synchronize_session=False))
+    if install and result.rowcount != 1:
+        raise HTTPException(409, detail={"code": "fixture_backend_scope_changed"})
+
+
 async def _lock_and_check_fixture_backends(
     db, run_id, *, expected_ids=None, owned_project_ids=()
 ):
@@ -1971,6 +1996,7 @@ async def _lock_and_check_fixture_backends(
     from app.services.ml_backend import MLBackendService
 
     for registry_id in registry_ids:
+        await _set_fixture_plugin(db, registry_id, install=False)
         if not await MLBackendService(db).validate_delete(registry_id):
             raise HTTPException(409, detail={"code": "fixture_backend_scope_changed"})
     return registry_ids
@@ -3094,6 +3120,7 @@ async def _create_fixture_backend(db, providers, run_id, *, name, logical_key):
         auth_token=provider.token,
         extra_params=extra_params,
     )
+    await _set_fixture_plugin(db, backend.id, install=True)
     await provider.control("registry", str(backend.id))
     provider.registry_id = backend.id
     await ownership.reserve(

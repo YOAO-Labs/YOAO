@@ -9,7 +9,7 @@ services:
       INFERENCE_PORT: 8768
       YOAO_EDITION: ${YOAO_EDITION:-team}
       INFERENCE_MAX_CONCURRENCY: ${INFERENCE_MAX_CONCURRENCY:-8}
-      INFERENCE_REQUIRED_CAPABILITIES: pipelines,backend_probe,health_observation,registry_ingress,routing,execution,backend_control,gpu
+      INFERENCE_REQUIRED_CAPABILITIES: pipelines,backend_probe,health_observation,routing,execution,backend_control,gpu
       INFERENCE_ROUTING_HEALTH_MAX_AGE_SECONDS: ${INFERENCE_ROUTING_HEALTH_MAX_AGE_SECONDS:-90}
       INFERENCE_ROUTING_LEASE_TTL_SECONDS: ${INFERENCE_ROUTING_LEASE_TTL_SECONDS:-120}
       GPU_ARBITER_MODE: ${GPU_ARBITER_MODE:-off}
@@ -28,8 +28,6 @@ services:
       INFERENCE_BACKEND_PROBE_CONTROL_TOKEN_FILE: /run/secrets/inference_backend_probe_control_token
       INFERENCE_HEALTH_OBSERVATION_DATABASE_URL_FILE: /run/secrets/inference_health_observation_database_url
       INFERENCE_HEALTH_OBSERVATION_TOKEN_FILE: /run/secrets/inference_health_observation_token
-      INFERENCE_REGISTRY_INGRESS_DATABASE_URL_FILE: /run/secrets/inference_registry_ingress_database_url
-      INFERENCE_REGISTRY_INGRESS_TOKEN_FILE: /run/secrets/inference_registry_ingress_token
       INFERENCE_ROUTING_DATABASE_URL_FILE: /run/secrets/inference_routing_database_url
       INFERENCE_ROUTING_TOKEN_FILE: /run/secrets/inference_routing_token
       INFERENCE_MODEL_EXECUTION_TOKEN_FILE: /run/secrets/inference_model_execution_token
@@ -60,8 +58,6 @@ services:
       - inference_backend_probe_control_token
       - inference_health_observation_database_url
       - inference_health_observation_token
-      - inference_registry_ingress_database_url
-      - inference_registry_ingress_token
       - inference_routing_database_url
       - inference_routing_token
       - inference_model_execution_token
@@ -111,10 +107,6 @@ secrets:
     file: ${INFERENCE_RUNTIME_HEALTH_OBSERVATION_DATABASE_URL_FILE:?Set the owner-only inference_health_observation_database_url secret file}
   inference_health_observation_token:
     file: ${INFERENCE_RUNTIME_HEALTH_OBSERVATION_TOKEN_FILE:?Set the owner-only inference_health_observation_token secret file}
-  inference_registry_ingress_database_url:
-    file: ${INFERENCE_RUNTIME_REGISTRY_INGRESS_DATABASE_URL_FILE:?Set the owner-only inference_registry_ingress_database_url secret file}
-  inference_registry_ingress_token:
-    file: ${INFERENCE_RUNTIME_REGISTRY_INGRESS_TOKEN_FILE:?Set the owner-only inference_registry_ingress_token secret file}
   inference_routing_database_url:
     file: ${INFERENCE_RUNTIME_ROUTING_DATABASE_URL_FILE:?Set the owner-only inference_routing_database_url secret file}
   inference_routing_token:

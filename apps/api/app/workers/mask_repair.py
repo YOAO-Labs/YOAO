@@ -61,7 +61,9 @@ async def _rollback_mask_repair(
         await engine.dispose()
 
 
-@celery_app.task(bind=True, name="app.workers.mask_repair.run_mask_repair")
+@celery_app.task(
+    tracks_async_job=True, bind=True, name="app.workers.mask_repair.run_mask_repair"
+)
 def run_mask_repair(self, batch_id: str) -> None:
     asyncio.run(
         _run_mask_repair(
@@ -77,7 +79,11 @@ def run_mask_repair(self, batch_id: str) -> None:
     )
 
 
-@celery_app.task(bind=True, name="app.workers.mask_repair.rollback_mask_repair")
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.mask_repair.rollback_mask_repair",
+)
 def rollback_mask_repair(self, batch_id: str) -> None:
     asyncio.run(
         _rollback_mask_repair(

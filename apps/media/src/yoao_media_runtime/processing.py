@@ -7,9 +7,10 @@ from dataclasses import dataclass
 import hashlib
 import logging
 import math
+import os
 from pathlib import Path
 import subprocess
-import tempfile
+import sys
 from typing import Any, Protocol, Sequence
 
 from yoao_media.contract import (
@@ -37,6 +38,7 @@ from yoao_media_probe.probe import (
 )
 
 from .storage import MediaOriginalStorage, _run_blocking
+from .workspace import temporary_workspace
 
 FFMPEG_POSTER_TIMEOUT_SECONDS = 60
 FFMPEG_TRANSCODE_TIMEOUT_SECONDS = 600
@@ -150,6 +152,25 @@ def extract_video_frame_image(
             decoded_path.unlink(missing_ok=True)
 
 
+def _h264_options(*, chunk: bool = False) -> list[str]:
+    if (
+        sys.platform in {"darwin", "win32"}
+        and os.environ.get("YOAO_RUNTIME") == "desktop"
+    ):
+        return ["-c:v", "libopenh264", "-pix_fmt", "yuv420p"]
+    return [
+        "-c:v",
+        "libx264",
+        *(["-profile:v", "baseline"] if chunk else []),
+        "-pix_fmt",
+        "yuv420p",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+    ]
+
+
 def extract_video_chunk(
     input_path: str | Path,
     output_path: str | Path,
@@ -170,16 +191,7 @@ def extract_video_chunk(
             "-frames:v",
             str(max(1, frame_count)),
             "-an",
-            "-c:v",
-            "libx264",
-            "-profile:v",
-            "baseline",
-            "-pix_fmt",
-            "yuv420p",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
+            *_h264_options(chunk=True),
             "-g",
             "30",
             "-keyint_min",
@@ -232,14 +244,7 @@ def transcode_video_for_browser(
             "-map",
             "0:v:0",
             "-an",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
+            *_h264_options(),
             "-movflags",
             "+faststart",
             str(output_path),
@@ -814,9 +819,9 @@ async def probe_source_timetable(
     if source.object_identity is not None and identity != source.object_identity:
         raise MediaFailure("source_changed")
     captured = source.model_copy(update={"object_identity": identity})
-    with tempfile.TemporaryDirectory(prefix="video-timetable-") as temp:
+    with temporary_workspace(prefix="video-timetable-") as temp:
         suffix = Path(source.file_name).suffix or ".mp4"
-        path = Path(temp) / f"source{suffix}"
+        path = temp / f"source{suffix}"
         await storage.download_source(captured, path)
         size, digest = _file_digest(path)
         if (

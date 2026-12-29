@@ -19,12 +19,14 @@ points the signal module at the same disposable test database.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db.models.async_job import AsyncJob, AsyncJobStatus
@@ -259,7 +261,15 @@ async def test_mark_failed_marks_job_and_notifies_once(signal_world, kind):
         kind=kind, user_id=user_id, project_id=project_id
     )
 
-    await signals._mark_failed(task_id, "RuntimeError: boom")
+    from app.workers.create_tasks import run_create_tasks
+    from app.workers.tasks import batch_predict
+
+    await asyncio.to_thread(
+        signals.task_failure.send,
+        sender=batch_predict if kind == "batch_predict" else run_create_tasks,
+        task_id=task_id,
+        exception=RuntimeError("boom"),
+    )
 
     job = await signal_world.scalar_job(job_id)
     assert job.status == AsyncJobStatus.FAILED.value
@@ -318,7 +328,14 @@ async def test_mark_cancelled_sets_cancelled_and_notifies(signal_world):
     user_id = await signal_world.user()
     job_id, task_id = await signal_world.job(kind="video_tracker", user_id=user_id)
 
-    await signals._mark_cancelled(task_id)
+    from app.workers.video_tracker import run_video_tracker_job
+
+    await asyncio.to_thread(
+        signals.task_revoked.send,
+        sender=run_video_tracker_job,
+        request=SimpleNamespace(id=task_id),
+        terminated=True,
+    )
 
     job = await signal_world.scalar_job(job_id)
     assert job.status == AsyncJobStatus.CANCELLED.value
@@ -468,16 +485,66 @@ async def test_rollback_cancel_signal_preserves_checkpoint(signal_world):
     assert batch.result_json == result
 
 
-async def test_signal_handlers_ignore_missing_task_id(signal_world):
-    async with signal_world.maker() as db:
-        before = await db.scalar(select(func.count()).select_from(Notification))
+async def test_only_job_owners_enter_terminal_fallback(monkeypatch):
+    from app.workers.audit_partition import (
+        archive_old_audit_partitions,
+        ensure_future_audit_partitions,
+    )
+    from app.workers.jobs_dispatch import recover_job_dispatches
+    from app.workers.ml_health import repair_gpu_arbiter_resources
 
-    signals._on_task_failure(sender=None, task_id=None, exception=RuntimeError("x"))
-    signals._on_task_revoked(sender=None, request=None)
+    terminal = AsyncMock()
+    monkeypatch.setattr(signals, "_apply_terminal", terminal)
+    task_id = str(uuid.uuid4())
+    for task in (
+        recover_job_dispatches,
+        ensure_future_audit_partitions,
+        repair_gpu_arbiter_resources,
+    ):
+        await asyncio.to_thread(
+            signals.task_revoked.send,
+            sender=task,
+            request=SimpleNamespace(id=task_id),
+            expired=True,
+        )
+        await asyncio.to_thread(
+            signals.task_failure.send,
+            sender=task,
+            task_id=task_id,
+            exception=RuntimeError("failed"),
+        )
+    terminal.assert_not_called()
 
-    async with signal_world.maker() as db:
-        after = await db.scalar(select(func.count()).select_from(Notification))
-    assert after == before
+    await asyncio.to_thread(
+        signals.task_failure.send,
+        sender=archive_old_audit_partitions,
+        task_id=task_id,
+        exception=RuntimeError("archive"),
+    )
+    terminal.assert_awaited_once_with(
+        task_id,
+        cancelled=False,
+        error="RuntimeError: archive",
+        task_args=None,
+        task_kwargs=None,
+    )
+
+
+async def test_job_owner_without_task_id_never_enters_terminal_fallback(monkeypatch):
+    from app.workers.audit_partition import archive_old_audit_partitions
+
+    terminal = AsyncMock()
+    monkeypatch.setattr(signals, "_apply_terminal", terminal)
+    await asyncio.to_thread(
+        signals._on_task_failure,
+        sender=archive_old_audit_partitions,
+        task_id=None,
+        exception=RuntimeError("failure"),
+    )
+    await asyncio.to_thread(
+        signals._on_task_revoked, sender=archive_old_audit_partitions, request=None
+    )
+    terminal.assert_not_called()
 
 
 async def test_mark_cancelled_never_overwrites_terminal_job_or_renotifies(signal_world):

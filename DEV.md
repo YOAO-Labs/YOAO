@@ -27,7 +27,24 @@
 
 升级前先停止旧 Beat 和 Worker，保留原 `plugin_control_state` 卷或 API 私有目录。先启动新 API，确认待处理作业、策略和通道代次未变，再启动新 Worker 和 Beat。不要另建一份可写队列。详见[插件部署与升级](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#plugin-queue)。
 
+**推理服务接入** 个人版和团队版都在插件市场安装推理插件或直连提供有效插件清单的服务。升级时移除旧的 `ML_BACKEND_DEFAULT_URL`、`ML_BACKEND_OBSERVE_URLS` 和 `INFERENCE_REGISTRY_INGRESS_*` 配置，并从 `INFERENCE_REQUIRED_CAPABILITIES` 中删除 `registry_ingress`。已有插件继续可用，旧的非插件记录仅供追溯。团队版需为项目启用插件。
+
 **受限 SSH 数据通道**：更新部署器时同步安装 `scripts/ops/` 中的 SSH 和通道辅助脚本及 Paramiko。用常驻 Runner，不要用 `--once`。即使使用本地队列，也要提供 API 地址和部署器令牌，供 Runner 领取一次性凭据、转发获准请求和报告通道状态。目标机须能运行 `python3`；桥接容器中也须能运行 `python3`。训练节点升级后重新配置槽位，以便监督器读取当前控制端口。见[远端通道部署要求](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#restricted-channel)。
+
+## 个人桌面版运行时打包
+
+Apple 芯片的 Mac 上先准备 Xcode 命令行工具、Pixi、Valkey 和项目开发依赖。在仓库根目录执行以下命令。构建依赖只需安装在打包机上。
+
+```bash
+pixi install --locked --manifest-path apps/desktop/packaging/macos/pixi.toml
+node apps/desktop/scripts/assemble-runtime.mjs --strict
+```
+
+macOS 和 Linux 从校验过的 PostgreSQL 源码构建，随包安装时区数据、pgcrypto 和 btree_gist。Linux 打包机需要编译工具、OpenSSL 和 zlib 开发包及 patchelf。使用 `--postgres-prefix` 指定其他安装时，`initdb -s` 必须解析到包内的 share 目录。
+
+个人桌面版在首次启动和升级时自动补齐任务恢复、任务发布、导出执行、图片和视频处理的独立数据库账号。桌面端在私有的 `desktop.env` 中保存连接，托管 PostgreSQL 在 Alembic 迁移成功后授予对应函数权限。任务恢复进程同时使用恢复和发布连接，两者必须指向同一数据库并使用不同账号。无需在仓库 `.env` 中配置这些桌面账号。
+
+macOS 使用锁定的 conda-forge 构建。更新 FFmpeg 时，同步更新 Pixi 锁文件和 `apps/desktop/packaging/runtime-sources.json` 中源码地址与 SHA-256。保留 Pixi 包缓存中的构建配方直到装配结束。发布 DMG 时保留配套的 `*-ffmpeg-source.zip` 和校验文件。三平台分别核对 FFmpeg 和 FFprobe 的构建参数与许可输出，实际许可见 `THIRD-PARTY-NOTICES.txt`。
 
 ## 数据库迁移基线
 

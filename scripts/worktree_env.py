@@ -359,7 +359,6 @@ def isolated_module_environment() -> dict[str, str]:
                 "HEALTH_OBSERVATION",
                 "BACKEND_CONTROL",
                 "MODEL_EXECUTION",
-                "REGISTRY_INGRESS",
                 "GPU",
             )
             for suffix in ("URL", "TOKEN", "TOKEN_FILE")
@@ -624,8 +623,6 @@ def isolated_environment(
         "ENVIRONMENT": "development",
         "E2E_SEED_ENABLED": "true" if resources["mode"] in {"test", "e2e"} else "false",
         "ALEMBIC_AUTO_UPGRADE": "false",
-        "ML_BACKEND_DEFAULT_URL": "",
-        "ML_BACKEND_OBSERVE_URLS": "[]",
         "ML_BACKEND_STORAGE_HOST": "",
         "ML_BACKEND_ROUTER_MODE": "off",
         "GPU_ARBITER_MODE": "off",
@@ -662,7 +659,6 @@ def isolated_environment(
                     "HEALTH_OBSERVATION",
                     "BACKEND_CONTROL",
                     "MODEL_EXECUTION",
-                    "REGISTRY_INGRESS",
                     "GPU",
                 )
                 for suffix in (

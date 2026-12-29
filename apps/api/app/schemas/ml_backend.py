@@ -48,20 +48,6 @@ def _validate_gpu_resource_id(value: str) -> str:
     return validate_gpu_resource_id(value)
 
 
-class MLBackendCreate(BaseModel):
-    name: str
-    url: str
-    is_interactive: bool = False
-    auth_method: Literal["none", "token"] = "none"
-    auth_token: str | None = None
-    extra_params: dict = Field(default_factory=dict)
-
-    @field_validator("url")
-    @classmethod
-    def _no_loopback(cls, v: str) -> str:
-        return _validate_ml_backend_url(v)
-
-
 class MLBackendUpdate(BaseModel):
     name: str | None = None
     url: str | None = None
@@ -76,29 +62,6 @@ class MLBackendUpdate(BaseModel):
         if v is None:
             return v
         return _validate_ml_backend_url(v)
-
-
-class MLBackendRegistryCreate(MLBackendCreate):
-    """Superadmin-only global registry payload with a strong-typed GPU claim."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    gpu_resource_id: GPUResourceId | None = None
-    vram_budget_mb: VRAMBudgetMB | None = None
-    eviction_priority: EvictionPriority = 0
-
-    @field_validator("gpu_resource_id")
-    @classmethod
-    def _single_gpu_resource(cls, value: str | None) -> str | None:
-        return _validate_gpu_resource_id(value) if value is not None else None
-
-    @model_validator(mode="after")
-    def _complete_gpu_claim(self):
-        if (self.gpu_resource_id is None) != (self.vram_budget_mb is None):
-            raise ValueError(
-                "gpu_resource_id 与 vram_budget_mb 必须同时设置或同时为 null"
-            )
-        return self
 
 
 class MLBackendRegistryUpdate(MLBackendUpdate):

@@ -45,7 +45,6 @@ _BOOTSTRAP_LOGIN_ROLES = (
     ("workflow_role", "yoao_workflow_bootstrap"),
     ("asset_cleanup_role", "yoao_asset_cleanup_bootstrap"),
     ("mask_gc_role", "yoao_mask_gc_bootstrap"),
-    ("inference_registry_ingress_role", "yoao_inference_ingress_bootstrap"),
     ("inference_routing_role", "yoao_inference_routing_bootstrap"),
 )
 

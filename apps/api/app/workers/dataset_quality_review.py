@@ -165,7 +165,13 @@ async def recover(db):
         await _redispatch(db, data, batch, job.celery_task_id, recovered=True)
 
 
-@celery_app.task(bind=True, acks_late=True, soft_time_limit=150, time_limit=180)
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    acks_late=True,
+    soft_time_limit=150,
+    time_limit=180,
+)
 def review_quality(self, batch_id):
     asyncio.run(_session(lambda db: execute(db, uuid.UUID(batch_id), self.request.id)))
 

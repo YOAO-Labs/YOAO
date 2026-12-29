@@ -24,6 +24,7 @@ from app.workers.celery_app import celery_app
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.predictions_retry.retry_failed_prediction",
     acks_late=True,

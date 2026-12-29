@@ -103,12 +103,6 @@ async def lifespan(app: FastAPI):
             await personal_session.commit()
     initialize_control_capabilities(fingerprint=fingerprint)
     storage_service.ensure_all_buckets()
-    try:
-        from app.services.ml_backend_env_sync import sync_env_backends
-
-        await sync_env_backends()
-    except Exception:
-        logger.warning("env ML backend sync failed at startup", exc_info=True)
     from app.services.original_playback_registry import PlaybackRegistry
     from app.services.ondemand_worker_wake import (
         OnDemandQueueReconciler,

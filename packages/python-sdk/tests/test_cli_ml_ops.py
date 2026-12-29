@@ -85,45 +85,7 @@ def test_project_backend_enablement_commands(respx_mock):
     assert json.loads(enable.calls.last.request.content) == {"enabled": True}
 
 
-def test_registry_create_health_and_destructive_guard(respx_mock):
-    create = respx_mock.post(f"{API}/admin/ml-integrations/registry").mock(
-        return_value=httpx.Response(201, json=_backend())
-    )
-    result = runner.invoke(
-        app,
-        [
-            "ml-registry",
-            "create",
-            "--name",
-            "sam-1",
-            "--url",
-            "http://gpu:9000",
-            "--json",
-        ],
-        env=ENV,
-    )
-    assert result.exit_code == 0
-    assert json.loads(create.calls.last.request.content)["name"] == "sam-1"
-
-    token_result = runner.invoke(
-        app,
-        [
-            "ml-registry",
-            "create",
-            "--name",
-            "sam-1",
-            "--url",
-            "http://gpu:9000",
-            "--auth-token-env",
-            "TEST_BACKEND_TOKEN",
-            "--json",
-        ],
-        env={**ENV, "TEST_BACKEND_TOKEN": "secret"},
-    )
-    assert token_result.exit_code == 0
-    assert json.loads(create.calls.last.request.content)["auth_token"] == "secret"
-    assert "secret" not in token_result.output
-
+def test_registry_health_and_destructive_guard(respx_mock):
     respx_mock.post(f"{API}/admin/ml-integrations/registry/{REGISTRY_ID}/health").mock(
         return_value=httpx.Response(
             200,

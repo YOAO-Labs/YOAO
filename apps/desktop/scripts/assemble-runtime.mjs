@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  auditBinaryRelocatability,
   buildThirdPartyNotices,
   copyTree,
   desktopDir,
@@ -118,6 +117,8 @@ function extractArchive(archivePath, dstDir) {
     } else {
       execFileSync("python3", ["-m", "zipfile", "-e", archivePath, dstDir]);
     }
+  } else if (archivePath.endsWith(".bz2")) {
+    execFileSync("tar", ["-xjf", archivePath, "-C", dstDir]);
   } else if (archivePath.endsWith(".tar.xz")) {
     if (platform === "win32") {
       execFileSync(windowsSystemTar(), ["-xJf", archivePath, "-C", dstDir]);
@@ -176,26 +177,47 @@ function copyMatchingFiles(srcDir, dstDir, filterFn) {
   return copied;
 }
 
+const macPrefix = path.join(desktopDir, "packaging", "macos", ".pixi", "envs", "default");
+
 function detectPostgresPrefix() {
   const explicit = parseArg("--postgres-prefix", process.env.YOAO_POSTGRES_PREFIX);
-  if (explicit && fs.existsSync(explicit)) return path.resolve(explicit);
+  if (explicit) return path.resolve(explicit);
 
-  const candidates =
-    platform === "darwin"
-      ? [
-          "/opt/homebrew/opt/postgresql@16",
-          "/usr/local/opt/postgresql@16",
-          path.join(os.homedir(), ".local/share/yoao-dev-infra/.pixi/envs/default"),
-        ]
-      : platform === "win32"
-        ? [
-            path.join(os.homedir(), ".local/share/yoao-dev-infra/.pixi/envs/default/Library"),
-            "C:\\Program Files\\PostgreSQL\\16",
-          ]
-        : [
-            path.join(os.homedir(), ".local/share/yoao-dev-infra/.pixi/envs/default"),
-            "/usr/lib/postgresql/16",
-          ];
+  if (platform !== "win32") {
+    const spec = allSources.postgresSource;
+    const src = path.join(workTmp, "pg-src");
+    const dest = path.join(workTmp, "pg-install");
+    extractArchive(ensureDownloaded("postgres", spec), src);
+    const cwd = path.join(src, `postgresql-${spec.version}`);
+    fs.copyFileSync(path.join(cwd, "COPYRIGHT"), path.join(outDir, "POSTGRESQL-LICENSE.txt"));
+    const opts = { cwd, stdio: "inherit" };
+    const flags = [
+      "--quiet",
+      "--prefix=/usr/local/pgsql",
+      "--without-icu",
+      "--without-readline",
+      "--with-openssl",
+      "--disable-rpath",
+    ];
+    if (platform === "darwin") {
+      flags.push(
+        `--with-includes=${macPrefix}/include`,
+        `--with-libraries=${macPrefix}/lib`,
+        `LDFLAGS=-Wl,-rpath,${macPrefix}/lib -Wl,-headerpad_max_install_names`,
+      );
+    }
+    execFileSync("./configure", flags, opts);
+    execFileSync("make", ["-s", `-j${Math.min(10, os.availableParallelism())}`], opts);
+    for (const dir of [".", "contrib/pgcrypto", "contrib/btree_gist"]) {
+      execFileSync("make", ["-s", "-C", dir, "install", `DESTDIR=${dest}`], opts);
+    }
+    return path.join(dest, "usr/local/pgsql");
+  }
+
+  const candidates = [
+    path.join(os.homedir(), ".local/share/yoao-dev-infra/.pixi/envs/default/Library"),
+    "C:\\Program Files\\PostgreSQL\\16",
+  ];
   for (const cand of candidates) {
     if (fs.existsSync(path.join(cand, "bin", exeName("postgres")))) {
       return cand;
@@ -211,6 +233,7 @@ function detectLibvipsDir() {
   const candidates =
     platform === "darwin"
       ? [
+          path.join(macPrefix, "lib"),
           "/opt/homebrew/opt/vips/lib",
           "/opt/homebrew/lib",
           path.join(os.homedir(), ".local/share/yoao-dev-infra/.pixi/envs/default/lib"),
@@ -302,12 +325,12 @@ try {
       return pgPluginExts.includes(ext) && pgPluginPattern.test(entry.name);
     });
 
-    const pgShareSrc = fs.existsSync(path.join(pgPrefix, "share", "postgresql"))
-      ? path.join(pgPrefix, "share", "postgresql")
-      : path.join(pgPrefix, "share");
-    const pgShareTarget = pgShareSrc.endsWith(path.join("share", "postgresql"))
-      ? path.join(pgShareDst, "postgresql")
-      : pgShareDst;
+    const shareSubdir =
+      ["postgresql", "postgresql@16", ""].find((dir) =>
+        fs.existsSync(path.join(pgPrefix, "share", dir, "postgres.bki")),
+      ) ?? "";
+    const pgShareSrc = path.join(pgPrefix, "share", shareSubdir);
+    const pgShareTarget = path.join(pgShareDst, shareSubdir);
     fs.mkdirSync(pgShareTarget, { recursive: true });
     for (const item of [
       "postgres.bki",
@@ -355,7 +378,11 @@ try {
         binaries: copiedPgBins,
         pluginDylibs: copiedPlugins,
         targetLibDir: pgLibDst,
-        extraSearchDirs: [path.join(pgPrefix, "lib"), "/opt/homebrew/lib"],
+        extraSearchDirs: [
+          path.join(pgPrefix, "lib"),
+          path.join(macPrefix, "lib"),
+          "/opt/homebrew/lib",
+        ],
       });
     } else if (platform === "win32") {
       colocateWindowsDlls({
@@ -394,6 +421,16 @@ try {
             );
           } catch {}
         }
+        if (platform !== "win32") {
+          const probe = spawnSync(initdbBin, ["-D", smokePgData, "-s"], {
+            encoding: "utf8",
+            timeout: 60_000,
+          });
+          const share = probe.stderr?.match(/^share_path=(.+)$/m)?.[1];
+          if (probe.status !== 0 || !share || share !== fs.realpathSync(pgShareTarget)) {
+            blockers.push("postgres_share_not_relocated");
+          }
+        }
         execFileSync(
           initdbBin,
           [
@@ -425,59 +462,18 @@ try {
     }
 
     const pgMainBin = path.join(pgBinDst, exeName("postgres"));
+    const pgVersion = execFileSync(pgMainBin, ["--version"], { encoding: "utf8" })
+      .trim()
+      .split(/\s+/)[2];
+    if (!pgVersion?.startsWith("16.")) blockers.push("postgres_wrong_version");
     components.postgres = {
       name: "postgres",
-      version: platformSources.postgres.version,
+      version: pgVersion,
       relativePath: path.join("infra", "postgres"),
       sha256: sha256File(pgMainBin),
       license: "PostgreSQL License",
       relocatable: pgReloc.ok,
       relocatedLibCount: pgReloc.copiedCount,
-    };
-  }
-
-  const explicitRustfs = parseArg("--rustfs-bin", process.env.YOAO_RUSTFS_BIN);
-  const localRustfs = path.join(os.homedir(), ".local/share/yoao-dev-infra/bin", exeName("rustfs"));
-  let rustfsSrc = explicitRustfs && fs.existsSync(explicitRustfs) ? explicitRustfs : null;
-  if (!rustfsSrc && fs.existsSync(localRustfs)) {
-    rustfsSrc = localRustfs;
-  }
-  if (!rustfsSrc && platformSources.rustfs?.url) {
-    const zipPath = ensureDownloaded("rustfs", platformSources.rustfs);
-    const extractDir = path.join(workTmp, "rustfs");
-    extractArchive(zipPath, extractDir);
-    rustfsSrc = findFileRecursive(extractDir, (n) => n === exeName("rustfs"));
-  }
-  if (!rustfsSrc) {
-    blockers.push("missing_rustfs_binary");
-  } else {
-    console.error(`[assemble-runtime] Staging RustFS from ${rustfsSrc}`);
-    const rustfsDst = path.join(outDir, "infra", "rustfs", exeName("rustfs"));
-    fs.mkdirSync(path.dirname(rustfsDst), { recursive: true });
-    fs.copyFileSync(fs.realpathSync(rustfsSrc), rustfsDst);
-    if (platform !== "win32") {
-      fs.chmodSync(rustfsDst, 0o755);
-      if (platformSources.rustfs?.strip && hasCommand("strip")) {
-        try {
-          execFileSync("strip", [rustfsDst], { stdio: "ignore" });
-        } catch {}
-      }
-      if (platform === "darwin" && hasCommand("codesign")) {
-        execFileSync("codesign", ["-f", "-s", "-", rustfsDst], { stdio: "ignore" });
-      }
-    }
-    const reloc = auditBinaryRelocatability(rustfsDst, platform);
-    if (!reloc.relocatable) {
-      blockers.push(...reloc.issues.map((i) => `rustfs:${i}`));
-    }
-    components.rustfs = {
-      name: "rustfs",
-      version: platformSources.rustfs.version,
-      relativePath: path.join("infra", "rustfs", exeName("rustfs")),
-      sha256: sha256File(rustfsDst),
-      sizeBytes: fs.statSync(rustfsDst).size,
-      license: "Apache-2.0",
-      relocatable: reloc.relocatable,
     };
   }
 
@@ -544,7 +540,6 @@ try {
           binaries: [valkeyDst],
           targetLibDir: queueLibDir,
           extraSearchDirs: ["/opt/homebrew/opt/openssl@3/lib", "/opt/homebrew/lib"],
-          binaryLoaderRpath: "@loader_path/lib",
         });
       }
       if (!qReloc.ok) {
@@ -565,8 +560,16 @@ try {
     }
   }
 
-  const explicitFfmpeg = parseArg("--ffmpeg-bin", process.env.YOAO_FFMPEG_LGPL_BIN);
-  const explicitFfprobe = parseArg("--ffprobe-bin", process.env.YOAO_FFPROBE_LGPL_BIN);
+  const explicitFfmpeg = parseArg(
+    "--ffmpeg-bin",
+    process.env.YOAO_FFMPEG_LGPL_BIN ??
+      (platform === "darwin" ? path.join(macPrefix, "bin", "ffmpeg") : undefined),
+  );
+  const explicitFfprobe = parseArg(
+    "--ffprobe-bin",
+    process.env.YOAO_FFPROBE_LGPL_BIN ??
+      (platform === "darwin" ? path.join(macPrefix, "bin", "ffprobe") : undefined),
+  );
   let ffmpegSrc = explicitFfmpeg && fs.existsSync(explicitFfmpeg) ? explicitFfmpeg : null;
   let ffprobeSrc = explicitFfprobe && fs.existsSync(explicitFfprobe) ? explicitFfprobe : null;
 
@@ -601,6 +604,7 @@ try {
         extraSearchDirs: [path.resolve(path.dirname(ffmpegSrc), "..", "lib"), "/opt/homebrew/lib"],
       });
       if (!fReloc.ok) {
+        blockers.push(...fReloc.unresolved.map((u) => `ffmpeg:unresolved:${u}`));
         blockers.push(...fReloc.leakedHostPaths.map((l) => `ffmpeg:host_leak:${l}`));
       }
     } else if (platform === "linux") {
@@ -613,26 +617,40 @@ try {
       }
     }
 
-    const lic = inspectFfmpegLicense(ffmpegDst);
-    if (!lic.compliantLgpl) {
-      blockers.push(`ffmpeg_license_blocker:${lic.reason}`);
+    for (const [name, file] of Object.entries({ ffmpeg: ffmpegDst, ffprobe: ffprobeDst })) {
+      const lic = inspectFfmpegLicense(file);
+      if (!lic.compliantLgpl) blockers.push(`${name}_license_blocker:${lic.reason}`);
+      components[name] = {
+        name,
+        version: lic.version ?? platformSources.ffmpeg.version,
+        relativePath: path.join("media", "bin", exeName(name)),
+        sha256: sha256File(file),
+        license: lic.license ?? `BLOCKED (${lic.reason})`,
+        relocatable: true,
+      };
     }
-    components.ffmpeg = {
-      name: "ffmpeg",
-      version: platformSources.ffmpeg.version,
-      relativePath: path.join("media", "bin", exeName("ffmpeg")),
-      sha256: sha256File(ffmpegDst),
-      license: lic.compliantLgpl ? "LGPL-2.1+" : `BLOCKED (${lic.reason})`,
-      relocatable: true,
-    };
-    components.ffprobe = {
-      name: "ffprobe",
-      version: platformSources.ffmpeg.version,
-      relativePath: path.join("media", "bin", exeName("ffprobe")),
-      sha256: sha256File(ffprobeDst),
-      license: lic.compliantLgpl ? "LGPL-2.1+" : `BLOCKED (${lic.reason})`,
-      relocatable: true,
-    };
+  }
+
+  if (
+    platform === "darwin" &&
+    ffmpegSrc === path.join(macPrefix, "bin", "ffmpeg") &&
+    ffprobeSrc === path.join(macPrefix, "bin", "ffprobe")
+  ) {
+    const spec = platformSources.ffmpeg.source;
+    const metaDir = path.join(macPrefix, "conda-meta");
+    const meta = fs
+      .readdirSync(metaDir)
+      .find((name) => name.startsWith("ffmpeg-") && name.endsWith(".json"));
+    if (!meta) throw new Error("Missing locked FFmpeg package metadata");
+    const pkg = JSON.parse(fs.readFileSync(path.join(metaDir, meta), "utf8"));
+    const recipe = path.join(pkg.extracted_package_dir, "info", "recipe");
+    if (!fs.readFileSync(path.join(recipe, "meta.yaml"), "utf8").includes(spec.sha256)) {
+      throw new Error("FFmpeg source does not match the locked conda-forge recipe");
+    }
+    const archive = path.join(outDir, "ffmpeg-source.zip");
+    execFileSync("zip", ["-qj", archive, ensureDownloaded("ffmpeg-source", spec)]);
+    execFileSync("zip", ["-qr", archive, "recipe"], { cwd: path.dirname(recipe) });
+    components.ffmpeg.sourceSha256 = sha256File(archive);
   }
 
   const vipsSrcDir = detectLibvipsDir();
@@ -669,7 +687,6 @@ try {
           pluginDylibs: [vipsDst],
           targetLibDir: mediaLibDir,
           extraSearchDirs: [vipsSrcDir, "/opt/homebrew/lib"],
-          pluginLoaderRpath: "@loader_path",
         });
       } else if (platform === "win32") {
         colocateWindowsDlls({
@@ -803,7 +820,19 @@ try {
       "apps/mask-store",
       "apps/storage-gateway",
       "apps/media-probe",
-    ].map((rel) => path.join(repoRoot, rel));
+    ].map((rel) => {
+      const source = path.join(repoRoot, rel);
+      const staging = path.join(workTmp, "packages-src", rel);
+      fs.cpSync(source, staging, {
+        recursive: true,
+        filter: (file) => {
+          const name = path.basename(file);
+          if (name === "__pycache__" || name.endsWith(".egg-info")) return false;
+          return path.dirname(file) !== source || name === "src" || fs.statSync(file).isFile();
+        },
+      });
+      return staging;
+    });
 
     execFileSync(
       uvBin,
@@ -824,17 +853,6 @@ try {
       ["pip", "install", "--python", bundledPy, "--target", sitePkgs, "-r", cleanReqTxt],
       { cwd: repoRoot, stdio: "inherit" },
     );
-
-    const inferenceContractSrc = path.join(
-      repoRoot,
-      "packages",
-      "python-sdk",
-      "src",
-      "yoao_inference_contract",
-    );
-    if (fs.existsSync(inferenceContractSrc)) {
-      copyTree(inferenceContractSrc, path.join(sitePkgs, "yoao_inference_contract"));
-    }
 
     const explicitNativeWheel = parseArg("--yoao-native-wheel", process.env.YOAO_NATIVE_WHEEL);
     let nativeWheelPath =

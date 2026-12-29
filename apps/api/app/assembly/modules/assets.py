@@ -112,6 +112,7 @@ MANIFEST = BuiltinModuleManifest(
         "app.workers.storage_usage",
         "app.workers.managed_original_verification",
         "app.workers.managed_original_reclaim",
+        "app.workers.import_staging_cleanup",
         "app.workers.storage_migration_inventory",
         "app.workers.storage_migration_copy",
         "app.workers.dataset_scan",
@@ -154,6 +155,11 @@ MANIFEST = BuiltinModuleManifest(
             task="app.workers.image_pyramid.reconcile_image_media",
             schedule=CronSpec(hour=2, minute=45),
             when=_celery_image_executor,
+        ),
+        BeatScheduleSpec(
+            name="purge-published-import-staging",
+            task="app.workers.import_staging_cleanup.purge_published_import_staging",
+            schedule=CronSpec(hour=3, minute=10),
         ),
         BeatScheduleSpec(
             name="reconcile-managed-original-references",

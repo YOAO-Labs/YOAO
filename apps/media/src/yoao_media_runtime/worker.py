@@ -7,7 +7,7 @@ import asyncio
 import builtins
 import logging
 import os
-from contextlib import asynccontextmanager, suppress
+from contextlib import ExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
@@ -15,7 +15,6 @@ import re
 import signal
 import stat
 import sys
-import tempfile
 from typing import AsyncIterator, Sequence, get_args
 from uuid import UUID, uuid4
 from .fixture_native_outputs import FixtureNativeRunSealed
@@ -44,6 +43,7 @@ from yoao_media.contract import (
 )
 
 from .config import MediaExecutionSettings, load_config
+from .workspace import temporary_workspace, unlink_workspace_file
 from .database import MediaDatabase
 from .original_read import admitted_original
 from .processing import (
@@ -87,15 +87,14 @@ class VerifiedSourceCache:
     """One-entry source cache revalidated on every lease and before publish."""
 
     def __init__(self, *, directory: str | Path | None = None) -> None:
-        self._temporary = (
-            tempfile.TemporaryDirectory(prefix="video-source-")
-            if directory is None
-            else None
-        )
-        self._directory = (
-            Path(self._temporary.name) if self._temporary else Path(directory)  # type: ignore[arg-type]
-        )
-        self._directory.mkdir(parents=True, exist_ok=True)
+        self._workspace = ExitStack()
+        if directory is None:
+            self._directory = self._workspace.enter_context(
+                temporary_workspace(prefix="video-source-")
+            )
+        else:
+            self._directory = Path(directory)
+            self._directory.mkdir(parents=True, exist_ok=True)
         self._lock = asyncio.Lock()
         self._key: tuple[object, ...] | None = None
         self._path: Path | None = None
@@ -170,7 +169,7 @@ class VerifiedSourceCache:
                 except BaseException as exc:
                     if downloaded:
                         try:
-                            path.unlink(missing_ok=True)
+                            unlink_workspace_file(path)
                         except BaseException as cleanup_error:
                             combined = builtins.BaseExceptionGroup(
                                 "Media source verification and local cleanup both failed",
@@ -237,13 +236,11 @@ class VerifiedSourceCache:
                 return
             self._invalidate()
             self._closed = True
-            if self._temporary is not None:
-                self._temporary.cleanup()
-                self._temporary = None
+            self._workspace.close()
 
     def _invalidate(self) -> None:
         if self._path is not None:
-            self._path.unlink(missing_ok=True)
+            unlink_workspace_file(self._path)
         self._key = None
         self._path = None
         self._identity = None
@@ -450,13 +447,13 @@ class MediaExecutor:
     ) -> WorkOutcome:
         async with self.source_cache.lease(source, source_storage) as verified:
             heartbeat.check()
-            with tempfile.TemporaryDirectory(prefix="video-output-") as output:
+            with temporary_workspace(prefix="video-output-") as output:
                 try:
                     processed = await _run_blocking(
                         process_claim,
                         claim,
                         verified.path,
-                        Path(output),
+                        output,
                         verified.identity,
                         verified.sha256,
                         probe_client=self.probe_client,

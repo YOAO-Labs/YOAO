@@ -969,7 +969,12 @@ def build_service_env(
     if runtime_config and runtime_config.managed_infra.enabled:
         env["YOAO_EDITION"] = runtime_config.managed_infra.edition
         env["YOAO_RUNTIME"] = runtime_config.managed_infra.runtime_mode
-        managed_keys = {"CELERY_CUSTOM_WORKER_POOL", "CELERY_WORKER_POOL"}
+        managed_keys = {
+            "CELERY_CUSTOM_WORKER_POOL",
+            "CELERY_WORKER_POOL",
+            "POSTGRES_PASSWORD",
+            "YOAO_MANAGED_REDIS_PASSWORD",
+        }
         if (
             service_name == "api"
             and runtime_config.managed_infra.edition == "personal"

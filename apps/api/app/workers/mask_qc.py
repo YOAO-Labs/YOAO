@@ -12,7 +12,9 @@ from app.config import settings
 from app.workers.celery_app import celery_app
 
 
-@celery_app.task(bind=True, name="app.workers.mask_qc.run_mask_qc")
+@celery_app.task(
+    tracks_async_job=True, bind=True, name="app.workers.mask_qc.run_mask_qc"
+)
 def run_mask_qc(self, run_id: str) -> None:
     asyncio.run(
         _run_mask_qc(

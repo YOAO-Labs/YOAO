@@ -1,6 +1,6 @@
 # 0154 — Registry Ingress and Environment Synchronization Owner
 
-- Status: Proposed; scoped local qualification passed
+- Status: Superseded by ADR-0221
 - Date: 2026-10-22
 - Deciders: Maintainers
 - Supersedes: None

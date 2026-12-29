@@ -121,15 +121,7 @@ class InstanceModelItem(BaseModel):
 
 
 class CapabilityInstanceItem(BaseModel):
-    """平台已知 backend 的实例视图 (env-only 容器 + 项目级注册合并)。
-
-    `backend_id` 是 ml_backend_registry.id, 供全局编排选择器落 pipeline_stages.ml_backend_id。
-    `state` 保留 connected/error 等注册表状态; disconnected 已在 service 层过滤。
-    `source` 直接透传 ml_backend_registry.source: "env" = docker-compose/运维 env 配的容器
-              (启动钩子按 env URL 自动 upsert), "manual" = superadmin 在模型市场手动注册。
-    `name` 是 backend 显示名 (ml_backend_registry.name)。
-    不暴露 url / project_id / health 指标, 让普通登录用户安全消费。
-    """
+    """已激活推理插件的实例视图。source 仅用于追溯来源，不能用来判断安装状态。"""
 
     backend_id: str
     state: str

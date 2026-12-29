@@ -103,24 +103,13 @@ def observe(
     yes: bool = typer.Option(False, "--yes", "-y", help="确认探测已配置的模型服务地址"),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
-    """探测环境配置的模型服务 /health 与 /setup。"""
+    """探测插件管理的模型服务 /health 与 /setup。"""
     with cli_errors(json_output):
         confirm_destructive(
             "确认对配置的模型服务地址发起 /health 和 /setup 请求?", yes, json_output
         )
         with get_client(json_output) as client:
             result = client.ml_diagnostics.observe()
-    print_learning_result(result, json_output)
-
-
-@app.command("runtime-hints")
-def runtime_hints(
-    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
-) -> None:
-    """显示部署配置的默认模型服务 URL 提示。"""
-    with cli_errors(json_output):
-        with get_client(json_output) as client:
-            result = client.ml_diagnostics.runtime_hints()
     print_learning_result(result, json_output)
 
 

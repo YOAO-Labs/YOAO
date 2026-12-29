@@ -9,7 +9,6 @@ from pathlib import Path
 import random
 import shutil
 import sys
-import tempfile
 import time
 from uuid import uuid4
 
@@ -17,6 +16,7 @@ from yoao_media_images import contract as image
 from yoao_media_images.policy import ImagePolicy
 from yoao_media_images_runtime.original_read import admitted_original
 from yoao_media_inputs import contract as c
+from yoao_media_runtime.workspace import temporary_workspace
 
 _HEARTBEAT_RETRY = frozenset({"input_busy"})
 
@@ -168,17 +168,15 @@ class InputExecutor:
     async def _materialize_admitted(self, claim, lease, source_storage):
         source = claim.source
         expected = source.object_identity
-        if self.temp_root is not None:
-            self.temp_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tempfile.TemporaryDirectory(
-            prefix="accepted-input-", dir=self.temp_root
+        with temporary_workspace(
+            prefix="accepted-input-", root=self.temp_root
         ) as workspace:
             if (
                 shutil.disk_usage(workspace).free
                 < expected.byte_size + 64 * 1024 * 1024
             ):
                 raise c.InputFailure("resource_limit")
-            destination = Path(workspace) / "source"
+            destination = workspace / "source"
             measured = await lease.call(
                 source_storage.download_source, source, destination
             )

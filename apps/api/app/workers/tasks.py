@@ -84,6 +84,7 @@ class _BatchPredictTask(celery_app.Task):
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     base=_BatchPredictTask,
     max_retries=None,

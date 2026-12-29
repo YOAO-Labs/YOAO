@@ -1,6 +1,11 @@
 {
   "schemaVersion": 1,
   "description": "Pinned, license-audited runtime binary sources for YOAO Personal Desktop across linux-x64, macos-arm64, and windows-x64.",
+  "postgresSource": {
+    "version": "16.16",
+    "url": "https://ftp.postgresql.org/pub/source/v16.16/postgresql-16.16.tar.bz2",
+    "sha256": "9d5cd8633043b75740d5d59749c6b7365e6aeb53c47098b1a5e80bb18f87881a"
+  },
   "platforms": {
     "linux-x64": {
       "rustfs": {
@@ -8,7 +13,7 @@
         "license": "Apache-2.0",
         "url": "https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-musl-v1.1.0.zip",
         "sha256": "13774255d281bd54e0b8d44c63dc9e6923b64fe347eedfd23a2177733a108018",
-        "strip": true
+        "binarySha256": "22306d0f838c6eba208fc9f9b959d456fa0ae9f1a2cda1186bf1ffac744fe8dd"
       },
       "queue": {
         "name": "valkey",
@@ -20,7 +25,6 @@
       },
       "ffmpeg": {
         "version": "btbn-lgpl",
-        "license": "LGPL-2.1+",
         "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz",
         "sha256": null,
         "requireLgpl": true
@@ -28,7 +32,7 @@
       "postgres": {
         "version": "16.x",
         "license": "PostgreSQL License",
-        "provider": "pixi_conda_forge",
+        "provider": "postgresSource",
         "relocate": "patchelf"
       },
       "libvips": {
@@ -44,7 +48,7 @@
         "license": "Apache-2.0",
         "url": "https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-macos-aarch64-v1.1.0.zip",
         "sha256": "952482d9a68feab924efd9e42ca6c7eecca3235c53f424a1b97a12c63662efb4",
-        "strip": true
+        "binarySha256": "279aaef07730a454d127480e1718ba1bd358a92a3e561c9f28aa2066925eba7b"
       },
       "queue": {
         "name": "valkey",
@@ -55,16 +59,21 @@
         "relocate": "install_name_tool"
       },
       "ffmpeg": {
-        "version": "lgpl-arm64",
-        "license": "LGPL-2.1+",
-        "provider": "lgpl_arm64_relocated",
+        "version": "9.1",
+        "source": {
+          "version": "9.1",
+          "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.gz",
+          "sha256": "a7a5c7219a9232e2017f7584922b50e96c1d6d7b55737184f94e394a229d13c7"
+        },
+        "license": "LGPL-3.0-or-later",
+        "provider": "conda_forge_lgpl",
         "requireLgpl": true,
         "relocate": "install_name_tool"
       },
       "postgres": {
         "version": "16.x",
         "license": "PostgreSQL License",
-        "provider": "homebrew_or_pixi_relocated",
+        "provider": "postgresSource",
         "relocate": "install_name_tool"
       },
       "libvips": {
@@ -80,7 +89,7 @@
         "license": "Apache-2.0",
         "url": "https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-windows-x86_64-v1.1.0.zip",
         "sha256": "4252b25f06682cd08de9b4a97ed5aed95dad3fa0c8cb0cf46b7f08a7276ac664",
-        "strip": false
+        "binarySha256": "87cd4f56c01c9ba8352f68f24dc1569e193666ab11edb98fc46c09654d8d9bc7"
       },
       "queue": {
         "name": "garnet",
@@ -98,7 +107,6 @@
       },
       "ffmpeg": {
         "version": "btbn-lgpl",
-        "license": "LGPL-2.1+",
         "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip",
         "sha256": null,
         "requireLgpl": true

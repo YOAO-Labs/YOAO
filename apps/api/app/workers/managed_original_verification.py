@@ -137,7 +137,9 @@ async def _run(job_id, task_id):
 
 
 @celery_app.task(
-    bind=True, name="app.workers.managed_original_verification.verify_managed_original"
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.managed_original_verification.verify_managed_original",
 )
 def verify_managed_original(self, job_id):
     return asyncio.run(_run(uuid.UUID(str(job_id)), str(self.request.id or "")))

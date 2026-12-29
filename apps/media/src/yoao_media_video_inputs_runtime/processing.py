@@ -14,6 +14,7 @@ import shutil
 from typing import Iterator, Sequence
 from uuid import uuid4
 
+from yoao_media_runtime.workspace import unlink_workspace_file
 from yoao_media_video_inputs import execution as c
 from yoao_media_video_inputs import values as v
 
@@ -317,7 +318,7 @@ async def probe_retained_video(
         with suppress(asyncio.CancelledError):
             await errors
         if created and not complete:
-            entries_path.unlink(missing_ok=True)
+            unlink_workspace_file(entries_path)
 
 
 @dataclass(frozen=True)
@@ -674,7 +675,7 @@ async def extract_retained_frame(
             else:
                 intermediate.unlink(missing_ok=True)
                 if intermediate != output_path:
-                    output_path.unlink(missing_ok=True)
+                    unlink_workspace_file(output_path)
 
         if not extracted:
             returncode, has_errors = await _run_ffmpeg_extract(
@@ -714,7 +715,7 @@ async def extract_retained_frame(
         if intermediate != output_path:
             intermediate.unlink(missing_ok=True)
         if not complete:
-            output_path.unlink(missing_ok=True)
+            unlink_workspace_file(output_path)
 
 
 def _finish_batch_frames(
@@ -876,4 +877,4 @@ async def extract_retained_frames_batch(
         shutil.rmtree(staging_dir, ignore_errors=True)
         if not complete:
             for item in deduped:
-                (output_dir / f"frame-{item.ordinal}.{fmt}").unlink(missing_ok=True)
+                unlink_workspace_file(output_dir / f"frame-{item.ordinal}.{fmt}")

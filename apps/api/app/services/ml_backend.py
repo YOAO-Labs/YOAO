@@ -8,6 +8,10 @@ from yoao_inference_contract.topology import RegistryPublicFacts
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.inference_project_availability import (
+    is_plugin_service_approved,
+    plugin_status,
+)
 from app.services.project_access import get_workspace_project
 from yoao_inference.gpu.policy import validate_gpu_claim
 from app.config import settings
@@ -207,6 +211,15 @@ class MLBackendService:
     async def delete_pool(self, pool_id: uuid.UUID) -> bool:
         return await self._topology_call(self._topology().delete_pool(pool_id))
 
+    async def _require_active_plugin(self, registry_id: uuid.UUID) -> None:
+        row = await self.get_registry(registry_id)
+        if row is None:
+            raise HTTPException(404, detail="模型服务不存在")
+        if not is_plugin_service_approved(
+            row.extra_params, error_message=row.error_message
+        ):
+            raise HTTPException(409, detail="请先在插件市场接入并激活推理插件")
+
     async def add_pool_member(
         self,
         pool_id: uuid.UUID,
@@ -215,6 +228,7 @@ class MLBackendService:
         weight: int = 1,
         capability_snapshot: dict | None = None,
     ):
+        await self._require_active_plugin(registry_id)
         return await self._topology_call(
             self._topology().add_pool_member(
                 pool_id,
@@ -239,6 +253,7 @@ class MLBackendService:
         expected_candidate_fingerprint: str,
         enable_pool: bool,
     ):
+        await self._require_active_plugin(registry_id)
         return await self._topology_call(
             self._topology().accept_capability_drift(
                 pool_id,
@@ -267,6 +282,7 @@ class MLBackendService:
         )
 
     async def resume_pool_member(self, pool_id: uuid.UUID, registry_id: uuid.UUID):
+        await self._require_active_plugin(registry_id)
         return await self._topology_call(
             self._topology().resume_pool_member(pool_id, registry_id)
         )
@@ -420,6 +436,8 @@ class MLBackendService:
         facts = await topology.project_backend_catalog(project_id)
         items = []
         for fact in facts:
+            if plugin_status(fact.registry.extra_params) is None:
+                continue
             pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
             assoc = fact.association
             if edition == "personal":
@@ -491,8 +509,7 @@ class MLBackendService:
         )
         from app.services.inference_topology_data import InferenceTopologyData
 
-        if not is_personal_edition():
-            return await self._topology().list_pools_available_for_project(project_id)
+        edition = "personal" if is_personal_edition() else "team"
 
         project_data_type = await self._project_data_type(project_id)
         removing_ids = await self._active_removal_installation_ids()
@@ -500,16 +517,21 @@ class MLBackendService:
         backend_facts = await topology.project_backend_catalog(project_id)
         by_pool: dict[uuid.UUID, list] = {}
         for bf in backend_facts:
-            if bf.pool_id is not None:
+            if (
+                bf.pool_id is not None
+                and plugin_status(bf.registry.extra_params) is not None
+            ):
                 by_pool.setdefault(bf.pool_id, []).append(bf)
         pool_facts = await topology.project_pool_catalog(project_id)
         out = []
         for pf in pool_facts:
             assoc = pf.association
             members = by_pool.get(pf.pool.id, [])
+            if not members:
+                continue
             any_member_available = pf.pool.enabled and any(
                 is_registry_available_for_project(
-                    edition="personal",
+                    edition=edition,
                     association_enabled=assoc.enabled if assoc is not None else None,
                     pool_enabled=pf.pool.enabled,
                     traffic_state=m.traffic_state,
@@ -521,7 +543,7 @@ class MLBackendService:
                 )
                 for m in members
             )
-            if assoc is None and any_member_available:
+            if edition == "personal" and assoc is None and any_member_available:
                 assoc = ProjectAssociationFacts(
                     id=uuid.uuid5(project_id, f"personal-auto:{pf.pool.id}"),
                     project_id=project_id,

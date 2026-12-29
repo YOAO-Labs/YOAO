@@ -29,16 +29,6 @@ from yoao_inference_contract.health_observation import (
     decode_health_observation_request,
     health_observation_reply_bytes,
 )
-from yoao_inference_contract.registry_ingress import (
-    REGISTRY_ENV_SYNC_REPLY_MAX_BYTES,
-    REGISTRY_ENV_SYNC_REQUEST_MAX_BYTES,
-    RegistryEnvSyncUnavailable,
-    decode_registry_env_sync_request,
-    decode_registry_env_sync_result,
-    decode_registry_env_sync_status_request,
-    decode_registry_env_sync_status_result,
-    registry_env_sync_result_bytes,
-)
 from yoao_inference_contract.routing import (
     ROUTING_REPLY_MAX_BYTES,
     ROUTING_REQUEST_MAX_BYTES,
@@ -200,8 +190,6 @@ class PipelineHttpServer:
         backend_probe_control_token: str | None = None,
         health_observation_manager=None,
         health_observation_control_token: str | None = None,
-        registry_ingress_manager=None,
-        registry_ingress_control_token: str | None = None,
         routing_manager=None,
         routing_control_token: str | None = None,
         scope_retirement_manager=None,
@@ -220,7 +208,6 @@ class PipelineHttpServer:
                 "pipelines",
                 "backend_probe",
                 "health_observation",
-                "registry_ingress",
                 "routing",
                 "execution",
                 "backend_control",
@@ -249,7 +236,6 @@ class PipelineHttpServer:
             control_token,
             backend_probe_control_token,
             health_observation_control_token,
-            registry_ingress_control_token,
             routing_control_token,
             model_execution_control_token,
             backend_control_token,
@@ -276,8 +262,6 @@ class PipelineHttpServer:
         self.backend_probe_control_token = backend_probe_control_token
         self.health_observation_manager = health_observation_manager
         self.health_observation_control_token = health_observation_control_token
-        self.registry_ingress_manager = registry_ingress_manager
-        self.registry_ingress_control_token = registry_ingress_control_token
         self.routing_manager = routing_manager
         self.routing_control_token = routing_control_token
         self.scope_retirement_manager = (
@@ -553,11 +537,6 @@ class PipelineHttpServer:
                     self.health_observation_control_token,
                     self.health_observation_manager,
                 ),
-                (
-                    "registry_ingress",
-                    self.registry_ingress_control_token,
-                    self.registry_ingress_manager,
-                ),
                 ("routing", self.routing_control_token, self.routing_manager),
                 (
                     "execution",
@@ -606,10 +585,6 @@ class PipelineHttpServer:
             return await self._dispatch_backend_probe(headers, body)
         if method == "POST" and path == "/v1/backends/health-observation":
             return await self._dispatch_health_observation(headers, body)
-        if method == "POST" and path == "/v1/registry/env-sync":
-            return await self._dispatch_registry_ingress_sync(headers, body)
-        if method == "POST" and path == "/v1/registry/env-sync-status":
-            return await self._dispatch_registry_ingress_status(headers, body)
         if method == "POST" and path == _ROUTING_COMMAND_PATH:
             return await self._dispatch_routing_command(headers, body)
         if method == "POST" and path == _ROUTING_STATUS_PATH:
@@ -842,8 +817,6 @@ class PipelineHttpServer:
             return gpu_contract.GPU_AUTHORITY_REQUEST_MAX_BYTES
         if path == "/v1/backends/health-observation":
             return HEALTH_OBSERVATION_REQUEST_MAX_BYTES
-        if path in {"/v1/registry/env-sync", "/v1/registry/env-sync-status"}:
-            return REGISTRY_ENV_SYNC_REQUEST_MAX_BYTES
         if path.split("?", 1)[0] in {
             _ROUTING_RETIRE_PATH,
             _ROUTING_RETIREMENT_STATUS_PATH,
@@ -869,8 +842,6 @@ class PipelineHttpServer:
             return gpu_contract.GPU_AUTHORITY_REPLY_MAX_BYTES
         if path == "/v1/backends/health-observation":
             return HEALTH_OBSERVATION_REPLY_MAX_BYTES
-        if path in {"/v1/registry/env-sync", "/v1/registry/env-sync-status"}:
-            return REGISTRY_ENV_SYNC_REPLY_MAX_BYTES
         if path.split("?", 1)[0] in {
             _ROUTING_RETIRE_PATH,
             _ROUTING_RETIREMENT_STATUS_PATH,
@@ -886,17 +857,6 @@ class PipelineHttpServer:
         }:
             return ROUTING_REPLY_MAX_BYTES
         return self.max_response_bytes
-
-    def _registry_ingress_authorized(self, headers) -> bool:
-        if self.registry_ingress_manager is None or (
-            self.registry_ingress_control_token is None
-        ):
-            return False
-        authorization = headers.get("authorization")
-        expected = f"Bearer {self.registry_ingress_control_token}"
-        return authorization is not None and hmac.compare_digest(
-            authorization.encode("utf-8"), expected.encode("utf-8")
-        )
 
     async def _dispatch_routing_quiescence(
         self, headers, body: bytes
@@ -915,76 +875,6 @@ class PipelineHttpServer:
             return 200, routing_quiescence_result_bytes(result)
         except RoutingUnavailable:
             return 503, _json_bytes({"detail": "Inference routing owner unavailable"})
-
-    async def _dispatch_registry_ingress_sync(
-        self, headers, body: bytes
-    ) -> tuple[int, bytes]:
-        if self.registry_ingress_manager is None or (
-            self.registry_ingress_control_token is None
-        ):
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        if not self._registry_ingress_authorized(headers):
-            return 401, _json_bytes({"detail": "Unauthorized"})
-        if len(body) > REGISTRY_ENV_SYNC_REQUEST_MAX_BYTES:
-            return 413, _json_bytes({"detail": "Request body too large"})
-        try:
-            request = decode_registry_env_sync_request(body)
-        except (RegistryEnvSyncUnavailable, ValueError, TypeError, UnicodeError):
-            return 400, _json_bytes(
-                {"detail": "Invalid Registry environment sync request"}
-            )
-        try:
-            result = await self.registry_ingress_manager.sync(request)
-            encoded = registry_env_sync_result_bytes(result)
-            bound = decode_registry_env_sync_result(request, encoded)
-        except RegistryEnvSyncUnavailable:
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        if bound.state != "committed":
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        if len(encoded) > REGISTRY_ENV_SYNC_REPLY_MAX_BYTES:
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        return 200, encoded
-
-    async def _dispatch_registry_ingress_status(
-        self, headers, body: bytes
-    ) -> tuple[int, bytes]:
-        if self.registry_ingress_manager is None or (
-            self.registry_ingress_control_token is None
-        ):
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        if not self._registry_ingress_authorized(headers):
-            return 401, _json_bytes({"detail": "Unauthorized"})
-        if len(body) > REGISTRY_ENV_SYNC_REQUEST_MAX_BYTES:
-            return 413, _json_bytes({"detail": "Request body too large"})
-        try:
-            request = decode_registry_env_sync_status_request(body)
-        except (RegistryEnvSyncUnavailable, ValueError, TypeError, UnicodeError):
-            return 400, _json_bytes(
-                {"detail": "Invalid Registry environment sync status request"}
-            )
-        try:
-            result = await self.registry_ingress_manager.status(request)
-            encoded = registry_env_sync_result_bytes(result)
-            decode_registry_env_sync_status_result(request, encoded)
-        except RegistryEnvSyncUnavailable:
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        if len(encoded) > REGISTRY_ENV_SYNC_REPLY_MAX_BYTES:
-            return 503, _json_bytes(
-                {"detail": "Inference Registry ingress owner unavailable"}
-            )
-        return 200, encoded
 
     def _routing_authorized(self, headers) -> bool:
         if (

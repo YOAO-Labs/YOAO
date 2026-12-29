@@ -621,11 +621,15 @@ async def create_registry_with_pool(
     Returns (registry, pool). The pool's legacy_instance_id points at the registry.
     Pass enabled_pool=True to mark the pool enabled (rare; off mode leaves it false
     and project enablement is expressed via ProjectMLBackendPool.enabled).
-    Pass source= to keep the registry provenance (env/seed); defaults to manual.
+    Pass extra_params=None to create a historical non-plugin registry.
     """
     from app.db.models.ml_backend_pool import MLBackendPoolMember, MLBackendServicePool
     from app.db.models.ml_backend_registry import MLBackendRegistry
 
+    from tests.plugin_catalog_fixtures import active_plugin_extra_params
+
+    if "extra_params" not in registry_kwargs:
+        registry_kwargs["extra_params"] = active_plugin_extra_params()
     url = url or f"http://{name}.test:9999"
     registry = MLBackendRegistry(
         name=name,

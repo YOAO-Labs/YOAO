@@ -50,52 +50,6 @@ def list_(
     console.print(table)
 
 
-@app.command("create")
-def create(
-    name: str = typer.Option(..., "--name", help="名称"),
-    url: str = typer.Option(..., "--url", help="模型服务地址"),
-    interactive: bool = typer.Option(False, "--interactive", help="交互式模型服务"),
-    auth_method: str = typer.Option("none", "--auth-method", help="认证方式"),
-    auth_token_env: str | None = typer.Option(
-        None, "--auth-token-env", help="从指定环境变量读取认证 token"
-    ),
-    prompt_auth_token: bool = typer.Option(
-        False, "--prompt-auth-token", help="隐藏输入认证 token"
-    ),
-    gpu_resource_id: str | None = typer.Option(
-        None, "--gpu-resource-id", help="GPU 资源 ID"
-    ),
-    vram_budget_mb: int | None = typer.Option(
-        None, "--vram-budget-mb", min=1, help="VRAM 预算 MB"
-    ),
-    eviction_priority: int = typer.Option(0, "--eviction-priority", help="驱逐优先级"),
-    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
-) -> None:
-    """登记全局模型服务实例；登记不代表服务健康或项目已启用。"""
-    auth_token = _read_auth_token(auth_token_env, prompt_auth_token)
-    fields = {
-        key: value
-        for key, value in {
-            "name": name,
-            "url": url,
-            "is_interactive": interactive,
-            "auth_method": auth_method,
-            "auth_token": auth_token,
-            "gpu_resource_id": gpu_resource_id,
-            "vram_budget_mb": vram_budget_mb,
-            "eviction_priority": eviction_priority,
-        }.items()
-        if value is not None
-    }
-    with cli_errors(json_output):
-        with get_client(json_output) as client:
-            backend = client.ml_registry.create(**fields)
-    if json_output:
-        print_json(backend.model_dump(mode="json"))
-    else:
-        console.print(f"[green]模型服务实例已登记[/green] {backend.id}")
-
-
 @app.command("update")
 def update(
     registry_id: str = typer.Argument(..., help="全局模型服务实例 ID"),

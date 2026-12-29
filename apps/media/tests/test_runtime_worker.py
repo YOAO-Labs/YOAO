@@ -118,6 +118,41 @@ def _source(storage: _Storage, *, generation: int = 1, content_hash=None):
 
 
 @pytest.mark.asyncio
+async def test_supervised_windows_workspaces_reclaim_read_only_sources(
+    tmp_path, monkeypatch
+):
+    import os
+    from types import SimpleNamespace
+    from yoao_media_runtime import workspace
+
+    role = tmp_path / "worker"
+    role.mkdir()
+    monkeypatch.setattr(
+        workspace,
+        "os",
+        SimpleNamespace(
+            name="nt",
+            environ={"YOAO_SUPERVISOR_SERVICE": "celery-worker", "TMPDIR": str(role)},
+            walk=os.walk,
+            chmod=os.chmod,
+        ),
+    )
+    cache = VerifiedSourceCache()
+    storage = _Storage()
+    async with cache.lease(_source(storage), storage) as verified:
+        assert verified.path.parent.parent == role
+        assert verified.path.read_bytes() == storage.body
+        assert not verified.path.stat().st_mode & stat.S_IWUSR
+    await cache.close()
+    with pytest.raises(RuntimeError, match="failed"):
+        with workspace.temporary_workspace(prefix="video-output-") as output:
+            assert output.parent == role
+            (output / "partial").write_bytes(b"partial")
+            raise RuntimeError("failed")
+    assert not list(role.iterdir())
+
+
+@pytest.mark.asyncio
 async def test_verified_source_cache_reuses_one_download_and_rechecks_identity(
     tmp_path, monkeypatch
 ):
@@ -1062,3 +1097,24 @@ def test_metadata_reconciles_vfr_frame_count_with_probed_timetable(tmp_path):
     assert processed.result.timetable_staged_count == 3
     assert processed.result.metadata_patch["frame_timetable_frame_count"] == 3
     assert processed.result.metadata_patch["frame_count"] == 3
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_desktop_uses_packaged_encoder_for_playback_and_chunks(monkeypatch, platform):
+    from yoao_media_runtime import processing
+
+    commands = []
+    monkeypatch.setattr(processing.sys, "platform", platform)
+    monkeypatch.setenv("YOAO_RUNTIME", "desktop")
+    monkeypatch.setattr(
+        processing, "_run_ffmpeg", lambda args, **kw: commands.append(args)
+    )
+    processing.transcode_video_for_browser("clip.webm", "playback.mp4")
+    processing.extract_video_chunk("clip.webm", "chunk.mp4", 1, 8)
+    assert len(commands) == 2
+    for args in commands:
+        assert args[args.index("-c:v") + 1] == "libopenh264"
+        assert not {"-crf", "-preset", "-profile:v"}.intersection(args)
+    monkeypatch.setenv("YOAO_RUNTIME", "host")
+    processing.transcode_video_for_browser("clip.webm", "playback.mp4")
+    assert "libx264" in commands[-1]

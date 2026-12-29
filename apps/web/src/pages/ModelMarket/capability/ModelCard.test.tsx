@@ -14,8 +14,8 @@ function makeItem(model: Partial<MLModelCapability>): FlatModel {
     backendId: "instance:bk",
     backendName: "bk",
     projectId: "",
-    projectName: "平台内置",
-    source: "env_only",
+    projectName: "测试项目",
+    source: "registered",
     registeredProjects: [],
     stale: false,
   };

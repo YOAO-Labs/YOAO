@@ -85,7 +85,11 @@ async def _review_task_authority(
     raise HTTPException(status_code=403, detail="permission_changed")
 
 
-@celery_app.task(bind=True, name="app.workers.cross_frame_job.run_cross_frame_job")
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.cross_frame_job.run_cross_frame_job",
+)
 def run_cross_frame_job(self, job_id: str) -> None:
     asyncio.run(
         _run_cross_frame_job(

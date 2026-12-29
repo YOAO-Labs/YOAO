@@ -45,6 +45,8 @@
 
 ### 待决（Proposed / Draft）
 
+- [0222](0222-personal-runtime-dependencies.md) — 个人桌面版运行依赖与数据库权限
+- [0221](0221-plugin-only-inference-registration.md) — 个人版与团队版统一通过插件接入推理服务
 - [0220](0220-multimodal-dataset-source-intake-and-execution-ownership.md) — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权（Accepted；切片 1–7 全部完成）
 - [0216](0216-tiered-ci-weekly-full-and-rc-verification.md) — 分层按变更选测 CI、周度夜间全量与发布候选制品隔离验证（本地实现与验证完成，待远端 Actions 恢复后线上验收）
 - [0213](0213-point-cloud-chunked-lod-manifest.md) — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
@@ -248,7 +250,7 @@
 - [0151 — Inference Topology Locking](0151-inference-topology-locking.md)
 - [0152 — Credential-owning Health Observations](0152-credential-owning-health-observations.md)
 - [0153 — Caller-owned Native Health Data](0153-caller-owned-native-health-data.md)
-- [0154 — Registry Ingress and Environment Synchronization Owner](0154-registry-ingress-and-environment-sync-owner.md)
+- [0154 — Registry Ingress and Environment Synchronization Owner](0154-registry-ingress-and-environment-sync-owner.md)（Superseded by ADR-0221）
 - [0155 — Durable Inference Routing Authority](0155-durable-inference-routing-authority.md)
 - [0156 — Scoped Inference retirement](0156-scoped-inference-retirement.md)
 - [0157 — 视频执行代次与原子路由绑定](0157-video-execution-claims-and-route-binding.md)

@@ -194,9 +194,9 @@ def test_cuda_binding_requires_canonical_device_identity(binding):
         PluginInstallation.model_validate(value)
 
 
-def test_reserved_status_fails_closed_and_legacy_stays_usable():
-    assert plugin_is_active(None)
-    assert plugin_is_active({"max_concurrency": 4})
+def test_only_valid_active_plugin_installations_are_usable():
+    assert not plugin_is_active(None)
+    assert not plugin_is_active({"max_concurrency": 4})
     assert plugin_is_active({"plugin": installation()})
     assert plugin_is_active(freeze_json({"plugin": installation()}))
     assert not plugin_is_active({"plugin": installation("disabled")})

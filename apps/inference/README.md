@@ -1,6 +1,6 @@
 # yoao-inference
 
-`yoao-inference` owns model transport, immutable execution results, pipeline/ROI/context algorithms, backend control, health observation, Registry ingress, durable routing and GPU arbitration. It does not import the API application, SQLAlchemy models or application settings.
+`yoao-inference` owns model transport, immutable execution results, pipeline/ROI/context algorithms, backend control, health observation, durable routing and GPU arbitration. It does not import the API application, SQLAlchemy models or application settings.
 
 ## Runtime and callers
 
@@ -8,18 +8,17 @@
 uv run --project apps/inference --locked --extra runtime python -m yoao_inference
 ```
 
-To deploy the Inference owner, start the `inference` service in [`infra/compose/docker-compose.inference.yml`](../../infra/compose/docker-compose.inference.yml). One credential-owning process serves all eight capabilities, including Registry ingress, health observation, and Workspace setup probing. The Compose runtime requires healthy providers for all eight before `/health` returns ready. It publishes port 8768 on host loopback only. The module entrypoint above still permits capability-by-capability conformance tests; it is not a separate deployment for each route.
+To deploy the Inference owner, start the `inference` service in [`infra/compose/docker-compose.inference.yml`](../../infra/compose/docker-compose.inference.yml). One credential-owning process serves the inference capabilities, including health observation and Workspace setup probing. The Compose runtime requires healthy providers for the configured capabilities before `/health` returns ready. It publishes port 8768 on host loopback only. The module entrypoint above still permits capability-by-capability conformance tests; it is not a separate deployment for each route.
 
-| Capability                      | Private endpoint                          | Owner configuration                                                               |
-| ------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
-| Named pipelines                 | `/v1/pipelines/{execute,query,status}`    | `INFERENCE_PIPELINES_DATABASE_URL`, `INFERENCE_CONTROL_TOKEN`                     |
-| Workspace setup probe           | `/v1/backends/probe`                      | `INFERENCE_BACKEND_PROBE_DATABASE_URL`, `INFERENCE_BACKEND_PROBE_CONTROL_TOKEN`   |
-| Sealed health observation       | `/v1/backends/health-observation`         | `INFERENCE_HEALTH_OBSERVATION_DATABASE_URL`, `INFERENCE_HEALTH_OBSERVATION_TOKEN` |
-| Environment Registry sync       | `/v1/registry/{env-sync,env-sync-status}` | `INFERENCE_REGISTRY_INGRESS_DATABASE_URL`, `INFERENCE_REGISTRY_INGRESS_TOKEN`     |
-| Routing and scope retirement    | `/v1/routes/*`                            | `INFERENCE_ROUTING_DATABASE_URL`, `INFERENCE_ROUTING_TOKEN`                       |
-| Model execution                 | `/v1/model-execution/execute`             | `INFERENCE_MODEL_EXECUTION_TOKEN` and execution endpoint profile                  |
-| Backend control                 | `/v1/backends/control`                    | `INFERENCE_BACKEND_CONTROL_TOKEN` and purpose-specific endpoint profiles          |
-| GPU dispatch and administration | `/internal/inference/gpu/v1/*`            | `INFERENCE_GPU_TOKEN`, separate authority/collector/endpoint profiles and Redis   |
+| Capability                      | Private endpoint                       | Owner configuration                                                               |
+| ------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------- |
+| Named pipelines                 | `/v1/pipelines/{execute,query,status}` | `INFERENCE_PIPELINES_DATABASE_URL`, `INFERENCE_CONTROL_TOKEN`                     |
+| Workspace setup probe           | `/v1/backends/probe`                   | `INFERENCE_BACKEND_PROBE_DATABASE_URL`, `INFERENCE_BACKEND_PROBE_CONTROL_TOKEN`   |
+| Sealed health observation       | `/v1/backends/health-observation`      | `INFERENCE_HEALTH_OBSERVATION_DATABASE_URL`, `INFERENCE_HEALTH_OBSERVATION_TOKEN` |
+| Routing and scope retirement    | `/v1/routes/*`                         | `INFERENCE_ROUTING_DATABASE_URL`, `INFERENCE_ROUTING_TOKEN`                       |
+| Model execution                 | `/v1/model-execution/execute`          | `INFERENCE_MODEL_EXECUTION_TOKEN` and execution endpoint profile                  |
+| Backend control                 | `/v1/backends/control`                 | `INFERENCE_BACKEND_CONTROL_TOKEN` and purpose-specific endpoint profiles          |
+| GPU dispatch and administration | `/internal/inference/gpu/v1/*`         | `INFERENCE_GPU_TOKEN`, separate authority/collector/endpoint profiles and Redis   |
 
 Database URLs and tokens accept a mutually exclusive `_FILE` alternative. The full selector list is in `.env.example` and `infra/compose/docker-compose.inference.yml`. Secret files are mounted only into their owner. API and ordinary Celery consumers use HTTP clients; they do not receive backend credentials, GPU private authority credentials, or lifecycle signing keys. Public Registry facts expose credential presence, not stored tokens.
 
@@ -37,7 +36,7 @@ If the caller stops dispatch before a child model runs, the whole task stops wit
 
 Topology, project enablement, health writes and GPU caller administration use finite Native capabilities in the original caller unit of work. They preserve account/project authorization, lock order, flush boundaries, dirty-row handling, rollback and final commit ownership. They are not independent network transactions or generic SQL RPCs.
 
-Named pipelines may borrow the API transaction when no HTTP owner is selected. Remote commands have durable minimal receipts; ambiguous acknowledgement is recovered through status without reposting a write. Unknown does not mean rolled back. Registry environment sync is HTTP-only for application consumers; the owner observes endpoints before its own atomic reconciliation transaction.
+Named pipelines may borrow the API transaction when no HTTP owner is selected. Remote commands have durable minimal receipts; ambiguous acknowledgement is recovered through status without reposting a write. Unknown does not mean rolled back. Inference instances are registered through the plugin installation lifecycle.
 
 The Native migration resources and schemas ship in the package. Install matching migrations, module owner grants and runtime grants before selecting the independent owner. `infra/docker/pg-inference-grants.sql` (`-v grant_owner=1`) installs one closed LOGIN profile per endpoint purpose, aggregate statistics, private GPU authority or collector. These LOGINS cannot own objects, inherit roles, read tables or call unrelated functions. Ordinary caller GPU capabilities have a separate bounded profile and never receive private authority functions.
 

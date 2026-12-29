@@ -30,6 +30,9 @@
     "app.workers.audit_partition.ensure_future_audit_partitions": {
       "queue": "maintenance"
     },
+    "app.workers.import_staging_cleanup.purge_published_import_staging": {
+      "queue": "cleanup"
+    },
     "app.workers.cleanup.purge_soft_deleted_attachments": {
       "queue": "cleanup"
     },

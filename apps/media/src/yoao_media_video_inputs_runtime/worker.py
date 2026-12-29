@@ -6,13 +6,11 @@ import asyncio
 import builtins
 from contextlib import suppress
 from dataclasses import dataclass
-import os
 from pathlib import Path
 import random
 import shutil
 import stat
 import sys
-import tempfile
 import time
 from typing import Sequence, get_args
 from uuid import uuid4
@@ -22,6 +20,11 @@ from yoao_media_images.contract import ImageFailure
 from yoao_media_images_runtime.original_read import admitted_original
 from yoao_media_inputs.contract import InputFailure
 from yoao_media.contract import MediaFailure
+from yoao_media_runtime.workspace import (
+    create_workspace,
+    temporary_workspace,
+    unlink_workspace_file,
+)
 from yoao_media_video_inputs import execution as c
 from yoao_media_video_inputs import values as v
 
@@ -287,12 +290,7 @@ class _RetainedVideoCache:
             raise RuntimeError("retained video cache is closed")
         if self._directory is not None and self._directory.is_dir():
             return self._directory
-        if self._temp_root is not None:
-            self._temp_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        created = Path(
-            tempfile.mkdtemp(prefix="accepted-video-cache-", dir=self._temp_root)
-        )
-        os.chmod(created, 0o700)
+        created = create_workspace(prefix="accepted-video-cache-", root=self._temp_root)
         self._directory = created
         self._finalizer = weakref.finalize(self, shutil.rmtree, created, True)
         return created
@@ -314,7 +312,7 @@ class _RetainedVideoCache:
                 return None
             current = _file_fingerprint(cached.frame.path)
             if current != cached.fingerprint or current.size != cached.frame.byte_size:
-                cached.frame.path.unlink(missing_ok=True)
+                unlink_workspace_file(cached.frame.path)
                 return None
             return cached.frame
 
@@ -334,11 +332,11 @@ class _RetainedVideoCache:
             for ordinal, processed in frames.items():
                 entry = by_ordinal.get(ordinal)
                 if entry is None:
-                    processed.path.unlink(missing_ok=True)
+                    unlink_workspace_file(processed.path)
                     continue
                 fingerprint = _file_fingerprint(processed.path)
                 if fingerprint is None or fingerprint.size != processed.byte_size:
-                    processed.path.unlink(missing_ok=True)
+                    unlink_workspace_file(processed.path)
                     continue
                 self._frames[_frame_cache_key(plan, entry)] = _CachedFrame(
                     frame=processed,
@@ -386,7 +384,7 @@ class _RetainedVideoCache:
                 if fingerprint is None or fingerprint.size != blob.byte_size:
                     raise c.VideoInputFailure("input_corrupt")
             except BaseException:
-                path.unlink(missing_ok=True)
+                unlink_workspace_file(path)
                 raise
             self._blob_key = key
             self._blob_path = path
@@ -401,9 +399,9 @@ class _RetainedVideoCache:
 
     def _invalidate_locked(self) -> None:
         if self._blob_path is not None:
-            self._blob_path.unlink(missing_ok=True)
+            unlink_workspace_file(self._blob_path)
         for cached in self._frames.values():
-            cached.frame.path.unlink(missing_ok=True)
+            unlink_workspace_file(cached.frame.path)
         self._frames.clear()
         for batch_dir in self._batch_dirs:
             shutil.rmtree(batch_dir, ignore_errors=True)
@@ -646,7 +644,7 @@ class VideoInputExecutor:
             return c.FinishVideoFrameRequest(**lease.fields, blob=blob)
         finally:
             if cleanup_cached and output is not None:
-                output.path.unlink(missing_ok=True)
+                unlink_workspace_file(output.path)
 
     async def execute_once(self, *, input_id=None):
         request = c.ClaimVideoInputRequest(
@@ -684,17 +682,15 @@ class VideoInputExecutor:
             ):
                 raise c.VideoInputFailure("resource_limit")
             await lease.call(self.storage.assert_versioning)
-            if self.temp_root is not None:
-                self.temp_root.mkdir(parents=True, exist_ok=True, mode=0o700)
             if kind == "frame":
                 await self._cache.evict_if_other(claim.frame.plan.input.blob)
-            with tempfile.TemporaryDirectory(
-                prefix="accepted-video-", dir=self.temp_root
+            with temporary_workspace(
+                prefix="accepted-video-", root=self.temp_root
             ) as directory:
                 if shutil.disk_usage(directory).free < required:
                     raise c.VideoInputFailure("resource_limit")
                 finish = await (self._original if kind == "input" else self._frame)(
-                    claim, lease, Path(directory)
+                    claim, lease, directory
                 )
                 return await self._persist(
                     lease, "finish_accepted_video_" + kind, finish

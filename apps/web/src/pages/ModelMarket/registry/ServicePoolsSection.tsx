@@ -78,6 +78,7 @@ import { urlIssuesForView, type RegistryHealthFilter } from "../marketUrlState";
 import { RuntimeStatusBadge } from "../runtime/RuntimeStatusBadge";
 import {
   ConnectInferenceServiceModal,
+  registryEditTarget,
   type GlobalRegistryEditTarget,
 } from "@/pages/PluginMarket/ConnectInferenceServiceModal";
 import {
@@ -1064,6 +1065,9 @@ function PoolMembersSubRows({
                       member={m}
                       memberIdentity={memberIdentity}
                       memberOrdinal={memberOrdinal}
+                      pluginManaged={Boolean(
+                        memberBackend && registryEditTarget(memberBackend, null).plugin,
+                      )}
                     />
                   )}
                   {scope.isSuperAdmin && memberBackend && (
@@ -1250,7 +1254,9 @@ function PoolActionsMenu({
   const [weight, setWeight] = useState("1");
   const [nextName, setNextName] = useState(pool.name);
   const owned = new Set(scope.vm.pools.flatMap((item) => item.members.map((m) => m.registry_id)));
-  const candidates = scope.backends.filter((backend) => !owned.has(backend.id));
+  const candidates = scope.backends.filter(
+    (backend) => !owned.has(backend.id) && registryEditTarget(backend, null).plugin,
+  );
 
   const anyActive = pool.members.some((m) => m.traffic_state === "active");
   const anyDraining = pool.members.some((m) => m.traffic_state === "draining");
@@ -1534,12 +1540,14 @@ function PoolMemberActions({
   member,
   memberIdentity,
   memberOrdinal,
+  pluginManaged,
 }: {
   pool: PoolViewModel;
   poolIdentity: string;
   member: PoolViewModel["members"][number];
   memberIdentity: string;
   memberOrdinal?: DuplicateNameOrdinal;
+  pluginManaged: boolean;
 }): ReactNode {
   const pushToast = useToastStore((s) => s.push);
   const put = usePutPoolMember();
@@ -1550,23 +1558,27 @@ function PoolMemberActions({
   const [weight, setWeight] = useState(String(member.weight ?? 1));
   return (
     <>
-      <Button
-        size="xs"
-        variant="ghost"
-        aria-label={memberOrdinal ? `编辑实例「${memberIdentity}」权重` : undefined}
-        onClick={() => setEditOpen(true)}
-      >
-        编辑权重
-      </Button>
-      {member.traffic_state === "disabled" && (
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={memberOrdinal ? `审核实例「${memberIdentity}」能力变更` : undefined}
-          onClick={() => setReviewOpen(true)}
-        >
-          审核能力变更
-        </Button>
+      {pluginManaged && (
+        <>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label={memberOrdinal ? `编辑实例「${memberIdentity}」权重` : undefined}
+            onClick={() => setEditOpen(true)}
+          >
+            编辑权重
+          </Button>
+          {member.traffic_state === "disabled" && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={memberOrdinal ? `审核实例「${memberIdentity}」能力变更` : undefined}
+              onClick={() => setReviewOpen(true)}
+            >
+              审核能力变更
+            </Button>
+          )}
+        </>
       )}
       <Button
         size="xs"

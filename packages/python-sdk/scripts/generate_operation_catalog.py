@@ -862,7 +862,7 @@ for _namespace, _methods, _note in [
     ),
     (
         "ml_diagnostics",
-        "overview gpu_resources runtime_hints observe",
+        "overview gpu_resources observe",
         "Operational management reads can inspect live buckets/backends; observe calls health/setup. Current server roles remain authoritative; results may describe unavailable components rather than raise an HTTP error.",
     ),
     (
@@ -872,8 +872,8 @@ for _namespace, _methods, _note in [
     ),
     (
         "project_ml",
-        "create_backend update_backend disable_backend",
-        "Global backend configuration and project association have distinct authority. Disable removes only this project association; create/update tokens are write-only credentials. No automatic mutation retry.",
+        "update_backend disable_backend",
+        "Global backend configuration and project association have distinct authority. Disable removes only this project association; update tokens are write-only credentials. No automatic mutation retry.",
     ),
     (
         "project_ml",

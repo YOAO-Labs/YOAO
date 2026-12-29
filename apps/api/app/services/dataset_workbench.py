@@ -484,7 +484,12 @@ async def item_page(
         row["item_id"]: row for row in (await db.execute(select(details))).mappings()
     }
     items, _ = await list_items(
-        db, dataset_id, limit=limit, item_ids=page_ids, include_total=False
+        db,
+        dataset_id,
+        limit=limit,
+        item_ids=page_ids,
+        actor_id=actor.id,
+        include_total=False,
     )
     by_id = {item["id"]: item for item in items}
     out = [
