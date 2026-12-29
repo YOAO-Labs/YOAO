@@ -69,6 +69,7 @@ import type { useWorkbenchMaskAndVideoSam } from "./useWorkbenchMaskAndVideoSam"
 import type { useWorkbenchSelectionAndContinuous } from "./useWorkbenchSelectionAndContinuous";
 import type { useWorkbenchVideoDomain } from "./useWorkbenchVideoDomain";
 import type { useWorkbenchWorkspaceUi } from "./useWorkbenchWorkspaceUi";
+import type { WorkbenchPluginBridgeState } from "../useWorkbenchPluginBridge";
 
 type WorkbenchLayoutReady = Omit<ComponentProps<typeof WorkbenchLayout>, "videoTracker">;
 type WorkbenchStoreState = ReturnType<typeof useWorkbenchState>;
@@ -333,6 +334,8 @@ export interface BuildWorkbenchLayoutPropsParams {
   setConflictOpen: (open: boolean) => void;
   discussionDraftStore: ReturnType<typeof useDiscussionDraftStore>;
   videoCommentAnchor: AnnotationCommentAnchor | null;
+  pluginBridge: WorkbenchPluginBridgeState;
+  onPluginPanelVisibilityChange: (visible: boolean) => void;
 }
 
 const SIDEBAR_MIN_PX = 180;
@@ -540,6 +543,8 @@ export function buildWorkbenchLayoutProps(
     setConflictOpen,
     discussionDraftStore,
     videoCommentAnchor,
+    pluginBridge,
+    onPluginPanelVisibilityChange,
   } = params;
 
   const { topbarActions } = modeState;
@@ -565,6 +570,8 @@ export function buildWorkbenchLayoutProps(
     workspace: {
       context: `${mode}:${stageKind}`,
       trackWorkbenchAvailable: stageKind !== "3d" || !!currentProject?.scene_mode,
+      pluginPanelAvailable: stageKind !== "3d" && pluginBridge.hasAvailablePanels,
+      pluginPanelAvailabilityReady: stageKind === "3d" || pluginBridge.panelsLoaded,
       legacy: {
         layout: { ...s.workbenchLayout, leftOpen: s.leftOpen, rightOpen: s.rightOpen },
         common: s.workbenchConfig.common,
@@ -744,6 +751,11 @@ export function buildWorkbenchLayoutProps(
       trackerRunning: Boolean(seedCollection.trackingJobId),
       trackerDisabled: dialogProps.trackerEntryDisabled,
       trackerDisabledReason: aiRouting.trackerUnavailableReason,
+      onTogglePluginPanel:
+        stageKind !== "3d" && pluginBridge.hasAvailablePanels
+          ? () => workspaceCommands.current?.toggle("plugin-panel")
+          : undefined,
+      pluginPanelOpen: workspaceUi.workspaceState.pluginPanelVisible,
       onPrev: () => navigateTask("prev"),
       onNext: () => navigateTask("next"),
       onSubmit: sceneWriteBlocked
@@ -1650,6 +1662,10 @@ export function buildWorkbenchLayoutProps(
       stageKind,
       shortcuts: workspaceUi.shortcutPrefs,
       isPersonal,
+    },
+    pluginPanel: {
+      bridge: pluginBridge,
+      onVisibilityChange: onPluginPanelVisibilityChange,
     },
     offlineQueue: {
       open: offlineQ.drawerOpen,

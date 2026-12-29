@@ -30,6 +30,14 @@ describe("workbench panel contract", () => {
     expect(WORKBENCH_PANEL_REGISTRY["track-workbench"].renderer).toBe("onlyWhenVisible");
     expect(WORKBENCH_PANEL_REGISTRY["track-workbench"].stages).toEqual(["image", "video", "3d"]);
     expect(WORKBENCH_PANEL_REGISTRY["track-workbench"].modes).toEqual(["annotate", "review"]);
+    expect(WORKBENCH_PANEL_REGISTRY["plugin-panel"].renderer).toBe("onlyWhenVisible");
+    expect(WORKBENCH_PANEL_REGISTRY["plugin-panel"].defaultPosition).toBe("right");
+    expect(WORKBENCH_PANEL_REGISTRY["plugin-panel"].stages).toEqual(["image", "video"]);
+    expect(WORKBENCH_PANEL_REGISTRY["plugin-panel"].modes).toEqual(["annotate", "review"]);
+    expect(panelSupportsContext("plugin-panel", "annotate:image")).toBe(true);
+    expect(panelSupportsContext("plugin-panel", "review:video")).toBe(true);
+    expect(panelSupportsContext("plugin-panel", "annotate:3d")).toBe(false);
+    expect(panelSupportsContext("plugin-panel", "review:3d")).toBe(false);
     expect(panelSupportsContext("ai-task", "annotate:image")).toBe(true);
     expect(panelSupportsContext("ai-task", "review:image")).toBe(false);
     expect(panelSupportsContext("video-tracker", "annotate:video")).toBe(true);

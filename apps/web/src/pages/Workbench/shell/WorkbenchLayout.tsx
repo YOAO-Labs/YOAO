@@ -20,6 +20,7 @@ import { DeleteConfirmModal } from "./DeleteConfirmModal";
 import type { DiscussionPanel as DiscussionPanelComponent } from "./DiscussionPanel";
 import type { HistoryPanel as HistoryPanelComponent } from "./HistoryPanel";
 import type { TrackWorkbenchPanel as TrackWorkbenchPanelComponent } from "./TrackWorkbenchPanel";
+import type { PluginInspectorHostPanel as PluginInspectorHostPanelComponent } from "./PluginInspectorHostPanel";
 import type { FloatingPanelRect } from "./FloatingPanelShell";
 import { clampFloatingPosition, type FloatingPanelPoint } from "./useDragMove";
 import { SelectedAnnotationCard, type SelectedAnnotationCardProps } from "./SelectedAnnotationCard";
@@ -73,6 +74,11 @@ const TrackWorkbenchPanel = lazy(() =>
     default: module.TrackWorkbenchPanel,
   })),
 );
+const PluginInspectorHostPanel = lazy(() =>
+  import("./PluginInspectorHostPanel").then((module) => ({
+    default: module.PluginInspectorHostPanel,
+  })),
+);
 
 const PET_CARRY_VISIBLE_HEIGHT = WORKBENCH_PET_SIZE.h / 2;
 
@@ -91,6 +97,7 @@ interface WorkbenchLayoutProps {
   videoTracker: ComponentProps<typeof VideoTrackerPropagateDialogComponent>;
   videoChapters?: ComponentProps<typeof VideoChapterSidebarComponent> | null;
   trackWorkbench: ComponentProps<typeof TrackWorkbenchPanelComponent>;
+  pluginPanel: ComponentProps<typeof PluginInspectorHostPanelComponent>;
   hotkeys: ComponentProps<typeof HotkeyCheatSheet>;
   offlineQueue: ComponentProps<typeof OfflineQueueDrawer>;
   workbenchSettings: ComponentProps<typeof WorkbenchSettingsDialog>;
@@ -142,6 +149,7 @@ export function WorkbenchLayout({
   videoTracker,
   videoChapters,
   trackWorkbench,
+  pluginPanel,
   hotkeys,
   offlineQueue,
   workbenchSettings,
@@ -301,6 +309,11 @@ export function WorkbenchLayout({
           "track-workbench": (
             <Suspense fallback={null}>
               <TrackWorkbenchPanel {...trackWorkbench} />
+            </Suspense>
+          ),
+          "plugin-panel": (
+            <Suspense fallback={null}>
+              <PluginInspectorHostPanel {...pluginPanel} />
             </Suspense>
           ),
           "tri-view": null,

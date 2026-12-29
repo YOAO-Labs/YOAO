@@ -518,6 +518,13 @@ def _annotation_frame_index_from_geom(geom: Any) -> int | None:
     raw_frame_idx = geom.get("frame_index")
     if type(raw_frame_idx) is int and raw_frame_idx >= 0:
         return raw_frame_idx
+    keyframes = geom.get("keyframes")
+    if isinstance(keyframes, list):
+        for kf in keyframes:
+            if isinstance(kf, dict):
+                kf_frame = kf.get("frame_index")
+                if type(kf_frame) is int and kf_frame >= 0:
+                    return kf_frame
     return None
 
 

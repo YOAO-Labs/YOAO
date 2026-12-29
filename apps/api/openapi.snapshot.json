@@ -40645,7 +40645,8 @@
               5,
               6,
               7,
-              8
+              8,
+              9
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -91456,7 +91457,7 @@
                 }
               ]
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "minItems": 1,
             "title": "Data",
             "type": "array"
@@ -91509,7 +91510,8 @@
               5,
               6,
               7,
-              8
+              8,
+              9
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -91541,12 +91543,13 @@
                 "video-tracker",
                 "video-chapters",
                 "track-workbench",
+                "plugin-panel",
                 "tri-view",
                 "camera-view"
               ],
               "type": "string"
             },
-            "maxItems": 11,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Anchors",
             "type": "array"
@@ -91579,6 +91582,7 @@
               "video-tracker",
               "video-chapters",
               "track-workbench",
+              "plugin-panel",
               "tri-view",
               "camera-view"
             ],
@@ -91695,6 +91699,7 @@
                   "video-tracker",
                   "video-chapters",
                   "track-workbench",
+                  "plugin-panel",
                   "tri-view",
                   "camera-view"
                 ],
@@ -91750,12 +91755,13 @@
                 "video-tracker",
                 "video-chapters",
                 "track-workbench",
+                "plugin-panel",
                 "tri-view",
                 "camera-view"
               ],
               "type": "string"
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "title": "Views",
             "type": "array"
           }
@@ -91786,7 +91792,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceFloatingGroup"
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "title": "Floatinggroups",
             "type": "array"
           },
@@ -91797,7 +91803,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspacePanel"
             },
-            "maxProperties": 12,
+            "maxProperties": 13,
             "minProperties": 5,
             "propertyNames": {
               "enum": [
@@ -91811,6 +91817,7 @@
                 "video-tracker",
                 "video-chapters",
                 "track-workbench",
+                "plugin-panel",
                 "tri-view",
                 "camera-view"
               ]
@@ -91873,7 +91880,7 @@
         "properties": {
           "location": {
             "items": {
-              "maximum": 10.0,
+              "maximum": 12.0,
               "minimum": 0.0,
               "type": "integer"
             },
@@ -91908,6 +91915,7 @@
               "video-tracker",
               "video-chapters",
               "track-workbench",
+              "plugin-panel",
               "tri-view",
               "camera-view"
             ],
@@ -91993,7 +92001,7 @@
             "type": "string"
           },
           "index": {
-            "maximum": 11.0,
+            "maximum": 12.0,
             "minimum": 0.0,
             "title": "Index",
             "type": "integer"
@@ -92041,7 +92049,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspaceReturn"
             },
-            "maxProperties": 11,
+            "maxProperties": 12,
             "propertyNames": {
               "enum": [
                 "canvas",
@@ -92054,6 +92062,7 @@
                 "video-tracker",
                 "video-chapters",
                 "track-workbench",
+                "plugin-panel",
                 "tri-view",
                 "camera-view"
               ]

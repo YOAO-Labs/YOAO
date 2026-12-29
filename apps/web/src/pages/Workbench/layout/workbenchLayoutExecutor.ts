@@ -583,7 +583,10 @@ export function createWorkbenchLayoutExecutor(
   }
   function defaultGroup(id: SidePanelId) {
     if (
-      (id === "ai-task" || id === "video-chapters" || id === "track-workbench") &&
+      (id === "ai-task" ||
+        id === "video-chapters" ||
+        id === "track-workbench" ||
+        id === "plugin-panel") &&
       panel("inspector").group.id !== "parking"
     )
       return panel("inspector").group;

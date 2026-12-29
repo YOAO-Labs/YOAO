@@ -79,6 +79,8 @@ import { createWorkbenchViewportRegions } from "./workbenchViewportRegions";
 export interface WorkbenchDockWorkspaceProps {
   context: WorkspaceContext;
   trackWorkbenchAvailable: boolean;
+  pluginPanelAvailable?: boolean;
+  pluginPanelAvailabilityReady?: boolean;
   legacy: Parameters<typeof migrateLegacyWorkspace>[0];
   commandsRef?: Ref<WorkbenchWorkspaceCommands>;
   onStateChange?: (state: WorkbenchWorkspaceState) => void;
@@ -170,9 +172,14 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
     >
       <WorkbenchPanelVisibleContext.Provider value={visible}>
         {hasBeenVisible ||
-        !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(
-          api.id,
-        )
+        ![
+          "history",
+          "ai-task",
+          "video-tracker",
+          "video-chapters",
+          "track-workbench",
+          "plugin-panel",
+        ].includes(api.id)
           ? slots[api.id as PanelId]
           : null}
       </WorkbenchPanelVisibleContext.Provider>
@@ -303,6 +310,7 @@ const EMPTY_STATE: WorkbenchWorkspaceState = {
   aiTaskVisible: false,
   videoTrackerVisible: false,
   videoTrackerContentVisible: false,
+  pluginPanelVisible: false,
   triViewVisible: false,
   cameraViewVisible: false,
   cameraPresentation: "floating",
@@ -333,11 +341,14 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const userId = user?.id;
   const legacyAccount = useRef(userId);
   const compact = useMediaQuery("(max-width: 1024px)");
+  const pluginPanelAvailable = Boolean(props.pluginPanelAvailable);
+  const pluginPanelAvailabilityReady = props.pluginPanelAvailabilityReady !== false;
   const supportsPanel = useCallback(
     (id: PanelId) =>
       (id !== "track-workbench" || props.trackWorkbenchAvailable) &&
+      (id !== "plugin-panel" || pluginPanelAvailable) &&
       panelSupportsContext(id, context),
-    [context, props.trackWorkbenchAvailable],
+    [context, pluginPanelAvailable, props.trackWorkbenchAvailable],
   );
   const availablePanels = useMemo(() => PERIPHERAL_PANELS.filter(supportsPanel), [supportsPanel]);
   const host = useRef<HTMLDivElement>(null);
@@ -437,6 +448,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const pendingFrame = useRef<number | null>(null);
   const undo = useRef<string | number | null>(null);
   const hydration = useRef<{ api: DockviewApi; session: string; revision: number } | null>(null);
+  const autoHiddenPluginPanel = useRef(false);
 
   const publish = useCallback(() => {
     const engine = executor.current;
@@ -458,6 +470,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       aiTaskVisible: opened.includes("ai-task"),
       videoTrackerVisible: opened.includes("video-tracker"),
       videoTrackerContentVisible: isPanelContentVisible(api.getPanel("video-tracker")?.api),
+      pluginPanelVisible: opened.includes("plugin-panel"),
       triViewVisible: opened.includes("tri-view"),
       cameraViewVisible: opened.includes("camera-view"),
       cameraPresentation: engine.getCameraPresentation(),
@@ -682,8 +695,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         parking.api.setVisible(false);
       }
       for (const id of PERIPHERAL_PANELS) {
-        if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking")
+        if (id === "plugin-panel" && !pluginPanelAvailabilityReady) continue;
+        if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking") {
           engine.hide(id);
+          if (id === "plugin-panel") autoHiddenPluginPanel.current = true;
+        }
       }
       if (maximizeAfterHydration) {
         engine.syncConstraints();
@@ -697,7 +713,52 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     } finally {
       restoring.current = false;
     }
-  }, [api, availablePanels, bounds, compact, context, dismissUndo, owner, publish, userId]);
+  }, [
+    api,
+    availablePanels,
+    bounds,
+    compact,
+    context,
+    dismissUndo,
+    owner,
+    pluginPanelAvailabilityReady,
+    publish,
+    userId,
+  ]);
+
+  useLayoutEffect(() => {
+    const engine = executor.current;
+    if (!api || !engine || !owner.initialized || !pluginPanelAvailabilityReady) return;
+    const panel = api.getPanel("plugin-panel");
+    if (!panel) return;
+    const supported = pluginPanelAvailable && panelSupportsContext("plugin-panel", context);
+    if (!supported && panel.group.id !== "parking") {
+      restoring.current = true;
+      try {
+        engine.hide("plugin-panel");
+        autoHiddenPluginPanel.current = true;
+        publish();
+      } finally {
+        restoring.current = false;
+      }
+    } else if (supported && autoHiddenPluginPanel.current && panel.group.id === "parking") {
+      restoring.current = true;
+      try {
+        engine.show("plugin-panel");
+        autoHiddenPluginPanel.current = false;
+        publish();
+      } finally {
+        restoring.current = false;
+      }
+    }
+  }, [
+    api,
+    context,
+    owner.initialized,
+    pluginPanelAvailabilityReady,
+    pluginPanelAvailable,
+    publish,
+  ]);
 
   useLayoutEffect(() => {
     const engine = executor.current;
