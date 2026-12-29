@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 892,
+  "operation_count": 889,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -3926,7 +3926,7 @@
       "path": "/api/v1/admin/ml-integrations/all",
       "operation_id": "list_all_backends_api_v1_admin_ml_integrations_all_get",
       "summary": "List All Backends",
-      "description": "ADR-0044 · 列全局注册表所有 backend。\n\n用于 CreateProjectWizard step 4 让用户选「为新项目启用一个已注册 backend」;\n复用时 create_project 端点为新项目建启用关联 (复用同一全局 registry id)。\nsource_project_* 字段保留兼容: 现以 source ('manual'/'env') 作来源标签。",
+      "description": "ADR-0044 · 列全局注册表所有 backend。\n\n用于 CreateProjectWizard step 4 让用户选「为新项目启用一个已注册 backend」;\n复用时 create_project 端点为新项目建启用关联 (复用同一全局 registry id)。\n保留历史记录的来源，插件状态以安装信息为准。",
       "tags": [
         "admin-ml-integrations"
       ],
@@ -4019,7 +4019,7 @@
       "path": "/api/v1/admin/ml-integrations/observe",
       "operation_id": "observe_backends_api_v1_admin_ml_integrations_observe_get",
       "summary": "Observe Backends",
-      "description": "直连观测 env 配的后端容器: 并发探测各 URL 的 /health + /setup, 标注是否已被注册。",
+      "description": "仅观测通过插件接入且已激活的推理实例。",
       "tags": [
         "admin-ml-integrations"
       ],
@@ -4337,37 +4337,6 @@
         }
       },
       "reason": "not-implemented"
-    },
-    {
-      "name": "GET /api/v1/admin/ml-integrations/runtime-hints",
-      "method": "GET",
-      "path": "/api/v1/admin/ml-integrations/runtime-hints",
-      "operation_id": "runtime_hints_api_v1_admin_ml_integrations_runtime_hints_get",
-      "summary": "Runtime Hints",
-      "description": null,
-      "tags": [
-        "admin-ml-integrations"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "ml_diagnostics.runtime_hints"
-      ],
-      "cli_aliases": [
-        "ml-diagnostics.runtime-hints"
-      ],
-      "parameters": [],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuntimeHints"
-              }
-            }
-          }
-        }
-      }
     },
     {
       "name": "GET /api/v1/admin/ml-integrations/runtime-snapshot",
@@ -13925,7 +13894,7 @@
       "path": "/api/v1/ml-capabilities/instances",
       "operation_id": "get_capability_instances_api_v1_ml_capabilities_instances_get",
       "summary": "Get Capability Instances",
-      "description": "平台已知 backend 实例的能力清单 (与项目级注册解耦).\n\n数据源:\n- env-only: settings.ml_backend_observe_urls 配的容器, 探测 /setup;\n- registered: ml_backends 表中 state=connected 的项, 读 health_meta 快照。\n\n字段裁剪: 不暴露 url / gpu_info / cache / pool 等运维敏感信息,\n让普通登录用户也能看到完整 model 清单。",
+      "description": "平台已知 backend 实例的能力清单 (与项目级注册解耦).\n\n展示已启用推理插件的模型能力。\n\n字段裁剪: 不暴露 url / gpu_info / cache / pool 等运维敏感信息,\n让普通登录用户也能看到完整 model 清单。",
       "tags": [
         "ml-capabilities"
       ],
@@ -35920,7 +35889,7 @@
       "path": "/api/v1/admin/ml-integrations/observe/smoke-test",
       "operation_id": "smoke_test_backend_api_v1_admin_ml_integrations_observe_smoke_test_post",
       "summary": "Smoke Test Backend",
-      "description": "Try a registered or explicitly unregistered backend without proxying arbitrary requests.",
+      "description": "试启动已激活的推理插件。",
       "tags": [
         "admin-ml-integrations"
       ],
@@ -36607,75 +36576,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ProbeRequest"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "POST /api/v1/admin/ml-integrations/registry",
-      "method": "POST",
-      "path": "/api/v1/admin/ml-integrations/registry",
-      "operation_id": "create_registry_api_v1_admin_ml_integrations_registry_post",
-      "summary": "Create Registry",
-      "description": "注册一个全局 backend (source=manual)。同 url 已存在则 409。",
-      "tags": [
-        "admin-ml-integrations"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "ml_registry.create"
-      ],
-      "cli_aliases": [
-        "ml-registry.create"
-      ],
-      "parameters": [],
-      "responses": {
-        "201": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MLBackendOut"
-              }
-            }
-          }
-        },
-        "409": {
-          "description": "Conflict",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MLBackendRegistryConflictResponse"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Unprocessable Content",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response 422 Create Registry Api V1 Admin Ml Integrations Registry Post",
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/GPUConfigErrorResponse"
-                  },
-                  {
-                    "$ref": "#/components/schemas/RequestValidationErrorResponse"
-                  }
-                ]
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/MLBackendRegistryCreate"
             }
           }
         }
@@ -49252,68 +49152,6 @@
       }
     },
     {
-      "name": "POST /api/v1/projects/{project_id}/ml-backends",
-      "method": "POST",
-      "path": "/api/v1/projects/{project_id}/ml-backends",
-      "operation_id": "create_ml_backend_api_v1_projects__project_id__ml_backends_post",
-      "summary": "Create Ml Backend",
-      "description": null,
-      "tags": [
-        "ml-backends"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "project_ml.create_backend"
-      ],
-      "cli_aliases": [
-        "project-ml.create-backend"
-      ],
-      "parameters": [
-        {
-          "name": "project_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Project Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "201": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MLBackendOut"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      },
-      "request_body": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/MLBackendCreate"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/capabilities/refresh",
       "method": "POST",
       "path": "/api/v1/projects/{project_id}/ml-backends/{backend_id}/capabilities/refresh",
@@ -60416,7 +60254,7 @@
       "path": "/api/v1/projects/{project_id}/ml-backends/{backend_id}/enablement",
       "operation_id": "set_ml_backend_enablement_api_v1_projects__project_id__ml_backends__backend_id__enablement_put",
       "summary": "Set Ml Backend Enablement",
-      "description": "ADR-0044 · 切换本项目对某全局 backend 的启用 + 写项目级覆盖 (阈值/变体)。\n\n全局 backend 必须存在 (不在此创建全局项; 注册全局项走 admin 端点)。",
+      "description": "ADR-0044 · 切换本项目对某全局 backend 的启用 + 写项目级覆盖 (阈值/变体)。\n\n只能启用已接入并激活的推理插件。",
       "tags": [
         "ml-backends"
       ],
@@ -71918,30 +71756,6 @@
       ]
     },
     {
-      "name": "ml_diagnostics.runtime_hints",
-      "module": "yoao.ml_diagnostics",
-      "class": "MLDiagnostics",
-      "method": "runtime_hints",
-      "parameters": [],
-      "return_type": "RuntimeHints",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "GET /api/v1/admin/ml-integrations/runtime-hints"
-      ],
-      "api_operations": [
-        "GET /api/v1/admin/ml-integrations/runtime-hints"
-      ],
-      "calls": [],
-      "external_http": false,
-      "constraints": [
-        "Operational management reads can inspect live buckets/backends; observe calls health/setup. Current server roles remain authoritative; results may describe unavailable components rather than raise an HTTP error."
-      ],
-      "cli_aliases": [
-        "ml-diagnostics.runtime-hints"
-      ]
-    },
-    {
       "name": "ml_diagnostics.smoke_test",
       "module": "yoao.ml_diagnostics",
       "class": "MLDiagnostics",
@@ -72056,36 +71870,6 @@
       ],
       "calls": [],
       "external_http": false
-    },
-    {
-      "name": "ml_registry.create",
-      "module": "yoao.client",
-      "class": "MLRegistry",
-      "method": "create",
-      "parameters": [
-        {
-          "name": "fields",
-          "kind": "var_keyword",
-          "annotation": "Any",
-          "required": false,
-          "default": null,
-          "opaque": true
-        }
-      ],
-      "return_type": "MLBackend",
-      "python_only": true,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/admin/ml-integrations/registry"
-      ],
-      "api_operations": [
-        "POST /api/v1/admin/ml-integrations/registry"
-      ],
-      "calls": [],
-      "external_http": false,
-      "cli_aliases": [
-        "ml-registry.create"
-      ]
     },
     {
       "name": "ml_registry.delete",
@@ -74545,45 +74329,6 @@
       ]
     },
     {
-      "name": "project_ml.create_backend",
-      "module": "yoao.project_ml",
-      "class": "ProjectML",
-      "method": "create_backend",
-      "parameters": [
-        {
-          "name": "project_id",
-          "kind": "positional_or_keyword",
-          "annotation": "IdLike",
-          "required": true,
-          "default": null
-        },
-        {
-          "name": "body",
-          "kind": "positional_or_keyword",
-          "annotation": "ProjectMLBackendCreateRequest",
-          "required": true,
-          "default": null
-        }
-      ],
-      "return_type": "ProjectMLBackendOut",
-      "python_only": false,
-      "constructed_models": [],
-      "direct_api_operations": [
-        "POST /api/v1/projects/{project_id}/ml-backends"
-      ],
-      "api_operations": [
-        "POST /api/v1/projects/{project_id}/ml-backends"
-      ],
-      "calls": [],
-      "external_http": false,
-      "constraints": [
-        "Global backend configuration and project association have distinct authority. Disable removes only this project association; create/update tokens are write-only credentials. No automatic mutation retry."
-      ],
-      "cli_aliases": [
-        "project-ml.create-backend"
-      ]
-    },
-    {
       "name": "project_ml.disable_backend",
       "module": "yoao.project_ml",
       "class": "ProjectML",
@@ -74616,7 +74361,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Global backend configuration and project association have distinct authority. Disable removes only this project association; create/update tokens are write-only credentials. No automatic mutation retry."
+        "Global backend configuration and project association have distinct authority. Disable removes only this project association; update tokens are write-only credentials. No automatic mutation retry."
       ],
       "cli_aliases": [
         "project-ml.disable-backend"
@@ -75009,7 +74754,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Global backend configuration and project association have distinct authority. Disable removes only this project association; create/update tokens are write-only credentials. No automatic mutation retry."
+        "Global backend configuration and project association have distinct authority. Disable removes only this project association; update tokens are write-only credentials. No automatic mutation retry."
       ],
       "cli_aliases": [
         "project-ml.update-backend"
@@ -103257,27 +103002,6 @@
       "confirmation": true
     },
     {
-      "path": "yoao ml-diagnostics runtime-hints",
-      "alias": "ml-diagnostics.runtime-hints",
-      "parameters": [
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "bool",
-          "description": "输出裸 JSON"
-        }
-      ],
-      "sdk_methods": [
-        "ml_diagnostics.runtime_hints"
-      ],
-      "confirmation": false
-    },
-    {
       "path": "yoao ml-diagnostics smoke-test",
       "alias": "ml-diagnostics.smoke-test",
       "parameters": [
@@ -103320,126 +103044,6 @@
         "ml_diagnostics.smoke_test"
       ],
       "confirmation": true
-    },
-    {
-      "path": "yoao ml-registry create",
-      "alias": "ml-registry.create",
-      "parameters": [
-        {
-          "name": "name",
-          "kind": "option",
-          "options": [
-            "--name"
-          ],
-          "required": true,
-          "default": null,
-          "type": "<class 'str'>",
-          "description": "名称"
-        },
-        {
-          "name": "url",
-          "kind": "option",
-          "options": [
-            "--url"
-          ],
-          "required": true,
-          "default": null,
-          "type": "<class 'str'>",
-          "description": "模型服务地址"
-        },
-        {
-          "name": "interactive",
-          "kind": "option",
-          "options": [
-            "--interactive"
-          ],
-          "required": false,
-          "default": false,
-          "type": "<class 'bool'>",
-          "description": "交互式模型服务"
-        },
-        {
-          "name": "auth_method",
-          "kind": "option",
-          "options": [
-            "--auth-method"
-          ],
-          "required": false,
-          "default": "none",
-          "type": "<class 'str'>",
-          "description": "认证方式"
-        },
-        {
-          "name": "auth_token_env",
-          "kind": "option",
-          "options": [
-            "--auth-token-env"
-          ],
-          "required": false,
-          "default": null,
-          "type": "str | None",
-          "description": "从指定环境变量读取认证 token"
-        },
-        {
-          "name": "prompt_auth_token",
-          "kind": "option",
-          "options": [
-            "--prompt-auth-token"
-          ],
-          "required": false,
-          "default": false,
-          "type": "<class 'bool'>",
-          "description": "隐藏输入认证 token"
-        },
-        {
-          "name": "gpu_resource_id",
-          "kind": "option",
-          "options": [
-            "--gpu-resource-id"
-          ],
-          "required": false,
-          "default": null,
-          "type": "str | None",
-          "description": "GPU 资源 ID"
-        },
-        {
-          "name": "vram_budget_mb",
-          "kind": "option",
-          "options": [
-            "--vram-budget-mb"
-          ],
-          "required": false,
-          "default": null,
-          "type": "int | None",
-          "description": "VRAM 预算 MB"
-        },
-        {
-          "name": "eviction_priority",
-          "kind": "option",
-          "options": [
-            "--eviction-priority"
-          ],
-          "required": false,
-          "default": 0,
-          "type": "<class 'int'>",
-          "description": "驱逐优先级"
-        },
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "<class 'bool'>",
-          "description": "输出裸 JSON"
-        }
-      ],
-      "sdk_methods": [
-        "ml_registry.create"
-      ],
-      "confirmation": false
     },
     {
       "path": "yoao ml-registry delete",
@@ -107084,59 +106688,6 @@
         "project_ml.capabilities"
       ],
       "confirmation": false
-    },
-    {
-      "path": "yoao project-ml create-backend",
-      "alias": "project-ml.create-backend",
-      "parameters": [
-        {
-          "name": "project_id",
-          "kind": "argument",
-          "options": [],
-          "required": true,
-          "default": null,
-          "type": "<class 'str'>",
-          "description": "项目 UUID"
-        },
-        {
-          "name": "body_file",
-          "kind": "option",
-          "options": [
-            "--body-file"
-          ],
-          "required": true,
-          "default": null,
-          "type": "<class 'pathlib.Path'>",
-          "description": "请求 JSON 文件，或 - 读取 stdin"
-        },
-        {
-          "name": "yes",
-          "kind": "option",
-          "options": [
-            "--yes",
-            "-y"
-          ],
-          "required": false,
-          "default": false,
-          "type": "<class 'bool'>",
-          "description": "确认登记或启用全局模型服务实例"
-        },
-        {
-          "name": "json_output",
-          "kind": "option",
-          "options": [
-            "--json"
-          ],
-          "required": false,
-          "default": false,
-          "type": "<class 'bool'>",
-          "description": "输出裸 JSON"
-        }
-      ],
-      "sdk_methods": [
-        "project_ml.create_backend"
-      ],
-      "confirmation": true
     },
     {
       "path": "yoao project-ml disable-backend",

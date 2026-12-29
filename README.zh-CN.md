@@ -49,6 +49,8 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 - **协作审核与开放交付**：内置 Data Manager 多维视图、角色与项目权限隔离、批次分派、审阅工作台与讨论线程；内置 11 个格式家族（覆盖 COCO、YOLO、DAVIS、MOT、KITTI、NuScenes 等），支持按模态多目标导出。详见[导入与导出格式](https://yoao-labs.github.io/YOAO-Docs/user-guide/reference/export-formats)。
 - **插件化生态与开放接口**：推理、训练器、格式适配器与主题插件与核心平台解耦，可通过插件市场从 [YOAO-Plugins](https://github.com/YOAO-Labs/YOAO-Plugins) 或自定义仓库按需安装；支持团队版（Team）与个人版（Personal）运行模式，提供完整 OpenAPI 契约与 `yoao-sdk`（Python SDK / CLI / TUI）。
 
+个人版和团队版都通过插件市场接入推理服务。可以安装插件，也可以直连提供有效插件清单的服务。已有插件继续可用，旧的非插件服务需通过插件市场重新接入。
+
 <table>
   <tr>
     <td width="33%" align="center">

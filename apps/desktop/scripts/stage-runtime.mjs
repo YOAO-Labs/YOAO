@@ -177,33 +177,18 @@ if (opsDir && fs.existsSync(opsDir)) {
   };
 }
 
-if (ffmpegBin && fs.existsSync(ffmpegBin)) {
-  const dst = registerFileComponent(
-    "ffmpeg",
-    ffmpegBin,
-    path.join("media", "bin", exeName("ffmpeg")),
-    "LGPL-2.1+",
-    { executable: true, auditRelocatable: true },
-  );
-  const lic = inspectFfmpegLicense(dst);
-  if (!lic.compliantLgpl) {
-    blockers.push(`ffmpeg_license_blocker:${lic.reason}`);
-    components.ffmpeg.license = `BLOCKED (${lic.reason})`;
+for (const [name, bin] of Object.entries({ ffmpeg: ffmpegBin, ffprobe: ffprobeBin })) {
+  if (!bin || !fs.existsSync(bin)) {
+    blockers.push(`missing_${name}_lgpl_binary`);
+    continue;
   }
-} else {
-  blockers.push("missing_ffmpeg_lgpl_binary");
-}
-
-if (ffprobeBin && fs.existsSync(ffprobeBin)) {
-  registerFileComponent(
-    "ffprobe",
-    ffprobeBin,
-    path.join("media", "bin", exeName("ffprobe")),
-    "LGPL-2.1+",
-    { executable: true, auditRelocatable: true },
-  );
-} else {
-  blockers.push("missing_ffprobe_lgpl_binary");
+  const dst = registerFileComponent(name, bin, path.join("media", "bin", exeName(name)), null, {
+    executable: true,
+    auditRelocatable: true,
+  });
+  const lic = inspectFfmpegLicense(dst);
+  if (!lic.compliantLgpl) blockers.push(`${name}_license_blocker:${lic.reason}`);
+  components[name].license = lic.license ?? `BLOCKED (${lic.reason})`;
 }
 
 if (libvipsDir && fs.existsSync(libvipsDir)) {

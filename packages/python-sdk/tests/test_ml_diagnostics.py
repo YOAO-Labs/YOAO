@@ -15,7 +15,6 @@ from yoao.ml_diagnostic_models import (
     ObserveResponse,
     ProbeRequest,
     ProbeResponse,
-    RuntimeHints,
     SmokeTestRequest,
     SmokeTestResponse,
 )
@@ -69,15 +68,10 @@ def test_global_diagnostics_return_typed_snapshots(client, respx_mock):
     observe = respx_mock.get(f"{API}/admin/ml-integrations/observe").mock(
         return_value=httpx.Response(200, json={"targets": [], "configured_count": 0})
     )
-    hints = respx_mock.get(f"{API}/admin/ml-integrations/runtime-hints").mock(
-        return_value=httpx.Response(200, json={"ml_backend_default_url": "http://ml"})
-    )
-
     resource = _resource(client)
     overview_result = resource.overview()
     gpu_result = resource.gpu_resources()
     observe_result = resource.observe()
-    hints_result = resource.runtime_hints()
 
     assert isinstance(overview_result, MLIntegrationsOverview)
     assert overview_result.storage.items[0].object_count == 3
@@ -85,9 +79,7 @@ def test_global_diagnostics_return_typed_snapshots(client, respx_mock):
     assert gpu_result.global_desired_mode == "observe"
     assert isinstance(observe_result, ObserveResponse)
     assert observe_result.configured_count == 0
-    assert isinstance(hints_result, RuntimeHints)
-    assert hints_result.ml_backend_default_url == "http://ml"
-    assert all(route.called for route in (overview, gpu, observe, hints))
+    assert all(route.called for route in (overview, gpu, observe))
 
 
 def test_probe_and_smoke_test_preserve_runtime_outcomes(client, respx_mock):

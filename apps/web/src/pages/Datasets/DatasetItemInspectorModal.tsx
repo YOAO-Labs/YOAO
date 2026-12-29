@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
+import { useOriginalVideoPlayback } from "@/hooks/useOriginalVideoPlayback";
 import { useDatasetItem } from "@/hooks/useDatasets";
 import { useVerifiedImage, verifiedContentError } from "@/hooks/useVerifiedImage";
 import { useAuthStore } from "@/stores/authStore";
@@ -54,6 +55,62 @@ export function DatasetItemAvailabilityBadge({ item }: { item: DatasetItemRespon
   );
 }
 
+function ManagedVideoPreview({ item }: { item: DatasetItemResponse }) {
+  const [requested, setRequested] = useState(false);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const playback = useOriginalVideoPlayback({
+    resource: requested ? { kind: "item", datasetId: item.dataset_id, itemId: item.id } : null,
+    identityPath: item.original_identity_path,
+    video,
+    playbackActive: requested,
+  });
+  if (playback.error) {
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-between gap-2 text-xs text-status-danger"
+      >
+        {playback.error}
+        <Button size="xs" onClick={playback.retry}>
+          重试
+        </Button>
+      </div>
+    );
+  }
+  if (playback.mediaPath) {
+    return (
+      <video
+        aria-label={item.file_name}
+        ref={setVideo}
+        src={playback.mediaPath}
+        controls
+        playsInline
+        muted
+        autoPlay
+        onCanPlay={playback.onPrimed}
+        onError={playback.recover}
+        className="max-h-72 w-full rounded-md bg-muted"
+      />
+    );
+  }
+  return (
+    <div className="flex flex-col items-center gap-2">
+      {item.thumbnail_url && (
+        <img
+          src={item.thumbnail_url}
+          alt={`${item.file_name} 封面`}
+          className="max-h-56 w-full rounded-md bg-muted object-contain"
+        />
+      )}
+      {item.original_identity_path && (
+        <Button size="sm" variant="default" disabled={requested} onClick={() => setRequested(true)}>
+          {requested ? "正在核验视频…" : "预览视频"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function DatasetItemInspectorModal({
   datasetId,
   itemId,
@@ -74,6 +131,7 @@ export function DatasetItemInspectorModal({
   const [readPreview, setReadPreview] = useState(false);
   const item = result.data;
   const identity = item ? parseReference(item.file_path) : null;
+  const managedVideo = item?.file_type === "video" && !identity && !item.availability?.source_id;
   const actions = item?.availability?.allowed_actions ?? [];
   const imagePath =
     readOriginal && item && identity && actions.includes("read_original")
@@ -264,6 +322,7 @@ export function DatasetItemInspectorModal({
             />
           </div>
 
+          {managedVideo && <ManagedVideoPreview key={item.id} item={item} />}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 border-y border-border py-3 text-sm sm:grid-cols-2">
             <div>
               <dt className="text-xs text-muted-foreground">媒体信息</dt>
@@ -301,7 +360,13 @@ export function DatasetItemInspectorModal({
             <div>
               <dt className="text-xs text-muted-foreground">预览状态</dt>
               <dd className="mt-1 text-sm">
-                {item.availability?.preview_available ? "已有预览，读取时复核" : "无可用预览"}
+                {managedVideo
+                  ? item.thumbnail_url
+                    ? "已有视频封面"
+                    : "暂无视频封面"
+                  : item.availability?.preview_available
+                    ? "已有预览，读取时复核"
+                    : "无可用预览"}
               </dd>
             </div>
             <div>

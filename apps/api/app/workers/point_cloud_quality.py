@@ -8,7 +8,9 @@ from app.workers._db import task_session
 from app.workers.celery_app import celery_app
 
 
-@celery_app.task(bind=True, name="app.workers.point_cloud_quality.run")
+@celery_app.task(
+    tracks_async_job=True, bind=True, name="app.workers.point_cloud_quality.run"
+)
 def run_point_cloud_quality(self, run_id: str) -> None:
     asyncio.run(_run(uuid.UUID(run_id), getattr(self.request, "id", None)))
 

@@ -158,10 +158,9 @@ jobs:
 
           if [[ "$TARGET" == "linux-amd64" ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq patchelf
-            "$PIXI" add "postgresql>=16,<17" "libvips>=8.15"
+            sudo apt-get install -y -qq patchelf libssl-dev zlib1g-dev
+            "$PIXI" add "libvips>=8.15"
             pixi_env="${deps_dir}/.pixi/envs/default"
-            echo "YOAO_POSTGRES_PREFIX=${pixi_env}" >> "$GITHUB_ENV"
             echo "YOAO_LIBVIPS_DIR=${pixi_env}/lib" >> "$GITHUB_ENV"
 
             ait_dir="${RUNNER_TEMP}/appimagetool"
@@ -173,12 +172,7 @@ jobs:
             echo "APPIMAGETOOL_BIN=${ait_dir}/squashfs-root/AppRun" >> "$GITHUB_ENV"
           elif [[ "$TARGET" == "macos-arm64" ]]; then
             brew install valkey
-            "$PIXI" add "postgresql>=16,<17" "libvips>=8.15" "ffmpeg=*=lgpl_*"
-            pixi_env="${deps_dir}/.pixi/envs/default"
-            echo "YOAO_POSTGRES_PREFIX=${pixi_env}" >> "$GITHUB_ENV"
-            echo "YOAO_LIBVIPS_DIR=${pixi_env}/lib" >> "$GITHUB_ENV"
-            echo "YOAO_FFMPEG_LGPL_BIN=${pixi_env}/bin/ffmpeg" >> "$GITHUB_ENV"
-            echo "YOAO_FFPROBE_LGPL_BIN=${pixi_env}/bin/ffprobe" >> "$GITHUB_ENV"
+            "$PIXI" install --locked --manifest-path "$GITHUB_WORKSPACE/apps/desktop/packaging/macos/pixi.toml"
             echo "YOAO_QUEUE_BIN=/opt/homebrew/opt/valkey/bin/valkey-server" >> "$GITHUB_ENV"
           elif [[ "$TARGET" == "windows-amd64" ]]; then
             "$PIXI" add "postgresql>=16,<17" vs2015_runtime
@@ -212,7 +206,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          node apps/desktop/scripts/assemble-runtime.mjs \
+          node apps/desktop/scripts/assemble-runtime.mjs --strict \
             --out-dir "apps/desktop/assembled-runtime-${TARGET}"
       - name: Import Linux GPG signing key
         if: matrix.target == 'linux-amd64'
@@ -388,6 +382,9 @@ jobs:
           prefix="yoao-desktop-${PKG_VER}"
           sha256sum "$prefix-linux-amd64.AppImage" "$prefix-macos-arm64.dmg" \
             "$prefix-windows-amd64-portable.zip" "$prefix-windows-amd64-setup.exe" > SHA256SUMS
+          if [[ -f "$prefix-macos-arm64-ffmpeg-source.zip" ]]; then
+            sha256sum "$prefix-macos-arm64-ffmpeg-source.zip" >> SHA256SUMS
+          fi
           test -s "$prefix-linux-amd64.AppImage.asc" && test -s YOAO-RELEASE-KEY.asc || {
             echo "::error::Missing Linux signature or public key"
             exit 1

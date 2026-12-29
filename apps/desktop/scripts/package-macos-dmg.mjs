@@ -119,6 +119,18 @@ if (fs.existsSync(pngIconPath) && hasCommand("sips") && hasCommand("iconutil")) 
 }
 
 const complianceBlockers = [...runtimeIntegration.complianceBlockers];
+const sourceDigest = runtimeIntegration.runtimeManifest?.components?.ffmpeg?.sourceSha256;
+if (sourceDigest) {
+  const source = path.join(resourcesDir, "runtime", "ffmpeg-source.zip");
+  if (sha256File(source) !== sourceDigest) throw new Error("FFmpeg source archive digest mismatch");
+  const archive = path.join(
+    outDir,
+    `yoao-desktop-${appVersion}-macos-${releaseArch}-ffmpeg-source.zip`,
+  );
+  fs.renameSync(source, archive);
+  writeSha256Sidecar(archive, sourceDigest);
+}
+
 const hostReloc = auditBinaryRelocatability(bundledHostPath, "darwin");
 if (!hostReloc.relocatable) {
   complianceBlockers.push(...hostReloc.issues.map((i) => `yoao-host:${i}`));
@@ -193,6 +205,8 @@ function writeReleaseMetadata() {
       yoao: "Repository LICENSE",
       icc: "CC0-1.0",
       postgresql: "PostgreSQL License",
+      ffmpeg: runtimeIntegration.runtimeManifest?.components?.ffmpeg?.license,
+      ffprobe: runtimeIntegration.runtimeManifest?.components?.ffprobe?.license,
       valkey: "BSD-3-Clause",
     },
   };

@@ -9,7 +9,6 @@ from yoao._http import HttpTransport
 from yoao.models import MLBackendUnloadResult
 from yoao.project_ml_models import (
     ProjectMLBackendCapabilities,
-    ProjectMLBackendCreateRequest,
     ProjectMLBackendOut,
     ProjectMLBackendReloadRequest,
     ProjectMLBackendUpdateRequest,
@@ -30,16 +29,6 @@ class ProjectML:
 
     def __init__(self, http: HttpTransport):
         self._http = http
-
-    def create_backend(
-        self, project_id: IdLike, body: ProjectMLBackendCreateRequest
-    ) -> ProjectMLBackendOut:
-        response = self._http.request(
-            "POST",
-            f"/projects/{project_id}/ml-backends",
-            json=body.model_dump(mode="json", exclude_unset=True),
-        )
-        return ProjectMLBackendOut.model_validate(response.json())
 
     def update_backend(
         self,

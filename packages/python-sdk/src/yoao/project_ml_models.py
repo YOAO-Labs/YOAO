@@ -46,20 +46,6 @@ def _validate_backend_url(value: str | None) -> str | None:
     return value
 
 
-class ProjectMLBackendCreateRequest(_RequestModel):
-    name: str
-    url: str
-    is_interactive: bool = False
-    auth_method: str = "none"
-    auth_token: str | None = Field(default=None, repr=False)
-    extra_params: dict[str, JsonValue] = Field(default_factory=dict)
-
-    @field_validator("url")
-    @classmethod
-    def _no_loopback(cls, value: str) -> str:
-        return _validate_backend_url(value) or value
-
-
 class ProjectMLBackendUpdateRequest(_RequestModel):
     name: str | None = None
     url: str | None = None

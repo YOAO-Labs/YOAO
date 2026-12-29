@@ -200,101 +200,54 @@ export function relocateMacosTree({
   pluginDylibs = [],
   targetLibDir,
   extraSearchDirs = [],
-  binaryLoaderRpath = "@loader_path/../lib",
-  pluginLoaderRpath = "@loader_path/..",
 }) {
   fs.mkdirSync(targetLibDir, { recursive: true });
   const copied = new Map();
-  const queue = [...binaries, ...pluginDylibs].filter((p) => fs.existsSync(p));
-  const visited = new Set();
+  const unresolved = [];
+  const queue = new Map([...binaries, ...pluginDylibs].map((file) => [file, file]));
 
   function listOtoolDeps(target) {
-    const out = execFileSync("otool", ["-L", target], { encoding: "utf8" });
-    return out
+    return execFileSync("otool", ["-L", target], { encoding: "utf8" })
       .split(/\r?\n/)
       .slice(1)
-      .map((line) => line.trim().split(/\s+/)[0])
+      .map((line) => line.trim().split(" (compatibility version")[0])
       .filter(Boolean);
   }
 
-  function isSystemMacLib(dep) {
-    return (
-      dep.startsWith("/usr/lib/") ||
-      dep.startsWith("/System/Library/") ||
-      dep.startsWith("@executable_path/")
-    );
-  }
-
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || visited.has(current)) continue;
-    visited.add(current);
-
-    let deps = [];
-    try {
-      deps = listOtoolDeps(current);
-    } catch {
-      continue;
-    }
-    for (const dep of deps) {
-      if (isSystemMacLib(dep)) continue;
-      const base = path.basename(dep);
-      if (copied.has(base)) continue;
-
-      let srcPath = fs.existsSync(dep) ? dep : null;
-      if (!srcPath) {
-        for (const dir of [targetLibDir, ...extraSearchDirs]) {
-          if (!dir) continue;
-          const cand = path.join(dir, base);
-          if (fs.existsSync(cand)) {
-            srcPath = cand;
-            break;
-          }
-        }
-      }
-      if (!srcPath) continue;
-
-      const realSrc = fs.realpathSync(srcPath);
-      const dstPath = path.join(targetLibDir, base);
-      if (!fs.existsSync(dstPath)) {
-        fs.copyFileSync(realSrc, dstPath);
-        fs.chmodSync(dstPath, 0o755);
-      }
-      copied.set(base, dstPath);
-      queue.push(dstPath);
-    }
-  }
-
-  function rewriteTarget(target, rpathToAdd, isDylib) {
-    if (!fs.existsSync(target)) return;
-    if (isDylib) {
-      execFileSync("install_name_tool", ["-id", `@rpath/${path.basename(target)}`, target], {
-        stdio: "ignore",
-      });
-    }
+  for (const [target, source] of queue) {
+    const args = binaries.includes(target) ? [] : ["-id", `@rpath/${path.basename(target)}`];
     for (const dep of listOtoolDeps(target)) {
-      if (isSystemMacLib(dep)) continue;
+      if (dep.startsWith("/usr/lib/") || dep.startsWith("/System/Library/")) continue;
       const base = path.basename(dep);
-      if (copied.has(base)) {
-        execFileSync("install_name_tool", ["-change", dep, `@rpath/${base}`, target], {
-          stdio: "ignore",
-        });
+      if (base === path.basename(target)) continue;
+      const dst = path.join(targetLibDir, base);
+      if (!copied.has(base)) {
+        const src = [
+          dep.replace(/^@loader_path\//, path.dirname(source) + "/"),
+          dst,
+          ...extraSearchDirs.map((dir) => path.join(dir, base)),
+        ].find((file) => path.isAbsolute(file) && fs.existsSync(file));
+        if (!src) {
+          unresolved.push(`${path.basename(target)}:${dep}`);
+          continue;
+        }
+        const realSrc = fs.realpathSync(src);
+        if (!fs.existsSync(dst)) {
+          fs.copyFileSync(realSrc, dst);
+          fs.chmodSync(dst, 0o755);
+        }
+        copied.set(base, dst);
+        queue.set(dst, realSrc);
       }
+      const relocated = `@loader_path/${path.relative(path.dirname(target), dst)}`;
+      if (dep !== relocated) args.push("-change", dep, relocated);
     }
-    try {
-      execFileSync("install_name_tool", ["-add_rpath", rpathToAdd, target], { stdio: "ignore" });
-    } catch {}
-    execFileSync("codesign", ["-f", "-s", "-", target], { stdio: "ignore" });
-  }
-
-  for (const dylib of copied.values()) {
-    rewriteTarget(dylib, "@loader_path", true);
-  }
-  for (const plugin of pluginDylibs) {
-    rewriteTarget(plugin, pluginLoaderRpath, true);
-  }
-  for (const bin of binaries) {
-    rewriteTarget(bin, binaryLoaderRpath, false);
+    const commands = execFileSync("otool", ["-l", target], { encoding: "utf8" });
+    for (const match of commands.matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (\/.*?) \(offset/g)) {
+      args.push("-delete_rpath", match[1]);
+    }
+    if (args.length) execFileSync("install_name_tool", [...args, target], { stdio: "pipe" });
+    execFileSync("codesign", ["-f", "-s", "-", target], { stdio: "pipe" });
   }
 
   const leakedHostPaths = [];
@@ -313,9 +266,9 @@ export function relocateMacosTree({
   return {
     copiedCount: copied.size,
     copiedLibs: [...copied.keys()].sort(),
-    unresolved: [],
+    unresolved,
     leakedHostPaths,
-    ok: leakedHostPaths.length === 0,
+    ok: unresolved.length === 0 && leakedHostPaths.length === 0,
   };
 }
 

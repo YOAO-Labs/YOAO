@@ -11064,7 +11064,7 @@
         "type": "object"
       },
       "CapabilityInstanceItem": {
-        "description": "平台已知 backend 的实例视图 (env-only 容器 + 项目级注册合并)。\n\n`backend_id` 是 ml_backend_registry.id, 供全局编排选择器落 pipeline_stages.ml_backend_id。\n`state` 保留 connected/error 等注册表状态; disconnected 已在 service 层过滤。\n`source` 直接透传 ml_backend_registry.source: \"env\" = docker-compose/运维 env 配的容器\n          (启动钩子按 env URL 自动 upsert), \"manual\" = superadmin 在模型市场手动注册。\n`name` 是 backend 显示名 (ml_backend_registry.name)。\n不暴露 url / project_id / health 指标, 让普通登录用户安全消费。",
+        "description": "已激活推理插件的实例视图。source 仅用于追溯来源，不能用来判断安装状态。",
         "properties": {
           "backend_id": {
             "title": "Backend Id",
@@ -31856,54 +31856,6 @@
         "title": "LoginRequest",
         "type": "object"
       },
-      "MLBackendCreate": {
-        "properties": {
-          "auth_method": {
-            "default": "none",
-            "enum": [
-              "none",
-              "token"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "auth_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auth Token"
-          },
-          "extra_params": {
-            "additionalProperties": true,
-            "title": "Extra Params",
-            "type": "object"
-          },
-          "is_interactive": {
-            "default": false,
-            "title": "Is Interactive",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "url"
-        ],
-        "title": "MLBackendCreate",
-        "type": "object"
-      },
       "MLBackendHealthResponse": {
         "properties": {
           "backend_id": {
@@ -32154,89 +32106,6 @@
           "detail"
         ],
         "title": "MLBackendRegistryConflictResponse",
-        "type": "object"
-      },
-      "MLBackendRegistryCreate": {
-        "additionalProperties": false,
-        "description": "Superadmin-only global registry payload with a strong-typed GPU claim.",
-        "properties": {
-          "auth_method": {
-            "default": "none",
-            "enum": [
-              "none",
-              "token"
-            ],
-            "title": "Auth Method",
-            "type": "string"
-          },
-          "auth_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auth Token"
-          },
-          "eviction_priority": {
-            "default": 0,
-            "maximum": 2147483647.0,
-            "minimum": -2147483648.0,
-            "title": "Eviction Priority",
-            "type": "integer"
-          },
-          "extra_params": {
-            "additionalProperties": true,
-            "title": "Extra Params",
-            "type": "object"
-          },
-          "gpu_resource_id": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 3,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gpu Resource Id"
-          },
-          "is_interactive": {
-            "default": false,
-            "title": "Is Interactive",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "vram_budget_mb": {
-            "anyOf": [
-              {
-                "maximum": 2147483647.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vram Budget Mb"
-          }
-        },
-        "required": [
-          "name",
-          "url"
-        ],
-        "title": "MLBackendRegistryCreate",
         "type": "object"
       },
       "MLBackendRegistryUpdate": {
@@ -61918,23 +61787,6 @@
         "title": "RuntimeBaselineItem",
         "type": "object"
       },
-      "RuntimeHints": {
-        "properties": {
-          "ml_backend_default_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ml Backend Default Url"
-          }
-        },
-        "title": "RuntimeHints",
-        "type": "object"
-      },
       "RuntimeMemberSnapshot": {
         "description": "One pool member's runtime state.\n\nMetrics-driven fields (``last_selected_at`` / ``selection_count_window``\n/ ``rejection_count_window`` / ``p95_ms`` / ``error_rate``) are ``None``\nwhen routing metrics are unavailable. The model market displays\n\"暂无路由指标\" for these values rather than reporting zero activity.",
         "properties": {
@@ -90760,7 +90612,7 @@
     },
     "/api/v1/admin/ml-integrations/all": {
       "get": {
-        "description": "ADR-0044 · 列全局注册表所有 backend。\n\n用于 CreateProjectWizard step 4 让用户选「为新项目启用一个已注册 backend」;\n复用时 create_project 端点为新项目建启用关联 (复用同一全局 registry id)。\nsource_project_* 字段保留兼容: 现以 source ('manual'/'env') 作来源标签。",
+        "description": "ADR-0044 · 列全局注册表所有 backend。\n\n用于 CreateProjectWizard step 4 让用户选「为新项目启用一个已注册 backend」;\n复用时 create_project 端点为新项目建启用关联 (复用同一全局 registry id)。\n保留历史记录的来源，插件状态以安装信息为准。",
         "operationId": "list_all_backends_api_v1_admin_ml_integrations_all_get",
         "responses": {
           "200": {
@@ -90980,7 +90832,7 @@
     },
     "/api/v1/admin/ml-integrations/observe": {
       "get": {
-        "description": "直连观测 env 配的后端容器: 并发探测各 URL 的 /health + /setup, 标注是否已被注册。",
+        "description": "仅观测通过插件接入且已激活的推理实例。",
         "operationId": "observe_backends_api_v1_admin_ml_integrations_observe_get",
         "responses": {
           "200": {
@@ -91007,7 +90859,7 @@
     },
     "/api/v1/admin/ml-integrations/observe/smoke-test": {
       "post": {
-        "description": "Try a registered or explicitly unregistered backend without proxying arbitrary requests.",
+        "description": "试启动已激活的推理插件。",
         "operationId": "smoke_test_backend_api_v1_admin_ml_integrations_observe_smoke_test_post",
         "requestBody": {
           "content": {
@@ -92136,71 +91988,6 @@
         ]
       }
     },
-    "/api/v1/admin/ml-integrations/registry": {
-      "post": {
-        "description": "注册一个全局 backend (source=manual)。同 url 已存在则 409。",
-        "operationId": "create_registry_api_v1_admin_ml_integrations_registry_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MLBackendRegistryCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MLBackendOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MLBackendRegistryConflictResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/GPUConfigErrorResponse"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestValidationErrorResponse"
-                    }
-                  ],
-                  "title": "Response 422 Create Registry Api V1 Admin Ml Integrations Registry Post"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Registry",
-        "tags": [
-          "admin-ml-integrations"
-        ]
-      }
-    },
     "/api/v1/admin/ml-integrations/registry/{registry_id}": {
       "delete": {
         "description": "删除全局 backend。running prediction job 仍在跑则 409; 否则级联解绑\nprojects.ml_backend_pool_id / project_ml_backend_pool (CASCADE) / 历史 prediction (SET NULL)。\nADR-0050 · 删除前须先 drain + inflight=0 + GPU retirement + 成员移除\n(legacy_instance_id FK RESTRICT + member FK RESTRICT)。",
@@ -92460,32 +92247,6 @@
           }
         ],
         "summary": "Unload Registry Backend",
-        "tags": [
-          "admin-ml-integrations"
-        ]
-      }
-    },
-    "/api/v1/admin/ml-integrations/runtime-hints": {
-      "get": {
-        "operationId": "runtime_hints_api_v1_admin_ml_integrations_runtime_hints_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuntimeHints"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Runtime Hints",
         "tags": [
           "admin-ml-integrations"
         ]
@@ -111862,7 +111623,7 @@
     },
     "/api/v1/ml-capabilities/instances": {
       "get": {
-        "description": "平台已知 backend 实例的能力清单 (与项目级注册解耦).\n\n数据源:\n- env-only: settings.ml_backend_observe_urls 配的容器, 探测 /setup;\n- registered: ml_backends 表中 state=connected 的项, 读 health_meta 快照。\n\n字段裁剪: 不暴露 url / gpu_info / cache / pool 等运维敏感信息,\n让普通登录用户也能看到完整 model 清单。",
+        "description": "平台已知 backend 实例的能力清单 (与项目级注册解耦).\n\n展示已启用推理插件的模型能力。\n\n字段裁剪: 不暴露 url / gpu_info / cache / pool 等运维敏感信息,\n让普通登录用户也能看到完整 model 清单。",
         "operationId": "get_capability_instances_api_v1_ml_capabilities_instances_get",
         "responses": {
           "200": {
@@ -120395,62 +120156,6 @@
         "tags": [
           "ml-backends"
         ]
-      },
-      "post": {
-        "operationId": "create_ml_backend_api_v1_projects__project_id__ml_backends_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MLBackendCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MLBackendOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Ml Backend",
-        "tags": [
-          "ml-backends"
-        ]
       }
     },
     "/api/v1/projects/{project_id}/ml-backends/available": {
@@ -120913,7 +120618,7 @@
     },
     "/api/v1/projects/{project_id}/ml-backends/{backend_id}/enablement": {
       "put": {
-        "description": "ADR-0044 · 切换本项目对某全局 backend 的启用 + 写项目级覆盖 (阈值/变体)。\n\n全局 backend 必须存在 (不在此创建全局项; 注册全局项走 admin 端点)。",
+        "description": "ADR-0044 · 切换本项目对某全局 backend 的启用 + 写项目级覆盖 (阈值/变体)。\n\n只能启用已接入并激活的推理插件。",
         "operationId": "set_ml_backend_enablement_api_v1_projects__project_id__ml_backends__backend_id__enablement_put",
         "parameters": [
           {

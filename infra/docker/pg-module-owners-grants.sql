@@ -18,7 +18,6 @@ SELECT set_config('yoao.notifications_owner', :'notifications_owner', true);
 SELECT set_config('yoao.workflow_role', :'workflow_role', true);
 SELECT set_config('yoao.asset_cleanup_role', :'asset_cleanup_role', true);
 SELECT set_config('yoao.mask_gc_role', :'mask_gc_role', true);
-SELECT set_config('yoao.inference_registry_ingress_role', :'inference_registry_ingress_role', true);
 SELECT set_config('yoao.inference_routing_role', :'inference_routing_role', true);
 
 DO $$
@@ -41,7 +40,6 @@ DECLARE
         current_setting('yoao.workflow_role'),
         current_setting('yoao.asset_cleanup_role'),
         current_setting('yoao.mask_gc_role'),
-        current_setting('yoao.inference_registry_ingress_role'),
         current_setting('yoao.inference_routing_role')
     ];
 BEGIN
@@ -49,7 +47,7 @@ BEGIN
        OR current_user <> current_setting('yoao.migration_role') THEN
         RAISE EXCEPTION 'Unexpected database or migration owner';
     END IF;
-    IF (SELECT count(DISTINCT n) FROM unnest(role_names) AS n) <> 18 THEN
+    IF (SELECT count(DISTINCT n) FROM unnest(role_names) AS n) <> 17 THEN
         RAISE EXCEPTION 'Module owners and caller must be distinct roles';
     END IF;
     FOREACH role_name IN ARRAY role_names LOOP
@@ -60,7 +58,6 @@ BEGIN
                   current_setting('yoao.workflow_role'),
                   current_setting('yoao.asset_cleanup_role'),
                   current_setting('yoao.mask_gc_role'),
-                  current_setting('yoao.inference_registry_ingress_role'),
                   current_setting('yoao.inference_routing_role')
               ))
         ) OR pg_has_role(role_name, current_user, 'MEMBER') THEN

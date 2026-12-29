@@ -7,7 +7,7 @@ export interface FlatModel {
   backendName: string;
   projectId: string;
   projectName: string;
-  source: "env_only" | "registered";
+  source: "registered";
   registeredProjects: string[];
   backendInfra?: string;
   backendModalities?: string[];

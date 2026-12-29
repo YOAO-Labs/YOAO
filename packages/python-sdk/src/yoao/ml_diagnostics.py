@@ -12,7 +12,6 @@ from yoao.ml_diagnostic_models import (
     ObserveResponse,
     ProbeRequest,
     ProbeResponse,
-    RuntimeHints,
     SmokeTestRequest,
     SmokeTestResponse,
 )
@@ -51,13 +50,9 @@ class MLDiagnostics:
         return GPUArbiterLedgerResetResponse.model_validate(response.json())
 
     def observe(self) -> ObserveResponse:
-        """Probe configured environment backend URLs with /health and /setup."""
+        """Probe registered plugin backends with /health and /setup."""
         response = self._http.request("GET", "/admin/ml-integrations/observe")
         return ObserveResponse.model_validate(response.json())
-
-    def runtime_hints(self) -> RuntimeHints:
-        response = self._http.request("GET", "/admin/ml-integrations/runtime-hints")
-        return RuntimeHints.model_validate(response.json())
 
     def probe(self, body: ProbeRequest) -> ProbeResponse:
         """Probe a supplied backend /health URL; a failed probe is still an HTTP 200 result."""

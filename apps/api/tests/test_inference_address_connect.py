@@ -22,6 +22,7 @@ from app.api.v1 import admin_ml_integrations
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db
 from app.schemas.ml_backend import MLBackendRegistryUpdate
+from tests.plugin_catalog_fixtures import active_plugin_extra_params
 from app.services.plugin_installation_observation import inspect_inference_address
 
 
@@ -1780,7 +1781,7 @@ async def test_direct_connect_probe_failure_never_resumable_and_asset_manifest_m
 
 
 @pytest.mark.asyncio
-async def test_personal_direct_connect_writes_zero_project_bindings_and_disconnect_stops_dispatch(
+async def test_personal_direct_connect_uses_plugin_lifecycle_and_legacy_disconnect_drains(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Personal-edition direct connect does not batch-bind projects; disconnect immediately revokes availability."""
@@ -1819,7 +1820,7 @@ async def test_personal_direct_connect_writes_zero_project_bindings_and_disconne
         name="PersonalYOLO",
         url="http://127.0.0.1:18123",
         state="connected",
-        extra_params=None,
+        extra_params=active_plugin_extra_params(),
         health_meta={
             "capabilities": {
                 "models": [
@@ -1952,6 +1953,14 @@ async def test_personal_direct_connect_writes_zero_project_bindings_and_disconne
         is False
     )
 
+    with pytest.raises(HTTPException) as exc:
+        await integrations_api.disconnect_registry(
+            reg_id, request=MagicMock(), db=fake_db, admin=admin_actor
+        )
+    assert exc.value.detail["error_code"] == "plugin_installation_owner_required"
+    assert member_state.traffic_state == "active"
+
+    reg_facts.extra_params = None
     disc = await integrations_api.disconnect_registry(
         reg_id, request=MagicMock(), db=fake_db, admin=admin_actor
     )
@@ -1970,3 +1979,63 @@ async def test_personal_direct_connect_writes_zero_project_bindings_and_disconne
         )
         is False
     )
+
+
+def test_legacy_registration_paths_are_absent():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/admin/ml-integrations/runtime-hints" not in paths
+    for path in (
+        "/api/v1/admin/ml-integrations/registry",
+        "/api/v1/projects/{project_id}/ml-backends",
+    ):
+        assert "post" not in paths.get(path, {})
+    assert "post" in paths["/api/v1/admin/ml-integrations/connect"]
+
+
+@pytest.mark.asyncio
+async def test_observation_and_catalog_only_use_active_plugins(monkeypatch):
+    from unittest.mock import AsyncMock
+    from yoao_inference_contract.topology import freeze_json
+    from app.services.capability_instances import load_capability_instances
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    legacy, plugin = [
+        SimpleNamespace(
+            id=uuid4(),
+            name=name,
+            url=f"http://{name}.test",
+            source="manual",
+            extra_params=freeze_json(extra),
+            error_message=None,
+            state="connected",
+            health_meta=freeze_json({"capabilities": {"models": [{"id": name}]}}),
+        )
+        for name, extra in (("legacy", None), ("plugin", active_plugin_extra_params()))
+    ]
+    monkeypatch.setattr(
+        InferenceTopologyData,
+        "registry_catalog",
+        AsyncMock(return_value=[legacy, plugin]),
+    )
+    control = AsyncMock()
+    control.health_meta.return_value = (True, {"ok": True})
+    control.setup.return_value = SimpleNamespace(setup={})
+    monkeypatch.setattr(
+        admin_ml_integrations, "backend_control_service", lambda db: control
+    )
+    db = AsyncMock()
+    observed = await admin_ml_integrations.observe_backends(db=db)
+    assert [target.url for target in observed.targets] == [plugin.url]
+    control.health_meta.assert_awaited_once_with(plugin.id)
+    control.setup.assert_awaited_once_with(plugin.id)
+    instances = await load_capability_instances(
+        db, operation_context_factory=AsyncMock()
+    )
+    assert [entry["models"][0]["id"] for entry in instances] == ["plugin"]
+    with pytest.raises(HTTPException) as exc:
+        await admin_ml_integrations.smoke_test_backend(
+            admin_ml_integrations.SmokeTestRequest(url=legacy.url), request=None, db=db
+        )
+    assert exc.value.status_code == 409

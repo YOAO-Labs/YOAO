@@ -245,6 +245,119 @@ def _exec_target_service(
     os.execvpe(argv[0], argv, scoped_env)
 
 
+def _grant_desktop_workers(cfg: RuntimeConfig, env: dict[str, str]) -> None:
+    import re
+
+    from app.modules.jobs.dispatch_postgres import RECOVERY_FUNCTIONS
+    from app.modules.jobs.publication_postgres import PUBLICATION_FUNCTIONS
+
+    infra = cfg.managed_infra
+    if not (
+        infra.postgres_bin_dir and infra.postgres_port and env.get("POSTGRES_PASSWORD")
+    ):
+        raise HostSupervisorError("migrate", "Missing managed PostgreSQL configuration")
+
+    roles = {
+        "ASSETS_CELERY_VIDEO_DATABASE_URL": "yoao_asset_media_worker_client",
+        "ASSETS_CELERY_IMAGE_DATABASE_URL": "yoao_asset_image_worker_client",
+        "JOBS_DISPATCH_DATABASE_URL": "yoao_jobs_dispatch_relay_client",
+        "JOBS_PUBLICATION_DATABASE_URL": "yoao_jobs_publication_client",
+        "EXPORT_EXECUTION_DATABASE_URL": "yoao_export_execution_client",
+    }
+    passwords = {}
+    sql = ["BEGIN;"]
+    for key, role in roles.items():
+        match = re.fullmatch(
+            rf"postgresql://{role}:([a-f0-9]{{48}})@127\.0\.0\.1:{infra.postgres_port}/yoao",
+            env.get(key, ""),
+        )
+        if not match or env.get(key + "_FILE"):
+            raise HostSupervisorError("migrate", f"Invalid desktop {key}")
+        passwords[key] = match[1]
+        sql.append(rf"""
+\getenv password {key}
+SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') AS missing \gset
+\if :missing
+CREATE ROLE {role} LOGIN NOINHERIT;
+\endif
+ALTER ROLE {role} PASSWORD :'password';
+""")
+    if len(set(passwords.values())) != len(roles):
+        raise HostSupervisorError(
+            "migrate", "Desktop worker credentials must be distinct"
+        )
+
+    for key, schema, functions in (
+        ("JOBS_DISPATCH_DATABASE_URL", "yoao_jobs_v1", RECOVERY_FUNCTIONS),
+        ("JOBS_PUBLICATION_DATABASE_URL", "yoao_jobs_v1", PUBLICATION_FUNCTIONS),
+        (
+            "EXPORT_EXECUTION_DATABASE_URL",
+            "yoao_export_v1",
+            {
+                ("begin_execution", "uuid, uuid, text, uuid, integer"),
+                ("enter_execution_io", "uuid, uuid"),
+                ("quiesce_execution_io", "uuid, uuid"),
+                ("finish_execution", "uuid, uuid"),
+            },
+        ),
+    ):
+        role = roles[key]
+        signatures = ", ".join(
+            f"{schema}.{name}({args})" for name, args in sorted(functions)
+        )
+        sql.extend(
+            (
+                f"GRANT CONNECT ON DATABASE yoao TO {role};",
+                f"GRANT USAGE ON SCHEMA {schema} TO {role};",
+                f"GRANT EXECUTE ON FUNCTION {signatures} TO {role};",
+            )
+        )
+    sql.append("COMMIT;")
+    psql = infra.postgres_bin_dir / ("psql.exe" if os.name == "nt" else "psql")
+    grants = cfg.program_dir / "infra" / "docker" / "pg-assets-grants.sql"
+    proc = subprocess.run(
+        [
+            str(psql),
+            "-Xwq",
+            "-h",
+            "127.0.0.1",
+            "-p",
+            str(infra.postgres_port),
+            "-d",
+            "yoao",
+            "-U",
+            "yoao_admin",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-v",
+            "expected_database=yoao",
+            "-v",
+            "migration_role=yoao_admin",
+            "-v",
+            "assets_owner=yoao_admin",
+            "-v",
+            "grant_media=1",
+            "-v",
+            "grant_image=1",
+            "-v",
+            "asset_media_worker_role=" + roles["ASSETS_CELERY_VIDEO_DATABASE_URL"],
+            "-v",
+            "asset_image_worker_role=" + roles["ASSETS_CELERY_IMAGE_DATABASE_URL"],
+            "-f",
+            "-",
+            "-f",
+            str(grants),
+        ],
+        input="\n".join(sql) + "\n",
+        text=True,
+        env={**os.environ, "PGPASSWORD": env["POSTGRES_PASSWORD"], **passwords},
+        stdout=subprocess.DEVNULL,
+        timeout=30,
+    )
+    if proc.returncode:
+        raise HostSupervisorError("migrate", "Desktop worker grants failed")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -326,7 +439,12 @@ def main(argv: list[str] | None = None) -> int:
         if cfg is not None and args.env_file is not None:
             cfg = replace(cfg, env_file=args.env_file.expanduser().absolute())
 
-        if args.command in {"export-plan", "export-subscriptions", "check-storage"}:
+        if args.command in {
+            "export-plan",
+            "export-subscriptions",
+            "check-storage",
+            "migrate",
+        }:
             roots = (
                 cfg.python_paths if cfg else (SCRIPT_DIR.parents[1] / "apps" / "api",)
             )
@@ -373,6 +491,12 @@ def main(argv: list[str] | None = None) -> int:
                     "migrate",
                     "MIGRATION_DATABASE_URL must be explicitly set for migration.",
                 )
+            desktop_worker = (
+                cfg is not None
+                and cfg.managed_infra.enabled
+                and cfg.managed_infra.edition == "personal"
+                and cfg.managed_infra.runtime_mode == "desktop"
+            )
             plan = grants_plan(capabilities=("all",))
             if args.dry_run:
                 print(
@@ -380,7 +504,8 @@ def main(argv: list[str] | None = None) -> int:
                         {
                             "ok": True,
                             "dry_run": True,
-                            "alembic_only": True,
+                            "alembic_only": not desktop_worker,
+                            "desktop_worker_grants_planned": desktop_worker,
                             "grants_applied": False,
                             "grant_sql_files_manual": plan["grant_sql_files"],
                         },
@@ -416,6 +541,8 @@ def main(argv: list[str] | None = None) -> int:
                 env=mig_env,
                 check=False,
             )
+            if proc.returncode == 0 and desktop_worker:
+                _grant_desktop_workers(cfg, env_map)
             return proc.returncode
 
         if args.command == "run-worker":

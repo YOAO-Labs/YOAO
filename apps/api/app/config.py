@@ -361,10 +361,6 @@ class Settings(BaseSettings):
     inference_health_observation_timeout_seconds: float = Field(
         default=90, gt=0, le=3600
     )
-    inference_registry_ingress_url: str = Field(default="", repr=False)
-    inference_registry_ingress_token: str = Field(default="", repr=False)
-    inference_registry_ingress_token_file: str = ""
-    inference_registry_ingress_timeout_seconds: float = Field(default=90, gt=0, le=3600)
     inference_routing_url: str = Field(default="", repr=False)
     inference_routing_token: str = Field(default="", repr=False)
     inference_routing_token_file: str = ""
@@ -583,23 +579,6 @@ class Settings(BaseSettings):
             return str(paths.plugin_deployer_ops_dir)
         root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
         return str(path if path.is_absolute() else root / path)
-
-    ml_backend_default_url: str = ""
-
-    ml_backend_observe_urls: Annotated[list[str], NoDecode] = []
-
-    @field_validator("ml_backend_observe_urls", mode="before")
-    @classmethod
-    def _parse_observe_urls(cls, v):
-        """允许 env 用 JSON list 或逗号分隔字符串。"""
-        if isinstance(v, str):
-            v = v.strip()
-            if not v:
-                return []
-            if v.startswith("["):
-                return json.loads(v)
-            return [u.strip() for u in v.split(",") if u.strip()]
-        return v
 
     ml_stats_backend_nodes_json: Annotated[str, NoDecode] = "{}"
 

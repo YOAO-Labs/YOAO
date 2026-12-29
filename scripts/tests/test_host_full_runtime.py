@@ -135,9 +135,21 @@ class RuntimeManifestSingleSourceTests(unittest.TestCase):
             "MIGRATION_DATABASE_URL": "postgresql://mig:pw@127.0.0.1:25432/yoao",
             "EXPORT_EXECUTION_DATABASE_URL": "postgresql://exp:pw@127.0.0.1:25432/yoao",
             "JOBS_DISPATCH_DATABASE_URL": "postgresql://jd:pw@127.0.0.1:25432/yoao",
+            "JOBS_PUBLICATION_DATABASE_URL": "postgresql://jp:pw@127.0.0.1:25432/yoao",
+            "ASSETS_CELERY_IMAGE_DATABASE_URL": "postgresql://im:pw@127.0.0.1:25432/yoao",
             "INSIGHTS_REFRESH_DATABASE_URL": "postgresql://ins:pw@127.0.0.1:25432/yoao",
             "YOAO_DEPLOYER_CAP_FILE": "/tmp/fake-deployer.cap",
         }
+        recovery = build_service_env("celery-worker-jobs-recovery", ambient)
+        self.assertEqual(
+            {key for key in recovery if key.endswith("_DATABASE_URL")},
+            {"JOBS_DISPATCH_DATABASE_URL", "JOBS_PUBLICATION_DATABASE_URL"},
+        )
+        image = build_service_env("celery-worker-image-pyramid", ambient)
+        self.assertIn("ASSETS_CELERY_IMAGE_DATABASE_URL", image)
+        self.assertNotIn("JOBS_PUBLICATION_DATABASE_URL", image)
+        beat = build_service_env("celery-beat", ambient)
+        self.assertFalse(any(key.endswith("_DATABASE_URL") for key in beat))
         worker_env = build_service_env("celery-worker", ambient)
         self.assertNotIn("YOAO_MASTER_KEY", worker_env)
         self.assertNotIn("LOCAL_SESSION_BOOTSTRAP_SECRET", worker_env)
@@ -212,6 +224,8 @@ class HostLaunchPlanGuardrailTests(unittest.TestCase):
             )
             base = {
                 "REDIS_URL": "redis://:random%40password@127.0.0.1:26379/0",
+                "POSTGRES_PASSWORD": "bootstrap-only",
+                "YOAO_MANAGED_REDIS_PASSWORD": "bootstrap-only",
                 "CELERY_BROKER_URL": "redis://unmanaged.invalid:6379/0",
                 "Celery_Result_Backend": "redis://unmanaged.invalid:6379/1",
                 "celery_worker_pool": "solo",
@@ -255,6 +269,8 @@ class HostLaunchPlanGuardrailTests(unittest.TestCase):
             self.assertNotIn("CELERY_BROKER_URL", api["env"])
             for role in ("plugin-deployer", "migrate"):
                 scoped = build_service_env(role, base, runtime_config=cfg)
+                self.assertNotIn("POSTGRES_PASSWORD", scoped)
+                self.assertNotIn("YOAO_MANAGED_REDIS_PASSWORD", scoped)
                 self.assertNotIn("REDIS_URL", scoped)
                 self.assertNotIn("CELERY_BROKER_URL", scoped)
                 self.assertFalse([k for k in scoped if k.upper().startswith("CELERY_")])

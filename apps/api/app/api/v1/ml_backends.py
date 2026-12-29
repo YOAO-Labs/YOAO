@@ -18,7 +18,6 @@ from yoao_inference_contract.execution import (
     ModelExecutionError,
     thaw_json,
 )
-from yoao_inference_contract.plugin import has_reserved_plugin_metadata
 from yoao_inference_contract.topology import to_record
 from yoao_inference_contract.ui_modes import setup_references_plugin_svg
 from yoao_protocol_v2 import (
@@ -55,7 +54,6 @@ from app.db.models.dataset import DatasetItem
 from app.db.models.user import User
 from app.db.models.task import Task
 from app.schemas.ml_backend import (
-    MLBackendCreate,
     MLBackendUpdate,
     MLBackendOut,
     MLBackendHealthResponse,
@@ -75,6 +73,7 @@ from app.schemas.ml_backend import (
     ProjectMLBackendPoolList,
     ProjectMLBackendPoolEnablement,
 )
+from app.services.inference_project_availability import is_plugin_service_approved
 from app.services.ml_backend import (
     GPUBackendManagedMutationBlocked,
     MLBackendService,
@@ -389,59 +388,6 @@ def _control_http_error(error: BackendControlOperationError) -> HTTPException:
     )
 
 
-@router.post(
-    "",
-    response_model=MLBackendOut,
-    status_code=201,
-    dependencies=[Depends(require_project_owner)],
-)
-async def create_ml_backend(
-    project_id: uuid.UUID,
-    data: MLBackendCreate,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    current_user: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-):
-    svc = MLBackendService(db)
-    if has_reserved_plugin_metadata(data.extra_params):
-        raise HTTPException(
-            status_code=409,
-            detail={"error_code": "plugin_installation_owner_required"},
-        )
-    backend = await svc.get_by_url(data.url)
-    if backend is None:
-        backend = await svc.create_registry(
-            name=data.name,
-            url=data.url,
-            source="manual",
-            is_interactive=data.is_interactive,
-            auth_method=data.auth_method,
-            auth_token=data.auth_token,
-            extra_params=data.extra_params,
-        )
-    await svc.set_enabled(project_id, backend.id, enabled=True)
-    await AuditService.log(
-        db,
-        actor=current_user,
-        action="ml_backend.created",
-        target_type="ml_backend",
-        target_id=str(backend.id),
-        request=request,
-        status_code=201,
-        detail={
-            "project_id": str(project_id),
-            "name": data.name,
-            "url": data.url,
-            "is_interactive": data.is_interactive,
-        },
-    )
-    await db.commit()
-    backend = await svc.get_registry(backend.id)
-    if backend is None:
-        raise HTTPException(status_code=404, detail="模型服务不存在")
-    return _out(backend, project_id)
-
-
 @router.get(
     "",
     response_model=list[MLBackendOut],
@@ -501,12 +447,16 @@ async def set_ml_backend_enablement(
 ):
     """ADR-0044 · 切换本项目对某全局 backend 的启用 + 写项目级覆盖 (阈值/变体)。
 
-    全局 backend 必须存在 (不在此创建全局项; 注册全局项走 admin 端点)。
+    只能启用已接入并激活的推理插件。
     """
     svc = MLBackendService(db)
     backend = await svc.get_registry(backend_id)
     if backend is None:
         raise HTTPException(status_code=404, detail="模型服务不存在")
+    if data.enabled and not is_plugin_service_approved(
+        backend.extra_params, error_message=backend.error_message
+    ):
+        raise HTTPException(409, detail="请先在插件市场接入并激活推理插件")
     overrides = {
         k: v for k, v in (("default_variants", data.default_variants),) if v is not None
     }
@@ -2089,6 +2039,12 @@ async def set_project_ml_backend_pool_enablement(
                 "message": "pool is disabled or has no legacy instance; cannot enable for project",
             },
         )
+    if data.enabled:
+        backend = await svc.get_registry(pool.legacy_instance_id)
+        if backend is None or not is_plugin_service_approved(
+            backend.extra_params, error_message=backend.error_message
+        ):
+            raise HTTPException(409, detail="请先在插件市场接入并激活推理插件")
     overrides = {
         k: v for k, v in (("default_variants", data.default_variants),) if v is not None
     }

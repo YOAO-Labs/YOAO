@@ -425,6 +425,7 @@ async def _run(job_id, task_id):
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.storage_migration_inventory.inventory_configured_source",
 )

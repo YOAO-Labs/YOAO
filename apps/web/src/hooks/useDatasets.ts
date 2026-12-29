@@ -10,6 +10,7 @@ import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
 import { getAuthSessionRevision } from "@/stores/authSession";
 import type {
   DatasetItemListParams,
+  DatasetItemResponse,
   DatasetLifecycleState,
   DatasetSavedViewPayload,
   DatasetSavedView,
@@ -51,6 +52,16 @@ export function useDatasetWorkbench(id: string) {
     enabled: !!id && owner.enabled,
   });
 }
+function awaitingVideoMetadata(item: DatasetItemResponse) {
+  return (
+    item.file_type === "video" &&
+    !!item.original_identity_path &&
+    !item.metadata.video &&
+    !item.availability?.source_id &&
+    Date.now() - Date.parse(item.created_at) < 120_000
+  );
+}
+
 export function useDatasetItem(id: string, itemId: string | undefined) {
   const owner = useDatasetOwner();
   return useQuery({
@@ -63,6 +74,8 @@ export function useDatasetItem(id: string, itemId: string | undefined) {
       return value;
     },
     enabled: !!id && !!itemId && owner.enabled,
+    refetchInterval: ({ state }) =>
+      !state.error && state.data && awaitingVideoMetadata(state.data) ? 3000 : false,
   });
 }
 export function useDatasetTrainingVersions(id: string, limit: number, enabled: boolean) {
@@ -227,6 +240,12 @@ export function useDatasetItems(
     },
     getNextPageParam: (lastPage) =>
       lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+    refetchInterval: ({ state }) =>
+      !state.error &&
+      state.data?.pages.length === 1 &&
+      state.data.pages[0].items.some(awaitingVideoMetadata)
+        ? 3000
+        : false,
     enabled: !!datasetId && owner.enabled && enabled,
   });
 }

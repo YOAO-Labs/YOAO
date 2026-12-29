@@ -111,9 +111,7 @@ export function ModelListTable({ items }: { items: FlatModel[] }) {
                       : undefined
                   }
                 >
-                  {item.source === "env_only" ? (
-                    <Badge variant="outline">平台内置</Badge>
-                  ) : item.registeredProjects.length > 1 ? (
+                  {item.registeredProjects.length > 1 ? (
                     <Badge>
                       {item.registeredProjects[0]} +{item.registeredProjects.length - 1}
                     </Badge>

@@ -1561,12 +1561,6 @@ class MLRegistry:
         resp = self._http.request("GET", "/admin/ml-integrations/all")
         return [MLBackend.model_validate(x) for x in resp.json()["items"]]
 
-    def create(self, **fields: Any) -> MLBackend:
-        resp = self._http.request(
-            "POST", "/admin/ml-integrations/registry", json=fields
-        )
-        return MLBackend.model_validate(resp.json())
-
     def update(self, registry_id: IdLike, **fields: Any) -> MLBackend:
         resp = self._http.request(
             "PUT", f"/admin/ml-integrations/registry/{registry_id}", json=fields

@@ -348,11 +348,16 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Removed
 
+- 个人版和团队版统一通过插件市场接入推理服务。已移除环境变量自动注册和全局、项目手动注册入口。原有插件继续使用，旧的非插件记录保留，需重新通过插件市场接入后才能用于推理。
 - 移除了所有分页列表 HTTP 接口与 Python SDK/CLI 中的传统偏移/页码分页参数（`offset`、`page`、`page_size`）、响应字段（`offset`、`page`、`page_size`、`pages`）与废弃模型 `yoao.models.Page`，并移除前端旧页码分页组件与 Hook（`ListPagination`、`TrainingListPagination`、`PickerPage`、`useOffsetListPagination`、`useListPageState`）及旧漏斗筛选图标键。
 - 移除了旧版内置训练器和 `TRAINING_CATALOG_JSON` 配置。升级后须安装并启用对应的训练器插件，才能继续使用 Ultralytics 或 LibreYOLO 训练。
 
 ### Fixed
 
+- 修复后台维护任务过期、撤销或失败时误查业务任务表的问题，避免任务恢复 Worker 重启后误报数据库连接失败。
+- 修复个人桌面版后台任务无法恢复、图片处理和导出可能因缺少数据库连接而失败的问题。升级后启动应用会自动补齐所需账号。
+- 修复个人桌面版上传视频后处理任务停滞、macOS 无法转码以及数据集不显示视频封面的问题。打开样本详情可直接预览视频。
+- 修复 macOS 和 Linux 个人桌面版换机后找不到 PostgreSQL 初始化文件、时区数据或动态库的问题。Windows 也修复了以管理员身份首次启动时数据库无法读取临时口令的问题。macOS 安装包随附 FFmpeg 和 FFprobe 的实际许可说明，配套源码可单独下载。
 - 修复 Windows 个人桌面版自包含整包无法零参数离线拉起及静默卸载挂起的问题：补齐随包 PostgreSQL 16 `share` 目录与构筑期 `initdb` 校验、CI `TrackEval` 子模块检出、随包 `yoao_native` 编译与孤立 Python 路径映射（`yoao_runtime_app.pth`）、Windows 运行时 `YOAO_LIBVIPS_DIR` 加载与 `os.add_dll_directory` 句柄保活、`GarnetServer.exe` 子目录探测、`pg_ctl` 管道句柄防卡死与重启保留 `desktop.env` 凭据键；将 Windows 默认应用数据目录对齐至 `%LOCALAPPDATA%\YOAO Personal`；在普通桌面用户（Medium IL）无权创建 WindowStation 时改在当前站创建隔离私有桌面并按需授权 `S-1-9-1498366287-1` 只读执行权限；为 NSIS 卸载确认框补充 `/SD IDNO` 以确保静默卸载默认保留用户数据与授权原图。
 - 修复个人桌面版前端未在挂载前完成 `yoao-asset://` 桌面资产能力握手、TIFF 回退 Worker 缺少授权同步与迟到能力重同步、3D 点云清单元数据未校验桌面 `yoao-asset://` LOD 路径，以及已具备八叉树 LOD 时仍经 Python API 预取完整原始点云文件的问题，并将测试用资产夹具参数严格限定在未打包 `--smoke-check` 模式。
 - 修复 Windows 个人桌面版非管理员标准用户在只读运行时目录（通过有序原始 ACE 核验已具备 `ALL APPLICATION PACKAGES` 目录及继承读取执行权限且无拒绝或条件项）或无权创建 WindowStation 的会话中启动 AppContainer 格式适配器沙箱失败的问题，同时在交互式会话下严格禁止回退继承宿主桌面。

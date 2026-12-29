@@ -1062,3 +1062,23 @@ def test_metadata_reconciles_vfr_frame_count_with_probed_timetable(tmp_path):
     assert processed.result.timetable_staged_count == 3
     assert processed.result.metadata_patch["frame_timetable_frame_count"] == 3
     assert processed.result.metadata_patch["frame_count"] == 3
+
+
+def test_macos_desktop_uses_packaged_encoder_for_playback_and_chunks(monkeypatch):
+    from yoao_media_runtime import processing
+
+    commands = []
+    monkeypatch.setattr(processing.sys, "platform", "darwin")
+    monkeypatch.setenv("YOAO_RUNTIME", "desktop")
+    monkeypatch.setattr(
+        processing, "_run_ffmpeg", lambda args, **kw: commands.append(args)
+    )
+    processing.transcode_video_for_browser("clip.webm", "playback.mp4")
+    processing.extract_video_chunk("clip.webm", "chunk.mp4", 1, 8)
+    assert len(commands) == 2
+    for args in commands:
+        assert args[args.index("-c:v") + 1] == "libopenh264"
+        assert not {"-crf", "-preset", "-profile:v"}.intersection(args)
+    monkeypatch.setenv("YOAO_RUNTIME", "host")
+    processing.transcode_video_for_browser("clip.webm", "playback.mp4")
+    assert "libx264" in commands[-1]

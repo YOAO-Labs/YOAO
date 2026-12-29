@@ -1432,13 +1432,9 @@ def has_reserved_plugin_metadata(extra_params: object) -> bool:
 
 
 def plugin_is_active(extra_params: object) -> bool:
-    """Legacy registries remain usable; malformed reserved metadata fails closed."""
-    if extra_params is None:
-        return True
-    if not isinstance(extra_params, Mapping):
+    """Return whether the registry has a valid, active plugin installation."""
+    if not isinstance(extra_params, Mapping) or "plugin" not in extra_params:
         return False
-    if "plugin" not in extra_params:
-        return "plugin_lifecycle" not in extra_params
     try:
         return (
             PluginInstallation.model_validate(thaw_json(extra_params["plugin"])).status

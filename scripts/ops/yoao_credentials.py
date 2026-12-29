@@ -307,17 +307,6 @@ CREDENTIAL_SPECS: tuple[CredentialSpec, ...] = (
         description="Paired token for standalone inference health observation endpoint.",
     ),
     CredentialSpec(
-        spec_id="inference_registry_ingress_token",
-        capability="inference",
-        kind="token",
-        primary_var="INFERENCE_REGISTRY_INGRESS_TOKEN",
-        file_var="INFERENCE_REGISTRY_INGRESS_TOKEN_FILE",
-        paired_file_vars=(),
-        filename="inference_registry_ingress_token",
-        consumers=("api", "inference"),
-        description="Paired token for standalone inference registry ingress endpoint.",
-    ),
-    CredentialSpec(
         spec_id="inference_routing_token",
         capability="inference",
         kind="token",
@@ -414,13 +403,6 @@ EXTERNAL_DEPENDENCIES: tuple[ExternalDependencySpec, ...] = (
         env_vars=("S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY"),
         consumers=("api", "celery-worker", "celery-worker-export"),
         description="External MinIO or S3-compatible object storage credentials.",
-    ),
-    ExternalDependencySpec(
-        dep_id="direct_inference_endpoints",
-        capability="inference",
-        env_vars=("ML_BACKEND_OBSERVE_URLS", "ML_BACKEND_DEFAULT_URL"),
-        consumers=("api", "inference"),
-        description="Externally managed direct inference plugin endpoints and server-side tokens.",
     ),
 )
 

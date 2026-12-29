@@ -4,7 +4,7 @@
 - storage：读取平台桶的持久成功快照（仅 super_admin 走该端点）
 - projects：按项目列出已启用的全局后端（含 URL，不含 auth_token）
 
-/probe 执行不写数据库的健康检查；/runtime-hints 提供前端表单提示。
+/probe 执行不写数据库的健康检查。
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from yoao_inference.host_guard import (
     resolve_pinned_inference_ips,
 )
 from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
+from yoao_inference_contract.backend_control_client import BackendControlUnavailable
 from yoao_inference_contract.plugin import (
     ManagedModelCompatibility,
     PluginSourceTier,
@@ -65,7 +66,6 @@ from app.schemas.ml_backend import (
     MLBackendHealthResponse,
     MLBackendOut,
     MLBackendRegistryConflictResponse,
-    MLBackendRegistryCreate,
     MLBackendRegistryUpdate,
     MLBackendUnloadResponse,
     RequestValidationErrorResponse,
@@ -78,6 +78,10 @@ from app.schemas.ml_routing import (
 )
 from app.schemas.storage import BucketsResponse
 from app.services.audit import AuditService
+from app.services.inference_project_availability import (
+    is_plugin_service_approved,
+    plugin_status,
+)
 from app.services.identity_commands import IdentityCommandService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_backend_control import (
@@ -984,21 +988,6 @@ async def disconnect_registry(
     )
 
 
-class RuntimeHints(BaseModel):
-    ml_backend_default_url: str | None = None
-
-
-@router.get("/runtime-hints", response_model=RuntimeHints)
-async def runtime_hints(
-    _admin: IdentityActorFacts = Depends(
-        require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)
-    ),
-):
-    return RuntimeHints(
-        ml_backend_default_url=settings.ml_backend_default_url or None,
-    )
-
-
 class GlobalBackendItem(BaseModel):
     """CreateProjectWizard step 4 dropdown 用的 backend 概要项."""
 
@@ -1035,7 +1024,7 @@ async def list_all_backends(
 
     用于 CreateProjectWizard step 4 让用户选「为新项目启用一个已注册 backend」;
     复用时 create_project 端点为新项目建启用关联 (复用同一全局 registry id)。
-    source_project_* 字段保留兼容: 现以 source ('manual'/'env') 作来源标签。
+    保留历史记录的来源，插件状态以安装信息为准。
     """
     topology = InferenceTopologyData(db)
     backends = [
@@ -1425,85 +1414,6 @@ _REGISTRY_VALIDATION_RESPONSE = {
 }
 
 
-@router.post(
-    "/registry",
-    response_model=MLBackendOut,
-    status_code=201,
-    responses={
-        409: {"model": MLBackendRegistryConflictResponse},
-        422: _REGISTRY_VALIDATION_RESPONSE,
-    },
-)
-async def create_registry(
-    data: MLBackendRegistryCreate,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
-) -> MLBackendOut:
-    """注册一个全局 backend (source=manual)。同 url 已存在则 409。"""
-    svc = MLBackendService(db)
-    existing = await svc.get_by_url(data.url)
-    if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "ml_backend_url_conflict",
-                "message": f"该 URL 已注册为全局模型服务 ({existing.name})",
-            },
-        )
-    try:
-        backend = await svc.create_registry(
-            name=data.name,
-            url=data.url,
-            source="manual",
-            is_interactive=data.is_interactive,
-            **(
-                {"auth_method": data.auth_method}
-                if "auth_method" in data.model_fields_set
-                else {}
-            ),
-            auth_token=data.auth_token,
-            extra_params=data.extra_params,
-            gpu_resource_id=data.gpu_resource_id,
-            vram_budget_mb=data.vram_budget_mb,
-            eviction_priority=data.eviction_priority,
-        )
-    except GPUClaimConfigurationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "gpu_config_invalid",
-                "message": str(exc),
-                "diagnostics": [
-                    to_record(diagnostic) for diagnostic in exc.diagnostics
-                ],
-            },
-        ) from exc
-    except GPUBackendManagedMutationBlocked as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "plugin_installation_owner_required",
-                "message": str(exc),
-            },
-        ) from exc
-    await AuditService.log(
-        db,
-        actor=admin,
-        action="ml_registry.created",
-        target_type="ml_backend",
-        target_id=str(backend.id),
-        request=request,
-        status_code=201,
-        detail={"name": data.name, "url": data.url},
-    )
-    await db.commit()
-    fresh = await svc.get_registry(backend.id)
-    if fresh is None:
-        raise HTTPException(status_code=404, detail="模型服务不存在")
-    return MLBackendOut.model_validate(to_record(fresh))
-
-
 @router.put(
     "/registry/{registry_id}",
     response_model=MLBackendOut,
@@ -1524,6 +1434,10 @@ async def update_registry(
     updates = data.model_dump(exclude_unset=True)
     current = await svc.get_registry(registry_id)
     if current is not None:
+        if plugin_status(current.extra_params) is None:
+            raise HTTPException(
+                409, detail="旧模型服务仅保留历史记录，请通过插件市场重新接入"
+            )
         effective_profile = get_inference_security_profile()
         trusted_networks = get_trusted_internal_networks()
         if "url" in updates and updates["url"] is not None:
@@ -1745,21 +1659,6 @@ async def unload_registry_backend(
     return MLBackendUnloadResponse.model_validate(result)
 
 
-def _observe_urls() -> list[str]:
-    """配置的观测 URL; 留空时回退 [ml_backend_default_url] (若非空)。去重保序。"""
-    urls = list(settings.ml_backend_observe_urls or [])
-    if not urls and settings.ml_backend_default_url:
-        urls = [settings.ml_backend_default_url]
-    seen: set[str] = set()
-    out: list[str] = []
-    for u in urls:
-        key = u.rstrip("/")
-        if key and key not in seen:
-            seen.add(key)
-            out.append(key)
-    return out
-
-
 class VariantCatalog(BaseModel):
     sam_variant: list[str] = []
     dino_variant: list[str] = []
@@ -1835,35 +1734,37 @@ def _observation_registry(url: str, registry_facts):
     return matches[0] if matches else None
 
 
-def _unregistered_observation_endpoint(url: str) -> BackendRequestOnlyEndpoint:
-    return BackendRequestOnlyEndpoint(url=url, auth_method="none", auth_token=None)
-
-
-def _probe_one(fact) -> ObserveTarget:
-    """Project one fixed, typed environment observation into the public response."""
-    health = fact.health
-    if not fact.ok or not isinstance(health, dict):
+async def _observe_plugin(control, row) -> ObserveTarget:
+    started = time.monotonic()
+    try:
+        healthy, health = await control.health_meta(row.id)
+        setup = (await control.setup(row.id)).setup if healthy else None
+    except (
+        BackendControlOperationError,
+        BackendControlUnavailable,
+        GPUArbiterDispatchError,
+    ):
+        healthy, health, setup = False, None, None
+    latency_ms = int((time.monotonic() - started) * 1000)
+    if not healthy or not isinstance(health, dict):
         return ObserveTarget(
-            url=fact.url,
+            url=row.url,
             ok=False,
-            latency_ms=fact.latency_ms,
-            status_code=fact.status_code,
-            error=fact.error
-            or (
-                f"HTTP {fact.status_code}"
-                if fact.status_code is not None and fact.status_code != 200
-                else "响应 JSON 格式无效"
-            ),
+            registered=True,
+            registered_label=row.name,
+            latency_ms=latency_ms,
+            error="推理插件不可用",
         )
 
-    setup = fact.setup
     catalog = _extract_variant_catalog(setup)
     supported_variants = _extract_supported_variants(setup)
     return ObserveTarget(
-        url=fact.url,
+        url=row.url,
+        registered=True,
+        registered_label=row.name,
         ok=bool(health.get("ok", True)),
-        latency_ms=fact.latency_ms,
-        status_code=fact.status_code or 200,
+        latency_ms=latency_ms,
+        status_code=200,
         gpu_info=health.get("gpu_info"),
         model_version=health.get("model_version"),
         pool=health.get("pool"),
@@ -1883,39 +1784,17 @@ async def observe_backends(
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> ObserveResponse:
-    """直连观测 env 配的后端容器: 并发探测各 URL 的 /health + /setup, 标注是否已被注册。"""
-    urls = _observe_urls()
-    if not urls:
+    """仅观测通过插件接入且已激活的推理实例。"""
+    registrations = [
+        row
+        for row in await InferenceTopologyData(db).registry_catalog()
+        if is_plugin_service_approved(row.extra_params, error_message=row.error_message)
+    ]
+    if not registrations:
         return ObserveResponse(targets=[], configured_count=0)
-
-    registry_facts = await InferenceTopologyData(db).registry_catalog()
-    registrations = [_observation_registry(url, registry_facts) for url in urls]
-    endpoints = tuple(
-        BackendRequestOnlyEndpoint(url=url)
-        if registered is not None
-        else _unregistered_observation_endpoint(url)
-        for url, registered in zip(urls, registrations, strict=True)
-    )
     control = backend_control_service(db)
-    health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
-    reply = await control.environment_observation(
-        endpoints, timeout_seconds=health_timeout
-    )
-    targets = []
-    for fact, registered in zip(reply.results, registrations, strict=True):
-        if registered is not None and registered.auth_method != "none" and fact.ok:
-            setup = await control.setup(registered.id)
-            if setup.error is not None and setup.error.status_code == 503:
-                raise HTTPException(503, detail="推理服务控制不可用")
-            if setup.setup is not None:
-                fact = fact.model_copy(update={"setup": setup.setup})
-        target = _probe_one(fact)
-        if registered is not None:
-            target.registered = True
-            target.registered_label = f"已注册 ({registered.source})"
-        targets.append(target)
-
-    return ObserveResponse(targets=targets, configured_count=len(urls))
+    targets = [await _observe_plugin(control, row) for row in registrations]
+    return ObserveResponse(targets=targets, configured_count=len(targets))
 
 
 class SmokeTestRequest(BaseModel):
@@ -2078,20 +1957,19 @@ async def smoke_test_backend(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> SmokeTestResponse:
-    """Try a registered or explicitly unregistered backend without proxying arbitrary requests."""
+    """试启动已激活的推理插件。"""
     _validate_probe_base_url(payload.url)
     base = payload.url.rstrip("/")
     registry_facts = await InferenceTopologyData(db).registry_catalog()
     registered_backend = _observation_registry(base, registry_facts)
+    if registered_backend is None or not is_plugin_service_approved(
+        registered_backend.extra_params, error_message=registered_backend.error_message
+    ):
+        raise HTTPException(409, detail="请先在插件市场接入并激活推理插件")
     await db.commit()
     variant = {"sam_variant": payload.sam_variant, "dino_variant": payload.dino_variant}
     generic_variant = payload.variant or None
     audit_detail: dict = {"url": base, **variant, "variant": generic_variant}
-    endpoint = (
-        BackendRequestOnlyEndpoint(url=base)
-        if registered_backend is not None
-        else _unregistered_observation_endpoint(base)
-    )
     control = backend_control_service(db)
 
     async def _audit(result: SmokeTestResponse) -> None:
@@ -2123,36 +2001,9 @@ async def smoke_test_backend(
         return result
 
     try:
-        if registered_backend is not None:
-            healthy, health = await control.health_meta(registered_backend.id)
-            if not healthy:
-                raise RuntimeError("已注册模型服务的 /health 不可达")
-            health = health or {}
-        else:
-            health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
-            fact = await control.manual_probe(endpoint, timeout_seconds=health_timeout)
-            if fact.status_code != 200 or fact.error is not None:
-                result = SmokeTestResponse(
-                    ok=False,
-                    message="试启动失败：/health 不可达",
-                    error=fact.error
-                    or (
-                        f"HTTP {fact.status_code}"
-                        if fact.status_code is not None
-                        else "连接失败"
-                    ),
-                )
-                await _audit(result)
-                return result
-            if fact.health is None:
-                result = SmokeTestResponse(
-                    ok=True,
-                    skipped=True,
-                    message="容器 /health 格式不可识别，无法证明 GPU 已空；未执行试启动。",
-                )
-                await _audit(result)
-                return result
-            health = fact.health
+        healthy, health = await control.health_meta(registered_backend.id)
+        if not healthy:
+            raise RuntimeError("已注册模型服务的 /health 不可达")
     except GPUArbiterDispatchError as exc:
         raise _gpu_dispatch_http_error(exc) from exc
     except BackendControlOperationError as exc:
@@ -2186,24 +2037,16 @@ async def smoke_test_backend(
         await _audit(result)
         return result
 
-    body = {key: value for key, value in variant.items() if value}
     load_started = time.monotonic()
-    auto_unloaded = False
     try:
-        if registered_backend is not None:
-            reload_data = await control.reload(
-                registered_backend.id,
-                sam_variant=payload.sam_variant,
-                dino_variant=payload.dino_variant,
-            )
-            if reload_data is None:
-                raise ValueError("已注册模型服务不可用")
-            load_latency_ms = int((time.monotonic() - load_started) * 1000)
-        else:
-            smoke_result = await control.smoke_unregistered(endpoint, body)
-            reload_data = smoke_result.reload
-            auto_unloaded = smoke_result.auto_unloaded
-            load_latency_ms = smoke_result.load_latency_ms
+        reload_data = await control.reload(
+            registered_backend.id,
+            sam_variant=payload.sam_variant,
+            dino_variant=payload.dino_variant,
+        )
+        if reload_data is None:
+            raise ValueError("已注册模型服务不可用")
+        load_latency_ms = int((time.monotonic() - load_started) * 1000)
     except GPUArbiterDispatchError as exc:
         raise _gpu_dispatch_http_error(exc) from exc
     except BackendControlOperationError as exc:
@@ -2217,11 +2060,10 @@ async def smoke_test_backend(
         await _audit(result)
         return result
 
-    if registered_backend is not None:
-        try:
-            auto_unloaded = (await control.unload(registered_backend.id)) is not None
-        except Exception:
-            auto_unloaded = False
+    try:
+        auto_unloaded = (await control.unload(registered_backend.id)) is not None
+    except Exception:
+        auto_unloaded = False
 
     loaded_variant = {
         "sam_variant": reload_data.get("sam_variant"),

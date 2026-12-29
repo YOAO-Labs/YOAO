@@ -742,7 +742,12 @@ async def _dispatch_media_backfill(job_id, delivery_id, queue):
 
 
 @celery_app.task(
-    bind=True, max_retries=0, queue="media", soft_time_limit=3600, time_limit=0
+    tracks_async_job=True,
+    bind=True,
+    max_retries=0,
+    queue="media",
+    soft_time_limit=3600,
+    time_limit=0,
 )
 def run_media_backfill(self, async_job_id: str) -> None:
     """Jobs-owned durable dataset media backfill; the row is the only queue."""

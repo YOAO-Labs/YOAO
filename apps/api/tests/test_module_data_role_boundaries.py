@@ -190,7 +190,6 @@ async def test_workflow_and_cleanup_roles_enforce_least_privilege_and_tx_boundar
         isolated_login(grant_engine, "mrb_workflow") as (workflow_role, workflow_pw),
         isolated_login(grant_engine, "mrb_cleanup") as (cleanup_role, cleanup_pw),
         isolated_login(grant_engine, "mrb_maskgc") as (mask_gc_role, _),
-        isolated_login(grant_engine, "mrb_ingress") as (ingress_role, _),
         isolated_login(grant_engine, "mrb_routing") as (routing_role, _),
     ):
         applied = await apply_grant_script(
@@ -201,7 +200,6 @@ async def test_workflow_and_cleanup_roles_enforce_least_privilege_and_tx_boundar
                 "workflow_role": workflow_role,
                 "asset_cleanup_role": cleanup_role,
                 "mask_gc_role": mask_gc_role,
-                "inference_registry_ingress_role": ingress_role,
                 "inference_routing_role": routing_role,
             },
         )

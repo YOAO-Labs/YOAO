@@ -33,7 +33,9 @@ async def _run_mask_format_import(
 
 
 @celery_app.task(
-    bind=True, name="app.workers.mask_format_import.run_mask_format_import"
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.mask_format_import.run_mask_format_import",
 )
 def run_mask_format_import(self, batch_id: str) -> None:
     asyncio.run(

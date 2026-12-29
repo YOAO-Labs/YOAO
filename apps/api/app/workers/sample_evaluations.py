@@ -617,7 +617,11 @@ async def with_factory(callback, *args):
         await engine.dispose()
 
 
-@celery_app.task(bind=True, name="app.workers.sample_evaluations.run_sample_evaluation")
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.sample_evaluations.run_sample_evaluation",
+)
 def run_sample_evaluation(self, attempt_id):
     return asyncio.run(with_factory(execute, uuid.UUID(attempt_id), self.request.id))
 

@@ -166,6 +166,8 @@ fs.writeFileSync(
         yoao: "Repository LICENSE",
         icc: "CC0-1.0",
         postgresql: "PostgreSQL License",
+        ffmpeg: runtimeIntegration.runtimeManifest?.components?.ffmpeg?.license,
+        ffprobe: runtimeIntegration.runtimeManifest?.components?.ffprobe?.license,
         garnet: "MIT + Microsoft .NET Runtime",
       },
     },

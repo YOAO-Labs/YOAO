@@ -375,6 +375,13 @@ export function ensureBundledRuntimeConfig(options: {
   const s3SecretKey = existingEnv.S3_SECRET_KEY || crypto.randomBytes(24).toString("hex");
 
   const databaseUrl = `postgresql+asyncpg://yoao_admin:${pgPassword}@127.0.0.1:${postgresPort}/yoao`;
+  const workerRoles = {
+    ASSETS_CELERY_VIDEO_DATABASE_URL: "yoao_asset_media_worker_client",
+    ASSETS_CELERY_IMAGE_DATABASE_URL: "yoao_asset_image_worker_client",
+    JOBS_DISPATCH_DATABASE_URL: "yoao_jobs_dispatch_relay_client",
+    JOBS_PUBLICATION_DATABASE_URL: "yoao_jobs_publication_client",
+    EXPORT_EXECUTION_DATABASE_URL: "yoao_export_execution_client",
+  };
   const redisUrl = `redis://:${redisPassword}@127.0.0.1:${queuePort}/0`;
   const s3EndpointHostPort = `127.0.0.1:${s3Port}`;
 
@@ -399,6 +406,12 @@ export function ensureBundledRuntimeConfig(options: {
     S3_SECRET_KEY: s3SecretKey,
     S3_BUCKET: "yoao-personal",
   };
+  for (const [key, role] of Object.entries(workerRoles)) {
+    const password = existingEnv[key]
+      ? new URL(existingEnv[key]).password
+      : crypto.randomBytes(24).toString("hex");
+    mergedEnv[key] = `postgresql://${role}:${password}@127.0.0.1:${postgresPort}/yoao`;
+  }
   if (runtime.iccProfilePath) {
     mergedEnv.IMAGE_PYRAMID_SRGB_PROFILE = runtime.iccProfilePath;
   }
@@ -631,11 +644,11 @@ export function initializeManagedPostgresIfNeeded(options: {
 
   const infraDir = path.join(bootstrapped.dataDir, "infra");
   if (platform === "win32" && runtime.pythonBinary) {
-    ensureWindowsPrivateDirs(runtime.pythonBinary, [infraDir]);
+    ensureWindowsPrivateDirs(runtime.pythonBinary, [infraDir, bootstrapped.postgresDataDir]);
   } else {
     fs.mkdirSync(infraDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(bootstrapped.postgresDataDir, { recursive: true, mode: 0o700 });
   }
-  fs.mkdirSync(bootstrapped.postgresDataDir, { recursive: true, mode: 0o700 });
   const initdbBin = path.join(runtime.postgresBinDir, exeName("initdb", platform));
   const pgCtlBin = path.join(runtime.postgresBinDir, exeName("pg_ctl", platform));
   const psqlBin = path.join(runtime.postgresBinDir, exeName("psql", platform));
@@ -644,7 +657,24 @@ export function initializeManagedPostgresIfNeeded(options: {
     `pg-init-${crypto.randomBytes(6).toString("hex")}.pw`,
   );
 
-  fs.writeFileSync(pwFile, `${bootstrapped.postgresPassword}\n`, { mode: 0o600 });
+  const initLog = path.join(bootstrapped.tmpDir, "pg-init-bootstrap.log");
+  const password = `${bootstrapped.postgresPassword}\n`;
+  if (platform === "win32" && runtime.pythonBinary) {
+    execFileSync(
+      runtime.pythonBinary,
+      [
+        "-IB",
+        "-c",
+        "import sys, yoao_native; yoao_native.atomic_write_bytes(sys.argv[2], b''); " +
+          "yoao_native.atomic_create_private(sys.argv[1], sys.stdin.buffer.read())",
+        pwFile,
+        initLog,
+      ],
+      { input: password, stdio: "pipe", timeout: 30_000 },
+    );
+  } else {
+    fs.writeFileSync(pwFile, password, { mode: 0o600 });
+  }
   try {
     execFileSync(
       initdbBin,
@@ -664,7 +694,6 @@ export function initializeManagedPostgresIfNeeded(options: {
     fs.rmSync(pwFile, { force: true });
   }
 
-  const initLog = path.join(bootstrapped.tmpDir, "pg-init-bootstrap.log");
   const pgOpts = `-h 127.0.0.1 -p ${bootstrapped.postgresPort} -c unix_socket_directories=`;
   execFileSync(
     pgCtlBin,

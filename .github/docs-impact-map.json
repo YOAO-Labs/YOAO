@@ -258,7 +258,7 @@
         "apps/api/app/api/v1/ml_capabilities.py",
         "apps/api/app/services/ml_capabilities.py",
         "apps/api/app/services/ml_backend.py",
-        "apps/api/app/services/ml_backend_env_sync.py",
+        "apps/api/app/services/inference_project_availability.py",
         "apps/web/src/pages/ModelMarket/",
         "apps/web/src/api/capabilityInputs.ts"
       ],

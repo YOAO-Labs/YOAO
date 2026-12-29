@@ -37,6 +37,7 @@ def _retryable(exc: Exception) -> bool:
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.create_tasks.run_create_tasks",
     acks_late=True,

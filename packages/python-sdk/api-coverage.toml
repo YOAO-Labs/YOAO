@@ -69,7 +69,6 @@ watched_tags = ["*"]
 "GET /api/v1/admin/ml-integrations/observe" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/overview" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/primary-pool-project-counts" = { status = "uncovered", reason = "not-implemented" }
-"GET /api/v1/admin/ml-integrations/runtime-hints" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/runtime-snapshot" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/service-pools" = { status = "covered" }
 "GET /api/v1/admin/ml-integrations/service-pools/{pool_id}" = { status = "covered" }
@@ -153,7 +152,6 @@ watched_tags = ["*"]
 "POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/observe/smoke-test" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/probe" = { status = "covered" }
-"POST /api/v1/admin/ml-integrations/registry" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry/{registry_id}/disconnect" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry/{registry_id}/health" = { status = "covered" }
 "POST /api/v1/admin/ml-integrations/registry/{registry_id}/unload" = { status = "covered" }
@@ -205,7 +203,6 @@ watched_tags = ["*"]
 "POST /api/v1/projects/{project_id}/exports/lidar:preflight" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/members" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/members/{member_id}/role/preview" = { status = "covered" }
-"POST /api/v1/projects/{project_id}/ml-backends" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/capabilities/refresh" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/health" = { status = "covered" }
 "POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/interactive-annotating" = { status = "covered" }

@@ -412,6 +412,7 @@ async def _publish_export_retry(task, job_id: uuid.UUID, error: Exception):
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.export.run_export",
     acks_late=True,

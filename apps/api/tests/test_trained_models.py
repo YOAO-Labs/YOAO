@@ -28,6 +28,7 @@ from app.services.trained_model_reference_contract import (
 )
 from app.services.training_dataset_bridge import content_digest
 from tests.conftest import create_registry_with_pool
+from tests.plugin_catalog_fixtures import active_plugin_extra_params
 from tests.factory import create_membership, create_project, create_task
 from tests.trained_model_reference_fixtures import build_reference
 
@@ -285,6 +286,16 @@ async def test_libre_registration_rejects_foreign_identity_and_nonunique_artifac
 
 
 async def ready_deployment(db, project, version):
+    compatibility = [
+        {
+            "framework": version.framework,
+            "format": service.expected_receipt(version).get("artifact_format"),
+            "runtime_device": "cpu",
+        }
+    ]
+    extra = active_plugin_extra_params()
+    extra["plugin"]["manifest"]["capabilities"].append("managed_models")
+    extra["plugin"]["manifest"]["managed_model_compatibility"] = compatibility
     backend, pool = await create_registry_with_pool(
         db,
         name="controlled-" + uuid.uuid4().hex[:8],
@@ -293,7 +304,11 @@ async def ready_deployment(db, project, version):
         auth_method="token",
         auth_token="a" * 40,
         last_checked_at=service.now(),
-        health_meta={"capabilities": {}, "compute": {"effective_device": "cpu"}},
+        extra_params=extra,
+        health_meta={
+            "capabilities": {"managed_model_compatibility": compatibility},
+            "compute": {"effective_device": "cpu"},
+        },
     )
     db.add(ProjectMLBackendPool(project_id=project.id, pool_id=pool.id, enabled=True))
     deployment = ModelDeployment(
@@ -1031,7 +1046,7 @@ async def test_enabled_backend_rejects_registry_with_active_removal_in_personal_
                 ]
             }
         },
-        extra_params=None,
+        extra_params=active_plugin_extra_params(),
     )
     removal_jobs: list[dict[str, str]] = []
 
@@ -1098,7 +1113,7 @@ async def test_enabled_backend_enforces_disable_drift_reauth_and_team_isolation(
                 ]
             }
         },
-        "extra_params": None,
+        "extra_params": active_plugin_extra_params(),
         "error_message": None,
         "pool_enabled": True,
         "traffic_state": "active",

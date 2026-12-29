@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from plugin_fixtures import active_plugin_extra_params
 from yoao_inference_contract.routing import (
     ROUTING_DATA_PROTOCOL,
     RoutingRejectedResult,
@@ -61,7 +62,7 @@ def _registry_row(registry_id, *, capabilities=None, checked_at=None):
         "auth_method": "token",
         "auth_token": "private-synthetic-credential",
         "auth_revision": 0,
-        "extra_params": {"max_concurrency": 2},
+        "extra_params": {"max_concurrency": 2, **active_plugin_extra_params()},
         "gpu_resource_id": None,
         "vram_budget_mb": None,
         "eviction_priority": 1,
@@ -582,8 +583,32 @@ async def test_heartbeat_retries_known_contention_before_recording_its_receipt()
 
 
 @pytest.mark.asyncio
-async def test_direct_mode_tracks_exact_registry_without_a_pool_or_health_gate():
-    snapshot = _snapshot(members=[])
+@pytest.mark.parametrize("execution_mode", ["direct", "container"])
+async def test_direct_mode_tracks_exact_registry_without_a_pool_or_health_gate(
+    execution_mode,
+):
+    plugin = active_plugin_extra_params()
+    if execution_mode == "container":
+        plugin["plugin"]["execution_mode"] = "container"
+        plugin["plugin"]["manifest"]["execution_mode"] = "container"
+        plugin["plugin"]["manifest"]["artifact"] = (
+            "registry.example/plugin@sha256:" + "a" * 64
+        )
+        plugin["plugin"]["manifest"]["entrypoint"] = ["python", "-m", "plugin"]
+        plugin["plugin"]["manifest"]["resource"]["memory_mb"] = 128
+        plugin["plugin"]["manifest"]["asset_manifest_sha256"] = "b" * 64
+    snapshot = _snapshot(
+        members=[
+            {
+                "member": None,
+                "registry": {
+                    **_registry_row(_STALE_ID, checked_at=_NOW - timedelta(days=1)),
+                    "extra_params": plugin,
+                },
+                "max_concurrency": 2,
+            }
+        ]
+    )
     snapshot["pool"] = None
     native = _Native(snapshot=snapshot)
     result = await _manager(native).execute(
@@ -593,6 +618,44 @@ async def test_direct_mode_tracks_exact_registry_without_a_pool_or_health_gate()
     assert result.result.registry_id == _STALE_ID
     reserve = next(args for action, args in native.calls if action == "reserve_scope")
     assert reserve["candidate_ids"] == [str(_STALE_ID)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plugin", [None, {"plugin": {"status": "active"}}])
+async def test_direct_unpooled_registry_requires_active_plugin(plugin):
+    snapshot = _snapshot(
+        members=[
+            {
+                "member": None,
+                "registry": {
+                    **_registry_row(_LEGACY_ID),
+                    "extra_params": plugin,
+                },
+                "max_concurrency": 2,
+            }
+        ]
+    )
+    snapshot["pool"] = None
+    native = _Native(snapshot=snapshot)
+    result = await _manager(native).execute(
+        _acquire(mode="direct", registry_id=_LEGACY_ID)
+    )
+    assert isinstance(result.result, RoutingRejectedResult)
+    assert result.result.reason == "pool_unavailable"
+    assert not any(action == "reserve_scope" for action, _ in native.calls)
+
+
+@pytest.mark.asyncio
+async def test_direct_mode_rejects_missing_registry_projection():
+    snapshot = _snapshot(members=[])
+    snapshot["pool"] = None
+    native = _Native(snapshot=snapshot)
+    result = await _manager(native).execute(
+        _acquire(mode="direct", registry_id=_LEGACY_ID)
+    )
+    assert isinstance(result.result, RoutingRejectedResult)
+    assert result.result.reason == "pool_unavailable"
+    assert not any(action == "reserve_scope" for action, _ in native.calls)
 
 
 @pytest.mark.asyncio
@@ -1090,38 +1153,16 @@ async def test_runtime_snapshot_accepts_empty_request_and_rejects_unrequested_ro
     "backend_kind,auth_method,auth_token,extra_params,expected_continuity,expects_control_header",
     [
         (
-            "anonymous_external",
-            "none",
-            None,
-            {"connection_mode": "external_backend", "max_concurrency": 2},
-            "unverified",
-            False,
-        ),
-        (
-            "bearer_external",
-            "token",
-            "external-bearer-token-value",
-            {"connection_mode": "external_backend", "max_concurrency": 2},
-            "unverified",
-            False,
-        ),
-        (
             "direct_plugin_control",
             "token",
             "direct-plugin-bearer-token-value",
-            {
-                "plugin": {
-                    "installation_id": "11111111-2222-3333-4444-555555555555",
-                    "execution_mode": "direct",
-                    "status": "active",
-                }
-            },
+            active_plugin_extra_params(),
             "ready",
             True,
         ),
     ],
 )
-async def test_enforce_routing_and_quiescence_parity_across_external_and_control_plugins(
+async def test_enforce_routing_and_quiescence_for_control_plugins(
     monkeypatch,
     backend_kind,
     auth_method,
@@ -1307,6 +1348,10 @@ async def test_personal_edition_flag_only_enabled_by_yoao_edition_never_desktop_
 @pytest.mark.parametrize(
     ("extra_params", "error_message"),
     [
+        (None, None),
+        ({}, None),
+        ({"connection_mode": "external_backend"}, None),
+        ({"plugin": {"status": "active"}}, None),
         ({"plugin": {"status": "disabled"}}, None),
         ({"plugin": {"status": "retired"}}, None),
         ({"plugin": {"status": "active", "needs_reauth": True}}, None),
@@ -1339,6 +1384,7 @@ async def test_inactive_or_reauth_plugin_is_rejected_without_rerouting_required_
 
     native_direct = _Native()
     native_direct.snapshot["pool"] = None
+    native_direct.snapshot["members"] = native_direct.snapshot["members"][:1]
     native_direct.snapshot["members"][0]["registry"]["extra_params"] = extra_params
     native_direct.snapshot["members"][0]["registry"]["error_message"] = error_message
     res_direct = await _manager(native_direct).execute(

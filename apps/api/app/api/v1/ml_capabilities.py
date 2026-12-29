@@ -148,9 +148,7 @@ async def get_capability_instances(
 ) -> CapabilityInstancesResponse:
     """平台已知 backend 实例的能力清单 (与项目级注册解耦).
 
-    数据源:
-    - env-only: settings.ml_backend_observe_urls 配的容器, 探测 /setup;
-    - registered: ml_backends 表中 state=connected 的项, 读 health_meta 快照。
+    展示已启用推理插件的模型能力。
 
     字段裁剪: 不暴露 url / gpu_info / cache / pool 等运维敏感信息,
     让普通登录用户也能看到完整 model 清单。

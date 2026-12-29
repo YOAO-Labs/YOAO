@@ -190,6 +190,25 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
     const envText = fs.readFileSync(bootstrapped.envFilePath, "utf8");
     expect(envText).toContain("YOAO_EDITION=personal");
     expect(envText).toContain("YOAO_RUNTIME=desktop");
+    const workerRoles = {
+      ASSETS_CELERY_VIDEO_DATABASE_URL: "yoao_asset_media_worker_client",
+      ASSETS_CELERY_IMAGE_DATABASE_URL: "yoao_asset_image_worker_client",
+      JOBS_DISPATCH_DATABASE_URL: "yoao_jobs_dispatch_relay_client",
+      JOBS_PUBLICATION_DATABASE_URL: "yoao_jobs_publication_client",
+      EXPORT_EXECUTION_DATABASE_URL: "yoao_export_execution_client",
+    };
+    const workerUrls = Object.entries(workerRoles).map(([key, role]) => {
+      const line = envText.split("\n").find((entry) => entry.startsWith(`${key}=`))!;
+      const url = new URL(line.slice(key.length + 1));
+      expect(url.username).toBe(role);
+      expect(url.host).toBe("127.0.0.1:15432");
+      expect(url.pathname).toBe("/yoao");
+      expect(url.password).toMatch(/^[a-f0-9]{48}$/);
+      return url;
+    });
+    const passwords = new Set(workerUrls.map((url) => url.password));
+    expect(passwords.size).toBe(workerUrls.length);
+    expect(passwords.has(bootstrapped.postgresPassword)).toBe(false);
     expect(envText).toContain(`IMAGE_PYRAMID_SRGB_PROFILE=${discovered!.iccProfilePath}`);
 
     fs.appendFileSync(
@@ -205,6 +224,7 @@ describe("D4c bundled runtime discovery and startup bootstrap", () => {
     expect(envAfterRestart).toContain("NOTIFICATION_PUBLICATION_TOKEN_FILE=/tmp/notify.tok");
     expect(envAfterRestart).toContain("PLUGIN_DEPLOYER_ALLOW_NO_DOCKER=true");
     expect(envAfterRestart).toContain("YOAO_EDITION=personal");
+    for (const url of workerUrls) expect(envAfterRestart).toContain(url.href);
   });
 
   it("requires dotnet runtime alongside Garnet on Windows and discovers net10.0 or manifest queue path", () => {

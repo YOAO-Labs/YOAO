@@ -7,8 +7,10 @@ from dataclasses import dataclass
 import hashlib
 import logging
 import math
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from typing import Any, Protocol, Sequence
 
@@ -150,6 +152,22 @@ def extract_video_frame_image(
             decoded_path.unlink(missing_ok=True)
 
 
+def _h264_options(*, chunk: bool = False) -> list[str]:
+    if sys.platform == "darwin" and os.environ.get("YOAO_RUNTIME") == "desktop":
+        return ["-c:v", "libopenh264", "-pix_fmt", "yuv420p"]
+    return [
+        "-c:v",
+        "libx264",
+        *(["-profile:v", "baseline"] if chunk else []),
+        "-pix_fmt",
+        "yuv420p",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+    ]
+
+
 def extract_video_chunk(
     input_path: str | Path,
     output_path: str | Path,
@@ -170,16 +188,7 @@ def extract_video_chunk(
             "-frames:v",
             str(max(1, frame_count)),
             "-an",
-            "-c:v",
-            "libx264",
-            "-profile:v",
-            "baseline",
-            "-pix_fmt",
-            "yuv420p",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
+            *_h264_options(chunk=True),
             "-g",
             "30",
             "-keyint_min",
@@ -232,14 +241,7 @@ def transcode_video_for_browser(
             "-map",
             "0:v:0",
             "-an",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
+            *_h264_options(),
             "-movflags",
             "+faststart",
             str(output_path),
