@@ -1061,7 +1061,9 @@ export function buildWorkbenchLayoutProps(
         isVideoToolEnabled,
         onVideoSamPrompt: interactiveAi.onVideoSamPrompt,
         samPolarity: s.samPolarity,
-        samCandidates: isVideoTask ? interactiveAi.samDisplayCandidates : undefined,
+        samCandidates: isVideoTask
+          ? [...interactiveAi.samDisplayCandidates, ...pluginBridge.previewCandidates]
+          : undefined,
         samMaskRecords: isVideoTask ? interactiveAi.samMaskCandidates.records : undefined,
         onSelectSamMaskCandidate: isVideoTask ? interactiveAi.selectSamMaskCandidate : undefined,
         samActiveIdx: isVideoTask ? interactiveAi.sam.activeIdx : undefined,
@@ -1197,7 +1199,7 @@ export function buildWorkbenchLayoutProps(
         onStageGeometry: setStageGeom,
       },
       ai: {
-        samCandidates: interactiveAi.samDisplayCandidates,
+        samCandidates: [...interactiveAi.samDisplayCandidates, ...pluginBridge.previewCandidates],
         samMaskRecords: interactiveAi.samMaskCandidates.records,
         onSelectSamMaskCandidate: interactiveAi.selectSamMaskCandidate,
         samActiveIdx: interactiveAi.sam.activeIdx,

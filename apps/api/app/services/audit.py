@@ -153,6 +153,8 @@ class AuditAction(str, Enum):
     POINT_CLOUD_QUALITY_EVALUATION_PROMOTE = "point_cloud_quality.evaluation_promote"
     SENSOR_CALIBRATION_UPDATE = "sensor_calibration.update"
     PLUGIN_UI_RPC_INVOKE = "plugin_ui.rpc_invoke"
+    PLUGIN_UI_PROPOSAL_REQUEST = "plugin_ui.proposal_request"
+    PLUGIN_UI_PROPOSAL_COMMIT = "plugin_ui.proposal_commit"
 
 
 def extract_client_ip(request: Request | None) -> str | None:

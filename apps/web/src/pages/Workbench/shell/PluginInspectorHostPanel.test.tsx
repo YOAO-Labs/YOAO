@@ -56,17 +56,30 @@ function makeBridge(
     selectedPanelKey: "inst-a:qc-panel",
     activePanel: panelA,
     activePanelSupported: true,
+    canPropose: false,
     sessionKey: "u1|p1|t1|annotate:image|inst-a|1|qc-panel",
     view: SAMPLE_VIEW,
     loading: false,
     error: null,
     actionNotice: null,
     revisionStale: false,
+    proposalLoading: false,
+    proposalCommitting: false,
+    proposalError: null,
+    proposalNotice: null,
+    pendingProposal: null,
+    previewCandidates: [],
     selectPanel: vi.fn(),
     refreshDiscovery: vi.fn().mockResolvedValue(undefined),
     retryCurrentPanel: vi.fn(),
     invokeRpc: vi.fn(),
     executeAction: vi.fn().mockResolvedValue(undefined),
+    requestProposal: vi.fn().mockResolvedValue(undefined),
+    toggleProposalCandidate: vi.fn(),
+    selectAllProposalCandidates: vi.fn(),
+    clearProposalCandidateSelection: vi.fn(),
+    confirmProposal: vi.fn().mockResolvedValue(undefined),
+    discardProposal: vi.fn(),
     ...overrides,
   };
 }
@@ -172,5 +185,95 @@ describe("PluginInspectorHostPanel", () => {
 
     unmount();
     expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("renders host-owned proposal controls only when canPropose=true and confirms attribute diff or candidates", () => {
+    const requestProposal = vi.fn().mockResolvedValue(undefined);
+    const confirmProposal = vi.fn().mockResolvedValue(undefined);
+    const toggleProposalCandidate = vi.fn();
+    const panel = makePanel("inst-a", "qc-panel", "质检实例 A", {
+      proposal_methods: ["propose_missing_attributes"],
+      rpc_methods: [
+        {
+          name: "propose_missing_attributes",
+          description: "建议补齐必填属性",
+          read_only: false,
+          output_kind: "proposal_bundle",
+          view_protocol: "yoao-ui-view/v1",
+          timeout_ms: 5000,
+          input_schema: {},
+        },
+      ],
+    });
+    const readOnlyBridge = makeBridge({
+      availablePanels: [panel],
+      activePanel: panel,
+      canPropose: false,
+    });
+    const { rerender } = render(
+      <WorkbenchPanelVisibleContext.Provider value={true}>
+        <PluginInspectorHostPanel bridge={readOnlyBridge} />
+      </WorkbenchPanelVisibleContext.Provider>,
+    );
+    expect(screen.queryByTestId("plugin-proposal-controls")).toBeNull();
+
+    const editableBridge = makeBridge({
+      availablePanels: [panel],
+      activePanel: panel,
+      canPropose: true,
+      requestProposal,
+      confirmProposal,
+      toggleProposalCandidate,
+      pendingProposal: {
+        bundle: {
+          protocol: "yoao-ui-proposal/v1",
+          kind: "patch_selected_attributes",
+          request_id: "req-1",
+          source_revision: "rev-1",
+          title: "必填属性补齐建议",
+          patch: {
+            annotation_id: "ann-1",
+            expected_version: 2,
+            attributes: { occluded: "none" },
+            reason: "补齐缺项",
+          },
+        },
+        proposalToken: "v1.tok.sig",
+        captured: {
+          requestId: "req-1",
+          sourceRevision: "rev-1",
+          userId: "u1",
+          projectId: "p1",
+          taskId: "t1",
+          workspaceContext: "annotate:image",
+          videoSegmentId: null,
+          frameIndex: null,
+          installationId: "inst-a",
+          installationRevision: 1,
+          panelId: "qc-panel",
+          method: "propose_missing_attributes",
+          selectedAnnotationId: "ann-1",
+          selectedAnnotationVersion: 2,
+          selectedAnnotationLabel: "person",
+          selectedAnnotationBeforeAttributes: {},
+          editGeneration: 0,
+          navigationEpoch: 0,
+        },
+        selectedCandidateIds: [],
+        commitIdempotencyKey: "idem-1",
+      },
+    });
+    rerender(
+      <WorkbenchPanelVisibleContext.Provider value={true}>
+        <PluginInspectorHostPanel bridge={editableBridge} />
+      </WorkbenchPanelVisibleContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByTestId("plugin-proposal-trigger-propose_missing_attributes"));
+    expect(requestProposal).toHaveBeenCalledWith("propose_missing_attributes", {});
+    expect(screen.getByTestId("plugin-proposal-preview")).toHaveTextContent("occluded");
+    expect(screen.getByTestId("plugin-proposal-preview")).toHaveTextContent("none");
+    fireEvent.click(screen.getByTestId("plugin-proposal-confirm"));
+    expect(confirmProposal).toHaveBeenCalledTimes(1);
   });
 });

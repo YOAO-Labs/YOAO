@@ -520,6 +520,7 @@ export interface PluginUiApprovalDiffPanelOut {
   renderer?: string | null;
   contexts: string[];
   methods: string[];
+  proposal_methods?: string[];
   initial_method?: string | null;
 }
 
@@ -531,6 +532,8 @@ export interface PluginUiApprovalDiffPanelChangeOut {
   contexts_removed: string[];
   methods_added: string[];
   methods_removed: string[];
+  proposal_methods_added?: string[];
+  proposal_methods_removed?: string[];
   initial_method_changed: boolean;
   copy_only: boolean;
 }

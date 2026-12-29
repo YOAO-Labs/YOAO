@@ -1,11 +1,21 @@
 import { apiClient } from "./client";
+import { getActiveTaskLockToken } from "./tasks";
 import type {
   PluginUiMethodSummaryOut,
   PluginUiPanelDiscoveryOut,
   PluginUiPanelsResponse,
+  PluginUiProposalCommitRequest,
+  PluginUiProposalCommitResponse,
+  PluginUiProposalInvokeRequest,
+  PluginUiProposalInvokeResponse,
+  PluginUiProposalProvenanceOut,
   PluginUiRpcInvokeRequest,
   PluginUiRpcInvokeResponse,
   PluginUiViewV1,
+  ProposalAttributePatchV1,
+  ProposalBundlePatchSelectedAttributesV1,
+  ProposalBundleProposeCandidatesV1,
+  ProposalCandidateItemV1,
   UiActionBarNodeV1,
   UiActionFocusAnnotationV1,
   UiActionInvokeRpcV1,
@@ -23,9 +33,18 @@ export type {
   PluginUiMethodSummaryOut,
   PluginUiPanelDiscoveryOut,
   PluginUiPanelsResponse,
+  PluginUiProposalCommitRequest,
+  PluginUiProposalCommitResponse,
+  PluginUiProposalInvokeRequest,
+  PluginUiProposalInvokeResponse,
+  PluginUiProposalProvenanceOut,
   PluginUiRpcInvokeRequest,
   PluginUiRpcInvokeResponse,
   PluginUiViewV1,
+  ProposalAttributePatchV1,
+  ProposalBundlePatchSelectedAttributesV1,
+  ProposalBundleProposeCandidatesV1,
+  ProposalCandidateItemV1,
   UiActionBarNodeV1,
   UiActionFocusAnnotationV1,
   UiActionInvokeRpcV1,
@@ -38,6 +57,10 @@ export type {
   UiSectionNodeV1,
   UiTableNodeV1,
 };
+
+export type ProposalBundleV1 =
+  | ProposalBundleProposeCandidatesV1
+  | ProposalBundlePatchSelectedAttributesV1;
 
 export type PluginUiNodeV1 = NonNullable<PluginUiViewV1["nodes"]>[number];
 export type PluginUiActionV1 =
@@ -252,4 +275,43 @@ export const pluginUiApi = {
       payload,
       opts?.signal ? { signal: opts.signal } : undefined,
     ),
+  invokeProposal: (
+    projectId: string,
+    installationId: string,
+    method: string,
+    payload: PluginUiProposalInvokeRequest,
+    opts?: { signal?: AbortSignal },
+  ) => {
+    const lockToken = getActiveTaskLockToken(payload.task_id);
+    const headers: Record<string, string> = {};
+    if (lockToken) headers["X-Task-Lock-Token"] = lockToken;
+    return apiClient.silentPost<PluginUiProposalInvokeResponse>(
+      `/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(installationId)}/proposals/${encodeURIComponent(method)}`,
+      payload,
+      {
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      },
+    );
+  },
+  commitProposal: (
+    taskId: string,
+    payload: PluginUiProposalCommitRequest,
+    opts?: { ifMatch?: string; signal?: AbortSignal },
+  ) => {
+    const lockToken = getActiveTaskLockToken(taskId);
+    const headers: Record<string, string> = {
+      "Idempotency-Key": payload.idempotency_key,
+    };
+    if (opts?.ifMatch) headers["If-Match"] = opts.ifMatch;
+    if (lockToken) headers["X-Task-Lock-Token"] = lockToken;
+    return apiClient.silentPost<PluginUiProposalCommitResponse>(
+      `/tasks/${encodeURIComponent(taskId)}/plugin-proposals/commit`,
+      payload,
+      {
+        headers,
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  },
 };

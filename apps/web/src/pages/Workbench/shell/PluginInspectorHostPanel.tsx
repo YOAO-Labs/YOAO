@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Sparkles } from "lucide-react";
 import { pluginPanelKey } from "../../../api/pluginUi";
 import { ScrollArea } from "../../../components/shadcn/ui/scroll-area";
 import { Spinner } from "../../../components/shadcn/ui/spinner";
@@ -11,6 +11,13 @@ import { DeclarativePluginView, PluginViewErrorBoundary } from "./DeclarativePlu
 export interface PluginInspectorHostPanelProps {
   bridge: WorkbenchPluginBridgeState;
   onVisibilityChange?: (visible: boolean) => void;
+}
+
+function formatAttrValue(val: unknown): string {
+  if (val === undefined || val === null || val === "") return "（空）";
+  if (Array.isArray(val)) return val.join(", ");
+  if (typeof val === "boolean") return val ? "是" : "否";
+  return String(val);
 }
 
 export function PluginInspectorHostPanel({
@@ -33,18 +40,40 @@ export function PluginInspectorHostPanel({
     selectedPanelKey,
     activePanel,
     activePanelSupported,
+    canPropose,
     sessionKey,
     view,
     loading,
     error,
     actionNotice,
     revisionStale,
+    proposalLoading,
+    proposalCommitting,
+    proposalError,
+    proposalNotice,
+    pendingProposal,
     selectPanel,
     refreshDiscovery,
     retryCurrentPanel,
     invokeRpc,
     executeAction,
+    requestProposal,
+    toggleProposalCandidate,
+    selectAllProposalCandidates,
+    clearProposalCandidateSelection,
+    confirmProposal,
+    discardProposal,
   } = bridge;
+
+  const proposalMethodSummaries = activePanel
+    ? (activePanel.proposal_methods ?? []).map((name) => {
+        const meta = activePanel.rpc_methods.find((m) => m.name === name);
+        return {
+          name,
+          label: meta?.description || name,
+        };
+      })
+    : [];
 
   return (
     <div
@@ -108,7 +137,8 @@ export function PluginInspectorHostPanel({
           </div>
         ) : activePanel ? (
           <span className="truncate text-xs text-muted-foreground">
-            {activePanel.plugin_display_name} · 只读视图
+            {activePanel.plugin_display_name} ·{" "}
+            {canPropose && proposalMethodSummaries.length > 0 ? "含可确认提案" : "只读视图"}
           </span>
         ) : null}
       </div>
@@ -133,7 +163,7 @@ export function PluginInspectorHostPanel({
           </div>
         ) : !activePanel ? (
           <div className="py-4 text-xs text-muted-foreground">
-            {panelsLoading ? "正在加载可用插件面板…" : "当前项目或任务上下文暂无可用只读插件面板。"}
+            {panelsLoading ? "正在加载可用插件面板…" : "当前项目或任务上下文暂无可用插件面板。"}
           </div>
         ) : !activePanelSupported ? (
           <div
@@ -186,6 +216,237 @@ export function PluginInspectorHostPanel({
               >
                 {actionNotice}
               </div>
+            ) : null}
+
+            {canPropose && proposalMethodSummaries.length > 0 ? (
+              <section
+                data-testid="plugin-proposal-controls"
+                className="flex flex-col gap-2 border-b border-border pb-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    提案建议（需手动确认）
+                  </span>
+                  {proposalLoading ? <Spinner className="size-3.5" /> : null}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {proposalMethodSummaries.map((pm) => (
+                    <Button
+                      key={pm.name}
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      data-testid={`plugin-proposal-trigger-${pm.name}`}
+                      disabled={proposalLoading || proposalCommitting}
+                      onClick={() => void requestProposal(pm.name, {})}
+                    >
+                      <Sparkles size={12} aria-hidden />
+                      <span>{pm.label}</span>
+                    </Button>
+                  ))}
+                </div>
+
+                {proposalError ? (
+                  <div
+                    role="alert"
+                    data-testid="plugin-proposal-error"
+                    className="rounded-md bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+                  >
+                    {proposalError}
+                  </div>
+                ) : null}
+
+                {proposalNotice ? (
+                  <div
+                    role="status"
+                    data-testid="plugin-proposal-notice"
+                    className="rounded-md bg-status-info-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-info"
+                  >
+                    {proposalNotice}
+                  </div>
+                ) : null}
+
+                {pendingProposal ? (
+                  <div
+                    data-testid="plugin-proposal-preview"
+                    className="flex flex-col gap-2 border-t border-border pt-2"
+                  >
+                    {pendingProposal.bundle.kind === "propose_candidates" ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-foreground">
+                            {pendingProposal.bundle.title ?? "候选几何预览"}（
+                            <span className="font-sans tabular-nums">
+                              {pendingProposal.selectedCandidateIds.length} /{" "}
+                              {pendingProposal.bundle.candidates.length}
+                            </span>
+                            ）
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              className="text-xs text-muted-foreground hover:text-foreground"
+                              onClick={selectAllProposalCandidates}
+                            >
+                              全选
+                            </button>
+                            <button
+                              type="button"
+                              className="text-xs text-muted-foreground hover:text-foreground"
+                              onClick={clearProposalCandidateSelection}
+                            >
+                              清空
+                            </button>
+                          </div>
+                        </div>
+                        <ul className="m-0 flex max-h-48 list-none flex-col divide-y divide-border overflow-y-auto p-0 text-xs">
+                          {pendingProposal.bundle.candidates.map((cand) => {
+                            const checked = pendingProposal.selectedCandidateIds.includes(cand.id);
+                            return (
+                              <li
+                                key={cand.id}
+                                className="flex items-center justify-between gap-2 py-1.5"
+                              >
+                                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={proposalCommitting}
+                                    onChange={() => toggleProposalCandidate(cand.id)}
+                                  />
+                                  <span className="truncate font-medium text-foreground">
+                                    {cand.label}
+                                  </span>
+                                  <span className="font-mono text-muted-foreground">
+                                    {cand.geometry.type}
+                                  </span>
+                                </label>
+                                {typeof cand.score === "number" ? (
+                                  <span className="shrink-0 font-sans tabular-nums text-muted-foreground">
+                                    {Math.round(cand.score * 100)}%
+                                  </span>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={proposalCommitting}
+                            data-testid="plugin-proposal-discard"
+                            onClick={discardProposal}
+                          >
+                            放弃预览
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="primary"
+                            disabled={
+                              proposalCommitting ||
+                              pendingProposal.selectedCandidateIds.length === 0
+                            }
+                            data-testid="plugin-proposal-confirm"
+                            onClick={() => void confirmProposal()}
+                          >
+                            {proposalCommitting ? (
+                              <Spinner className="size-3.5" />
+                            ) : (
+                              `确认采纳 (${pendingProposal.selectedCandidateIds.length})`
+                            )}
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex flex-col gap-0.5 text-xs">
+                          <span className="font-medium text-foreground">
+                            {pendingProposal.bundle.title ?? "属性修改差异预览"}
+                          </span>
+                          <span className="text-muted-foreground">
+                            目标：{pendingProposal.captured.selectedAnnotationLabel ?? "选中标注"} ·
+                            版本{" "}
+                            <span className="font-mono">
+                              #{pendingProposal.bundle.patch.expected_version}
+                            </span>
+                          </span>
+                          {pendingProposal.bundle.patch.reason ? (
+                            <span className="text-muted-foreground">
+                              {pendingProposal.bundle.patch.reason}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-border text-muted-foreground">
+                                <th scope="col" className="py-1 pr-3 font-medium">
+                                  属性
+                                </th>
+                                <th scope="col" className="py-1 pr-3 font-medium">
+                                  修改前
+                                </th>
+                                <th scope="col" className="py-1 font-medium">
+                                  修改后
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                              {Object.entries(pendingProposal.bundle.patch.attributes).map(
+                                ([attrKey, nextVal]) => (
+                                  <tr key={attrKey}>
+                                    <td className="py-1 pr-3 font-mono text-foreground">
+                                      {attrKey}
+                                    </td>
+                                    <td className="py-1 pr-3 text-muted-foreground">
+                                      {formatAttrValue(
+                                        pendingProposal.captured
+                                          .selectedAnnotationBeforeAttributes?.[attrKey],
+                                      )}
+                                    </td>
+                                    <td className="py-1 font-medium text-status-positive">
+                                      {formatAttrValue(nextVal)}
+                                    </td>
+                                  </tr>
+                                ),
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={proposalCommitting}
+                            data-testid="plugin-proposal-discard"
+                            onClick={discardProposal}
+                          >
+                            放弃预览
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="primary"
+                            disabled={proposalCommitting}
+                            data-testid="plugin-proposal-confirm"
+                            onClick={() => void confirmProposal()}
+                          >
+                            {proposalCommitting ? (
+                              <Spinner className="size-3.5" />
+                            ) : (
+                              "确认应用属性修改"
+                            )}
+                          </Button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </section>
             ) : null}
 
             {loading && !view ? (

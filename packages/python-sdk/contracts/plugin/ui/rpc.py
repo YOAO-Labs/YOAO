@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .manifest import PluginUiPanelV1, PluginUiRpcMethodV1
 
 PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1"
+PLUGIN_UI_PROPOSAL_PROTOCOL = "yoao-ui-proposal/v1"
 PLUGIN_UI_SLOTS: tuple[str, ...] = ("workbench.inspector",)
 PLUGIN_UI_RENDERERS: tuple[str, ...] = ("declarative",)
 PLUGIN_UI_CONTEXTS: tuple[str, ...] = (
@@ -22,7 +23,13 @@ PLUGIN_UI_CONTEXTS: tuple[str, ...] = (
     "review:image",
     "review:video",
 )
-PLUGIN_UI_RPC_OUTPUT_KINDS: tuple[str, ...] = ("ui_view",)
+PLUGIN_UI_RPC_OUTPUT_KINDS: tuple[str, ...] = ("ui_view", "proposal_bundle")
+PLUGIN_UI_PROPOSAL_KINDS: tuple[str, ...] = (
+    "propose_candidates",
+    "patch_selected_attributes",
+)
+PLUGIN_UI_PROPOSAL_MAX_CANDIDATES = 500
+PLUGIN_UI_PROPOSAL_MAX_POLYGON_POINTS = 512
 PLUGIN_UI_NODE_TYPES: tuple[str, ...] = (
     "section",
     "kv_list",
@@ -63,13 +70,15 @@ _IDENTIFIER_RE = re.compile(PLUGIN_UI_IDENTIFIER_PATTERN)
 PluginUiSlot = Literal["workbench.inspector"]
 PluginUiRenderer = Literal["declarative"]
 PluginUiViewProtocol = Literal["yoao-ui-view/v1"]
+PluginUiProposalProtocol = Literal["yoao-ui-proposal/v1"]
 PluginUiContext = Literal[
     "annotate:image",
     "annotate:video",
     "review:image",
     "review:video",
 ]
-PluginUiRpcOutputKind = Literal["ui_view"]
+PluginUiRpcOutputKind = Literal["ui_view", "proposal_bundle"]
+PluginUiProposalKind = Literal["propose_candidates", "patch_selected_attributes"]
 PluginUiTone = Literal["neutral", "info", "positive", "caution", "danger"]
 PluginUiAlertTone = Literal["info", "positive", "caution", "danger"]
 
@@ -521,6 +530,10 @@ __all__ = [
     "PLUGIN_UI_MAX_RPC_METHODS",
     "PLUGIN_UI_MAX_TIMEOUT_MS",
     "PLUGIN_UI_NODE_TYPES",
+    "PLUGIN_UI_PROPOSAL_KINDS",
+    "PLUGIN_UI_PROPOSAL_MAX_CANDIDATES",
+    "PLUGIN_UI_PROPOSAL_MAX_POLYGON_POINTS",
+    "PLUGIN_UI_PROPOSAL_PROTOCOL",
     "PLUGIN_UI_RENDERERS",
     "PLUGIN_UI_RPC_OUTPUT_KINDS",
     "PLUGIN_UI_SLOTS",
@@ -530,6 +543,8 @@ __all__ = [
     "PLUGIN_UI_VIEW_PROTOCOL",
     "PluginUiAlertTone",
     "PluginUiContext",
+    "PluginUiProposalKind",
+    "PluginUiProposalProtocol",
     "PluginUiRenderer",
     "PluginUiRpcOutputKind",
     "PluginUiSlot",

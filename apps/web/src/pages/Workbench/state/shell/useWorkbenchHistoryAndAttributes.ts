@@ -94,13 +94,7 @@ export function useWorkbenchAnnotationHistory({
         const current =
           cached?.find((annotation) => annotation.id === id) ??
           annotationsRef.current.find((annotation) => annotation.id === id);
-        const previousType = current?.geometry.type;
-        const nextType = payload.geometry?.type;
-        const requiresPrecondition =
-          !!nextType &&
-          (previousType !== nextType || nextType === "raster_mask" || nextType === "video_mask");
-        const etag =
-          requiresPrecondition && current?.version != null ? `W/"${current.version}"` : undefined;
+        const etag = current?.version != null ? `W/"${current.version}"` : undefined;
         return updateAnnotationMut
           .mutateAsync({ annotationId: id, payload, etag })
           .catch((error) => {

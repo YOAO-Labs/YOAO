@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_IDENTIFIER_PATTERN,
+    PLUGIN_UI_PROPOSAL_MAX_CANDIDATES,
     PluginUiContext,
+    PluginUiProposalProtocol,
     PluginUiRenderer,
     PluginUiRpcOutputKind,
     PluginUiSlot,
     PluginUiViewProtocol,
     PluginUiViewV1,
+    ProposalBundleV1,
     validate_plugin_ui_identifier,
 )
+from app.schemas.annotation import AnnotationOut
 
 
 class PluginUiMethodSummaryOut(BaseModel):
@@ -24,6 +28,7 @@ class PluginUiMethodSummaryOut(BaseModel):
     read_only: bool
     output_kind: PluginUiRpcOutputKind
     view_protocol: PluginUiViewProtocol
+    proposal_protocol: PluginUiProposalProtocol | None = None
     timeout_ms: int
     input_schema: dict[str, Any] = Field(default_factory=dict)
 
@@ -43,6 +48,7 @@ class PluginUiPanelDiscoveryOut(BaseModel):
     view_protocol: PluginUiViewProtocol
     contexts: list[PluginUiContext]
     methods: list[str]
+    proposal_methods: list[str] = Field(default_factory=list)
     initial_method: str
     rpc_methods: list[PluginUiMethodSummaryOut]
 
@@ -87,6 +93,83 @@ class PluginUiRpcInvokeResponse(BaseModel):
     timing_ms: PluginUiRpcTimingOut
 
 
+class PluginUiProposalInvokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: UUID
+    panel_id: StrictStr = Field(
+        min_length=1, max_length=64, pattern=PLUGIN_UI_IDENTIFIER_PATTERN
+    )
+    installation_revision: StrictInt = Field(ge=1)
+    request_id: StrictStr = Field(min_length=1, max_length=128)
+    source_revision: StrictStr = Field(min_length=1, max_length=256)
+    video_segment_id: UUID | None = None
+    frame_index: StrictInt | None = Field(default=None, ge=0)
+    selected_annotation_id: UUID | None = None
+    selected_annotation_version: StrictInt | None = Field(default=None, ge=1)
+    input: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("panel_id")
+    @classmethod
+    def _validate_panel_id(cls, value: str) -> str:
+        return validate_plugin_ui_identifier(value, label="panel_id")
+
+
+class PluginUiProposalProvenanceOut(BaseModel):
+    installation_id: UUID
+    installation_revision: int
+    plugin_id: str
+    plugin_version: str
+    artifact: str
+    panel_id: str
+    method: str
+    request_id: str
+    source_revision: str
+    context: PluginUiContext
+
+
+class PluginUiProposalInvokeResponse(BaseModel):
+    provenance: PluginUiProposalProvenanceOut
+    proposal: ProposalBundleV1
+    proposal_token: str
+    timing_ms: PluginUiRpcTimingOut
+
+
+class PluginUiProposalCommitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: UUID
+    installation_revision: StrictInt = Field(ge=1)
+    panel_id: StrictStr = Field(
+        min_length=1, max_length=64, pattern=PLUGIN_UI_IDENTIFIER_PATTERN
+    )
+    method: StrictStr = Field(
+        min_length=1, max_length=64, pattern=PLUGIN_UI_IDENTIFIER_PATTERN
+    )
+    proposal_token: StrictStr = Field(min_length=16, max_length=4096)
+    proposal: ProposalBundleV1
+    selected_candidate_ids: list[StrictStr] | None = Field(
+        default=None, min_length=1, max_length=PLUGIN_UI_PROPOSAL_MAX_CANDIDATES
+    )
+    video_segment_id: UUID | None = None
+    frame_index: StrictInt | None = Field(default=None, ge=0)
+    idempotency_key: StrictStr = Field(min_length=1, max_length=128)
+
+
+class PluginUiProposalCommitResponse(BaseModel):
+    kind: Literal["propose_candidates", "patch_selected_attributes"]
+    replayed: bool = False
+    created_annotations: list[AnnotationOut] = Field(default_factory=list)
+    acceptance_key: str | None = None
+    result_versions: dict[str, int] = Field(default_factory=dict)
+    restore_expires_at: str | None = None
+    updated_annotation: AnnotationOut | None = None
+    before_attributes: dict[str, Any] | None = None
+    after_attributes: dict[str, Any] | None = None
+    previous_version: int | None = None
+    result_version: int | None = None
+
+
 class PluginUiApprovalDiffPanelOut(BaseModel):
     id: str
     title: str | None = None
@@ -94,6 +177,7 @@ class PluginUiApprovalDiffPanelOut(BaseModel):
     renderer: str | None = None
     contexts: list[str] = Field(default_factory=list)
     methods: list[str] = Field(default_factory=list)
+    proposal_methods: list[str] = Field(default_factory=list)
     initial_method: str | None = None
 
 
@@ -105,6 +189,8 @@ class PluginUiApprovalDiffPanelChangeOut(BaseModel):
     contexts_removed: list[str] = Field(default_factory=list)
     methods_added: list[str] = Field(default_factory=list)
     methods_removed: list[str] = Field(default_factory=list)
+    proposal_methods_added: list[str] = Field(default_factory=list)
+    proposal_methods_removed: list[str] = Field(default_factory=list)
     initial_method_changed: bool = False
     copy_only: bool = False
 
@@ -162,6 +248,11 @@ __all__ = [
     "PluginUiMethodSummaryOut",
     "PluginUiPanelDiscoveryOut",
     "PluginUiPanelsResponse",
+    "PluginUiProposalCommitRequest",
+    "PluginUiProposalCommitResponse",
+    "PluginUiProposalInvokeRequest",
+    "PluginUiProposalInvokeResponse",
+    "PluginUiProposalProvenanceOut",
     "PluginUiRpcInvokeRequest",
     "PluginUiRpcInvokeResponse",
     "PluginUiRpcTimingOut",

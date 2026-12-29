@@ -740,6 +740,7 @@ async def list_project_plugin_ui_panels(
             continue
         method_map = {m.name: m for m in ui.rpc_methods}
         for panel in ui.panels:
+            ordered_method_names = [*panel.methods, *panel.proposal_methods]
             panel_methods = [
                 PluginUiMethodSummaryOut(
                     name=method_map[m_name].name,
@@ -747,10 +748,11 @@ async def list_project_plugin_ui_panels(
                     read_only=method_map[m_name].read_only,
                     output_kind=method_map[m_name].output_kind,
                     view_protocol=method_map[m_name].view_protocol,
+                    proposal_protocol=method_map[m_name].proposal_protocol,
                     timeout_ms=method_map[m_name].timeout_ms,
                     input_schema=dict(method_map[m_name].input_schema),
                 )
-                for m_name in panel.methods
+                for m_name in ordered_method_names
                 if m_name in method_map
             ]
             panels_out.append(
@@ -769,6 +771,7 @@ async def list_project_plugin_ui_panels(
                     view_protocol=panel.view_protocol,
                     contexts=list(panel.contexts),
                     methods=list(panel.methods),
+                    proposal_methods=list(panel.proposal_methods),
                     initial_method=panel.initial_method,
                     rpc_methods=panel_methods,
                 )

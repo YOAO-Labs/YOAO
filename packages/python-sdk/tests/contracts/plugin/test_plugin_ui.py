@@ -22,13 +22,18 @@ from yoao.contracts.inference.plugin import (
 )
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
+    PLUGIN_UI_PROPOSAL_PROTOCOL,
     PLUGIN_UI_VIEW_PROTOCOL,
     PluginUiManifestV1,
     PluginUiViewV1,
+    ProposalBundlePatchSelectedAttributesV1,
+    ProposalBundleProposeCandidatesV1,
     build_synthetic_ui_trial_envelope,
     check_plugin_ui_compatibility,
     compute_plugin_ui_approval_diff,
+    parse_plugin_proposal_bundle_bytes,
     parse_plugin_ui_view_bytes,
+    validate_plugin_proposal_bundle,
     validate_rpc_input_against_schema,
     validate_ui_view_against_panel,
 )
@@ -222,8 +227,9 @@ def test_compatibility_report_lists_exact_missing_capabilities() -> None:
             {
                 "name": "m1",
                 "read_only": False,
-                "output_kind": "proposal_bundle",
+                "output_kind": "raw_data",
                 "view_protocol": "yoao-ui-view/v2",
+                "proposal_protocol": "yoao-ui-proposal/v2",
             }
         ],
     }
@@ -233,9 +239,8 @@ def test_compatibility_report_lists_exact_missing_capabilities() -> None:
     assert "renderer:webview" in report.missing_capabilities
     assert "view_protocol:yoao-ui-view/v2" in report.missing_capabilities
     assert "context:annotate:3d" in report.missing_capabilities
-    assert "proposal_methods" in report.missing_capabilities
-    assert "rpc:write_methods" in report.missing_capabilities
-    assert "output_kind:proposal_bundle" in report.missing_capabilities
+    assert "output_kind:raw_data" in report.missing_capabilities
+    assert "proposal_protocol:yoao-ui-proposal/v2" in report.missing_capabilities
 
 
 def test_view_protocol_all_eight_nodes_and_security_rejections() -> None:
@@ -490,3 +495,179 @@ def test_backend_control_request_plugin_ui_rpc_validation() -> None:
                 "payload": {},
             },
         )
+
+
+def test_proposal_methods_manifest_and_upgrade_diff() -> None:
+    ro_ui = _sample_ui_dict()
+    prop_ui = json.loads(json.dumps(ro_ui))
+    prop_ui["panels"][0]["proposal_methods"] = ["propose_missing_attributes"]
+    prop_ui["rpc_methods"].append(
+        {
+            "name": "propose_missing_attributes",
+            "description": "建议补齐选中标注的必填属性",
+            "read_only": False,
+            "output_kind": "proposal_bundle",
+            "timeout_ms": 5000,
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        }
+    )
+    parsed = PluginUiManifestV1.model_validate(prop_ui)
+    assert parsed.panels[0].proposal_methods == ["propose_missing_attributes"]
+
+    diff = compute_plugin_ui_approval_diff(ro_ui, prop_ui)
+    assert diff["compatible"] is True
+    assert diff["permissions_expanded"] is True
+    assert any("写提案" in r for r in diff["expansion_reasons"])
+    assert diff["panels_changed"][0]["proposal_methods_added"] == [
+        "propose_missing_attributes"
+    ]
+
+    mixed_panel = json.loads(json.dumps(prop_ui))
+    mixed_panel["panels"][0]["methods"].append("propose_missing_attributes")
+    with pytest.raises(ValidationError):
+        PluginUiManifestV1.model_validate(mixed_panel)
+
+    bad_ro_proposal = json.loads(json.dumps(prop_ui))
+    bad_ro_proposal["rpc_methods"][-1]["read_only"] = True
+    with pytest.raises(ValidationError):
+        PluginUiManifestV1.model_validate(bad_ro_proposal)
+
+
+def test_proposal_bundle_v1_candidates_and_attribute_patch_validation() -> None:
+    req_id = "req-001"
+    src_rev = "rev-abc"
+    cand_bundle = {
+        "protocol": PLUGIN_UI_PROPOSAL_PROTOCOL,
+        "kind": "propose_candidates",
+        "request_id": req_id,
+        "source_revision": src_rev,
+        "title": "候选框建议",
+        "candidates": [
+            {
+                "id": "cand-1",
+                "label": "person",
+                "geometry": {"type": "bbox", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4},
+                "score": 0.92,
+                "attributes": {"occluded": "none"},
+            },
+            {
+                "id": "cand-2",
+                "label": "person",
+                "geometry": {
+                    "type": "polygon",
+                    "points": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.5]],
+                },
+            },
+        ],
+    }
+    parsed = parse_plugin_proposal_bundle_bytes(
+        json.dumps(cand_bundle).encode("utf-8"),
+        expected_request_id=req_id,
+        expected_source_revision=src_rev,
+    )
+    assert isinstance(parsed, ProposalBundleProposeCandidatesV1)
+    assert len(parsed.candidates) == 2
+
+    patch_bundle = {
+        "protocol": PLUGIN_UI_PROPOSAL_PROTOCOL,
+        "kind": "patch_selected_attributes",
+        "request_id": req_id,
+        "source_revision": src_rev,
+        "patch": {
+            "annotation_id": "ann-1",
+            "expected_version": 3,
+            "attributes": {"occluded": "none"},
+            "reason": "补齐必填属性",
+        },
+    }
+    parsed_patch = validate_plugin_proposal_bundle(
+        patch_bundle,
+        expected_request_id=req_id,
+        expected_source_revision=src_rev,
+    )
+    assert isinstance(parsed_patch, ProposalBundlePatchSelectedAttributesV1)
+    assert parsed_patch.patch.expected_version == 3
+
+    for bad_payload in (
+        {**cand_bundle, "candidates": []},
+        {
+            **cand_bundle,
+            "candidates": [cand_bundle["candidates"][0], cand_bundle["candidates"][0]],
+        },
+        {**cand_bundle, "patch": patch_bundle["patch"]},
+        {**cand_bundle, "request_id": "wrong-req"},
+        {**cand_bundle, "source_revision": "wrong-rev"},
+        {
+            **cand_bundle,
+            "candidates": [
+                {
+                    "id": "oob",
+                    "label": "person",
+                    "geometry": {
+                        "type": "bbox",
+                        "x": 0.9,
+                        "y": 0.2,
+                        "w": 0.3,
+                        "h": 0.2,
+                    },
+                }
+            ],
+        },
+        {
+            **cand_bundle,
+            "candidates": [
+                {
+                    "id": "zero-area",
+                    "label": "person",
+                    "geometry": {
+                        "type": "polygon",
+                        "points": [[0.1, 0.1], [0.2, 0.1], [0.3, 0.1]],
+                    },
+                }
+            ],
+        },
+        {
+            **cand_bundle,
+            "candidates": [
+                {
+                    "id": "forged-rle",
+                    "label": "person",
+                    "geometry": {"type": "raster_mask", "rle": [1, 2, 3]},
+                }
+            ],
+        },
+        {
+            **patch_bundle,
+            "patch": {
+                "annotation_id": "ann-1",
+                "expected_version": 3,
+                "attributes": {"geometry": {"x": 0}},
+            },
+        },
+        {
+            **patch_bundle,
+            "patch": {
+                "annotation_id": "ann-1",
+                "expected_version": 3,
+                "attributes": {"is_locked": False},
+            },
+        },
+        {
+            **patch_bundle,
+            "patch": {
+                "annotation_id": "ann-1",
+                "expected_version": 3,
+                "attributes": {},
+            },
+        },
+    ):
+        with pytest.raises((ValidationError, ValueError)):
+            validate_plugin_proposal_bundle(
+                bad_payload,
+                expected_request_id=req_id,
+                expected_source_revision=src_rev,
+            )

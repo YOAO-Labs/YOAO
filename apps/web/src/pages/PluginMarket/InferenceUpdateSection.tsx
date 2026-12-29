@@ -243,6 +243,24 @@ function UiApprovalDiffDetails({ diff }: { diff: PluginUiApprovalDiffOut }) {
                     · 移除方法 <span className="font-mono">{panel.methods_removed.join(", ")}</span>
                   </span>
                 )}
+                {(panel.proposal_methods_added?.length ?? 0) > 0 && (
+                  <span className="text-status-caution">
+                    {" "}
+                    · 新增写提案方法{" "}
+                    <span className="font-mono">
+                      {(panel.proposal_methods_added ?? []).join(", ")}
+                    </span>
+                  </span>
+                )}
+                {(panel.proposal_methods_removed?.length ?? 0) > 0 && (
+                  <span>
+                    {" "}
+                    · 移除写提案方法{" "}
+                    <span className="font-mono">
+                      {(panel.proposal_methods_removed ?? []).join(", ")}
+                    </span>
+                  </span>
+                )}
               </li>
             ))}
           </ul>

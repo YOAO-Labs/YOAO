@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from .manifest import PluginUiManifestV1
 from .rpc import (
     PLUGIN_UI_CONTEXTS,
+    PLUGIN_UI_PROPOSAL_PROTOCOL,
     PLUGIN_UI_RENDERERS,
     PLUGIN_UI_RPC_OUTPUT_KINDS,
     PLUGIN_UI_SLOTS,
@@ -83,9 +84,6 @@ def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
                     if ctx not in PLUGIN_UI_CONTEXTS:
                         missing.append(f"context:{ctx}")
                         unsupported.append(f"panels[{idx}].contexts:{ctx}")
-            if "proposal_methods" in panel:
-                missing.append("proposal_methods")
-                unsupported.append(f"panels[{idx}].proposal_methods")
             if "required_capabilities" in panel and isinstance(
                 panel["required_capabilities"], list
             ):
@@ -98,11 +96,10 @@ def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
         for idx, method in enumerate(raw_methods):
             if not isinstance(method, Mapping):
                 continue
-            if method.get("read_only") is not True:
-                missing.append("rpc:write_methods")
-                unsupported.append(
-                    f"rpc_methods[{idx}].read_only={method.get('read_only')!r}"
-                )
+            read_only = method.get("read_only")
+            if type(read_only) is not bool:
+                missing.append("rpc:invalid_read_only")
+                unsupported.append(f"rpc_methods[{idx}].read_only={read_only!r}")
             output_kind = method.get("output_kind")
             if (
                 output_kind is not None
@@ -114,6 +111,15 @@ def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
             if protocol != PLUGIN_UI_VIEW_PROTOCOL:
                 missing.append(f"view_protocol:{protocol}")
                 unsupported.append(f"rpc_methods[{idx}].view_protocol={protocol}")
+            proposal_protocol = method.get("proposal_protocol")
+            if (
+                proposal_protocol is not None
+                and proposal_protocol != PLUGIN_UI_PROPOSAL_PROTOCOL
+            ):
+                missing.append(f"proposal_protocol:{proposal_protocol}")
+                unsupported.append(
+                    f"rpc_methods[{idx}].proposal_protocol={proposal_protocol}"
+                )
 
     try:
         PluginUiManifestV1.model_validate(raw_ui)
@@ -232,12 +238,17 @@ def compute_plugin_ui_approval_diff(
                     "renderer": p.renderer,
                     "contexts": list(p.contexts),
                     "methods": list(p.methods),
+                    "proposal_methods": list(p.proposal_methods),
                     "initial_method": p.initial_method,
                 }
             )
             expansion_reasons.append(
                 f"新增面板 {p.id}（上下文：{', '.join(p.contexts)}）"
             )
+            if p.proposal_methods:
+                expansion_reasons.append(
+                    f"面板 {p.id} 新增写提案方法：{', '.join(p.proposal_methods)}"
+                )
         for pid in sorted(set(inst_panels) - set(cand_panels)):
             p = inst_panels[pid]
             panels_removed.append({"id": p.id, "title": p.title})
@@ -248,6 +259,10 @@ def compute_plugin_ui_approval_diff(
             removed_ctx = sorted(set(old_p.contexts) - set(new_p.contexts))
             added_m = sorted(set(new_p.methods) - set(old_p.methods))
             removed_m = sorted(set(old_p.methods) - set(new_p.methods))
+            added_pm = sorted(set(new_p.proposal_methods) - set(old_p.proposal_methods))
+            removed_pm = sorted(
+                set(old_p.proposal_methods) - set(new_p.proposal_methods)
+            )
             title_changed = old_p.title != new_p.title
             desc_changed = old_p.description != new_p.description
             init_changed = old_p.initial_method != new_p.initial_method
@@ -257,6 +272,8 @@ def compute_plugin_ui_approval_diff(
                     removed_ctx,
                     added_m,
                     removed_m,
+                    added_pm,
+                    removed_pm,
                     title_changed,
                     desc_changed,
                     init_changed,
@@ -271,9 +288,19 @@ def compute_plugin_ui_approval_diff(
                         "contexts_removed": removed_ctx,
                         "methods_added": added_m,
                         "methods_removed": removed_m,
+                        "proposal_methods_added": added_pm,
+                        "proposal_methods_removed": removed_pm,
                         "initial_method_changed": init_changed,
                         "copy_only": not any(
-                            (added_ctx, removed_ctx, added_m, removed_m, init_changed)
+                            (
+                                added_ctx,
+                                removed_ctx,
+                                added_m,
+                                removed_m,
+                                added_pm,
+                                removed_pm,
+                                init_changed,
+                            )
                         ),
                     }
                 )
@@ -284,6 +311,10 @@ def compute_plugin_ui_approval_diff(
             if added_m:
                 expansion_reasons.append(
                     f"面板 {pid} 新增可调用方法：{', '.join(added_m)}"
+                )
+            if added_pm:
+                expansion_reasons.append(
+                    f"面板 {pid} 新增写提案方法：{', '.join(added_pm)}"
                 )
 
         for mname in sorted(set(cand_methods) - set(inst_methods)):
@@ -316,7 +347,13 @@ def compute_plugin_ui_approval_diff(
             )
             timeout_changed = old_m.timeout_ms != new_m.timeout_ms
             desc_changed = old_m.description != new_m.description
-            if any((input_changed, timeout_changed, desc_changed)):
+            write_intent_changed = (
+                old_m.read_only != new_m.read_only
+                or old_m.output_kind != new_m.output_kind
+            )
+            if any(
+                (input_changed, timeout_changed, desc_changed, write_intent_changed)
+            ):
                 methods_changed.append(
                     {
                         "name": mname,
@@ -335,6 +372,10 @@ def compute_plugin_ui_approval_diff(
                             (new_m.input_schema.get("properties") or {}).keys()
                         ),
                     }
+                )
+            if old_m.read_only is True and new_m.read_only is False:
+                expansion_reasons.append(
+                    f"RPC 方法 {mname} 从只读扩大为写提案（output_kind={new_m.output_kind}）"
                 )
             if input_expanded:
                 expansion_reasons.append(

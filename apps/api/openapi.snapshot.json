@@ -48635,6 +48635,20 @@
           "old_title": {
             "title": "Old Title",
             "type": "string"
+          },
+          "proposal_methods_added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Proposal Methods Added",
+            "type": "array"
+          },
+          "proposal_methods_removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Proposal Methods Removed",
+            "type": "array"
           }
         },
         "required": [
@@ -48674,6 +48688,13 @@
               "type": "string"
             },
             "title": "Methods",
+            "type": "array"
+          },
+          "proposal_methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Proposal Methods",
             "type": "array"
           },
           "renderer": {
@@ -48769,9 +48790,24 @@
             "type": "string"
           },
           "output_kind": {
-            "const": "ui_view",
+            "enum": [
+              "ui_view",
+              "proposal_bundle"
+            ],
             "title": "Output Kind",
             "type": "string"
+          },
+          "proposal_protocol": {
+            "anyOf": [
+              {
+                "const": "yoao-ui-proposal/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Protocol"
           },
           "read_only": {
             "title": "Read Only",
@@ -48869,6 +48905,13 @@
           "plugin_version": {
             "title": "Plugin Version",
             "type": "string"
+          },
+          "proposal_methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Proposal Methods",
+            "type": "array"
           },
           "renderer": {
             "const": "declarative",
@@ -48969,6 +49012,14 @@
             "title": "Methods",
             "type": "array"
           },
+          "proposal_methods": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Proposal Methods",
+            "type": "array"
+          },
           "renderer": {
             "const": "declarative",
             "default": "declarative",
@@ -49015,6 +49066,431 @@
           }
         },
         "title": "PluginUiPanelsResponse",
+        "type": "object"
+      },
+      "PluginUiProposalCommitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "frame_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "idempotency_key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installation_revision": {
+            "minimum": 1.0,
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "method": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Method",
+            "type": "string"
+          },
+          "panel_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "proposal": {
+            "discriminator": {
+              "mapping": {
+                "patch_selected_attributes": "#/components/schemas/ProposalBundlePatchSelectedAttributesV1",
+                "propose_candidates": "#/components/schemas/ProposalBundleProposeCandidatesV1"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProposalBundleProposeCandidatesV1"
+              },
+              {
+                "$ref": "#/components/schemas/ProposalBundlePatchSelectedAttributesV1"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "proposal_token": {
+            "maxLength": 4096,
+            "minLength": 16,
+            "title": "Proposal Token",
+            "type": "string"
+          },
+          "selected_candidate_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Candidate Ids"
+          },
+          "video_segment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Segment Id"
+          }
+        },
+        "required": [
+          "installation_id",
+          "installation_revision",
+          "panel_id",
+          "method",
+          "proposal_token",
+          "proposal",
+          "idempotency_key"
+        ],
+        "title": "PluginUiProposalCommitRequest",
+        "type": "object"
+      },
+      "PluginUiProposalCommitResponse": {
+        "properties": {
+          "acceptance_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Key"
+          },
+          "after_attributes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Attributes"
+          },
+          "before_attributes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Attributes"
+          },
+          "created_annotations": {
+            "items": {
+              "$ref": "#/components/schemas/AnnotationOut"
+            },
+            "title": "Created Annotations",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "propose_candidates",
+              "patch_selected_attributes"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "previous_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "restore_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Expires At"
+          },
+          "result_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Version"
+          },
+          "result_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Result Versions",
+            "type": "object"
+          },
+          "updated_annotation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "PluginUiProposalCommitResponse",
+        "type": "object"
+      },
+      "PluginUiProposalInvokeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "frame_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "input": {
+            "additionalProperties": true,
+            "title": "Input",
+            "type": "object"
+          },
+          "installation_revision": {
+            "minimum": 1.0,
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "panel_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "selected_annotation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Annotation Id"
+          },
+          "selected_annotation_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Annotation Version"
+          },
+          "source_revision": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Revision",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "video_segment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Segment Id"
+          }
+        },
+        "required": [
+          "task_id",
+          "panel_id",
+          "installation_revision",
+          "request_id",
+          "source_revision"
+        ],
+        "title": "PluginUiProposalInvokeRequest",
+        "type": "object"
+      },
+      "PluginUiProposalInvokeResponse": {
+        "properties": {
+          "proposal": {
+            "discriminator": {
+              "mapping": {
+                "patch_selected_attributes": "#/components/schemas/ProposalBundlePatchSelectedAttributesV1",
+                "propose_candidates": "#/components/schemas/ProposalBundleProposeCandidatesV1"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProposalBundleProposeCandidatesV1"
+              },
+              {
+                "$ref": "#/components/schemas/ProposalBundlePatchSelectedAttributesV1"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "proposal_token": {
+            "title": "Proposal Token",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/PluginUiProposalProvenanceOut"
+          },
+          "timing_ms": {
+            "$ref": "#/components/schemas/PluginUiRpcTimingOut"
+          }
+        },
+        "required": [
+          "provenance",
+          "proposal",
+          "proposal_token",
+          "timing_ms"
+        ],
+        "title": "PluginUiProposalInvokeResponse",
+        "type": "object"
+      },
+      "PluginUiProposalProvenanceOut": {
+        "properties": {
+          "artifact": {
+            "title": "Artifact",
+            "type": "string"
+          },
+          "context": {
+            "enum": [
+              "annotate:image",
+              "annotate:video",
+              "review:image",
+              "review:video"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installation_revision": {
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "panel_id": {
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_version": {
+            "title": "Plugin Version",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "source_revision": {
+            "title": "Source Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "installation_revision",
+          "plugin_id",
+          "plugin_version",
+          "artifact",
+          "panel_id",
+          "method",
+          "request_id",
+          "source_revision",
+          "context"
+        ],
+        "title": "PluginUiProposalProvenanceOut",
         "type": "object"
       },
       "PluginUiRpcInvokeRequest": {
@@ -49134,7 +49610,7 @@
       },
       "PluginUiRpcMethodV1": {
         "additionalProperties": false,
-        "description": "Frozen declaration of one read-only plugin UI RPC method.",
+        "description": "Frozen declaration of one plugin UI RPC method (read-only view or write proposal).",
         "properties": {
           "description": {
             "anyOf": [
@@ -49160,13 +49636,27 @@
             "type": "string"
           },
           "output_kind": {
-            "const": "ui_view",
             "default": "ui_view",
+            "enum": [
+              "ui_view",
+              "proposal_bundle"
+            ],
             "title": "Output Kind",
             "type": "string"
           },
+          "proposal_protocol": {
+            "anyOf": [
+              {
+                "const": "yoao-ui-proposal/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Protocol"
+          },
           "read_only": {
-            "const": true,
             "title": "Read Only",
             "type": "boolean"
           },
@@ -57663,6 +58153,388 @@
           "annotation"
         ],
         "title": "PropagateResponse",
+        "type": "object"
+      },
+      "ProposalAttributePatchV1": {
+        "additionalProperties": false,
+        "properties": {
+          "annotation_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Annotation Id",
+            "type": "string"
+          },
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "annotation_id",
+          "expected_version",
+          "attributes"
+        ],
+        "title": "ProposalAttributePatchV1",
+        "type": "object"
+      },
+      "ProposalBundlePatchSelectedAttributesV1": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "patch_selected_attributes",
+            "title": "Kind",
+            "type": "string"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/ProposalAttributePatchV1"
+          },
+          "protocol": {
+            "const": "yoao-ui-proposal/v1",
+            "default": "yoao-ui-proposal/v1",
+            "title": "Protocol",
+            "type": "string"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "source_revision": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Revision",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "kind",
+          "request_id",
+          "source_revision",
+          "patch"
+        ],
+        "title": "ProposalBundlePatchSelectedAttributesV1",
+        "type": "object"
+      },
+      "ProposalBundleProposeCandidatesV1": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalCandidateItemV1"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Candidates",
+            "type": "array"
+          },
+          "kind": {
+            "const": "propose_candidates",
+            "title": "Kind",
+            "type": "string"
+          },
+          "protocol": {
+            "const": "yoao-ui-proposal/v1",
+            "default": "yoao-ui-proposal/v1",
+            "title": "Protocol",
+            "type": "string"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "source_revision": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Revision",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "kind",
+          "request_id",
+          "source_revision",
+          "candidates"
+        ],
+        "title": "ProposalBundleProposeCandidatesV1",
+        "type": "object"
+      },
+      "ProposalCandidateBboxV1": {
+        "additionalProperties": false,
+        "properties": {
+          "h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "H"
+          },
+          "type": {
+            "const": "bbox",
+            "title": "Type",
+            "type": "string"
+          },
+          "w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "W"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "required": [
+          "type",
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "ProposalCandidateBboxV1",
+        "type": "object"
+      },
+      "ProposalCandidateItemV1": {
+        "additionalProperties": false,
+        "properties": {
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "frame_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "geometry": {
+            "discriminator": {
+              "mapping": {
+                "bbox": "#/components/schemas/ProposalCandidateBboxV1",
+                "native_mask_ref": "#/components/schemas/ProposalCandidateNativeMaskRefV1",
+                "polygon": "#/components/schemas/ProposalCandidatePolygonV1"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProposalCandidateBboxV1"
+              },
+              {
+                "$ref": "#/components/schemas/ProposalCandidatePolygonV1"
+              },
+              {
+                "$ref": "#/components/schemas/ProposalCandidateNativeMaskRefV1"
+              }
+            ],
+            "title": "Geometry"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "geometry"
+        ],
+        "title": "ProposalCandidateItemV1",
+        "type": "object"
+      },
+      "ProposalCandidateNativeMaskRefV1": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptance_receipt": {
+            "maxLength": 512,
+            "minLength": 16,
+            "title": "Acceptance Receipt",
+            "type": "string"
+          },
+          "candidate_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "native_mask_ref",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "candidate_id",
+          "acceptance_receipt"
+        ],
+        "title": "ProposalCandidateNativeMaskRefV1",
+        "type": "object"
+      },
+      "ProposalCandidatePolygonV1": {
+        "additionalProperties": false,
+        "properties": {
+          "points": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "maxItems": 512,
+            "minItems": 3,
+            "title": "Points",
+            "type": "array"
+          },
+          "type": {
+            "const": "polygon",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "points"
+        ],
+        "title": "ProposalCandidatePolygonV1",
         "type": "object"
       },
       "ProtocolCapabilitiesResponse": {
@@ -125703,6 +126575,83 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}": {
+      "post": {
+        "operationId": "post_project_plugin_ui_proposal_api_v1_projects__project_id__plugins__installation_id__proposals__method__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "method",
+            "required": true,
+            "schema": {
+              "title": "Method",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiProposalInvokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUiProposalInvokeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Invoke a plugin write-proposal method for an editable annotate task without writing DB",
+        "tags": [
+          "plugin-ui"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}": {
       "post": {
         "operationId": "post_project_plugin_ui_rpc_api_v1_projects__project_id__plugins__installation_id__rpc__method__post",
@@ -142626,6 +143575,80 @@
           }
         ],
         "summary": "Get Task Participant Presence",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/plugin-proposals/commit": {
+      "post": {
+        "operationId": "post_task_plugin_proposal_commit_api_v1_tasks__task_id__plugin_proposals_commit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiProposalCommitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUiProposalCommitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Atomically commit a user-confirmed plugin proposal under Labeling transaction and version checks",
         "tags": [
           "tasks"
         ]

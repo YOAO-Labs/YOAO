@@ -3078,11 +3078,7 @@ export function useWorkbenchShellModel({
         return true;
       }
 
-      if (
-        imageActions.hasManualDraft ||
-        maskCompareInteractionBlocked ||
-        imageMaskInteractionBlocked
-      ) {
+      if (imageActions.hasManualDraft || maskCompareInteractionBlocked) {
         return false;
       }
       if (needsMaskLeaveGuard) {
@@ -3096,7 +3092,6 @@ export function useWorkbenchShellModel({
       cancelVideoIssueNavigation,
       handleSelectBox,
       imageActions.hasManualDraft,
-      imageMaskInteractionBlocked,
       isVideoTask,
       maskCompareInteractionBlocked,
       maskNavigationGuardRef,
@@ -3128,6 +3123,62 @@ export function useWorkbenchShellModel({
     [cancelVideoIssueNavigation, isVideoTask, requestVideoIssueFrame, taskId, videoFrameCount],
   );
 
+  const handlePluginProposalCommitted = useCallback(
+    (result: import("@/api/pluginUi").PluginUiProposalCommitResponse) => {
+      if (!taskId) return;
+      if (result.kind === "propose_candidates" && result.acceptance_key) {
+        history.push({
+          kind: "acceptance",
+          acceptanceKey: result.acceptance_key,
+          videoSegmentId: isVideoTask ? videoDomain.activeVideoSegmentId : null,
+          resultVersions: result.result_versions ?? {},
+          restoreExpiresAt: result.restore_expires_at ?? undefined,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+      } else if (result.kind === "patch_selected_attributes" && result.updated_annotation) {
+        const updated = result.updated_annotation as unknown as AnnotationResponse;
+        history.push({
+          kind: "update",
+          annotationId: updated.id,
+          before: {
+            attributes: (result.before_attributes ?? {}) as AnnotationResponse["attributes"],
+          },
+          after: {
+            attributes: (result.after_attributes ?? {}) as AnnotationResponse["attributes"],
+          },
+        });
+        queryClient.setQueryData<AnnotationResponse[]>(annotationQueryKey, (prev) =>
+          prev?.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+      }
+    },
+    [
+      annotationQueryKey,
+      history,
+      isVideoTask,
+      queryClient,
+      taskId,
+      videoDomain.activeVideoSegmentId,
+    ],
+  );
+
+  const handlePluginProposalConflict = useCallback(() => {
+    if (!taskId) return;
+    void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+  }, [queryClient, taskId]);
+
+  const canProposePluginChanges =
+    mode === "annotate" &&
+    !isLocked &&
+    currentProject?.ai_interactive_enabled !== false &&
+    Boolean(taskId);
+
+  const pluginSelectedAnnotationIds = useMemo(
+    () => (s.selectedIds.length > 0 ? s.selectedIds : s.selectedId ? [s.selectedId] : []),
+    [s.selectedId, s.selectedIds],
+  );
+
   const pluginBridge = useWorkbenchPluginBridge({
     userId: meUserId,
     projectId,
@@ -3135,10 +3186,14 @@ export function useWorkbenchShellModel({
     workspaceContext: pluginWorkspaceContext,
     frameIndex: isVideoTask ? s.videoFrameIndex : null,
     videoSegmentId: isVideoTask ? videoDomain.activeVideoSegmentId : null,
-    selectedAnnotationIds: s.selectedIds,
+    selectedAnnotationIds: pluginSelectedAnnotationIds,
+    annotations: visibleAnnotationsData,
+    canEdit: canProposePluginChanges,
     panelVisible: pluginPanelContentVisible,
     onFocusAnnotation: handlePluginFocusAnnotation,
     onSeekFrame: handlePluginSeekFrame,
+    onProposalCommitted: handlePluginProposalCommitted,
+    onProposalConflict: handlePluginProposalConflict,
   });
 
   if (

@@ -66,6 +66,14 @@
           "title": "Methods",
           "type": "array"
         },
+        "proposal_methods": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Proposal Methods",
+          "type": "array"
+        },
         "initial_method": {
           "maxLength": 64,
           "minLength": 1,
@@ -80,7 +88,7 @@
     },
     "PluginUiRpcMethodV1": {
       "additionalProperties": false,
-      "description": "Frozen declaration of one read-only plugin UI RPC method.",
+      "description": "Frozen declaration of one plugin UI RPC method (read-only view or write proposal).",
       "properties": {
         "name": {
           "maxLength": 64,
@@ -102,13 +110,12 @@
           "title": "Description"
         },
         "read_only": {
-          "const": true,
           "title": "Read Only",
           "type": "boolean"
         },
         "output_kind": {
-          "const": "ui_view",
           "default": "ui_view",
+          "enum": ["ui_view", "proposal_bundle"],
           "title": "Output Kind",
           "type": "string"
         },
@@ -117,6 +124,19 @@
           "default": "yoao-ui-view/v1",
           "title": "View Protocol",
           "type": "string"
+        },
+        "proposal_protocol": {
+          "anyOf": [
+            {
+              "const": "yoao-ui-proposal/v1",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proposal Protocol"
         },
         "timeout_ms": {
           "default": 5000,

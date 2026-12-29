@@ -39,6 +39,7 @@ from yoao.contracts.inference.plugin import PluginInstallation, plugin_is_active
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
     PluginUiManifestV1,
+    parse_plugin_proposal_bundle_bytes,
     parse_plugin_ui_view_bytes,
 )
 
@@ -482,17 +483,46 @@ class BackendControlManager:
             (item for item in installation.ui.rpc_methods if item.name == method_name),
             None,
         )
-        if (
-            panel is None
-            or method_spec is None
-            or method_name not in panel.methods
-            or method_spec.read_only is not True
-            or method_spec.output_kind != "ui_view"
-        ):
+        is_read_only_method = (
+            panel is not None
+            and method_spec is not None
+            and method_name in panel.methods
+            and method_spec.read_only is True
+            and method_spec.output_kind == "ui_view"
+        )
+        is_proposal_method = (
+            panel is not None
+            and method_spec is not None
+            and method_name in panel.proposal_methods
+            and method_spec.read_only is False
+            and method_spec.output_kind == "proposal_bundle"
+        )
+        if not is_read_only_method and not is_proposal_method:
             raise BackendTransportError(
                 status_code=403,
                 detail={"reason": "plugin_ui_method_not_authorized"},
             )
+        if is_proposal_method:
+            context_val = str(rpc_payload.get("context") or "")
+            if rpc_payload.get("trial") is True or not context_val.startswith(
+                "annotate:"
+            ):
+                raise BackendTransportError(
+                    status_code=403,
+                    detail={"reason": "plugin_proposal_context_forbidden"},
+                )
+            expected_req_id = rpc_payload.get("request_id")
+            expected_src_rev = rpc_payload.get("source_revision")
+            if (
+                type(expected_req_id) is not str
+                or not expected_req_id
+                or type(expected_src_rev) is not str
+                or not expected_src_rev
+            ):
+                raise BackendTransportError(
+                    status_code=422,
+                    detail={"reason": "plugin_proposal_missing_revision"},
+                )
         effective_timeout_s = min(timeout_ms, method_spec.timeout_ms) / 1000.0
         method_schemas = {
             item.name: item.input_schema for item in installation.ui.rpc_methods
@@ -507,20 +537,40 @@ class BackendControlManager:
             max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
             shared_client=shared_client,
         )
+        if is_read_only_method:
+            try:
+                view = parse_plugin_ui_view_bytes(
+                    raw_bytes,
+                    allowed_methods=panel.methods,
+                    method_schemas=method_schemas,
+                    max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
+                )
+            except ValueError as exc:
+                raise BackendTransportError(
+                    status_code=502,
+                    detail={"reason": "invalid_plugin_ui_view"},
+                ) from exc
+            return {
+                "view": view.model_dump(mode="json", by_alias=True, exclude_none=True),
+                "plugin_duration_ms": round(plugin_duration_ms, 3),
+                "installation_revision": installation.revision,
+            }
         try:
-            view = parse_plugin_ui_view_bytes(
+            proposal = parse_plugin_proposal_bundle_bytes(
                 raw_bytes,
-                allowed_methods=panel.methods,
-                method_schemas=method_schemas,
+                expected_request_id=expected_req_id,
+                expected_source_revision=expected_src_rev,
                 max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
             )
         except ValueError as exc:
             raise BackendTransportError(
                 status_code=502,
-                detail={"reason": "invalid_plugin_ui_view"},
+                detail={"reason": "invalid_plugin_proposal_bundle"},
             ) from exc
         return {
-            "view": view.model_dump(mode="json", by_alias=True, exclude_none=True),
+            "proposal": proposal.model_dump(
+                mode="json", by_alias=True, exclude_none=True
+            ),
             "plugin_duration_ms": round(plugin_duration_ms, 3),
             "installation_revision": installation.revision,
         }
