@@ -12,6 +12,7 @@ import re
 import threading
 
 from yoao_media_inputs import contract as c
+from yoao_media_runtime.workspace import unlink_workspace_file
 
 _CHUNK = 1024 * 1024
 _PART = 16 * 1024 * 1024
@@ -197,7 +198,6 @@ class S3InputStorage:
     def _read_blob(self, stop, blob, destination):
         self._check_key(blob.key)
         body, output = None, None
-        created = False
         try:
             _check_stop(stop)
             value = self._client.get_object(
@@ -206,19 +206,17 @@ class S3InputStorage:
                 VersionId=blob.version_id,
                 IfMatch=_if_match(blob.etag),
             )
+            body = value.get("Body")
             if (
-                value.get("VersionId") != blob.version_id
+                body is None
+                or value.get("VersionId") != blob.version_id
                 or value.get("ContentLength") != blob.byte_size
                 or _etag(value.get("ETag")) != blob.etag
             ):
                 raise c.InputFailure("input_corrupt")
-            body = value.get("Body")
-            if body is None:
-                raise c.InputFailure("input_corrupt")
             if destination is not None:
                 destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 output = destination.open("xb")
-                created = True
             written, digest = 0, hashlib.sha256()
             while True:
                 _check_stop(stop)
@@ -235,21 +233,20 @@ class S3InputStorage:
                 raise c.InputFailure("input_corrupt")
             if output is not None:
                 output.close()
-                output = None
                 destination.chmod(0o400)
+                output = None
         except c.InputFailure:
-            if created:
-                destination.unlink(missing_ok=True)
             raise
         except Exception as exc:
-            if created:
-                destination.unlink(missing_ok=True)
             raise _error(exc, blob=True) from None
         finally:
-            if output is not None:
-                output.close()
-            if body is not None:
-                body.close()
+            try:
+                if output is not None:
+                    output.close()
+                    unlink_workspace_file(destination)
+            finally:
+                if body is not None:
+                    body.close()
 
     async def download_blob(self, blob: c.InputBlob, destination: Path):
         await _run(self._read_blob, blob, destination)

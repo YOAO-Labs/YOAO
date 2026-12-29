@@ -26,7 +26,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db.models.async_job import AsyncJob, AsyncJobStatus
@@ -530,16 +530,21 @@ async def test_only_job_owners_enter_terminal_fallback(monkeypatch):
     )
 
 
-async def test_signal_handlers_ignore_missing_task_id(signal_world):
-    async with signal_world.maker() as db:
-        before = await db.scalar(select(func.count()).select_from(Notification))
+async def test_job_owner_without_task_id_never_enters_terminal_fallback(monkeypatch):
+    from app.workers.audit_partition import archive_old_audit_partitions
 
-    signals._on_task_failure(sender=None, task_id=None, exception=RuntimeError("x"))
-    signals._on_task_revoked(sender=None, request=None)
-
-    async with signal_world.maker() as db:
-        after = await db.scalar(select(func.count()).select_from(Notification))
-    assert after == before
+    terminal = AsyncMock()
+    monkeypatch.setattr(signals, "_apply_terminal", terminal)
+    await asyncio.to_thread(
+        signals._on_task_failure,
+        sender=archive_old_audit_partitions,
+        task_id=None,
+        exception=RuntimeError("failure"),
+    )
+    await asyncio.to_thread(
+        signals._on_task_revoked, sender=archive_old_audit_partitions, request=None
+    )
+    terminal.assert_not_called()
 
 
 async def test_mark_cancelled_never_overwrites_terminal_job_or_renotifies(signal_world):

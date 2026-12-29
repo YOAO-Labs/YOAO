@@ -1,5 +1,6 @@
 **/node_modules/
 **/.venv/
+**/.pixi/
 **/.ruff_cache/
 **/__pycache__/
 **/build/
@@ -11,6 +12,7 @@
 **/playwright-report/
 **/test-results/
 .claude/worktrees/
+.delta/worktrees/
 .claude/settings.local.json
 .claude/skills/
 .hermes/
@@ -29,6 +31,7 @@ apps/api/capability-registry.snapshot.json
 pnpm-lock.yaml
 skills-lock.json
 **/uv.lock
+**/pixi.lock
 **/yarn.lock
 **/*.excalidraw
 docs/benchmarks/

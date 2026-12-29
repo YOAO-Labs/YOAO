@@ -96,7 +96,9 @@ async def test_playback_response_reads_in_memory_bytesio_stage():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("without_pread", [False, True])
+@pytest.mark.parametrize(
+    "without_pread", [False, True] if hasattr(os, "pread") else [True]
+)
 async def test_playback_response_reads_file_backed_stage(monkeypatch, without_pread):
     if without_pread:
         monkeypatch.delattr(os, "pread", raising=False)

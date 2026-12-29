@@ -23,9 +23,13 @@ def create_workspace(*, prefix: str, root: Path | None = None) -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
 
 
-@contextmanager
 def temporary_workspace(*, prefix: str, root: Path | None = None):
-    directory = create_workspace(prefix=prefix, root=root)
+    """Allocate eagerly so callers can distinguish setup errors from task failures."""
+    return _managed_workspace(create_workspace(prefix=prefix, root=root))
+
+
+@contextmanager
+def _managed_workspace(directory: Path):
     try:
         yield directory
     finally:
