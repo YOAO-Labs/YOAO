@@ -41,7 +41,7 @@ def _target(facts: Mapping[str, Any], device: str, mode: str) -> TargetMachineSp
         os=facts["host_os"],
         arch=facts["host_arch"],
         device=device,
-        python_version=facts.get("python_version"),
+        python_version=None if mode == "uv_venv" else facts.get("python_version"),
         execution_mode=mode,
     ).normalized()
 
@@ -68,6 +68,21 @@ def _reject_other_plugin(
                 raise ImageResolveError(
                     f"该镜像属于官方插件 {other.catalog_id}，与所选插件不匹配。"
                 )
+
+
+def _matches_catalog_source(
+    catalog: catalogs.RemotePluginCatalogResponse,
+    entry: catalogs.RemoteCatalogPluginItemOut | None,
+    source: Mapping[str, Any],
+) -> bool:
+    return bool(
+        entry
+        and source["repo"]
+        in {catalog.source_repo, f"https://github.com/{catalog.source_repo}"}
+        and source["ref"] == catalog.ref
+        and source["subdir"] == entry.repo_path
+        and source["commit_sha"] == entry.commit_sha
+    )
 
 
 async def bind_install_source(
@@ -97,31 +112,40 @@ async def bind_install_source(
     payload["catalog_verified_official"] = False
     payload["source_tier"] = "third_party"
     image = str(payload.get("image") or "").strip()
-    url = payload.get("package_url")
-    sha = payload.get("package_sha256")
-    path = payload.get("package_path")
-    if (mode == "container" and (path or url or sha)) or (
-        mode == "uv_venv" and (image or (path and (url or sha)))
-    ):
-        raise ImageResolveError("只能选择一种插件制品来源。")
-    if mode == "uv_venv" and path:
-        entry = catalogs.get_official_catalog_item(catalog_id)
-        if entry is None or entry.extension_point != "inference":
-            raise ImageResolveError(
-                "独立 uv 环境仅允许部署官方插件包，请选择有效的目录条目。"
-            )
-        payload["manual_catalog_id"] = payload.pop("catalog_id")
-        payload["source_tier"] = "official"
-        payload["catalog_expected_identity"] = {
-            "expected_plugin_ids": sorted({entry.catalog_id, *entry.match_plugin_ids}),
-            "expected_target_device": device,
-            "expected_execution_mode": mode,
-        }
-        return
+    git_source = payload.get("git_source")
+    local_source = payload.get("local_source")
+    if mode == "uv_venv":
+        if image or (git_source and local_source):
+            raise ImageResolveError("只能选择一种插件源码来源。")
+        if not (git_source or local_source or catalog_id):
+            raise ImageResolveError("请选择官方目录插件、Git 源码或受控源码目录。")
+    elif git_source or local_source:
+        raise ImageResolveError("容器部署不能指定源码快照。")
 
     catalog = catalogs.get_cached_official_plugin_catalog()
     entry = _entry(catalog, catalog_id) if catalog_id else None
-    if mode == "container":
+    if mode == "uv_venv":
+        if not local_source and not git_source and entry is None:
+            raise ImageResolveError("官方目录没有该插件的可验证源码条目。")
+        if local_source or (
+            git_source and not _matches_catalog_source(catalog, entry, git_source)
+        ):
+            if not payload.get("approved_source_snapshot"):
+                raise ImageResolveError("非官方源码快照需要管理员明确授权。")
+            if not catalog_id:
+                raise ImageResolveError("请先检查源码快照并提交清单中的插件 ID。")
+            payload["manual_catalog_id"] = payload.pop("catalog_id")
+            payload["catalog_expected_identity"] = {
+                "expected_plugin_ids": sorted(
+                    {entry.catalog_id, *entry.match_plugin_ids}
+                )
+                if entry
+                else [catalog_id],
+                "expected_target_device": device,
+                "expected_execution_mode": mode,
+            }
+            return
+    else:
         refs = _image_refs(entry) if entry else ()
         if not ssh and image and "@sha256:" not in image and image not in refs:
             resolved = await images.resolve_oci_image_reference(
@@ -142,9 +166,8 @@ async def bind_install_source(
             prefixes = (repository + ":", repository + "@")
             if not separator or not any(ref.startswith(prefixes) for ref in refs):
                 return
-    elif entry is None:
-        raise ImageResolveError("官方目录没有该插件的可验证安装包。")
 
+    assert entry is not None
     if ssh:
         identities = await images.resolve_ssh_install_candidates(
             catalog=catalog,
@@ -176,19 +199,8 @@ async def bind_install_source(
             raise ImageResolveError("镜像与目标机对应的官方目录制品不一致。")
         payload["image"] = chosen["expected_image"]
     else:
-        chosen = next(
-            (
-                proof
-                for proof in identities
-                if (url, sha)
-                == (proof["expected_package_url"], proof["expected_package_sha256"])
-            ),
-            None,
-        )
-        if not chosen:
-            raise ImageResolveError(
-                "安装包地址或摘要与目标机对应的官方目录制品不一致。"
-            )
+        chosen = identities[0]
+        payload["git_source"] = chosen["expected_git_source"]
     payload["catalog_verified_official"] = True
     payload["source_tier"] = "official"
     if len(identities) == 1:
@@ -208,6 +220,7 @@ async def check_update_candidate(
     ssh_facts: Mapping[str, Any] | None,
     tracked_ref: str | None,
     checked_at: str,
+    tracked_source: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     fields: dict[str, Any] = {
         "last_checked_at": checked_at,
@@ -258,8 +271,25 @@ async def check_update_candidate(
                     ),
                 )
             else:
+                if mode == "container" and (
+                    entry is None
+                    or not any(
+                        t.execution_mode == "container" for t in entry.target_artifacts
+                    )
+                ):
+                    raise ImageResolveError(
+                        "官方目录不再预发容器镜像；请在下方配置自建或本地仓库的「跟踪镜像引用」（例如 127.0.0.1:5050/yoao/<插件>:latest）后再检查更新。"
+                    )
                 if entry is None:
                     raise ImageResolveError(f"官方目录未发布 {plugin_id} 的目标制品。")
+                if mode == "uv_venv" and tracked_source:
+                    origin = tracked_source.get("git_source")
+                    if not origin or not _matches_catalog_source(
+                        catalog, entry, {**origin, "commit_sha": entry.commit_sha}
+                    ):
+                        raise ImageResolveError(
+                            "官方目录的仓库、引用或插件目录已变更，请重新确认来源。"
+                        )
                 proof = await images.resolve_official_candidate(
                     catalog=catalog,
                     entry=entry,
@@ -271,13 +301,18 @@ async def check_update_candidate(
                     upstream_identity=proof,
                     upstream_source_tier="official",
                     upstream_content_hash=proof["content_hash"],
+                    upstream_source_tree_sha256=proof.get(
+                        "expected_source_tree_sha256"
+                    ),
+                    upstream_commit_sha=proof["commit_sha"]
+                    if mode == "uv_venv"
+                    else None,
+                    upstream_git_source=proof.get("expected_git_source"),
+                    upstream_lockfile_sha256=proof.get("expected_lockfile_sha256"),
                     upstream_version=proof["expected_version"],
                     upstream_artifact=proof.get("expected_image"),
                     upstream_image_ref=proof.get("image_ref"),
-                    upstream_package_sha256=proof.get("expected_package_sha256"),
-                    upstream_permissions=sorted(
-                        set(entry.capabilities).union(proof.get("permissions") or [])
-                    ),
+                    upstream_permissions=proof["permissions"],
                     upstream_models=sorted(
                         set(entry.models).union(proof.get("models") or [])
                     ),

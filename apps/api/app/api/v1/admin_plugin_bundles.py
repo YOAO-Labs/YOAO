@@ -64,7 +64,7 @@ class ManualBundleWeightIn(BaseModel):
     acquisition_instructions: str | None = Field(default=None, max_length=1000)
 
 
-class ManualBundlePlanIn(BaseModel):
+class ManualBundlePlanIn(BaseModel, extra="forbid"):
     plugin_id: str = Field(min_length=1, max_length=128)
     execution_mode: BundleExecutionMode = "container"
     image_ref: str | None = Field(default=None, max_length=512)
@@ -74,7 +74,7 @@ class ManualBundlePlanIn(BaseModel):
     target_python_version: str | None = Field(default=None, max_length=64)
     host_port: int = Field(default=8005, ge=1, le=65535)
     container_port: int = Field(default=8000, ge=1, le=65535)
-    uv_package_dir: str | None = Field(default=None, max_length=255)
+    uv_source_dir: str | None = Field(default=None, max_length=255)
     uv_entrypoint: list[str] | None = None
     uv_lockfile_name: str | None = Field(default=None, max_length=64)
     uv_lockfile_sha256: str | None = Field(default=None, max_length=80)
@@ -115,10 +115,14 @@ class ManualBundlePlanOut(BaseModel):
     target_arch: TargetArch
     host_port: int
     container_port: int
-    uv_package_dir: str
+    uv_source_dir: str
     uv_entrypoint: list[str] | None = None
     uv_lockfile_name: str | None = None
     uv_lockfile_sha256: str | None = None
+    source_tree_sha256: str | None = None
+    target_python_version: str | None = None
+    selected_extras: list[str] = Field(default_factory=list)
+    system_dependencies: list[str] = Field(default_factory=list)
     python_requirement: str | None = None
     runtime_prerequisites: dict[str, Any]
     docker_command: str | None = None
@@ -151,7 +155,13 @@ class BundleManifestOut(BaseModel):
     resolved_image: str | None = None
     uv_entrypoint: list[str] | None = None
     uv_lockfile: str | None = None
+    source_origin: dict[str, Any] | None = None
+    python_requirement: str | None = None
     uv_lockfile_sha256: str | None = None
+    source_tree_sha256: str | None = None
+    target_python_version: str | None = None
+    selected_extras: list[str] = Field(default_factory=list)
+    system_dependencies: list[str] = Field(default_factory=list)
     host_port: int
     container_port: int
     complete: bool
@@ -312,7 +322,7 @@ async def _resolve_shared_plan(
             target_python_version=data.target_python_version,
             host_port=data.host_port,
             container_port=data.container_port,
-            uv_package_dir=data.uv_package_dir,
+            uv_source_dir=data.uv_source_dir,
             uv_entrypoint=data.uv_entrypoint,
             uv_lockfile_name=data.uv_lockfile_name,
             uv_lockfile_sha256=data.uv_lockfile_sha256,
@@ -349,6 +359,14 @@ async def build_shared_manual_install_plan(
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> ManualBundlePlanOut:
     online_nodes = get_plugin_deploy_store().online_nodes()
+    if data.deployment and data.execution_mode == "uv_venv":
+        online_nodes = [
+            _select_runner_node_for_export(
+                online_nodes,
+                execution_mode=data.execution_mode,
+                requested_deployment=data.deployment,
+            )
+        ]
     plan = await _resolve_shared_plan(data, online_nodes=online_nodes)
     return ManualBundlePlanOut.model_validate(plan)
 
@@ -364,7 +382,7 @@ async def create_offline_bundle_export_job(
         execution_mode=data.execution_mode,
         requested_deployment=data.deployment,
     )
-    plan = await _resolve_shared_plan(data, online_nodes=[target_node, *online_nodes])
+    plan = await _resolve_shared_plan(data, online_nodes=[target_node])
     if plan["restricted_weights"] and not data.acknowledge_restricted_weights:
         names = ", ".join(item["path"] for item in plan["restricted_weights"])
         raise HTTPException(

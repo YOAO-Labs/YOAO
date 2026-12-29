@@ -1,6 +1,6 @@
 import { transferableAbortController } from "node:util";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -215,10 +215,19 @@ describe("PluginMarketPage", () => {
       requires_inspection: false,
       jobs: [],
     });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [],
+      checked_at: null,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "checkUpstreamUpdates").mockResolvedValue({
+      items: [],
+      checked_at: null,
+    });
   });
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     document.getElementById("yoao-active-theme-plugin")?.remove();
   });
 
@@ -958,7 +967,7 @@ describe("PluginMarketPage", () => {
     });
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
 
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("部署器在线")).toBeInTheDocument();
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
 
@@ -1015,7 +1024,7 @@ describe("PluginMarketPage", () => {
       within(drawer).getByRole("heading", { name: "内部缺陷检测", level: 2 }),
     ).toBeInTheDocument();
     expect(
-      await within(drawer).findByRole("button", { name: /宿主机容器部署/ }),
+      await within(drawer).findByRole("button", { name: /部署推理服务（uv 或容器）/ }),
     ).toBeInTheDocument();
     expect(within(drawer).getByRole("button", { name: /HTTP 直连端点接入/ })).toBeInTheDocument();
     expect(regDirectSpy).not.toHaveBeenCalled();
@@ -1181,7 +1190,7 @@ describe("PluginMarketPage", () => {
     });
     renderMarket("/plugins?plugin=rapidocr&pTab=setup");
 
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("2 台部署节点在线")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /接入远程部署节点/ }));
@@ -1514,7 +1523,7 @@ describe("PluginMarketPage", () => {
             catalog_id: "rapidocr",
             source_mode: "official_catalog",
             target_registry: "127.0.0.1:5050",
-            image_repo: "aap/rapidocr",
+            image_repo: "yoao/rapidocr",
             device: "cuda",
           }),
         }),
@@ -4332,7 +4341,7 @@ describe("PluginMarketPage", () => {
     );
 
     const first = renderMarket("/plugins?plugin=libreyolo&pTab=setup");
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("部署器在线")).toBeInTheDocument();
     fireEvent.click(await screen.findByLabelText(/检测项目甲/));
     await waitFor(() => expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalled());
@@ -4347,7 +4356,7 @@ describe("PluginMarketPage", () => {
     window.sessionStorage.clear();
     jobFinished = true;
     renderMarket("/plugins?plugin=libreyolo&pTab=setup");
-    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     await waitFor(() => {
       expect(enableSpy).toHaveBeenCalledWith("job-persist-1");
     });
@@ -4600,5 +4609,282 @@ describe("PluginMarketPage", () => {
     renderMarket("/plugins?view=enabled");
 
     expect(await screen.findByText("ACME VOC Custom")).toBeInTheDocument();
+  });
+
+  it("shows 可更新 badge and 一键更新 button on catalog card and chains instance update check on top 更新", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const baseInst = buildInstallation("inst-yolo-upd", 1, "active");
+    const inst = {
+      ...baseInst,
+      installation: {
+        ...baseInst.installation,
+        plugin_id: "ultralytics-yolo",
+        display_name: "Ultralytics YOLO",
+        version: "0.1.0",
+        manifest: {
+          ...baseInst.installation.manifest,
+          plugin_id: "ultralytics-yolo",
+          display_name: "Ultralytics YOLO",
+          version: "0.1.0",
+          resource: { ...baseInst.installation.manifest.resource, device: "cpu" as const },
+        },
+      },
+    };
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([inst]);
+    vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([
+      {
+        extension_point: "inference",
+        plugin_id: "ultralytics-yolo",
+        version: "0.1.0",
+        display_name: "Ultralytics YOLO",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        status: "active",
+        capabilities: ["detect"],
+      },
+    ]);
+    const updateItem = buildStatus({
+      installation_id: "inst-yolo-upd",
+      plugin_id: "ultralytics-yolo",
+      execution_mode: "container",
+      installed_version: "0.1.0",
+      running_version: "0.1.0",
+      upstream_available_version: "0.2.0",
+      update_available: true,
+      change_classification: "new_version",
+      compatible: true,
+      requires_reconfirmation: false,
+      requires_approval: false,
+      can_platform_update: true,
+      recommended_strategy: "blue_green",
+      interruption_expected: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:00:00Z",
+    });
+    const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkUpstreamUpdates").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:05:00Z",
+    });
+    vi.spyOn(pluginsApi, "syncRemoteCatalog").mockResolvedValue({
+      source_repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      commit_sha: "abcdef1234567890",
+      synced_at: "2026-12-28T08:05:00Z",
+      cached: false,
+      items: [],
+      warnings: [],
+      added_ids: [],
+      updated_ids: ["ultralytics-yolo"],
+      removed_ids: [],
+      unchanged_count: 0,
+    });
+    const applySpy = vi.spyOn(adminPluginDeploymentsApi, "applyUpdate").mockResolvedValue({
+      id: "job-upd-1",
+      action: "update_inference_plugin",
+      deployment: "ultralytics-yolo",
+      status: "queued",
+      phase: "queued",
+      created_at: "2026-12-28T08:06:00Z",
+      updated_at: "2026-12-28T08:06:00Z",
+      log_tail: "",
+    } as never);
+
+    renderMarket("/plugins");
+
+    expect(await screen.findByText("可更新")).toBeInTheDocument();
+    const oneClickBtn = screen.getByRole("button", { name: /^一键更新：Ultralytics YOLO/ });
+    expect(oneClickBtn).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^更新$/ }));
+    await waitFor(() => expect(checkSpy).toHaveBeenCalledWith({ sync_catalog: false }));
+    expect(await screen.findByText(/发现 1 个运行实例可更新/)).toBeInTheDocument();
+
+    fireEvent.click(oneClickBtn);
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(
+        "inst-yolo-upd",
+        expect.objectContaining({
+          cutover_strategy: "blue_green",
+          defer_when_busy: true,
+        }),
+      ),
+    );
+  });
+
+  it.each(["during polling", "before the first poll", "on submission"])(
+    "replaces the retired instance row when a quick update finishes %s",
+    async (completion) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+      const list = vi
+        .mocked(adminInferencePluginsApi.list)
+        .mockResolvedValueOnce([buildInstallation("A", 1)])
+        .mockResolvedValue([buildInstallation("A", 1, "retired"), buildInstallation("B", 2)]);
+      const job =
+        completion === "on submission"
+          ? buildJob({ status: "succeeded", phase: "complete" })
+          : buildJob();
+      vi.spyOn(adminPluginDeploymentsApi, "applyUpdate").mockResolvedValue(job);
+      const current = buildStatus({ installation_id: "A", upstream_available_version: "2.0.0" });
+      const statuses = vi
+        .mocked(adminPluginDeploymentsApi.getUpdateStatuses)
+        .mockResolvedValueOnce({ items: [current] });
+      if (completion === "during polling") {
+        statuses.mockResolvedValueOnce({
+          items: [{ ...current, active_job: { ...job, status: "running", trigger: "manual" } }],
+        });
+      }
+      statuses.mockResolvedValue({
+        items: [
+          buildStatus({
+            installation_id: "B",
+            supersedes_installation_id: "A",
+            installed_version: "2.0.0",
+            update_available: false,
+          }),
+        ],
+      });
+
+      renderMarket("/plugins?tab=instances");
+      const original = await screen.findByRole("row", { name: /RapidOCR A/ });
+      expect(original).toHaveTextContent("rapidocr · v1.0.0 · r1");
+      fireEvent.click(within(original).getByRole("button", { name: "一键更新：RapidOCR A" }));
+      if (completion === "during polling") {
+        expect(await screen.findByText("更新中")).toBeInTheDocument();
+        expect(list).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2600);
+        });
+      }
+
+      const successor = await screen.findByRole("row", { name: /RapidOCR B/ });
+      expect(successor).toHaveTextContent("rapidocr · v2.0.0 · r2");
+      expect(within(successor).getByRole("switch")).toBeChecked();
+      expect(screen.queryByRole("row", { name: /RapidOCR A/ })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+      expect(statuses).toHaveBeenCalledTimes(completion === "during polling" ? 3 : 2);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(pluginsApi.getCatalogStatus).toHaveBeenCalledTimes(2);
+      expect(adminPluginDeploymentsApi.getStatus).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("only offers direct source updates for checked official candidates on the instances table", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const ids = ["managed", "custom", "unchecked"];
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue(
+      ids.map((id) => {
+        const entry = buildInstallation(id, 1);
+        entry.installation.execution_mode = "uv_venv";
+        if (id === "custom") entry.installation.source_tier = "third_party";
+        return entry;
+      }),
+    );
+    const git = {
+      repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      subdir: "plugins/inference/rapidocr",
+      commit_sha: "a".repeat(40),
+    };
+    const checkedAt = "2026-12-18T10:07:00Z";
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: ids.map((id) =>
+        buildStatus({
+          installation_id: id,
+          execution_mode: "uv_venv",
+          upstream_available_version: "1.0.0",
+          change_classification: "tag_digest_drift",
+          installed_commit_sha: git.commit_sha,
+          upstream_commit_sha: "b".repeat(40),
+          installed_source_tree_sha256: "c".repeat(64),
+          upstream_source_tree_sha256: "d".repeat(64),
+          tracked_source: {
+            source_tier: id === "custom" ? "third_party" : "official",
+            git_source: git,
+          },
+          candidate_git_source: { ...git, commit_sha: "b".repeat(40) },
+          last_checked_at: id === "unchecked" ? null : checkedAt,
+        }),
+      ),
+    });
+    const apply = vi.spyOn(adminPluginDeploymentsApi, "applyUpdate").mockResolvedValue(buildJob());
+    renderMarket("/plugins?tab=instances");
+
+    const direct = await screen.findByRole("button", { name: "一键更新：RapidOCR managed" });
+    expect(screen.getByRole("button", { name: "更新：RapidOCR custom" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "更新：RapidOCR unchecked" })).toBeInTheDocument();
+    expect(screen.getAllByText("新源码快照")).toHaveLength(3);
+    fireEvent.click(direct);
+    await waitFor(() =>
+      expect(apply).toHaveBeenCalledWith(
+        "managed",
+        expect.objectContaining({
+          checked_at: checkedAt,
+          cutover_strategy: "blue_green",
+        }),
+      ),
+    );
+    expect(apply.mock.calls[0][1]).not.toHaveProperty("approved_source_snapshot");
+  });
+
+  it("shows 可更新 badge, 检查上游更新 button, and row-level 一键更新 on installed instances table", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const baseInst = buildInstallation("inst-yolo-gov", 1, "active");
+    const inst = {
+      ...baseInst,
+      installation: {
+        ...baseInst.installation,
+        plugin_id: "ultralytics-yolo",
+        display_name: "Ultralytics YOLO Gov",
+        version: "0.1.0",
+        manifest: {
+          ...baseInst.installation.manifest,
+          plugin_id: "ultralytics-yolo",
+          display_name: "Ultralytics YOLO Gov",
+          version: "0.1.0",
+          resource: { ...baseInst.installation.manifest.resource, device: "cpu" as const },
+        },
+      },
+    };
+    vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([inst]);
+    const updateItem = buildStatus({
+      installation_id: "inst-yolo-gov",
+      plugin_id: "ultralytics-yolo",
+      execution_mode: "container",
+      installed_version: "0.1.0",
+      running_version: "0.1.0",
+      upstream_available_version: "0.2.0",
+      update_available: true,
+      change_classification: "new_version",
+      compatible: true,
+      requires_reconfirmation: false,
+      requires_approval: false,
+      can_platform_update: true,
+      recommended_strategy: "blue_green",
+      interruption_expected: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:00:00Z",
+    });
+    const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkUpstreamUpdates").mockResolvedValue({
+      items: [updateItem],
+      checked_at: "2026-12-28T08:05:00Z",
+    });
+
+    renderMarket("/plugins?tab=instances");
+
+    expect(await screen.findByText("Ultralytics YOLO Gov")).toBeInTheDocument();
+    expect(screen.getByText("v0.2.0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^一键更新：Ultralytics YOLO Gov/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "检查上游更新" }));
+    await waitFor(() => expect(checkSpy).toHaveBeenCalledWith({ sync_catalog: true }));
   });
 });

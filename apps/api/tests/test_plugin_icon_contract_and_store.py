@@ -392,21 +392,40 @@ def test_uv_and_format_adapter_package_validators_reject_symlink_escape_and_over
 
     uv_dir = tmp_path / "uv-pkg"
     uv_dir.mkdir()
-    lock_bytes = b"yoao-sdk==0.20.0\n"
-    (uv_dir / "requirements.lock").write_bytes(lock_bytes)
+    (uv_dir / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "1.0.0"\nrequires-python = ">=3.10"\n'
+    )
+    (uv_dir / "uv.lock").write_text(
+        'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n\n'
+        '[[package]]\nname = "demo"\nversion = "1.0.0"\nsource = { virtual = "." }\n'
+    )
     uv_manifest = _sample_inference_manifest(execution_mode="uv_venv", icon="icon.png")
-    uv_manifest["extension"]["lockfile"] = "requirements.lock"
-    uv_manifest["extension"]["lockfile_sha256"] = hashlib.sha256(lock_bytes).hexdigest()
+    uv_manifest["extension"]["runtime_targets"] = [
+        {
+            "execution_mode": "uv_venv",
+            "os": "linux",
+            "arch": "amd64",
+            "device": "cpu",
+            "entrypoint": ["python", "-m", "demo"],
+        }
+    ]
     (uv_dir / "manifest.json").write_text(json.dumps(uv_manifest), encoding="utf-8")
     (uv_dir / "icon.png").write_bytes(_make_png())
-    validated = validate_uv_package_source(uv_dir, source_tier="official")
+    from yoao.plugin_artifact_cache import TargetMachineSpec
+
+    target = TargetMachineSpec(
+        os="linux", arch="amd64", device="cpu", execution_mode="uv_venv"
+    )
+    validated = validate_uv_package_source(
+        uv_dir, source_tier="official", target=target
+    )
     assert validated.manifest.icon == "icon.png"
     assert validated.icon_path == (uv_dir / "icon.png").resolve()
 
     (uv_dir / "icon.png").unlink()
     (uv_dir / "icon.png").symlink_to(outside_icon)
     with pytest.raises(UvPluginError, match="符号链接"):
-        validate_uv_package_source(uv_dir, source_tier="official")
+        validate_uv_package_source(uv_dir, source_tier="official", target=target)
 
 
 def test_sanitizer_accepts_png_webp_svg_and_all_13_official_icons():

@@ -208,11 +208,31 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         icon: Trash2,
       },
     ];
-  } else if (action === "deploy_inference_uv") {
+  } else if (action === "inspect_inference_source") {
     stages = [
       {
         id: "validating",
-        label: "校验官方包与依赖锁",
+        label: "检查目标节点和源码来源",
+        estimateMs: 2500,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+      {
+        id: "preparing",
+        label: "校验插件清单并计算源码摘要",
+        estimateMs: 8000,
+        accent: STAGE_ACCENTS.amber,
+        icon: Package,
+      },
+    ];
+  } else if (
+    action === "deploy_inference_uv" ||
+    (action === "deploy_inference_ssh" && job?.request_summary?.runtime_mode === "uv_venv")
+  ) {
+    stages = [
+      {
+        id: "validating",
+        label: "校验源码快照与 uv.lock",
         estimateMs: 2500,
         accent: STAGE_ACCENTS.sky,
         icon: ShieldCheck,
@@ -345,7 +365,10 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
       },
       {
         id: "pulling",
-        label: "拉取已锁定摘要候选镜像",
+        label:
+          job?.request_summary?.candidate_git_source || job?.request_summary?.candidate_local_source
+            ? "核验候选源码并创建独立环境"
+            : "拉取已锁定摘要候选镜像",
         estimateMs: 25000,
         accent: STAGE_ACCENTS.violet,
         icon: Download,

@@ -1,0 +1,190 @@
+name: SDK rollout
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/sdk-rollout.yml
+      - .github/actions/stage-sdk/**
+      - scripts/ci/sdk_*.py
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview locally built packages, publish both SDKs, or refresh from existing releases
+        type: choice
+        options: [preview, publish, refresh]
+        default: preview
+        required: true
+      plugin_sha:
+        description: Preview only, paired Plugin-SDK commit (default main)
+        type: string
+      plugins_sha:
+        description: Preview only, paired YOAO-Plugins commit (default main)
+        type: string
+      released_sdk_sha:
+        description: Original YOAO commit for an already published SDK (default current commit)
+        type: string
+      released_plugin_sha:
+        description: Original Plugin-SDK commit for an already published SDK (default current main)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-rollout-${{ (github.event_name == 'pull_request' || inputs.mode == 'preview') && github.run_id || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Check SDK pair
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sdk-version: ${{ steps.check.outputs.sdk-version }}
+      plugin-version: ${{ steps.check.outputs.plugin-version }}
+      plugin-sha: ${{ steps.check.outputs.plugin-sha }}
+      plugins-sha: ${{ steps.check.outputs.plugins-sha }}
+    steps:
+      - name: Validate requested snapshots
+        env:
+          MODE: ${{ inputs.mode || 'preview' }}
+          PLUGIN: ${{ inputs.plugin_sha }}
+          PLUGINS: ${{ inputs.plugins_sha }}
+          RELEASED_SDK: ${{ inputs.released_sdk_sha }}
+          RELEASED_PLUGIN: ${{ inputs.released_plugin_sha }}
+        run: |
+          set -euo pipefail
+          for sha in "$PLUGIN" "$PLUGINS" "$RELEASED_SDK" "$RELEASED_PLUGIN"; do
+            [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full commit SHA'; exit 1; }
+          done
+          if [[ "$MODE" != preview ]]; then
+            [[ "$GITHUB_REF" == refs/heads/dev && "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO && -z "$PLUGIN$PLUGINS" ]] || {
+              echo 'Publish and refresh require YOAO dev and default downstream branches'; exit 1;
+            }
+          fi
+      - uses: actions/checkout@v4
+        with:
+          path: YOAO
+          persist-credentials: false
+      - id: check
+        uses: ./YOAO/.github/actions/stage-sdk
+        with:
+          preview: "true"
+          plugin-sha: ${{ inputs.plugin_sha }}
+          plugins-sha: ${{ inputs.plugins_sha }}
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'preview'
+        with:
+          name: sdk-preview
+          path: ${{ runner.temp }}/sdk-wheels/
+          if-no-files-found: error
+          retention-days: 7
+
+  registry:
+    name: Verify SDK releases
+    needs: preview
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'YOAO-Labs/YOAO' && github.ref == 'refs/heads/dev' && (inputs.mode == 'publish' || inputs.mode == 'refresh')
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment: sdk-rollout
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/create-github-app-token@v2
+        id: dispatch
+        with:
+          app-id: ${{ vars.SDK_AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.SDK_AUTOMATION_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO,Plugin-SDK
+          permission-contents: read
+          permission-checks: read
+          permission-actions: ${{ inputs.mode == 'publish' && 'write' || 'read' }}
+      - name: Resolve public distributions in dependency order
+        env:
+          GH_TOKEN: ${{ steps.dispatch.outputs.token }}
+          MODE: ${{ inputs.mode }}
+          SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
+          PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
+          SDK_SHA: ${{ inputs.released_sdk_sha || github.sha }}
+          PLUGIN_SHA: ${{ inputs.released_plugin_sha || needs.preview.outputs.plugin-sha }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$MODE" == publish ]]; then
+            args+=(--publish)
+          fi
+          python scripts/ci/sdk_registry.py --sdk-version "$SDK_VERSION" --plugin-version "$PLUGIN_VERSION" \
+            --sdk-sha "$SDK_SHA" --plugin-sha "$PLUGIN_SHA" --wheels "$RUNNER_TEMP/sdk-wheels" "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-published
+          path: ${{ runner.temp }}/sdk-wheels/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  prepare:
+    name: Resolve public locks
+    needs: [preview, registry]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: YOAO
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-published
+          path: ${{ runner.temp }}/sdk-wheels
+      - uses: ./YOAO/.github/actions/stage-sdk
+        with:
+          preview: "false"
+          plugin-sha: ${{ needs.preview.outputs.plugin-sha }}
+          plugins-sha: ${{ needs.preview.outputs.plugins-sha }}
+      - run: python YOAO/scripts/ci/sdk_pr.py --collect . --updates "$RUNNER_TEMP/updates"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-updates
+          path: ${{ runner.temp }}/updates/
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    name: Propose updates
+    needs: [preview, prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: sdk-rollout
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-updates
+          path: ${{ runner.temp }}/updates
+      - uses: actions/create-github-app-token@v2
+        id: writer
+        with:
+          app-id: ${{ vars.SDK_AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.SDK_AUTOMATION_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO,Plugin-SDK,YOAO-Plugins
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Propose verified updates without merging
+        env:
+          GH_TOKEN: ${{ steps.writer.outputs.token }}
+          SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
+          PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
+          SDK_SHA: ${{ github.sha }}
+          PLUGIN_SHA: ${{ needs.preview.outputs.plugin-sha }}
+          PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
+        shell: bash
+        run: python3 scripts/ci/sdk_pr.py --updates "$RUNNER_TEMP/updates" | tee -a "$GITHUB_STEP_SUMMARY"

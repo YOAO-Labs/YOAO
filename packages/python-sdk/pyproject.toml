@@ -62,7 +62,7 @@ yoao_inference_contract = ["*.schema.json"]
 version = { attr = "yoao._version.__version__" }
 
 [dependency-groups]
-plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.1.0"]
+plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.2.0"]
 
 [tool.uv]
 cache-keys = [

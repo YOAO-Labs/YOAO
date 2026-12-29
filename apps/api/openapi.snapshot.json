@@ -10290,6 +10290,17 @@
             ],
             "title": "Plugin Version"
           },
+          "python_requirement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Requirement"
+          },
           "redistributable_weights": {
             "items": {
               "$ref": "#/components/schemas/ManualBundleWeightOut"
@@ -10324,6 +10335,43 @@
             "title": "Schema Version",
             "type": "integer"
           },
+          "selected_extras": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected Extras",
+            "type": "array"
+          },
+          "source_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Origin"
+          },
+          "source_tree_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Tree Sha256"
+          },
+          "system_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "System Dependencies",
+            "type": "array"
+          },
           "target_arch": {
             "enum": [
               "amd64",
@@ -10331,6 +10379,17 @@
             ],
             "title": "Target Arch",
             "type": "string"
+          },
+          "target_python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Python Version"
           },
           "uv_entrypoint": {
             "anyOf": [
@@ -11561,6 +11620,21 @@
             ],
             "title": "Artifact"
           },
+          "capabilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capabilities"
+          },
           "device": {
             "title": "Device",
             "type": "string"
@@ -11587,6 +11661,13 @@
             ],
             "title": "Execution Mode",
             "type": "string"
+          },
+          "extras": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extras",
+            "type": "array"
           },
           "lockfile": {
             "anyOf": [
@@ -11615,28 +11696,6 @@
             "title": "Os",
             "type": "string"
           },
-          "package_sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Sha256"
-          },
-          "package_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Url"
-          },
           "python_version": {
             "anyOf": [
               {
@@ -11647,6 +11706,13 @@
               }
             ],
             "title": "Python Version"
+          },
+          "system_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "System Dependencies",
+            "type": "array"
           },
           "weights": {
             "items": {
@@ -19538,6 +19604,11 @@
       "DeployInferenceSshPayload": {
         "additionalProperties": false,
         "properties": {
+          "approved_source_snapshot": {
+            "default": false,
+            "title": "Approved Source Snapshot",
+            "type": "boolean"
+          },
           "catalog_id": {
             "anyOf": [
               {
@@ -19570,6 +19641,32 @@
             "gt": 0,
             "le": 256,
             "title": "Cpus"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cpu",
+                  "cuda",
+                  "mps"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "git_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "gpu_resource_id": {
             "anyOf": [
@@ -19614,48 +19711,21 @@
             ],
             "title": "Image"
           },
+          "local_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
             "title": "Name",
             "type": "string"
-          },
-          "package_path": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Path"
-          },
-          "package_sha256": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Sha256"
-          },
-          "package_url": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Url"
           },
           "prepare_assets": {
             "default": true,
@@ -19709,6 +19779,11 @@
       "DeployInferenceUvPayload": {
         "additionalProperties": false,
         "properties": {
+          "approved_source_snapshot": {
+            "default": false,
+            "title": "Approved Source Snapshot",
+            "type": "boolean"
+          },
           "catalog_id": {
             "anyOf": [
               {
@@ -19737,6 +19812,16 @@
             ],
             "title": "Device"
           },
+          "git_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "gpu_resource_id": {
             "anyOf": [
               {
@@ -19756,50 +19841,21 @@
             "title": "Host Port",
             "type": "integer"
           },
+          "local_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
             "title": "Name",
             "type": "string"
-          },
-          "package_path": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Path"
-          },
-          "package_sha256": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Sha256"
-          },
-          "package_url": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Url"
           },
           "physical_gpu_uuid": {
             "anyOf": [
@@ -25548,6 +25604,42 @@
         "title": "GPUConfigErrorResponse",
         "type": "object"
       },
+      "GitPluginSourceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "commit_sha": {
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Repo",
+            "type": "string"
+          },
+          "subdir": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Subdir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "ref",
+          "subdir",
+          "commit_sha"
+        ],
+        "title": "GitPluginSourceIn",
+        "type": "object"
+      },
       "GlobalBackendItem": {
         "description": "CreateProjectWizard step 4 dropdown 用的 backend 概要项.",
         "properties": {
@@ -28948,6 +29040,118 @@
         "title": "InitializationRuntime",
         "type": "object"
       },
+      "InspectGitSourceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "commit_sha": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
+          },
+          "ref": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Repo",
+            "type": "string"
+          },
+          "subdir": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Subdir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "ref",
+          "subdir"
+        ],
+        "title": "InspectGitSourceIn",
+        "type": "object"
+      },
+      "InspectPluginSourceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "enum": [
+              "cpu",
+              "cuda",
+              "mps"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
+          "expected_deployment": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Expected Deployment",
+            "type": "string"
+          },
+          "expected_runner_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Runner Id",
+            "type": "string"
+          },
+          "git_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectGitSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPluginLocationIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offline_bundle": {
+            "default": false,
+            "title": "Offline Bundle",
+            "type": "boolean"
+          },
+          "remote_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Node Id"
+          }
+        },
+        "required": [
+          "expected_deployment",
+          "expected_runner_id",
+          "device"
+        ],
+        "title": "InspectPluginSourceIn",
+        "type": "object"
+      },
       "InspectedManifestSummaryOut": {
         "properties": {
           "artifact": {
@@ -29051,6 +29255,83 @@
           "capabilities"
         ],
         "title": "InspectedManifestSummaryOut",
+        "type": "object"
+      },
+      "InspectedPluginSourceOut": {
+        "properties": {
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          },
+          "git_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lockfile_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Lockfile Sha256",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "source_tree_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Source Tree Sha256",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "version",
+          "source_tree_sha256",
+          "lockfile_sha256",
+          "permissions",
+          "models"
+        ],
+        "title": "InspectedPluginSourceOut",
         "type": "object"
       },
       "InstallStagedFormatAdapterRequest": {
@@ -31656,6 +31937,56 @@
           "truncated"
         ],
         "title": "LineageUsage",
+        "type": "object"
+      },
+      "LocalPluginLocationIn": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "LocalPluginLocationIn",
+        "type": "object"
+      },
+      "LocalPluginSourceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "offline_bundle_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offline Bundle Sha256"
+          },
+          "path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "source_tree_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Source Tree Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "source_tree_sha256"
+        ],
+        "title": "LocalPluginSourceIn",
         "type": "object"
       },
       "LocalSessionExchangeRequest": {
@@ -34841,6 +35172,7 @@
         "type": "object"
       },
       "ManualBundlePlanIn": {
+        "additionalProperties": false,
         "properties": {
           "acknowledge_restricted_weights": {
             "default": false,
@@ -34987,7 +35319,7 @@
             ],
             "title": "Uv Lockfile Sha256"
           },
-          "uv_package_dir": {
+          "uv_source_dir": {
             "anyOf": [
               {
                 "maxLength": 255,
@@ -34997,7 +35329,7 @@
                 "type": "null"
               }
             ],
-            "title": "Uv Package Dir"
+            "title": "Uv Source Dir"
           },
           "weights": {
             "items": {
@@ -35148,6 +35480,31 @@
             "title": "Runtime Prerequisites",
             "type": "object"
           },
+          "selected_extras": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected Extras",
+            "type": "array"
+          },
+          "source_tree_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Tree Sha256"
+          },
+          "system_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "System Dependencies",
+            "type": "array"
+          },
           "target_arch": {
             "enum": [
               "amd64",
@@ -35155,6 +35512,17 @@
             ],
             "title": "Target Arch",
             "type": "string"
+          },
+          "target_python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Python Version"
           },
           "uv_command": {
             "anyOf": [
@@ -35203,8 +35571,8 @@
             ],
             "title": "Uv Lockfile Sha256"
           },
-          "uv_package_dir": {
-            "title": "Uv Package Dir",
+          "uv_source_dir": {
+            "title": "Uv Source Dir",
             "type": "string"
           }
         },
@@ -35216,7 +35584,7 @@
           "target_arch",
           "host_port",
           "container_port",
-          "uv_package_dir",
+          "uv_source_dir",
           "runtime_prerequisites",
           "redistributable_weights",
           "restricted_weights",
@@ -44612,6 +44980,7 @@
               "open_training_data_channel",
               "close_training_data_channel",
               "probe_inference_return_path",
+              "inspect_inference_source",
               "deploy_inference_container",
               "deploy_inference_uv",
               "deploy_inference_ssh",
@@ -46002,6 +46371,26 @@
             ],
             "title": "Candidate Artifact"
           },
+          "candidate_git_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidate_local_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "change_classification": {
             "default": "none",
             "enum": [
@@ -46038,6 +46427,17 @@
             "title": "Installation Id",
             "type": "string"
           },
+          "installed_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Commit Sha"
+          },
           "installed_digest": {
             "anyOf": [
               {
@@ -46048,6 +46448,17 @@
               }
             ],
             "title": "Installed Digest"
+          },
+          "installed_source_tree_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Source Tree Sha256"
           },
           "installed_version": {
             "anyOf": [
@@ -46238,6 +46649,18 @@
             ],
             "title": "Tracked Image Ref"
           },
+          "tracked_source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracked Source"
+          },
           "traffic_halted": {
             "default": false,
             "title": "Traffic Halted",
@@ -46259,6 +46682,17 @@
             ],
             "title": "Upstream Available Version"
           },
+          "upstream_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Commit Sha"
+          },
           "upstream_digest": {
             "anyOf": [
               {
@@ -46269,6 +46703,17 @@
               }
             ],
             "title": "Upstream Digest"
+          },
+          "upstream_source_tree_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Source Tree Sha256"
           }
         },
         "required": [
@@ -47516,6 +47961,21 @@
             "title": "Allow Incompatible",
             "type": "boolean"
           },
+          "approved_source_snapshot": {
+            "default": false,
+            "title": "Approved Source Snapshot",
+            "type": "boolean"
+          },
+          "candidate_git_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitPluginSourceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "candidate_image": {
             "anyOf": [
               {
@@ -47528,42 +47988,27 @@
             ],
             "title": "Candidate Image"
           },
-          "candidate_package_path": {
+          "candidate_local_source": {
             "anyOf": [
               {
-                "maxLength": 512,
-                "type": "string"
+                "$ref": "#/components/schemas/LocalPluginSourceIn"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Candidate Package Path"
+            ]
           },
-          "candidate_package_sha256": {
+          "checked_at": {
             "anyOf": [
               {
                 "maxLength": 64,
-                "minLength": 64,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Candidate Package Sha256"
-          },
-          "candidate_package_url": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Candidate Package Url"
+            "title": "Checked At"
           },
           "confirm_interruption": {
             "default": false,
@@ -47598,6 +48043,11 @@
           "defer_when_busy": {
             "default": true,
             "title": "Defer When Busy",
+            "type": "boolean"
+          },
+          "migrate_legacy": {
+            "default": false,
+            "title": "Migrate Legacy",
             "type": "boolean"
           }
         },
@@ -57811,6 +58261,17 @@
             "title": "Source Tier",
             "type": "string"
           },
+          "source_tree_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Tree Sha256"
+          },
           "source_url": {
             "title": "Source Url",
             "type": "string"
@@ -58925,6 +59386,25 @@
             "title": "Execution Mode",
             "type": "string"
           },
+          "extras": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extras",
+            "type": "array"
+          },
+          "git_source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Source"
+          },
           "license": {
             "default": "Apache-2.0",
             "title": "License",
@@ -58951,28 +59431,6 @@
               }
             ],
             "title": "Lockfile Sha256"
-          },
-          "package_sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Sha256"
-          },
-          "package_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package Url"
           },
           "plugin_id": {
             "title": "Plugin Id",
@@ -59027,6 +59485,17 @@
             "title": "Single Target Auto",
             "type": "boolean"
           },
+          "source_tree_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Tree Sha256"
+          },
           "suggested_host_port": {
             "anyOf": [
               {
@@ -59044,6 +59513,13 @@
               "type": "object"
             },
             "title": "Supported Targets",
+            "type": "array"
+          },
+          "system_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "System Dependencies",
             "type": "array"
           },
           "target": {
@@ -60413,6 +60889,7 @@
               "open_training_data_channel",
               "close_training_data_channel",
               "probe_inference_return_path",
+              "inspect_inference_source",
               "deploy_inference_container",
               "deploy_inference_uv",
               "deploy_inference_ssh",
@@ -93476,6 +93953,52 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/inspect-source": {
+      "post": {
+        "operationId": "inspect_plugin_source_api_v1_admin_plugin_deployments_inspect_source_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectPluginSourceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectedPluginSourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Plugin Source",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/plugin-deployments/installations/{installation_id}/legacy-host-reboot-takeover": {
       "post": {
         "description": "One-shot super_admin audited takeover for legacy offline GPU plugin containers.",
@@ -94620,6 +95143,61 @@
           }
         ],
         "summary": "Apply Plugin Installation Update",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/updates/{installation_id}/bindings": {
+      "get": {
+        "operationId": "get_plugin_installation_bindings_api_v1_admin_plugin_deployments_updates__installation_id__bindings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": "Response Get Plugin Installation Bindings Api V1 Admin Plugin Deployments Updates  Installation Id  Bindings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plugin Installation Bindings",
         "tags": [
           "admin-plugin-deployments"
         ]

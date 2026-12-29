@@ -394,6 +394,108 @@ class PluginPoolTopology(BaseModel):
     cap: int = Field(gt=0, strict=True)
 
 
+class InferenceRuntimeTargetV1(BaseModel):
+    """One concrete runtime target declared inside a source inference manifest."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    execution_mode: Literal["container", "uv_venv"]
+    os: Literal["linux", "darwin", "windows"] = "linux"
+    arch: Literal["amd64", "arm64"]
+    device: InferenceComputeDevice
+    entrypoint: list[StrictStr]
+    resource: ExtensionResourceV1 | None = None
+    gpu_memory_mb: StrictInt = Field(default=0, ge=0)
+    extras: list[StrictStr] = Field(default_factory=list, max_length=16)
+    system_dependencies: list[StrictStr] = Field(default_factory=list, max_length=64)
+    capabilities: list[InferenceCapability] | None = None
+    models: list[PluginModelCapability] | None = None
+    managed_model_compatibility: list[ManagedModelCompatibility] | None = None
+    asset_manifest_sha256: StrictStr | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$"
+    )
+    weight_plan: PluginWeightPlan | None = None
+
+    @field_validator("entrypoint")
+    @classmethod
+    def _validate_target_entrypoint(cls, value: list[str]) -> list[str]:
+        return _validate_non_shell_entrypoint(value)
+
+    @field_validator("extras")
+    @classmethod
+    def _validate_extras(cls, value: list[str]) -> list[str]:
+        if any(not item or item.strip() != item for item in value):
+            raise ValueError("runtime target extras must be nonempty canonical strings")
+        if len(value) != len(set(value)):
+            raise ValueError("runtime target extras must not contain duplicates")
+        return value
+
+    @field_validator("system_dependencies")
+    @classmethod
+    def _validate_system_dependencies(cls, value: list[str]) -> list[str]:
+        if any(not item or item.strip() != item for item in value):
+            raise ValueError(
+                "runtime target system_dependencies must be nonempty canonical strings"
+            )
+        if len(value) != len(set(value)):
+            raise ValueError(
+                "runtime target system_dependencies must not contain duplicates"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> InferenceRuntimeTargetV1:
+        if self.device in {"cpu", "mps"} and self.gpu_memory_mb != 0:
+            raise ValueError(
+                f"{self.device.upper()} runtime target must have gpu_memory_mb == 0"
+            )
+        if self.device == "cuda" and self.gpu_memory_mb <= 0:
+            raise ValueError("CUDA runtime target requires gpu_memory_mb > 0")
+        if self.execution_mode == "container":
+            if self.device == "mps":
+                raise ValueError(
+                    "container runtime target does not support Apple Silicon MPS"
+                )
+            if self.extras:
+                raise ValueError("container runtime target must not declare uv extras")
+            if self.weight_plan is not None:
+                raise ValueError(
+                    "weight_plan is only supported for uv_venv runtime targets"
+                )
+        if self.capabilities is not None:
+            if not (1 <= len(self.capabilities) <= 16):
+                raise ValueError(
+                    "runtime target capabilities must contain 1..16 entries"
+                )
+            if len(set(self.capabilities)) != len(self.capabilities):
+                raise ValueError(
+                    "runtime target capabilities must not contain duplicates"
+                )
+            if "inference" not in self.capabilities:
+                raise ValueError("runtime target capabilities must include 'inference'")
+            if (
+                "managed_evaluation" in self.capabilities
+                and "managed_models" not in self.capabilities
+            ):
+                raise ValueError(
+                    "managed_evaluation capability requires managed_models capability"
+                )
+        if self.models is not None:
+            if not (1 <= len(self.models) <= 128):
+                raise ValueError("runtime target models must contain 1..128 entries")
+            if len({m.id for m in self.models}) != len(self.models):
+                raise ValueError("runtime target model ids must be unique")
+        if self.managed_model_compatibility is not None:
+            if any(
+                item.runtime_device != self.device
+                for item in self.managed_model_compatibility
+            ):
+                raise ValueError(
+                    "runtime target managed_model_compatibility runtime_device must match device"
+                )
+        return self
+
+
 class InferenceExtensionV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -411,11 +513,21 @@ class InferenceExtensionV1(BaseModel):
     managed_model_compatibility: list[ManagedModelCompatibility] = Field(
         default_factory=list
     )
+    runtime_targets: list[InferenceRuntimeTargetV1] = Field(
+        default_factory=list, max_length=64
+    )
     weight_plan: PluginWeightPlan | None = None
 
     @model_validator(mode="after")
     def _validate_extension(self) -> InferenceExtensionV1:
-        if self.weight_plan is not None and self.execution_mode != "uv_venv":
+        has_uv_runtime_target = any(
+            rt.execution_mode == "uv_venv" for rt in self.runtime_targets
+        )
+        if (
+            self.weight_plan is not None
+            and self.execution_mode != "uv_venv"
+            and not has_uv_runtime_target
+        ):
             raise ValueError("weight_plan is only supported for uv_venv execution_mode")
         if len({model.id for model in self.models}) != len(self.models):
             raise ValueError("model ids must be unique")
@@ -434,6 +546,12 @@ class InferenceExtensionV1(BaseModel):
             raise ValueError(
                 "managed_model_compatibility runtime_device must match compute.device"
             )
+        seen_targets: set[tuple[str, str, str, str]] = set()
+        for rt in self.runtime_targets:
+            key = (rt.execution_mode, rt.os, rt.arch, rt.device)
+            if key in seen_targets:
+                raise ValueError(f"duplicate runtime_targets entry: {key}")
+            seen_targets.add(key)
         return self
 
 
@@ -554,7 +672,161 @@ class InferenceExtensionManifestV1(BaseModel):
                 )
         elif self.artifact is not None:
             raise ValueError("direct inference manifest must not carry an OCI artifact")
+        for rt in self.extension.runtime_targets:
+            eff_caps = (
+                rt.capabilities if rt.capabilities is not None else self.capabilities
+            )
+            eff_models = rt.models if rt.models is not None else self.extension.models
+            eff_compat = (
+                rt.managed_model_compatibility
+                if rt.managed_model_compatibility is not None
+                else (
+                    self.extension.managed_model_compatibility
+                    if rt.device == self.extension.compute.device
+                    else []
+                )
+            )
+            if ("managed_models" in eff_caps) != bool(eff_compat):
+                raise ValueError(
+                    "runtime target managed_models capability and managed_model_compatibility must agree"
+                )
+            eff_plan = (
+                rt.weight_plan
+                if rt.weight_plan is not None
+                else (
+                    self.extension.weight_plan
+                    if rt.execution_mode == "uv_venv"
+                    else None
+                )
+            )
+            if eff_plan is not None:
+                desc = eff_plan.descriptor(self.plugin_id, self.version)
+                if (
+                    rt.asset_manifest_sha256 is not None
+                    and rt.asset_manifest_sha256 != desc.asset_manifest_sha256
+                ):
+                    raise ValueError(
+                        "runtime target asset_manifest_sha256 does not match weight_plan digest"
+                    )
+                if {s.model_id for s in desc.selections} != {m.id for m in eff_models}:
+                    raise ValueError(
+                        "runtime target weight_plan does not cover its declared models"
+                    )
         return self
+
+    def resolve_runtime_manifest(
+        self,
+        *,
+        execution_mode: Literal["container", "uv_venv"],
+        os: str = "linux",
+        arch: str = "amd64",
+        device: InferenceComputeDevice,
+        lockfile_sha256: str | None = None,
+        artifact: str | None = None,
+    ) -> PluginManifest:
+        """Resolve a single-mode runtime PluginManifest for an explicit target."""
+        matched: InferenceRuntimeTargetV1 | None = None
+        for rt in self.extension.runtime_targets:
+            if (
+                rt.execution_mode == execution_mode
+                and rt.os == os
+                and rt.arch == arch
+                and rt.device == device
+            ):
+                matched = rt
+                break
+
+        if matched is None:
+            raise ValueError(
+                f"manifest for {self.plugin_id} does not declare runtime target "
+                f"({execution_mode}, {os}/{arch}, {device})"
+            )
+
+        eff_caps = list(
+            matched.capabilities
+            if matched.capabilities is not None
+            else self.capabilities
+        )
+        eff_models = list(
+            matched.models if matched.models is not None else self.extension.models
+        )
+        eff_compat = list(
+            matched.managed_model_compatibility
+            if matched.managed_model_compatibility is not None
+            else (
+                self.extension.managed_model_compatibility
+                if matched.device == self.extension.compute.device
+                else []
+            )
+        )
+        eff_resource = matched.resource or self.resource
+        eff_weight_plan = (
+            matched.weight_plan
+            if matched.weight_plan is not None
+            else (
+                self.extension.weight_plan
+                if matched.execution_mode == "uv_venv"
+                else None
+            )
+        )
+        eff_asset_sha = matched.asset_manifest_sha256
+        if eff_weight_plan is not None:
+            desc = eff_weight_plan.descriptor(self.plugin_id, self.version)
+            if (
+                eff_asset_sha is not None
+                and eff_asset_sha != desc.asset_manifest_sha256
+            ):
+                raise ValueError(
+                    "weight_plan digest mismatch for resolved runtime target"
+                )
+            eff_asset_sha = desc.asset_manifest_sha256
+        elif eff_asset_sha is None:
+            eff_asset_sha = self.extension.asset_manifest_sha256
+
+        payload: dict[str, Any] = {
+            "manifest_schema": self.manifest_schema,
+            "plugin_id": self.plugin_id,
+            "version": self.version,
+            "display_name": self.display_name,
+            "description": self.description,
+            "homepage": self.homepage,
+            **({"icon": self.icon} if self.icon is not None else {}),
+            "publisher": self.publisher,
+            "license": self.license,
+            "protocol_version": self.protocol_version,
+            "execution_mode": matched.execution_mode,
+            "sdk_compatibility": self.extension.sdk_compatibility,
+            "entrypoint": list(matched.entrypoint),
+            "capabilities": eff_caps,
+            "models": [item.model_dump(mode="python") for item in eff_models],
+            "pools": {
+                key: value.model_dump(mode="python")
+                for key, value in self.extension.pools.items()
+            },
+            "resource": {
+                "device": matched.device,
+                "memory_mb": eff_resource.memory_mb if eff_resource else None,
+                "gpu_memory_mb": matched.gpu_memory_mb,
+            },
+            "asset_manifest_sha256": eff_asset_sha,
+            "managed_model_compatibility": [
+                item.model_dump(mode="python") for item in eff_compat
+            ],
+            "allowed_asset_sources": list(self.extension.allowed_asset_sources),
+        }
+        if matched.execution_mode == "uv_venv":
+            if lockfile_sha256 is None:
+                raise ValueError("uv_venv runtime manifest requires lockfile_sha256")
+            payload["lockfile_sha256"] = lockfile_sha256
+            payload["artifact"] = None
+            if eff_weight_plan is not None:
+                payload["weight_plan"] = eff_weight_plan.model_dump(mode="python")
+            return PluginManifest.model_validate(payload)
+        resolved_artifact = artifact if artifact is not None else self.artifact
+        if resolved_artifact is None:
+            raise ValueError("container runtime manifest requires a bound OCI artifact")
+        payload["artifact"] = validate_oci_digest_reference(resolved_artifact)
+        return PluginManifest.model_validate(payload)
 
     def _projected_fields(self) -> dict[str, Any]:
         return {
@@ -592,7 +864,8 @@ class InferenceExtensionManifestV1(BaseModel):
             "allowed_asset_sources": list(self.extension.allowed_asset_sources),
             **(
                 {"weight_plan": self.extension.weight_plan.model_dump(mode="python")}
-                if self.extension.weight_plan is not None
+                if self.extension.execution_mode == "uv_venv"
+                and self.extension.weight_plan is not None
                 else {}
             ),
         }

@@ -33,6 +33,32 @@ verify = _load_module(
 )
 
 
+@pytest.mark.parametrize(
+    ("version", "override", "valid"),
+    [
+        ("0.2.0", "", True),
+        ("0.2.0rc1", "", False),
+        ("0.2.0", 'yoao-plugin-sdk = {path = "../checkout"}', False),
+    ],
+)
+def test_release_requires_a_published_plugin_wheel(tmp_path, version, override, valid):
+    (tmp_path / "pyproject.toml").write_text(
+        f'[dependency-groups]\nplugin-tests = ["yoao-plugin-sdk[inference-runtime]=={version}"]\n'
+        f"[tool.uv.sources]\n{override}\n"
+    )
+    (tmp_path / "uv.lock").write_text(
+        f'[[package]]\nname = "yoao-plugin-sdk"\nversion = "{version}"\n'
+        'source = {registry = "https://pypi.org/simple"}\n'
+        'wheels = [{url = "https://files.pythonhosted.org/yoao_plugin_sdk.whl", '
+        'hash = "sha256:' + "1" * 64 + '"}]\n'
+    )
+    if valid:
+        assert verify.verify_plugin_sdk_lock(tmp_path) == version
+    else:
+        with pytest.raises(ValueError):
+            verify.verify_plugin_sdk_lock(tmp_path)
+
+
 def _valid_artifacts() -> dict:
     return {
         "api_image": {

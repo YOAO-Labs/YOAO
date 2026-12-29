@@ -29,6 +29,7 @@ import {
   type StaticCatalogPluginManifest,
   type UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
+import type { CatalogPluginUpdateSummary } from "./pluginUpdateHelpers";
 
 const CATALOG_GRID_CLASS =
   "grid grid-cols-[repeat(auto-fill,minmax(min(100%,172px),1fr))] gap-3 @6xl:grid-cols-6 [&>article]:row-span-6";
@@ -151,6 +152,10 @@ export interface PluginCatalogViewProps {
   onInstallFormatAdapter: (
     item?: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
   ) => void;
+  resolveUpdateSummary?: (item: StaticCatalogPluginManifest) => CatalogPluginUpdateSummary | null;
+  updatingInstallationId?: string | null;
+  onQuickUpdateInstallation?: (installationId: string, displayName: string) => void;
+  onOpenUpdateInstallation?: (installationId: string) => void;
   safeReturnTo?: string | null;
 }
 
@@ -187,6 +192,10 @@ export function PluginCatalogView({
   onEnableOfficialFormatAdapter,
   enablingOfficialFormatId,
   onInstallFormatAdapter,
+  resolveUpdateSummary,
+  updatingInstallationId = null,
+  onQuickUpdateInstallation,
+  onOpenUpdateInstallation,
   safeReturnTo,
 }: PluginCatalogViewProps): ReactNode {
   const hasCatalogFilters = cat !== "all" || tier !== "all" || q.trim().length > 0;
@@ -225,6 +234,25 @@ export function PluginCatalogView({
       item.category === "notification_channel"
         ? userChannels.find((ch) => item.backendBinding.matchPluginIds.includes(ch.channel_id))
         : undefined;
+    const updateSummary = resolveUpdateSummary ? resolveUpdateSummary(item) : null;
+    const updatingPlugin = Boolean(
+      updatingInstallationId && updateSummary?.primaryInstallationId === updatingInstallationId,
+    );
+    const handleCardUpdate =
+      updateSummary && updateSummary.primaryInstallationId
+        ? () => {
+            const instId = updateSummary.primaryInstallationId!;
+            if (updateSummary.canDirectUpdateSingle && onQuickUpdateInstallation) {
+              onQuickUpdateInstallation(instId, item.displayName);
+            } else if (updateSummary.updatableCount > 1) {
+              onOpenDetail(item.catalogId, "configure");
+            } else if (onOpenUpdateInstallation) {
+              onOpenUpdateInstallation(instId);
+            } else {
+              onOpenDetail(item.catalogId, "configure");
+            }
+          }
+        : undefined;
 
     return (
       <CatalogPluginCard
@@ -243,6 +271,9 @@ export function PluginCatalogView({
         onEnableOfficialFormatAdapter={(fmtItem) => onEnableOfficialFormatAdapter(fmtItem)}
         enablingOfficialFormat={enablingOfficialFormatId === item.catalogId}
         onInstallFormatAdapter={(fmtItem) => onInstallFormatAdapter(fmtItem)}
+        updateSummary={updateSummary}
+        updatingPlugin={updatingPlugin}
+        onUpdatePlugin={handleCardUpdate}
       />
     );
   };

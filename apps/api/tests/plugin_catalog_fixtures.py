@@ -1,5 +1,6 @@
-import uuid
 import json
+import uuid
+from typing import Any
 
 
 def inference_manifest_bytes(plugin_id: str, version: str, **fields) -> bytes:
@@ -65,4 +66,53 @@ def active_plugin_extra_params():
             "resource": {"logical_device": "cpu"},
             "execution_mode": "direct",
         }
+    }
+
+
+def inference_source_files(
+    plugin_id: str,
+    version: str,
+    targets: list[dict[str, Any]],
+    *,
+    weights: list[dict[str, Any]] | None = None,
+) -> dict[str, bytes]:
+    manifest = json.loads(inference_manifest_bytes(plugin_id, version))
+    extension = manifest["extension"]
+    extension["runtime_targets"] = targets
+    if weights:
+        extension["weight_plan"] = {
+            "weights": weights,
+            "selections": [
+                {
+                    "model_id": "detect",
+                    "variants": {},
+                    "asset_free": False,
+                    "assets": [
+                        {k: w[k] for k in ("path", "size_bytes", "sha256")}
+                        for w in weights
+                    ],
+                }
+            ],
+        }
+    extras = sorted({extra for target in targets for extra in target.get("extras", [])})
+    name = plugin_id.replace(".", "-").replace("_", "-")
+    project = (
+        f'[project]\nname = "{name}"\nversion = "{version}"\n'
+        'requires-python = ">=3.11,<3.13"\ndependencies = []\n'
+    )
+    lock = (
+        'version = 1\nrevision = 3\nrequires-python = ">=3.11, <3.13"\n\n'
+        f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+        'source = { virtual = "." }\n'
+    )
+    if extras:
+        project += "\n[project.optional-dependencies]\n" + "".join(
+            f"{extra} = []\n" for extra in extras
+        )
+        lock += f"\n[package.metadata]\nprovides-extras = {json.dumps(extras)}\n"
+    return {
+        "manifest.json": json.dumps(manifest).encode(),
+        "pyproject.toml": project.encode(),
+        "uv.lock": lock.encode(),
+        "serve.py": b"print('ready')\n",
     }

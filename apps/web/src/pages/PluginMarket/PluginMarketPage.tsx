@@ -23,7 +23,9 @@ import {
   resolveDeployerNodes,
   type PluginDeployerNodeOut,
   type PluginDeployJobOut,
+  type PluginInstallationUpdateStatusOut,
   type PluginSshTargetOut,
+  type PluginUpdatesStatusListOut,
   type SshManageOperation,
 } from "@/api/adminPluginDeployments";
 import {
@@ -63,6 +65,15 @@ import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferen
 import { customPrefToCatalogItem } from "./ActiveThemePluginHost";
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
+import {
+  canOneClickUpdateDirectly,
+  isInferenceGpuEntry,
+  isPluginUpdateJobActive,
+  PLUGIN_UPDATES_STATUS_QUERY_KEY,
+  resolveEffectiveCutoverStrategy,
+  summarizeCatalogPluginUpdates,
+  type CatalogPluginUpdateSummary,
+} from "./pluginUpdateHelpers";
 import { PluginCatalogView } from "./PluginCatalogView";
 import type { PluginContainerDeployTarget, PluginDeployModalState } from "./PluginDeployJobViews";
 import type { PluginPowerSwitchState } from "./PluginDetailView";
@@ -386,6 +397,31 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     isPersonalTheme?: boolean;
   } | null>(null);
   const [recheckingRemovalId, setRecheckingRemovalId] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updatingInstallationId, setUpdatingInstallationId] = useState<string | null>(null);
+  const [focusUpdateSection, setFocusUpdateSection] = useState(false);
+
+  const pluginUpdatesStatusQ = useQuery({
+    queryKey: PLUGIN_UPDATES_STATUS_QUERY_KEY,
+    queryFn: () => adminPluginDeploymentsApi.getUpdateStatuses(),
+    enabled: isSuperAdmin,
+    staleTime: 60_000,
+    retry: false,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some((item) => isPluginUpdateJobActive(item)) ? 2500 : false;
+    },
+  });
+
+  const updateStatusByInstallationId = useMemo(() => {
+    const map = new Map<string, PluginInstallationUpdateStatusOut>();
+    for (const item of pluginUpdatesStatusQ.data?.items ?? []) {
+      if (!item.superseded_by_installation_id) {
+        map.set(item.installation_id, item);
+      }
+    }
+    return map;
+  }, [pluginUpdatesStatusQ.data]);
 
   const userChannelsKey = USER_NOTIFICATION_CHANNELS_QUERY_KEY(actor.userId);
   const userChannelsQ = useQuery({
@@ -1016,9 +1052,30 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
 
       if (officialOutcome.kind === "synced") {
         const synced = officialOutcome.data;
+        let updatableInstanceCount: number | null = null;
+        if (isSuperAdmin) {
+          try {
+            const checked = await adminPluginDeploymentsApi.checkUpstreamUpdates({
+              sync_catalog: false,
+            });
+            queryClient.setQueryData<PluginUpdatesStatusListOut>(
+              PLUGIN_UPDATES_STATUS_QUERY_KEY,
+              checked,
+            );
+            updatableInstanceCount = checked.items.filter(
+              (item) => !item.superseded_by_installation_id && item.update_available,
+            ).length;
+          } catch {
+            void queryClient.invalidateQueries({ queryKey: PLUGIN_UPDATES_STATUS_QUERY_KEY });
+          }
+        }
         const shortSha = synced.commit_sha ? synced.commit_sha.slice(0, 7) : synced.ref;
         const warningText =
           synced.warnings.length > 0 ? `告警：${synced.warnings.join("；")}` : undefined;
+        const instanceUpdateSuffix =
+          updatableInstanceCount !== null && updatableInstanceCount > 0
+            ? ` · 发现 ${updatableInstanceCount} 个运行实例可更新`
+            : "";
         if (thirdTotal === 0) {
           const summaryParts = [
             `已同步官方插件仓库（${shortSha}），共 ${synced.items.length} 个插件`,
@@ -1028,7 +1085,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           if (synced.removed_ids.length > 0) {
             summaryParts.push(`移除 ${synced.removed_ids.length}`);
           }
-          const msg = summaryParts.join(" · ");
+          const msg = `${summaryParts.join(" · ")}${instanceUpdateSuffix}`;
           setPoliteNotice(msg);
           pushToast({
             msg,
@@ -1036,7 +1093,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             kind: synced.warnings.length > 0 ? "warning" : "success",
           });
         } else if (failedThirdParty.length === 0) {
-          const msg = `已更新官方插件仓库（${shortSha}，新增 ${synced.added_ids.length} / 更新 ${synced.updated_ids.length}）与 ${succeededThirdPartyCount} 个第三方插件`;
+          const msg = `已更新官方插件仓库（${shortSha}，新增 ${synced.added_ids.length} / 更新 ${synced.updated_ids.length}）与 ${succeededThirdPartyCount} 个第三方插件${instanceUpdateSuffix}`;
           setPoliteNotice(msg);
           pushToast({
             msg,
@@ -1044,7 +1101,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
             kind: synced.warnings.length > 0 ? "warning" : "success",
           });
         } else {
-          const msg = `官方插件仓库已更新（${shortSha}），第三方插件更新 ${succeededThirdPartyCount}/${thirdTotal}（${failedThirdParty.length} 个失败）`;
+          const msg = `官方插件仓库已更新（${shortSha}），第三方插件更新 ${succeededThirdPartyCount}/${thirdTotal}（${failedThirdParty.length} 个失败）${instanceUpdateSuffix}`;
           const sub = [failureSummary, warningText].filter(Boolean).join("；") || undefined;
           setPoliteNotice(msg);
           pushToast({ msg, sub, kind: "warning" });
@@ -1666,7 +1723,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     (!governanceDetailEntry || inferenceAdminQ.isFetching || inferenceAdminQ.isError)
       ? { installationId: inferenceDetailId, loading: inferenceAdminQ.isFetching }
       : null;
-  const refreshInferenceDetail = useCallback(() => {
+  const refreshInferenceCaches = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
@@ -1674,10 +1731,23 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const followInferenceSuccessor = useCallback(
     (installationId: string) => {
       patchUrl({ detail: `inference:${installationId}` });
-      refreshInferenceDetail();
+      refreshInferenceCaches();
     },
-    [patchUrl, refreshInferenceDetail],
+    [patchUrl, refreshInferenceCaches],
   );
+
+  const trackedUpdateJobIds = useRef(new Set<string>());
+  useEffect(() => {
+    const finished = trackedUpdateJobIds.current;
+    const active = new Set<string>();
+    for (const status of updateStatusByInstallationId.values()) {
+      if (!status.active_job || !isPluginUpdateJobActive(status)) continue;
+      active.add(status.active_job.id);
+      finished.delete(status.active_job.id);
+    }
+    trackedUpdateJobIds.current = active;
+    if (finished.size > 0) refreshInferenceCaches();
+  }, [refreshInferenceCaches, updateStatusByInstallationId]);
 
   const bindChannelItem = useMemo(
     () => (url.bind ? (userChannels.find((ch) => ch.channel_id === url.bind) ?? null) : null),
@@ -2065,7 +2135,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       void deployerStatusQ.refetch();
     } catch (err) {
       pushToast({
-        msg: err instanceof Error ? err.message : "提交宿主机容器操作失败",
+        msg: err instanceof Error ? err.message : `提交「${actionLabel}」操作失败`,
         kind: "error",
       });
     }
@@ -2272,6 +2342,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
       action === "deploy_inference_container" ||
       action === "deploy_inference_uv" ||
+      action === "inspect_inference_source" ||
       action === "deploy_inference_ssh" ||
       action === "manage_inference_ssh" ||
       action === "prepare_inference_weights" ||
@@ -2318,7 +2389,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         matchesTokenText(summary.name) ||
         matchesTokenText(summary.image_repo) ||
         matchesTokenText(summary.image) ||
-        matchesTokenText(summary.package_path) ||
+        (typeof summary.local_source === "object" &&
+          summary.local_source !== null &&
+          "path" in summary.local_source &&
+          matchesTokenText(summary.local_source.path)) ||
+        (typeof summary.git_source === "object" &&
+          summary.git_source !== null &&
+          "subdir" in summary.git_source &&
+          matchesTokenText(summary.git_source.subdir)) ||
         matchesTokenText(summary.source_path) ||
         matchesTokenText(result.image)
       );
@@ -2743,6 +2821,140 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     confirmState !== null ||
     deployModalState.kind !== "closed";
 
+  const openUpdateDetailByUid = (uid: string) => {
+    setFocusUpdateSection(true);
+    patchUrl({ detail: uid });
+  };
+
+  const handleCheckAllInstanceUpdates = async () => {
+    if (!isSuperAdmin || checkingUpdates) return;
+    setCheckingUpdates(true);
+    try {
+      const checked = await adminPluginDeploymentsApi.checkUpstreamUpdates({
+        sync_catalog: true,
+      });
+      queryClient.setQueryData<PluginUpdatesStatusListOut>(
+        PLUGIN_UPDATES_STATUS_QUERY_KEY,
+        checked,
+      );
+      void queryClient.invalidateQueries({ queryKey: PLUGIN_REMOTE_CATALOG_QUERY_KEY });
+      const activeItems = checked.items.filter((item) => !item.superseded_by_installation_id);
+      const failed = activeItems.filter((item) => item.offline || item.last_check_error).length;
+      const updatable = activeItems.filter(
+        (item) => !item.offline && !item.last_check_error && item.update_available,
+      ).length;
+      const msg =
+        failed > 0
+          ? `有 ${failed} 个实例检查失败，另有 ${updatable} 个实例可更新`
+          : updatable > 0
+            ? `已完成上游更新检查：发现 ${updatable} 个实例可更新`
+            : activeItems.length > 0
+              ? `已完成上游更新检查：全部 ${activeItems.length} 个推理实例均为最新`
+              : "已完成上游更新检查：当前暂无已部署推理实例";
+      setPoliteNotice(msg);
+      pushToast({ msg, kind: failed > 0 ? "warning" : "success" });
+    } catch (err) {
+      pushToast({
+        msg: "检查上游更新失败",
+        sub: err instanceof Error ? err.message : "请确认网络或宿主机服务状态后重试",
+        kind: "error",
+      });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleQuickUpdateInstallation = async (installationId: string, displayName: string) => {
+    if (!isSuperAdmin) return;
+    const status = updateStatusByInstallationId.get(installationId) ?? null;
+    const matchedEntry = installedEntries.find(
+      (entry) => entry.extensionPoint === "inference" && entry.primaryId === installationId,
+    );
+    const isGpu = matchedEntry
+      ? isInferenceGpuEntry(matchedEntry)
+      : status?.recommended_strategy === "drain_and_replace";
+    const uid = matchedEntry?.uid ?? `inference:${installationId}`;
+    if (!status || !canOneClickUpdateDirectly(status, isGpu)) {
+      openUpdateDetailByUid(uid);
+      return;
+    }
+    setUpdatingInstallationId(installationId);
+    try {
+      const job = await adminPluginDeploymentsApi.applyUpdate(installationId, {
+        ...(status.execution_mode === "uv_venv" ? { checked_at: status.last_checked_at } : {}),
+        cutover_strategy: resolveEffectiveCutoverStrategy(status, isGpu),
+        confirm_interruption: false,
+        confirm_permission_expansion: false,
+        allow_incompatible: false,
+        confirm_strict_approval: false,
+        defer_when_busy: true,
+      });
+      trackedUpdateJobIds.current.add(job.id);
+      queryClient.setQueryData<PluginUpdatesStatusListOut>(
+        PLUGIN_UPDATES_STATUS_QUERY_KEY,
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            items: prev.items.map((item) =>
+              item.installation_id === installationId
+                ? {
+                    ...item,
+                    active_job: {
+                      id: job.id,
+                      status: job.status,
+                      phase: job.phase,
+                      trigger: "manual",
+                      created_at: job.created_at,
+                    },
+                  }
+                : item,
+            ),
+          };
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: PLUGIN_UPDATES_STATUS_QUERY_KEY });
+      const msg = `已提交「${displayName}」受控更新任务，试跑通过后将自动切流，失败自动回滚`;
+      setPoliteNotice(msg);
+      pushToast({ msg, kind: "success" });
+    } catch (err) {
+      pushToast({
+        msg: `「${displayName}」一键更新未能直接提交`,
+        sub: err instanceof Error ? err.message : "请在实例详情中核对更新条件后重试",
+        kind: "warning",
+      });
+      openUpdateDetailByUid(uid);
+    } finally {
+      setUpdatingInstallationId(null);
+    }
+  };
+
+  const handleQuickUpdateEntry = async (entry: InstalledPluginEntry) => {
+    if (entry.extensionPoint !== "inference") return;
+    await handleQuickUpdateInstallation(entry.primaryId, entry.displayName);
+  };
+
+  const installedInferenceById = useMemo(() => {
+    const map = new Map<string, InstalledPluginEntry>();
+    for (const entry of installedEntries) {
+      if (entry.extensionPoint === "inference") {
+        map.set(entry.primaryId, entry);
+      }
+    }
+    return map;
+  }, [installedEntries]);
+
+  const resolveCatalogUpdateSummary = (
+    item: StaticCatalogPluginManifest,
+  ): CatalogPluginUpdateSummary | null => {
+    if (!isSuperAdmin || item.category !== "inference") return null;
+    return summarizeCatalogPluginUpdates(
+      item,
+      updateStatusByInstallationId,
+      installedInferenceById,
+    );
+  };
+
   return (
     <Page>
       <div role="status" aria-live="polite" className="sr-only">
@@ -2855,6 +3067,12 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               removalJobsByInstallation={removalJobsByInstallation}
               recheckingRemovalId={recheckingRemovalId}
               onRecheckRemoval={(jobId) => void handleRecheckRemoval(jobId)}
+              updateStatusByInstallationId={updateStatusByInstallationId}
+              checkingUpdates={checkingUpdates}
+              updatingInstallationId={updatingInstallationId}
+              onCheckAllUpdates={() => void handleCheckAllInstanceUpdates()}
+              onQuickUpdateEntry={(entry) => void handleQuickUpdateEntry(entry)}
+              onOpenUpdateDetail={openUpdateDetailByUid}
               onFilterOpenChange={setFilterOpen}
               onExtChange={(ext) => patchUrl({ ext })}
               onTierChange={(tier) => patchUrl({ tier })}
@@ -2866,7 +3084,10 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               onRefresh={refreshGovernance}
               onOpenCatalog={() => patchUrl({ tab: "catalog" })}
               onOpenInstallUrl={() => patchUrl({ installUrl: "1" })}
-              onOpenDetail={(uid) => patchUrl({ detail: uid })}
+              onOpenDetail={(uid) => {
+                setFocusUpdateSection(false);
+                patchUrl({ detail: uid });
+              }}
               onToggleEntry={handleToggleAdminEntry}
               onContainerAction={(entry, action) =>
                 void handleManagedContainerAction(entry, action)
@@ -2937,6 +3158,12 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               ? openRegisterModal(buildRegisterPrefillFromCatalogItem(fmtItem))
               : openRegisterModal("format_adapter")
           }
+          resolveUpdateSummary={resolveCatalogUpdateSummary}
+          updatingInstallationId={updatingInstallationId}
+          onQuickUpdateInstallation={(instId, name) =>
+            void handleQuickUpdateInstallation(instId, name)
+          }
+          onOpenUpdateInstallation={(instId) => openUpdateDetailByUid(`inference:${instId}`)}
           safeReturnTo={safeReturnTo}
         />
       )}
@@ -2951,7 +3178,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       >
         <SheetContent
           showCloseButton={false}
-          className="h-full w-full overflow-y-auto p-(--sc-pad-panel) sm:max-w-3xl lg:max-w-4xl"
+          className="h-full w-full overflow-y-auto overscroll-contain p-(--sc-pad-panel) sm:max-w-3xl lg:max-w-4xl"
         >
           {selectedPluginItem && (
             <>
@@ -3076,7 +3303,21 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                   onOpenGovernance={(ext) =>
                     patchUrl({ plugin: "", tab: "governance", ext, q: "" })
                   }
-                  onOpenEntryDetail={(entry) => patchUrl({ detail: entry.uid })}
+                  onOpenEntryDetail={(entry) => {
+                    setFocusUpdateSection(false);
+                    patchUrl({ detail: entry.uid });
+                  }}
+                  updateSummary={resolveCatalogUpdateSummary(selectedPluginItem)}
+                  updateStatusByInstallationId={updateStatusByInstallationId}
+                  updatingInstallationId={updatingInstallationId}
+                  onQuickUpdateEntry={(entry) => void handleQuickUpdateEntry(entry)}
+                  onQuickUpdateInstallation={(instId, name) =>
+                    void handleQuickUpdateInstallation(instId, name)
+                  }
+                  onOpenUpdateDetail={(entry) => openUpdateDetailByUid(entry.uid)}
+                  onOpenUpdateInstallation={(instId) =>
+                    openUpdateDetailByUid(`inference:${instId}`)
+                  }
                   onToggleAdminEntry={handleToggleAdminEntry}
                   onStartInstance={(inst) => void handleStartManageableInstance(inst)}
                   onOpenRegister={openRegisterModal}
@@ -3107,7 +3348,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                       ? handleRequestRemoveUrlPlugin
                       : undefined
                   }
-                  onRefreshInferenceRuntime={refreshInferenceDetail}
+                  onRefreshInferenceRuntime={refreshInferenceCaches}
                   onRefreshRemotePlugin={
                     selectedPluginItem.category === "ui_theme" &&
                     selectedPluginItem.installedFromUrl &&
@@ -3185,9 +3426,16 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         probeFeedback={
           governanceDetailEntry ? (probeResults[governanceDetailEntry.uid] ?? null) : null
         }
-        onCloseGovernanceDetail={() => patchUrl({ detail: "" })}
+        onCloseGovernanceDetail={() => {
+          setFocusUpdateSection(false);
+          patchUrl({ detail: "" });
+        }}
         onSupersededInference={followInferenceSuccessor}
-        onRefreshInferenceDetail={refreshInferenceDetail}
+        onRefreshInferenceDetail={refreshInferenceCaches}
+        focusUpdateSection={focusUpdateSection}
+        onUpdateStatusChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: PLUGIN_UPDATES_STATUS_QUERY_KEY });
+        }}
         onViewContainerLogs={(entry) => {
           if (sshTargetMap.has(entry.primaryId)) {
             void handleSshManageAction(entry, "logs");

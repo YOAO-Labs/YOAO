@@ -1,10 +1,14 @@
+import { ArrowUpCircle } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi, type GlobalBackendItem } from "@/api/adminMlIntegrations";
-import type { PluginDeployerStatusOut } from "@/api/adminPluginDeployments";
+import type {
+  PluginDeployerStatusOut,
+  PluginInstallationUpdateStatusOut,
+} from "@/api/adminPluginDeployments";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -28,6 +32,13 @@ import {
   resolveInferenceRecoveryPresentation,
   type InstalledPluginEntry,
 } from "./pluginMarketTypes";
+import {
+  canOneClickUpdateDirectly,
+  formatUpdateTargetVersion,
+  isInferenceGpuEntry,
+  isPluginUpdateJobActive,
+  isPluginUpdateJobPendingInspection,
+} from "./pluginUpdateHelpers";
 
 export interface PluginInferenceRuntimeSectionProps {
   pluginName: string;
@@ -36,8 +47,12 @@ export interface PluginInferenceRuntimeSectionProps {
   deployerStatus?: PluginDeployerStatusOut | null;
   removalJobsByInstallation?: ReadonlyMap<string, PluginRemovalJobOut>;
   recheckingRemovalId?: string | null;
+  updateStatusByInstallationId?: ReadonlyMap<string, PluginInstallationUpdateStatusOut>;
+  updatingInstallationId?: string | null;
   onRefresh: () => void;
   onOpenDetail?: (entry: InstalledPluginEntry) => void;
+  onQuickUpdate?: (entry: InstalledPluginEntry) => void;
+  onOpenUpdateDetail?: (entry: InstalledPluginEntry) => void;
   onDeploy?: () => void;
   onRequestRemoval?: (entry: InstalledPluginEntry) => void;
   onRecheckRemoval?: (jobId: string) => void;
@@ -69,8 +84,12 @@ export function PluginInferenceRuntimeSection({
   deployerStatus,
   removalJobsByInstallation,
   recheckingRemovalId = null,
+  updateStatusByInstallationId,
+  updatingInstallationId = null,
   onRefresh,
   onOpenDetail,
+  onQuickUpdate,
+  onOpenUpdateDetail,
   onDeploy,
   onRequestRemoval,
   onRecheckRemoval,
@@ -244,6 +263,15 @@ export function PluginInferenceRuntimeSection({
           const removalUncertain = removalJob?.status === "uncertain";
           const removalFailed = removalJob?.status === "failed";
           const isDirect = entry.runtimeKind === "direct";
+          const updateStatus = updateStatusByInstallationId?.get(entry.primaryId) ?? null;
+          const isUpdatingJob = isPluginUpdateJobActive(updateStatus);
+          const isPendingInspectionUpdate = isPluginUpdateJobPendingInspection(updateStatus);
+          const isSubmittingUpdate = updatingInstallationId === entry.primaryId;
+          const updateTargetVersion = formatUpdateTargetVersion(updateStatus);
+          const canDirectUpdate = canOneClickUpdateDirectly(
+            updateStatus,
+            isInferenceGpuEntry(entry),
+          );
           const recovery =
             removingNow || removalUncertain
               ? null
@@ -322,6 +350,34 @@ export function PluginInferenceRuntimeSection({
                   {recovery?.recoveryLabel && (
                     <Badge variant={recovery.recoveryVariant}>{recovery.recoveryLabel}</Badge>
                   )}
+                  {canManageAdmin &&
+                  !removingNow &&
+                  entry.rawStatus !== "retired" &&
+                  isUpdatingJob ? (
+                    <Badge variant="accent">
+                      <Spinner className="size-2.5" />
+                      更新中
+                    </Badge>
+                  ) : canManageAdmin &&
+                    !removingNow &&
+                    entry.rawStatus !== "retired" &&
+                    isPendingInspectionUpdate ? (
+                    <Badge variant="warning">
+                      <ArrowUpCircle size={11} aria-hidden="true" />
+                      更新待核查
+                    </Badge>
+                  ) : canManageAdmin &&
+                    !removingNow &&
+                    entry.rawStatus !== "retired" &&
+                    updateStatus?.update_available ? (
+                    <Badge variant={updateStatus.compatible ? "accent" : "warning"}>
+                      <ArrowUpCircle size={11} aria-hidden="true" />
+                      可更新
+                      {updateTargetVersion && (
+                        <span className="font-mono">{updateTargetVersion}</span>
+                      )}
+                    </Badge>
+                  ) : null}
                   <span className="font-mono text-xs text-muted-foreground">
                     v{entry.version} · r{entry.revision}
                   </span>
@@ -333,6 +389,55 @@ export function PluginInferenceRuntimeSection({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {canManageAdmin &&
+                    entry.rawStatus !== "retired" &&
+                    !removingNow &&
+                    (isUpdatingJob ||
+                      isPendingInspectionUpdate ||
+                      updateStatus?.update_available) && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={canDirectUpdate && !isUpdatingJob ? "primary" : "default"}
+                        disabled={isSubmittingUpdate || isUpdatingJob}
+                        aria-label={`${
+                          isSubmittingUpdate || isUpdatingJob
+                            ? "更新中"
+                            : isPendingInspectionUpdate
+                              ? "核查更新"
+                              : canDirectUpdate
+                                ? "一键更新"
+                                : updateStatus?.can_platform_update
+                                  ? "更新（需确认）"
+                                  : "查看新版本"
+                        }：${displayLabel}`}
+                        onClick={() => {
+                          if (canDirectUpdate && onQuickUpdate) {
+                            onQuickUpdate(entry);
+                          } else if (onOpenUpdateDetail) {
+                            onOpenUpdateDetail(entry);
+                          } else {
+                            onOpenDetail?.(entry);
+                          }
+                        }}
+                      >
+                        {isSubmittingUpdate || isUpdatingJob ? (
+                          <Spinner className="size-3" />
+                        ) : (
+                          <ArrowUpCircle size={12} aria-hidden="true" />
+                        )}
+                        {isSubmittingUpdate || isUpdatingJob
+                          ? "更新中…"
+                          : isPendingInspectionUpdate
+                            ? "核查更新"
+                            : canDirectUpdate
+                              ? "一键更新"
+                              : updateStatus?.can_platform_update
+                                ? "更新（需确认）"
+                                : "查看新版本"}
+                      </Button>
+                    )}
+
                   <Button
                     type="button"
                     size="xs"

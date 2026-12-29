@@ -1,10 +1,12 @@
-"""End-to-end D0b tests: per-target catalog matrix, unified resolver, shared weight cache, two real plugins."""
+"""Target resolution, source identity, container selection and shared model weights."""
 
 from __future__ import annotations
 
 import hashlib
 import importlib.util
 import json
+import shutil
+import subprocess
 import sys
 import tarfile
 from functools import partial
@@ -16,7 +18,10 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from tests.plugin_catalog_fixtures import inference_manifest_bytes
+from tests.plugin_catalog_fixtures import (
+    inference_manifest_bytes,
+    inference_source_files,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_OPS = REPO_ROOT / "scripts/ops"
@@ -27,7 +32,6 @@ from app.api.v1 import admin_plugin_bundles, admin_plugin_deployments  # noqa: E
 from app.config import settings  # noqa: E402
 from app.services.plugin_catalog_sync import (  # noqa: E402
     PluginCatalogCacheStore,
-    get_builtin_official_catalog_item,
     get_official_catalog_item,
 )
 from app.services.plugin_deploy_operations import PluginDeployJobStore  # noqa: E402
@@ -42,6 +46,7 @@ from app.services.plugin_image_resolver import (  # noqa: E402
     resolve_ssh_install_candidates,
 )
 from app.services.plugin_offline_bundle import (  # noqa: E402
+    BundleWeightSpec,
     OfflineBundleError,
     OfflineBundleExportStore,
     resolve_plugin_delivery_target,
@@ -55,6 +60,7 @@ from plugin_bundle_exporter import (  # noqa: E402
 )
 import plugin_ssh_deployer  # noqa: E402
 from yoao._plugin_uv import (  # noqa: E402
+    compute_source_tree_sha256,
     prepare_uv_package_weights,
     release_uv_package_weights,
     validate_uv_package_source,
@@ -79,7 +85,7 @@ def _load_deployer_runner_module():
 
 
 @pytest.mark.asyncio
-async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detects_license_change(
+async def test_catalog_keeps_container_targets_and_license_changes_without_uv_fallback(
     tmp_path: Path,
 ):
     rapid_det_sha = "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae"
@@ -120,22 +126,7 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
                     "0.0.0.0",
                 ],
             },
-            {
-                "os": "linux",
-                "arch": "arm64",
-                "device": "cpu",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.10",
-                "lockfile": "uv.lock",
-                "entrypoint": [
-                    "python",
-                    "-m",
-                    "uvicorn",
-                    "main:app",
-                    "--host",
-                    "0.0.0.0",
-                ],
-            },
+            _uv_target("arm64"),
         ],
     }
 
@@ -175,15 +166,6 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
         ],
     }
 
-    tree_entries = [
-        {"type": "blob", "path": "plugins/inference/rapidocr/manifest.json"},
-        {"type": "blob", "path": "plugins/inference/rapidocr/uv.lock"},
-        {"type": "blob", "path": "plugins/inference/rapidocr/catalog-artifacts.json"},
-        {"type": "blob", "path": "plugins/inference/yolo/manifest.json"},
-        {"type": "blob", "path": "plugins/inference/yolo/uv.lock"},
-        {"type": "blob", "path": "plugins/inference/yolo/catalog-artifacts.json"},
-    ]
-
     files_map: dict[str, bytes] = {
         "plugins/inference/rapidocr/manifest.json": inference_manifest_bytes(
             "rapidocr", "0.1.0"
@@ -204,7 +186,11 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
     async def fake_json_fetcher(url: str):
         if "/commits/" in url:
             return 200, {"sha": "a" * 40, "commit": {"tree": {"sha": "tree123"}}}
-        return 200, {"sha": "tree123", "truncated": False, "tree": tree_entries}
+        return 200, {
+            "tree": [
+                {"path": path, "type": "blob", "mode": "100644"} for path in files_map
+            ]
+        }
 
     async def fake_bytes_fetcher(url: str, _max_bytes: int):
         for rel, body in files_map.items():
@@ -226,12 +212,9 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
     assert rapid.python_version == ">=3.10"
     assert rapid.lockfile == "uv.lock"
     assert rapid.lockfile_sha256 == hashlib.sha256(rapid_lock).hexdigest()
-    assert len(rapid.target_artifacts) == 2
-    assert rapid.target_artifacts[1].arch == "arm64"
-    assert (
-        rapid.target_artifacts[1].lockfile_sha256
-        == hashlib.sha256(rapid_lock).hexdigest()
-    )
+    assert [t.execution_mode for t in rapid.target_artifacts] == ["container"]
+    assert rapid.target_artifacts[0].arch == "amd64"
+    assert rapid.target_artifacts[0].lockfile_sha256 == rapid.lockfile_sha256
     assert rapid.weights[0].sha256 == rapid_det_sha
     assert rapid.weights[0].redistributable is True
 
@@ -279,7 +262,7 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
     assert incomplete is not None
     assert not incomplete.target_artifacts
     assert not incomplete.artifact
-    assert not incomplete.entrypoint
+    assert incomplete.entrypoint == ["python", "-m", "plugin"]
     with pytest.raises(TargetUnsupportedImageError) as exc:
         await resolve_plugin_target_artifact(
             plugin_id="rapidocr",
@@ -288,9 +271,10 @@ async def test_catalog_sync_publishes_two_real_plugins_target_matrices_and_detec
         )
     assert exc.value.reason == "no_target_artifacts_published"
 
-    assert get_builtin_official_catalog_item("rapidocr") is not None
-    assert get_builtin_official_catalog_item("ultralytics-yolo") is not None
-    assert get_builtin_official_catalog_item("yolo") is not None
+    assert (
+        get_official_catalog_item("rapidocr", catalog_cache_dir=tmp_path / "empty")
+        is None
+    )
 
 
 def _uv_target(arch: str) -> dict:
@@ -300,10 +284,6 @@ def _uv_target(arch: str) -> dict:
         "device": "cpu",
         "execution_mode": "uv_venv",
         "entrypoint": ["python", "serve.py"],
-        "python_version": ">=3.11,<3.13",
-        "lockfile_sha256": "a" * 64,
-        "package_url": f"https://releases.example/{arch}.tar.gz",
-        "package_sha256": "b" * 64 if arch == "amd64" else "c" * 64,
     }
 
 
@@ -311,21 +291,40 @@ async def _publish_targets(cache_dir: Path, **plugins: list[dict]):
     files: dict[str, bytes] = {}
     for slug, targets in plugins.items():
         prefix = f"plugins/inference/{slug}"
-        files[f"{prefix}/manifest.json"] = inference_manifest_bytes(slug, "2.0.0")
-        files[f"{prefix}/uv.lock"] = b"version = 1"
-        files[f"{prefix}/catalog-artifacts.json"] = json.dumps(
-            {
-                "entrypoint": ["python", "other.py"],
-                "artifact": "ghcr.io/yoao-labs/other:latest",
-                "weights": [{"path": "model.pt", "sha256": "d" * 64}],
-                "target_artifacts": targets,
-            }
-        ).encode()
+        uv = [t for t in targets if t["execution_mode"] == "uv_venv"]
+        containers = [t for t in targets if t["execution_mode"] == "container"]
+        if uv:
+            source = inference_source_files(
+                slug,
+                "2.0.0",
+                uv,
+                weights=[
+                    {
+                        "id": "model",
+                        "path": "models/model.pt",
+                        "size_bytes": 1234,
+                        "license": "Apache-2.0",
+                        "redistributable": True,
+                        "auth_scope": "public",
+                        "sha256": "d" * 64,
+                        "source_url": "https://weights.example/model.pt",
+                    }
+                ],
+            )
+            files.update({f"{prefix}/{k}": v for k, v in source.items()})
+        else:
+            files[f"{prefix}/manifest.json"] = inference_manifest_bytes(slug, "2.0.0")
+        if containers:
+            files[f"{prefix}/catalog-artifacts.json"] = json.dumps(
+                {"target_artifacts": containers}
+            ).encode()
 
     async def fetch_json(url: str):
         if "/commits/" in url:
             return 200, {"sha": "1" * 40}
-        return 200, {"tree": [{"type": "blob", "path": path} for path in files]}
+        return 200, {
+            "tree": [{"type": "blob", "path": path, "mode": "100644"} for path in files]
+        }
 
     async def fetch_bytes(url: str, _limit: int):
         name = url.split("/" + "1" * 40 + "/")[1]
@@ -339,15 +338,20 @@ async def _publish_targets(cache_dir: Path, **plugins: list[dict]):
 @pytest.mark.asyncio
 async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path: Path):
     x86 = _uv_target("amd64")
-    arm = _uv_target("arm64")
-    cuda = {**x86, "device": "cuda"}
+    arm = {
+        **_uv_target("arm64"),
+        "capabilities": ["inference", "ocr"],
+        "extras": ["cpu"],
+        "system_dependencies": ["libglib2.0-0"],
+    }
+    cuda = {**x86, "device": "cuda", "gpu_memory_mb": 2048, "extras": ["cuda"]}
     catalog = await _publish_targets(tmp_path, testocr=[x86, arm, cuda])
     entry = catalog.items[0]
     proof = await resolve_official_candidate(
         catalog=catalog,
         entry=entry,
         target=TargetMachineSpec(
-            arch="aarch64", execution_mode="uv_venv", python_version="3.12.3"
+            arch="aarch64", execution_mode="uv_venv", python_version="3.10"
         ),
         allowed_image_hosts=[],
     )
@@ -362,9 +366,17 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
         "expected_execution_mode": "uv_venv",
         "expected_python_version": ">=3.11,<3.13",
         "expected_entrypoint": ["python", "serve.py"],
-        "expected_lockfile_sha256": "a" * 64,
-        "expected_package_url": "https://releases.example/arm64.tar.gz",
-        "expected_package_sha256": "c" * 64,
+        "expected_git_source": {
+            "repo": "YOAO-Labs/YOAO-Plugins",
+            "ref": "main",
+            "subdir": "plugins/inference/testocr",
+            "commit_sha": "1" * 40,
+        },
+        "expected_lockfile_sha256": entry.lockfile_sha256,
+        "expected_source_tree_sha256": entry.source_tree_sha256,
+        "expected_extras": ["cpu"],
+        "expected_system_dependencies": ["libglib2.0-0"],
+        "permissions": ["inference", "ocr"],
         "source_repo": catalog.source_repo,
         "commit_sha": "1" * 40,
         "content_hash": entry.content_hash,
@@ -377,54 +389,65 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
         allowed_image_hosts=[],
     )
     assert [c["expected_target_arch"] for c in candidates] == ["amd64", "arm64"]
-    assert candidates[0]["expected_package_sha256"] == "b" * 64
+    assert candidates[0]["expected_extras"] == []
+    assert candidates[0]["permissions"] == ["inference", "detection"]
     assert candidates[1] == proof
-    with pytest.raises(TargetUnsupportedImageError) as exc:
-        await resolve_official_candidate(
-            catalog=catalog,
-            entry=entry,
-            target=TargetMachineSpec(execution_mode="uv_venv", python_version="3.10"),
-            allowed_image_hosts=[],
-        )
-    assert exc.value.reason == "unsupported_python_version"
+    local = await resolve_official_candidate(
+        catalog=catalog,
+        entry=entry,
+        target=TargetMachineSpec(execution_mode="uv_venv"),
+        allowed_image_hosts=[],
+    )
+    local.pop("supported_targets")
+    assert local == candidates[0]
+    public = await resolve_plugin_target_artifact(
+        plugin_id="testocr",
+        target=TargetMachineSpec(arch="arm64", execution_mode="uv_venv"),
+        catalog_cache_dir=tmp_path,
+    )
+    assert public["git_source"] == proof["expected_git_source"]
+    assert public["source_tree_sha256"] == proof["expected_source_tree_sha256"]
+    assert public["lockfile_sha256"] == proof["expected_lockfile_sha256"]
+    assert public["extras"] == ["cpu"]
+    assert public["system_dependencies"] == ["libglib2.0-0"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("package_url", None),
-        ("package_url", "file:///tmp/vendor.tar.gz"),
-        ("package_sha256", "abc"),
         ("entrypoint", None),
         ("lockfile_sha256", None),
-        ("python_version", None),
-        ("lockfile", "uv.lock"),
+        ("lockfile_sha256", "c" * 64),
+        ("lockfile", None),
+        ("lockfile", "../uv.lock"),
+        ("source_tree_sha256", None),
+        ("source_tree_sha256", "short"),
+        ("repo_path", "plugins/inference/../other"),
     ],
 )
-async def test_incomplete_target_cannot_borrow_plugin_or_other_machine_fields(
+async def test_incomplete_source_proof_fails_for_local_and_ssh(
     tmp_path: Path, key: str, value
 ):
-    candidate = _uv_target("arm64")
-    if value is None:
-        del candidate[key]
-    else:
-        candidate[key] = value
     catalog = await _publish_targets(
-        tmp_path, rapidocr=[_uv_target("amd64"), candidate]
+        tmp_path, rapidocr=[_uv_target("amd64"), _uv_target("arm64")]
     )
+    entry = catalog.items[0]
+    if key in {"source_tree_sha256", "repo_path"}:
+        setattr(entry, key, value)
+    else:
+        setattr(entry.target_artifacts[1], key, value)
     with pytest.raises(ImageResolveError):
-        await resolve_plugin_target_artifact(
-            plugin_id="rapidocr",
-            target=TargetMachineSpec(
-                arch="arm64", execution_mode="uv_venv", python_version="3.12"
-            ),
-            catalog_cache_dir=tmp_path,
+        await resolve_official_candidate(
+            catalog=catalog,
+            entry=entry,
+            target=TargetMachineSpec(arch="arm64", execution_mode="uv_venv"),
+            allowed_image_hosts=[],
         )
     with pytest.raises(ImageResolveError):
         await resolve_ssh_install_candidates(
             catalog=catalog,
-            entry=catalog.items[0],
+            entry=entry,
             device="cpu",
             execution_mode="uv_venv",
             allowed_image_hosts=[],
@@ -432,7 +455,7 @@ async def test_incomplete_target_cannot_borrow_plugin_or_other_machine_fields(
 
 
 @pytest.mark.asyncio
-async def test_rejects_unbound_catalog_and_overlapping_python_releases(tmp_path: Path):
+async def test_rejects_unbound_catalog_and_duplicate_source_targets(tmp_path: Path):
     target = _uv_target("amd64")
     catalog = await _publish_targets(tmp_path, testocr=[target])
     entry = catalog.items[0]
@@ -444,6 +467,8 @@ async def test_rejects_unbound_catalog_and_overlapping_python_releases(tmp_path:
     for changes in (
         {"source_repo": "foreign/YOAO-Plugins"},
         {"commit_sha": "2" * 40},
+        {"ref": "../escape"},
+        {"ref": "2" * 40},
         {"items": [entry.model_copy(update={"version": "1.0.0"})]},
         {"items": [entry, entry.model_copy(update={"catalog_id": "other"})]},
     ):
@@ -453,22 +478,28 @@ async def test_rejects_unbound_catalog_and_overlapping_python_releases(tmp_path:
             )
 
     first = entry.target_artifacts[0]
-    entry.target_artifacts.append(
-        first.model_copy(
-            update={"python_version": ">=3.12", "package_sha256": "d" * 64}
-        )
-    )
+    entry.target_artifacts.append(first.model_copy(update={"python_version": "<3.9"}))
     with pytest.raises(ImageResolveError):
         await resolve_official_candidate(catalog=catalog, **args)
+    with pytest.raises(ImageResolveError):
+        await resolve_ssh_install_candidates(
+            catalog=catalog,
+            entry=entry,
+            device="cpu",
+            execution_mode="uv_venv",
+            allowed_image_hosts=[],
+        )
 
 
 @pytest.mark.asyncio
-async def test_legacy_cache_does_not_turn_builtin_templates_into_official_proof(
-    tmp_path: Path,
-):
+@pytest.mark.parametrize("source", [None, "source-v2"])
+async def test_legacy_cache_cannot_prove_runtime_targets(tmp_path: Path, source):
     catalog = await _publish_targets(tmp_path, rapidocr=[_uv_target("amd64")])
     store = PluginCatalogCacheStore(tmp_path)
-    store.snapshot_path.write_text(catalog.model_dump_json(), encoding="utf-8")
+    snapshot = catalog.model_dump()
+    if source:
+        snapshot["_target_artifacts_source"] = source
+    store.snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
     cached = store.read()
     assert not cached.items
     assert get_official_catalog_item("rapidocr", catalog_cache_dir=tmp_path) is None
@@ -488,17 +519,20 @@ async def test_official_tag_pins_fresh_digest_and_rejects_wrong_image_metadata(
         "entrypoint": ["python", "serve.py"],
         "artifact": tag,
     }
-    incomplete_uv = _uv_target("amd64")
-    del incomplete_uv["package_url"], incomplete_uv["package_sha256"]
-    catalog = await _publish_targets(tmp_path, testocr=[spec, incomplete_uv])
-    with pytest.raises(ImageResolveError):
+    catalog = await _publish_targets(tmp_path, testocr=[spec])
+    with pytest.raises(TargetUnsupportedImageError):
         await resolve_official_candidate(
             catalog=catalog,
             entry=catalog.items[0],
             target=TargetMachineSpec(execution_mode="uv_venv", python_version="3.12"),
             allowed_image_hosts=[],
         )
-    labels = {"plugin_id": "testocr", "version": "2.0.0", "models": ["ocr"]}
+    labels = {
+        "plugin_id": "testocr",
+        "version": "2.0.0",
+        "models": ["ocr"],
+        "capabilities": ["inference", "ocr"],
+    }
     target = TargetMachineSpec(execution_mode="container")
     revision = 0
     offline = False
@@ -539,6 +573,7 @@ async def test_official_tag_pins_fresh_digest_and_rejects_wrong_image_metadata(
         assert first["expected_image"].startswith("ghcr.io/yoao-labs/testocr@sha256:")
         assert first["expected_image"] != second["expected_image"]
         assert second["models"] == ["ocr"]
+        assert second["permissions"] == ["detection", "inference", "ocr"]
         labels["version"] = "3.0.0"
         with pytest.raises(ImageResolveError):
             await resolve_official_candidate(**args)
@@ -768,7 +803,7 @@ async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_with
 ):
     cache_dir = tmp_path / "catalog"
     monkeypatch.setattr(settings, "plugin_catalog_cache_dir", str(cache_dir))
-    await _publish_targets(
+    catalog = await _publish_targets(
         cache_dir, yolo=[_uv_target("amd64")], rapidocr=[_uv_target("arm64")]
     )
     store = PluginDeployJobStore(tmp_path / "ops")
@@ -791,6 +826,7 @@ async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_with
             "docker_available": True,
             "uv_available": True,
             "execution_modes": ["container", "uv_venv"],
+            "allowed_git_hosts": ["github.com"],
             "allowed_build_roots": [str(tmp_path / "plugins")],
         }
     )
@@ -838,8 +874,15 @@ async def test_local_deploy_and_offline_endpoints_reject_unsupported_target_with
     assert body["target"]["arch"] == "arm64"
     assert body["single_target_auto"] is True
     assert body["suggested_host_port"] == 18105
-    assert body["package_url"] == "https://releases.example/arm64.tar.gz"
-    assert body["package_sha256"] == "c" * 64
+    rapidocr = next(item for item in catalog.items if item.catalog_id == "rapidocr")
+    assert body["git_source"] == {
+        "repo": "YOAO-Labs/YOAO-Plugins",
+        "ref": "main",
+        "subdir": "plugins/inference/rapidocr",
+        "commit_sha": "1" * 40,
+    }
+    assert body["source_tree_sha256"] == rapidocr.source_tree_sha256
+    assert body["lockfile_sha256"] == rapidocr.lockfile_sha256
     assert body["weights"][0]["sha256"] == "d" * 64
 
     res_darwin = await httpx_client.post(
@@ -950,7 +993,6 @@ def test_ssh_deploy_resolves_image_by_remote_target_arch_not_relay_host(
 async def test_two_compatible_versions_share_weights_offline_restart_and_complete_bundle_export(
     tmp_path: Path,
 ):
-    """D0b acceptance: empty cache -> install v1 & v2 sharing weights (1 download) -> retire v1 -> offline restart & complete bundle export -> license flip blocks redistribution."""
     shared_weight = b"RAPIDOCR-SHARED-DET-WEIGHT-PAYLOAD-" * 1024
     shared_sha = hashlib.sha256(shared_weight).hexdigest()
     v1_only_weight = b"RAPIDOCR-V1-LEGACY-WEIGHT-" * 512
@@ -959,13 +1001,9 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
     pkg_root = tmp_path / "official-plugins"
     pkg_root.mkdir()
 
-    def _create_rapidocr_pkg(rel: str, version: str, include_legacy: bool) -> Path:
+    def write_source(rel: str, version: str, include_legacy: bool) -> Path:
         p = pkg_root / rel
         p.mkdir(parents=True)
-        (p / "server.py").write_text("print('rapidocr ready')\n", encoding="utf-8")
-        (p / "requirements.lock").write_text(
-            "offline-helper==0.1.0\n", encoding="utf-8"
-        )
         weights = [
             {
                 "id": "det.onnx",
@@ -991,40 +1029,18 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
                     "source_url": "https://weights.example/legacy.onnx",
                 }
             )
-        manifest = {
-            "manifest_schema": "yoao-extension-manifest/v1",
-            "extension_point": "inference",
-            "plugin_id": "rapidocr",
-            "version": version,
-            "publisher": "YOAO Official",
-            "license": "Apache-2.0",
-            "protocol_version": "yoao-inference/v2",
-            "entrypoint": ["python", "server.py"],
-            "requires_python": ">=3.10",
-            "capabilities": ["inference", "ocr"],
-            "resource": {"memory_mb": 512},
-            "extension": {
-                "execution_mode": "uv_venv",
-                "compute": {"device": "cpu", "gpu_memory_mb": 0},
-                "models": [
-                    {
-                        "id": "ocr-det",
-                        "task": "ocr",
-                        "is_interactive": False,
-                        "supported_prompts": ["auto"],
-                        "supported_inputs": ["image"],
-                        "supported_geometric_outputs": ["bbox"],
-                    }
-                ],
-                "pools": {"ocr": {"cap": 1}},
-            },
-            "weights": weights,
-        }
-        (p / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        files = inference_source_files(
+            "rapidocr", version, [_uv_target("amd64")], weights=weights
+        )
+        for name, data in files.items():
+            (p / name).write_bytes(data)
+        subprocess.run(
+            ["uv", "lock", "--offline", "--no-python-downloads"], cwd=p, check=True
+        )
         return p
 
-    p_v1 = _create_rapidocr_pkg("rapidocr-v1", "1.0.0", include_legacy=True)
-    p_v2 = _create_rapidocr_pkg("rapidocr-v2", "1.1.0", include_legacy=False)
+    p_v1 = write_source("rapidocr-v1", "1.0.0", include_legacy=True)
+    p_v2 = write_source("rapidocr-v2", "1.1.0", include_legacy=False)
 
     download_counts: dict[str, int] = {}
 
@@ -1038,15 +1054,26 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
         state_root / "artifact-cache", disk_safety_margin_bytes=1024
     )
 
+    target = TargetMachineSpec(execution_mode="uv_venv")
     v1_pkg = validate_uv_package_source(
-        p_v1, source_tier="official", allowed_roots=[pkg_root]
+        p_v1, source_tier="official", allowed_roots=[pkg_root], target=target
     )
     v2_pkg = validate_uv_package_source(
-        p_v2, source_tier="official", allowed_roots=[pkg_root]
+        p_v2, source_tier="official", allowed_roots=[pkg_root], target=target
     )
 
+    def selected_weights(source):
+        assert source.manifest.weight_plan is not None
+        assert not source.weights
+        return [
+            WeightArtifactSpec.from_mapping(w.model_dump())
+            for w in source.manifest.weight_plan.weights
+        ]
+
+    v2_weights = selected_weights(v2_pkg)
     prepare_uv_package_weights(
         v1_pkg,
+        weights=selected_weights(v1_pkg),
         state_dir=state_root / "inst-v1",
         owner_ref="rapidocr@1.0.0:inst-v1",
         cache=cache,
@@ -1054,6 +1081,7 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
     )
     prepare_uv_package_weights(
         v2_pkg,
+        weights=v2_weights,
         state_dir=state_root / "inst-v2",
         owner_ref="rapidocr@1.1.0:inst-v2",
         cache=cache,
@@ -1070,6 +1098,7 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
 
     restarted = prepare_uv_package_weights(
         v2_pkg,
+        weights=v2_weights,
         state_dir=state_root / "inst-v2-restarted",
         owner_ref="rapidocr@1.1.0:inst-v2",
         cache=cache,
@@ -1086,7 +1115,19 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
         device="cpu",
         target_os="linux",
         target_arch="amd64",
-        uv_package_dir="rapidocr-v2",
+        uv_source_dir="rapidocr-v2",
+        weights=[
+            BundleWeightSpec(
+                path=w.path,
+                sha256=w.sha256,
+                size_bytes=w.size_bytes,
+                license=w.license,
+                redistributable=w.redistributable,
+                auth_scope=w.auth_scope,
+                source_url=w.source_url,
+            )
+            for w in v2_weights
+        ],
         online_nodes=[{"allowed_build_roots": [str(pkg_root)]}],
         catalog_cache_dir=tmp_path / "empty-catalog-cache",
     )
@@ -1102,21 +1143,6 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
     claimed = transport.claim_next(deployment="local", runner_id="runner-1")
     assert claimed is not None
 
-    dummy_wheel = tmp_path / "offline_helper-0.1.0-py3-none-any.whl"
-    dummy_wheel.write_bytes(b"wheel-bytes")
-
-    def fake_wheelhouse(_pkg, _lock, _arch, dest_wheels: Path, _cancel):
-        dest_wheels.mkdir(parents=True, exist_ok=True)
-        out = dest_wheels / dummy_wheel.name
-        out.write_bytes(dummy_wheel.read_bytes())
-        return [
-            plugin_bundle_exporter.BundleDiskFileSpec(
-                bundle_path=f"wheels/{dummy_wheel.name}",
-                source_path=out,
-                license="MIT",
-            )
-        ]
-
     completed = execute_offline_bundle_export_job(
         claimed,
         transport=transport,
@@ -1125,7 +1151,6 @@ async def test_two_compatible_versions_share_weights_offline_restart_and_complet
         allowed_build_roots=[str(pkg_root)],
         state_root=state_root,
         artifact_cache=cache,
-        wheelhouse_exporter=fake_wheelhouse,
     )
     assert completed["status"] == "succeeded"
     assert completed["complete"] is True
@@ -1230,92 +1255,42 @@ def test_bundle_exporter_enforces_auth_scope_on_explicit_and_search_root_weights
     assert resolved[0].source_file == local_file.resolve()
 
 
-def test_local_uv_update_validates_target_and_preserves_shared_weights_across_retire(
+def test_local_uv_update_checks_target_then_switches_to_approved_snapshot(
     tmp_path: Path, monkeypatch
 ):
     runner_mod = _load_deployer_runner_module()
     store = PluginDeployJobStore(tmp_path / "ops")
     state_root = tmp_path / "state"
-    pkg_root = tmp_path / "pkgs"
-    pkg_root.mkdir()
+    source_root = tmp_path / "sources"
 
-    shared_body = b"SHARED-UV-UPDATE-WEIGHT" * 512
-    shared_sha = hashlib.sha256(shared_body).hexdigest()
-    downloads: list[str] = []
-
-    def _make_uv_pkg(
-        rel: str, version: str, *, supported_arch: str, extra_line: str = ""
-    ) -> Path:
-        p = pkg_root / rel
-        p.mkdir(parents=True)
-        (p / "server.py").write_text(
-            f"print('v={version}')\n{extra_line}", encoding="utf-8"
-        )
-        (p / "requirements.lock").write_text(f"rapidocr=={version}\n", encoding="utf-8")
-        manifest = {
-            "manifest_schema": "yoao-extension-manifest/v1",
-            "extension_point": "inference",
-            "plugin_id": "rapidocr",
-            "version": version,
-            "publisher": "YOAO Official",
-            "license": "Apache-2.0",
-            "protocol_version": "yoao-inference/v2",
-            "entrypoint": ["python", "server.py"],
-            "requires_python": ">=3.10",
-            "capabilities": ["inference", "ocr"],
-            "resource": {"memory_mb": 256},
-            "extension": {
-                "execution_mode": "uv_venv",
-                "compute": {"device": "cpu", "gpu_memory_mb": 0},
-                "models": [
-                    {
-                        "id": "ocr-det",
-                        "task": "ocr",
-                        "is_interactive": False,
-                        "supported_prompts": ["auto"],
-                        "supported_inputs": ["image"],
-                        "supported_geometric_outputs": ["bbox"],
-                    }
-                ],
-                "pools": {"ocr": {"cap": 1}},
-            },
-            "target_artifacts": [
-                {
-                    "os": "linux",
-                    "arch": supported_arch,
-                    "device": "cpu",
-                    "execution_mode": "uv_venv",
-                    "python_version": ">=3.10",
-                    "lockfile": "requirements.lock",
-                    "entrypoint": ["python", "server.py"],
-                    "weights": [
-                        {
-                            "id": "det.onnx",
-                            "path": "models/det.onnx",
-                            "sha256": shared_sha,
-                            "size_bytes": len(shared_body),
-                            "license": "Apache-2.0",
-                            "redistributable": True,
-                            "auth_scope": "public",
-                            "source_url": "https://weights.example/det.onnx",
-                        }
-                    ],
-                }
-            ],
+    def write_source(name: str, arch: str) -> dict:
+        path = source_root / name
+        path.mkdir(parents=True)
+        files = inference_source_files("rapidocr", "1.0.0", [_uv_target(arch)])
+        files["serve.py"] = f"print('{name}')\n".encode()
+        for filename, body in files.items():
+            (path / filename).write_bytes(body)
+        return {
+            "path": str(path),
+            "source_tree_sha256": compute_source_tree_sha256(path),
         }
-        (p / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return p
 
-    v1_dir = _make_uv_pkg("rapidocr-v1", "1.0.0", supported_arch="amd64")
-    v2_bad_arch = _make_uv_pkg("rapidocr-v2-arm64", "1.1.0", supported_arch="arm64")
-    v2_good_dir = _make_uv_pkg(
-        "rapidocr-v2-amd64", "1.1.0", supported_arch="amd64", extra_line="x = 2\n"
-    )
-
+    old_source = write_source("original", "amd64")
+    incompatible = write_source("wrong-target", "arm64")
+    candidate = write_source("candidate", "amd64")
     old_id = str(uuid4())
     cand_id = str(uuid4())
     old_state = state_root / old_id
-    old_state.mkdir(parents=True)
+    old_state.mkdir(parents=True, mode=0o700)
+    snapshot = shutil.copytree(old_source["path"], old_state / "source")
+    (old_state / "venv").mkdir()
+    old = validate_uv_package_source(
+        snapshot,
+        source_tier="third_party",
+        allowed_roots=[old_state],
+        allow_authorized_third_party=True,
+        target=TargetMachineSpec(execution_mode="uv_venv"),
+    )
     old_receipt = {
         "version": 1,
         "execution_mode": "uv_venv",
@@ -1323,15 +1298,19 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
         "registry_id": str(uuid4()),
         "name": "rapidocr-uv",
         "phase": "active",
-        "package_dir": str(v1_dir),
+        "source_kind": "local_source",
+        "source_tier": "third_party",
+        "device": "cpu",
+        "selected_extras": [],
+        "local_source": old_source,
+        "source_tree_sha256": old_source["source_tree_sha256"],
+        "package_dir": str(snapshot),
         "venv_path": str(old_state / "venv"),
         "host_port": 18105,
-        "lockfile_sha256": hashlib.sha256(
-            (v1_dir / "requirements.lock").read_bytes()
-        ).hexdigest(),
-        "entrypoint_sha256": hashlib.sha256(
-            (v1_dir / "server.py").read_bytes()
-        ).hexdigest(),
+        "lockfile_path": str(old.lockfile_path),
+        "lockfile_sha256": old.lockfile_sha256,
+        "entrypoint": old.manifest.entrypoint,
+        "entrypoint_sha256": old.entrypoint_sha256,
         "resource": {"logical_device": "cpu"},
         "launch": {"pid": 999999, "venv_path": str(old_state / "venv")},
     }
@@ -1350,9 +1329,7 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
             installation_id=old_id,
             revision=2,
             status="active",
-            manifest=validate_uv_package_source(
-                v1_dir, source_tier="official", allowed_roots=[pkg_root]
-            ).manifest,
+            manifest=old.manifest,
         )
     )
 
@@ -1364,7 +1341,7 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
         docker_network="yoao-plugins",
         allowed_image_hosts=["ghcr.io"],
         allowed_ports=[18105, 18106],
-        allowed_build_roots=[str(pkg_root)],
+        allowed_build_roots=[str(source_root)],
         api_client=SimpleNamespace(plugins=fake_plugins),
         runtime=MagicMock(),
         port_prober=lambda _ports: [18105],
@@ -1388,43 +1365,36 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
     runner.host_arch = "amd64"
     runner.python_version = "3.12.3"
 
-    def _fake_opener(url: str, _offset: int) -> DownloadStreamResponse:
-        downloads.append(url)
-        return DownloadStreamResponse(status_code=200, chunks=iter([shared_body]))
-
-    runner.artifact_cache.ensure_weight(
-        WeightArtifactSpec(
-            id="det.onnx",
-            path="models/det.onnx",
-            sha256=shared_sha,
-            size_bytes=len(shared_body),
-            license="Apache-2.0",
-            redistributable=True,
-            auth_scope="public",
-            source_url="https://weights.example/det.onnx",
-        ),
-        owner_ref=f"installation:{old_id}",
-        plugin_id="rapidocr",
-        plugin_version="1.0.0",
-        downloader=_fake_opener,
-    )
-    assert len(downloads) == 1
-    assert runner.artifact_cache.ref_count(shared_sha) == 1
-
-    reporter = MagicMock()
-    with pytest.raises(runner_mod.DeployerRunnerError, match="不支持"):
-        runner._update_local_uv_plugin(
-            job={"id": str(uuid4()), "payload": {"candidate_host_port": 18106}},
-            job_id=str(uuid4()),
+    def update(source):
+        job_id = str(uuid4())
+        payload = {
+            "candidate_host_port": 18106,
+            "candidate_installation_id": cand_id,
+            "candidate_local_source": source,
+            "approved_source_snapshot": True,
+            "source_tier": "third_party",
+            "catalog_verified_official": False,
+            "catalog_expected_identity": {
+                "expected_plugin_ids": ["rapidocr"],
+                "expected_target_device": "cpu",
+                "expected_execution_mode": "uv_venv",
+            },
+        }
+        return runner._update_local_uv_plugin(
+            job={"id": job_id, "payload": payload},
+            job_id=job_id,
             normalized=old_id,
             old_state_dir=old_state,
             old_receipt=old_receipt,
             current_resp=current_resp,
-            candidate_pkg_raw=str(v2_bad_arch),
             strategy="blue_green",
             defer_when_busy=True,
-            reporter=reporter,
+            reporter=MagicMock(),
         )
+
+    with pytest.raises(runner_mod.DeployerRunnerError, match="不支持"):
+        update(incompatible)
+    assert fake_plugins.prepare.call_count == 0
 
     import yoao._plugin_uv as plugin_uv_mod
 
@@ -1458,27 +1428,14 @@ def test_local_uv_update_validates_target_and_preserves_shared_weights_across_re
     )
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *_a, **_kw: None)
 
-    result = runner._update_local_uv_plugin(
-        job={"id": str(uuid4()), "payload": {"candidate_host_port": 18106}},
-        job_id=str(uuid4()),
-        normalized=old_id,
-        old_state_dir=old_state,
-        old_receipt=old_receipt,
-        current_resp=current_resp,
-        candidate_pkg_raw=str(v2_good_dir),
-        strategy="blue_green",
-        defer_when_busy=True,
-        reporter=reporter,
-    )
+    result = update(candidate)
     assert result["outcome"] == "succeeded"
-    assert len(downloads) == 1
-    assert runner.artifact_cache.ref_count(shared_sha) == 2
-
-    retire_report = runner.artifact_cache.release_owner_refs(f"installation:{old_id}")
-    assert shared_sha in retire_report.retained_digests
-    assert shared_sha not in retire_report.deleted_digests
-    assert runner.artifact_cache.blob_path(shared_sha).is_file()
-    assert runner.artifact_cache.ref_count(shared_sha) == 1
+    assert result["source_kind"] == "local_source"
+    assert result["source_tree_sha256"] == candidate["source_tree_sha256"]
+    assert result["local_source"] == candidate
+    assert result["lockfile_sha256"] == old.lockfile_sha256
+    assert result["active_installation_id"] == cand_id
+    assert result["routing_switches"] == 1
 
 
 def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_persists_platform(
@@ -1627,7 +1584,6 @@ def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_per
             current_resp=current_resp,
             runtime_mode="container",
             candidate_image_raw="ghcr.io/yoao-labs/plugin-rapidocr:cpu",
-            candidate_pkg_raw="",
             strategy="blue_green",
             defer_when_busy=True,
             reporter=MagicMock(),
@@ -1639,7 +1595,8 @@ def test_ssh_update_resolves_untagged_image_by_remote_arch_after_inspect_and_per
     ]
 
 
-def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
+@pytest.mark.asyncio
+async def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
     tmp_path: Path, monkeypatch
 ):
     runner_mod = _load_deployer_runner_module()
@@ -1662,72 +1619,19 @@ def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
         ssh_client_factory=lambda **_kw: MagicMock(),
     )
 
-    remote_arm64_facts = plugin_ssh_deployer.RemoteHostFacts(
-        arch="aarch64",
-        os_name="linux",
-        python_version="3.12.2",
-        docker_available=False,
-        uv_available=True,
-        free_disk_mb=4096,
-        gpus=[],
-        port_in_use=False,
-    )
     monkeypatch.setattr(
-        "plugin_ssh_deployer.inspect_remote_host",
-        lambda *_a, **_kw: remote_arm64_facts,
+        plugin_ssh_deployer,
+        "probe_remote_platform",
+        lambda _client: ("linux", "aarch64", "3.12.2"),
     )
-
-    amd64_only_manifest = {
-        "plugin_id": "yolo",
-        "version": "1.0.0",
-        "publisher": "YOAO Official",
-        "license": "AGPL-3.0",
-        "execution_mode": "uv_venv",
-        "entrypoint": ["python", "server.py"],
-        "requires_python": ">=3.11",
-        "capabilities": ["inference", "detection"],
-        "models": [
-            {
-                "id": "yolo-n",
-                "task": "detection",
-                "is_interactive": False,
-                "supported_prompts": ["auto"],
-                "supported_inputs": ["image"],
-                "supported_geometric_outputs": ["bbox"],
-            }
-        ],
-        "pools": {"detection": {"cap": 1}},
-        "resource": {"device": "cpu", "memory_mb": 512, "gpu_memory_mb": 0},
-        "target_artifacts": [
-            {
-                "os": "linux",
-                "arch": "amd64",
-                "device": "cpu",
-                "execution_mode": "uv_venv",
-                "python_version": ">=3.11",
-                "lockfile": "uv.lock",
-                "entrypoint": ["python", "server.py"],
-            }
-        ],
-    }
-
-    def _fake_exec(_client, _cmd: str, **_kw):
-        return (
-            0,
-            json.dumps(
-                {
-                    "real_pkg": "/opt/yoao/yolo",
-                    "lock_name": "uv.lock",
-                    "lock_sha256": "a" * 64,
-                    "entrypoint_sha256": "b" * 64,
-                    "manifest": amd64_only_manifest,
-                }
-            )
-            + "\n",
-            "",
-        )
-
-    monkeypatch.setattr("plugin_ssh_deployer._exec_fixed", _fake_exec)
+    catalog = await _publish_targets(tmp_path / "catalog", yolo=[_uv_target("amd64")])
+    proofs = await resolve_ssh_install_candidates(
+        catalog=catalog,
+        entry=catalog.items[0],
+        device="cpu",
+        execution_mode="uv_venv",
+        allowed_image_hosts=[],
+    )
 
     job = {
         "id": str(uuid4()),
@@ -1739,13 +1643,16 @@ def test_ssh_uv_deploy_rejects_incompatible_remote_target_machine(
             "expected_host_key_fingerprint": "SHA256:testfingerprint1234",
             "auth_method": "private_key",
             "runtime_mode": "uv_venv",
-            "package_path": "/opt/yoao/yolo",
+            "catalog_id": "yolo",
+            "catalog_expected_identities": proofs,
+            "catalog_verified_official": True,
+            "git_source": proofs[0]["expected_git_source"],
             "host_port": 18105,
             "name": "yolo-edge-arm64",
             "source_tier": "official",
         },
     }
-    with pytest.raises(runner_mod.DeployerRunnerError, match="不支持"):
+    with pytest.raises(runner_mod.DeployerRunnerError, match="远端|不支持"):
         runner._deploy_inference_ssh(job, MagicMock())
 
 

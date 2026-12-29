@@ -21,7 +21,7 @@ from app.modules.labeling.format_adapter_contract import (
     validate_format_id,
 )
 from app.services.plugin_catalog_sync import (
-    BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS,
+    OFFICIAL_PLUGIN_ALIASES,
     get_cached_official_plugin_catalog,
 )
 from app.services.plugin_egress_settings import (
@@ -114,15 +114,6 @@ _STATIC_OFFICIAL_RESERVED_IDS = frozenset(
         "labelme-json",
         "libreyolo",
         "yoao.libreyolo",
-        "ultralytics-yolo",
-        "yoao.ultralytics-yolo",
-        "yoao-ultralytics-yolo-plugin",
-        "yolo",
-        "yolo-backend",
-        "ultralytics-inference",
-        "rapidocr",
-        "yoao.rapidocr",
-        "yoao-rapidocr-plugin",
         "onnxtools",
         "yoao.onnxtools",
         "grounded-sam2",
@@ -236,14 +227,9 @@ def collect_reserved_official_and_builtin_ids() -> frozenset[str]:
         *(item.lower() for item in BUILTIN_FORMAT_GROUPS),
         *_STATIC_OFFICIAL_RESERVED_IDS,
     }
-    for spec in BUILTIN_OFFICIAL_PLUGIN_TARGET_MANIFESTS.values():
-        cid = str(spec.get("catalog_id") or "").strip().lower()
-        if cid:
-            reserved.add(cid)
-        for alias in spec.get("match_plugin_ids") or ():
-            cleaned = str(alias).strip().lower()
-            if cleaned:
-                reserved.add(cleaned)
+    for catalog_id, aliases in OFFICIAL_PLUGIN_ALIASES.items():
+        reserved.add(catalog_id)
+        reserved.update(aliases)
     cached = get_cached_official_plugin_catalog()
     for item in cached.items:
         if item.catalog_id:

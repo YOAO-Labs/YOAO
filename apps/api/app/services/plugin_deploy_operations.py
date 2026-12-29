@@ -20,6 +20,7 @@ DeployAction = Literal[
     "open_training_data_channel",
     "close_training_data_channel",
     "probe_inference_return_path",
+    "inspect_inference_source",
     "deploy_inference_container",
     "deploy_inference_uv",
     "deploy_inference_ssh",
@@ -203,7 +204,7 @@ def _validate_build_source_path(raw_path: str, allowed_roots: Sequence[str]) -> 
     valid_roots = [path for root in allowed_roots if (path := _build_path(root))]
     if not valid_roots:
         raise DeployerValidationError(
-            "目标部署节点未配置受控本地包目录（--allowed-build-roots），拒绝在未授权目录执行"
+            "目标部署节点未配置受控源码根目录（--allowed-build-roots），拒绝在未授权目录执行"
         )
     for root_path in valid_roots:
         if target == root_path or root_path in target.parents:
@@ -403,18 +404,19 @@ def build_request_summary(
         keys = (
             "catalog_id",
             "name",
-            "package_path",
-            "package_url",
-            "package_sha256",
+            "git_source",
+            "local_source",
             "host_port",
             "gpu_resource_id",
             "physical_gpu_uuid",
+            "device",
             "source_tier",
         )
     elif action == "deploy_inference_ssh":
         keys = (
             "catalog_id",
             "name",
+            "remote_node_id",
             "ssh_host",
             "ssh_port",
             "ssh_username",
@@ -422,14 +424,14 @@ def build_request_summary(
             "auth_method",
             "runtime_mode",
             "image",
-            "package_path",
-            "package_url",
-            "package_sha256",
+            "git_source",
+            "local_source",
             "host_port",
             "container_port",
             "cpus",
             "gpu_resource_id",
             "gpu_uuid",
+            "device",
             "prepare_assets",
             "return_probe_url",
             "source_tier",
@@ -453,7 +455,8 @@ def build_request_summary(
             "installation_id",
             "expected_revision",
             "candidate_image",
-            "candidate_package_path",
+            "candidate_git_source",
+            "candidate_local_source",
             "candidate_version",
             "cutover_strategy",
             "candidate_host_port",
@@ -643,7 +646,7 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
             }
         )
         if isinstance(git_hosts_raw, list)
-        else []
+        else ["github.com"]
     )
 
     push_regs_raw = hb.get("build_push_registries")
@@ -864,6 +867,67 @@ class DeployerTargetChanged(Exception):
 
 class DeployerValidationError(ValueError):
     pass
+
+
+def _validate_uv_source(
+    payload: Mapping[str, Any],
+    node: Mapping[str, Any],
+    *,
+    candidate: bool = False,
+    inspect_only: bool = False,
+) -> None:
+    from yoao._plugin_uv import (
+        GitPluginSource,
+        UvPluginError,
+        validate_git_location,
+        validate_git_source,
+    )
+
+    prefix = "candidate_" if candidate else ""
+    git = payload.get(prefix + "git_source")
+    local = payload.get(prefix + "local_source")
+    if any(
+        prefix + key in payload
+        for key in ("package_url", "package_sha256", "package_path")
+    ):
+        raise DeployerValidationError(
+            "源码安装不再支持 package_url、package_sha256 或 package_path"
+        )
+    if bool(git) == bool(local) or payload.get(prefix + "image"):
+        raise DeployerValidationError(
+            "必须在 git_source 与 local_source 中选择一种源码来源"
+        )
+    if git:
+        if not isinstance(git, Mapping):
+            raise DeployerValidationError("git_source 必须是源码对象")
+        try:
+            if inspect_only and not git.get("commit_sha"):
+                validate_git_location(
+                    git["repo"],
+                    git["ref"],
+                    git["subdir"],
+                    allowed_git_hosts=node["allowed_git_hosts"],
+                )
+            else:
+                validate_git_source(
+                    GitPluginSource(**git), allowed_git_hosts=node["allowed_git_hosts"]
+                )
+        except (KeyError, TypeError, UvPluginError) as exc:
+            raise DeployerValidationError(f"Git 来源无效：{exc}") from None
+    else:
+        if not isinstance(local, Mapping) or not isinstance(local.get("path"), str):
+            raise DeployerValidationError("local_source 必须指定受控路径")
+        _validate_build_source_path(local["path"], node["allowed_build_roots"])
+        if not inspect_only and not re.fullmatch(
+            r"[0-9a-f]{64}", str(local.get("source_tree_sha256") or "")
+        ):
+            raise DeployerValidationError("请先确认本地源码快照的 SHA-256 摘要")
+    if (
+        not inspect_only
+        and not (git and payload.get("catalog_verified_official"))
+        and not payload.get("approved_source_snapshot")
+    ):
+        raise DeployerValidationError("非官方源码快照需要管理员明确授权")
 
 
 def launch_identity_snapshot(
@@ -1098,17 +1162,25 @@ class PluginDeployJobStore(PrivateJobStore):
 
         states = PluginUpdateStateStore(self.directory)
         receipt = job.get("result") or {}
-        package_sha = receipt.get("package_sha256")
-        if (
-            job["status"] == "succeeded"
-            and isinstance(package_sha, str)
-            and re.fullmatch("[0-9a-f]{64}", package_sha)
-        ):
-            installed_id = receipt.get("candidate_installation_id") or receipt.get(
-                "installation_id"
-            )
-            if installed_id:
-                states.record_installed_package(installed_id, package_sha)
+        if job["status"] == "succeeded" and not job["requires_inspection"]:
+            source_kind = receipt.get("source_kind")
+            if source_kind in {"git_source", "local_source"}:
+                installed_id = (
+                    receipt.get("candidate_installation_id")
+                    or receipt["installation_id"]
+                )
+                source = receipt[source_kind]
+                states.record_installed_source_snapshot(
+                    installed_id,
+                    source_tree_sha256=receipt["source_tree_sha256"],
+                    commit_sha=source.get("commit_sha"),
+                    tracked_source={
+                        source_kind: source,
+                        "source_tier": "official"
+                        if job["payload"].get("catalog_verified_official")
+                        else "third_party",
+                    },
+                )
         if job["action"] != "update_inference_plugin":
             return
         result = derive_last_result_from_job(job, None)
@@ -1359,7 +1431,11 @@ class PluginDeployJobStore(PrivateJobStore):
                             continue
                         uncertain = (
                             running
-                            and job["action"] != "prepare_inference_weights"
+                            and job["action"]
+                            not in {
+                                "prepare_inference_weights",
+                                "inspect_inference_source",
+                            }
                             and not (
                                 job["action"] == "manage_inference_ssh"
                                 and (
@@ -1903,35 +1979,7 @@ class PluginDeployJobStore(PrivateJobStore):
                 raise DeployerValidationError(
                     f"部署节点 {hb['deployment']} 未安装 uv 或未启用独立 uv 环境模式"
                 )
-            if str(payload.get("source_tier") or "third_party") != "official":
-                raise DeployerValidationError(
-                    "独立 uv 环境仅允许部署受信任的官方插件包"
-                )
-            raw_pkg = str(payload.get("package_path") or "").strip()
-            raw_pkg_url = str(payload.get("package_url") or "").strip()
-            raw_pkg_sha = str(payload.get("package_sha256") or "").strip().lower()
-            if raw_pkg and (raw_pkg_url or raw_pkg_sha):
-                raise DeployerValidationError("受控目录与下载包不能同时使用")
-            if raw_pkg_url:
-                parsed_pkg_url = urlparse(raw_pkg_url)
-                if (
-                    parsed_pkg_url.scheme not in {"http", "https"}
-                    or not (parsed_pkg_url.hostname or "").strip()
-                ):
-                    raise DeployerValidationError(
-                        "官方 uv 插件包 package_url 必须为合法的 http:// 或 https:// URL"
-                    )
-                if not re.fullmatch(r"[0-9a-f]{64}", raw_pkg_sha):
-                    raise DeployerValidationError(
-                        "通过 package_url 安装官方 uv 插件包必须提供 64 位小写十六进制 package_sha256"
-                    )
-            elif raw_pkg:
-                allowed_roots = list(hb.get("allowed_build_roots") or [])
-                _validate_build_source_path(raw_pkg, allowed_roots)
-            else:
-                raise DeployerValidationError(
-                    "独立 uv 环境部署必须提供官方 package_url+package_sha256 或受控本地 package_path"
-                )
+            _validate_uv_source(payload, hb)
             host_port = payload.get("host_port")
             allowed_ports = {int(p) for p in hb.get("allowed_ports") or []}
             if not isinstance(host_port, int) or host_port not in allowed_ports:
@@ -2014,36 +2062,7 @@ class PluginDeployJobStore(PrivateJobStore):
                     except ValueError as exc:
                         raise DeployerValidationError(str(exc)) from None
                 else:
-                    if str(payload.get("source_tier") or "third_party") != "official":
-                        raise DeployerValidationError(
-                            "远程独立 uv 环境仅允许部署受信任的官方插件包"
-                        )
-                    raw_ssh_pkg_url = str(payload.get("package_url") or "").strip()
-                    raw_ssh_pkg_sha = (
-                        str(payload.get("package_sha256") or "").strip().lower()
-                    )
-                    if payload.get("package_path") and (
-                        raw_ssh_pkg_url or raw_ssh_pkg_sha
-                    ):
-                        raise DeployerValidationError("受控目录与下载包不能同时使用")
-                    if raw_ssh_pkg_url:
-                        parsed_ssh_url = urlparse(raw_ssh_pkg_url)
-                        if (
-                            parsed_ssh_url.scheme not in {"http", "https"}
-                            or not (parsed_ssh_url.hostname or "").strip()
-                        ):
-                            raise DeployerValidationError(
-                                "远程 uv 插件包 package_url 必须为合法的 http:// 或 https:// URL"
-                            )
-                        if not re.fullmatch(r"[0-9a-f]{64}", raw_ssh_pkg_sha):
-                            raise DeployerValidationError(
-                                "远程 uv 插件包使用 package_url 时必须提供 64 位小写十六进制 package_sha256"
-                            )
-                    else:
-                        _validate_build_source_path(
-                            str(payload.get("package_path") or ""),
-                            hb["allowed_build_roots"],
-                        )
+                    _validate_uv_source(payload, hb)
                 gpu_uuid = payload.get("gpu_uuid")
                 if gpu_uuid is not None and str(gpu_uuid).strip():
                     if not _GPU_UUID_RE.fullmatch(str(gpu_uuid).strip()):
@@ -2122,6 +2141,8 @@ class PluginDeployJobStore(PrivateJobStore):
                     raise DeployerValidationError("expected_revision 必须为正整数")
                 if payload.get("operation") not in _ALLOWED_SSH_MANAGE_OPERATIONS:
                     raise DeployerValidationError("不支持的远程实例管理操作")
+        elif action == "inspect_inference_source":
+            _validate_uv_source(payload, hb, inspect_only=True)
         elif action == "update_inference_plugin":
             from app.services.plugin_update_service import PluginUpdateStateStore
 
@@ -2169,15 +2190,12 @@ class PluginDeployJobStore(PrivateJobStore):
                     )
                 except ValueError as exc:
                     raise DeployerValidationError(str(exc)) from None
-            candidate_pkg = str(payload.get("candidate_package_path") or "").strip()
-            if candidate_pkg:
-                if (
-                    candidate_image
-                    or payload.get("candidate_package_url")
-                    or payload.get("candidate_package_sha256")
-                ):
-                    raise DeployerValidationError("受控目录与远程制品不能同时使用")
-                _validate_build_source_path(candidate_pkg, hb["allowed_build_roots"])
+            if (
+                not candidate_image
+                or payload.get("candidate_git_source")
+                or payload.get("candidate_local_source")
+            ):
+                _validate_uv_source(payload, hb, candidate=True)
             strategy = str(payload.get("cutover_strategy") or "blue_green")
             if strategy not in {"blue_green", "drain_and_replace"}:
                 raise DeployerValidationError("不支持的升级切换策略")

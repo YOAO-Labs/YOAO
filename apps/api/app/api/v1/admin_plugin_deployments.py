@@ -283,14 +283,75 @@ class DeployInferenceContainerPayload(BaseModel):
     source_tier: Literal["official", "third_party"] = "third_party"
 
 
+class GitPluginLocationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repo: StrictStr = Field(min_length=1, max_length=512)
+    ref: StrictStr = Field(min_length=1, max_length=128)
+    subdir: StrictStr = Field(min_length=1, max_length=255)
+
+
+class GitPluginSourceIn(GitPluginLocationIn):
+    commit_sha: StrictStr = Field(pattern=r"^[0-9a-f]{40}$")
+
+
+class InspectGitSourceIn(GitPluginLocationIn):
+    commit_sha: StrictStr | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+
+
+class LocalPluginLocationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: StrictStr = Field(min_length=1, max_length=512)
+
+
+class LocalPluginSourceIn(LocalPluginLocationIn):
+    source_tree_sha256: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    offline_bundle_sha256: StrictStr | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$"
+    )
+
+
+class InspectPluginSourceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_deployment: StrictStr = Field(min_length=1, max_length=64)
+    expected_runner_id: StrictStr = Field(min_length=1, max_length=128)
+    remote_node_id: uuid.UUID | None = None
+    device: Literal["cpu", "cuda", "mps"]
+    git_source: InspectGitSourceIn | None = None
+    local_source: LocalPluginLocationIn | None = None
+    offline_bundle: StrictBool = False
+
+    @model_validator(mode="after")
+    def _one_location(self) -> InspectPluginSourceIn:
+        if (self.git_source is None) == (self.local_source is None):
+            raise ValueError("请选择一种源码来源。")
+        if self.offline_bundle and not self.local_source:
+            raise ValueError("离线导入必须指定受控归档路径。")
+        return self
+
+
+class InspectedPluginSourceOut(BaseModel):
+    plugin_id: str
+    version: str
+    source_tree_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    git_source: GitPluginSourceIn | None = None
+    local_source: LocalPluginSourceIn | None = None
+    permissions: list[str]
+    models: list[str]
+    asset_manifest_sha256: str | None = None
+
+
 class DeployInferenceUvPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     catalog_id: StrictStr | None = Field(default=None, max_length=128)
     name: StrictStr = Field(min_length=1, max_length=255)
-    package_path: StrictStr | None = Field(default=None, min_length=1, max_length=512)
-    package_url: StrictStr | None = Field(default=None, min_length=1, max_length=2048)
-    package_sha256: StrictStr | None = Field(default=None, min_length=64, max_length=64)
+    git_source: GitPluginSourceIn | None = None
+    local_source: LocalPluginSourceIn | None = None
+    approved_source_snapshot: StrictBool = False
     host_port: StrictInt = Field(ge=1, le=65535)
     gpu_resource_id: StrictStr | None = Field(
         default=None, min_length=1, max_length=255
@@ -355,6 +416,13 @@ class PluginInstallationUpdateStatusOut(BaseModel):
     upstream_available_version: str | None = None
     upstream_digest: str | None = None
     tracked_image_ref: str | None = None
+    installed_source_tree_sha256: str | None = None
+    upstream_source_tree_sha256: str | None = None
+    installed_commit_sha: str | None = None
+    upstream_commit_sha: str | None = None
+    tracked_source: dict[str, Any] | None = None
+    candidate_git_source: GitPluginSourceIn | None = None
+    candidate_local_source: LocalPluginSourceIn | None = None
     update_available: bool = False
     change_classification: Literal[
         "none",
@@ -418,11 +486,11 @@ class PluginUpdateApplyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidate_image: StrictStr | None = Field(default=None, max_length=512)
-    candidate_package_path: StrictStr | None = Field(default=None, max_length=512)
-    candidate_package_url: StrictStr | None = Field(default=None, max_length=2048)
-    candidate_package_sha256: StrictStr | None = Field(
-        default=None, min_length=64, max_length=64
-    )
+    candidate_git_source: GitPluginSourceIn | None = None
+    candidate_local_source: LocalPluginSourceIn | None = None
+    approved_source_snapshot: StrictBool = False
+    checked_at: StrictStr | None = Field(default=None, max_length=64)
+    migrate_legacy: StrictBool = False
     cutover_strategy: Literal["blue_green", "drain_and_replace"] | None = None
     confirm_interruption: StrictBool = False
     confirm_permission_expansion: StrictBool = False
@@ -439,9 +507,9 @@ class DeployInferenceSshPayload(BaseModel):
     remote_node_id: uuid.UUID
     runtime_mode: Literal["container", "uv_venv"] = "container"
     image: StrictStr | None = Field(default=None, max_length=512)
-    package_path: StrictStr | None = Field(default=None, max_length=512)
-    package_url: StrictStr | None = Field(default=None, max_length=2048)
-    package_sha256: StrictStr | None = Field(default=None, min_length=64, max_length=64)
+    git_source: GitPluginSourceIn | None = None
+    local_source: LocalPluginSourceIn | None = None
+    approved_source_snapshot: StrictBool = False
     host_port: StrictInt = Field(ge=1, le=65535)
     container_port: StrictInt = Field(default=8000, ge=1, le=65535)
     cpus: StrictFloat | StrictInt = Field(default=2, gt=0, le=256)
@@ -449,6 +517,7 @@ class DeployInferenceSshPayload(BaseModel):
         default=None, min_length=1, max_length=255
     )
     gpu_uuid: StrictStr | None = Field(default=None, max_length=128)
+    device: Literal["cpu", "cuda", "mps"] | None = None
     prepare_assets: StrictBool = True
     return_probe_url: StrictStr | None = Field(default=None, max_length=512)
     source_tier: Literal["official", "third_party"] = "official"
@@ -608,10 +677,10 @@ class PluginDeployJobSubmission(BaseModel):
             return self.deploy_inference.model_dump(mode="json")
         if self.action == "deploy_inference_uv":
             assert self.deploy_uv is not None
-            return self.deploy_uv.model_dump(mode="json")
+            return self.deploy_uv.model_dump(mode="json", exclude_none=True)
         if self.action == "deploy_inference_ssh":
             assert self.deploy_ssh is not None
-            return self.deploy_ssh.model_dump(mode="json")
+            return self.deploy_ssh.model_dump(mode="json", exclude_none=True)
         if self.action == "manage_inference_ssh":
             assert self.manage_ssh is not None
             return self.manage_ssh.model_dump(mode="json")
@@ -682,8 +751,10 @@ class ResolvePluginTargetOut(BaseModel):
     supported_targets: list[dict[str, Any]] = Field(default_factory=list)
     resolved_image: str | None = None
     digest: str | None = None
-    package_url: str | None = None
-    package_sha256: str | None = None
+    git_source: dict[str, Any] | None = None
+    source_tree_sha256: str | None = None
+    extras: list[str] = Field(default_factory=list)
+    system_dependencies: list[str] = Field(default_factory=list)
     lockfile: str | None = None
     lockfile_sha256: str | None = None
     python_version: str | None = None
@@ -850,7 +921,9 @@ class RunnerHeartbeatIn(BaseModel):
     )
     build_enabled: StrictBool = False
     allowed_build_roots: list[StrictStr] = Field(default_factory=list, max_length=32)
-    allowed_git_hosts: list[StrictStr] = Field(default_factory=list, max_length=32)
+    allowed_git_hosts: list[StrictStr] = Field(
+        default_factory=lambda: ["github.com"], max_length=32
+    )
     build_push_registries: list[StrictStr] = Field(default_factory=list, max_length=32)
     catalog_images: list[RunnerCatalogImageIn] = Field(
         default_factory=list, max_length=100
@@ -1168,12 +1241,10 @@ async def resolve_plugin_target(
                 detail={"error_code": exc.code, "message": exc.message},
             ) from None
         ips = await _validated_ssh_ips(str(paired_cred["ssh_host"]), db)
-        os_name, arch, python = await asyncio.to_thread(
+        os_name, arch, _ = await asyncio.to_thread(
             _probe_paired_ssh_target, paired_cred, ips[0]
         )
-        if not python:
-            raise HTTPException(422, "无法确认远端 Python 版本，请检查 python3。")
-        target_node = {"host_os": os_name, "host_arch": arch, "python_version": python}
+        target_node = {"host_os": os_name, "host_arch": arch}
     target_spec = TargetMachineSpec(
         os=data.target_os
         or (
@@ -1188,12 +1259,9 @@ async def resolve_plugin_target(
             else "amd64"
         ),
         device=data.device,
-        python_version=data.python_version
-        or (
-            str(target_node["python_version"])
-            if target_node and isinstance(target_node.get("python_version"), str)
-            else None
-        ),
+        python_version=None
+        if data.execution_mode == "uv_venv"
+        else (data.python_version or (target_node or {}).get("python_version")),
         execution_mode=data.execution_mode,
     )
     try:
@@ -1257,6 +1325,66 @@ async def resolve_plugin_target(
         len(online_nodes) == 1 and data.remote_node_id is None
     )
     return ResolvePluginTargetOut.model_validate(resolved)
+
+
+@router.post("/inspect-source")
+async def inspect_plugin_source(
+    data: InspectPluginSourceIn,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> InspectedPluginSourceOut:
+    return await _inspect_source(
+        data, db, requested_by_id=str(admin.id), role=admin.role
+    )
+
+
+async def _inspect_source(
+    data: InspectPluginSourceIn, db: AsyncSession, *, requested_by_id: str, role: str
+) -> InspectedPluginSourceOut:
+    from app.services.plugin_egress_settings import get_inference_security_profile
+
+    if data.git_source and get_inference_security_profile() == "strict":
+        raise HTTPException(422, "严格安全档请使用受控源码目录或离线归档。")
+    payload = data.model_dump(
+        mode="json",
+        exclude_none=True,
+        exclude={"expected_runner_id", "expected_deployment"},
+    )
+    if data.remote_node_id:
+        from app.services.remote_compute_nodes import get_remote_compute_node
+
+        node = await get_remote_compute_node(db, data.remote_node_id)
+        if node is None or node["status"] != "paired":
+            raise HTTPException(409, "请先核对远端指纹并完成配对。")
+        await _validated_ssh_ips(node["ssh_host"], db)
+        payload["expected_host_key_fingerprint"] = node["host_key_fingerprint"]
+    store = get_plugin_deploy_store()
+    try:
+        job = store.reserve(
+            action="inspect_inference_source",
+            payload=payload,
+            requested_by_id=requested_by_id,
+            requested_by_role=role,
+            expected_deployment=data.expected_deployment,
+            expected_runner_id=data.expected_runner_id,
+        )
+        store.publish(job["id"])
+    except (DeployerConflict, DeployerTargetChanged):
+        raise HTTPException(409, "部署节点忙或已变更，请刷新后重试。") from None
+    except DeployerValidationError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except DeployerUnavailable:
+        raise HTTPException(503, "目标部署节点未在线。") from None
+    try:
+        async with asyncio.timeout(120):
+            while job["status"] in {"queued", "running"}:
+                await asyncio.sleep(0.25)
+                job = store.read(f"{job['id']}.json")
+    except TimeoutError:
+        raise HTTPException(504, "读取源码快照超时，请检查部署节点。") from None
+    if job["status"] != "succeeded":
+        raise HTTPException(422, job.get("error") or "无法校验插件源码。")
+    return InspectedPluginSourceOut.model_validate(job["result"])
 
 
 @router.post("/nodes/{deployment}/check", response_model=NodeReadinessCheckOut)
@@ -3128,6 +3256,82 @@ def _select_update_strategy_and_port(
     return "drain_and_replace", None
 
 
+async def _check_tracked_source(
+    db: AsyncSession,
+    *,
+    source: Mapping[str, Any],
+    plugin_id: str,
+    device: str,
+    node: Mapping[str, Any] | None,
+    remote: bool,
+    ssh_target: Mapping[str, Any] | None,
+    checked_at: str,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "last_checked_at": checked_at,
+        "last_check_error": None,
+        "offline": False,
+        "target_supported": True,
+        "target_unsupported_reason": None,
+        "supported_targets": [],
+    }
+    remote_node_id = (ssh_target or {}).get("remote_node_id")
+    local = source.get("local_source")
+    git = source.get("git_source")
+    if not node or (remote and not remote_node_id):
+        fields["last_check_error"] = "纳管节点离线或 SSH 节点尚未配对。"
+        fields["offline"] = True
+        return fields
+    if not (git or local):
+        fields["last_check_error"] = "缺少已安装源码来源，请先迁移该实例。"
+        return fields
+    data = InspectPluginSourceIn(
+        expected_deployment=node["deployment"],
+        expected_runner_id=node["runner_id"],
+        remote_node_id=remote_node_id,
+        device=device,
+        git_source=InspectGitSourceIn(
+            repo=git["repo"], ref=git["ref"], subdir=git["subdir"]
+        )
+        if git
+        else None,
+        local_source=LocalPluginLocationIn(path=local["path"]) if local else None,
+        offline_bundle=bool(local and local.get("offline_bundle_sha256")),
+    )
+    try:
+        snapshot = await _inspect_source(
+            data, db, requested_by_id="update-check", role="system"
+        )
+    except HTTPException as exc:
+        fields["last_check_error"] = str(exc.detail)
+        fields["offline"] = exc.status_code in (503, 504)
+        return fields
+    if snapshot.plugin_id != plugin_id:
+        fields["last_check_error"] = "源码中的插件标识与已安装实例不一致。"
+        return fields
+    fields.update(
+        last_successful_check_at=checked_at,
+        upstream_source_tier="third_party",
+        upstream_source_tree_sha256=snapshot.source_tree_sha256,
+        upstream_lockfile_sha256=snapshot.lockfile_sha256,
+        upstream_commit_sha=snapshot.git_source.commit_sha
+        if snapshot.git_source
+        else None,
+        upstream_git_source=snapshot.git_source.model_dump()
+        if snapshot.git_source
+        else None,
+        upstream_local_source=snapshot.local_source.model_dump(exclude_none=True)
+        if snapshot.local_source
+        else None,
+        upstream_version=snapshot.version,
+        upstream_permissions=snapshot.permissions,
+        upstream_models=snapshot.models,
+        upstream_device=device,
+        upstream_asset_manifest_sha256=snapshot.asset_manifest_sha256,
+    )
+    return fields
+
+
 async def _build_installation_update_evaluations(
     db: AsyncSession,
     *,
@@ -3159,7 +3363,16 @@ async def _build_installation_update_evaluations(
     check_started_at = utc_now_iso() if refresh_upstream else None
     catalog_error: str | None = None
     if refresh_upstream:
-        if sync_catalog:
+        tracked = (
+            state_store.read(str(installation_id)).get("tracked_source")
+            if installation_id
+            else None
+        )
+        if (
+            sync_catalog
+            and security_profile != "strict"
+            and (not tracked or tracked.get("source_tier") == "official")
+        ):
             try:
                 catalog = await sync_official_plugin_catalog()
             except (PluginCatalogSyncError, OSError, ValueError, RuntimeError) as exc:
@@ -3217,6 +3430,8 @@ async def _build_installation_update_evaluations(
         ssh_target = store.ssh_target_for_installation(inst_id_str)
         is_ssh_managed = ssh_target is not None or bool(saved.get("is_ssh_managed"))
         inst_device = str(inst.manifest.resource.device or "cpu").lower()
+        tracked_source = saved.get("tracked_source")
+        source_tier = (tracked_source or {}).get("source_tier", inst.source_tier)
         if check_started_at is not None:
             ssh_facts = None
             if is_ssh_managed:
@@ -3227,18 +3442,41 @@ async def _build_installation_update_evaluations(
                     ssh_facts.update(
                         {key: value for key, value in ssh_target.items() if value}
                     )
-            fields = await check_update_candidate(
-                catalog=catalog,
-                catalog_error=catalog_error,
-                plugin_id=plugin_id,
-                mode=inst.execution_mode,
-                device=inst_device,
-                node=owner_node,
-                ssh_facts=ssh_facts,
-                tracked_ref=saved.get("tracked_image_ref"),
-                checked_at=check_started_at,
-            )
+            if inst.execution_mode == "uv_venv" and source_tier != "official":
+                fields = await _check_tracked_source(
+                    db,
+                    source=tracked_source or {},
+                    plugin_id=plugin_id,
+                    device=inst_device,
+                    node=owner_node,
+                    remote=is_ssh_managed,
+                    ssh_target=ssh_target,
+                    checked_at=check_started_at,
+                )
+            else:
+                fields = await check_update_candidate(
+                    catalog=catalog,
+                    catalog_error=catalog_error,
+                    plugin_id=plugin_id,
+                    mode=inst.execution_mode,
+                    device=inst_device,
+                    node=owner_node,
+                    ssh_facts=ssh_facts,
+                    tracked_ref=saved.get("tracked_image_ref"),
+                    checked_at=check_started_at,
+                    tracked_source=tracked_source,
+                )
+            if inst.execution_mode == "uv_venv":
+                fields.update(
+                    tracked_source=tracked_source,
+                    installed_source_tree_sha256=saved.get(
+                        "installed_source_tree_sha256"
+                    ),
+                    installed_commit_sha=saved.get("installed_commit_sha"),
+                )
             saved = state_store.merge_check_state(inst_id_str, fields)
+            tracked_source = saved.get("tracked_source")
+            source_tier = (tracked_source or {}).get("source_tier", inst.source_tier)
 
         evidence = await topology.get_plugin_installation_evidence(inst.installation_id)
         running_version = inst.manifest.version
@@ -3290,18 +3528,21 @@ async def _build_installation_update_evaluations(
             policy=saved["policy"],
             installed_version=inst.manifest.version,
             installed_artifact=inst.manifest.artifact,
-            installed_package_sha256=saved.get("installed_package_sha256"),
+            tracked_source=tracked_source,
+            installed_source_tree_sha256=saved.get("installed_source_tree_sha256"),
+            installed_commit_sha=saved.get("installed_commit_sha"),
             running_version=running_version,
             running_artifact=running_artifact,
             upstream_version=saved.get("upstream_version"),
             upstream_artifact=saved.get("upstream_artifact"),
-            upstream_package_sha256=saved.get("upstream_package_sha256"),
+            upstream_source_tree_sha256=saved.get("upstream_source_tree_sha256"),
+            upstream_commit_sha=saved.get("upstream_commit_sha"),
             tracked_image_ref=saved.get("tracked_image_ref"),
             installed_content_hash=saved.get("installed_content_hash"),
             upstream_content_hash=saved.get("upstream_content_hash"),
             installed_permissions=list(inst.manifest.capabilities or []),
             upstream_permissions=saved.get("upstream_permissions"),
-            installed_source_tier=inst.source_tier,
+            installed_source_tier=source_tier,
             upstream_source_tier=saved.get("upstream_source_tier"),
             installed_models=[m.id for m in inst.manifest.models],
             upstream_models=saved.get("upstream_models"),
@@ -3330,7 +3571,13 @@ async def _build_installation_update_evaluations(
             supersedes_installation_id=saved.get("supersedes_installation_id"),
         )
         results.append(
-            PluginInstallationUpdateStatusOut.model_validate(evaluated.to_dict())
+            PluginInstallationUpdateStatusOut.model_validate(
+                {
+                    **evaluated.to_dict(),
+                    "candidate_git_source": saved.get("upstream_git_source"),
+                    "candidate_local_source": saved.get("upstream_local_source"),
+                }
+            )
         )
     return results
 
@@ -3561,7 +3808,28 @@ async def enqueue_plugin_installation_update_job(
         raise HTTPException(status_code=404, detail="未找到目标推理插件安装记录")
     ev = items[0]
 
-    if not ev.can_platform_update:
+    has_manual_uv_source = bool(
+        apply_in.candidate_local_source or apply_in.candidate_git_source
+    )
+    if apply_in.checked_at is not None:
+        if apply_in.checked_at != ev.last_checked_at:
+            raise HTTPException(409, "已检查的候选已变化，请重新检查。")
+        if has_manual_uv_source:
+            raise HTTPException(422, "不能覆盖已经检查的候选源码。")
+    if apply_in.migrate_legacy:
+        if (
+            ev.execution_mode != "uv_venv"
+            or ev.installed_source_tree_sha256
+            or trigger != "manual"
+        ):
+            raise HTTPException(409, "只有尚未迁移的受管 uv 实例可以执行迁移。")
+        if not has_manual_uv_source or not apply_in.approved_source_snapshot:
+            raise HTTPException(422, "迁移必须明确确认固定的目标源码。")
+    elif not ev.can_platform_update:
+        if ev.execution_mode == "uv_venv":
+            raise HTTPException(
+                422, "；".join(ev.blocked_reasons) or "请先迁移旧版 uv 实例。"
+            )
         raise HTTPException(
             status_code=422,
             detail={
@@ -3686,24 +3954,13 @@ async def enqueue_plugin_installation_update_job(
         raise HTTPException(status_code=409, detail="实例或候选已变化，请重新检查。")
 
     inst = inst_resp.installation
-    manual_path = apply_in.candidate_package_path
-    proof = saved_state.get("upstream_identity")
-    candidate_image = ev.candidate_artifact
-    if manual_path and inst.execution_mode == "uv_venv":
-        proof = None
     if (
         (
             apply_in.candidate_image is not None
-            and apply_in.candidate_image != candidate_image
+            and apply_in.candidate_image != ev.candidate_artifact
         )
-        or (manual_path and inst.execution_mode != "uv_venv")
-        or any(
-            value is not None and (not proof or value != proof.get(field))
-            for value, field in (
-                (apply_in.candidate_package_url, "expected_package_url"),
-                (apply_in.candidate_package_sha256, "expected_package_sha256"),
-            )
-        )
+        or (has_manual_uv_source and inst.execution_mode != "uv_venv")
+        or (apply_in.candidate_git_source and apply_in.candidate_local_source)
     ):
         raise HTTPException(
             status_code=422,
@@ -3712,13 +3969,32 @@ async def enqueue_plugin_installation_update_job(
                 "message": "提交的制品与已检查的候选不一致，请重新检查上游更新。",
             },
         )
-    if not manual_path and (
+    proof = None if has_manual_uv_source else saved_state.get("upstream_identity")
+    candidate_image = (
+        ev.candidate_artifact if inst.execution_mode == "container" else None
+    )
+    candidate_git = (
+        apply_in.candidate_git_source
+        if has_manual_uv_source
+        else ev.candidate_git_source
+    )
+    candidate_local = (
+        apply_in.candidate_local_source
+        if has_manual_uv_source
+        else ev.candidate_local_source
+    )
+    if not has_manual_uv_source and (
         ev.offline
         or ev.last_check_error
         or not ev.target_supported
-        or (inst.execution_mode == "container" and not candidate_image)
-        or (inst.execution_mode == "uv_venv" and not proof)
-        or (not proof and not saved_state.get("upstream_image_ref"))
+        or (
+            inst.execution_mode == "container"
+            and (
+                not candidate_image
+                or not (proof or saved_state.get("upstream_image_ref"))
+            )
+        )
+        or (inst.execution_mode == "uv_venv" and not (candidate_git or candidate_local))
     ):
         raise HTTPException(
             status_code=422,
@@ -3728,21 +4004,44 @@ async def enqueue_plugin_installation_update_job(
                 or "没有已验证的目标制品，请先检查上游更新。",
             },
         )
+    if inst.execution_mode == "uv_venv":
+        if security_profile == "strict" and candidate_git:
+            raise HTTPException(422, "严格安全档请使用受控源码目录或离线归档。")
+        if not proof:
+            if not has_manual_uv_source and not apply_in.checked_at:
+                raise HTTPException(409, "请确认最新检查得到的源码快照。")
+            if not apply_in.approved_source_snapshot:
+                raise HTTPException(422, "非官方源码快照需要管理员明确授权。")
     cand_expected_identity = proof or {
         "expected_plugin_ids": [inst.manifest.plugin_id],
         "expected_target_device": inst.manifest.resource.device,
         "expected_execution_mode": inst.execution_mode,
     }
+    if not proof and inst.execution_mode == "uv_venv" and not has_manual_uv_source:
+        lock_hash = saved_state.get("upstream_lockfile_sha256")
+        if not ev.upstream_source_tree_sha256 or not lock_hash:
+            raise HTTPException(
+                409, "已检查的候选缺少源码或锁文件摘要，请重新检查更新。"
+            )
+        cand_expected_identity["expected_source_tree_sha256"] = (
+            ev.upstream_source_tree_sha256
+        )
+        cand_expected_identity["expected_lockfile_sha256"] = lock_hash
     payload: dict[str, Any] = {
         "installation_id": inst_id_str,
         "expected_revision": inst_resp.installation.revision,
         "candidate_image": candidate_image,
-        "candidate_package_path": manual_path,
-        "candidate_package_url": cand_expected_identity.get("expected_package_url"),
-        "candidate_package_sha256": cand_expected_identity.get(
-            "expected_package_sha256"
-        ),
-        "candidate_version": None if manual_path else ev.upstream_available_version,
+        "candidate_git_source": candidate_git.model_dump() if candidate_git else None,
+        "candidate_local_source": candidate_local.model_dump(exclude_none=True)
+        if candidate_local
+        else None,
+        "migrate_legacy": apply_in.migrate_legacy,
+        "approved_source_snapshot": apply_in.approved_source_snapshot,
+        "source_tier": "official" if proof else "third_party",
+        "offline": security_profile == "strict",
+        "candidate_version": None
+        if has_manual_uv_source
+        else ev.upstream_available_version,
         "checked_at": ev.last_checked_at,
         "cutover_strategy": chosen_strategy,
         "candidate_host_port": cand_port,
@@ -3807,6 +4106,30 @@ async def enqueue_plugin_installation_update_job(
         payload["expected_host_key_fingerprint"] = paired_node["host_key_fingerprint"]
         if ssh_target is not None:
             payload["runtime_mode"] = ssh_target.get("runtime_mode")
+
+    if apply_in.candidate_git_source:
+        pinned = apply_in.candidate_git_source
+        snapshot = await _inspect_source(
+            InspectPluginSourceIn(
+                expected_deployment=owner_node["deployment"],
+                expected_runner_id=owner_node["runner_id"],
+                remote_node_id=payload.get("remote_node_id"),
+                device=inst.manifest.resource.device,
+                git_source=InspectGitSourceIn(**pinned.model_dump()),
+            ),
+            db,
+            requested_by_id=str(actor.id),
+            role=actor.role,
+        )
+        if (
+            snapshot.git_source != pinned
+            or snapshot.plugin_id != inst.manifest.plugin_id
+        ):
+            raise HTTPException(422, "候选源码的提交或插件标识与请求不一致。")
+        cand_expected_identity["expected_source_tree_sha256"] = (
+            snapshot.source_tree_sha256
+        )
+        cand_expected_identity["expected_lockfile_sha256"] = snapshot.lockfile_sha256
 
     try:
         job = store.reserve(
@@ -3882,6 +4205,24 @@ async def enqueue_plugin_installation_update_job(
 
     published = store.publish(job["id"])
     return PluginDeployJobOut.model_validate(published)
+
+
+@router.get("/updates/{installation_id}/bindings")
+async def get_plugin_installation_bindings(
+    installation_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> dict[str, list[str]]:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    topology = InferenceTopologyData(db)
+    item = await topology.get_plugin_installation(installation_id)
+    if item is None:
+        raise HTTPException(404, "未找到目标推理插件安装记录。")
+    pool = await topology.pool_for_registry(item.registry_id)
+    if pool is None:
+        raise HTTPException(409, "无法核实插件实例的项目绑定。")
+    return await plugin_cutover.project_bindings(db, pool.id)
 
 
 @router.post(
@@ -4137,9 +4478,16 @@ async def submit_plugin_deploy_job(
                 }
             )
             raise HTTPException(status_code=422, detail=detail) from None
+        strict = get_inference_security_profile() == "strict"
+        if strict and payload.get("git_source"):
+            raise HTTPException(422, "严格安全档请使用受控源码目录或离线归档。")
+        if (
+            data.action == "deploy_inference_uv"
+            or payload.get("runtime_mode") == "uv_venv"
+        ):
+            payload["offline"] = strict
         payload["auto_approve_official_assets"] = (
-            get_inference_security_profile() != "strict"
-            and payload["catalog_verified_official"]
+            not strict and payload["catalog_verified_official"]
         )
 
     if (

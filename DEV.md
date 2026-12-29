@@ -6,7 +6,7 @@
 
 - **本机无 Docker 直连（推荐主检出首次搭建）**：宿主机安装 PostgreSQL 16+、Redis 7+、S3 兼容服务（`rustfs` / `minio` / `seaweedfs`）、`ffmpeg`、`libvips` 与 Linux `bubblewrap`（也可免 `sudo` 通过 `pixi` + 静态 `rustfs` 装到 `~/.local/share/yoao-dev-infra/`），然后执行：
   - `pnpm setup:check` 检查宿主机依赖；
-  - `pnpm setup` 自动完成 `TrackEval` 子模块、`apps/api` 与 `packages/python-sdk` 虚拟环境（默认对齐 Python 3.12，从 PyPI 解析锁定的 `yoao-plugin-sdk`）、前端依赖与 `codegen`、`scripts/ops/yoao-init.py` 凭据初始化、本机 PG/Redis/S3 启动（对象存储环境变量统一使用 `S3_*` 前缀，见 [`.env.example`](.env.example)）、Alembic 迁移、6 个受限 PG 角色授权、幂等创建默认本地超级管理员（`admin` / `123456`，复用 `scripts.bootstrap_admin`，支持 `ADMIN_EMAIL`/`ADMIN_PASSWORD`/`ADMIN_NAME` 或 `--skip-admin`，与 `scripts/bootstrap_admin.py` 和 `scripts/seed.py` 兼容）及 `scripts/ops/yoao-host.py configure`；
+  - `pnpm setup` 自动完成 `TrackEval` 子模块、`apps/api` 与 `packages/python-sdk` 虚拟环境（默认对齐 Python 3.12，按 `uv.lock` 安装 `yoao-plugin-sdk`）、前端依赖与 `codegen`、`scripts/ops/yoao-init.py` 凭据初始化、本机 PG/Redis/S3 启动（对象存储环境变量统一使用 `S3_*` 前缀，见 [`.env.example`](.env.example)）、Alembic 迁移、6 个受限 PG 角色授权、幂等创建默认本地超级管理员（`admin` / `123456`，复用 `scripts.bootstrap_admin`，支持 `ADMIN_EMAIL`/`ADMIN_PASSWORD`/`ADMIN_NAME` 或 `--skip-admin`，与 `scripts/seed.py` 和 `scripts/bootstrap_admin.py` 兼容）及 `scripts/ops/yoao-host.py configure`；
   - `pnpm dev:up` / `pnpm dev:status` / `pnpm dev:logs <service>` / `pnpm dev:down` 管理宿主机 API、Celery Worker 与 Beat；另开终端运行 `pnpm dev:web`（端口被占用时可指定 `PORT=3002 pnpm dev:web`）。
 - **Docker Compose 开发模式**：运行 `pnpm setup:compose` 完成基础设施、凭据与受限角色初始化，再执行 `docker compose up -d --build --wait`（9 个 Celery/Beat 服务共享镜像 `${YOAO_API_IMAGE:-yoao-api:local}`；如需在容器内复用宿主机 SSH `known_hosts`，在 `.env` 设置 `SSH_KNOWN_HOSTS_FILE=~/.ssh/known_hosts`，默认以只读 `/dev/null` 拒绝未知主机）。也可按[本地冷启动](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-cold-start)手工操作。不要直接启动未授权的 worker。
 - **局域网工作台**：主检出的 systemd Web 服务在 3000 端口读取预编译资源。首次启动前或更新前端后运行 `pnpm --filter web build:lan`。需要热更新时可另用 `PORT=3001 pnpm dev:web`。
@@ -90,13 +90,26 @@ uv run --locked python -m app.cli.build_point_cloud_lod /data/frame.pcd \
 - 静态检查：`pnpm lint`、`pnpm format:check`。
 - Web：`pnpm test`、`pnpm typecheck`。首次直接运行类型检查前用 `pnpm codegen`；`pnpm dev:web` 与 `pnpm build:web` 启动前会按需生成。
 - 后端集成：`pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python -m pytest tests/...'`。将 `tests/...` 替换为本次要验证的文件。
-- SDK 分发测试在仓库根目录运行 `python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`。脚本构建当前 `yoao-sdk` 源码包与 wheel，并从 PyPI 安装 `packages/python-sdk/pyproject.toml` 锁定的 `yoao-plugin-sdk` 运行时完成发行物校验。独立工作树初始化通过 `uv sync --locked` 将 API 与 SDK 测试依赖同步到各自 `.venv`。
+- SDK 分发测试在仓库根目录运行 `python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`。脚本构建当前 `yoao-sdk` 源码包与 wheel，并安装 `packages/python-sdk/uv.lock` 锁定的 `yoao-plugin-sdk` 运行时完成发行物校验。独立工作树初始化通过 `uv sync --locked` 将 API 与 SDK 测试依赖同步到各自 `.venv`。
 - nuScenes 导出在 `apps/api` 运行 `uv run --locked python -m scripts.qualify_nuscenes_export`。此命令生成两个测试场景，使用导出包自带的脚本取回媒体，再由独立 Python 环境中的官方 devkit 核对帧链与点云坐标。
 - 浏览器 E2E：`pnpm dev:worktree -- exec --mode e2e -- pnpm test:e2e`。专项入口见 [Playwright 运行说明](apps/web/e2e/README.md)。
 - 契约：API 变更运行 `pnpm openapi:export` 和 `pnpm codegen`，提交受跟踪快照。数据库变更按 [Alembic 迁移指南](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/add-migration)执行。
 - 文档：产品与开发文档站已迁移至独立仓库 `YOAO-Labs/YOAO-Docs`（[在线文档](https://yoao-labs.github.io/YOAO-Docs/)）；本仓库保留 `README.md`、`DEV.md`、`docs/adr/`、`docs/plans/`、`CHANGELOG.md` 与 `ROADMAP/`，可用 `node scripts/checks/check-dead-links.mjs docs` 检查仓内链接。
 
 测试隔离、模块定向用例及证据要求见[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
+
+## SDK 发布与依赖升级
+
+在 `YOAO` 仓的 Actions 中选择 **SDK rollout**。默认 `preview` 从当前提交和配套仓库构建 wheel，在临时工作区重算锁、检查插件目录并执行离线安装。不发布、不提交临时锁。跨仓联测可以指定配套 PR 的完整提交 SHA：
+
+```bash
+gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode=preview \
+  -f plugin_sha="$PLUGIN_SDK_SHA" -f plugins_sha="$PLUGINS_SHA"
+```
+
+`publish` 和 `refresh` 只能从 `dev` 手动运行，使用配套仓库的 `main`。前者依次调用两个仓库现有的 OIDC 发布流程，后者只接收已经发布的制品。两个模式都会校验正式制品并为有变化的下游仓库开 PR，不自动合并。应用候选验证要求 `packages/python-sdk/uv.lock` 已切换到 PyPI 正式 wheel。
+
+使用前配置受保护的 `sdk-rollout` 环境、GitHub App 和各发布环境。权限、重跑及只更新依赖的操作见[发布指南](https://yoao-labs.github.io/YOAO-Docs/dev/release#sdk-rollout)。
 
 ## PR 检查
 
