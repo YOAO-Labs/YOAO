@@ -77,7 +77,7 @@ from app.services.labeling_write_guard import lock_labeling_write
 from app.services.secondary_inference_result import (
     SecondaryInferenceResult,
 )
-from yoao_inference_contract.execution import thaw_json
+from yoao.contracts.inference.execution import thaw_json
 from app.services.raster_mask_storage import (
     _VerifiedMaskContent,
     RasterMaskContractError,

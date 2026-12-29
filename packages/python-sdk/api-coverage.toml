@@ -905,3 +905,5 @@ watched_tags = ["*"]
 "POST /api/v1/admin/remote-nodes/{node_id}/mark-cleaned" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/remote-nodes/{node_id}/re-pair" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/remote-nodes/{node_id}/unpair" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/projects/{project_id}/plugin-ui/panels" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}" = { status = "uncovered", reason = "not-implemented" }

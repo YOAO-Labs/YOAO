@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 from app.config import settings
 from app.services.inference_topology_data import InferenceTopologyData
 from app.schemas.ml_routing import (

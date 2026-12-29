@@ -39,12 +39,12 @@ from yoao._plugin_docker import (
 from yoao._plugin_receipt import ReceiptStore, _check_private, atomic_write_private
 from yoao.container_runtime import ContainerRuntimePort
 from yoao.errors import SDKError, APIStatusError, InstallError
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     atomic_create_private,
     ensure_private_dir,
     read_private_bytes,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
     PluginActivateRequest,
     PluginInstallationResponse,
@@ -56,7 +56,7 @@ from yoao_inference_contract.plugin import (
     PluginResourceBinding,
     validate_oci_digest_reference,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalUpdate,
     PluginAssetDescriptor,
     PluginSelectionKey,
@@ -716,7 +716,7 @@ class LocalPluginDeployment:
     @staticmethod
     def _lifecycle_validators():
         try:
-            from yoao_lifecycle_contract import (
+            from yoao.contracts.lifecycle import (
                 validate_managed_lifecycle_evidence,
             )
         except ModuleNotFoundError as exc:

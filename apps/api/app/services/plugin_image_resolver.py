@@ -412,6 +412,7 @@ def extract_plugin_metadata_from_labels(
         "asset_manifest_sha256": str(asset_sha).strip()
         if isinstance(asset_sha, str) and asset_sha.strip()
         else None,
+        "ui": manifest.get("ui") if isinstance(manifest.get("ui"), dict) else None,
     }
 
 
@@ -1095,7 +1096,7 @@ class _OfficialRelease:
         proof["permissions"] = sorted(
             set(capabilities).union(oci.get("permissions") or [])
         )
-        for field in ("models", "asset_manifest_sha256"):
+        for field in ("models", "asset_manifest_sha256", "ui"):
             if oci.get(field) is not None:
                 proof[field] = oci[field]
         return proof

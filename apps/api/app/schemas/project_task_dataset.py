@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from yoao_task_contract import VisualTask
+from yoao.contracts.task import VisualTask
 from pydantic import BaseModel, Field
 
 from app.schemas.training_dataset import TrainingDatasetSummary

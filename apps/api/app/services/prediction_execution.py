@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 
 from app.services.training_dataset_bridge import content_digest
 

@@ -269,6 +269,7 @@ async def check_update_candidate(
                     upstream_asset_manifest_sha256=resolved.get(
                         "asset_manifest_sha256"
                     ),
+                    upstream_ui=resolved.get("ui"),
                 )
             else:
                 if mode == "container" and (
@@ -318,6 +319,12 @@ async def check_update_candidate(
                     ),
                     upstream_device=proof["expected_target_device"],
                     upstream_asset_manifest_sha256=proof.get("asset_manifest_sha256"),
+                    upstream_ui=proof.get("ui")
+                    or (
+                        entry.manifest.get("ui")
+                        if isinstance(getattr(entry, "manifest", None), Mapping)
+                        else None
+                    ),
                     supported_targets=proof["supported_targets"],
                 )
     except TargetUnsupportedImageError as exc:

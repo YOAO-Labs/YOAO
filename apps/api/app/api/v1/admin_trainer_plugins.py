@@ -11,7 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import validate_oci_digest_reference
+from yoao.contracts.inference.plugin import validate_oci_digest_reference
 
 from app.config import settings
 from app.db.enums import UserRole

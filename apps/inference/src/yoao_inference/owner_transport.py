@@ -17,20 +17,21 @@ from typing import Any, Literal
 
 
 import httpx
-from yoao_inference_contract.backend_control import BackendControlRequest
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_control import BackendControlRequest
+from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointAuthority,
     BackendEndpointBinding,
 )
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     FrozenModelOperation,
     ModelExecutionRouteBinding,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     plugin_asset_reason,
     plugin_requires_asset_approval,
 )
-from yoao_inference_contract.routing import (
+from yoao.contracts.plugin.ui import validate_plugin_ui_identifier
+from yoao.contracts.inference.routing import (
     RoutingAttemptView,
     RoutingBeginControlResult,
     RoutingBeginResult,
@@ -40,7 +41,7 @@ from yoao_inference_contract.routing import (
     RoutingUnavailable,
     make_routing_command,
 )
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     DrainTransitionResponse,
     LifecycleModeRequest,
     LifecycleModeResponse,
@@ -90,6 +91,7 @@ _BACKEND_CONTROL_PURPOSES = {
     "managed_evaluation_receipt": "backend_read",
     "managed_evaluation_seal": "execution",
     "versions": "backend_read",
+    "plugin_ui_rpc": "backend_read",
 }
 _BACKEND_CONTROL_READS = frozenset(
     {
@@ -101,6 +103,7 @@ _BACKEND_CONTROL_READS = frozenset(
         "managed_evaluation_profile",
         "managed_evaluation_receipt",
         "versions",
+        "plugin_ui_rpc",
     }
 )
 _BACKEND_CONTROL_MUTATIONS = frozenset(
@@ -667,6 +670,13 @@ def _backend_control_target(
         return "POST", "/managed-models", None
     if operation == "managed_evaluation_seal":
         return "POST", "/managed-evaluation/seal", None
+    if operation == "plugin_ui_rpc":
+        raw_method = body.get("method")
+        try:
+            method = validate_plugin_ui_identifier(raw_method, label="method")
+        except ValueError:
+            raise RoutingUnavailable() from None
+        return "POST", f"/plugin-rpc/{method}", None
     raise RoutingUnavailable()
 
 
@@ -755,7 +765,11 @@ class RoutingBackendControlRequestContextFactory:
                 )
                 or (
                     request.operation
-                    in {"warmup", "install_trained_model", "managed_evaluation_seal"}
+                    in {
+                        "warmup",
+                        "install_trained_model",
+                        "managed_evaluation_seal",
+                    }
                     and binding.kind != "scope"
                 )
             ):

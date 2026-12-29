@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import {
   adminPluginDeploymentsApi,
   type PluginInstallationUpdateStatusOut,
+  type PluginUiApprovalDiffOut,
   type PluginUpdateApplyIn,
   type PluginUpdateLastResultOut,
   type PluginUpdatePolicy,
@@ -143,6 +144,170 @@ function SourceUpdateDetails({ status }: { status: PluginInstallationUpdateStatu
       )}
       {status.update_available && !hasCheckedSource(status) && (
         <span className="text-status-caution">候选源码尚未核实，请重新检查上游更新。</span>
+      )}
+    </div>
+  );
+}
+
+function UiApprovalDiffDetails({ diff }: { diff: PluginUiApprovalDiffOut }) {
+  if (!diff.has_changes) return null;
+  return (
+    <div
+      data-testid="plugin-ui-approval-diff"
+      className="flex flex-col gap-2 border-t border-border pt-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-foreground">工作台面板与 RPC 授权差异</span>
+        {!diff.compatible ? (
+          <Badge variant="warning">存在不兼容声明</Badge>
+        ) : diff.permissions_expanded ? (
+          <Badge variant="warning">权限范围扩大，需重新核准</Badge>
+        ) : (
+          <Badge variant="default">仅文案或兼容变更</Badge>
+        )}
+      </div>
+
+      {diff.missing_capabilities.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-status-danger"
+        >
+          缺少宿主能力：
+          <span className="font-mono">{diff.missing_capabilities.join(", ")}</span>
+        </div>
+      )}
+
+      {diff.panels_added.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-status-caution">新增面板</span>
+          <ul className="m-0 list-disc pl-4 text-muted-foreground">
+            {diff.panels_added.map((panel) => (
+              <li key={panel.id}>
+                <span className="font-mono text-foreground">{panel.id}</span>
+                {panel.title ? `（${panel.title}）` : ""} · 上下文{" "}
+                <span className="font-mono">{panel.contexts.join(", ")}</span> · 方法{" "}
+                <span className="font-mono">{panel.methods.join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {diff.panels_removed.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-muted-foreground">移除面板</span>
+          <ul className="m-0 list-disc pl-4 text-muted-foreground">
+            {diff.panels_removed.map((panel) => (
+              <li key={panel.id}>
+                <span className="font-mono text-foreground">{panel.id}</span>
+                {panel.title ? `（${panel.title}）` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {diff.panels_changed.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-foreground">变更面板</span>
+          <ul className="m-0 list-disc pl-4 text-muted-foreground">
+            {diff.panels_changed.map((panel) => (
+              <li key={panel.id}>
+                <span className="font-mono text-foreground">{panel.id}</span>
+                {panel.old_title !== panel.new_title
+                  ? `（标题：${panel.old_title} → ${panel.new_title}）`
+                  : ""}
+                {panel.contexts_added.length > 0 && (
+                  <span className="text-status-caution">
+                    {" "}
+                    · 新增上下文{" "}
+                    <span className="font-mono">{panel.contexts_added.join(", ")}</span>
+                  </span>
+                )}
+                {panel.contexts_removed.length > 0 && (
+                  <span>
+                    {" "}
+                    · 移除上下文{" "}
+                    <span className="font-mono">{panel.contexts_removed.join(", ")}</span>
+                  </span>
+                )}
+                {panel.methods_added.length > 0 && (
+                  <span className="text-status-caution">
+                    {" "}
+                    · 新增方法 <span className="font-mono">{panel.methods_added.join(", ")}</span>
+                  </span>
+                )}
+                {panel.methods_removed.length > 0 && (
+                  <span>
+                    {" "}
+                    · 移除方法 <span className="font-mono">{panel.methods_removed.join(", ")}</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {diff.methods_added.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-status-caution">新增 RPC 方法</span>
+          <ul className="m-0 list-disc pl-4 text-muted-foreground">
+            {diff.methods_added.map((method) => (
+              <li key={method.name}>
+                <span className="font-mono text-foreground">{method.name}</span> ·{" "}
+                {method.read_only ? "只读" : "写意图"} · 输出{" "}
+                <span className="font-mono">{method.output_kind || "ui_view"}</span>
+                {method.input_fields.length > 0 && (
+                  <>
+                    {" "}
+                    · 输入字段 <span className="font-mono">{method.input_fields.join(", ")}</span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {diff.methods_removed.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-muted-foreground">移除 RPC 方法</span>
+          <ul className="m-0 list-disc pl-4 text-muted-foreground">
+            {diff.methods_removed.map((method) => (
+              <li key={method.name}>
+                <span className="font-mono text-foreground">{method.name}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {diff.methods_changed.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-foreground">变更 RPC 方法</span>
+          <ul className="m-0 list-disc pl-4 text-muted-foreground">
+            {diff.methods_changed.map((method) => (
+              <li key={method.name}>
+                <span className="font-mono text-foreground">{method.name}</span>
+                {method.input_scope_expanded && (
+                  <span className="text-status-caution">
+                    {" "}
+                    · 输入范围扩大（
+                    <span className="font-mono">{method.new_input_fields.join(", ") || "-"}</span>）
+                  </span>
+                )}
+                {method.old_timeout_ms !== method.new_timeout_ms && (
+                  <span>
+                    {" "}
+                    · 超时 <span className="font-mono">{method.old_timeout_ms}ms</span> →{" "}
+                    <span className="font-mono">{method.new_timeout_ms}ms</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
@@ -657,6 +822,8 @@ function InstallationUpdates({
           </details>
 
           {uv && <SourceUpdateDetails status={status} />}
+
+          {status.ui_approval_diff && <UiApprovalDiffDetails diff={status.ui_approval_diff} />}
 
           {(status.offline || status.last_check_error || (!uv && status.candidate_artifact)) && (
             <div className="flex flex-col gap-1 text-xs text-muted-foreground">

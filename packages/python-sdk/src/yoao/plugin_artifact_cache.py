@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 import httpx
 
 try:
-    from yoao_inference_contract.os_primitives import exclusive_file_lock
+    from yoao.contracts.inference.os_primitives import exclusive_file_lock
 except ImportError:  # pragma: no cover - standalone remote SSH execution without SDK
     import fcntl as _fcntl
 

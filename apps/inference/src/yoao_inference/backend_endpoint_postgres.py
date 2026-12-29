@@ -8,7 +8,7 @@ import logging
 import math
 from uuid import UUID
 
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointAuthority,
     BackendEndpointPurpose,
     backend_endpoint_policy_ready,
@@ -84,6 +84,8 @@ class BackendEndpointPostgresData:
         self.purpose = purpose
         self.connect_timeout = connect
         self.command_timeout = command
+        self._pools: dict[asyncio.AbstractEventLoop, object] = {}
+        self._pool_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
 
     async def _close(self, connection, *, primary_failure: bool) -> None:
         try:
@@ -171,6 +173,71 @@ class BackendEndpointPostgresData:
             return False
         return True
 
+    async def _verify_connection(self, connection) -> None:
+        from yoao_server_core.pg_role_guard import (
+            FunctionRoleUnavailable,
+            verify_function_only_role,
+        )
+
+        try:
+            await verify_function_only_role(
+                connection,
+                schema=_SCHEMA,
+                functions=_function_set(self.purpose),
+                role=await connection.fetchval("SELECT session_user"),
+            )
+            policy = await connection.fetchval(_POLICY_SQL)
+            if not backend_endpoint_policy_ready(policy):
+                raise BackendEndpointUnavailable()
+        except BackendEndpointUnavailable:
+            raise
+        except (FunctionRoleUnavailable, ValueError, TypeError):
+            raise BackendEndpointUnavailable() from None
+
+    async def _pool_for_loop(self):
+        try:
+            import asyncpg
+        except ImportError:
+            raise BackendEndpointUnavailable() from None
+        loop = asyncio.get_running_loop()
+        pool = self._pools.get(loop)
+        if pool is not None:
+            return pool, asyncpg
+        lock = self._pool_locks.setdefault(loop, asyncio.Lock())
+        async with lock:
+            pool = self._pools.get(loop)
+            if pool is not None:
+                return pool, asyncpg
+            for stale_loop in [lp for lp in self._pools if lp.is_closed()]:
+                self._pools.pop(stale_loop, None)
+                self._pool_locks.pop(stale_loop, None)
+            try:
+                pool = await asyncpg.create_pool(
+                    self.dsn,
+                    min_size=1,
+                    max_size=8,
+                    timeout=self.connect_timeout,
+                    command_timeout=self.command_timeout,
+                    server_settings={
+                        "application_name": "yoao-inference-backend-endpoint",
+                        "default_transaction_read_only": "on",
+                    },
+                    init=self._verify_connection,
+                )
+            except BackendEndpointUnavailable:
+                raise
+            except (
+                asyncpg.PostgresError,
+                asyncpg.InterfaceError,
+                OSError,
+                TimeoutError,
+                ValueError,
+                TypeError,
+            ):
+                raise BackendEndpointUnavailable() from None
+            self._pools[loop] = pool
+            return pool, asyncpg
+
     async def open_subject(
         self,
         subject: str,
@@ -215,17 +282,16 @@ class BackendEndpointPostgresData:
                 separators=(",", ":"),
             )
         )
-        connection, asyncpg = await self._open_verified()
-        primary_failure = False
+        pool, asyncpg = await self._pool_for_loop()
         try:
-            value = await connection.fetchval(
-                statement, subject, registry_id, request_id, authority_json
-            )
+            async with pool.acquire(timeout=self.connect_timeout) as connection:
+                value = await connection.fetchval(
+                    statement, subject, registry_id, request_id, authority_json
+                )
             if type(value) is not str:
                 raise BackendEndpointUnavailable()
             return value
         except BackendEndpointUnavailable:
-            primary_failure = True
             raise
         except (
             asyncpg.PostgresError,
@@ -235,16 +301,20 @@ class BackendEndpointPostgresData:
             ValueError,
             TypeError,
         ):
-            primary_failure = True
             raise BackendEndpointUnavailable() from None
-        except BaseException:
-            primary_failure = True
-            raise
-        finally:
-            await self._close(connection, primary_failure=primary_failure)
 
     async def close(self) -> None:
-        """The owner provider keeps no connection between operations."""
+        pools = list(self._pools.values())
+        self._pools.clear()
+        self._pool_locks.clear()
+        for pool in pools:
+            try:
+                await asyncio.wait_for(pool.close(), timeout=2.0)
+            except Exception:
+                try:
+                    pool.terminate()
+                except BaseException:
+                    pass
 
 
 __all__ = ["BackendEndpointPostgresData"]

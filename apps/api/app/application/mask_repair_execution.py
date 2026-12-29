@@ -14,12 +14,12 @@ from yoao_inference.gpu.contracts import (
     gpu_arbiter_failure_record,
 )
 from app.modules.labeling.video_control_contract import MarkEnqueued, ReadWorkerJob
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     FrozenModelOperation,
     ModelExecutionError,
     thaw_json,
 )
-from yoao_protocol_v2 import MAX_MASK_RESPONSE_BYTES
+from yoao.contracts.protocol_v2 import MAX_MASK_RESPONSE_BYTES
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

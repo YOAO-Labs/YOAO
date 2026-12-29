@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     acquire_file_lock,
     terminate_process_group,
 )
@@ -23,7 +23,7 @@ from typing import Any
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.paths import (
+from yoao.contracts.inference.paths import (
     DEFAULT_TRAINING_STATE_ROOT,
     REMOTE_DATA_REL,
     YoaoPaths,

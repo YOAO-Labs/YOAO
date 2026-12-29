@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from yoao_task_contract import Task as VisualTaskName
+from yoao.contracts.task import Task as VisualTaskName
 
 import json
 from datetime import datetime

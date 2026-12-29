@@ -1403,7 +1403,7 @@ def test_local_uv_update_checks_target_then_switches_to_approved_snapshot(
         "ensure_isolated_venv",
         lambda venv_dir, *_a, **_kw: (venv_dir / "bin" / "python", True),
     )
-    from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+    from yoao.contracts.inference.plugin import PluginProcessLaunchReceipt
 
     monkeypatch.setattr(
         plugin_uv_mod,

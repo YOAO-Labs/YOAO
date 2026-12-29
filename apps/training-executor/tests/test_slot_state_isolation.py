@@ -82,7 +82,7 @@ def test_live_slot_switches_authenticated_claims_and_lease_renewals_to_new_chann
     def set_url(address):
         content = f"TRAINING_API_URL={address}/api/v1/internal/training\n"
         if os.name == "nt":
-            from yoao_inference_contract import os_primitives
+            from yoao.contracts.inference import os_primitives
 
             os_primitives.atomic_write_text(env_file, content, private=True)
         else:

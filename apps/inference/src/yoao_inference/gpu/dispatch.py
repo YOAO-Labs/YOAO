@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
 import structlog
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     AdmissionTokenClaims,
     BackendResidency,

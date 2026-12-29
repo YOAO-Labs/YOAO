@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import replace
 
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     DispatchBoundary,
     FrozenModelOperation,
     ModelExecutionError,
@@ -17,12 +17,12 @@ from yoao_inference_contract.execution import (
     freeze_json,
     thaw_json,
 )
-from yoao_inference_contract.execution_client import ModelExecutionHttpClient
-from yoao_inference_contract.routing import (
+from yoao.contracts.inference.execution_client import ModelExecutionHttpClient
+from yoao.contracts.inference.routing import (
     RoutingPredictionExecutionProof,
     RoutingScopeView,
 )
-from yoao_inference_contract.plugin import plugin_is_active
+from yoao.contracts.inference.plugin import plugin_is_active
 from app.modules.workspace.config import secret_source
 
 from app.config import settings
@@ -186,7 +186,7 @@ class _ModelExecutionGateway(ModelExecutionPort):
                 )
                 approved_registry_ids = None
                 if reference is None:
-                    from yoao_inference_contract.plugin_assets import (
+                    from yoao.contracts.inference.plugin_assets import (
                         resolve_plugin_selection,
                     )
                     from app.services.model_catalog import (

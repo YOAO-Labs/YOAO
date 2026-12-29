@@ -14,14 +14,14 @@ from yoao_inference.backend_endpoint import (
     BackendEndpointManager,
     BackendEndpointUnavailable,
 )
-from yoao_inference_contract.client import BackendHealthObservationHttpClient
-from yoao_inference_contract.health_observation import (
+from yoao.contracts.inference.client import BackendHealthObservationHttpClient
+from yoao.contracts.inference.health_observation import (
     BackendHealthObservationInvalidRequest,
     BackendHealthObservationUnavailable,
     decode_health_observation_reply,
     make_health_observation_request,
 )
-from yoao_inference_contract.health_observation_outcome import (
+from yoao.contracts.inference.health_observation_outcome import (
     decode_health_observation_outcome,
 )
 from app.modules.workspace.config import secret_source

@@ -30,7 +30,7 @@ from yoao_inference.gpu.ledger import (
     GPUProofResetContext,
     GPUReconcileResult,
 )
-from yoao_inference_contract.gpu import GPUAuthorityUnavailable
+from yoao.contracts.inference.gpu import GPUAuthorityUnavailable
 from yoao_inference.gpu.policy import _HEALTH_EVIDENCE_MAX_AGE
 from yoao_inference.gpu.proofs import (
     GPUProofFence,

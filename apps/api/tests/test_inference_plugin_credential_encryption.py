@@ -23,15 +23,15 @@ from yoao_inference.plugin_credential_crypto import (
     resolve_endpoint_auth_token,
     resolve_runtime_inference_plugin_key,
 )
-from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.backend_control import BackendRequestOnlyEndpoint
+from yoao.contracts.inference.master_key import (
     INFERENCE_KEY_FILE_ENV_VAR,
     derive_fernet_key,
     generate_master_key,
     materialize_role_credentials,
     resolve_master_key_bytes,
 )
-from yoao_inference_contract.plugin import PluginInstallationResponse
+from yoao.contracts.inference.plugin import PluginInstallationResponse
 
 
 def test_encrypt_decrypt_roundtrip_and_versioned_prefix() -> None:

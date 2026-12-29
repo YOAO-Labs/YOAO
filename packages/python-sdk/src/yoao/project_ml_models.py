@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from yoao.models import MLBackend, _SDKModel
-from yoao_inference_contract.ui_modes import (
+from yoao.contracts.inference.ui_modes import (
     HostToolIconV1 as HostToolIconV1,
     InferenceUiModeIconV1 as InferenceUiModeIconV1,
     InferenceUiModeV1 as InferenceUiModeV1,

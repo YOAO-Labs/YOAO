@@ -7,7 +7,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.master_key import (
     MASTER_KEY_ENV_VAR,
     MASTER_KEY_FILE_ENV_VAR,
     NOTIFICATION_KEY_FILE_ENV_VAR,
@@ -24,7 +24,7 @@ from yoao_inference_contract.master_key import (
     resolve_master_key_bytes,
 )
 
-from yoao_inference_contract.paths import YoaoPaths
+from yoao.contracts.inference.paths import YoaoPaths
 
 from app.config import settings
 

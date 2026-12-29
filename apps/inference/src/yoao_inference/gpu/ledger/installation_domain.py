@@ -11,7 +11,7 @@ from yoao_inference.gpu.proofs import (
     _gpu_domain_members,
     _lock_gpu_resource_proof_domain,
 )
-from yoao_inference_contract.gpu import GPUAuthorityUnavailable
+from yoao.contracts.inference.gpu import GPUAuthorityUnavailable
 
 
 async def ensure_installation_domain(

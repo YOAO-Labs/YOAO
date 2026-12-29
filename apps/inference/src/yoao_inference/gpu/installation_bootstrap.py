@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pydantic import ValidationError
 
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     BackendResidency,
     AdmissionScope,
     AdmissionTokenClaims,

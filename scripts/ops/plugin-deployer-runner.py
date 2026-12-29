@@ -42,7 +42,7 @@ from yoao_runtime_config import (
 
 bootstrap_runner_imports(Path(__file__))
 
-from yoao_inference_contract import os_primitives  # noqa: E402
+from yoao.contracts.inference import os_primitives  # noqa: E402
 
 if TYPE_CHECKING:
     from plugin_data_channel import RestrictedSshChannelSession
@@ -4342,7 +4342,7 @@ class PluginDeployerRunner:
         previous: Any = None,
     ) -> tuple[dict[str, Any], bool]:
         from yoao.plugin_deployment import inspect_image as inspect_plugin_image
-        from yoao_inference_contract.plugin import PluginManifest
+        from yoao.contracts.inference.plugin import PluginManifest
 
         runtime = self._runtime()
         reporter.event("pulling", f"正在校验本地缓存或拉取不可变镜像：{image}")
@@ -4637,7 +4637,7 @@ class PluginDeployerRunner:
         inst: Any,
         reporter: _JobProgressReporter,
     ) -> bool:
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAsset,
             PluginAssetDescriptor,
             PluginAssetSelection,
@@ -5092,7 +5092,7 @@ class PluginDeployerRunner:
             stop_uv_plugin_process,
         )
         from yoao.plugin_artifact_cache import ArtifactCacheError, TargetMachineSpec
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginResourceBinding,
             PreparePluginInstallation,
@@ -5471,7 +5471,7 @@ class PluginDeployerRunner:
         offline: bool = False,
     ) -> dict[str, Any]:
         from yoao.plugin_artifact_cache import WeightArtifactSpec
-        from yoao_inference_contract.plugin_assets import PluginWeightRequest
+        from yoao.contracts.inference.plugin_assets import PluginWeightRequest
 
         payload = job["payload"]
         inst_id = str(inst.installation_id)
@@ -5564,7 +5564,7 @@ class PluginDeployerRunner:
         expected_launch_identity: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         from yoao._plugin_uv import spawn_uv_plugin_process, stop_uv_plugin_process
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginResourceBinding,
         )
@@ -5784,7 +5784,7 @@ class PluginDeployerRunner:
         expected_launch_identity: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         from yoao._plugin_uv import stop_uv_plugin_process, uv_process_group_exited
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginProcessExit,
             PluginProcessLaunchReceipt,
         )
@@ -6081,7 +6081,7 @@ class PluginDeployerRunner:
     def _recover_inference_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
-        from yoao_inference_contract.plugin import PluginOfflineContainerTermination
+        from yoao.contracts.inference.plugin import PluginOfflineContainerTermination
 
         payload = job["payload"]
         inst_id = str(payload["installation_id"])
@@ -6828,8 +6828,8 @@ class PluginDeployerRunner:
         remote_sha256: str | None = None,
     ) -> Any | None:
         """Load and strictly verify a reusable SSH CUDA qualification report when identity still matches."""
-        from yoao_inference_contract.plugin import PluginLifecycleQualification
-        from yoao_lifecycle_contract import validate_managed_lifecycle_evidence
+        from yoao.contracts.inference.plugin import PluginLifecycleQualification
+        from yoao.contracts.lifecycle import validate_managed_lifecycle_evidence
 
         report: dict[str, Any] | None = None
         expected_sha: str | None = None
@@ -6949,7 +6949,7 @@ class PluginDeployerRunner:
         set_approval = getattr(self.api_client.plugins, "set_asset_approval", None)
         if not callable(set_approval) or not container_id or not image_id:
             return False
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAssetApprovalUpdate,
             PluginSelectionKey,
         )
@@ -6996,7 +6996,7 @@ class PluginDeployerRunner:
         reporter: _JobProgressReporter,
     ) -> Any:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import PluginLifecycleQualification
+        from yoao.contracts.inference.plugin import PluginLifecycleQualification
 
         if not qualification_command:
             raise DeployerRunnerError(
@@ -7122,7 +7122,7 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginLaunchReceipt,
             PluginProcessLaunchReceipt,
@@ -7856,7 +7856,7 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginLaunchReceipt,
             PluginProcessLaunchReceipt,
@@ -10188,7 +10188,7 @@ class PluginDeployerRunner:
     ) -> dict[str, Any]:
         from yoao._plugin_uv import prepare_uv_package_weights, spawn_uv_plugin_process
         from yoao.plugin_artifact_cache import ArtifactCacheError, TargetMachineSpec
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginResourceBinding,
             PreparePluginInstallation,
@@ -10592,7 +10592,7 @@ class PluginDeployerRunner:
             return False
         if not all(key.model_id in cand_model_ids for key in decision.approved):
             return False
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAssetApprovalUpdate,
             PluginAssetDescriptor,
         )
@@ -10803,7 +10803,7 @@ class PluginDeployerRunner:
         reporter: _JobProgressReporter,
     ) -> dict[str, Any]:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginLaunchReceipt,
             PluginProcessLaunchReceipt,
@@ -12711,7 +12711,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     from yoao_host import read_paired_deployer_node, verify_plugin_deployer_preflight
-    from yoao_inference_contract.paths import YoaoPaths
+    from yoao.contracts.inference.paths import YoaoPaths
 
     paths = YoaoPaths.default()
     args.state_root = Path(

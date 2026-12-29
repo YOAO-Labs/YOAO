@@ -14,8 +14,8 @@ from yoao._plugin_docker import ContainerConfig, InspectedPluginImage
 from yoao.container_runtime import ContainerInspection, ContainerStateInfo
 from yoao.errors import SDKError
 from yoao.plugin_deployment import LocalPluginDeployment
-from yoao_inference_contract.os_primitives import atomic_write_text, ensure_private_dir
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.os_primitives import atomic_write_text, ensure_private_dir
+from yoao.contracts.inference.plugin import (
     PluginInstallationResponse,
     PluginLaunchReceipt,
     PluginManifest,

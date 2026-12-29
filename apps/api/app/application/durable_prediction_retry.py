@@ -41,7 +41,7 @@ from app.services.raster_mask_contract import RasterMaskContractError
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 from yoao_inference.execution_pipeline import execute_task_pipeline
 
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ModelExecutionError,
     freeze_json,
     thaw_json,

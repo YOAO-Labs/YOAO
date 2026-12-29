@@ -30,16 +30,20 @@ from yoao.container_runtime import (
     OneShotContainerSpec,
 )
 from yoao.errors import SDKError
-from yoao_inference_contract.plugin import (
-    MAX_PLUGIN_ICON_BYTES,
-    PLUGIN_ICON_OCI_LABEL,
-    PLUGIN_MANIFEST_OCI_LABEL,
+from yoao.contracts.inference.plugin import (
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
     PluginManifest,
     parse_oci_plugin_manifest,
     parse_oci_qualification_command,
-    validate_oci_digest_reference,
     validate_oci_qualification_command,
+)
+from yoao.contracts.plugin.assets import (
+    MAX_PLUGIN_ICON_BYTES,
+    PLUGIN_ICON_OCI_LABEL,
+)
+from yoao.contracts.plugin.manifest import (
+    PLUGIN_MANIFEST_OCI_LABEL,
+    validate_oci_digest_reference,
 )
 
 PLUGIN_PREPARE_ASSETS_COMMAND_OCI_LABEL = "io.yoao.plugin.prepare-assets-command"
@@ -309,7 +313,7 @@ class Docker:
 
     @staticmethod
     def _user() -> str:
-        from yoao_inference_contract.os_primitives import (
+        from yoao.contracts.inference.os_primitives import (
             current_uid_gid_spec,
             is_unix_root,
         )

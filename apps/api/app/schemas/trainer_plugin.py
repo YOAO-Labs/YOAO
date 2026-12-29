@@ -7,11 +7,11 @@ from typing import Any, Literal
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
-from yoao_training_contract.trainer_plugin import (
+from yoao.contracts.training.trainer_plugin import (
     SHA256_PATTERN,
     TrainerCapabilitiesV1,
 )
-from yoao_inference_contract.plugin import validate_hosted_plugin_icon_url
+from yoao.contracts.inference.plugin import validate_hosted_plugin_icon_url
 
 TrainerPluginStatus = Literal[
     "registered", "qualified", "enabled", "disabled", "retired"

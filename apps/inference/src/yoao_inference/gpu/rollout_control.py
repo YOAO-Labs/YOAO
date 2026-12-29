@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 import uuid
 
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     AdmissionTokenClaims,
     LifecycleModeRequest,

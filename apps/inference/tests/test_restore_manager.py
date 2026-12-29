@@ -16,7 +16,7 @@ from yoao_inference.restore_contract import (
     decode_native_envelope,
     decode_restore_command,
 )
-from yoao_protocol_v2.routing import ROUTE_CONTROL_REPLY_PROTOCOL
+from yoao.contracts.protocol_v2.routing import ROUTE_CONTROL_REPLY_PROTOCOL
 
 RESTORE_ID = "11111111-1111-4111-8111-111111111111"
 CONTROL_ID = "22222222-2222-4222-8222-222222222222"

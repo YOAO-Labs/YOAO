@@ -9,7 +9,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
-from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao.contracts.inference.capabilities import CapabilityLimits
 
 from .backend_probe_manager import BackendProbeManager
 from .backend_probe_postgres import BackendProbePostgresData
@@ -422,7 +422,12 @@ async def run() -> None:
 
 
 def main() -> None:
-    asyncio.run(run())
+    try:
+        import uvloop
+    except ImportError:
+        asyncio.run(run())
+    else:
+        uvloop.run(run())
 
 
 if __name__ == "__main__":

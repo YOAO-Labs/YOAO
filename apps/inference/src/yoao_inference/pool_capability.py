@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 
 _DEFAULTS: dict[str, Any] = {
     "version": None,

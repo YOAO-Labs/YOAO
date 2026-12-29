@@ -7,6 +7,7 @@ account/membership/resource lock order and transaction boundaries.
 
 from __future__ import annotations
 
+from typing import Any
 import uuid
 
 from fastapi import HTTPException
@@ -211,12 +212,14 @@ async def assert_task_visible(
     actor_id: uuid.UUID,
     *,
     access: ProjectAccess | None = None,
+    project: Any | None = None,
 ) -> None:
     """Enforce project-bound batch/status and effective-assignment visibility."""
 
-    project = await get_workspace_project(
-        db, actor_id=actor_id, project_id=task.project_id
-    )
+    if project is None:
+        project = await get_workspace_project(
+            db, actor_id=actor_id, project_id=task.project_id
+        )
     if project is None:
         raise HTTPException(status_code=404, detail="Task not found")
     if access is None:

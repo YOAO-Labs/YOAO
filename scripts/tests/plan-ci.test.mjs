@@ -107,7 +107,7 @@ test("SDK markdown and protocol paths trigger Python SDK and ML CPU, never docs-
 
   const protoPlan = planCi({
     eventName: "pull_request",
-    paths: ["packages/python-sdk/src/yoao_protocol_v2/schemas.py"],
+    paths: ["packages/python-sdk/contracts/protocol_v2/schemas.py"],
   });
   assert.equal(protoPlan.jobs.python_sdk_pytest, true);
   assert.equal(protoPlan.jobs.ml_cpu, true);

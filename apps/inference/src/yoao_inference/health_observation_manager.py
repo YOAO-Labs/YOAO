@@ -14,7 +14,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 
-from yoao_inference_contract.health_observation import (
+from yoao.contracts.inference.health_observation import (
     HEALTH_OBSERVATION_PROTOCOL,
     BackendHealthObservationReply,
     BackendHealthObservationRequest,
@@ -22,7 +22,7 @@ from yoao_inference_contract.health_observation import (
     decode_health_observation_request,
 )
 
-from yoao_inference_contract.health_observation_outcome import (
+from yoao.contracts.inference.health_observation_outcome import (
     health_observation_outcome_text,
 )
 

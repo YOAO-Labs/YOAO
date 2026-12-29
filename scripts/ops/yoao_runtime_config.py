@@ -688,7 +688,7 @@ def extract_config_arg(
 
 def write_runtime_config(config: RuntimeConfig) -> Path:
     validated = runtime_config_from_mapping(config.path, config.to_mapping())
-    from yoao_inference_contract.os_primitives import atomic_write_text
+    from yoao.contracts.inference.os_primitives import atomic_write_text
 
     atomic_write_text(
         validated.path,
@@ -830,7 +830,7 @@ def ensure_runtime_dirs(config: RuntimeConfig) -> None:
         config.runner_package_root,
     ):
         if os.name == "nt" and not directory.exists():
-            from yoao_inference_contract.os_primitives import ensure_private_dir
+            from yoao.contracts.inference.os_primitives import ensure_private_dir
 
             ensure_private_dir(directory)
         else:
@@ -839,7 +839,7 @@ def ensure_runtime_dirs(config: RuntimeConfig) -> None:
 
 
 def deployer_cap_path(env: Mapping[str, str], config: RuntimeConfig | None) -> Path:
-    from yoao_inference_contract.paths import YoaoPaths
+    from yoao.contracts.inference.paths import YoaoPaths
 
     selected = env.get("YOAO_DEPLOYER_CAP_FILE", "").strip()
     if selected:

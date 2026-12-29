@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import uuid
 
 from yoao_inference import extract_capabilities
-from yoao_inference_contract.execution import ModelExecutionDispatch, thaw_json
+from yoao.contracts.inference.execution import ModelExecutionDispatch, thaw_json
 
 from app.services import prediction_inputs, prediction_originals as authority
 from app.services import video_prediction_originals as originals
@@ -851,7 +851,7 @@ class VideoPredictionJob:
 
     async def before_dispatch(self, task, dispatch, *, stage_id=None):
         """Run at the execution owner's exact pre-dispatch boundary."""
-        from yoao_inference_contract.execution import ModelExecutionDispatch, thaw_json
+        from yoao.contracts.inference.execution import ModelExecutionDispatch, thaw_json
 
         self.resolve_url(task)
         stage_id, selected = self._selected_model(stage_id)

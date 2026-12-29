@@ -8,13 +8,16 @@ from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
-from yoao_protocol_v2.model_metadata import ModelMetadataResponse, classes_digest
-from yoao_inference_contract.topology import to_record
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.protocol_v2.model_metadata import (
+    ModelMetadataResponse,
+    classes_digest,
+)
+from yoao.contracts.inference.topology import to_record
+from yoao.contracts.inference.plugin_assets import (
     plugin_asset_reason,
     plugin_requires_asset_approval,
 )
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -99,7 +102,7 @@ def concrete_variants(model):
 
 
 def backend_reason(backend, pool, member, *, enabled, member_count):
-    from yoao_inference_contract.plugin import plugin_is_active
+    from yoao.contracts.inference.plugin import plugin_is_active
 
     if not plugin_is_active(backend.extra_params):
         return "plugin_inactive", "推理插件安装未启用"

@@ -1050,7 +1050,7 @@ try {
           `assert sys.prefix.startswith(${JSON.stringify(path.resolve(pyDstRoot))}), f"prefix leaked: {sys.prefix}"; ` +
           "from app.services.media_process import prepare_windows_libvips_dll_path; " +
           "prepare_windows_libvips_dll_path(); " +
-          "import app.assembly.runtime_manifest, app.main, app.workers.celery_app, yoao_native, yoao_site_storage, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
+          "import app.assembly.runtime_manifest, app.main, app.workers.celery_app, yoao_native, yoao_site_storage, yoao_site_storage.roots, yoao.contracts.inference.paths, pyvips, duckdb, pycocotools; " +
           "assert yoao_site_storage.NATIVE_SAFE_ROOT_AVAILABLE, 'yoao_native safe root unavailable'; " +
           "img = pyvips.Image.black(8, 8, bands=3); " +
           "assert img.width == 8; " +

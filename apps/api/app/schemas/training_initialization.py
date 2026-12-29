@@ -4,7 +4,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from yoao_training_contract.initialization import validate_pin
+from yoao.contracts.training.initialization import validate_pin
 
 from app.services.training_adapters import FRAMEWORK_ID_PATTERN
 

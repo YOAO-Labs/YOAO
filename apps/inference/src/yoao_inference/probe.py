@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao.contracts.inference.capabilities import CapabilityLimits
 from .capabilities import extract_capabilities
 from .host_guard import (
     build_pinned_http_transport,

@@ -16,7 +16,7 @@ from yoao_inference.pool_capability import (
     canonicalize_capability,
     capability_fingerprint,
 )
-from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao.contracts.inference.capabilities import CapabilityLimits
 
 _ENDPOINT_SHA256 = "a" * 64
 

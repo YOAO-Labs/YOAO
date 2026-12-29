@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import Header, HTTPException
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.master_key import (
     CAPABILITY_FILES,
     CapabilityScope,
     MasterKeyError,
@@ -17,7 +17,7 @@ from yoao_inference_contract.master_key import (
     read_derived_credential_file,
 )
 
-from yoao_inference_contract.paths import YoaoPaths
+from yoao.contracts.inference.paths import YoaoPaths
 
 from app.config import settings
 from app.core.master_key import internal_capability_token, resolve_app_master_key

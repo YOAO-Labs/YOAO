@@ -652,7 +652,7 @@ async def _run_segment(
         GPUArbiterErrorCode,
         gpu_arbiter_failure_record,
     )
-    from yoao_inference_contract.execution import (
+    from yoao.contracts.inference.execution import (
         FrozenModelOperation,
         ModelExecutionError,
         thaw_json,

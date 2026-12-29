@@ -8,7 +8,7 @@ import math
 import threading
 from collections import OrderedDict
 
-from yoao_training_contract.observability import SUMMARY_BYTES
+from yoao.contracts.training.observability import SUMMARY_BYTES
 
 from app.services.storage import storage_service as storage
 from app.services.training_run_storage import attempt_storage_owner

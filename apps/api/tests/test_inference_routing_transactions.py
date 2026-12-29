@@ -16,14 +16,16 @@ import uvicorn
 from yoao_inference.pipeline_server import PipelineHttpServer
 from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
 from yoao_inference.routing_runtime import RoutingRuntime
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.master_key import (
     INFERENCE_KEY_FILE_ENV_VAR,
     generate_master_key,
     write_derived_credential_file,
 )
-from yoao_inference_contract.routing import make_routing_command
-from yoao_inference_contract.routing_client import RoutingHttpClient
-from yoao_protocol_v2.routing_runtime import install_backend_routing_controller
+from yoao.contracts.inference.routing import make_routing_command
+from yoao.contracts.inference.routing_client import RoutingHttpClient
+from yoao.contracts.protocol_v2.routing_runtime import (
+    install_backend_routing_controller,
+)
 
 from tests.conftest import create_registry_with_pool
 from tests.plugin_catalog_fixtures import active_plugin_extra_params

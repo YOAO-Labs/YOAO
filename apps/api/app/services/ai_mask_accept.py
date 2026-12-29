@@ -6,7 +6,7 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
-from yoao_protocol_v2 import native_mask_candidate_id
+from yoao.contracts.protocol_v2 import native_mask_candidate_id
 from sqlalchemy import inspect
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.ext.asyncio import AsyncSession

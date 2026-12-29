@@ -9,7 +9,7 @@ SDK_SRC = ROOT / "packages" / "python-sdk" / "src"
 if str(SDK_SRC) not in sys.path:
     sys.path.insert(0, str(SDK_SRC))
 
-from yoao_inference_contract.paths import (  # noqa: E402
+from yoao.contracts.inference.paths import (  # noqa: E402
     CACHE_DIR_ENV_VAR,
     CONTAINER_DATA_DIR,
     DATA_DIR_ENV_VAR,

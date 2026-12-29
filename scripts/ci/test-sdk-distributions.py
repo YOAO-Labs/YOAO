@@ -119,8 +119,8 @@ import json, subprocess, sys
 from importlib.resources import files
 from pathlib import Path
 from yoao import describe_operation
-import yoao_task_contract, yoao_lifecycle_contract, yoao_training_contract, yoao_training_contract.assets, training_contract, training_contract.assets, yoao_inference_contract
-assert training_contract.assets is yoao_training_contract.assets
+import yoao.contracts.task, yoao.contracts.lifecycle, yoao.contracts.plugin, yoao.contracts.training, yoao.contracts.training.assets, yoao.contracts.inference, yoao.contracts.protocol_v2
+assert yoao.contracts.plugin.PluginUiViewV1 is not None
 assert describe_operation('training_runs.create')['name'] == 'POST /api/v1/projects/{project_id}/training-runs'
 assert files('yoao').joinpath('AGENT_GUIDE.md').is_file()
 cli = Path(sys.executable).with_name('yoao')
@@ -144,7 +144,7 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             "-I",
             "-c",
             "from yoao_plugin_sdk.inference.runtime.plugin_service import install_plugin_boundary; "
-            "from yoao_inference_contract.plugin import parse_inference_manifest",
+            "from yoao.contracts.inference.plugin import parse_inference_manifest",
         )
         run(python.parent / "yoao", "--version")
 

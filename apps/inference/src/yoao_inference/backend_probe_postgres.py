@@ -7,7 +7,7 @@ import logging
 import math
 from uuid import UUID
 
-from yoao_inference_contract.probe import (
+from yoao.contracts.inference.probe import (
     BackendProbeUnavailable,
     backend_probe_policy_ready,
 )

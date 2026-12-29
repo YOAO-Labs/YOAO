@@ -29237,6 +29237,18 @@
             "title": "Publisher",
             "type": "string"
           },
+          "ui": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -29317,6 +29329,18 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Source Tree Sha256",
             "type": "string"
+          },
+          "ui": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui"
           },
           "version": {
             "title": "Version",
@@ -47063,6 +47087,16 @@
             "title": "Traffic Halted",
             "type": "boolean"
           },
+          "ui_approval_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiApprovalDiffOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "update_available": {
             "default": false,
             "title": "Update Available",
@@ -47489,6 +47523,16 @@
               }
             ],
             "title": "Sdk Compatibility"
+          },
+          "ui": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiManifestV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "maxLength": 128,
@@ -48304,6 +48348,966 @@
           "icon_url"
         ],
         "title": "PluginSvgIconV1",
+        "type": "object"
+      },
+      "PluginUiApprovalDiffMethodChangeOut": {
+        "properties": {
+          "input_schema_changed": {
+            "default": false,
+            "title": "Input Schema Changed",
+            "type": "boolean"
+          },
+          "input_scope_expanded": {
+            "default": false,
+            "title": "Input Scope Expanded",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "new_input_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New Input Fields",
+            "type": "array"
+          },
+          "new_output_kind": {
+            "title": "New Output Kind",
+            "type": "string"
+          },
+          "new_read_only": {
+            "title": "New Read Only",
+            "type": "boolean"
+          },
+          "new_timeout_ms": {
+            "title": "New Timeout Ms",
+            "type": "integer"
+          },
+          "old_input_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Old Input Fields",
+            "type": "array"
+          },
+          "old_output_kind": {
+            "title": "Old Output Kind",
+            "type": "string"
+          },
+          "old_read_only": {
+            "title": "Old Read Only",
+            "type": "boolean"
+          },
+          "old_timeout_ms": {
+            "title": "Old Timeout Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "old_read_only",
+          "new_read_only",
+          "old_output_kind",
+          "new_output_kind",
+          "old_timeout_ms",
+          "new_timeout_ms"
+        ],
+        "title": "PluginUiApprovalDiffMethodChangeOut",
+        "type": "object"
+      },
+      "PluginUiApprovalDiffMethodOut": {
+        "properties": {
+          "input_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Input Fields",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Kind"
+          },
+          "read_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Ms"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PluginUiApprovalDiffMethodOut",
+        "type": "object"
+      },
+      "PluginUiApprovalDiffOut": {
+        "properties": {
+          "candidate_artifact_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Artifact Digest"
+          },
+          "compatibility_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Compatibility Errors",
+            "type": "array"
+          },
+          "compatible": {
+            "default": true,
+            "title": "Compatible",
+            "type": "boolean"
+          },
+          "expansion_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expansion Reasons",
+            "type": "array"
+          },
+          "has_changes": {
+            "default": false,
+            "title": "Has Changes",
+            "type": "boolean"
+          },
+          "installed_artifact_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Artifact Digest"
+          },
+          "methods_added": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiApprovalDiffMethodOut"
+            },
+            "title": "Methods Added",
+            "type": "array"
+          },
+          "methods_changed": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiApprovalDiffMethodChangeOut"
+            },
+            "title": "Methods Changed",
+            "type": "array"
+          },
+          "methods_removed": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiApprovalDiffMethodOut"
+            },
+            "title": "Methods Removed",
+            "type": "array"
+          },
+          "missing_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Capabilities",
+            "type": "array"
+          },
+          "panels_added": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiApprovalDiffPanelOut"
+            },
+            "title": "Panels Added",
+            "type": "array"
+          },
+          "panels_changed": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiApprovalDiffPanelChangeOut"
+            },
+            "title": "Panels Changed",
+            "type": "array"
+          },
+          "panels_removed": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiApprovalDiffPanelOut"
+            },
+            "title": "Panels Removed",
+            "type": "array"
+          },
+          "permissions_expanded": {
+            "default": false,
+            "title": "Permissions Expanded",
+            "type": "boolean"
+          },
+          "unsupported_features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unsupported Features",
+            "type": "array"
+          }
+        },
+        "title": "PluginUiApprovalDiffOut",
+        "type": "object"
+      },
+      "PluginUiApprovalDiffPanelChangeOut": {
+        "properties": {
+          "contexts_added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contexts Added",
+            "type": "array"
+          },
+          "contexts_removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contexts Removed",
+            "type": "array"
+          },
+          "copy_only": {
+            "default": false,
+            "title": "Copy Only",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initial_method_changed": {
+            "default": false,
+            "title": "Initial Method Changed",
+            "type": "boolean"
+          },
+          "methods_added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Methods Added",
+            "type": "array"
+          },
+          "methods_removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Methods Removed",
+            "type": "array"
+          },
+          "new_title": {
+            "title": "New Title",
+            "type": "string"
+          },
+          "old_title": {
+            "title": "Old Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "old_title",
+          "new_title"
+        ],
+        "title": "PluginUiApprovalDiffPanelChangeOut",
+        "type": "object"
+      },
+      "PluginUiApprovalDiffPanelOut": {
+        "properties": {
+          "contexts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contexts",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initial_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Method"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "renderer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renderer"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PluginUiApprovalDiffPanelOut",
+        "type": "object"
+      },
+      "PluginUiManifestV1": {
+        "additionalProperties": false,
+        "description": "Optional UI declaration on yoao-extension-manifest/v1.",
+        "properties": {
+          "panels": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiPanelV1"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Panels",
+            "type": "array"
+          },
+          "rpc_methods": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiRpcMethodV1"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Rpc Methods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "panels",
+          "rpc_methods"
+        ],
+        "title": "PluginUiManifestV1",
+        "type": "object"
+      },
+      "PluginUiMethodSummaryOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output_kind": {
+            "const": "ui_view",
+            "title": "Output Kind",
+            "type": "string"
+          },
+          "read_only": {
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "timeout_ms": {
+            "title": "Timeout Ms",
+            "type": "integer"
+          },
+          "view_protocol": {
+            "const": "yoao-ui-view/v1",
+            "title": "View Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "read_only",
+          "output_kind",
+          "view_protocol",
+          "timeout_ms"
+        ],
+        "title": "PluginUiMethodSummaryOut",
+        "type": "object"
+      },
+      "PluginUiPanelDiscoveryOut": {
+        "properties": {
+          "contexts": {
+            "items": {
+              "enum": [
+                "annotate:image",
+                "annotate:video",
+                "review:image",
+                "review:video"
+              ],
+              "type": "string"
+            },
+            "title": "Contexts",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "initial_method": {
+            "title": "Initial Method",
+            "type": "string"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installation_revision": {
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "panel_id": {
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "plugin_display_name": {
+            "title": "Plugin Display Name",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_version": {
+            "title": "Plugin Version",
+            "type": "string"
+          },
+          "renderer": {
+            "const": "declarative",
+            "title": "Renderer",
+            "type": "string"
+          },
+          "rpc_methods": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiMethodSummaryOut"
+            },
+            "title": "Rpc Methods",
+            "type": "array"
+          },
+          "slot": {
+            "const": "workbench.inspector",
+            "title": "Slot",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "view_protocol": {
+            "const": "yoao-ui-view/v1",
+            "title": "View Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "installation_revision",
+          "plugin_id",
+          "plugin_display_name",
+          "plugin_version",
+          "panel_id",
+          "title",
+          "slot",
+          "renderer",
+          "view_protocol",
+          "contexts",
+          "methods",
+          "initial_method",
+          "rpc_methods"
+        ],
+        "title": "PluginUiPanelDiscoveryOut",
+        "type": "object"
+      },
+      "PluginUiPanelV1": {
+        "additionalProperties": false,
+        "description": "Frozen declaration of one workbench inspector panel.",
+        "properties": {
+          "contexts": {
+            "items": {
+              "enum": [
+                "annotate:image",
+                "annotate:video",
+                "review:image",
+                "review:video"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Contexts",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "initial_method": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Initial Method",
+            "type": "string"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Methods",
+            "type": "array"
+          },
+          "renderer": {
+            "const": "declarative",
+            "default": "declarative",
+            "title": "Renderer",
+            "type": "string"
+          },
+          "slot": {
+            "const": "workbench.inspector",
+            "default": "workbench.inspector",
+            "title": "Slot",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "view_protocol": {
+            "const": "yoao-ui-view/v1",
+            "default": "yoao-ui-view/v1",
+            "title": "View Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "contexts",
+          "methods",
+          "initial_method"
+        ],
+        "title": "PluginUiPanelV1",
+        "type": "object"
+      },
+      "PluginUiPanelsResponse": {
+        "properties": {
+          "panels": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiPanelDiscoveryOut"
+            },
+            "title": "Panels",
+            "type": "array"
+          }
+        },
+        "title": "PluginUiPanelsResponse",
+        "type": "object"
+      },
+      "PluginUiRpcInvokeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "frame_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "input": {
+            "additionalProperties": true,
+            "title": "Input",
+            "type": "object"
+          },
+          "installation_revision": {
+            "minimum": 1.0,
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "panel_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "selected_annotation_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Selected Annotation Ids",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "video_segment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Segment Id"
+          }
+        },
+        "required": [
+          "task_id",
+          "panel_id",
+          "installation_revision"
+        ],
+        "title": "PluginUiRpcInvokeRequest",
+        "type": "object"
+      },
+      "PluginUiRpcInvokeResponse": {
+        "properties": {
+          "context": {
+            "enum": [
+              "annotate:image",
+              "annotate:video",
+              "review:image",
+              "review:video"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installation_revision": {
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "panel_id": {
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "timing_ms": {
+            "$ref": "#/components/schemas/PluginUiRpcTimingOut"
+          },
+          "view": {
+            "$ref": "#/components/schemas/PluginUiViewV1"
+          }
+        },
+        "required": [
+          "installation_id",
+          "installation_revision",
+          "panel_id",
+          "method",
+          "context",
+          "view",
+          "timing_ms"
+        ],
+        "title": "PluginUiRpcInvokeResponse",
+        "type": "object"
+      },
+      "PluginUiRpcMethodV1": {
+        "additionalProperties": false,
+        "description": "Frozen declaration of one read-only plugin UI RPC method.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "output_kind": {
+            "const": "ui_view",
+            "default": "ui_view",
+            "title": "Output Kind",
+            "type": "string"
+          },
+          "read_only": {
+            "const": true,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "timeout_ms": {
+            "default": 5000,
+            "exclusiveMinimum": 0.0,
+            "maximum": 15000.0,
+            "title": "Timeout Ms",
+            "type": "integer"
+          },
+          "view_protocol": {
+            "const": "yoao-ui-view/v1",
+            "default": "yoao-ui-view/v1",
+            "title": "View Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "read_only"
+        ],
+        "title": "PluginUiRpcMethodV1",
+        "type": "object"
+      },
+      "PluginUiRpcTimingOut": {
+        "properties": {
+          "api_auth_ms": {
+            "title": "Api Auth Ms",
+            "type": "number"
+          },
+          "inference_ms": {
+            "title": "Inference Ms",
+            "type": "number"
+          },
+          "plugin_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Ms"
+          },
+          "total_ms": {
+            "title": "Total Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "total_ms",
+          "api_auth_ms",
+          "inference_ms"
+        ],
+        "title": "PluginUiRpcTimingOut",
+        "type": "object"
+      },
+      "PluginUiViewV1": {
+        "additionalProperties": false,
+        "description": "Strict read-only declarative view returned by plugin UI RPCs.",
+        "properties": {
+          "nodes": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "action_bar": "#/components/schemas/UiActionBarNodeV1",
+                  "alert": "#/components/schemas/UiAlertNodeV1",
+                  "form": "#/components/schemas/UiFormNodeV1",
+                  "kv_list": "#/components/schemas/UiKvListNodeV1",
+                  "markdown": "#/components/schemas/UiMarkdownNodeV1",
+                  "metric_row": "#/components/schemas/UiMetricRowNodeV1",
+                  "section": "#/components/schemas/UiSectionNodeV1",
+                  "table": "#/components/schemas/UiTableNodeV1"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/UiSectionNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiKvListNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiTableNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiMetricRowNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiFormNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiActionBarNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiAlertNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiMarkdownNodeV1"
+                }
+              ]
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Nodes",
+            "type": "array"
+          },
+          "protocol": {
+            "const": "yoao-ui-view/v1",
+            "default": "yoao-ui-view/v1",
+            "title": "Protocol",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "title": "PluginUiViewV1",
         "type": "object"
       },
       "PluginUpdateActiveJobOut": {
@@ -83311,6 +84315,712 @@
           }
         },
         "title": "UIPreferences",
+        "type": "object"
+      },
+      "UiActionBarNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "focus_annotation": "#/components/schemas/UiActionFocusAnnotationV1",
+                  "invoke_rpc": "#/components/schemas/UiActionInvokeRpcV1",
+                  "seek_frame": "#/components/schemas/UiActionSeekFrameV1"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/UiActionFocusAnnotationV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiActionSeekFrameV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiActionInvokeRpcV1"
+                }
+              ]
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Actions",
+            "type": "array"
+          },
+          "type": {
+            "const": "action_bar",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "actions"
+        ],
+        "title": "UiActionBarNodeV1",
+        "type": "object"
+      },
+      "UiActionFocusAnnotationV1": {
+        "additionalProperties": false,
+        "properties": {
+          "annotation_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Annotation Id",
+            "type": "string"
+          },
+          "frame_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "kind": {
+            "const": "focus_annotation",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "annotation_id"
+        ],
+        "title": "UiActionFocusAnnotationV1",
+        "type": "object"
+      },
+      "UiActionInvokeRpcV1": {
+        "additionalProperties": false,
+        "properties": {
+          "input": {
+            "additionalProperties": true,
+            "title": "Input",
+            "type": "object"
+          },
+          "kind": {
+            "const": "invoke_rpc",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Method",
+            "type": "string"
+          },
+          "style": {
+            "default": "default",
+            "enum": [
+              "default",
+              "primary",
+              "ghost"
+            ],
+            "title": "Style",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "method"
+        ],
+        "title": "UiActionInvokeRpcV1",
+        "type": "object"
+      },
+      "UiActionSeekFrameV1": {
+        "additionalProperties": false,
+        "properties": {
+          "frame_index": {
+            "minimum": 0.0,
+            "title": "Frame Index",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "seek_frame",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "frame_index"
+        ],
+        "title": "UiActionSeekFrameV1",
+        "type": "object"
+      },
+      "UiAlertNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "default": "info",
+            "enum": [
+              "info",
+              "positive",
+              "caution",
+              "danger"
+            ],
+            "title": "Tone",
+            "type": "string"
+          },
+          "type": {
+            "const": "alert",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title"
+        ],
+        "title": "UiAlertNodeV1",
+        "type": "object"
+      },
+      "UiFormNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "initial_values": {
+            "additionalProperties": true,
+            "title": "Initial Values",
+            "type": "object"
+          },
+          "method": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Method",
+            "type": "string"
+          },
+          "schema": {
+            "additionalProperties": true,
+            "title": "Schema",
+            "type": "object"
+          },
+          "submit_label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Submit Label",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "const": "form",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "submit_label",
+          "method",
+          "schema"
+        ],
+        "title": "UiFormNodeV1",
+        "type": "object"
+      },
+      "UiKvItemV1": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "mono": {
+            "default": false,
+            "title": "Mono",
+            "type": "boolean"
+          },
+          "tone": {
+            "default": "neutral",
+            "enum": [
+              "neutral",
+              "info",
+              "positive",
+              "caution",
+              "danger"
+            ],
+            "title": "Tone",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "UiKvItemV1",
+        "type": "object"
+      },
+      "UiKvListNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UiKvItemV1"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "const": "kv_list",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "items"
+        ],
+        "title": "UiKvListNodeV1",
+        "type": "object"
+      },
+      "UiMarkdownNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "type": {
+            "const": "markdown",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "content"
+        ],
+        "title": "UiMarkdownNodeV1",
+        "type": "object"
+      },
+      "UiMetricItemV1": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "maxLength": 48,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "tone": {
+            "default": "neutral",
+            "enum": [
+              "neutral",
+              "info",
+              "positive",
+              "caution",
+              "danger"
+            ],
+            "title": "Tone",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "UiMetricItemV1",
+        "type": "object"
+      },
+      "UiMetricRowNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UiMetricItemV1"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "type": {
+            "const": "metric_row",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "items"
+        ],
+        "title": "UiMetricRowNodeV1",
+        "type": "object"
+      },
+      "UiSectionNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "children": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "action_bar": "#/components/schemas/UiActionBarNodeV1",
+                  "alert": "#/components/schemas/UiAlertNodeV1",
+                  "form": "#/components/schemas/UiFormNodeV1",
+                  "kv_list": "#/components/schemas/UiKvListNodeV1",
+                  "markdown": "#/components/schemas/UiMarkdownNodeV1",
+                  "metric_row": "#/components/schemas/UiMetricRowNodeV1",
+                  "section": "#/components/schemas/UiSectionNodeV1",
+                  "table": "#/components/schemas/UiTableNodeV1"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/UiSectionNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiKvListNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiTableNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiMetricRowNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiFormNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiActionBarNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiAlertNodeV1"
+                },
+                {
+                  "$ref": "#/components/schemas/UiMarkdownNodeV1"
+                }
+              ]
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Children",
+            "type": "array"
+          },
+          "collapsible": {
+            "default": false,
+            "title": "Collapsible",
+            "type": "boolean"
+          },
+          "default_open": {
+            "default": true,
+            "title": "Default Open",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "const": "section",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "children"
+        ],
+        "title": "UiSectionNodeV1",
+        "type": "object"
+      },
+      "UiTableColumnV1": {
+        "additionalProperties": false,
+        "properties": {
+          "align": {
+            "default": "left",
+            "enum": [
+              "left",
+              "right",
+              "center"
+            ],
+            "title": "Align",
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "mono": {
+            "default": false,
+            "title": "Mono",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "UiTableColumnV1",
+        "type": "object"
+      },
+      "UiTableNodeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/UiTableColumnV1"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Columns",
+            "type": "array"
+          },
+          "empty_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empty Text"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/UiTableRowV1"
+            },
+            "maxItems": 200,
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "const": "table",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "columns"
+        ],
+        "title": "UiTableNodeV1",
+        "type": "object"
+      },
+      "UiTableRowV1": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "focus_annotation": "#/components/schemas/UiActionFocusAnnotationV1",
+                    "invoke_rpc": "#/components/schemas/UiActionInvokeRpcV1",
+                    "seek_frame": "#/components/schemas/UiActionSeekFrameV1"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UiActionFocusAnnotationV1"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UiActionSeekFrameV1"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UiActionInvokeRpcV1"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "cells": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Cells",
+            "type": "object"
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "tone": {
+            "default": "neutral",
+            "enum": [
+              "neutral",
+              "info",
+              "positive",
+              "caution",
+              "danger"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "cells"
+        ],
+        "title": "UiTableRowV1",
         "type": "object"
       },
       "UnpairRemoteComputeNodeOut": {
@@ -123933,6 +125643,131 @@
         "summary": "Apply Project Pipeline",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/plugin-ui/panels": {
+      "get": {
+        "operationId": "get_project_plugin_ui_panels_api_v1_projects__project_id__plugin_ui_panels_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUiPanelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List authorized read-only plugin UI panels available in a project",
+        "tags": [
+          "plugin-ui"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}": {
+      "post": {
+        "operationId": "post_project_plugin_ui_rpc_api_v1_projects__project_id__plugins__installation_id__rpc__method__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "method",
+            "required": true,
+            "schema": {
+              "title": "Method",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiRpcInvokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUiRpcInvokeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Invoke a read-only plugin UI RPC method for a visible task",
+        "tags": [
+          "plugin-ui"
         ]
       }
     },

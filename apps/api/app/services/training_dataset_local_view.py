@@ -21,13 +21,13 @@ import time
 from typing import Any, Literal
 import uuid
 
-from yoao_training_contract.dataset import (
+from yoao.contracts.training.dataset import (
     INSTANCE_RLE_LIMITS,
     SEGMENTATION,
     DatasetContractError,
     is_instance_rle,
 )
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 
 from app.services.training_dataset_bridge import (
     TrainingDatasetError,

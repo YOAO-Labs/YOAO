@@ -534,7 +534,7 @@ async def test_remote_training_blocked_vs_bidirectional_lan_vs_outbound_ssh_chan
             image_digest=IMAGE_DIGEST,
             base_models={"yolo11n": {"sha256": "2" * 64, "filename": "yolo11n.pt"}},
         )
-        from yoao_training_contract.input_membership import (
+        from yoao.contracts.training.input_membership import (
             POLICY_DIGEST as INPUT_POLICY_DIGEST,
         )
 

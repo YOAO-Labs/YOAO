@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 def _read_secret_file(path: str) -> SecretStr:
     try:
         if os.name == "nt" and os.environ.get("YOAO_RUNTIME") == "desktop":
-            from yoao_inference_contract.os_primitives import read_private_bytes
+            from yoao.contracts.inference.os_primitives import read_private_bytes
 
             raw = read_private_bytes(path, 4097)
         else:

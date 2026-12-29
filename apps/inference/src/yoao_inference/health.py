@@ -10,9 +10,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
-from yoao_inference_contract.capabilities import CapabilityLimits
-from yoao_inference_contract.ui_modes import setup_references_plugin_svg
-from yoao_protocol_v2.lifecycle import managed_lifecycle_capability_sha256
+from yoao.contracts.inference.capabilities import CapabilityLimits
+from yoao.contracts.inference.ui_modes import setup_references_plugin_svg
+from yoao.contracts.protocol_v2.lifecycle import managed_lifecycle_capability_sha256
 
 from .backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
 

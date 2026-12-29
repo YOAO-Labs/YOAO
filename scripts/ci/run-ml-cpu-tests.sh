@@ -121,7 +121,7 @@ run() {
   case "$suite" in
     shared-protocol-v2)
       install_editable "packages/python-sdk" "3.10" "protocol,test"
-      run_pytest "packages/python-sdk" "$VENV_PATH" tests/contracts/task_contract tests/contracts/protocol_v2
+      run_pytest "packages/python-sdk" "$VENV_PATH" tests/contracts/task tests/contracts/protocol_v2
       ;;
     controlled-assets)
       new_venv "3.12"

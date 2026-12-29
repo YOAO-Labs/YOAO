@@ -5850,7 +5850,7 @@ async def seed_native_mask_candidate(
 async def _seed_native_mask_candidate(db, payload, scope):
     import hashlib
 
-    from yoao_protocol_v2 import (
+    from yoao.contracts.protocol_v2 import (
         CocoRlePayload,
         canonical_rle_bytes,
         native_mask_candidate_id,

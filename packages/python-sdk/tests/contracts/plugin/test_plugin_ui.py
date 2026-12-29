@@ -1,0 +1,492 @@
+"""Unit and contract tests for yoao.contracts.plugin.ui and inference plugin_ui_rpc."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import pytest
+from pydantic import ValidationError
+from yoao.contracts.inference.backend_control import (
+    BACKEND_CONTROL_PROTOCOL,
+    BackendControlRequest,
+)
+from yoao.contracts.inference.backend_endpoint import (
+    BackendEndpointAuthority,
+    BackendEndpointBinding,
+    BackendEndpointSubject,
+)
+from yoao.contracts.inference.plugin import (
+    InferenceExtensionManifestV1,
+    PluginManifest,
+)
+from yoao.contracts.plugin.ui import (
+    PLUGIN_UI_MAX_PAYLOAD_BYTES,
+    PLUGIN_UI_VIEW_PROTOCOL,
+    PluginUiManifestV1,
+    PluginUiViewV1,
+    build_synthetic_ui_trial_envelope,
+    check_plugin_ui_compatibility,
+    compute_plugin_ui_approval_diff,
+    parse_plugin_ui_view_bytes,
+    validate_rpc_input_against_schema,
+    validate_ui_view_against_panel,
+)
+
+
+def _sample_ui_dict() -> dict:
+    return {
+        "panels": [
+            {
+                "id": "inspect",
+                "title": "必填属性质检",
+                "description": "检查标注必填属性",
+                "slot": "workbench.inspector",
+                "renderer": "declarative",
+                "view_protocol": PLUGIN_UI_VIEW_PROTOCOL,
+                "contexts": [
+                    "annotate:image",
+                    "annotate:video",
+                    "review:image",
+                    "review:video",
+                ],
+                "methods": ["inspect_required_attributes", "filter_issues"],
+                "initial_method": "inspect_required_attributes",
+            }
+        ],
+        "rpc_methods": [
+            {
+                "name": "inspect_required_attributes",
+                "description": "检查缺失的必填属性",
+                "read_only": True,
+                "output_kind": "ui_view",
+                "view_protocol": PLUGIN_UI_VIEW_PROTOCOL,
+                "timeout_ms": 5000,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "only_missing": {"type": "boolean", "default": True},
+                        "label_filter": {"type": "string", "maxLength": 64},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "filter_issues",
+                "read_only": True,
+                "output_kind": "ui_view",
+                "view_protocol": PLUGIN_UI_VIEW_PROTOCOL,
+                "timeout_ms": 5000,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "only_missing": {"type": "boolean", "default": True},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+        ],
+    }
+
+
+def _sample_inference_manifest(
+    *, execution_mode: str = "container", ui: dict | None = None
+) -> dict:
+    payload: dict = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "inference",
+        "plugin_id": "yoao.sample.attribute-qc",
+        "version": "1.0.0",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-inference/v2",
+        "capabilities": ["inference"],
+        "extension": {
+            "execution_mode": execution_mode,
+            "models": [
+                {
+                    "id": "attribute-qc-rules",
+                    "task": "classify",
+                    "is_interactive": False,
+                    "supported_prompts": ["none"],
+                    "supported_inputs": ["full_image"],
+                    "supported_geometric_outputs": [],
+                }
+            ],
+            "pools": {"rules": {"cap": 2}},
+            "compute": {"device": "cpu", "gpu_memory_mb": 0},
+            "asset_manifest_sha256": "a" * 64
+            if execution_mode == "container"
+            else None,
+        },
+    }
+    if execution_mode == "container":
+        payload["entrypoint"] = ["python3", "-m", "uvicorn", "main:app"]
+        payload["resource"] = {"memory_mb": 256}
+    if ui is not None:
+        payload["ui"] = ui
+    return payload
+
+
+def test_manifest_ui_projection_and_direct_rejection() -> None:
+    ui = _sample_ui_dict()
+    layered = InferenceExtensionManifestV1.model_validate(
+        _sample_inference_manifest(execution_mode="container", ui=ui)
+    )
+    projected = layered.to_plugin_manifest(
+        artifact="ghcr.io/yoao/qc@sha256:" + "1" * 64
+    )
+    assert isinstance(projected, PluginManifest)
+    assert projected.ui is not None
+    assert projected.ui.panels[0].id == "inspect"
+
+    no_ui = InferenceExtensionManifestV1.model_validate(
+        _sample_inference_manifest(execution_mode="container", ui=None)
+    ).to_plugin_manifest(artifact="ghcr.io/yoao/qc@sha256:" + "1" * 64)
+    assert "ui" not in no_ui.model_dump(mode="json")
+
+    with pytest.raises(
+        ValidationError, match="direct inference manifest must not declare ui"
+    ):
+        InferenceExtensionManifestV1.model_validate(
+            _sample_inference_manifest(execution_mode="direct", ui=ui)
+        )
+
+
+def test_manifest_ui_bounds_and_invalid_declarations() -> None:
+    ui = _sample_ui_dict()
+    parsed = PluginUiManifestV1.model_validate(ui)
+    assert len(parsed.panels) == 1
+
+    too_many_panels = {
+        **ui,
+        "panels": [{**ui["panels"][0], "id": f"p-{i}"} for i in range(5)],
+    }
+    with pytest.raises(ValidationError):
+        PluginUiManifestV1.model_validate(too_many_panels)
+
+    long_title = {
+        **ui,
+        "panels": [{**ui["panels"][0], "title": "x" * 33}],
+    }
+    with pytest.raises(ValidationError):
+        PluginUiManifestV1.model_validate(long_title)
+
+    bad_init = {
+        **ui,
+        "panels": [{**ui["panels"][0], "initial_method": "other_method"}],
+    }
+    with pytest.raises(ValidationError):
+        PluginUiManifestV1.model_validate(bad_init)
+
+    for mutation in (
+        {"read_only": False},
+        {"output_kind": "data"},
+        {"output_kind": "proposal_bundle"},
+        {"timeout_ms": 0},
+        {"timeout_ms": 15001},
+        {"name": "../escape"},
+        {"input_schema": {"type": "object", "$ref": "https://evil.example/s.json"}},
+        {
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": True,
+            }
+        },
+    ):
+        mutated = {
+            **ui,
+            "rpc_methods": [{**ui["rpc_methods"][0], **mutation}, ui["rpc_methods"][1]],
+        }
+        with pytest.raises(ValidationError):
+            PluginUiManifestV1.model_validate(mutated)
+
+
+def test_compatibility_report_lists_exact_missing_capabilities() -> None:
+    bad_ui = {
+        "panels": [
+            {
+                "id": "custom",
+                "title": "Custom",
+                "slot": "project.view",
+                "renderer": "webview",
+                "view_protocol": "yoao-ui-view/v2",
+                "contexts": ["annotate:3d"],
+                "methods": ["m1"],
+                "initial_method": "m1",
+                "proposal_methods": ["p1"],
+            }
+        ],
+        "rpc_methods": [
+            {
+                "name": "m1",
+                "read_only": False,
+                "output_kind": "proposal_bundle",
+                "view_protocol": "yoao-ui-view/v2",
+            }
+        ],
+    }
+    report = check_plugin_ui_compatibility(bad_ui)
+    assert report.compatible is False
+    assert "slot:project.view" in report.missing_capabilities
+    assert "renderer:webview" in report.missing_capabilities
+    assert "view_protocol:yoao-ui-view/v2" in report.missing_capabilities
+    assert "context:annotate:3d" in report.missing_capabilities
+    assert "proposal_methods" in report.missing_capabilities
+    assert "rpc:write_methods" in report.missing_capabilities
+    assert "output_kind:proposal_bundle" in report.missing_capabilities
+
+
+def test_view_protocol_all_eight_nodes_and_security_rejections() -> None:
+    full_view = {
+        "protocol": PLUGIN_UI_VIEW_PROTOCOL,
+        "title": "属性质检",
+        "summary": "发现 1 项缺漏",
+        "nodes": [
+            {
+                "type": "metric_row",
+                "items": [{"label": "缺项", "value": 1, "tone": "danger"}],
+            },
+            {
+                "type": "kv_list",
+                "title": "上下文",
+                "items": [{"key": "模式", "value": "annotate:image", "mono": True}],
+            },
+            {
+                "type": "alert",
+                "tone": "caution",
+                "title": "存在缺项",
+                "message": "请检查",
+            },
+            {"type": "markdown", "content": "**说明**\n- 仅只读展示"},
+            {
+                "type": "action_bar",
+                "actions": [
+                    {
+                        "kind": "focus_annotation",
+                        "label": "定位",
+                        "annotation_id": "ann-1",
+                        "frame_index": 0,
+                    },
+                    {"kind": "seek_frame", "label": "跳帧", "frame_index": 12},
+                    {
+                        "kind": "invoke_rpc",
+                        "label": "重查",
+                        "method": "inspect_required_attributes",
+                        "input": {"only_missing": True},
+                    },
+                ],
+            },
+            {
+                "type": "section",
+                "title": "详情",
+                "children": [
+                    {
+                        "type": "table",
+                        "columns": [{"key": "label", "label": "类别"}],
+                        "rows": [
+                            {
+                                "id": "ann-1",
+                                "cells": {"label": "person"},
+                                "action": {
+                                    "kind": "focus_annotation",
+                                    "label": "定位",
+                                    "annotation_id": "ann-1",
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "type": "form",
+                        "submit_label": "筛选",
+                        "method": "filter_issues",
+                        "schema": {
+                            "type": "object",
+                            "properties": {"only_missing": {"type": "boolean"}},
+                            "additionalProperties": False,
+                        },
+                        "initial_values": {"only_missing": True},
+                    },
+                ],
+            },
+        ],
+    }
+    ui = PluginUiManifestV1.model_validate(_sample_ui_dict())
+    schemas = {m.name: m.input_schema for m in ui.rpc_methods}
+    parsed = parse_plugin_ui_view_bytes(
+        json.dumps(full_view).encode("utf-8"),
+        allowed_methods=ui.panels[0].methods,
+        method_schemas=schemas,
+    )
+    assert isinstance(parsed, PluginUiViewV1)
+
+    bad_nested = json.loads(json.dumps(full_view))
+    bad_nested["nodes"][5]["children"][0]["rows"][0]["action"] = {
+        "kind": "invoke_rpc",
+        "label": "越权",
+        "method": "undeclared_method",
+        "input": {},
+    }
+    with pytest.raises(ValueError, match="not declared"):
+        validate_ui_view_against_panel(bad_nested, allowed_methods=ui.panels[0].methods)
+
+    bad_proposal = {
+        "protocol": PLUGIN_UI_VIEW_PROTOCOL,
+        "nodes": [
+            {
+                "type": "action_bar",
+                "actions": [{"kind": "propose_patch", "label": "写入"}],
+            }
+        ],
+    }
+    with pytest.raises(ValidationError):
+        PluginUiViewV1.model_validate(bad_proposal)
+
+    deep = {"type": "alert", "title": "leaf"}
+    for i in range(4):
+        deep = {"type": "section", "title": f"L{i}", "children": [deep]}
+    with pytest.raises(ValidationError, match="depth"):
+        PluginUiViewV1.model_validate(
+            {"protocol": PLUGIN_UI_VIEW_PROTOCOL, "nodes": [deep]}
+        )
+
+    many = {
+        "protocol": PLUGIN_UI_VIEW_PROTOCOL,
+        "nodes": [
+            {
+                "type": "section",
+                "title": f"S{i}",
+                "children": [{"type": "alert", "title": f"A{j}"} for j in range(50)],
+            }
+            for i in range(4)
+        ],
+    }
+    with pytest.raises(ValidationError, match="node count"):
+        PluginUiViewV1.model_validate(many)
+
+    with pytest.raises(ValueError, match="maximum size"):
+        parse_plugin_ui_view_bytes(
+            b" " * (PLUGIN_UI_MAX_PAYLOAD_BYTES + 1),
+            allowed_methods=ui.panels[0].methods,
+        )
+
+
+def test_approval_diff_and_synthetic_trial_envelope() -> None:
+    ui_v1 = _sample_ui_dict()
+    diff_first = compute_plugin_ui_approval_diff(None, ui_v1)
+    assert diff_first["has_changes"] is True
+    assert diff_first["compatible"] is True
+    assert diff_first["permissions_expanded"] is True
+    assert len(diff_first["panels_added"]) == 1
+
+    ui_copy = json.loads(json.dumps(ui_v1))
+    ui_copy["panels"][0]["title"] = "属性质检 v1.1"
+    ui_copy["panels"][0]["description"] = "仅修改说明文案"
+    diff_copy = compute_plugin_ui_approval_diff(ui_v1, ui_copy)
+    assert diff_copy["has_changes"] is True
+    assert diff_copy["compatible"] is True
+    assert diff_copy["permissions_expanded"] is False
+    assert diff_copy["panels_changed"][0]["copy_only"] is True
+
+    ui_expanded = json.loads(json.dumps(ui_v1))
+    ui_expanded["rpc_methods"][0]["input_schema"]["properties"]["extra_flag"] = {
+        "type": "boolean"
+    }
+    diff_exp = compute_plugin_ui_approval_diff(ui_v1, ui_expanded)
+    assert diff_exp["permissions_expanded"] is True
+    assert diff_exp["methods_changed"][0]["input_scope_expanded"] is True
+
+    parsed_ui = PluginUiManifestV1.model_validate(ui_v1)
+    envelope = build_synthetic_ui_trial_envelope(
+        parsed_ui.panels[0], parsed_ui.rpc_methods[0]
+    )
+    assert envelope["trial"] is True
+    validate_rpc_input_against_schema(
+        envelope["input"], parsed_ui.rpc_methods[0].input_schema
+    )
+
+
+def test_backend_control_request_plugin_ui_rpc_validation() -> None:
+    req_id = uuid.uuid4()
+    reg_id = uuid.uuid4()
+    subject = BackendEndpointSubject(
+        schema="aap-inference-backend-endpoint/v1",
+        request_id=req_id,
+        registry_id=reg_id,
+        purpose="backend_read",
+        authority=None,
+        subject="v1.AAAA",
+    )
+    req = BackendControlRequest(
+        kind="registered",
+        schema=BACKEND_CONTROL_PROTOCOL,
+        operation="plugin_ui_rpc",
+        request_id=req_id,
+        registry_id=reg_id,
+        endpoint_subject=subject,
+        binding=None,
+        body={
+            "panel_id": "inspect",
+            "method": "inspect_required_attributes",
+            "expected_revision": 1,
+            "timeout_ms": 5000,
+            "payload": {"hello": "world"},
+        },
+    )
+    assert req.operation == "plugin_ui_rpc"
+
+    scope_id = uuid.uuid4()
+    authority = BackendEndpointAuthority(
+        kind="scope", scope_id=scope_id, control_id=None, attempt_id=req_id
+    )
+    binding = BackendEndpointBinding(
+        kind="scope",
+        scope_id=scope_id,
+        control_id=None,
+        attempt_id=req_id,
+        capability="a" * 64,
+    )
+    exec_subject = BackendEndpointSubject(
+        schema="aap-inference-backend-endpoint/v1",
+        request_id=req_id,
+        registry_id=reg_id,
+        purpose="execution",
+        authority=authority,
+        subject="v1.AAAA",
+    )
+    with pytest.raises(ValidationError):
+        BackendControlRequest(
+            kind="registered",
+            schema=BACKEND_CONTROL_PROTOCOL,
+            operation="plugin_ui_rpc",
+            request_id=req_id,
+            registry_id=reg_id,
+            endpoint_subject=exec_subject,
+            binding=binding,
+            body={
+                "panel_id": "inspect",
+                "method": "inspect_required_attributes",
+                "expected_revision": 1,
+                "timeout_ms": 5000,
+                "payload": {},
+            },
+        )
+
+    with pytest.raises(ValidationError):
+        BackendControlRequest(
+            kind="registered",
+            schema=BACKEND_CONTROL_PROTOCOL,
+            operation="plugin_ui_rpc",
+            request_id=req_id,
+            registry_id=reg_id,
+            endpoint_subject=subject,
+            binding=None,
+            body={
+                "panel_id": "inspect",
+                "method": "../predict",
+                "expected_revision": 1,
+                "timeout_ms": 5000,
+                "payload": {},
+            },
+        )

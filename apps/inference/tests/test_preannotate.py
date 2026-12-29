@@ -6,7 +6,7 @@ import pytest
 from plugin_fixtures import active_plugin_extra_params
 from pydantic import ValidationError
 
-from yoao_inference_contract.preannotate import PipelineStage, PreannotateRequest
+from yoao.contracts.inference.preannotate import PipelineStage, PreannotateRequest
 
 
 def test_preannotate_flat_request_defaults_and_required_backend():
@@ -162,8 +162,8 @@ async def test_model_execution_provider_blocks_local_locator_before_remote_http_
     from yoao_inference.backend_transport import BackendTransport
     from yoao_inference.model_execution import BackendTransportModelExecutionProvider
     from yoao_inference.request_tracking import RequestContext
-    from yoao_inference_contract.backend_endpoint import BackendEndpointSubject
-    from yoao_inference_contract.execution import (
+    from yoao.contracts.inference.backend_endpoint import BackendEndpointSubject
+    from yoao.contracts.inference.execution import (
         FrozenModelOperation,
         ModelExecutionError,
         ModelExecutionRouteBinding,
@@ -250,7 +250,7 @@ async def test_model_execution_provider_blocks_local_locator_before_remote_http_
 @pytest.mark.asyncio
 async def test_execute_task_pipeline_never_dispatches_root_twice_on_uncertain_failure():
     from yoao_inference.execution_pipeline import execute_task_pipeline
-    from yoao_inference_contract.execution import (
+    from yoao.contracts.inference.execution import (
         ExecutionFailure,
         FrozenModelOperation,
         ModelExecutionError,
@@ -263,7 +263,7 @@ async def test_execute_task_pipeline_never_dispatches_root_twice_on_uncertain_fa
             nonlocal calls
             calls += 1
             if before_dispatch is not None:
-                from yoao_inference_contract.execution import ModelExecutionDispatch
+                from yoao.contracts.inference.execution import ModelExecutionDispatch
 
                 await before_dispatch(
                     ModelExecutionDispatch(

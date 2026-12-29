@@ -8,12 +8,12 @@ from datetime import date
 from typing import Any, AsyncContextManager, Protocol
 from uuid import UUID
 
-from yoao_inference_contract.capabilities import CapabilityLimits
-from yoao_inference_contract.probe import (
+from yoao.contracts.inference.capabilities import CapabilityLimits
+from yoao.contracts.inference.probe import (
     BackendProbeInvalidRequest,
     BackendProbeUnavailable,
 )
-from yoao_inference_contract.pipeline import (
+from yoao.contracts.inference.pipeline import (
     PipelineValidationError,
     validate_saved_pipeline,
 )

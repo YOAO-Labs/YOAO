@@ -12,8 +12,8 @@ import os
 from typing import Any, Protocol
 import uuid
 
-from yoao_inference_contract.plugin import plugin_is_active
-from yoao_inference_contract.routing import (
+from yoao.contracts.inference.plugin import plugin_is_active
+from yoao.contracts.inference.routing import (
     ROUTING_DATA_PROTOCOL,
     ROUTING_RESULT_PROTOCOL,
     ROUTING_RUNTIME_RESULT_PROTOCOL,
@@ -33,7 +33,7 @@ from yoao_inference_contract.routing import (
     routing_command_sha256,
     routing_command_bytes,
 )
-from yoao_inference_contract.video_execution import (
+from yoao.contracts.inference.video_execution import (
     VideoScopeRejected,
     decode_video_scope_data,
     decode_video_execution_status_request,
@@ -1369,7 +1369,9 @@ class RoutingManager:
 
 def _decode_backend_control_reply(value: object) -> Any:
     try:
-        from yoao_protocol_v2.routing import decode_backend_route_control_reply
+        from yoao.contracts.protocol_v2.routing import (
+            decode_backend_route_control_reply,
+        )
 
         return decode_backend_route_control_reply(value)
     except RoutingUnavailable:

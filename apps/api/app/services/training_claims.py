@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 
 from app.services import jobs_lifecycle_data as jobs
 from app.services import learning_selection_data as data

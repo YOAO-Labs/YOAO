@@ -72,7 +72,7 @@ Local implementation, installed-artifact qualification, real consumers, restore 
 ## Verification
 
 ```sh
-uv run --project apps/inference --locked --extra runtime --extra test python -m pytest apps/inference/tests packages/python-sdk/tests/contracts/inference_contract
+uv run --project apps/inference --locked --extra runtime --extra test python -m pytest apps/inference/tests packages/python-sdk/tests/contracts/inference
 ```
 
 Database-backed scenarios run only through the repository's disposable-resource verifier. Runtime configuration, permissions and upgrade order are documented in the [Inference runtime guide](https://yoao-labs.github.io/YOAO-Docs/api/guides/inference-runtime).

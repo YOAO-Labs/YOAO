@@ -106,7 +106,7 @@ class RuntimeSettings(BaseSettings):
             raise ValueError(
                 "Workspace Inference probe URL and token are required together"
             )
-        from yoao_inference_contract.client import BackendProbeHttpClient
+        from yoao.contracts.inference.client import BackendProbeHttpClient
 
         return BackendProbeHttpClient(
             self.inference_probe_url,

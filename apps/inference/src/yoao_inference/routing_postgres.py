@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from collections.abc import Mapping
 from typing import Any
 
-from yoao_inference_contract.routing import (
+from yoao.contracts.inference.routing import (
     ROUTING_DATA_PROTOCOL,
     ROUTING_NATIVE_ACTIONS,
     ROUTING_REPLY_MAX_BYTES,
@@ -16,13 +16,13 @@ from yoao_inference_contract.routing import (
     RoutingUnavailable,
     routing_native_policy_ready,
 )
-from yoao_inference_contract.scope_retirement import (
+from yoao.contracts.inference.scope_retirement import (
     SCOPE_RETIREMENT_ACTIONS,
     SCOPE_RETIREMENT_DATA_PROTOCOL,
     SCOPE_RETIREMENT_REPLY_MAX_BYTES,
     SCOPE_RETIREMENT_REQUEST_MAX_BYTES,
 )
-from yoao_inference_contract.video_execution import (
+from yoao.contracts.inference.video_execution import (
     VIDEO_EXECUTION_SCOPE_ACTIONS,
     VideoScopeRejected,
     decode_video_scope_data,
@@ -132,13 +132,9 @@ class RoutingPostgresData:
         self._transaction_id = transaction_id
 
     @classmethod
-    async def bind(cls, connection: Any, *, expected_login: str) -> RoutingPostgresData:
+    async def verify_connection(cls, connection: Any, *, expected_login: str) -> None:
         try:
-            if (
-                type(expected_login) is not str
-                or not expected_login
-                or connection.is_in_transaction() is not True
-            ):
+            if type(expected_login) is not str or not expected_login:
                 raise RoutingUnavailable()
             from yoao_server_core.pg_role_guard import verify_function_only_role
 
@@ -154,6 +150,30 @@ class RoutingPostgresData:
             )
             if not routing_native_policy_ready(policy):
                 raise RoutingUnavailable()
+        except RoutingUnavailable:
+            raise
+        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            raise RoutingUnavailable() from None
+
+    @classmethod
+    async def bind(
+        cls,
+        connection: Any,
+        *,
+        expected_login: str,
+        verify_role: bool = True,
+    ) -> RoutingPostgresData:
+        try:
+            if (
+                type(expected_login) is not str
+                or not expected_login
+                or connection.is_in_transaction() is not True
+            ):
+                raise RoutingUnavailable()
+            if verify_role:
+                await cls.verify_connection(connection, expected_login=expected_login)
             transaction_id = await connection.fetchval(_BIND_TRANSACTION_SQL)
         except RoutingUnavailable:
             raise

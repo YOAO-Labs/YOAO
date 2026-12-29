@@ -12,7 +12,7 @@ import uuid
 from yoao_inference.gpu.native import GPUCallerData
 from yoao_inference.gpu.policy import _HEALTH_EVIDENCE_MAX_AGE
 from yoao_inference.gpu.resource import validate_gpu_resource_id
-from yoao_inference_contract.gpu import GPUAuthorityUnavailable
+from yoao.contracts.inference.gpu import GPUAuthorityUnavailable
 
 GPU_LEGACY_MODE_TOKEN_TTL_SECONDS = 30
 _PROOF_RESET_MAX_WINDOW = timedelta(minutes=5)

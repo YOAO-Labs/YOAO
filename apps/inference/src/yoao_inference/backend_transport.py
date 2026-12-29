@@ -10,15 +10,19 @@ from contextlib import AbstractAsyncContextManager
 from typing import Any, Callable, Protocol
 
 import httpx
-from yoao_protocol_v2.predict import normalize_context_task
-from yoao_task_contract import (
+from yoao.contracts.protocol_v2.predict import normalize_context_task
+from yoao.contracts.task import (
     TASK_ALIASES,
     TASK_VALUES,
     legacy_inference_task,
     normalize_modality_fields,
     normalize_task,
 )
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.plugin.ui import (
+    PLUGIN_UI_MAX_PAYLOAD_BYTES,
+    validate_plugin_ui_identifier,
+)
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     DIRECT_BOOT_ID_HEADER,
     DrainTransitionResponse,
@@ -38,6 +42,7 @@ from yoao_protocol_v2.lifecycle import (
 from .capabilities import resolve_model_task
 from .plugin_credential_crypto import resolve_endpoint_auth_token
 from .host_guard import (
+    InferenceHostDenied,
     build_pinned_http_transport,
     env_trusted_internal_networks,
     parse_trusted_internal_networks,
@@ -837,9 +842,182 @@ class BackendTransport:
             resp.raise_for_status()
             return resp.json()
 
+    async def plugin_ui_rpc(
+        self,
+        method: str,
+        payload: dict,
+        *,
+        timeout_seconds: float,
+        max_bytes: int = PLUGIN_UI_MAX_PAYLOAD_BYTES,
+        shared_client: httpx.AsyncClient | None = None,
+    ) -> tuple[bytes, float]:
+        """Execute a bounded read-only POST /plugin-rpc/{method} call with instance auth."""
+        clean_method = validate_plugin_ui_identifier(method, label="method")
+        try:
+            encoded = json.dumps(
+                payload,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise self.error_factory(
+                status_code=422,
+                detail={"reason": "invalid_plugin_rpc_payload"},
+            ) from exc
+        if len(encoded) > max_bytes:
+            raise self.error_factory(
+                status_code=413,
+                detail={"reason": "plugin_rpc_payload_too_large"},
+            )
+        headers = self._headers()
+        headers["Content-Type"] = "application/json"
+        headers["Accept"] = "application/json"
+        headers["Accept-Encoding"] = "identity"
+        target_url = f"{self.base_url}/plugin-rpc/{clean_method}"
+        t0 = time.perf_counter()
+        reported_plugin_ms: float | None = None
+        try:
+            if shared_client is not None:
+                req = shared_client.build_request(
+                    "POST",
+                    target_url,
+                    content=encoded,
+                    headers=headers,
+                    timeout=httpx.Timeout(timeout_seconds),
+                )
+                if self._request_context is not None:
+                    async with self._request_context(req) as grant:
+                        if grant.headers:
+                            req.headers.update(grant.headers)
+                        resp = await shared_client.send(req, stream=True)
+                else:
+                    resp = await shared_client.send(req, stream=True)
+                try:
+                    if resp.status_code == 413:
+                        raise self.error_factory(
+                            status_code=413,
+                            detail={"reason": "plugin_rpc_payload_too_large"},
+                        )
+                    if resp.status_code != 200:
+                        raise self.error_factory(
+                            status_code=502,
+                            detail={
+                                "reason": "plugin_rpc_upstream_error",
+                                "upstream_status_code": resp.status_code,
+                            },
+                        )
+                    raw_hdr = resp.headers.get("X-YOAO-Plugin-Duration-Ms")
+                    if raw_hdr is not None:
+                        try:
+                            val = float(raw_hdr)
+                            if 0.0 <= val < 60_000.0:
+                                reported_plugin_ms = val
+                        except ValueError:
+                            reported_plugin_ms = None
+                    cl_hdr = resp.headers.get("content-length")
+                    if cl_hdr is not None and cl_hdr.isascii() and cl_hdr.isdigit():
+                        if int(cl_hdr) > max_bytes:
+                            raise self.error_factory(
+                                status_code=502,
+                                detail={"reason": "plugin_rpc_response_too_large"},
+                            )
+                        raw = await resp.aread()
+                        if len(raw) > max_bytes:
+                            raise self.error_factory(
+                                status_code=502,
+                                detail={"reason": "plugin_rpc_response_too_large"},
+                            )
+                    else:
+                        bounded = await bounded_stream_response(
+                            resp,
+                            max_bytes=max_bytes,
+                            reason="plugin_rpc_response_too_large",
+                            error_factory=self.error_factory,
+                        )
+                        raw = bounded.content
+                finally:
+                    await resp.aclose()
+            else:
+                async with self._http_client(timeout=timeout_seconds) as client:
+                    async with client.stream(
+                        "POST",
+                        target_url,
+                        content=encoded,
+                        headers=headers,
+                    ) as resp:
+                        if resp.status_code == 413:
+                            raise self.error_factory(
+                                status_code=413,
+                                detail={"reason": "plugin_rpc_payload_too_large"},
+                            )
+                        if resp.status_code != 200:
+                            raise self.error_factory(
+                                status_code=502,
+                                detail={
+                                    "reason": "plugin_rpc_upstream_error",
+                                    "upstream_status_code": resp.status_code,
+                                },
+                            )
+                        raw_hdr = resp.headers.get("X-YOAO-Plugin-Duration-Ms")
+                        if raw_hdr is not None:
+                            try:
+                                val = float(raw_hdr)
+                                if 0.0 <= val < 60_000.0:
+                                    reported_plugin_ms = val
+                            except ValueError:
+                                reported_plugin_ms = None
+                        bounded = await bounded_stream_response(
+                            resp,
+                            max_bytes=max_bytes,
+                            reason="plugin_rpc_response_too_large",
+                            error_factory=self.error_factory,
+                        )
+                        raw = bounded.content
+        except httpx.TimeoutException as exc:
+            raise self.error_factory(
+                status_code=504,
+                detail={"reason": "plugin_rpc_timeout"},
+            ) from exc
+        except InferenceHostDenied as exc:
+            raise self.error_factory(
+                status_code=502,
+                detail={"reason": "plugin_host_denied"},
+            ) from exc
+        except BackendTransportError as exc:
+            reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
+            if reason == "plugin_rpc_response_too_large":
+                raise self.error_factory(
+                    status_code=502,
+                    detail={"reason": "plugin_rpc_response_too_large"},
+                ) from exc
+            if exc.status_code in {413, 502, 504}:
+                raise
+            raise self.error_factory(
+                status_code=502,
+                detail={"reason": "plugin_rpc_upstream_error"},
+            ) from exc
+        except httpx.RequestError as exc:
+            raise self.error_factory(
+                status_code=502,
+                detail={"reason": "plugin_rpc_unreachable"},
+            ) from exc
+        except ValueError as exc:
+            raise self.error_factory(
+                status_code=502,
+                detail={"reason": "plugin_rpc_response_too_large"},
+            ) from exc
+        wall_ms = (time.perf_counter() - t0) * 1000.0
+        duration_ms = (
+            min(reported_plugin_ms, wall_ms)
+            if reported_plugin_ms is not None
+            else wall_ms
+        )
+        return raw, duration_ms
+
     async def model_metadata(self) -> dict | None:
         """Read bounded, cached observations without changing backend health."""
-        from yoao_protocol_v2.model_metadata import ModelMetadataResponse
+        from yoao.contracts.protocol_v2.model_metadata import ModelMetadataResponse
 
         try:
             async with self._http_client(

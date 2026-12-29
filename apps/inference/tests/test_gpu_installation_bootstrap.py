@@ -8,7 +8,7 @@ import time
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     LifecycleModeResponse,
     LifecycleResetResponse,
     verify_admission_token,
@@ -20,11 +20,11 @@ from yoao_inference.gpu.installation_activation import activate_gpu_installation
 from yoao_inference.gpu.installation_bootstrap import bootstrap_gpu_installation
 from yoao_inference.gpu.installation_quiescence import quiesce_gpu_installation
 from yoao_inference.gpu.signing import GPUAdmissionTokenSigner
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPUInstallationControlRequest,
     GPUProcessLaunchIdentity,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginInstallation,
     PluginManifest,
     PluginProcessLaunchReceipt,

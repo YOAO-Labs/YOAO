@@ -9,15 +9,15 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     parse_inference_manifest,
     parse_oci_plugin_manifest,
 )
-from yoao_protocol_v2.routing_runtime import (
+from yoao.contracts.protocol_v2.routing_runtime import (
     RouteConfigurationError,
     install_backend_routing_controller,
 )
-from yoao_protocol_v2.version import PROTOCOL_VERSION
+from yoao.contracts.protocol_v2.version import PROTOCOL_VERSION
 from app.services.plugin_installation_observation import inspect_inference_address
 
 
@@ -115,7 +115,7 @@ def test_legacy_flat_manifest_and_legacy_route_env_rejected():
 async def test_inspect_same_service_with_and_without_auth_and_public_health_auth_setup(
     monkeypatch,
 ):
-    from yoao_protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_HEADER
+    from yoao.contracts.protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_HEADER
 
     def _mock_transport(require_setup_token: str | None):
         def handler(request: httpx.Request) -> httpx.Response:

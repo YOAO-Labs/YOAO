@@ -25,7 +25,7 @@ import time
 import uuid
 
 from billiard.exceptions import SoftTimeLimitExceeded
-from yoao_inference_contract import os_primitives
+from yoao.contracts.inference import os_primitives
 
 
 _FORMATS = "mov,matroska,webm,avi,asf,flv"

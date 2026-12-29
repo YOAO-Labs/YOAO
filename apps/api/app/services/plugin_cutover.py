@@ -9,8 +9,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import PluginInstallationResponse
-from yoao_inference_contract.topology import PoolFacts
+from yoao.contracts.inference.plugin import PluginInstallationResponse
+from yoao.contracts.inference.topology import PoolFacts
 
 from app.db.models.audit_log import AuditLog
 from app.services.inference_topology_data import InferenceTopologyData

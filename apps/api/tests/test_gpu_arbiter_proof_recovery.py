@@ -12,7 +12,7 @@ import uuid
 
 import asyncpg
 import pytest
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     ManagedLifecycleCapabilities,
     managed_lifecycle_capability_sha256,

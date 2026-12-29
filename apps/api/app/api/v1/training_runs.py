@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.paths import DEFAULT_TRAINING_STATE_ROOT
+from yoao.contracts.inference.paths import DEFAULT_TRAINING_STATE_ROOT
 
 from app.api.v1 import data_channel_jobs as channels
 from app.config import settings

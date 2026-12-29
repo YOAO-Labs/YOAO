@@ -49,7 +49,7 @@ from app.services.training_node_registry import (
     gpu_slot_id,
 )
 from tests.test_training_runs import training_config  # noqa: F401
-from yoao_inference_contract.paths import DEFAULT_TRAINING_STATE_ROOT
+from yoao.contracts.inference.paths import DEFAULT_TRAINING_STATE_ROOT
 
 OPS_DIR = Path(__file__).resolve().parents[3] / "scripts/ops"
 _SPEC = importlib.util.spec_from_file_location(
@@ -666,11 +666,11 @@ async def test_real_db_provisioned_nodes_enforce_post_claim_ownership_and_drain_
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from yoao_training_contract.input_membership import (
+    from yoao.contracts.training.input_membership import (
         POLICY_DIGEST as INPUT_POLICY_DIGEST,
     )
-    from yoao_training_contract.preview import POLICY_DIGEST
-    from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+    from yoao.contracts.training.preview import POLICY_DIGEST
+    from yoao.contracts.training.trainer_plugin import TRAINER_PROTOCOL_VERSION
     from tests.test_training_dataset_analysis import inputs
     from tests.test_training_runs import (
         IMAGE,

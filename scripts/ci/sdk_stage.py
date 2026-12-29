@@ -70,7 +70,7 @@ def smoke(wheels: Path, work: Path) -> Path:
         python,
         "-I",
         "-c",
-        "from yoao_inference_contract.plugin import parse_inference_manifest; "
+        "from yoao.contracts.inference.plugin import parse_inference_manifest; "
         "from yoao_plugin_sdk.inference.runtime.plugin_service import install_plugin_boundary",
         cwd=work,
     )

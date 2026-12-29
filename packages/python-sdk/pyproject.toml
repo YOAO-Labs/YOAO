@@ -7,7 +7,7 @@ name = "yoao-sdk"
 dynamic = ["version"]
 readme = "README.md"
 license = { file = "LICENSE" }
-description = "YOAO 官方 Python SDK 与便携协议契约: 同步 Client、CLI / TUI 及 task / lifecycle / inference / protocol-v2 / training 共享契约"
+description = "YOAO 官方 Python SDK 与便携协议契约: 同步 Client、CLI / TUI 及 task / lifecycle / plugin / inference / protocol-v2 / training 共享契约"
 requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -51,12 +51,30 @@ test = [
 [project.scripts]
 yoao = "yoao.cli.entrypoint:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = [
+    "yoao",
+    "yoao.cli",
+    "yoao.cli.learning",
+    "yoao.tui",
+    "yoao.contracts",
+    "yoao.contracts.task",
+    "yoao.contracts.lifecycle",
+    "yoao.contracts.inference",
+    "yoao.contracts.training",
+    "yoao.contracts.plugin",
+    "yoao.contracts.plugin.ui",
+    "yoao.contracts.protocol_v2",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+"yoao.contracts" = "contracts"
 
 [tool.setuptools.package-data]
 yoao = ["_operation_catalog.generated.json", "AGENT_GUIDE.md"]
-yoao_inference_contract = ["*.schema.json"]
+"yoao.contracts.plugin" = ["schemas/*.schema.json"]
+"yoao.contracts.inference" = ["*.schema.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "yoao._version.__version__" }
@@ -69,6 +87,8 @@ cache-keys = [
     { file = "pyproject.toml" },
     { file = "src/**/*.py" },
     { file = "src/**/*.json" },
+    { file = "contracts/**/*.py" },
+    { file = "contracts/**/*.json" },
 ]
 
 [tool.pytest.ini_options]

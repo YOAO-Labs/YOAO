@@ -26,7 +26,7 @@ from pydantic import (
 )
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalState,
     PluginWeightRequest,
 )
@@ -39,6 +39,7 @@ from app.deps import (
     require_plugin_deployer_auth,
     require_roles,
 )
+from app.schemas.plugin_ui import PluginUiApprovalDiffOut
 from app.services import plugin_cutover
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
@@ -388,6 +389,7 @@ class InspectedPluginSourceOut(BaseModel):
     permissions: list[str]
     models: list[str]
     asset_manifest_sha256: str | None = None
+    ui: dict[str, Any] | None = None
 
 
 class DeployInferenceUvPayload(BaseModel):
@@ -501,6 +503,7 @@ class PluginInstallationUpdateStatusOut(BaseModel):
     supported_targets: list[dict[str, Any]] = Field(default_factory=list)
     superseded_by_installation_id: str | None = None
     supersedes_installation_id: str | None = None
+    ui_approval_diff: PluginUiApprovalDiffOut | None = None
 
 
 class PluginUpdatesStatusListOut(BaseModel):
@@ -2520,6 +2523,10 @@ class RunnerCandidateSmokeOut(BaseModel):
     fixed_sample_ok: bool
     shape_count: int = 0
     model_version: str | None = None
+    ui_trial_passed: bool = True
+    ui_trial_skipped: bool = True
+    ui_trial_panels: list[dict[str, Any]] = Field(default_factory=list)
+    ui_trial_reason: str | None = None
 
 
 class RunnerCutoverIn(plugin_cutover.CutoverIdentity):
@@ -2562,7 +2569,7 @@ async def _inspect_installation_in_flight(
     from app.services import learning_registry_usage
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.ml_routing.authority import RoutingAuthority
-    from yoao_inference_contract.routing import RoutingUnavailable
+    from yoao.contracts.inference.routing import RoutingUnavailable
 
     topology = InferenceTopologyData(db)
     inst = await topology.get_plugin_installation(installation_id)
@@ -2666,7 +2673,7 @@ async def run_runner_installation_fixed_sample_smoke(
     from app.services.inference_model_execution import model_execution_port
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.prediction_shapes import to_internal_shape
-    from yoao_inference_contract.execution import (
+    from yoao.contracts.inference.execution import (
         FrozenModelOperation,
         ModelExecutionError,
         thaw_json,
@@ -2836,6 +2843,23 @@ async def run_runner_installation_fixed_sample_smoke(
                 "message": "候选实例固定样本推理返回的置信度 score 超出 [0, 1] 范围。",
             },
         )
+    from app.services.plugin_rpc_proxy import run_candidate_ui_synthetic_trial
+
+    ui_trial = await run_candidate_ui_synthetic_trial(
+        db,
+        installation_id,
+        expected_revision=inst.installation.revision,
+        installation=inst,
+    )
+    if not ui_trial["passed"]:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_candidate_ui_trial_failed",
+                "message": f"候选实例声明式 UI 合成试运行未通过：{ui_trial['reason']}",
+                "ui_trial": ui_trial,
+            },
+        )
     return RunnerCandidateSmokeOut(
         ok=True,
         installation_id=str(installation_id),
@@ -2848,6 +2872,10 @@ async def run_runner_installation_fixed_sample_smoke(
             if isinstance(first_item.model_version, str)
             else None
         ),
+        ui_trial_passed=bool(ui_trial["passed"]),
+        ui_trial_skipped=bool(ui_trial["skipped"]),
+        ui_trial_panels=list(ui_trial.get("panels") or []),
+        ui_trial_reason=ui_trial.get("reason"),
     )
 
 
@@ -3426,6 +3454,7 @@ async def _check_tracked_source(
         upstream_models=snapshot.models,
         upstream_device=device,
         upstream_asset_manifest_sha256=snapshot.asset_manifest_sha256,
+        upstream_ui=snapshot.ui,
     )
     return fields
 
@@ -3650,6 +3679,9 @@ async def _build_installation_update_evaluations(
                 inst.manifest, "asset_manifest_sha256", None
             ),
             upstream_asset_manifest_sha256=saved.get("upstream_asset_manifest_sha256"),
+            installed_ui=inst.manifest.ui,
+            upstream_ui=saved.get("upstream_ui"),
+            upstream_ui_unverified=bool(saved.get("upstream_ui_unverified", False)),
             security_profile=security_profile,
             is_ssh_managed=is_ssh_managed,
             has_remote_ssh_auth=False,

@@ -17,7 +17,7 @@ def temporary_directory(*, prefix: str):
         and os.environ.get("YOAO_RUNTIME") == "desktop"
         and os.environ.get("YOAO_SUPERVISOR_SERVICE")
     ):
-        from yoao_inference_contract.os_primitives import check_private_path
+        from yoao.contracts.inference.os_primitives import check_private_path
 
         root = Path(os.environ["TMPDIR"])
         check_private_path(root, expect_dir=True)

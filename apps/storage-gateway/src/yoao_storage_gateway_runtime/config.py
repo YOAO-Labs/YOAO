@@ -48,7 +48,7 @@ _NATIVE_ROLE_SECRETS = _NATIVE_SIGNER_SECRETS[:3]
 
 def _read_secret_file(secret_file: str) -> str:
     if os.name == "nt":
-        from yoao_inference_contract.os_primitives import read_private_bytes
+        from yoao.contracts.inference.os_primitives import read_private_bytes
 
         return read_private_bytes(secret_file, 65536).decode("utf-8").strip()
     return Path(secret_file).read_text(encoding="utf-8").strip()

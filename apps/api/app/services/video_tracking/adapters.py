@@ -15,7 +15,7 @@ from yoao_inference.tracker import (
     continue_tracker_session,
     tracker_frame_results,
 )
-from yoao_inference_contract.execution import ExecutionProvenance
+from yoao.contracts.inference.execution import ExecutionProvenance
 from app.config import settings
 from app.services.inference_model_execution import model_execution_port
 
@@ -129,7 +129,7 @@ class MLBackendVideoTrackerAdapter:
             or ctx.requested_registry_id is None
             or ctx.required_instance_id is None
         ):
-            from yoao_inference_contract.execution import (
+            from yoao.contracts.inference.execution import (
                 ExecutionFailure,
                 ModelExecutionError,
             )

@@ -30,14 +30,14 @@ if str(SDK) not in sys.path:
 try:
     import httpx
     from yoao._plugin_uv import GitPluginSource, UvPluginError, validate_git_source
-    from yoao_inference_contract.os_primitives import (
+    from yoao.contracts.inference.os_primitives import (
         atomic_write_text,
         check_private_path,
         exclusive_file_lock,
         read_private_bytes,
     )
-    from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
-    from yoao_inference_contract.plugin_assets import PluginAssetApprovalState
+    from yoao.contracts.inference.plugin import PluginProcessLaunchReceipt
+    from yoao.contracts.inference.plugin_assets import PluginAssetApprovalState
 except ModuleNotFoundError as exc:
     raise SystemExit(f"{exc}. Run with apps/api/.venv/bin/python.") from None
 

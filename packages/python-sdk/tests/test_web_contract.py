@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from yoao_inference_contract import WORKBENCH_TOOL_ICON_IDS
+from yoao.contracts.inference import WORKBENCH_TOOL_ICON_IDS
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = PACKAGE_ROOT.parents[1]

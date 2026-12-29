@@ -15,7 +15,7 @@ from yoao_inference.plugin_credential_crypto import (
     decrypt_plugin_token,
     encrypt_plugin_token,
 )
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.master_key import (
     MASTER_KEY_ENV_VAR,
     MASTER_KEY_FILE_ENV_VAR,
     MasterKeyConfigError,

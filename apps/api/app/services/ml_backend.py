@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Any
 import uuid
 
-from yoao_inference_contract.plugin import has_reserved_plugin_metadata
-from yoao_inference_contract.topology import RegistryPublicFacts
+from yoao.contracts.inference.plugin import has_reserved_plugin_metadata
+from yoao.contracts.inference.topology import RegistryPublicFacts
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -421,7 +421,7 @@ class MLBackendService:
     async def list_available_for_project(self, project_id: uuid.UUID):
         from dataclasses import replace
 
-        from yoao_inference_contract.topology import ProjectAssociationFacts
+        from yoao.contracts.inference.topology import ProjectAssociationFacts
         from app.services.inference_project_availability import (
             is_personal_edition,
             is_registry_available_for_project,
@@ -502,7 +502,7 @@ class MLBackendService:
     async def list_pools_available_for_project(self, project_id: uuid.UUID):
         from dataclasses import replace
 
-        from yoao_inference_contract.topology import ProjectAssociationFacts
+        from yoao.contracts.inference.topology import ProjectAssociationFacts
         from app.services.inference_project_availability import (
             is_personal_edition,
             is_registry_available_for_project,

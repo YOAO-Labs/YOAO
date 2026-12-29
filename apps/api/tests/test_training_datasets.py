@@ -75,7 +75,7 @@ async def reviewed_project(db, owner, *, original_objects=None):
 async def test_segmentation_freeze_keeps_region_instances_negatives_and_task_in_list(
     db_session, super_admin, httpx_client, source_headers
 ):
-    from yoao_training_contract.dataset import SEGMENTATION
+    from yoao.contracts.training.dataset import SEGMENTATION
 
     owner, token = super_admin
     project = await create_project(db_session, owner_id=owner.id)

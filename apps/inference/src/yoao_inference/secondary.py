@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ModelOperationResult,
     freeze_json,
     thaw_json,

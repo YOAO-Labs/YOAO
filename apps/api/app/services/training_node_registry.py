@@ -14,11 +14,11 @@ import secrets
 import shlex
 from typing import Any, Literal
 
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     atomic_write_text,
     ensure_private_state_dir,
 )
-from yoao_inference_contract.paths import (
+from yoao.contracts.inference.paths import (
     DEFAULT_TRAINING_SLOT_ENV_DIR,
     DEFAULT_TRAINING_STATE_ROOT,
 )

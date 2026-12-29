@@ -27,7 +27,7 @@ import httpx
 import paramiko
 import pytest
 
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginInstallation,
     PluginInstallationResponse,
     PluginManifest,
@@ -1744,7 +1744,7 @@ def test_reconcile_lost_ssh_receipt_strictly_by_job_id_and_launch_identity(
     manifest = PluginManifest.model_validate(
         _sample_manifest_dict(execution_mode="container", artifact=image_ref)
     )
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PluginResourceBinding,
         PreparePluginInstallation,
     )
@@ -2563,7 +2563,7 @@ def test_ssh_docker_load_image_id_cache_reuse_zero_bytes(
 
 
 def test_ssh_update_carries_forward_identical_asset_approval(tmp_path: Path) -> None:
-    from yoao_inference_contract.plugin_assets import (
+    from yoao.contracts.inference.plugin_assets import (
         PluginAssetApprovalState,
         PluginAssetApprovalUpdate,
         PluginAssetDescriptor,
@@ -3019,7 +3019,7 @@ def _build_valid_cuda_lifecycle_report(
     gpu_uuid: str,
     driver: str = "580.65",
 ) -> tuple[dict, str]:
-    from yoao_lifecycle_contract import (
+    from yoao.contracts.lifecycle import (
         EVIDENCE_SCHEMA_VERSION,
         memory_cycle_evidence,
         validate_managed_lifecycle_evidence,
@@ -3150,7 +3150,7 @@ def test_uv_gpu_qualification_binds_live_process_and_checks_both_releases():
         PluginObservationRejected,
         _verify_uv_gpu,
     )
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PluginProcessLaunchReceipt,
         PluginResourceBinding,
     )
@@ -3226,14 +3226,14 @@ def test_remote_cuda_qualification_protocol_and_real_platform_activation_verific
         PluginObservationRejected,
         verify_qualification,
     )
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PluginInstallation,
         PluginInstallationResponse,
         PluginLaunchReceipt,
         PluginLifecycleQualification,
         PluginResourceBinding,
     )
-    from yoao_protocol_v2.lifecycle import (
+    from yoao.contracts.protocol_v2.lifecycle import (
         BackendResidency,
         BoundLifecycleIdentity,
         LifecycleGate,
@@ -5030,7 +5030,7 @@ def test_ssh_update_runs_prepare_assets_before_qualification_and_auto_approves_u
     cand_manifest_dict["asset_manifest_sha256"] = cand_asset_sha
     cand_manifest = PluginManifest.model_validate(cand_manifest_dict)
 
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PluginActivateRequest,
         PluginLaunchReceipt,
         PluginResourceBinding,

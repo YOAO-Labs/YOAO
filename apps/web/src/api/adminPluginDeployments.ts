@@ -510,6 +510,69 @@ export interface PluginInstallationUpdateStatusOut {
   supported_targets?: Array<Record<string, unknown>>;
   superseded_by_installation_id?: string | null;
   supersedes_installation_id?: string | null;
+  ui_approval_diff?: PluginUiApprovalDiffOut | null;
+}
+
+export interface PluginUiApprovalDiffPanelOut {
+  id: string;
+  title?: string | null;
+  slot?: string | null;
+  renderer?: string | null;
+  contexts: string[];
+  methods: string[];
+  initial_method?: string | null;
+}
+
+export interface PluginUiApprovalDiffPanelChangeOut {
+  id: string;
+  old_title: string;
+  new_title: string;
+  contexts_added: string[];
+  contexts_removed: string[];
+  methods_added: string[];
+  methods_removed: string[];
+  initial_method_changed: boolean;
+  copy_only: boolean;
+}
+
+export interface PluginUiApprovalDiffMethodOut {
+  name: string;
+  read_only?: boolean | null;
+  output_kind?: string | null;
+  timeout_ms?: number | null;
+  input_fields: string[];
+}
+
+export interface PluginUiApprovalDiffMethodChangeOut {
+  name: string;
+  old_read_only: boolean;
+  new_read_only: boolean;
+  old_output_kind: string;
+  new_output_kind: string;
+  old_timeout_ms: number;
+  new_timeout_ms: number;
+  input_schema_changed: boolean;
+  input_scope_expanded: boolean;
+  old_input_fields: string[];
+  new_input_fields: string[];
+}
+
+export interface PluginUiApprovalDiffOut {
+  has_changes: boolean;
+  compatible: boolean;
+  permissions_expanded: boolean;
+  expansion_reasons: string[];
+  missing_capabilities: string[];
+  unsupported_features: string[];
+  compatibility_errors: string[];
+  installed_artifact_digest?: string | null;
+  candidate_artifact_digest?: string | null;
+  panels_added: PluginUiApprovalDiffPanelOut[];
+  panels_removed: PluginUiApprovalDiffPanelOut[];
+  panels_changed: PluginUiApprovalDiffPanelChangeOut[];
+  methods_added: PluginUiApprovalDiffMethodOut[];
+  methods_removed: PluginUiApprovalDiffMethodOut[];
+  methods_changed: PluginUiApprovalDiffMethodChangeOut[];
 }
 
 export interface PluginUpdatesStatusListOut {

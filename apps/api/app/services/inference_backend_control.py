@@ -18,7 +18,7 @@ from yoao_inference.backend_endpoint import (
     BackendEndpointUnavailable,
 )
 from yoao_inference.health import BackendHealthCoordinator
-from yoao_inference_contract.backend_control import (
+from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
     BackendControlFailure,
     BackendControlOperation,
@@ -36,10 +36,10 @@ from yoao_inference_contract.backend_control import (
     BackendStatsSnapshotsRequest,
     BackendStatsSnapshotsResult,
 )
-from yoao_inference_contract.backend_control_client import (
+from yoao.contracts.inference.backend_control_client import (
     BackendControlUnavailable,
 )
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointPurpose,
     BackendEndpointSubject,
 )
@@ -230,6 +230,7 @@ class BackendControlService:
         *,
         body: dict[str, Any] | None = None,
         expected_topology: Any = None,
+        pre_captured_subject: tuple[uuid.UUID, BackendEndpointSubject] | None = None,
     ) -> dict[str, Any] | list[Any]:
         if self.operation_context_factory is None:
             raise BackendControlUnavailable()
@@ -258,20 +259,32 @@ class BackendControlService:
                     "managed_evaluation_receipt": "backend_read",
                     "managed_evaluation_seal": "execution",
                     "versions": "backend_read",
+                    "plugin_ui_rpc": "backend_read",
                 }[operation]
-                subject = await self._capture(
-                    registry_id,
-                    request_id=context.request_id,
-                    purpose=purpose,
-                    binding=context.binding,
-                )
+                if pre_captured_subject is not None and context.binding is None:
+                    req_id, subject = pre_captured_subject
+                    if (
+                        subject.registry_id != registry_id
+                        or subject.request_id != req_id
+                        or subject.purpose != purpose
+                        or subject.authority is not None
+                    ):
+                        raise BackendControlUnavailable()
+                else:
+                    req_id = context.request_id
+                    subject = await self._capture(
+                        registry_id,
+                        request_id=req_id,
+                        purpose=purpose,
+                        binding=context.binding,
+                    )
                 if context.binding is not None:
                     await context.commit_before_io()
                 request = BackendControlRequest(
                     kind="registered",
                     schema=BACKEND_CONTROL_PROTOCOL,
                     operation=operation,
-                    request_id=context.request_id,
+                    request_id=req_id,
                     registry_id=registry_id,
                     endpoint_subject=subject,
                     binding=context.binding,
@@ -597,6 +610,30 @@ class BackendControlService:
         if not await self._registry_exists(registry_id):
             return None
         return await self._execute("warmup", registry_id, body=dict(body or {}))
+
+    async def plugin_ui_rpc(
+        self,
+        registry_id: uuid.UUID,
+        *,
+        panel_id: str,
+        method: str,
+        expected_revision: int,
+        timeout_ms: int,
+        payload: dict[str, Any],
+        pre_captured_subject: tuple[uuid.UUID, BackendEndpointSubject] | None = None,
+    ) -> dict[str, Any] | None:
+        return await self._execute(
+            "plugin_ui_rpc",
+            registry_id,
+            body={
+                "panel_id": panel_id,
+                "method": method,
+                "expected_revision": expected_revision,
+                "timeout_ms": timeout_ms,
+                "payload": payload,
+            },
+            pre_captured_subject=pre_captured_subject,
+        )
 
     async def stats_rows(self) -> tuple[BackendStatsFact, ...]:
         result = await self.db.execute(_STATS_ROWS)

@@ -11,7 +11,7 @@ from uuid import UUID
 
 from yoao_inference.gpu.resource import validate_physical_device_token
 from yoao_inference.gpu.settings import parse_gpu_resources
-from yoao_inference_contract.backend_control import BackendStatsSnapshot
+from yoao.contracts.inference.backend_control import BackendStatsSnapshot
 
 log = logging.getLogger(__name__)
 _STATS_KEYS = (

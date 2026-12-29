@@ -13,7 +13,7 @@ import secrets
 from typing import Literal, Protocol
 import uuid
 
-from yoao_protocol_v2.lifecycle import AdmissionScope
+from yoao.contracts.protocol_v2.lifecycle import AdmissionScope
 
 from yoao_inference.gpu.endpoint_source import (
     GPUOwnedEndpointUnavailable,
@@ -80,9 +80,9 @@ from yoao_inference.gpu.training_handoff import (
     TrainingHandoffReleaseResult,
 )
 from yoao_inference.gpu.transport import GPUBackendControlTransport
-from yoao_inference_contract.plugin import PluginInstallation
-from yoao_inference_contract.routing import RoutingUnavailable
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.plugin import PluginInstallation
+from yoao.contracts.inference.routing import RoutingUnavailable
+from yoao.contracts.inference.gpu import (
     GPUAuthorityUnavailable,
     GPUInstallationControlRequest,
     GPUInstallationOfflineTerminateReply,

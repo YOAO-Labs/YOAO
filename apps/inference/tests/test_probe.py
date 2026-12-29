@@ -5,8 +5,8 @@ import uuid
 import httpx
 import pytest
 
-from yoao_inference_contract.capabilities import CapabilityLimits
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.capabilities import CapabilityLimits
+from yoao.contracts.inference.master_key import (
     INFERENCE_KEY_FILE_ENV_VAR,
     generate_master_key,
 )

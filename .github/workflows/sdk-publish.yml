@@ -122,7 +122,7 @@ jobs:
           uv pip check --python "$py"
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/verify-venv/bin/yoao" --version
-          "$py" -I -c 'import yoao, yoao_inference_contract, yoao_training_contract, yoao_task_contract, yoao_lifecycle_contract; print(yoao.__version__)'
+          "$py" -I -c 'import yoao, yoao.contracts.plugin, yoao.contracts.inference, yoao.contracts.training, yoao.contracts.task, yoao.contracts.lifecycle; print(yoao.__version__)'
       - name: Upload SDK distribution artifacts
         uses: actions/upload-artifact@v4
         with:

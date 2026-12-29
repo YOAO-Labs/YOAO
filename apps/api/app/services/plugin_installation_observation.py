@@ -7,7 +7,7 @@ import json
 import secrets
 from typing import Any
 
-from yoao_lifecycle_contract import (
+from yoao.contracts.lifecycle import (
     MAX_UNLOADED_SPREAD_MB,
     MIN_WORKING_SET_RECOVERY_RATIO,
     validate_managed_lifecycle_evidence,
@@ -20,7 +20,7 @@ from yoao_inference.gpu.policy import (
     observed_gpu_device_uuids,
 )
 from yoao_inference.gpu.settings import GPUArbiterMode, GPUAuthoritySettings
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     DirectPluginProbeResponse,
     INFERENCE_CAPABILITIES,
     ManagedModelCompatibility,
@@ -35,13 +35,17 @@ from yoao_inference_contract.plugin import (
     PluginResourceRequirements,
     RegisterDirectPluginRequest,
 )
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     BackendResidency,
     LifecycleState,
     canonical_managed_lifecycle_capabilities,
 )
-from yoao_protocol_v2.version import PROTOCOL_VERSION
-from yoao_protocol_v2.vocab import GEOMETRY_VALUES, INPUT_VALUES, PROMPT_VALUES
+from yoao.contracts.protocol_v2.version import PROTOCOL_VERSION
+from yoao.contracts.protocol_v2.vocab import (
+    GEOMETRY_VALUES,
+    INPUT_VALUES,
+    PROMPT_VALUES,
+)
 
 from app.config import settings
 from app.services.inference_health_observation import HealthObservationClient
@@ -1136,7 +1140,7 @@ async def inspect_inference_address(
         resolve_inference_security_profile,
         resolve_pinned_inference_ips,
     )
-    from yoao_protocol_v2.lifecycle import (
+    from yoao.contracts.protocol_v2.lifecycle import (
         GPU_HEALTH_CHALLENGE_HEADER,
         GPU_HEALTH_CHALLENGE_QUERY_PARAM,
     )

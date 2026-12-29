@@ -20,8 +20,8 @@ from PIL import Image, ImageFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
-from yoao_inference_contract.execution import thaw_json
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.execution import thaw_json
+from yoao.contracts.inference.plugin import (
     MAX_PLUGIN_ICON_BYTES,
     PLUGIN_ICON_URL_PATTERN,
     PluginInstallation,

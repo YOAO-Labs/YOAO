@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import tempfile
 from dataclasses import asdict, dataclass
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     check_owner_matches_current_user,
     lock_fd,
 )

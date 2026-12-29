@@ -1,4 +1,4 @@
-from yoao_task_contract import normalize_task_fields
+from yoao.contracts.task import normalize_task_fields
 from yoao_inference import resolve_model_task
 from yoao_inference.execution_context import build_predict_context, model_label
 from yoao_inference.execution_pipeline import (
@@ -6,7 +6,7 @@ from yoao_inference.execution_pipeline import (
     resolve_input_mode,
     stage_totals_snapshot,
 )
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ModelExecutionError,
     freeze_json,
     thaw_json,

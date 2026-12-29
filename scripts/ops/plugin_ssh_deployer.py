@@ -879,7 +879,7 @@ def inspect_remote_plugin_image(
     image_target: str,
     pinned_artifact: str,
 ) -> dict[str, Any]:
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PLUGIN_MANIFEST_OCI_LABEL,
         PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
         parse_oci_plugin_manifest,
@@ -1042,7 +1042,7 @@ def run_remote_qualification(
 ) -> dict[str, Any]:
     """Run isolated remote GPU lifecycle qualification per the existing YOAO protocol."""
     import secrets as _secrets
-    from yoao_lifecycle_contract import validate_managed_lifecycle_evidence
+    from yoao.contracts.lifecycle import validate_managed_lifecycle_evidence
 
     def _canonical_bytes(payload: Mapping[str, Any]) -> bytes:
         return json.dumps(
@@ -1331,7 +1331,7 @@ def run_remote_prepare_assets(
 ) -> dict[str, Any]:
     """Run the image-declared non-shell prepare-assets command in a one-shot remote container."""
     import secrets as _secrets
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
         validate_oci_qualification_command,
     )
@@ -1472,7 +1472,7 @@ def inspect_remote_official_assets(
     pinned_image: str,
 ) -> tuple[Any, list[Any]] | None:
     """Verify remote official asset descriptor/inventory files and return (descriptor, inventory)."""
-    from yoao_inference_contract.plugin_assets import (
+    from yoao.contracts.inference.plugin_assets import (
         PluginAsset,
         PluginAssetDescriptor,
         PluginAssetSelection,

@@ -14,7 +14,10 @@ import os
 from pathlib import Path
 import re
 
-from yoao_protocol_v2.lifecycle import AdmissionTokenClaims, sign_admission_token
+from yoao.contracts.protocol_v2.lifecycle import (
+    AdmissionTokenClaims,
+    sign_admission_token,
+)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from yoao_inference.gpu.settings import GPUAuthoritySettings as Settings
@@ -100,7 +103,7 @@ class GPUAdmissionTokenSigner:
 
         try:
             if os.name == "nt" and os.environ.get("YOAO_RUNTIME") == "desktop":
-                from yoao_inference_contract.os_primitives import read_private_bytes
+                from yoao.contracts.inference.os_primitives import read_private_bytes
 
                 raw_bytes = read_private_bytes(path, _MAX_SIGNING_KEY_FILE_BYTES + 1)
             else:

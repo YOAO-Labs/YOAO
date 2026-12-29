@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     apply_posix_rlimit,
     current_uid_gid_spec,
     terminate_process_group,
@@ -23,12 +23,12 @@ import time
 from typing import Any, Literal
 import uuid
 
-from yoao_training_contract.input_membership import (
+from yoao.contracts.training.input_membership import (
     SPLITS,
     contract_for,
     verify_receipt,
 )
-from yoao_training_contract.trainer_plugin import (
+from yoao.contracts.training.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     TrainEventV1,
     TrainReceiptV1,

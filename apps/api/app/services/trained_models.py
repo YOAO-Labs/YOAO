@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from app.services import training_storage_io as storage_io
 
-from yoao_task_contract import normalize_task, normalize_task_fields
-from yoao_training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT, config_task
+from yoao.contracts.task import normalize_task, normalize_task_fields
+from yoao.contracts.training.dataset import SEGMENTATION_OUTPUT_CONTRACT, config_task
 
 import math
 import uuid
@@ -14,7 +14,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
-from yoao_inference_contract.execution import ModelTaskResult, thaw_json
+from yoao.contracts.inference.execution import ModelTaskResult, thaw_json
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -592,7 +592,7 @@ def check_install_runtime(version, deployment, receipt):
 
 def check_declared_compatibility(backend, version, runtime=None):
     """Match approved and observed generic managed-model capabilities."""
-    from yoao_inference_contract.topology import to_record
+    from yoao.contracts.inference.topology import to_record
 
     params = to_record(backend.extra_params or {})
     plugin = params.get("plugin")
@@ -670,7 +670,7 @@ async def enabled_backend(db, project_id, registry_id):
     )
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.project_access import get_workspace_project
-    from yoao_inference_contract.plugin import plugin_is_active
+    from yoao.contracts.inference.plugin import plugin_is_active
 
     topology = InferenceTopologyData(db)
     facts = await topology.lock_plugin_registry(registry_id)

@@ -95,7 +95,7 @@ def derived(specs, **kwargs):
 
 
 def test_polygon_insights_use_instance_area_and_keep_source_identity():
-    from yoao_training_contract.dataset import (
+    from yoao.contracts.training.dataset import (
         SEGMENTATION_CONTRACT,
         segmentation_labels,
     )
@@ -129,7 +129,7 @@ def test_polygon_insights_use_instance_area_and_keep_source_identity():
         0.0775
     )
     assert "box_centers" not in result["overview"]["task_statistics"]
-    from yoao_training_contract.dataset import LEGACY_SEGMENTATION_CONTRACT
+    from yoao.contracts.training.dataset import LEGACY_SEGMENTATION_CONTRACT
 
     for record in (snapshot, manifest):
         record.pop("media_type")

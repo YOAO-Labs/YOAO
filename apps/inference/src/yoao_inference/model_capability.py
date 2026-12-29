@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 

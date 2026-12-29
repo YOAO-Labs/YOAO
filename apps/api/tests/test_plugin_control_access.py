@@ -16,7 +16,7 @@ from app.services.plugin_control_access import (
 )
 from app.workers import plugin_updates
 from fastapi import HTTPException
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.master_key import (
     MASTER_KEY_ENV_VAR,
     MASTER_KEY_FILE_ENV_VAR,
     NOTIFICATION_KEY_FILE_ENV_VAR,

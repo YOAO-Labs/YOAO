@@ -12,19 +12,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 from yoao_inference.gpu.policy import GPUClaimConfigurationError, validate_gpu_claim
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 from yoao_inference.host_guard import (
     InferenceAllowlistInvalid,
     InferenceHostDenied,
 )
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPUInstallationControlRequest,
     GPUInstallationOfflineTerminateRequest,
 )
-from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
-from yoao_inference_contract.backend_control_client import BackendControlUnavailable
-from yoao_inference_contract.routing import RoutingEpochView, RoutingUnavailable
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.backend_control import BackendRequestOnlyEndpoint
+from yoao.contracts.inference.backend_control_client import BackendControlUnavailable
+from yoao.contracts.inference.routing import RoutingEpochView, RoutingUnavailable
+from yoao.contracts.inference.plugin import (
     DirectPluginProbeResponse,
     PluginActivateRequest,
     PluginDesiredStateRequest,
@@ -39,7 +39,7 @@ from yoao_inference_contract.plugin import (
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
     PluginWeightRequest,

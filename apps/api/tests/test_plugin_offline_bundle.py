@@ -35,7 +35,7 @@ from app.api.v1.admin_plugin_bundles import router as bundles_router  # noqa: E4
 from app.config import settings  # noqa: E402
 from app.core.master_key import internal_capability_token  # noqa: E402
 from app.db.enums import UserRole  # noqa: E402
-from yoao_inference_contract.master_key import generate_master_key  # noqa: E402
+from yoao.contracts.inference.master_key import generate_master_key  # noqa: E402
 from app.deps import get_current_user, get_db  # noqa: E402
 from app.services.identity_contracts import IdentityActorFacts  # noqa: E402
 from app.services.plugin_deploy_operations import PluginDeployJobStore  # noqa: E402

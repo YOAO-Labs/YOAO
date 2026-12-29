@@ -1,4 +1,4 @@
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 from yoao_inference.capability_registry import INPUT_BBOX_PROMPT, INPUT_CROP
 import yoao_inference.preannotate as preannotate_schemas
 from app.modules.workspace.configuration_requests import ProjectCreate, ProjectUpdate

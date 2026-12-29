@@ -10,7 +10,7 @@ from yoao.plugin_artifact_cache import (
     UnsupportedTargetError,
     select_target_artifact,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     InferenceComputeV1,
     ManagedModelCompatibility,
     PluginInstallation,

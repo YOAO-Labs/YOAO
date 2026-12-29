@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from yoao_inference_contract.os_primitives import acquire_file_lock
+from yoao.contracts.inference.os_primitives import acquire_file_lock
+from yoao.contracts.plugin.ui import (
+    PluginUiManifestV1,
+    compute_plugin_ui_approval_diff,
+)
 import json
 import os
 from pathlib import Path
@@ -132,6 +136,7 @@ class UpdateCandidateEvaluation:
     installed_commit_sha: str | None = None
     upstream_commit_sha: str | None = None
     tracked_source: dict[str, Any] | None = None
+    ui_approval_diff: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,6 +184,9 @@ class UpdateCandidateEvaluation:
             "tracked_source": dict(self.tracked_source)
             if self.tracked_source is not None
             else None,
+            "ui_approval_diff": dict(self.ui_approval_diff)
+            if self.ui_approval_diff is not None
+            else None,
         }
 
 
@@ -212,6 +220,9 @@ def evaluate_installation_update_status(
     upstream_device: str | None = None,
     installed_asset_manifest_sha256: str | None = None,
     upstream_asset_manifest_sha256: str | None = None,
+    installed_ui: PluginUiManifestV1 | Mapping[str, Any] | None = None,
+    upstream_ui: PluginUiManifestV1 | Mapping[str, Any] | None = None,
+    upstream_ui_unverified: bool = False,
     security_profile: str = "default",
     has_remote_ssh_auth: bool = False,
     is_ssh_managed: bool = False,
@@ -311,6 +322,33 @@ def evaluate_installation_update_status(
         reconfirm_reasons.append(
             "候选版本模型权重清单（asset_manifest_sha256）已变更，需确认权重审批"
         )
+
+    ui_approval_diff: dict[str, Any] | None = None
+    if installed_ui is not None or upstream_ui is not None or upstream_ui_unverified:
+        ui_approval_diff = compute_plugin_ui_approval_diff(
+            installed_ui,
+            upstream_ui,
+            installed_artifact_digest=installed_digest,
+            candidate_artifact_digest=upstream_digest,
+            candidate_ui_unverified=upstream_ui_unverified,
+        )
+        if not ui_approval_diff["compatible"]:
+            compatible = False
+            missing_text = ", ".join(
+                ui_approval_diff["missing_capabilities"]
+                or ui_approval_diff["unsupported_features"]
+                or ui_approval_diff["compatibility_errors"]
+            )
+            ui_incompat = f"候选版本声明的 UI 面板或协议不兼容（缺项：{missing_text}），已暂停自动更新"
+            incompatibility_reason = (
+                f"{incompatibility_reason}；{ui_incompat}"
+                if incompatibility_reason
+                else ui_incompat
+            )
+        if ui_approval_diff["permissions_expanded"]:
+            for reason in ui_approval_diff["expansion_reasons"]:
+                if reason not in reconfirm_reasons:
+                    reconfirm_reasons.append(reason)
 
     if not compatible:
         classification: ChangeClassification = "incompatible"
@@ -443,6 +481,7 @@ def evaluate_installation_update_status(
         installed_commit_sha=installed_commit_sha,
         upstream_commit_sha=upstream_commit_sha,
         tracked_source=dict(tracked_source) if tracked_source is not None else None,
+        ui_approval_diff=ui_approval_diff,
     )
 
 
@@ -522,6 +561,8 @@ class PluginUpdateStateStore:
             "upstream_permissions": [],
             "upstream_models": [],
             "upstream_source_tier": None,
+            "upstream_ui": None,
+            "upstream_ui_unverified": False,
             "traffic_halted": False,
             "last_result": None,
             "superseded_by_installation_id": None,

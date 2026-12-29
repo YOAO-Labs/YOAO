@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import PluginInstallation
+from yoao.contracts.inference.plugin import PluginInstallation
 
 from app.api.v1.admin_plugin_installations import (
     activate_direct_inference_installation,

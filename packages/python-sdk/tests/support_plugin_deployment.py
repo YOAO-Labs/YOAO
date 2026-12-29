@@ -7,7 +7,7 @@ from uuid import uuid4
 from yoao._plugin_docker import InspectedPluginImage
 from yoao.errors import SDKError, APIStatusError
 from yoao.plugin_deployment import LocalPluginConfig
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginInstallationResponse,
     PluginQuiesceResponse,
 )
@@ -68,7 +68,7 @@ def build_report(receipt, *, image_id: str | None = None):
     from yoao_plugin_sdk.inference.runtime.lifecycle_evidence import (
         build_managed_lifecycle_evidence,
     )
-    from yoao_lifecycle_contract import memory_cycle_evidence
+    from yoao.contracts.lifecycle import memory_cycle_evidence
 
     manifest = receipt["config"]["manifest"]
     registry = receipt["registry_id"]
@@ -329,7 +329,7 @@ class LocalDocker:
         from yoao_plugin_sdk.inference.runtime.lifecycle_evidence import (
             build_managed_lifecycle_evidence,
         )
-        from yoao_lifecycle_contract import memory_cycle_evidence
+        from yoao.contracts.lifecycle import memory_cycle_evidence
 
         versions = {
             "revision": "1",

@@ -1,0 +1,164 @@
+{
+  "$defs": {
+    "PluginUiPanelV1": {
+      "additionalProperties": false,
+      "description": "Frozen declaration of one workbench inspector panel.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "slot": {
+          "const": "workbench.inspector",
+          "default": "workbench.inspector",
+          "title": "Slot",
+          "type": "string"
+        },
+        "renderer": {
+          "const": "declarative",
+          "default": "declarative",
+          "title": "Renderer",
+          "type": "string"
+        },
+        "view_protocol": {
+          "const": "yoao-ui-view/v1",
+          "default": "yoao-ui-view/v1",
+          "title": "View Protocol",
+          "type": "string"
+        },
+        "contexts": {
+          "items": {
+            "enum": ["annotate:image", "annotate:video", "review:image", "review:video"],
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Contexts",
+          "type": "array"
+        },
+        "methods": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Methods",
+          "type": "array"
+        },
+        "initial_method": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+          "title": "Initial Method",
+          "type": "string"
+        }
+      },
+      "required": ["id", "title", "contexts", "methods", "initial_method"],
+      "title": "PluginUiPanelV1",
+      "type": "object"
+    },
+    "PluginUiRpcMethodV1": {
+      "additionalProperties": false,
+      "description": "Frozen declaration of one read-only plugin UI RPC method.",
+      "properties": {
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "read_only": {
+          "const": true,
+          "title": "Read Only",
+          "type": "boolean"
+        },
+        "output_kind": {
+          "const": "ui_view",
+          "default": "ui_view",
+          "title": "Output Kind",
+          "type": "string"
+        },
+        "view_protocol": {
+          "const": "yoao-ui-view/v1",
+          "default": "yoao-ui-view/v1",
+          "title": "View Protocol",
+          "type": "string"
+        },
+        "timeout_ms": {
+          "default": 5000,
+          "exclusiveMinimum": 0,
+          "maximum": 15000,
+          "title": "Timeout Ms",
+          "type": "integer"
+        },
+        "input_schema": {
+          "additionalProperties": true,
+          "title": "Input Schema",
+          "type": "object"
+        }
+      },
+      "required": ["name", "read_only"],
+      "title": "PluginUiRpcMethodV1",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Optional UI declaration on yoao-extension-manifest/v1.",
+  "properties": {
+    "panels": {
+      "items": {
+        "$ref": "#/$defs/PluginUiPanelV1"
+      },
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Panels",
+      "type": "array"
+    },
+    "rpc_methods": {
+      "items": {
+        "$ref": "#/$defs/PluginUiRpcMethodV1"
+      },
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Rpc Methods",
+      "type": "array"
+    }
+  },
+  "required": ["panels", "rpc_methods"],
+  "title": "PluginUiManifestV1",
+  "type": "object"
+}

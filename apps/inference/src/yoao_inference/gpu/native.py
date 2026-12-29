@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal, Protocol
 
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPU_AUTHORITY_DATA_PROTOCOL,
     GPU_AUTHORITY_NATIVE_ACTIONS,
     GPU_AUTHORITY_REPLY_MAX_BYTES,

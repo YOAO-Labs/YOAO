@@ -12,7 +12,7 @@ from yoao_inference.host_guard import (
     resolve_inference_security_profile,
     resolve_pinned_inference_ips,
 )
-from yoao_protocol_v2.version import PROTOCOL_VERSION
+from yoao.contracts.protocol_v2.version import PROTOCOL_VERSION
 
 
 def _sample_health(challenge: str | None = None) -> dict:
@@ -77,7 +77,7 @@ async def test_database_allowlists_wiped_and_tokenless_direct_plugin_allowed(
 ):
     from sqlalchemy import text
     from app.services.inference_topology_data import InferenceTopologyData
-    from yoao_inference_contract.plugin import RegisterDirectPluginRequest
+    from yoao.contracts.inference.plugin import RegisterDirectPluginRequest
 
     remaining = (
         await db_session.execute(

@@ -30,7 +30,7 @@ from app.services.plugin_update_service import PluginUpdateStateStore
 from tests.plugin_catalog_fixtures import inference_source_files
 from yoao._plugin_uv import compute_source_tree_sha256
 from yoao.plugin_artifact_cache import detect_local_target_machine
-from yoao_inference_contract.master_key import generate_master_key
+from yoao.contracts.inference.master_key import generate_master_key
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_PATH = REPO_ROOT / "scripts/ops/plugin-deployer-runner.py"
@@ -85,7 +85,7 @@ def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_pat
     store.prepare()
     symlink_dir = tmp_path / "queue-link"
     if os.name == "nt":
-        from yoao_inference_contract.os_primitives import check_private_path
+        from yoao.contracts.inference.os_primitives import check_private_path
 
         check_private_path(queue_dir, expect_dir=True)
         subprocess.run(
@@ -2161,7 +2161,7 @@ def test_uv_venv_queue_validation_and_runner_lifecycle(
         return py, True
 
     def fake_spawn(**kwargs):
-        from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+        from yoao.contracts.inference.plugin import PluginProcessLaunchReceipt
 
         log_dir = kwargs["state_dir"] / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -2843,7 +2843,7 @@ def test_runner_tag_resolution_post_activation_verification_and_restart_reconcil
 def active_local_container(tmp_path):
     from yoao.errors import SDKError
     from yoao.plugin_deployment import LocalPluginConfig, LocalPluginDeployment
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PluginInstallation,
         PluginInstallationResponse,
         PluginLaunchReceipt,
@@ -3575,7 +3575,7 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
     spawn_counter = {"pid": 50000}
 
     def fake_spawn(**kwargs):
-        from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+        from yoao.contracts.inference.plugin import PluginProcessLaunchReceipt
 
         spawn_counter["pid"] += 1
         pid = spawn_counter["pid"]
@@ -3757,8 +3757,8 @@ async def test_postgres_typed_uv_process_identity_and_strict_64_hex_container_id
     from sqlalchemy.exc import DBAPIError
 
     from app.services.inference_topology_data import InferenceTopologyData
-    from yoao_inference_contract.gpu import GPUProcessLaunchIdentity
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.gpu import GPUProcessLaunchIdentity
+    from yoao.contracts.inference.plugin import (
         PluginLaunchReceipt,
         PluginManifest,
         PluginProcessLaunchReceipt,
@@ -4208,7 +4208,7 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
     """R3: Stale queued stop/retire jobs from an older session cannot disable or signal a restarted process."""
     import yoao._plugin_uv as uv_mod
     from yoao.plugin_deployment import LocalPluginConfig, LocalPluginDeployment
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         PluginInstallation,
         PluginInstallationResponse,
         PluginManifest,

@@ -688,7 +688,7 @@ async def test_preannotate_summary_keeps_latest_batch_time_and_project_order(
 async def test_preannotate_remote_backend_rejects_missing_return_path_without_leaking_local_locator(
     db_session, super_admin, tmp_path, monkeypatch
 ):
-    from yoao_inference_contract.execution import (
+    from yoao.contracts.inference.execution import (
         FrozenModelOperation,
         ModelExecutionError,
     )

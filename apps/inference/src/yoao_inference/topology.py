@@ -6,8 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from uuid import UUID, uuid4
-from yoao_inference_contract.plugin import has_reserved_plugin_metadata
-from yoao_inference_contract.topology import (
+from yoao.contracts.inference.plugin import has_reserved_plugin_metadata
+from yoao.contracts.inference.topology import (
     CapabilityDriftAcceptance,
     CapabilityDriftPreview,
     PoolFacts,

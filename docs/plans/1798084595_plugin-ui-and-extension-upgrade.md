@@ -1,8 +1,8 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: in_progress（PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4 已完成并通过 Unit / Live / 对照验收，其中 U2b 已完成正式源空缓存发行校验，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；**前置 W5 联合验收已通过并归档，PR-U5 准入门禁已放行**，U5–U6b 待按序实施，不分配发布版本）。主仓核对基线为 `dev@52d084587`（2026-12-29）。本计划承接已归档的[插件体系减法与市场体验统一实施计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: in_progress（PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4、PR-U5 已完成并通过 Unit / Live / 对照验收，其中 U2b 已完成正式源空缓存发行校验，U5 已通过独立 API + 独立 Inference + 真实规则质检插件的 Live 18 项矩阵、7 场景升级对照与 100 样本 P95 附加开销验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U6a–U6b 待按序实施，不分配发布版本）。主仓核对基线为 `dev@53096ac9c`（2026-12-29）。本计划承接已归档的[插件体系减法与市场体验统一实施计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
 >
-> 当前准入：前置计划 W1–W5（含 W2-D 单一清单与 `0.2.1` PyPI/npm 空缓存发行复验、生产与 LAN Compose、W3a/W3b 与 W4 双物理机实测）已全部通过并归档；PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4 均已通过验收，**PR-U5（只读面板声明与任务级 RPC）现已放行，可进入实施**。
+> 当前准入：前置计划 W1–W5 与 PR-U1 至 PR-U5 均已通过验收，**PR-U6a（布局协议升级与只读质检面板）现已放行，可进入实施**。
 
 ## 目标与边界
 
@@ -152,32 +152,32 @@ flowchart TD
 
 **依赖：** W5 联合验收通过（已放行，见[已归档前置计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)）、U2a（已通过）。**交付结果：** 项目成员只能对自己可见的任务获取已授权插件的只读质检视图。本 PR 不接收候选或属性修改。
 
-**修改范围：** 主仓共享推理契约、`Plugin-SDK` 的 JS/Python 清单与服务端认证、`YOAO-Plugins` 示例插件；API 的 `plugin_url_inspector.py`、安装投影与观察、`schemas/plugin_ui.py`、`services/plugin_rpc_proxy.py`、`api/v1/plugin_ui_rpc.py` 和 `assembly/modules/` 的路由声明；`apps/inference` 的受控操作、端点、传输与相应权限配置。覆盖本机和独立 Inference 部署。
+**修改范围：** 主仓统一便携契约命名空间 `packages/python-sdk/contracts/`（`yoao.contracts.{task,lifecycle,plugin,inference,training,protocol_v2}`，其中一级平台插件契约 `contracts/plugin/` 含通用清单 `manifest.py`、图标/资源 `assets.py`、UI 子包 `ui/{manifest,nodes,actions,view,rpc,compatibility,proposals}.py` 与 `schemas/`，由 `contracts/inference/` 单向依赖）、`Plugin-SDK` 的 JS/Python 清单与服务端认证、`YOAO-Plugins` 示例插件；API 的 `plugin_url_inspector.py`、安装投影与观察、`schemas/plugin_ui.py`、`services/plugin_rpc_proxy.py`、`api/v1/plugin_ui_rpc.py` 和 `assembly/modules/` 的路由声明；`apps/inference` 的受控操作、端点、传输与相应权限配置。覆盖本机和独立 Inference 部署。
 
 ### 先定公开契约和作者接口
 
-- [ ] **契约归属。** 从[共享推理清单](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)扩展安装声明。安装沿用 `yoao-extension-manifest/v1`，模型执行沿用 `yoao-inference/v2`，只读响应独立标识 `yoao-ui-view/v1`。在共享契约定义八种节点、嵌套规则、动作和限制，导出 Schema、Web 类型及正反例，避免 API、SDK、Web 各维护一份节点表。U5 不发布可执行脚本桥。
-- [ ] **兼容性判定。** 安装预检核对候选声明的渲染器、视图协议和方法输出类型，批准后冻结。首版 `declarative` 固定使用 `yoao-ui-view/v1`。未知协议、渲染器或必需能力须列明缺项并拒绝安装，不能静默删字段后批准。已打开的旧客户端遇到不支持的面板时仅禁用该面板并提示刷新或升级，保留其他面板和原模型入口。缺少 `ui` 的安装仍按原能力工作。
-- [ ] **作者 SDK。** 在 `Plugin-SDK` 现有 Python、JS 入口提供可选视图构造器和公开类型。作者能组装统计行、表格、表单和定位动作，无需导入 React、Dockview、工作台 Store 或用户认证代码。两端用相同样例生成等价 JSON，交给真实网关校验。拒绝未知节点、超限嵌套、未声明动作和夹带提案的反例，保留出错字段路径。SDK 校验不能替代服务端校验。
+- [x] **契约归属。** 将全部便携契约目录收敛至 `packages/python-sdk/contracts/{task,lifecycle,plugin,inference,training,protocol_v2}` 并统一公开导入命名空间为 `yoao.contracts.*`（随 `yoao-sdk` 同包发行，不新增 PyPI 发行包，不再在顶层散落多个 `yoao_*_contract` 包）。一级平台插件契约 [contracts/plugin](../../packages/python-sdk/contracts/plugin/__init__.py) 统一承载通用清单（`manifest.py`）、通用图标与资源（`assets.py`）以及插件 UI 契约（`ui/{manifest,nodes,actions,view,rpc,compatibility,proposals}.py` 与 `schemas/`）；[推理安装清单](../../packages/python-sdk/contracts/inference/plugin.py)单向依赖 `yoao.contracts.plugin`，禁止反向依赖。安装沿用 `yoao-extension-manifest/v1`，模型执行沿用 `yoao-inference/v2`，只读响应独立标识 `yoao-ui-view/v1`。在共享契约定义八种节点、嵌套规则、动作和限制，导出 Schema、Web 类型及正反例，避免 API、SDK、Web 各维护一份节点表。U5 不发布可执行脚本桥。
+- [x] **兼容性判定。** 安装预检核对候选声明的渲染器、视图协议和方法输出类型，批准后冻结。首版 `declarative` 固定使用 `yoao-ui-view/v1`。未知协议、渲染器或必需能力须列明缺项并拒绝安装，不能静默删字段后批准。已打开的旧客户端遇到不支持的面板时仅禁用该面板并提示刷新或升级，保留其他面板和原模型入口。缺少 `ui` 的安装仍按原能力工作。
+- [x] **作者 SDK。** 在 `Plugin-SDK` 现有 Python、JS 入口提供可选视图构造器和公开类型。作者能组装统计行、表格、表单和定位动作，无需导入 React、Dockview、工作台 Store 或用户认证代码。两端用相同样例生成等价 JSON，交给真实网关校验。拒绝未知节点、超限嵌套、未声明动作和夹带提案的反例，保留出错字段路径。SDK 校验不能替代服务端校验。
 
 ### 把试运行接入安装与更新
 
-- [ ] **核准差异。** 在插件市场预检中对比当前和候选的制品摘要、面板、适用上下文、方法、输入范围与读写意图。在[更新面板](../../apps/web/src/pages/PluginMarket/InferenceUpdateSection.tsx)展示新增、移除和扩大权限的具体差异。权限扩大或无法证明兼容时暂停自动更新，沿用个人版和团队版各自的安装审批权限重新核准。定时、手动、离线导入执行同一规则。摘要变化后按候选内容重新判定，不沿用其他制品的审批结果。
-- [ ] **候选验证。** 复用[更新策略](../../apps/api/app/services/plugin_update_service.py)、Runner 与[安装切换](../../apps/api/app/services/plugin_cutover.py)的作业锁、候选身份、修订和回执。沿用探活及固定样本真实推理检查，另用隔离的合成样本验证候选声明的初始只读方法、返回视图和动作引用。候选验证经 Inference 执行，不赋予项目路由、不借用真实用户任务、不调用提案方法。无法完成验证时保留原因，不把探活成功记作 UI 通过。
-- [ ] **切换与恢复。** 提交前复核原安装和候选修订，按原作业一次切换项目绑定与可发现的 UI；旧面板不能向新安装重放请求。切换中断先查询原作业决议，禁止另起 UI 版本账本。候选失败保留原安装；如原实例已退出，按现有流程恢复仍获准的完整制品并复测。原制品已撤销或复测失败时停流告警，不混用新后端与旧 UI。单个浏览器的渲染失败由 U6a 局部处理，无权触发全局回滚。
-- [ ] **升级对照。** 同一项目依次验证无 UI 的旧安装、首次批准面板、仅修改文案的兼容更新、扩大权限待核准、探活成功但初始视图非法、切换中断后重启、恢复失败停流。对照新旧安装 ID、修订、实际加载摘要、项目绑定、面板发现与旧请求结果。容器、uv 和离线来源分别记录覆盖范围，重启后不能出现已撤销或未批准的面板。
+- [x] **核准差异。** 在插件市场预检中对比当前和候选的制品摘要、面板、适用上下文、方法、输入范围与读写意图。在[更新面板](../../apps/web/src/pages/PluginMarket/InferenceUpdateSection.tsx)展示新增、移除和扩大权限的具体差异。权限扩大或无法证明兼容时暂停自动更新，沿用个人版和团队版各自的安装审批权限重新核准。定时、手动、离线导入执行同一规则。摘要变化后按候选内容重新判定，不沿用其他制品的审批结果。
+- [x] **候选验证。** 复用[更新策略](../../apps/api/app/services/plugin_update_service.py)、Runner 与[安装切换](../../apps/api/app/services/plugin_cutover.py)的作业锁、候选身份、修订和回执。沿用探活及固定样本真实推理检查，另用隔离的合成样本验证候选声明的初始只读方法、返回视图和动作引用。候选验证经 Inference 执行，不赋予项目路由、不借用真实用户任务、不调用提案方法。无法完成验证时保留原因，不把探活成功记作 UI 通过。
+- [x] **切换与恢复。** 提交前复核原安装和候选修订，按原作业一次切换项目绑定与可发现的 UI；旧面板不能向新安装重放请求。切换中断先查询原作业决议，禁止另起 UI 版本账本。候选失败保留原安装；如原实例已退出，按现有流程恢复仍获准的完整制品并复测。原制品已撤销或复测失败时停流告警，不混用新后端与旧 UI。单个浏览器的渲染失败由 U6a 局部处理，无权触发全局回滚。
+- [x] **升级对照。** 同一项目依次验证无 UI 的旧安装、首次批准面板、仅修改文案的兼容更新、扩大权限待核准、探活成功但初始视图非法、切换中断后重启、恢复失败停流。对照新旧安装 ID、修订、实际加载摘要、项目绑定、面板发现与旧请求结果。容器、uv 和离线来源分别记录覆盖范围，重启后不能出现已撤销或未批准的面板。
 
 ### 只读发现、调用与验收
 
-- [ ] **声明与冻结。** 只对 `extension_point: inference` 开放 `yoao-extension-manifest/v1.ui`。同步顶层白名单、严格模型、OCI/uv 投影、预检、安装批准与重启后的读取。安装时冻结面板、方法和制品身份；升级重新核准。无冻结授权的直连安装不展示面板。实时声明不能替换已批准的方法。
-- [ ] **只读类型。** `panels[]` 最多 4 个，包含唯一 `id`、不超过 32 字的 `title`、`slot: workbench.inspector`、`renderer: declarative`、非空 `contexts`、可调用的 `methods` 和 `initial_method`。上下文仅 `annotate:image`、`annotate:video`、`review:image`、`review:video`。`rpc_methods[]` 最多 16 个，方法名唯一且为单段受控标识，`0 < timeout_ms <= 15000`，声明有界 `input_schema`。首版仅允许 `read_only: true` 与 `output_kind: ui_view`。面板只能引用已声明的只读方法，初始方法必须属于本面板。拒绝任意 `data`、写意图、外部 schema 引用和未声明动作。
-- [ ] **发现。** `GET /api/v1/projects/{project_id}/plugin-ui/panels` 返回可用安装的公开面板、安装修订与适用上下文，不返回地址、凭据或内部配置。复用 `MLBackendService` 和项目可用性规则，区分个人版按需可用与团队版显式授权。显式禁用、池或成员停派、卸载中、模态不符均不可用。发现结果不是调用授权。
-- [ ] **请求。** `POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}` 的宿主信封包含 `task_id`、适用的 `video_segment_id`、`frame_index`、`panel_id`、安装修订和独立 `input`。身份从认证会话解析。服务端验证任务归属和 `task_access.assert_task_visible`、任务阶段、批次与分配、视频分段和帧范围、当前用户权限及适用的 API Key scopes。根据实际任务和允许的上下文核对面板、方法与安装修订，不能信任客户端自报审核模式。必要的选中项摘要从有权读取的任务数据构建，不转发任意前端快照或伪造身份。
-- [ ] **执行。** API 只提交有类型的操作和授权上下文，不解密后端令牌、不接收任意目标 URL。Inference 按确切安装与修订打开端点，执行现有网络策略和实例认证，固定调用 `POST /plugin-rpc/{method}`。方法不能拼接任意路径或重定向。只读视图不得借此触发模型执行、GPU 加载或生命周期命令；需要推理时另走已有模型执行准入。停用阻止新请求，排空跟踪已准入调用，超时不等于已停止，不自动重放。
-- [ ] **返回。** 请求和响应各限 256 KiB，读取时执行限制。按 U6a 所列闭合节点契约校验 `yoao-ui-view/v1`，深度不超过 4、总节点不超过 200。递归验证表单、动作栏及嵌套节点的方法引用，禁止只读视图返回提案或写动作。不透传请求凭据、上游头或原始错误体。返回前重新检查账号、任务可见性、安装可用性和修订，撤权或停用后丢弃结果。审计记录操作者、项目、任务、安装修订、方法、耗时和结果，不记录敏感内容。
-- [ ] **Unit。** 覆盖非成员、跨项目、同项目他人任务、失效分段、伪造身份、审核嵌套写动作、错误初始方法、未声明方法、无授权直连、在途撤权和停用。验证不可见任务返回 404、权限不足 403、过期修订 409、非法输入 422、超限请求 413、非法上游响应 502、超时 504，拒绝路径不泄漏上游凭据或写标注。
-- [ ] **Live。** 从实际安装包启用只读 `inspect` 面板，经过真实 API 和独立 Inference 请求质检视图。对比获准任务与同项目不可见任务、另一项目、审核任务和停用中实例。核对插件只收到允许的上下文及本实例认证，没有用户 JWT；验证超时、迟到结果和卸载排空。
-- [ ] **对照。** 用同一只读检查、载荷和连接状态采样 100 次，分开记录 API 授权、Inference 出站和插件处理耗时。以每次端到端耗时减当次插件处理耗时计算附加 P95，超过 15 ms 拒收。不得用不同推理工作的总耗时相减。
+- [x] **声明与冻结。** 只对 `extension_point: inference` 开放 `yoao-extension-manifest/v1.ui`。同步顶层白名单、严格模型、OCI/uv 投影、预检、安装批准与重启后的读取。安装时冻结面板、方法和制品身份；升级重新核准。无冻结授权的直连安装不展示面板。实时声明不能替换已批准的方法。
+- [x] **只读类型。** `panels[]` 最多 4 个，包含唯一 `id`、不超过 32 字的 `title`、`slot: workbench.inspector`、`renderer: declarative`、非空 `contexts`、可调用的 `methods` 和 `initial_method`。上下文仅 `annotate:image`、`annotate:video`、`review:image`、`review:video`。`rpc_methods[]` 最多 16 个，方法名唯一且为单段受控标识，`0 < timeout_ms <= 15000`，声明有界 `input_schema`。首版仅允许 `read_only: true` 与 `output_kind: ui_view`。面板只能引用已声明的只读方法，初始方法必须属于本面板。拒绝任意 `data`、写意图、外部 schema 引用和未声明动作。
+- [x] **发现。** `GET /api/v1/projects/{project_id}/plugin-ui/panels` 返回可用安装的公开面板、安装修订与适用上下文，不返回地址、凭据或内部配置。复用 `MLBackendService` 和项目可用性规则，区分个人版按需可用与团队版显式授权。显式禁用、池或成员停派、卸载中、模态不符均不可用。发现结果不是调用授权。
+- [x] **请求。** `POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}` 的宿主信封包含 `task_id`、适用的 `video_segment_id`、`frame_index`、`panel_id`、安装修订和独立 `input`。身份从认证会话解析。服务端验证任务归属和 `task_access.assert_task_visible`、任务阶段、批次与分配、视频分段和帧范围、当前用户权限及适用的 API Key scopes。根据实际任务和允许的上下文核对面板、方法与安装修订，不能信任客户端自报审核模式。必要的选中项摘要从有权读取的任务数据构建，不转发任意前端快照或伪造身份。
+- [x] **执行。** API 只提交有类型的操作和授权上下文，不解密后端令牌、不接收任意目标 URL。Inference 按确切安装与修订打开端点，执行现有网络策略和实例认证，固定调用 `POST /plugin-rpc/{method}`。方法不能拼接任意路径或重定向。只读视图不得借此触发模型执行、GPU 加载或生命周期命令；需要推理时另走已有模型执行准入。停用阻止新请求，排空跟踪已准入调用，超时不等于已停止，不自动重放。
+- [x] **返回。** 请求和响应各限 256 KiB，读取时执行限制。按 U6a 所列闭合节点契约校验 `yoao-ui-view/v1`，深度不超过 4、总节点不超过 200。递归验证表单、动作栏及嵌套节点的方法引用，禁止只读视图返回提案或写动作。不透传请求凭据、上游头或原始错误体。返回前重新检查账号、任务可见性、安装可用性和修订，撤权或停用后丢弃结果。审计记录操作者、项目、任务、安装修订、方法、耗时和结果，不记录敏感内容。
+- [x] **Unit。** 覆盖非成员、跨项目、同项目他人任务、失效分段、伪造身份、审核嵌套写动作、错误初始方法、未声明方法、无授权直连、在途撤权和停用。验证不可见任务返回 404、权限不足 403、过期修订 409、非法输入 422、超限请求 413、非法上游响应 502、超时 504，拒绝路径不泄漏上游凭据或写标注。
+- [x] **Live。** 从实际安装包启用只读 `inspect` 面板，经过真实 API 和独立 Inference 请求质检视图。对比获准任务与同项目不可见任务、另一项目、审核任务和停用中实例。核对插件只收到允许的上下文及本实例认证，没有用户 JWT；验证超时、迟到结果和卸载排空。
+- [x] **对照。** 用同一只读检查、载荷和连接状态采样 100 次，分开记录 API 授权、Inference 出站和插件处理耗时。以每次端到端耗时减当次插件处理耗时计算附加 P95，超过 15 ms 拒收。不得用不同推理工作的总耗时相减。
 
 ## PR-U6a：布局协议升级与只读质检面板
 
@@ -199,7 +199,7 @@ flowchart TD
 
 **依赖：** U6a 的只读面板、布局迁移和任务级授权验收通过。**可见结果：** 标注员主动请求候选或属性差异，预览并确认后才提交。过期结果不能覆盖当前编辑，已接受的结果可撤销、重做。
 
-**修改范围：** 扩展 U5 的共享清单、SDK、网关与 Inference 操作；API `schemas/plugin_ui.py`、Labeling 的创建、属性更新、采纳与历史恢复入口；Web `useWorkbenchPluginBridge`、`DeclarativePluginView`、`state/useInteractiveAI.ts`、`state/shell/useWorkbenchHistoryAndAttributes.ts`、`state/useAnnotationHistory.ts`、图片和视频的候选接受路径、`hooks/useTasks.ts` 和 `api/tasks.ts`。同步真实插件示例。
+**修改范围：** 基于 `packages/python-sdk/contracts/plugin/ui/`（在 `proposals.py` 扩展 `ProposalBundleV1`）、SDK、网关与 Inference 操作；API `schemas/plugin_ui.py`、Labeling 的创建、属性更新、采纳与历史恢复入口；Web `useWorkbenchPluginBridge`、`DeclarativePluginView`、`state/useInteractiveAI.ts`、`state/shell/useWorkbenchHistoryAndAttributes.ts`、`state/useAnnotationHistory.ts`、图片和视频的候选接受路径、`hooks/useTasks.ts` 和 `api/tasks.ts`。同步真实插件示例。
 
 - [ ] **从只读升级到提案。** 在 Python 和 JS SDK 中分开提供视图、候选与属性差异构造器，禁止视图节点承载提交指令。将质检样例从只读升级到允许提案，按 U5 展示新增授权，验证未批准时旧安装继续只读。批准切换后，原会话的请求和未确认预览全部失效。确认按钮、差异内容、冲突处理和撤销入口由宿主绘制，插件无法伪造确认回执。
 - [ ] **意图与授权。** 新增显式 `read_only: false`、`output_kind: proposal_bundle` 的提案方法。面板在冻结清单的 `proposal_methods` 中单独列出获准方法，不能与只读 `methods` 混用。宿主仅在有权标注时显示请求按钮，由用户主动触发，结果由宿主渲染为 `candidate_list` 或属性差异。初始方法仍只读，不能通过只读响应或嵌套动作发起提案。审核上下文从网关到界面都禁止提案和修改。复用当前任务的标注权限、可编辑状态、分配、锁、分段及项目交互开关。若需模型执行，走现有路由、输入授权、GPU 准入和结果来源校验，不用只读 RPC 承载推理。

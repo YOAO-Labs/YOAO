@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     FileLockHandle,
     acquire_file_lock,
     check_owner_matches_current_user,
@@ -28,17 +28,17 @@ import uuid
 
 import httpx
 import psutil
-from yoao_training_contract.assets import (
+from yoao.contracts.training.assets import (
     available_asset_digests,
     resolve_asset,
 )
-from yoao_training_contract.observability import (
+from yoao.contracts.training.observability import (
     FAILURE_CODES,
     InputMismatchError,
     failure_receipt,
     redact_text,
 )
-from yoao_training_contract.trainer_plugin import (
+from yoao.contracts.training.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     TrainerCapabilitiesV1,
     TrainEventV1,
@@ -334,11 +334,11 @@ def runtime_identity(
     node_id: str | None = None,
     resource_id: str | None = None,
 ):
-    from yoao_training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
-    from yoao_training_contract.input_membership import (
+    from yoao.contracts.training.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
+    from yoao.contracts.training.input_membership import (
         POLICY_DIGEST as INPUT_POLICY_DIGEST,
     )
-    from yoao_training_contract.preview import POLICY_DIGEST
+    from yoao.contracts.training.preview import POLICY_DIGEST
 
     device_env = os.environ.get("TRAINING_DEVICE_KIND", "").strip().lower()
     if device_env not in {"", "gpu", "cuda", "mps", "cpu"}:
@@ -765,7 +765,7 @@ class Supervisor:
         if self._slot_env_file is None:
             return endpoint
         if os.name == "nt":
-            from yoao_inference_contract import os_primitives
+            from yoao.contracts.inference import os_primitives
 
             try:
                 raw_text = os_primitives.read_private_bytes(self._slot_env_file).decode(
@@ -1560,7 +1560,7 @@ class Supervisor:
         }
         if "serving_compatibility" in journal:
             manifest["serving_compatibility"] = journal["serving_compatibility"]
-        from yoao_training_contract.input_membership import declared_contract
+        from yoao.contracts.training.input_membership import declared_contract
         from .input_membership import verified_local_receipt
 
         if (
@@ -1794,7 +1794,7 @@ class Supervisor:
         assignment = journal["assignment"]
         if not assignment.get("native_budget") or "native_accounting" in journal:
             return
-        from yoao_training_contract.budget import receipt
+        from yoao.contracts.training.budget import receipt
 
         owner = getattr(self, "active_budget", None)
         if owner is not None:
@@ -1901,7 +1901,7 @@ class Supervisor:
             checkpoint.update(role="checkpoint", epoch=epoch)
             atomic_json(directory / "checkpoint.json", checkpoint)
         elif config.get("initialization"):
-            from yoao_training_contract.initialization import (
+            from yoao.contracts.training.initialization import (
                 MAX_WEIGHTS_BYTES,
                 validate_pin,
             )
@@ -1978,7 +1978,7 @@ class Supervisor:
             raise StopTraining()
         budget = assignment.get("native_budget")
         if budget:
-            from yoao_training_contract.budget import validate_budget
+            from yoao.contracts.training.budget import validate_budget
             from .process_budget import ProcessBudget
 
             validate_budget(budget, assignment["attempt_id"], config_digest)

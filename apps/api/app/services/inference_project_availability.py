@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 import uuid
 
-from yoao_inference_contract.plugin import plugin_is_active
+from yoao.contracts.inference.plugin import plugin_is_active
 
 from app.config import settings
 

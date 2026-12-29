@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
-from yoao_training_contract.observability import InputMismatchError
+from yoao.contracts.training.observability import InputMismatchError
 
 from training_executor.plugin_runner import (
     resolve_container_runtime,

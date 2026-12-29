@@ -11,7 +11,7 @@ import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
-from yoao_protocol_v2.lifecycle import AdmissionScope
+from yoao.contracts.protocol_v2.lifecycle import AdmissionScope
 
 from yoao_inference.gpu.contracts import (
     GPUArbiterDispatchError,

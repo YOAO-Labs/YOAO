@@ -13,13 +13,13 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 import pytest
 
-from yoao_inference_contract.backend_control import BackendControlSetupResult
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.backend_control import BackendControlSetupResult
+from yoao.contracts.inference.plugin import (
     PluginInstallation,
     PluginResourceBinding,
     parse_inference_manifest,
 )
-from yoao_inference_contract.ui_modes import WORKBENCH_TOOL_ICON_IDS
+from yoao.contracts.inference.ui_modes import WORKBENCH_TOOL_ICON_IDS
 from yoao_server_core.workspace.access import ProjectAccess
 
 from app.api.v1 import ml_backends as ml_backends_api

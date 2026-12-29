@@ -20,8 +20,8 @@ from app.services.plugin_removal import (
     recheck_plugin_removal,
     start_plugin_removal,
 )
-from yoao_inference_contract.master_key import generate_master_key
-from yoao_inference_contract.plugin import RegisterDirectPluginRequest
+from yoao.contracts.inference.master_key import generate_master_key
+from yoao.contracts.inference.plugin import RegisterDirectPluginRequest
 from tests.plugin_catalog_fixtures import active_plugin_extra_params
 
 
@@ -887,8 +887,8 @@ async def test_execution_gateway_blocks_disable_drift_removal_and_never_reroutes
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from yoao_inference_contract.execution import FrozenModelOperation
-    from yoao_inference_contract.routing import RoutingScopeView
+    from yoao.contracts.inference.execution import FrozenModelOperation
+    from yoao.contracts.inference.routing import RoutingScopeView
     from app.services import inference_model_execution as exec_mod
     from app.services.ml_routing.contracts import RejectionReason, RoutingError
 
@@ -1320,7 +1320,7 @@ async def test_ml_backend_service_list_available_and_upgrade_drift_no_db(
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from yoao_inference_contract.topology import ProjectAssociationFacts
+    from yoao.contracts.inference.topology import ProjectAssociationFacts
     from app.services import inference_topology_data, ml_backend as ml_backend_mod
 
     now = datetime.now(UTC)

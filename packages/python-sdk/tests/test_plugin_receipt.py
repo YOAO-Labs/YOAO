@@ -16,7 +16,7 @@ def test_receipt_is_private_and_survives_reopen(tmp_path):
         assert store.load() is None
         store.save({"installation_id": "one", "token": "secret"})
     if os.name == "nt":
-        from yoao_inference_contract.os_primitives import check_private_path
+        from yoao.contracts.inference.os_primitives import check_private_path
 
         check_private_path(store.path)
         check_private_path(store.directory, expect_dir=True)

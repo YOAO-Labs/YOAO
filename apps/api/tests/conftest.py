@@ -146,7 +146,7 @@ def _resolve_test_db_url() -> str:
 @pytest.fixture(scope="session", autouse=True)
 def isolated_plugin_data(tmp_path_factory):
     from app.config import settings
-    from yoao_inference_contract.master_key import resolve_master_key_bytes
+    from yoao.contracts.inference.master_key import resolve_master_key_bytes
 
     directory = tmp_path_factory.mktemp("plugin-data")
     resolve_master_key_bytes(environ={}, data_dir=directory, auto_create=True)

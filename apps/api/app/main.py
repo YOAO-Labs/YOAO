@@ -15,7 +15,7 @@ from app.api.v1.bug_reports import close_bug_reopen_redis_pool
 from app.core.logging import setup_logging
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
+from slowapi.middleware import SlowAPIASGIMiddleware
 
 from app.core.local_origin_guard import LocalOriginHostMiddleware
 from app.core.ratelimit import limiter
@@ -286,7 +286,7 @@ async def _request_validation_error_handler(
 
 app.add_exception_handler(RequestValidationError, _request_validation_error_handler)
 
-app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(SlowAPIASGIMiddleware)
 app.add_middleware(AuditMiddleware)
 app.add_middleware(RequestIDMiddleware)
 if settings.environment == "production":

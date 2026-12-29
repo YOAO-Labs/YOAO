@@ -596,7 +596,7 @@ class FormatAdapterManifestV1(BaseModel):
     @field_validator("icon")
     @classmethod
     def _validate_icon(cls, value: str | None) -> str | None:
-        from yoao_inference_contract.plugin import validate_plugin_icon_path
+        from yoao.contracts.inference.plugin import validate_plugin_icon_path
 
         return validate_plugin_icon_path(value)
 

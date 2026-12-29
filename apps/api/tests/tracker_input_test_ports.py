@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import uuid
 
 from yoao_inference.tracker import TrackerSessionState
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ExecutionProvenance,
     ModelExecutionObservation,
     ModelOperationResult,
@@ -379,7 +379,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
             job = await self._load(tracker_job_id)
             if self.declare_tracker_backend and job.model_key != "mock_bbox":
                 from sqlalchemy import select
-                from yoao_inference_contract.routing import RoutingScopeView
+                from yoao.contracts.inference.routing import RoutingScopeView
                 from app.config import settings
                 from app.db.models.ml_backend_pool import (
                     MLBackendPoolMember,

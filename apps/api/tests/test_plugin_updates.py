@@ -31,9 +31,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import text
 from yoao.plugin_artifact_cache import detect_local_target_machine
-from yoao_inference_contract.master_key import generate_master_key
-from yoao_inference_contract.os_primitives import ensure_private_dir
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.master_key import generate_master_key
+from yoao.contracts.inference.os_primitives import ensure_private_dir
+from yoao.contracts.inference.plugin import (
     PluginActivateRequest,
     PluginInstallation,
     PluginInstallationResponse,
@@ -47,7 +47,7 @@ from yoao_inference_contract.plugin import (
     PluginResourceRequirements,
     PreparePluginInstallation,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
     PluginWeightPlan,

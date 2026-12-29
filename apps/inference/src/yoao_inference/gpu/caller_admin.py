@@ -30,7 +30,7 @@ from yoao_inference.gpu.rollout_state import (
     read_gpu_arbiter_rollouts,
 )
 from yoao_inference.gpu.settings import GPUArbiterMode
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPUAdminFenceSnapshot,
     GPUAdminMembershipCandidate,
     GPUAdminRolloutSnapshot,

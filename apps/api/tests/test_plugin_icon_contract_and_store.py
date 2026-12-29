@@ -19,7 +19,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.engine import make_url
 from yoao._plugin_uv import UvPluginError, validate_uv_package_source
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     InferenceExtensionManifestV1,
     PluginInstallation,
     PluginInstallationResponse,
@@ -27,6 +27,8 @@ from yoao_inference_contract.plugin import (
     PreparePluginInstallation,
     parse_inference_manifest,
     parse_oci_plugin_manifest,
+)
+from yoao.contracts.plugin.assets import (
     validate_hosted_plugin_icon_url,
     validate_plugin_icon_path,
 )
@@ -65,7 +67,7 @@ from app.services.plugin_url_inspector import (
 )
 from app.services.trainer_plugins import validate_registration_payload
 from app.services.trainer_plugins_data import TrainerPluginsPostgresData
-from yoao_training_contract.trainer_plugin import TrainerCapabilitiesV1
+from yoao.contracts.training.trainer_plugin import TrainerCapabilitiesV1
 
 
 def _make_png(

@@ -20,7 +20,7 @@ from yoao_inference.tracker import (
     bbox_from_geometry as _bbox_from_geometry,
     bbox_from_points as _bbox_from_points,
 )
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 from app.services.video_tracking.adapters import MockBboxTrackerAdapter, TrackerContext
 
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")

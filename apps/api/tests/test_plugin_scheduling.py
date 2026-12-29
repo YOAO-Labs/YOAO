@@ -19,7 +19,7 @@ from yoao_inference.gpu.ledger import (
     GPUAllocationState,
     GPUBackendDomainMember,
 )
-from yoao_inference_contract.plugin import PreparePluginInstallation
+from yoao.contracts.inference.plugin import PreparePluginInstallation
 
 
 @pytest.mark.asyncio
