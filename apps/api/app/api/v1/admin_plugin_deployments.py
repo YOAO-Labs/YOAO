@@ -13,7 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -24,6 +24,7 @@ from pydantic import (
     StrictStr,
     model_validator,
 )
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalState,
@@ -53,13 +54,15 @@ from app.services.plugin_deploy_operations import (
     DeployerTargetChanged,
     DeployerUnavailable,
     DeployerValidationError,
+    JobInspectionKind,
     LogStream,
     PluginDeployJobStore,
-    build_request_summary,
+    classify_job_inspection,
     launch_identity_snapshot,
     plugin_deploy_operations_directory,
     sanitize_job_for_project_admin,
     utc_now_iso,
+    verified_runner_binding,
 )
 from app.services.plugin_image_resolver import (
     ImageResolveError,
@@ -171,6 +174,9 @@ class PluginDeployJobOut(BaseModel):
     error: str | None = None
     result: dict[str, Any] | None = None
     requires_inspection: bool = False
+    inspection_kind: JobInspectionKind | None = None
+    can_acknowledge: bool = False
+    can_delete: bool = False
     operation_key: str | None = None
     attempt_count: int | None = None
     max_attempts: int | None = None
@@ -178,6 +184,42 @@ class PluginDeployJobOut(BaseModel):
     waiting_for: list[str] = Field(default_factory=list)
     blocker_code: str | None = None
     recovery_stage: str | None = None
+
+
+class PluginDeployJobSummaryOut(BaseModel):
+    id: str
+    action: DeployAction
+    status: Literal["queued", "running", "succeeded", "failed", "interrupted"]
+    phase: DeployPhase
+    created_at: str
+    updated_at: str
+    deployment: str
+    endpoint_host: str | None = None
+    request_summary: dict[str, Any] | None = None
+    error: str | None = None
+    requires_inspection: bool = False
+    inspection_kind: JobInspectionKind | None = None
+    can_acknowledge: bool = False
+    can_delete: bool = False
+    installation_id: str | None = None
+    plugin_id: str | None = None
+    catalog_id: str | None = None
+    built_image: str | None = None
+    result_outcome: str | None = None
+    operation_key: str | None = None
+    attempt_count: int | None = None
+    max_attempts: int | None = None
+    next_attempt_at: str | None = None
+    waiting_for: list[str] = Field(default_factory=list)
+    blocker_code: str | None = None
+    recovery_stage: str | None = None
+
+
+class PluginDeployJobsPageOut(BaseModel):
+    items: list[PluginDeployJobSummaryOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class PluginDeployJobDeleteOut(BaseModel):
@@ -260,6 +302,10 @@ class PluginDeployerStatusOut(BaseModel):
     execution_modes: list[Literal["container", "uv_venv"]] = Field(default_factory=list)
     allowed_build_roots: list[str] = Field(default_factory=list)
     requires_inspection: bool = False
+    queued_jobs_count: int = 0
+    running_jobs_count: int = 0
+    in_progress_jobs_count: int = 0
+    requires_inspection_jobs_count: int = 0
     nodes: list[PluginDeployerNodeOut] = Field(default_factory=list)
     jobs: list[PluginDeployJobOut] = Field(default_factory=list)
 
@@ -866,6 +912,18 @@ class PluginDeployNodePairIn(BaseModel):
     deployment: StrictStr = Field(min_length=1, max_length=64)
     hostname: StrictStr | None = Field(default=None, max_length=255)
     endpoint_host: StrictStr | None = Field(default=None, max_length=255)
+    mode: Literal["create_only", "rotate"] | None = None
+    expected_node_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_pair_mode(self) -> PluginDeployNodePairIn:
+        if self.mode == "rotate" and self.expected_node_id is None:
+            raise ValueError("轮换凭据必须提供 expected_node_id。")
+        if self.mode == "create_only" and self.expected_node_id is not None:
+            raise ValueError("仅新增部署器模式不允许指定 expected_node_id。")
+        if self.mode is None and self.expected_node_id is not None:
+            raise ValueError("指定 expected_node_id 时必须设置 mode='rotate'。")
+        return self
 
 
 class PluginDeployNodeRecordOut(BaseModel):
@@ -1341,6 +1399,7 @@ async def inspect_plugin_source(
 async def _inspect_source(
     data: InspectPluginSourceIn, db: AsyncSession, *, requested_by_id: str, role: str
 ) -> InspectedPluginSourceOut:
+    from app.services.inference_topology_data import InferenceTopologyData
     from app.services.plugin_egress_settings import get_inference_security_profile
 
     if data.git_source and get_inference_security_profile() == "strict":
@@ -1367,6 +1426,9 @@ async def _inspect_source(
             requested_by_role=role,
             expected_deployment=data.expected_deployment,
             expected_runner_id=data.expected_runner_id,
+            expected_binding=await verified_runner_binding(
+                InferenceTopologyData(db), store.heartbeat(data.expected_deployment)
+            ),
         )
         store.publish(job["id"])
     except (DeployerConflict, DeployerTargetChanged):
@@ -1524,12 +1586,45 @@ async def pair_plugin_deployer_node(
 ) -> PluginDeployNodePairOut:
     from app.services.inference_topology_data import InferenceTopologyData
 
+    deployment = data.deployment.strip()
+    topology = InferenceTopologyData(db)
+
+    await db.execute(
+        text(
+            "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(:lock_key, 0))"
+        ),
+        {"lock_key": f"plugin_deploy_node:{deployment}"},
+    )
+    existing = await topology.get_plugin_deploy_node_by_deployment(deployment)
+    if data.mode == "create_only" and existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deployer_node_already_exists",
+                "message": f"部署器标识 {deployment} 已存在，请查看现有节点或显式轮换凭据。",
+                "existing_node_id": str(existing["node_id"]),
+                "existing_status": str(existing["status"]),
+            },
+        )
+    if data.mode == "rotate":
+        if existing is None or str(existing["node_id"]) != str(data.expected_node_id):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_deployer_node_target_mismatch",
+                    "message": f"部署器 {deployment} 的台账身份已变化，请刷新列表后重试。",
+                    "existing_node_id": str(existing["node_id"])
+                    if existing is not None
+                    else None,
+                },
+            )
+
     token = secrets.token_urlsafe(48)
     token_sha256 = hashlib.sha256(token.encode("utf-8")).hexdigest()
     try:
-        record = await InferenceTopologyData(db).register_plugin_deploy_node(
+        record = await topology.register_plugin_deploy_node(
             node_id=uuid.uuid4(),
-            deployment=data.deployment.strip(),
+            deployment=deployment,
             token_sha256=token_sha256,
             hostname=data.hostname,
             endpoint_host=data.endpoint_host,
@@ -1545,7 +1640,9 @@ async def pair_plugin_deployer_node(
     await AuditService.log(
         db,
         actor=admin,
-        action="plugin_deploy_node.paired",
+        action="plugin_deploy_node.rotated"
+        if data.mode == "rotate"
+        else "plugin_deploy_node.paired",
         target_type="plugin_deploy_node",
         target_id=str(record["node_id"]),
         request=request,
@@ -1553,6 +1650,7 @@ async def pair_plugin_deployer_node(
         detail={
             "deployment": record["deployment"],
             "node_id": str(record["node_id"]),
+            "mode": data.mode or "upsert",
         },
     )
     await db.commit()
@@ -4139,6 +4237,7 @@ async def enqueue_plugin_installation_update_job(
             requested_by_role=actor.role,
             expected_deployment=owner_node["deployment"],
             expected_runner_id=owner_node["runner_id"],
+            expected_binding=await verified_runner_binding(topology, owner_node),
         )
     except DeployerTargetChanged:
         raise HTTPException(
@@ -4368,13 +4467,14 @@ async def submit_plugin_deploy_job(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> PluginDeployJobOut:
+    from app.services.inference_topology_data import InferenceTopologyData
+
     store = get_plugin_deploy_store()
+    topology = InferenceTopologyData(db)
+    heartbeat = store.heartbeat(data.expected_deployment)
     payload = data.extract_payload()
     existing_inst = None
     if payload.get("weights") is not None:
-        from app.services.inference_topology_data import InferenceTopologyData
-
-        topology = InferenceTopologyData(db)
         target_id = uuid.UUID(payload["installation_id"])
         target = await topology.get_plugin_installation(target_id)
         if target is None:
@@ -4448,9 +4548,7 @@ async def submit_plugin_deploy_job(
             get_inference_security_profile,
         )
 
-        node = attach_node_target_platform(
-            store.heartbeat(data.expected_deployment), store.directory
-        )
+        node = attach_node_target_platform(heartbeat, store.directory)
         if node is None:
             raise HTTPException(
                 status_code=503,
@@ -4507,10 +4605,7 @@ async def submit_plugin_deploy_job(
         isinstance(db, AsyncSession)
         or asyncio.iscoroutinefunction(getattr(db, "execute", None))
     ):
-        from app.services.inference_topology_data import InferenceTopologyData
-
         target_inst_id = uuid.UUID(str(payload["installation_id"]))
-        topology = InferenceTopologyData(db)
         existing_inst = await topology.get_plugin_installation(target_inst_id)
         if existing_inst is not None:
             raw_exp_rev = payload.get("expected_revision")
@@ -4574,6 +4669,7 @@ async def submit_plugin_deploy_job(
             requested_by_role=admin.role,
             expected_deployment=data.expected_deployment,
             expected_runner_id=data.expected_runner_id,
+            expected_binding=await verified_runner_binding(topology, heartbeat),
             expected_node_id=(
                 existing_inst.installation.owner_node_id if existing_inst else None
             ),
@@ -4675,6 +4771,48 @@ async def submit_plugin_deploy_job(
     return PluginDeployJobOut.model_validate(published)
 
 
+@router.get("/jobs", response_model=PluginDeployJobsPageOut)
+async def list_plugin_deploy_jobs(
+    deployment: str | None = Query(default=None, min_length=1, max_length=64),
+    status: Literal["queued", "running", "succeeded", "failed", "interrupted"]
+    | None = Query(default=None),
+    requires_inspection: bool | None = Query(default=None),
+    catalog_id: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, min_length=1, max_length=512),
+    include_total: bool | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployJobsPageOut:
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    store = get_plugin_deploy_store()
+    installations = await InferenceTopologyData(db).list_plugin_installations()
+    installation_plugin_ids = {
+        str(item.installation.installation_id): item.installation.manifest.plugin_id
+        for item in installations
+    }
+    want_total = (cursor is None) if include_total is None else include_total
+    try:
+        page = store.query_jobs(
+            deployment=deployment.strip() if deployment else None,
+            status=status,
+            requires_inspection=requires_inspection,
+            catalog_id=catalog_id.strip() if catalog_id else None,
+            installation_plugin_ids=installation_plugin_ids,
+            limit=limit,
+            cursor=cursor,
+            include_total=want_total,
+        )
+    except HTTPException:
+        raise
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=503, detail="插件部署队列异常，请管理员检查。"
+        ) from None
+    return PluginDeployJobsPageOut.model_validate(page)
+
+
 @router.get("/jobs/{job_id}", response_model=PluginDeployJobOut)
 async def read_plugin_deploy_job(
     job_id: uuid.UUID,
@@ -4689,10 +4827,11 @@ async def read_plugin_deploy_job(
         PluginDeployJobStore.validate_job(job, str(job_id))
         job.setdefault("logs", [])
         job.setdefault("endpoint_host", None)
-        if job.get("request_summary") is None and isinstance(job.get("payload"), dict):
-            job["request_summary"] = build_request_summary(
-                job["action"], job["payload"]
-            )
+        hb = store._all_heartbeats_map().get(str(job.get("deployment") or ""))
+        inspection_kind, can_acknowledge, can_delete = classify_job_inspection(job, hb)
+        job["inspection_kind"] = inspection_kind
+        job["can_acknowledge"] = can_acknowledge
+        job["can_delete"] = can_delete
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
     except (OSError, ValueError, KeyError, TypeError):
@@ -4978,7 +5117,7 @@ async def acknowledge_interrupted_plugin_deploy_job(
         updated = store.acknowledge(str(job_id))
     except DeployerConflict:
         raise HTTPException(
-            status_code=409, detail="切流或远端启动结果未决，须由部署节点按原作业核实。"
+            status_code=409, detail="任务已处理或须由部署节点核实，请刷新任务状态。"
         ) from None
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="插件部署任务不存在") from None

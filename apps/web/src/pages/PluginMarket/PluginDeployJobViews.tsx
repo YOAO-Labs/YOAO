@@ -1,38 +1,25 @@
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  RotateCcw,
-  Rocket,
-  Server,
-  ShieldAlert,
-  ShieldCheck,
-  Terminal,
-  Trash2,
-} from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { RotateCcw, Rocket, Server, Terminal, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import {
-  adminPluginDeploymentsApi,
-  PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
-  resolveDeployerNodes,
-  type NodeReadinessCheckOut,
-  type PluginDeployerNodeOut,
-  type PluginDeployerStatusOut,
-  type PluginDeployJobOut,
-} from "@/api/adminPluginDeployments";
-import { Input } from "@/components/shadcn/ui/input";
-import { Select } from "@/components/shadcn/ui/select";
+import { adminPluginDeploymentsApi, type PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
-import { useToastStore } from "@/components/ui/Toast";
+import { useOptionalNavigate } from "@/lib/infraReturnFlow";
 import { cn } from "@/lib/utils";
 
+import {
+  canDeleteDeployJob,
+  canRetryDeployJob,
+  deployJobInspection,
+  deployJobKey,
+  refreshDeployJobs,
+  useAcknowledgeDeployJob,
+  useCachedDeployerStatus,
+} from "./deployJobActions";
 import { DeploymentProcessDeck } from "./DeploymentProcessDeck";
 import { installsWithoutWeights } from "./inferenceWeights";
 import { pinnedGitSource } from "./useUvSource";
@@ -117,501 +104,6 @@ function formatLocalClock(iso: string): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function defaultApiOriginHint(): string {
-  if (typeof window !== "undefined" && window.location?.hostname) {
-    const host = window.location.hostname;
-    const proto = window.location.protocol === "https:" ? "https:" : "http:";
-    if (host === "localhost" || host === "127.0.0.1") {
-      return `${proto}//<平台宿主机局域网IP>:8000`;
-    }
-    return `${proto}//${host}:8000`;
-  }
-  return "http://<平台宿主机局域网IP>:8000";
-}
-
-function buildRemoteBootstrapCommand(params: {
-  deploymentName: string;
-  endpointHost: string;
-  apiUrl: string;
-  ports: string;
-  imageHosts: string;
-  mode: "script" | "runner";
-}): string {
-  const safeName = params.deploymentName.trim() || "gpu-node-17";
-  const safeHost = params.endpointHost.trim() || "172.26.1.17";
-  const safeApi = params.apiUrl.trim() || defaultApiOriginHint();
-  const safePorts = params.ports.trim() || "8005,18100-18120";
-  const safeHosts = params.imageHosts.trim() || "ghcr.io,172.26.1.23:5050";
-  if (params.mode === "script") {
-    return (
-      `bash scripts/ops/bootstrap-remote-deployer.sh` +
-      ` --deployment-name ${safeName}` +
-      ` --api-url ${safeApi}` +
-      ` --endpoint-host ${safeHost}` +
-      ` --token-file ~/.yoao/deployer.token` +
-      ` --docker-network yoao-plugins` +
-      ` --allowed-image-hosts ${safeHosts}` +
-      ` --allowed-ports ${safePorts}`
-    );
-  }
-  return (
-    `python3 scripts/ops/plugin-deployer-runner.py --transport http` +
-    ` --deployment-name ${safeName}` +
-    ` --api-url ${safeApi}` +
-    ` --token-file ~/.yoao/deployer.token` +
-    ` --endpoint-host ${safeHost}` +
-    ` --docker-network yoao-plugins` +
-    ` --allowed-image-hosts ${safeHosts}` +
-    ` --allowed-ports ${safePorts}` +
-    ` --gpu-node-name ${safeName}`
-  );
-}
-
-function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boolean }): ReactNode {
-  const idPrefix = useId();
-  const [expanded, setExpanded] = useState(defaultOpen);
-  const [cmdMode, setCmdMode] = useState<"script" | "runner">("script");
-  const [nodeName, setNodeName] = useState("gpu-node-17");
-  const [endpointHost, setEndpointHost] = useState("172.26.1.17");
-  const [portsSpec, setPortsSpec] = useState("8005,18100-18120");
-  const [imageHosts, setImageHosts] = useState("ghcr.io,172.26.1.23:5050");
-  const [apiUrl, setApiUrl] = useState(() => defaultApiOriginHint());
-
-  const bootstrapCmd = useMemo(
-    () =>
-      buildRemoteBootstrapCommand({
-        deploymentName: nodeName,
-        endpointHost,
-        apiUrl,
-        ports: portsSpec,
-        imageHosts,
-        mode: cmdMode,
-      }),
-    [nodeName, endpointHost, apiUrl, portsSpec, imageHosts, cmdMode],
-  );
-
-  const nameId = `${idPrefix}-node-name`;
-  const hostId = `${idPrefix}-endpoint-host`;
-  const portsId = `${idPrefix}-ports`;
-  const apiId = `${idPrefix}-api-url`;
-  const hostsId = `${idPrefix}-image-hosts`;
-
-  return (
-    <div className="rounded-lg border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-2 text-left font-medium text-foreground"
-        aria-expanded={expanded}
-      >
-        <span className="inline-flex items-center gap-1.5">
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span>接入远程部署节点（如 172.26.1.17）</span>
-        </span>
-        <span className="font-normal text-muted-foreground">HTTP 远程模式</span>
-      </button>
-
-      {expanded && (
-        <div className="mt-3 flex flex-col gap-2.5 border-t border-border pt-2.5">
-          <p className="m-0 text-xs text-muted-foreground">
-            在目标机器上运行独立 Runner（使用 <span className="font-mono">--transport http</span>{" "}
-            通过平台 API
-            上报心跳并拉取任务，无需共享目录）。启动后刷新状态即可在「目标部署节点」中选择该主机。
-          </p>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor={nameId} className="text-xs text-muted-foreground">
-                节点标识
-              </label>
-              <Input
-                id={nameId}
-                value={nodeName}
-                onChange={(e) => setNodeName(e.target.value)}
-                className="font-mono"
-                placeholder="gpu-node-17"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor={hostId} className="text-xs text-muted-foreground">
-                目标机 IP / 域名
-              </label>
-              <Input
-                id={hostId}
-                value={endpointHost}
-                onChange={(e) => setEndpointHost(e.target.value)}
-                className="font-mono"
-                placeholder="172.26.1.17"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor={portsId} className="text-xs text-muted-foreground">
-                允许端口池
-              </label>
-              <Input
-                id={portsId}
-                value={portsSpec}
-                onChange={(e) => setPortsSpec(e.target.value)}
-                className="font-mono"
-                placeholder="8005,18100-18120"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <label htmlFor={apiId} className="text-xs text-muted-foreground">
-                平台 API 地址（远程机可达）
-              </label>
-              <Input
-                id={apiId}
-                value={apiUrl}
-                onChange={(e) => setApiUrl(e.target.value)}
-                className="font-mono"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor={hostsId} className="text-xs text-muted-foreground">
-                允许镜像仓库主机
-              </label>
-              <Input
-                id={hostsId}
-                value={imageHosts}
-                onChange={(e) => setImageHosts(e.target.value)}
-                className="font-mono"
-                placeholder="ghcr.io,172.26.1.23:5050"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="m-0 text-xs text-muted-foreground">
-              推荐在目标机执行一键引导脚本（自动安装 uv/venv、探测 GPU、建网并托管 systemd）。
-            </p>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={cmdMode === "script" ? "default" : "ghost"}
-                onClick={() => setCmdMode("script")}
-              >
-                一键引导脚本
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={cmdMode === "runner" ? "default" : "ghost"}
-                onClick={() => setCmdMode("runner")}
-              >
-                手动 Runner 命令
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-2">
-            <code className="min-w-0 flex-1 break-words font-mono text-xs text-foreground">
-              {bootstrapCmd}
-            </code>
-            <CopyValueButton value={bootstrapCmd} label="复制远程部署节点启动命令" />
-          </div>
-
-          <p className="m-0 text-xs text-muted-foreground">
-            节点上报心跳后，点击上方「节点自检」可自动核验节点连通性、GPU Arbiter 显存账本与 Docker
-            仓库信任。
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function formatDeployerNodeOptionLabel(node: PluginDeployerNodeOut): string {
-  const hostSuffix = node.endpoint_host ? ` (${node.endpoint_host})` : "";
-  const stateLabel = !node.online
-    ? "离线"
-    : node.requires_inspection
-      ? "待核查"
-      : node.active_job_id
-        ? "执行中"
-        : "在线";
-  const modeLabel = node.transport === "http" ? "远程" : "本机";
-  const freeCount = node.free_ports?.length ?? node.allowed_ports.length;
-  const buildSuffix = node.build_enabled ? " · 支持构建" : "";
-  return `${node.deployment}${hostSuffix} · ${modeLabel} · ${stateLabel} · GPU ${node.available_gpus.length} · 空闲端口 ${freeCount}${buildSuffix}`;
-}
-
-export function DeployerStatusBanner({
-  deployerStatus,
-  statusLoading,
-  showOfflineGuide,
-  selectedDeployment,
-  onSelectDeployment,
-  showRemoteGuide = false,
-  onRefreshStatus,
-}: {
-  deployerStatus: PluginDeployerStatusOut | null;
-  statusLoading: boolean;
-  showOfflineGuide: boolean;
-  selectedDeployment?: string | null;
-  onSelectDeployment?: (deployment: string) => void;
-  showRemoteGuide?: boolean;
-  onRefreshStatus: () => void;
-}): ReactNode {
-  const pushToast = useToastStore((s) => s.push);
-  const [acknowledging, setAcknowledging] = useState(false);
-  const [checkingNode, setCheckingNode] = useState(false);
-  const [readinessReport, setReadinessReport] = useState<NodeReadinessCheckOut | null>(null);
-
-  const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
-  const onlineNodes = useMemo(() => nodes.filter((n) => n.online), [nodes]);
-  const activeNode = useMemo(() => {
-    if (selectedDeployment) {
-      const hit = nodes.find((n) => n.deployment === selectedDeployment);
-      if (hit) return hit;
-    }
-    return nodes.find((n) => n.available) ?? nodes[0] ?? null;
-  }, [nodes, selectedDeployment]);
-
-  useEffect(() => {
-    if (readinessReport && activeNode && readinessReport.deployment !== activeNode.deployment) {
-      setReadinessReport(null);
-    }
-  }, [activeNode, readinessReport]);
-
-  const interruptedJob = deployerStatus?.jobs.find(
-    (job) => job.deployment === activeNode?.deployment && job.requires_inspection,
-  );
-  const pendingSshStart =
-    interruptedJob &&
-    activeNode?.ssh_targets?.some((target) => target.pending_start_job_id === interruptedJob.id);
-
-  const handleAcknowledge = async (jobId: string) => {
-    setAcknowledging(true);
-    try {
-      await adminPluginDeploymentsApi.acknowledgeJob(jobId);
-      pushToast({ msg: "已解除该部署节点的队列锁定。", kind: "success" });
-      onRefreshStatus();
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "解除锁定失败，请重试",
-        kind: "error",
-      });
-    } finally {
-      setAcknowledging(false);
-    }
-  };
-
-  const handleCheckNode = async () => {
-    if (!activeNode) return;
-    setCheckingNode(true);
-    try {
-      const report = await adminPluginDeploymentsApi.checkNode(activeNode.deployment);
-      setReadinessReport(report);
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "节点连通性自检失败",
-        kind: "error",
-      });
-    } finally {
-      setCheckingNode(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="m-0 text-xs text-muted-foreground">
-        API 不直接挂载 Docker Socket，全部容器操作由本机或远程宿主机上的{" "}
-        <span className="font-mono">plugin-deployer</span> Runner 按白名单执行。
-      </p>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {statusLoading ? (
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <Spinner className="size-3.5" />
-              正在检测部署节点状态…
-            </span>
-          ) : onlineNodes.length > 0 ? (
-            <>
-              <Badge variant={activeNode?.requires_inspection ? "danger" : "success"} dot>
-                {onlineNodes.length > 1
-                  ? `${onlineNodes.length} 台部署节点在线`
-                  : activeNode?.requires_inspection
-                    ? "节点队列锁定"
-                    : "部署器在线"}
-              </Badge>
-              {activeNode && (
-                <>
-                  <span className="inline-flex items-center gap-1 font-mono text-foreground">
-                    <Server size={12} className="text-muted-foreground" />
-                    {activeNode.deployment}
-                    {activeNode.endpoint_host ? ` (${activeNode.endpoint_host})` : ""}
-                  </span>
-                  <span className="text-muted-foreground">
-                    网络：<span className="font-mono">{activeNode.docker_network}</span>
-                  </span>
-                  <span className="font-sans tabular-nums text-muted-foreground">
-                    GPU {activeNode.available_gpus.length} 张 · 空闲端口{" "}
-                    {activeNode.free_ports?.length ?? activeNode.allowed_ports.length}/
-                    {activeNode.allowed_ports.length}
-                  </span>
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              <Badge variant={deployerStatus?.requires_inspection ? "danger" : "warning"} dot>
-                {deployerStatus?.requires_inspection ? "队列待核查锁定" : "部署节点离线"}
-              </Badge>
-              <span className="text-muted-foreground">
-                {deployerStatus?.reason ?? "请先在目标宿主机启动 plugin-deployer-runner.py。"}
-              </span>
-            </>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {activeNode && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={checkingNode}
-              onClick={() => void handleCheckNode()}
-            >
-              <ShieldCheck size={12} />
-              {checkingNode ? "自检中…" : "节点自检"}
-            </Button>
-          )}
-          <Button type="button" size="xs" variant="ghost" onClick={onRefreshStatus}>
-            <Icon name="refresh" size={12} />
-            刷新状态
-          </Button>
-        </div>
-      </div>
-
-      {readinessReport && (
-        <div className="flex flex-col gap-2 rounded-lg border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-foreground">
-                节点连通与就绪自检 · <span className="font-mono">{readinessReport.deployment}</span>
-              </span>
-              <Badge
-                variant={
-                  readinessReport.overall_status === "ready"
-                    ? "success"
-                    : readinessReport.overall_status === "warning"
-                      ? "warning"
-                      : "danger"
-                }
-                dot
-              >
-                {readinessReport.overall_status === "ready"
-                  ? "全部就绪"
-                  : readinessReport.overall_status === "warning"
-                    ? "存在建议项"
-                    : "需先修复"}
-              </Badge>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setReadinessReport(null)}
-              >
-                收起
-              </Button>
-            </div>
-          </div>
-
-          <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-border pt-2 p-0">
-            {readinessReport.checks.map((item) => (
-              <li key={item.key} className="flex items-start gap-2">
-                {item.status === "ok" ? (
-                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-status-positive" />
-                ) : item.status === "warn" ? (
-                  <ShieldAlert size={14} className="mt-0.5 shrink-0 text-status-caution" />
-                ) : (
-                  <ShieldAlert size={14} className="mt-0.5 shrink-0 text-status-danger" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium text-foreground">{item.label}：</span>
-                  <span className="text-muted-foreground">{item.message}</span>
-                  {item.remediation && (
-                    <p className="m-0 mt-0.5 text-muted-foreground">{item.remediation}</p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-
-          {readinessReport.suggested_gpu_arbiter_resources_json && (
-            <div className="flex flex-col gap-1 border-t border-border pt-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-foreground">
-                  建议合并写入 <span className="font-mono">GPU_ARBITER_RESOURCES_JSON</span>
-                </span>
-                <CopyValueButton
-                  value={readinessReport.suggested_gpu_arbiter_resources_json}
-                  label="复制 GPU Arbiter 配置 JSON"
-                />
-              </div>
-              <code className="block max-h-24 overflow-y-auto rounded bg-background px-2 py-1.5 font-mono text-xs break-all text-foreground">
-                {readinessReport.suggested_gpu_arbiter_resources_json}
-              </code>
-            </div>
-          )}
-        </div>
-      )}
-
-      {onSelectDeployment && nodes.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-foreground">目标部署节点</span>
-          <Select
-            label="目标部署节点"
-            className="w-full"
-            placeholder="选择在线部署节点"
-            value={activeNode?.deployment ?? null}
-            onValueChange={(next) => onSelectDeployment(next)}
-            items={nodes.map((node) => ({
-              value: node.deployment,
-              label: formatDeployerNodeOptionLabel(node),
-            }))}
-          />
-        </div>
-      )}
-
-      {interruptedJob && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
-          <span className="text-status-danger">
-            节点 <span className="font-mono">{interruptedJob.deployment}</span> 的任务{" "}
-            <span className="font-mono">{interruptedJob.id.slice(0, 8)}</span>{" "}
-            {pendingSshStart
-              ? "启动结果待核查。请从对应实例的「更多操作」重新授权，确认恢复或清理。"
-              : "曾异常中断，请核实目标机上的任务状态后再解除锁定。"}
-          </span>
-          {!pendingSshStart && (
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              disabled={acknowledging}
-              onClick={() => void handleAcknowledge(interruptedJob.id)}
-            >
-              {acknowledging ? "解除中…" : "已核实状态，解除锁定"}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {(showRemoteGuide || (!deployerStatus?.available && showOfflineGuide && !interruptedJob)) && (
-        <RemoteNodeBootstrapPanel defaultOpen={!deployerStatus?.available && showOfflineGuide} />
-      )}
-    </div>
-  );
-}
-
 export function DeployJobProgressPanel({
   open,
   jobId,
@@ -632,6 +124,9 @@ export function DeployJobProgressPanel({
   onDeleteJob?: (job: PluginDeployJobOut) => void;
 }): ReactNode {
   const queryClient = useQueryClient();
+  const deployerStatus = useCachedDeployerStatus();
+  const acknowledge = useAcknowledgeDeployJob();
+  const navigate = useOptionalNavigate();
   const [completedNotifiedId, setCompletedNotifiedId] = useState<string | null>(null);
   const [terminalSyncedKey, setTerminalSyncedKey] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState<"all" | "events">("all");
@@ -644,7 +139,7 @@ export function DeployJobProgressPanel({
   }, [jobId, open]);
 
   const activeJobQ = useQuery({
-    queryKey: ["admin", "plugin-deployments", "job", jobId],
+    queryKey: deployJobKey(jobId),
     queryFn: () => adminPluginDeploymentsApi.readJob(jobId),
     enabled: open && Boolean(jobId),
     refetchInterval: (query) => {
@@ -657,7 +152,7 @@ export function DeployJobProgressPanel({
   const activeJob = activeJobQ.data ?? null;
 
   useEffect(() => {
-    if (!activeJob) return;
+    if (!open || !activeJob) return;
     if (activeJob.status === "succeeded" && completedNotifiedId !== activeJob.id) {
       setCompletedNotifiedId(activeJob.id);
       onJobCompleted(activeJob);
@@ -670,10 +165,10 @@ export function DeployJobProgressPanel({
       const key = `${activeJob.id}:${activeJob.status}`;
       if (terminalSyncedKey !== key) {
         setTerminalSyncedKey(key);
-        void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
+        void refreshDeployJobs(queryClient, { cancelRefetch: activeJob.status !== "succeeded" });
       }
     }
-  }, [activeJob, completedNotifiedId, terminalSyncedKey, onJobCompleted, queryClient]);
+  }, [open, activeJob, completedNotifiedId, terminalSyncedKey, onJobCompleted, queryClient]);
 
   const logRows = useMemo(() => {
     if (!activeJob) return [];
@@ -756,28 +251,44 @@ export function DeployJobProgressPanel({
     );
   const resultNeedsAssets = Boolean(activeJob?.result?.needs_asset_approval);
   const resultNeedsWeights = activeJob && installsWithoutWeights(activeJob);
-  const canRetryJob = Boolean(
-    activeJob &&
-    (activeJob.status === "failed" || activeJob.status === "interrupted") &&
-    activeJob.request_summary &&
-    (activeJob.action === "deploy_inference_container" ||
-      activeJob.action === "deploy_inference_uv" ||
-      activeJob.action === "deploy_inference_ssh" ||
-      activeJob.action === "build_plugin_image") &&
-    onRetryJob,
-  );
   const isRunning = !activeJob || activeJob.status === "queued" || activeJob.status === "running";
+  const inspection = activeJob ? deployJobInspection(activeJob, deployerStatus) : null;
+  const installationUrl = inspection?.installationUrl;
 
   return (
     <div className="flex flex-col gap-3">
+      {activeJobQ.isError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 text-xs text-status-danger"
+        >
+          任务状态未刷新，请重试。
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            onClick={() => void activeJobQ.refetch()}
+          >
+            刷新任务
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {activeJob?.deployment && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2 py-1 font-mono leading-none text-foreground">
+            <a
+              href={`/plugins/deployers?node=${encodeURIComponent(activeJob.deployment)}`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                navigate(`/plugins/deployers?node=${encodeURIComponent(activeJob.deployment)}`);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2 py-1 font-mono leading-none text-foreground hover:underline"
+            >
               <Server size={12} className="text-muted-foreground" />
               {activeJob.deployment}
               {activeJob.endpoint_host ? ` · ${activeJob.endpoint_host}` : ""}
-            </span>
+            </a>
           )}
           <span className="text-sm font-medium text-foreground">
             {sourceJob && activeJob?.phase === "pulling"
@@ -806,6 +317,45 @@ export function DeployJobProgressPanel({
         </div>
       </div>
 
+      {inspection && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+        >
+          <span>
+            <strong>{inspection.label}：</strong>
+            {inspection.description}
+          </span>
+          <div className="flex items-center gap-1.5">
+            {inspection.actionType === "acknowledge" && inspection.canAcknowledge && (
+              <Button
+                type="button"
+                size="xs"
+                variant="primary"
+                disabled={acknowledge.isPending || activeJobQ.isError}
+                onClick={() => acknowledge.mutate(jobId)}
+              >
+                {acknowledge.isPending ? "提交中…" : "已核实，解除锁定"}
+              </Button>
+            )}
+            {installationUrl && (
+              <a
+                href={installationUrl}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onClose();
+                  navigate(installationUrl);
+                }}
+                className="font-medium text-primary hover:underline"
+              >
+                前往实例治理
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
       <DeploymentProcessDeck job={activeJob} />
 
       {activeJob?.action === "recover_inference_container" && (
@@ -828,15 +378,6 @@ export function DeployJobProgressPanel({
               阻塞原因：{formatRecoveryBlockerLabel(activeJob.blocker_code)}
             </span>
           )}
-        </div>
-      )}
-
-      {activeJob?.requires_inspection && (
-        <div
-          role="alert"
-          className="rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
-        >
-          操作结果待核实。请先检查目标机上的实例状态，按节点提示处理原任务，不要重复启动。
         </div>
       )}
 
@@ -1001,28 +542,27 @@ export function DeployJobProgressPanel({
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
-        {activeJob &&
-          (activeJob.status === "succeeded" ||
-            activeJob.status === "failed" ||
-            activeJob.status === "interrupted") &&
-          !activeJob.requires_inspection &&
-          onDeleteJob && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="mr-auto"
-              onClick={() => {
-                onDeleteJob(activeJob);
-                onClose();
-              }}
-            >
-              <Trash2 size={13} />
-              删除此记录
-            </Button>
-          )}
-        {canRetryJob && activeJob && onRetryJob && (
-          <Button type="button" size="sm" variant="primary" onClick={() => onRetryJob(activeJob)}>
+        {activeJob && canDeleteDeployJob(activeJob) && onDeleteJob && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="mr-auto"
+            disabled={activeJobQ.isError}
+            onClick={() => onDeleteJob(activeJob)}
+          >
+            <Trash2 size={13} />
+            删除此记录
+          </Button>
+        )}
+        {activeJob && onRetryJob && canRetryDeployJob(activeJob, deployerStatus) && (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={activeJobQ.isError}
+            onClick={() => onRetryJob(activeJob)}
+          >
             <RotateCcw size={13} />
             修改参数并重试
           </Button>
@@ -1075,9 +615,6 @@ export interface PluginDeployJobProgressModalProps {
   open: boolean;
   jobId: string | null;
   title?: string;
-  deployerStatus: PluginDeployerStatusOut | null;
-  statusLoading: boolean;
-  onRefreshStatus: () => void;
   onClose: () => void;
   onJobCompleted: (job: PluginDeployJobOut) => void;
   onOpenInstallationDetail?: (installationId: string) => void;
@@ -1090,9 +627,6 @@ export function PluginDeployJobProgressModal({
   open,
   jobId,
   title,
-  deployerStatus,
-  statusLoading,
-  onRefreshStatus,
   onClose,
   onJobCompleted,
   onOpenInstallationDetail,
@@ -1103,12 +637,6 @@ export function PluginDeployJobProgressModal({
   return (
     <Modal open={open} onClose={onClose} title={title ?? "插件部署任务进度与日志"} width={740}>
       <div className="flex flex-col gap-4">
-        <DeployerStatusBanner
-          deployerStatus={deployerStatus}
-          statusLoading={statusLoading}
-          showOfflineGuide={false}
-          onRefreshStatus={onRefreshStatus}
-        />
         {jobId && (
           <DeployJobProgressPanel
             open={open}

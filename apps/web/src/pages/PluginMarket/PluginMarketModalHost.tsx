@@ -8,6 +8,7 @@ import type { CustomPluginCatalogUpsertRequest } from "@/api/plugins";
 
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import type { PluginDeployModalState } from "./PluginDeployJobViews";
+import type { GovernanceInstanceDetailModalProps } from "./PluginGovernanceDetailModal";
 import type { GovernanceConfirmKind } from "./PluginMarketModals";
 import type {
   FormatAdapterPluginRecord,
@@ -96,6 +97,7 @@ export interface PluginMarketModalHostProps {
   onFormatAdapterInstalled: (record: FormatAdapterPluginRecord) => Promise<void>;
 
   governanceDetailEntry: InstalledPluginEntry | null;
+  pendingSshStart?: GovernanceInstanceDetailModalProps["pendingSshStart"];
   pendingInference: { installationId: string; loading: boolean } | null;
   probingUid: string | null;
   probeMessage: string | null;
@@ -235,6 +237,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
         <GovernanceInstanceDetailModal
           entry={pendingInference ? null : governanceDetailEntry}
           pendingInference={pendingInference}
+          pendingSshStart={props.pendingSshStart}
           deployerStatus={props.deployerStatus}
           onViewContainerLogs={props.onViewContainerLogs}
           open
@@ -317,9 +320,6 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           open
           jobId={deployModalState.jobId}
           title={deployModalState.title}
-          deployerStatus={props.deployerStatus}
-          statusLoading={props.deployerStatusLoading}
-          onRefreshStatus={props.onRefreshDeployerStatus}
           onClose={props.onCloseDeployModal}
           onJobCompleted={() => props.onDeployJobCompleted("节点任务已完成，插件状态已刷新")}
           onOpenInstallationDetail={props.onOpenInstallationDetail}

@@ -1,3 +1,5 @@
+import { readDesktopRemoteTasks } from "./desktopRemoteTasks";
+
 export type DesktopCommandId = "open_folder" | "open_diagnostics";
 
 export interface OpaqueFolderGrant {
@@ -100,9 +102,26 @@ export interface DesktopRemoteTaskSnapshot {
   readonly detail: string;
 }
 
+export type DesktopManagedRemoteTask = {
+  readonly taskId: string;
+  readonly nodeId: string;
+  readonly nodeLabel: string;
+  readonly inputMode: "direct_url" | "ssh_data_channel" | "blocked";
+} & (
+  | { readonly kind: "inference"; readonly status: "running" }
+  | { readonly kind: "training"; readonly status: "slot_occupied" | "heartbeat_missing" }
+);
+
+export type DesktopRemoteScope = DesktopManagedRemoteTask["kind"] | "all";
+export type DesktopRemoteTaskSource = (scope: DesktopRemoteScope) => Promise<{
+  tasks: DesktopManagedRemoteTask[];
+  unavailable: DesktopManagedRemoteTask["kind"][];
+}>;
+
 export interface DesktopRemoteComputeSnapshot {
   readonly nodes: DesktopRemoteNodeSnapshot[];
-  readonly tasks: DesktopRemoteTaskSnapshot[];
+  readonly tasks: (DesktopRemoteTaskSnapshot | DesktopManagedRemoteTask)[];
+  readonly unavailable?: DesktopManagedRemoteTask["kind"][];
   readonly localAnnotationBlocked: false;
 }
 
@@ -110,8 +129,9 @@ export interface DesktopRemoteContinuityNotice {
   readonly taskId: string;
   readonly nodeId: string;
   readonly trigger: "suspend" | "network_switch" | "quit";
-  readonly canContinueOffline: boolean;
-  readonly preservesRemoteLogsAndCheckpoints: boolean;
+  readonly kind: DesktopManagedRemoteTask["kind"];
+  readonly canContinueOffline: boolean | null;
+  readonly preservesRemoteLogsAndCheckpoints: boolean | null;
   readonly stopsUserManagedRemoteServices: false;
   readonly blocksLocalAnnotation: false;
   readonly summary: string;
@@ -167,9 +187,13 @@ export interface YoaoDesktopBridge {
   readonly getAssetTelemetry?: () => Promise<DesktopAssetTelemetrySnapshot>;
   readonly getGraphicsProfile?: () => Promise<DesktopGraphicsProfile>;
   readonly resetGraphicsProfile?: () => Promise<DesktopGraphicsProfile>;
-  readonly getRemoteComputeSnapshot?: () => Promise<DesktopRemoteComputeSnapshot>;
+  readonly registerRemoteTaskSource?: (read: DesktopRemoteTaskSource) => void;
+  readonly getRemoteComputeSnapshot?: (
+    scope?: DesktopRemoteScope,
+  ) => Promise<DesktopRemoteComputeSnapshot>;
   readonly evaluateRemoteContinuity?: (
     trigger: "suspend" | "network_switch" | "quit",
+    tasks?: DesktopManagedRemoteTask[],
   ) => Promise<DesktopRemoteContinuityNotice[]>;
   readonly getReleaseInfo?: () => Promise<DesktopReleaseInfo>;
   readonly checkForUpdates?: (feedUrl: string) => Promise<DesktopUpdateCheckResult>;
@@ -186,6 +210,8 @@ export function getDesktopBridge(): YoaoDesktopBridge | null {
   if (!candidate || typeof candidate !== "object") return null;
   return candidate as YoaoDesktopBridge;
 }
+
+getDesktopBridge()?.registerRemoteTaskSource?.(readDesktopRemoteTasks);
 
 export function shouldResetOnDesktopFocusEvent(event: DesktopFocusStateEvent): boolean {
   return (

@@ -23,6 +23,7 @@ import {
   resolveDeployerNodes,
   type PluginDeployerNodeOut,
   type PluginDeployJobOut,
+  type PluginDeployJobSummaryOut,
   type PluginInstallationUpdateStatusOut,
   type PluginSshTargetOut,
   type PluginUpdatesStatusListOut,
@@ -75,6 +76,8 @@ import {
   type CatalogPluginUpdateSummary,
 } from "./pluginUpdateHelpers";
 import { PluginCatalogView } from "./PluginCatalogView";
+import { DeployJobDeleteDialog } from "./DeployJobDeleteDialog";
+import { refreshDeployJobs } from "./deployJobActions";
 import type { PluginContainerDeployTarget, PluginDeployModalState } from "./PluginDeployJobViews";
 import type { PluginPowerSwitchState } from "./PluginDetailView";
 import type { ManagedContainerActionKind } from "./PluginGovernanceTable";
@@ -1374,7 +1377,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       void queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
+      void refreshDeployJobs(queryClient);
     }
   }, [catalogStatusQ, isSuperAdmin, queryClient]);
 
@@ -1726,7 +1729,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const refreshInferenceCaches = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY });
+    void refreshDeployJobs(queryClient);
   }, [queryClient]);
   const followInferenceSuccessor = useCallback(
     (installationId: string) => {
@@ -1826,6 +1829,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     return map;
   }, [deployerNodes, deployerStatusQ.data?.jobs]);
 
+  const pendingSshJobId =
+    governanceDetailEntry?.extensionPoint === "inference" &&
+    governanceDetailEntry.rawStatus !== "retired" &&
+    !removalJobsByInstallation.has(governanceDetailEntry.primaryId) &&
+    !deployerStatusQ.isError
+      ? sshTargetMap.get(governanceDetailEntry.primaryId)?.target.pending_start_job_id
+      : null;
+
   const handleSshManageAction = async (
     entry: InstalledPluginEntry,
     operation: SshManageOperation,
@@ -1912,6 +1923,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       });
       void deployerStatusQ.refetch();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) refreshInferenceCaches();
       pushToast({
         msg: err instanceof Error ? err.message : "提交远程 SSH 受管操作失败",
         kind: "error",
@@ -1932,64 +1944,12 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     }
   };
 
-  const [deletingDeployJobId, setDeletingDeployJobId] = useState<string | null>(null);
-  const [pruningDeployJobs, setPruningDeployJobs] = useState(false);
+  const [deleteJobTarget, setDeleteJobTarget] = useState<Pick<
+    PluginDeployJobOut,
+    "id" | "deployment"
+  > | null>(null);
 
-  const handleDeleteDeployJob = async (job: PluginDeployJobOut) => {
-    setDeletingDeployJobId(job.id);
-    try {
-      await adminPluginDeploymentsApi.deleteJob(job.id);
-      pushToast({ msg: `已删除任务记录 ${job.id.slice(0, 8)}`, kind: "success" });
-      void deployerStatusQ.refetch();
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "删除任务记录失败",
-        kind: "error",
-      });
-    } finally {
-      setDeletingDeployJobId(null);
-    }
-  };
-
-  const handlePruneDeployJobs = async (
-    jobs: readonly PluginDeployJobOut[],
-    scope: "failed" | "all",
-  ) => {
-    if (jobs.length === 0) return;
-    setPruningDeployJobs(true);
-    try {
-      const res = await adminPluginDeploymentsApi.pruneJobs({
-        statuses:
-          scope === "failed" ? ["failed", "interrupted"] : ["succeeded", "failed", "interrupted"],
-        job_ids: jobs.map((j) => j.id),
-      });
-      pushToast({
-        msg:
-          res.deleted_count > 0
-            ? `已清理 ${res.deleted_count} 条历史任务记录`
-            : "没有可清理的已结束任务记录",
-        kind: "success",
-      });
-      void deployerStatusQ.refetch();
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "批量清理任务记录失败",
-        kind: "error",
-      });
-    } finally {
-      setPruningDeployJobs(false);
-    }
-  };
-
-  const handleRetryDeployJob = (job: PluginDeployJobOut) => {
-    const targetNode = deployerNodes.find((n) => n.deployment === job.deployment);
-    if (job.requires_inspection || targetNode?.requires_inspection) {
-      pushToast({
-        msg: "该中断任务存在待核查的宿主机或远端实例状态，请先完成对账或受管卸载解除锁定后再重试。",
-        kind: "error",
-      });
-      return;
-    }
+  const handleRetryDeployJob = (job: PluginDeployJobOut | PluginDeployJobSummaryOut) => {
     const summary = job.request_summary ?? {};
     if (
       job.action === "deploy_inference_container" ||
@@ -2037,11 +1997,20 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     }
   };
 
-  const handleDeployBuiltImage = (imageRef: string, job: PluginDeployJobOut) => {
+  const handleDeployBuiltImage = (
+    imageRef: string,
+    job: PluginDeployJobOut | PluginDeployJobSummaryOut,
+  ) => {
     const resultPluginId =
-      job.result && typeof job.result.plugin_id === "string" ? job.result.plugin_id : "";
+      "plugin_id" in job && typeof job.plugin_id === "string"
+        ? job.plugin_id
+        : "result" in job && job.result && typeof job.result.plugin_id === "string"
+          ? job.result.plugin_id
+          : "";
     const resultRepo =
-      job.result && typeof job.result.repository === "string" ? job.result.repository : "";
+      "result" in job && job.result && typeof job.result.repository === "string"
+        ? job.result.repository
+        : "";
     const isTrainer =
       selectedPluginItem?.category === "trainer" ||
       resultPluginId.includes("trainer") ||
@@ -2303,104 +2272,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     } finally {
       setTogglingCatalogId(null);
     }
-  };
-
-  const filterDeployJobsForItem = (
-    item: StaticCatalogPluginManifest,
-    jobs: readonly PluginDeployJobOut[],
-  ): PluginDeployJobOut[] => {
-    if (item.category !== "inference" && item.category !== "trainer") {
-      return [];
-    }
-    const tokens = new Set<string>(
-      [item.catalogId, item.catalogId.replace(/\./g, "-"), ...item.backendBinding.matchPluginIds]
-        .map((v) => v.trim().toLowerCase())
-        .filter(Boolean),
-    );
-    const matchingInstallIds = new Set<string>();
-    const otherInstallIds = new Set<string>();
-    for (const entry of installedEntries) {
-      if (
-        entry.extensionPoint === item.backendBinding.extensionPoint &&
-        item.backendBinding.matchPluginIds.includes(entry.pluginId)
-      ) {
-        matchingInstallIds.add(entry.primaryId);
-      } else {
-        otherInstallIds.add(entry.primaryId);
-      }
-    }
-    const matchesTokenText = (raw: unknown): boolean => {
-      if (typeof raw !== "string" || !raw.trim()) return false;
-      const lower = raw.trim().toLowerCase();
-      for (const token of tokens) {
-        if (lower === token) return true;
-        const segments = lower.split(/[/@:._-]+/).filter(Boolean);
-        if (segments.includes(token)) return true;
-      }
-      return false;
-    };
-    const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
-      action === "deploy_inference_container" ||
-      action === "deploy_inference_uv" ||
-      action === "inspect_inference_source" ||
-      action === "deploy_inference_ssh" ||
-      action === "manage_inference_ssh" ||
-      action === "prepare_inference_weights" ||
-      action === "update_inference_plugin" ||
-      action === "start_inference_container" ||
-      action === "stop_inference_container" ||
-      action === "retire_inference_container" ||
-      action === "recover_inference_container" ||
-      action === "logs_inference_container";
-
-    return jobs.filter((job) => {
-      if (item.category === "trainer" && isInferenceAction(job.action)) return false;
-
-      const summary = job.request_summary ?? {};
-      const result = job.result ?? {};
-      const installId =
-        typeof summary.installation_id === "string"
-          ? summary.installation_id
-          : typeof result.installation_id === "string"
-            ? result.installation_id
-            : null;
-      if (installId) {
-        if (matchingInstallIds.has(installId)) return true;
-        if (otherInstallIds.has(installId)) return false;
-      }
-
-      const explicitCatalog =
-        typeof summary.catalog_id === "string" && summary.catalog_id.trim()
-          ? summary.catalog_id.trim().toLowerCase()
-          : null;
-      if (explicitCatalog) {
-        return tokens.has(explicitCatalog);
-      }
-
-      const resultPlugin =
-        typeof result.plugin_id === "string" && result.plugin_id.trim()
-          ? result.plugin_id.trim().toLowerCase()
-          : null;
-      if (resultPlugin) {
-        return tokens.has(resultPlugin);
-      }
-
-      return (
-        matchesTokenText(summary.name) ||
-        matchesTokenText(summary.image_repo) ||
-        matchesTokenText(summary.image) ||
-        (typeof summary.local_source === "object" &&
-          summary.local_source !== null &&
-          "path" in summary.local_source &&
-          matchesTokenText(summary.local_source.path)) ||
-        (typeof summary.git_source === "object" &&
-          summary.git_source !== null &&
-          "subdir" in summary.git_source &&
-          matchesTokenText(summary.git_source.subdir)) ||
-        matchesTokenText(summary.source_path) ||
-        matchesTokenText(result.image)
-      );
-    });
   };
 
   const invalidateFormatAdapterQueries = async () => {
@@ -2813,6 +2684,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         channelAdminQ.isFetching));
 
   const hasOverlayModalOpen =
+    deleteJobTarget !== null ||
     Boolean(url.installUrl) ||
     catalogDeleteTarget !== null ||
     bindChannelItem !== null ||
@@ -3009,7 +2881,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         }
       />
 
-      <DesktopRemoteComputeSection scope="inference" />
+      <DesktopRemoteComputeSection scope="inference" compact />
 
       {isManager && topView === "instances" ? (
         <Suspense
@@ -3219,12 +3091,6 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                   startingInstanceKey={startingInstanceKey}
                   deployerStatus={deployerStatusQ.data ?? null}
                   ownedContainerIds={ownedContainerIds}
-                  recentDeployJobs={filterDeployJobsForItem(
-                    selectedPluginItem,
-                    deployerStatusQ.data?.jobs ?? [],
-                  )}
-                  deletingDeployJobId={deletingDeployJobId}
-                  pruningDeployJobs={pruningDeployJobs}
                   onOpenDeployJob={
                     isSuperAdmin
                       ? (job) =>
@@ -3237,14 +3103,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
                   }
                   onRetryDeployJob={isSuperAdmin ? handleRetryDeployJob : undefined}
                   onDeployBuiltImage={isSuperAdmin ? handleDeployBuiltImage : undefined}
-                  onDeleteDeployJob={
-                    isSuperAdmin ? (job) => void handleDeleteDeployJob(job) : undefined
-                  }
-                  onPruneDeployJobs={
-                    isSuperAdmin
-                      ? (jobs, scope) => void handlePruneDeployJobs(jobs, scope)
-                      : undefined
-                  }
+                  onDeleteDeployJob={isSuperAdmin ? setDeleteJobTarget : undefined}
                   isThemeActive={
                     selectedPluginItem.category === "ui_theme" &&
                     personalPrefs.active_theme_plugin === selectedPluginItem.catalogId
@@ -3418,6 +3277,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           pushToast({ msg, kind: "success" });
         }}
         governanceDetailEntry={governanceDetailEntry}
+        pendingSshStart={
+          governanceDetailEntry && pendingSshJobId
+            ? {
+                jobId: pendingSshJobId,
+                manage: (operation) => handleSshManageAction(governanceDetailEntry, operation),
+              }
+            : undefined
+        }
         pendingInference={pendingInference}
         probingUid={probingUid}
         probeMessage={
@@ -3515,9 +3382,9 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
           void mutateEntryStatus(entry, kind);
         }}
         deployModalState={deployModalState}
-        deployerStatus={deployerStatusQ.data ?? null}
-        deployerStatusLoading={deployerStatusQ.isPending}
-        onRefreshDeployerStatus={() => void deployerStatusQ.refetch()}
+        deployerStatus={deployerStatusQ.isError ? null : (deployerStatusQ.data ?? null)}
+        deployerStatusLoading={deployerStatusQ.isFetching}
+        onRefreshDeployerStatus={deployerStatusQ.refetch}
         onCloseDeployModal={() => {
           setDeployModalState({ kind: "closed" });
         }}
@@ -3539,8 +3406,19 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         }
         onDeployBuiltImage={handleDeployBuiltImage}
         onRetryDeployJob={handleRetryDeployJob}
-        onDeleteDeployJob={(job) => void handleDeleteDeployJob(job)}
+        onDeleteDeployJob={setDeleteJobTarget}
       />
+      {isSuperAdmin && deleteJobTarget && (
+        <DeployJobDeleteDialog
+          target={deleteJobTarget}
+          onClose={() => setDeleteJobTarget(null)}
+          onDeleted={() => {
+            if (deployModalState.kind === "job" && deployModalState.jobId === deleteJobTarget.id) {
+              setDeployModalState({ kind: "closed" });
+            }
+          }}
+        />
+      )}
     </Page>
   );
 }

@@ -627,6 +627,7 @@ export type PageKey =
   | "ai-pre"
   | "model-market"
   | "training"
+  | "remote-nodes"
   | "audit"
   | "bugs"
   | "plugins"

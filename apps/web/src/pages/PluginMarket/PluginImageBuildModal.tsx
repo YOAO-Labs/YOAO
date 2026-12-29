@@ -1,9 +1,8 @@
 import { ChevronDown, ChevronRight, Hammer } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   adminPluginDeploymentsApi,
-  resolveDeployerNodes,
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
 } from "@/api/adminPluginDeployments";
@@ -14,11 +13,10 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 
-import {
-  DeployerStatusBanner,
-  DeployJobProgressPanel,
-  type PluginImageBuildPrefill,
-} from "./PluginDeployJobViews";
+import { DeployerTargetPicker } from "./DeployerTargetPicker";
+import { DeployJobProgressPanel, type PluginImageBuildPrefill } from "./PluginDeployJobViews";
+import { useDeployerInventory, useDeployerTarget, type DeployerChoice } from "./useDeployerTarget";
+import { isControlledSourcePath } from "./useUvSource";
 
 export interface PluginImageBuildModalProps {
   open: boolean;
@@ -42,23 +40,12 @@ export function PluginImageBuildModal({
   onDeployBuiltImage,
 }: PluginImageBuildModalProps): ReactNode {
   const idPrefix = useId();
-  const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
-  const buildNodes = useMemo(() => nodes.filter((node) => Boolean(node.build_enabled)), [nodes]);
-
   const initialDefaultCatalog = (prefill?.catalogId ?? "rapidocr").trim().toLowerCase();
   const initialDefaultDevice = prefill?.device ?? "cuda";
-  const initialNode =
-    (prefill?.deployment ? nodes.find((n) => n.deployment === prefill.deployment) : null) ??
-    buildNodes.find((n) => n.available) ??
-    buildNodes[0] ??
-    nodes.find((n) => n.available) ??
-    nodes[0] ??
-    null;
-  const initialRegistries = initialNode?.build_push_registries?.length
-    ? initialNode.build_push_registries
-    : (initialNode?.allowed_image_hosts ?? []);
-
-  const [selectedDeployment, setSelectedDeployment] = useState(prefill?.deployment ?? "");
+  const [choice, setChoice] = useState<DeployerChoice>(() => {
+    if (prefill?.deployment === undefined) return undefined;
+    return prefill.deployment ? { deployment: prefill.deployment } : null;
+  });
   const [sourceMode, setSourceMode] = useState<"official_catalog" | "local_source" | "git_url">(
     prefill?.sourceMode ?? "official_catalog",
   );
@@ -68,9 +55,7 @@ export function PluginImageBuildModal({
   const [gitRef, setGitRef] = useState(prefill?.gitRef ?? "");
   const [subdir, setSubdir] = useState(prefill?.subdir ?? "");
   const [dockerfile, setDockerfile] = useState(prefill?.dockerfile ?? "Dockerfile");
-  const [targetRegistry, setTargetRegistry] = useState(
-    prefill?.targetRegistry ?? initialRegistries[0] ?? "",
-  );
+  const [registryChoice, setRegistryChoice] = useState(prefill?.targetRegistry || undefined);
   const [imageRepo, setImageRepo] = useState(
     prefill?.imageRepo ?? `yoao/${initialDefaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`,
   );
@@ -88,63 +73,62 @@ export function PluginImageBuildModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setErrorMsg(null);
-    setSubmitting(false);
-    setActiveJobId(null);
-    const defaultCatalog = (prefill?.catalogId ?? "rapidocr").trim().toLowerCase();
-    const defaultDevice = prefill?.device ?? "cuda";
-    setSourceMode(prefill?.sourceMode ?? "official_catalog");
-    setCatalogId(defaultCatalog);
-    setSourcePath(prefill?.sourcePath ?? "");
-    setGitUrl(prefill?.gitUrl ?? "");
-    setGitRef(prefill?.gitRef ?? "");
-    setSubdir(prefill?.subdir ?? "");
-    setDockerfile(prefill?.dockerfile ?? "Dockerfile");
-    setDevice(defaultDevice);
-    setImageRepo(prefill?.imageRepo ?? `yoao/${defaultCatalog.replace(/[^a-z0-9._-]/g, "-")}`);
-    setImageTag(prefill?.imageTag ?? `plugin-${defaultDevice}-v1`);
-    setBaseImage(prefill?.baseImage ?? "");
-    setPush(prefill?.push ?? true);
-    setInjectSdk(prefill?.injectSdk ?? true);
-    setAdvancedOpen(Boolean(prefill?.subdir || prefill?.baseImage || prefill?.gitRef));
-    setSelectedDeployment(prefill?.deployment ?? "");
-    if (prefill?.targetRegistry) {
-      setTargetRegistry(prefill.targetRegistry);
+  const inventory = useDeployerInventory({
+    enabled: open && !activeJobId,
+    deployerStatus,
+    statusLoading,
+    onRefreshStatus,
+  });
+  const gitHost = useMemo(() => {
+    if (sourceMode !== "git_url" || !gitUrl.trim()) return null;
+    try {
+      const url = new URL(gitUrl.trim());
+      return url.protocol === "https:" || url.protocol === "http:" ? url.hostname : null;
+    } catch {
+      return null;
     }
-  }, [open, prefill]);
-
-  const selectedNode = useMemo(() => {
-    if (selectedDeployment) {
-      const hit = nodes.find((n) => n.deployment === selectedDeployment);
-      if (hit) return hit;
-    }
-    if (prefill?.deployment) {
-      const prefillHit = nodes.find((n) => n.deployment === prefill.deployment);
-      if (prefillHit) return prefillHit;
-    }
-    return (
-      buildNodes.find((n) => n.available) ??
-      buildNodes[0] ??
-      nodes.find((n) => n.available) ??
-      nodes[0] ??
-      null
-    );
-  }, [nodes, buildNodes, selectedDeployment, prefill?.deployment]);
-
+  }, [sourceMode, gitUrl]);
+  const target = useDeployerTarget({
+    inventory,
+    requirement: "build",
+    choice,
+    setChoice,
+    check: ({ heartbeat }) => {
+      const roots = heartbeat?.allowed_build_roots ?? [];
+      const hosts = heartbeat?.allowed_git_hosts ?? [];
+      if (sourceMode === "official_catalog" && !roots.length && !hosts.length) {
+        return "该部署器未配置源码根目录或 Git 白名单，请检查构建配置。";
+      }
+      if (
+        sourceMode === "local_source" &&
+        (!roots.length || (sourcePath.trim() && !isControlledSourcePath(sourcePath.trim(), roots)))
+      ) {
+        return "请选择允许该源码目录的部署器，或填写白名单内的绝对路径。";
+      }
+      if (
+        sourceMode === "git_url" &&
+        (!hosts.length || (gitUrl.trim() && !hosts.some((host) => host.toLowerCase() === gitHost)))
+      ) {
+        return "请填写白名单内的 HTTP 或 HTTPS Git 仓库地址，或更换构建节点。";
+      }
+      if (
+        !heartbeat?.build_push_registries?.length &&
+        (push || !heartbeat?.allowed_image_hosts.length)
+      ) {
+        return "该部署器未配置可用的目标仓库，请检查构建配置。";
+      }
+      return null;
+    },
+  });
+  const selectedNode = target.node;
+  const sourceNode = selectedNode ?? target.focusNode?.heartbeat;
   const registryOptions = useMemo(() => {
-    const pushRegs = selectedNode?.build_push_registries ?? [];
-    if (pushRegs.length > 0) return pushRegs;
-    return selectedNode?.allowed_image_hosts ?? [];
-  }, [selectedNode]);
-
-  useEffect(() => {
-    if (!open || registryOptions.length === 0) return;
-    if (!targetRegistry || !registryOptions.includes(targetRegistry)) {
-      setTargetRegistry(registryOptions[0]);
-    }
-  }, [open, registryOptions, targetRegistry]);
+    if (!selectedNode) return [];
+    const registries = selectedNode.build_push_registries ?? [];
+    return push ? registries : [...new Set([...registries, ...selectedNode.allowed_image_hosts])];
+  }, [selectedNode, push]);
+  const targetRegistry = registryChoice ?? registryOptions[0] ?? "";
+  const registryValid = registryOptions.includes(targetRegistry);
 
   const handleDeviceChange = (next: "cuda" | "cpu") => {
     setDevice(next);
@@ -158,16 +142,7 @@ export function PluginImageBuildModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    if (!selectedNode?.available) {
-      setErrorMsg(selectedNode?.reason ?? "所选构建节点当前不可用，请切换在线节点后重试。");
-      return;
-    }
-    if (!selectedNode.build_enabled) {
-      setErrorMsg(
-        `节点 ${selectedNode.deployment} 未启用构建能力，请切换已配置 --allowed-build-roots 的构建节点。`,
-      );
-      return;
-    }
+    if (submitting || !target.ready || !selectedNode || !registryValid) return;
     if (sourceMode === "local_source" && !sourcePath.trim()) {
       setErrorMsg("请填写白名单源码目录绝对路径。");
       return;
@@ -229,7 +204,7 @@ export function PluginImageBuildModal({
       if (typeof summary.git_ref === "string") setGitRef(summary.git_ref);
       if (typeof summary.subdir === "string") setSubdir(summary.subdir);
       if (typeof summary.dockerfile === "string") setDockerfile(summary.dockerfile);
-      if (typeof summary.target_registry === "string") setTargetRegistry(summary.target_registry);
+      if (typeof summary.target_registry === "string") setRegistryChoice(summary.target_registry);
       if (typeof summary.image_repo === "string") setImageRepo(summary.image_repo);
       if (typeof summary.image_tag === "string") setImageTag(summary.image_tag);
       if (summary.device === "cuda" || summary.device === "cpu") setDevice(summary.device);
@@ -237,7 +212,9 @@ export function PluginImageBuildModal({
       if (typeof summary.push === "boolean") setPush(summary.push);
       if (typeof summary.inject_sdk === "boolean") setInjectSdk(summary.inject_sdk);
     }
-    setSelectedDeployment(job.deployment);
+    if (choice?.deployment !== job.deployment) {
+      setChoice(job.deployment ? { deployment: job.deployment } : null);
+    }
     setActiveJobId(null);
     setErrorMsg(null);
   };
@@ -261,15 +238,15 @@ export function PluginImageBuildModal({
   return (
     <Modal open={open} onClose={onClose} title={modalTitle} width={760}>
       <div className="flex flex-col gap-4">
-        <DeployerStatusBanner
-          deployerStatus={deployerStatus}
-          statusLoading={statusLoading}
-          showOfflineGuide={!activeJobId}
-          selectedDeployment={selectedNode?.deployment ?? null}
-          onSelectDeployment={activeJobId ? undefined : setSelectedDeployment}
-          showRemoteGuide={false}
-          onRefreshStatus={onRefreshStatus}
-        />
+        {!activeJobId && (
+          <DeployerTargetPicker
+            target={target}
+            disabled={submitting}
+            label="执行镜像构建的主机（部署器）"
+            onSelectDeployment={() => setErrorMsg(null)}
+            returnLabel="返回构建"
+          />
+        )}
 
         {activeJobId ? (
           <DeployJobProgressPanel
@@ -282,28 +259,14 @@ export function PluginImageBuildModal({
           />
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            {selectedNode && !selectedNode.build_enabled && (
-              <div
-                role="alert"
-                className="rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
-              >
-                当前所选节点 <span className="font-mono">{selectedNode.deployment}</span>{" "}
-                未开启镜像构建能力。请在上方「目标部署节点」切换至标记为「支持构建」的节点（如{" "}
-                <span className="font-mono">local-host</span>），构建推送完成后再部署至任意 GPU
-                节点。
-              </div>
-            )}
-
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-foreground">构建源码来源</span>
-                <Select
+                <Select<typeof sourceMode>
                   label="构建源码来源"
                   className="w-full"
                   value={sourceMode}
-                  onValueChange={(next) =>
-                    setSourceMode(next as "official_catalog" | "local_source" | "git_url")
-                  }
+                  onValueChange={setSourceMode}
                   items={[
                     { value: "official_catalog", label: "官方插件目录源码（推荐）" },
                     { value: "local_source", label: "宿主机白名单本地目录" },
@@ -314,11 +277,11 @@ export function PluginImageBuildModal({
 
               <div className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-foreground">目标算力架构</span>
-                <Select
+                <Select<typeof device>
                   label="目标算力架构"
                   className="w-full"
                   value={device}
-                  onValueChange={(next) => handleDeviceChange(next as "cuda" | "cpu")}
+                  onValueChange={handleDeviceChange}
                   items={[
                     { value: "cuda", label: "NVIDIA GPU (CUDA)" },
                     { value: "cpu", label: "通用 CPU" },
@@ -341,13 +304,7 @@ export function PluginImageBuildModal({
                   required
                 />
                 <span className="text-xs text-muted-foreground">
-                  构建节点将从白名单源码根目录（
-                  {selectedNode?.allowed_build_roots?.length ? (
-                    <span className="font-mono">{selectedNode.allowed_build_roots.join(", ")}</span>
-                  ) : (
-                    <span>未配置</span>
-                  )}
-                  ）定位该插件源码并自动注入平台匹配的 SDK 契约与标准 OCI 清单标签。
+                  构建节点将从允许的源码目录或 Git 仓库获取插件源码。
                 </span>
               </div>
             )}
@@ -363,16 +320,16 @@ export function PluginImageBuildModal({
                   onChange={(e) => setSourcePath(e.target.value)}
                   className="font-mono"
                   placeholder={
-                    selectedNode?.allowed_build_roots?.[0]
-                      ? `${selectedNode.allowed_build_roots[0]}/rapidocr`
+                    sourceNode?.allowed_build_roots?.[0]
+                      ? `${sourceNode.allowed_build_roots[0]}/rapidocr`
                       : "/path/to/plugin"
                   }
                   required
                 />
                 <span className="text-xs text-muted-foreground">
                   允许根目录：
-                  {selectedNode?.allowed_build_roots?.length ? (
-                    <span className="font-mono">{selectedNode.allowed_build_roots.join(", ")}</span>
+                  {sourceNode?.allowed_build_roots?.length ? (
+                    <span className="font-mono">{sourceNode.allowed_build_roots.join(", ")}</span>
                   ) : (
                     <span>未配置</span>
                   )}
@@ -409,8 +366,8 @@ export function PluginImageBuildModal({
                 </div>
                 <span className="text-xs text-muted-foreground sm:col-span-3">
                   允许 Git 主机：
-                  {selectedNode?.allowed_git_hosts?.length ? (
-                    <span className="font-mono">{selectedNode.allowed_git_hosts.join(", ")}</span>
+                  {sourceNode?.allowed_git_hosts?.length ? (
+                    <span className="font-mono">{sourceNode.allowed_git_hosts.join(", ")}</span>
                   ) : (
                     <span>未配置</span>
                   )}
@@ -425,11 +382,16 @@ export function PluginImageBuildModal({
                   label="推送目标仓库"
                   className="w-full"
                   placeholder="选择目标仓库"
-                  value={targetRegistry || null}
-                  onValueChange={(next) => setTargetRegistry(next)}
+                  value={registryValid ? targetRegistry : null}
+                  onValueChange={setRegistryChoice}
                   disabled={registryOptions.length === 0}
                   items={registryOptions.map((reg) => ({ value: reg, label: reg }))}
                 />
+                {selectedNode && !registryValid && (
+                  <span role="alert" className="text-xs text-status-danger">
+                    原选仓库不可用，请重新选择目标仓库。
+                  </span>
+                )}
               </div>
               <div className="flex flex-col gap-1">
                 <label htmlFor={repoId} className="text-xs font-medium text-foreground">
@@ -522,7 +484,7 @@ export function PluginImageBuildModal({
               )}
             </div>
 
-            {targetRegistry && imageRepo && imageTag && (
+            {registryValid && imageRepo && imageTag && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <Badge variant="outline">输出目标</Badge>
                 <span className="font-mono text-foreground">
@@ -548,7 +510,7 @@ export function PluginImageBuildModal({
                 type="submit"
                 size="sm"
                 variant="primary"
-                disabled={submitting || !selectedNode?.available || !selectedNode?.build_enabled}
+                disabled={submitting || !target.ready || !selectedNode || !registryValid}
               >
                 <Hammer size={13} />
                 {submitting ? "提交构建中…" : "开始构建并推送镜像"}

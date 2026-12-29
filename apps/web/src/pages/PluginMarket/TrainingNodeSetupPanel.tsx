@@ -2,7 +2,6 @@ import { ChevronDown, ChevronRight, RefreshCw, Server, Trash2 } from "lucide-rea
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { PluginDeployerNodeOut } from "@/api/adminPluginDeployments";
-import type { RemoteComputeNodeOut } from "@/api/adminRemoteNodes";
 import {
   adminTrainingNodesApi,
   type TrainingNodeLifecycleState,
@@ -16,7 +15,8 @@ import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { RemoteNodePairingSection } from "./RemoteNodePairingSection";
+import { RemoteNodeTargetPicker } from "../RemoteNodes/RemoteNodeTargetPicker";
+import { useRemoteNodeTarget } from "../RemoteNodes/useRemoteNodeTarget";
 
 export interface TrainingNodeSetupPanelProps {
   selectedDeployerNode: PluginDeployerNodeOut | null;
@@ -76,13 +76,33 @@ export function TrainingNodeSetupPanel({
   const isControlled = externalNodes !== undefined;
   const nodes = isControlled ? externalNodes : internalNodes;
   const loading = isControlled ? Boolean(externalLoading) : internalLoading;
-  const [nodeId, setNodeId] = useState("");
-  const [host, setHost] = useState("");
+  const [nodeId, setNodeId] = useState<string>();
+  const [host, setHost] = useState<string>();
   const [installMode, setInstallMode] = useState<"local" | "ssh" | "manual">("local");
   const [apiBaseUrl, setApiBaseUrl] = useState(() =>
     typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000",
   );
-  const [selectedRemoteNode, setSelectedRemoteNode] = useState<RemoteComputeNodeOut | null>(null);
+  const [selectedRemoteNodeId, setSelectedRemoteNodeId] = useState<string | null>();
+  const remoteTarget = useRemoteNodeTarget({
+    enabled: expanded && installMode === "ssh",
+    selectedNodeId: selectedRemoteNodeId,
+    setSelectedNodeId: setSelectedRemoteNodeId,
+  });
+  const selectedRemoteNode = remoteTarget.selected;
+  const remoteName = selectedRemoteNode?.name.toLowerCase();
+  const remoteId =
+    remoteName && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(remoteName)
+      ? remoteName
+      : selectedRemoteNode
+        ? `ssh-${selectedRemoteNode.id}`
+        : "";
+  const effectiveNodeId =
+    nodeId ?? (installMode === "ssh" ? remoteId : (selectedDeployerNode?.deployment ?? ""));
+  const effectiveHost =
+    installMode === "ssh"
+      ? (selectedRemoteNode?.ssh_host ?? "")
+      : (host ?? (selectedDeployerNode ? selectedDeployerNode.endpoint_host || "127.0.0.1" : ""));
+  const sshReady = remoteTarget.ready && Boolean(selectedRemoteNode);
   const [provisioning, setProvisioning] = useState(false);
   const [result, setResult] = useState<TrainingNodeProvisionOut | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -115,37 +135,15 @@ export function TrainingNodeSetupPanel({
     }
   }, [isControlled, externalLoading, externalNodes]);
 
-  useEffect(() => {
-    if (!selectedDeployerNode || installMode === "ssh") return;
-    if (!nodeId) setNodeId(selectedDeployerNode.deployment);
-    if (!host) setHost(selectedDeployerNode.endpoint_host || "127.0.0.1");
-  }, [selectedDeployerNode, installMode, nodeId, host]);
-
-  const handleSelectRemoteNode = useCallback((node: RemoteComputeNodeOut | null) => {
-    setSelectedRemoteNode(node);
-    if (node) {
-      setHost(node.ssh_host);
-      setNodeId((prev) => prev || node.name.replace(/[^a-zA-Z0-9_-]+/g, "-") || "remote-node");
-    }
-  }, []);
-
   const handleProvision = async (opts?: { rePair?: boolean; targetNode?: TrainingNodeOut }) => {
+    const targetMode = opts?.targetNode?.install_mode ?? installMode;
+    const targetRemoteNodeId = targetMode === "ssh" ? selectedRemoteNode?.id : null;
+    if (provisioning || (targetMode === "ssh" && !sshReady)) return;
     setErrorMsg(null);
     setProvisioning(true);
-    const targetMode = opts?.targetNode ? opts.targetNode.install_mode : installMode;
-    const targetNodeId = (opts?.targetNode ? opts.targetNode.node_id : nodeId).trim() || "local";
-    const targetHost =
-      (opts?.targetNode
-        ? opts.targetNode.host
-        : targetMode === "ssh" && selectedRemoteNode
-          ? selectedRemoteNode.ssh_host
-          : host
-      ).trim() || "127.0.0.1";
-    const targetApiUrl = (opts?.targetNode ? opts.targetNode.api_base_url : apiBaseUrl).trim();
-    const targetRemoteNodeId =
-      targetMode === "ssh"
-        ? (opts?.targetNode?.ssh_target?.remote_node_id ?? selectedRemoteNode?.id ?? null)
-        : null;
+    const targetNodeId = (opts?.targetNode?.node_id ?? effectiveNodeId).trim() || "local";
+    const targetHost = (opts?.targetNode?.host ?? effectiveHost).trim() || "127.0.0.1";
+    const targetApiUrl = (opts?.targetNode?.api_base_url ?? apiBaseUrl).trim();
 
     try {
       const res = await adminTrainingNodesApi.provisionNode({
@@ -191,10 +189,6 @@ export function TrainingNodeSetupPanel({
   const apiUrlInput = `${idPrefix}-api-url`;
   const installModeSelectId = `${idPrefix}-install-mode`;
   const installModeHintId = `${idPrefix}-install-mode-hint`;
-
-  const sshReady = installMode !== "ssh" || Boolean(selectedRemoteNode?.status === "paired");
-  const effectiveHost =
-    installMode === "ssh" ? (selectedRemoteNode?.ssh_host ?? host).trim() : host.trim();
 
   return (
     <div className="flex flex-col gap-2.5 border-y border-border py-3">
@@ -396,7 +390,7 @@ export function TrainingNodeSetupPanel({
               </label>
               <Input
                 id={nodeIdInput}
-                value={nodeId}
+                value={effectiveNodeId}
                 onChange={(e) => setNodeId(e.target.value)}
                 placeholder="gpu-node-1"
                 className="font-mono"
@@ -408,7 +402,8 @@ export function TrainingNodeSetupPanel({
               </label>
               <Input
                 id={hostInput}
-                value={host}
+                value={effectiveHost}
+                readOnly={installMode === "ssh"}
                 onChange={(e) => setHost(e.target.value)}
                 placeholder="192.168.1.50"
                 className="font-mono"
@@ -453,10 +448,11 @@ export function TrainingNodeSetupPanel({
           </div>
 
           {installMode === "ssh" && (
-            <RemoteNodePairingSection
-              selectedNodeId={selectedRemoteNode?.id ?? null}
-              onSelectNode={handleSelectRemoteNode}
+            <RemoteNodeTargetPicker
+              label="远端训练主机（SSH）"
+              target={remoteTarget}
               disabled={provisioning}
+              returnLabel="返回训练配置"
             />
           )}
 
@@ -465,7 +461,12 @@ export function TrainingNodeSetupPanel({
               type="button"
               size="xs"
               variant="default"
-              disabled={provisioning || !nodeId.trim() || !effectiveHost || !sshReady}
+              disabled={
+                provisioning ||
+                !effectiveNodeId.trim() ||
+                !effectiveHost.trim() ||
+                (installMode === "ssh" && !sshReady)
+              }
               onClick={() => void handleProvision()}
             >
               {provisioning && <Spinner className="size-3.5" />}

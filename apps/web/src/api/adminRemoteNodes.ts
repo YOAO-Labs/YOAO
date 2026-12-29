@@ -36,6 +36,13 @@ export interface RemoteComputeNodeOut {
   created_at: string;
   updated_at: string;
   has_private_key: boolean;
+  pairing_command?: string | null;
+}
+
+export interface RemoteNodeCleanupCommandOut {
+  node_id: string;
+  key_comment: string;
+  cleanup_command: string;
 }
 
 export interface RemoteComputeNodeListOut {
@@ -168,6 +175,13 @@ export const adminRemoteNodesApi = {
     return apiClient.silentPost<RemoteComputeNodeOut>(
       `/admin/remote-nodes/${encodeURIComponent(nodeId)}/mark-cleaned`,
       {},
+    );
+  },
+
+  getCleanupCommand(nodeId: string, signal?: AbortSignal): Promise<RemoteNodeCleanupCommandOut> {
+    return apiClient.silentGet<RemoteNodeCleanupCommandOut>(
+      `/admin/remote-nodes/${encodeURIComponent(nodeId)}/cleanup-command`,
+      { signal },
     );
   },
 };

@@ -22,6 +22,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
     ...actual,
     adminPluginDeploymentsApi: {
       ...actual.adminPluginDeploymentsApi,
+      listNodes: vi.fn(),
       submitJob: vi.fn(),
       readJob: vi.fn(),
       enableJobProjects: vi.fn(),
@@ -151,7 +152,9 @@ function choose(label: string, option: string | RegExp) {
   fireEvent.click(screen.getByRole("option", { name: option }));
 }
 
-function renderModal(props: Partial<Parameters<typeof InferenceContainerDeployModal>[0]> = {}) {
+async function renderModal(
+  props: Partial<Parameters<typeof InferenceContainerDeployModal>[0]> = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -190,7 +193,7 @@ function renderModal(props: Partial<Parameters<typeof InferenceContainerDeployMo
     ],
   };
 
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <InferenceContainerDeployModal
         open
@@ -209,11 +212,14 @@ function renderModal(props: Partial<Parameters<typeof InferenceContainerDeployMo
       />
     </QueryClientProvider>,
   );
+  await waitFor(() => expect(screen.queryByText(/正在检测部署器/)).toBeNull());
+  return view;
 }
 
 describe("InferenceContainerDeployModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(adminPluginDeploymentsApi.listNodes).mockResolvedValue([]);
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockReset();
     vi.mocked(adminPluginDeploymentsApi.inspectSource).mockReset();
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockReset();
@@ -241,7 +247,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
-    renderModal();
+    await renderModal();
 
     expect(screen.getByText("18101")).toBeTruthy();
     const submitBtn = screen.getByRole("button", { name: "一键安装容器" });
@@ -262,8 +268,8 @@ describe("InferenceContainerDeployModal", () => {
     expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBeNull();
   });
 
-  it("refuses CUDA image on a node without GPUs instead of falling back to CPU", () => {
-    renderModal({
+  it("refuses CUDA image on a node without GPUs instead of falling back to CPU", async () => {
+    await renderModal({
       prefill: {
         catalogId: "rapidocr-gpu",
         displayName: "RapidOCR CUDA",
@@ -297,7 +303,7 @@ describe("InferenceContainerDeployModal", () => {
     };
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(runningJob);
 
-    renderModal({
+    await renderModal({
       deployerStatus: {
         available: true,
         deployment: "local",
@@ -324,7 +330,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     queueDeploy("deploy_inference_uv");
 
-    renderModal({ deployerStatus: uvStatus() });
+    await renderModal({ deployerStatus: uvStatus() });
 
     expect(screen.getByText(/当前节点未检测到 Docker/)).toBeTruthy();
     expect(await screen.findByText("已匹配官方源码快照")).toBeInTheDocument();
@@ -365,7 +371,7 @@ describe("InferenceContainerDeployModal", () => {
   it("requires approval of the exact inspected directory and drops catalog trust", async () => {
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     queueDeploy("deploy_inference_uv");
-    renderModal({
+    await renderModal({
       deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/opt/yoao-plugins/"] })),
     });
     await screen.findByText("已匹配官方源码快照");
@@ -424,7 +430,7 @@ describe("InferenceContainerDeployModal", () => {
     },
   ])("blocks an incomplete or mismatched catalog result $invalid", async ({ invalid, reason }) => {
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource(invalid));
-    renderModal({ deployerStatus: uvStatus() });
+    await renderModal({ deployerStatus: uvStatus() });
     expect(await screen.findByRole("alert")).toHaveTextContent(reason);
     expect(screen.getByRole("button", { name: "一键安装独立 uv 环境" })).toBeDisabled();
   });
@@ -448,7 +454,7 @@ describe("InferenceContainerDeployModal", () => {
       .mockReturnValueOnce(stale.promise)
       .mockResolvedValue(snapshot);
     queueDeploy("deploy_inference_uv");
-    renderModal({
+    await renderModal({
       prefill: { catalogId: "team.ocr", sourceTier: "third_party" },
       deployerStatus: uvStatus(
         uvNode({
@@ -527,7 +533,7 @@ describe("InferenceContainerDeployModal", () => {
       git_source: git,
     });
     queueDeploy("deploy_inference_ssh");
-    renderModal({
+    await renderModal({
       deployerStatus: uvStatus(),
       prefill: {
         retryJob: {
@@ -588,7 +594,9 @@ describe("InferenceContainerDeployModal", () => {
       .mockResolvedValueOnce(localSnapshot(path))
       .mockResolvedValueOnce(localSnapshot(path, archive));
     queueDeploy("deploy_inference_uv");
-    renderModal({ deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/srv/plugins"] })) });
+    await renderModal({
+      deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/srv/plugins"] })),
+    });
     await screen.findByText("已匹配官方源码快照");
     choose("源码来源", /目标机离线包/);
     fireEvent.change(screen.getByLabelText(/离线包路径/), { target: { value: path } });
@@ -629,7 +637,7 @@ describe("InferenceContainerDeployModal", () => {
         deployment === "edge-arm" ? other.promise : device === "cuda" ? gpu.promise : cpu.promise,
     );
     queueDeploy("deploy_inference_uv");
-    renderModal({
+    await renderModal({
       deployerStatus: uvStatus(
         uvNode({ available_gpus: [slot] }),
         uvNode({
@@ -642,6 +650,9 @@ describe("InferenceContainerDeployModal", () => {
     });
 
     const submit = screen.getByRole("button", { name: "一键安装独立 uv 环境" });
+    expect(submit).toBeDisabled();
+    expect(adminPluginDeploymentsApi.resolveTarget).not.toHaveBeenCalled();
+    choose("目标部署节点", /bare-uv/);
     choose("运行设备", /gpu-1/);
     expect(adminPluginDeploymentsApi.resolveTarget).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -718,7 +729,7 @@ describe("InferenceContainerDeployModal", () => {
         selected_extras: ["mps"],
       },
     });
-    renderModal({ deployerStatus: uvStatus(node) });
+    await renderModal({ deployerStatus: uvStatus(node) });
     await screen.findByText("已匹配官方源码快照");
     choose("运行设备", "Apple MPS");
     await screen.findByText("已匹配官方源码快照");
@@ -762,7 +773,7 @@ describe("InferenceContainerDeployModal", () => {
       error: "sync interrupted",
     };
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
-    renderModal({
+    await renderModal({
       deployerStatus: uvStatus(),
       prefill: {
         catalogId: "rapidocr",
@@ -810,7 +821,7 @@ describe("InferenceContainerDeployModal", () => {
       .mockResolvedValueOnce(officialSource())
       .mockResolvedValue(remote);
     queueDeploy("deploy_inference_ssh");
-    renderModal({ deployerStatus: uvStatus() });
+    await renderModal({ deployerStatus: uvStatus() });
 
     fireEvent.click(screen.getByRole("button", { name: /端口设置/ }));
     fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
@@ -887,7 +898,7 @@ describe("InferenceContainerDeployModal", () => {
         remoteNodeId: "stale-id",
       }),
     );
-    renderModal({
+    await renderModal({
       deployerStatus: uvStatus(),
       prefill: {
         retryJob: {
@@ -949,7 +960,7 @@ describe("InferenceContainerDeployModal", () => {
     });
     vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     queueDeploy("deploy_inference_ssh");
-    renderModal({
+    await renderModal({
       deployerStatus: uvStatus(uvNode({ allowed_build_roots: ["/srv/packages"] })),
       prefill: {
         retryJob: {
@@ -1022,7 +1033,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
-    renderModal();
+    await renderModal();
 
     fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
@@ -1061,7 +1072,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [pairedNode] });
     queueDeploy("deploy_inference_ssh");
 
-    renderModal({
+    await renderModal({
       prefill: {
         retryJob: {
           action: "deploy_inference_ssh",
@@ -1100,7 +1111,183 @@ describe("InferenceContainerDeployModal", () => {
     });
   });
 
-  it("selects the freshest online node over offline or stale nodes and refreshes status on open", async () => {
+  it("does not submit a restored port or GPU slot after the resources change", async () => {
+    const node = uvNode({
+      deployment: "gpu-box",
+      runner_id: "runner-gpu",
+      docker_available: true,
+      execution_modes: ["container"],
+      allowed_ports: [18105, 18106],
+      occupied_ports: [18105],
+      free_ports: [18106],
+      available_gpus: [{ gpu_resource_id: "slot", physical_gpu_uuid: "replacement" }],
+    });
+    window.sessionStorage.setItem(
+      "yoao:plugin-deploy-draft:v1:rapidocr",
+      JSON.stringify({
+        deployment: "gpu-box",
+        hostPort: "18105",
+        gpuChoice: "slot",
+        gpuUuid: "old-device",
+      }),
+    );
+    await renderModal({ deployerStatus: uvStatus(node) });
+    const submit = screen.getByRole("button", { name: "一键安装容器" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/原选端口 18105/)).toBeInTheDocument();
+    expect(screen.getByText(/所选 GPU 不可用/)).toBeInTheDocument();
+    choose("运行设备", /slot/);
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    choose("目标机发布端口", /18106/);
+    expect(submit).toBeEnabled();
+    queueDeploy("deploy_inference_container");
+    fireEvent.click(submit);
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deploy_inference: expect.objectContaining({
+          physical_gpu_uuid: "replacement",
+          host_port: 18106,
+        }),
+      }),
+    );
+  });
+
+  it.each(["removed", undefined])(
+    "does not replace a missing SSH retry target (%s)",
+    async (id) => {
+      const paired = buildPairedRemoteNode();
+      vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [paired] });
+      await renderModal({
+        prefill: {
+          retryJob: {
+            action: "deploy_inference_ssh",
+            deployment: "local",
+            request_summary: {
+              remote_node_id: id,
+              name: "retry",
+              runtime_mode: "container",
+              image: `ghcr.io/team/plugin@sha256:${"c".repeat(64)}`,
+            },
+          },
+        },
+      });
+      await screen.findByText("1 台已配对节点可选");
+      const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
+      expect(submit).toBeDisabled();
+      if (id) expect(screen.getByRole("alert")).toHaveTextContent(id);
+      else expect(screen.queryByText(/原选 SSH 节点/)).toBeNull();
+      choose("安装到的远端节点（SSH）", /remote-gpu-1/);
+      expect(submit).toBeEnabled();
+    },
+  );
+
+  it("keeps a missing retry target until the user explicitly chooses another runner", async () => {
+    const other = uvNode({ deployment: "other", runner_id: "runner-other" });
+    queueDeploy("deploy_inference_uv");
+    vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
+    await renderModal({
+      deployerStatus: uvStatus(other),
+      prefill: {
+        retryJob: {
+          deployment: "removed",
+          action: "deploy_inference_uv",
+          request_summary: { catalog_id: "rapidocr", name: "retry", source_tier: "official" },
+        },
+      },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("原选部署器 removed");
+    const submit = screen.getByRole("button", { name: "一键安装独立 uv 环境" });
+    expect(submit).toBeDisabled();
+    expect(adminPluginDeploymentsApi.resolveTarget).not.toHaveBeenCalled();
+    choose("目标部署节点", /other/);
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+      expect.objectContaining({ expected_deployment: "other", expected_runner_id: "runner-other" }),
+    );
+  });
+
+  it("invalidates an auto-selected runner on revocation and fails closed on a ledger error", async () => {
+    const ledger = vi.mocked(adminPluginDeploymentsApi.listNodes);
+    await renderModal();
+    const submit = screen.getByRole("button", { name: "一键安装容器" });
+    expect(submit).toBeEnabled();
+    ledger.mockRejectedValueOnce(new Error("unavailable"));
+    fireEvent.focus(window);
+    expect(await screen.findByRole("alert")).toHaveTextContent("台账未刷新");
+    expect(submit).toBeDisabled();
+    expect(screen.queryByText("配对部署器")).toBeNull();
+
+    ledger.mockResolvedValue([{ deployment: "local", node_id: "id-1", status: "revoked" }]);
+    fireEvent.focus(window);
+    expect(await screen.findByText(/独立凭据已吊销/)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form")!);
+    expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
+  });
+
+  it("prevents SSH submission when the execution host conflicts with the ledger", async () => {
+    const remote = buildPairedRemoteNode();
+    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [remote] });
+    vi.mocked(adminPluginDeploymentsApi.listNodes).mockResolvedValue([
+      { deployment: "bare-uv", node_id: "id-old", status: "active" },
+    ]);
+    await renderModal({
+      deployerStatus: uvStatus(uvNode({ node_id: "id-new" })),
+      prefill: {
+        retryJob: {
+          action: "deploy_inference_ssh",
+          deployment: "bare-uv",
+          request_summary: { name: "retry", remote_node_id: remote.id, runtime_mode: "container" },
+        },
+      },
+    });
+    await screen.findByText(remote.name);
+    expect(screen.getByRole("alert")).toHaveTextContent("身份冲突");
+    const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form")!);
+    expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
+  });
+
+  it("preserves an invalid SSH id across refreshes even with one paired alternative", async () => {
+    const remote = buildPairedRemoteNode();
+    const other = buildPairedRemoteNode({ id: "other", name: "other", ssh_host: "other.example" });
+    const ledger = vi
+      .spyOn(adminRemoteNodesApi, "listNodes")
+      .mockResolvedValue({ items: [remote] });
+    await renderModal();
+    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
+    await screen.findByText(remote.name);
+    const submit = screen.getByRole("button", { name: "通过 SSH 远程安装" });
+    expect(submit).toBeEnabled();
+
+    ledger.mockResolvedValue({ items: [{ ...remote, status: "fingerprint_mismatch" }, other] });
+    fireEvent.focus(window);
+    await screen.findByText(/指纹已变化/);
+    expect(submit).toBeDisabled();
+    ledger.mockResolvedValue({ items: [other] });
+    fireEvent.focus(window);
+    expect(await screen.findByText(/原选 SSH 节点/)).toHaveTextContent(remote.id);
+    expect(submit).toBeDisabled();
+    expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
+
+    choose("安装到的远端节点（SSH）", /other\.example/);
+    await waitFor(() => expect(submit).toBeEnabled());
+    queueDeploy("deploy_inference_ssh");
+    fireEvent.click(submit);
+    expect(adminPluginDeploymentsApi.submitJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expected_deployment: "local",
+        expected_runner_id: "runner-local-1",
+        deploy_ssh: expect.objectContaining({ remote_node_id: "other" }),
+      }),
+    );
+  });
+
+  it("requires an explicit choice between online nodes regardless of heartbeat age", async () => {
     const onRefreshStatus = vi.fn();
     const fakeJob: PluginDeployJobOut = {
       id: "55555555-5555-5555-5555-555555555555",
@@ -1118,7 +1305,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
-    renderModal({
+    await renderModal({
       onRefreshStatus,
       deployerStatus: {
         available: true,
@@ -1195,6 +1382,13 @@ describe("InferenceContainerDeployModal", () => {
     });
 
     expect(onRefreshStatus).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "一键安装容器" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "目标部署节点" })).toHaveTextContent(
+      "选择执行部署的主机",
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "目标部署节点" }));
+    expect(screen.queryByRole("option", { name: /stale-offline/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /fresh-node/ }));
     expect(screen.getByText("18109")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
@@ -1225,7 +1419,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.submitJob).mockResolvedValueOnce(fakeJob);
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(fakeJob);
 
-    const { unmount } = renderModal();
+    const { unmount } = await renderModal();
     fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     expect(screen.queryByRole("combobox", { name: "来源层级" })).toBeNull();
     expect(screen.queryByRole("button", { name: /解析 @sha256/ })).toBeNull();
@@ -1233,7 +1427,7 @@ describe("InferenceContainerDeployModal", () => {
     unmount();
 
     const customImage = `ghcr.io/custom-org/unverified-ocr@sha256:${"c".repeat(64)}`;
-    renderModal({
+    await renderModal({
       prefill: {
         catalogId: "custom.ocr",
         displayName: "Custom OCR",
@@ -1290,7 +1484,7 @@ describe("InferenceContainerDeployModal", () => {
     };
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(lockedJob);
 
-    renderModal({
+    await renderModal({
       deployerStatus: {
         available: true,
         deployment: "local",
@@ -1307,15 +1501,14 @@ describe("InferenceContainerDeployModal", () => {
       },
     });
 
-    const retryBtn = await screen.findByRole("button", { name: /修改参数并重试/ });
-    fireEvent.click(retryBtn);
-
-    expect(await screen.findByText(/该中断任务的实例状态待核查/)).toBeInTheDocument();
+    expect(await screen.findByText(/中断待核查/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /修改参数并重试/ })).toBeNull();
+    expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
 
   it("blocks uv_venv deployment when allowed_build_roots is empty or path escapes controlled root, and restores uv_venv on retry", async () => {
     const emptyRootsStatus = uvStatus(uvNode({ host_os: null, host_arch: null }));
-    const { unmount } = renderModal({
+    const { unmount } = await renderModal({
       deployerStatus: emptyRootsStatus,
       prefill: {
         catalogId: "rapidocr",
@@ -1354,7 +1547,7 @@ describe("InferenceContainerDeployModal", () => {
       requires_inspection: false,
     };
 
-    renderModal({
+    await renderModal({
       deployerStatus: {
         ...emptyRootsStatus,
         deployment: "uv-controlled",
@@ -1385,15 +1578,15 @@ describe("InferenceContainerDeployModal", () => {
     expect(adminPluginDeploymentsApi.submitJob).not.toHaveBeenCalled();
   });
 
-  it("blocks SSH deployment when no paired remote node exists and auto-expands the pairing wizard", async () => {
+  it("blocks SSH deployment when no paired remote node exists and links to remote nodes management", async () => {
     vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({ items: [] });
 
-    renderModal();
+    await renderModal();
 
     fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
     fireEvent.click(screen.getByRole("button", { name: "改为远程 SSH 安装" }));
 
-    expect(await screen.findByText("一次性配对新远端节点")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "配对远端节点" })).toBeInTheDocument();
     const submitBtn = screen.getByRole("button", {
       name: "通过 SSH 远程安装",
     }) as HTMLButtonElement;
@@ -1432,7 +1625,7 @@ describe("InferenceContainerDeployModal", () => {
     vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(completedJob);
     vi.mocked(adminPluginDeploymentsApi.resolveTarget).mockResolvedValue(officialSource());
     const onOpenInstallationDetail = vi.fn();
-    renderModal({ deployerStatus: uvStatus(), onOpenInstallationDetail });
+    await renderModal({ deployerStatus: uvStatus(), onOpenInstallationDetail });
     await screen.findByText("已匹配官方源码快照");
     fireEvent.click(screen.getByRole("button", { name: "一键安装独立 uv 环境" }));
     expect(await screen.findByText("Python 3.11.9")).toBeInTheDocument();
@@ -1480,7 +1673,7 @@ describe("InferenceContainerDeployModal", () => {
       vi.mocked(adminPluginDeploymentsApi.readJob).mockResolvedValue(completedWarnJob);
 
       const onOpenDetailSpy = vi.fn();
-      renderModal({ onOpenInstallationDetail: onOpenDetailSpy });
+      await renderModal({ onOpenInstallationDetail: onOpenDetailSpy });
       fireEvent.click(screen.getByRole("button", { name: "一键安装容器" }));
 
       expect(
@@ -1503,7 +1696,7 @@ describe("InferenceContainerDeployModal", () => {
       ),
     );
 
-    renderModal({
+    await renderModal({
       prefill: {
         catalogId: "yolo",
         displayName: "Ultralytics YOLO",
@@ -1584,7 +1777,7 @@ describe("InferenceContainerDeployModal", () => {
       }),
     );
 
-    renderModal({
+    await renderModal({
       prefill: {
         catalogId: "rapidocr",
         displayName: "RapidOCR",
@@ -1724,7 +1917,7 @@ describe("InferenceContainerDeployModal", () => {
         },
       });
 
-    renderModal({ defaultProjectId: "proj-a" });
+    await renderModal({ defaultProjectId: "proj-a" });
 
     expect(await screen.findByText("Road Det")).toBeInTheDocument();
     expect(screen.getByText("不支持 3D 点云")).toBeInTheDocument();

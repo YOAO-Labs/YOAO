@@ -90,9 +90,29 @@ describe("plugin market primary rail navigation", () => {
   it("builds role-specific plugin market section paths", () => {
     expect(pluginMarketSectionPath("plugins", "super_admin")).toBe("/plugins");
     expect(pluginMarketSectionPath("instances", "super_admin")).toBe("/plugins?tab=governance");
+    expect(pluginMarketSectionPath("deployers", "super_admin")).toBe("/plugins/deployers");
     expect(pluginMarketSectionPath("instances", "project_admin")).toBe("/plugins?tab=instances");
+    expect(pluginMarketSectionPath("deployers", "project_admin")).toBe("/plugins");
     expect(pluginMarketSectionPath("instances", "employee")).toBe("/plugins");
     expect(pluginMarketSectionPath("instances", "viewer")).toBe("/plugins");
+  });
+
+  it("exposes /remote-nodes below /training in the ai section only for super_admin", () => {
+    const saAi = getVisibleNavSections("super_admin", ROLE_PAGE_ACCESS.super_admin).find(
+      (s) => s.id === "ai",
+    );
+    expect(saAi?.items.map((item) => item.path)).toEqual([
+      "/ai-pre",
+      "/model-market",
+      "/training",
+      "/remote-nodes",
+    ]);
+    for (const role of ["project_admin", "employee", "viewer"] as const) {
+      const aiSection = getVisibleNavSections(role, ROLE_PAGE_ACCESS[role]).find(
+        (s) => s.id === "ai",
+      );
+      expect(aiSection?.items.some((item) => item.path === "/remote-nodes") ?? false).toBe(false);
+    }
   });
 
   it("builds super_admin plugin market navigation and sidebar items across URL states", () => {
@@ -127,6 +147,55 @@ describe("plugin market primary rail navigation", () => {
         icon: "shield",
         to: "/plugins?tab=governance",
         active: false,
+        allowReselect: false,
+        replace: false,
+      },
+      {
+        id: "plugins-deployers",
+        label: "部署器",
+        icon: "cpu",
+        to: "/plugins/deployers",
+        active: false,
+        allowReselect: false,
+        replace: false,
+      },
+    ]);
+
+    expect(
+      buildSectionTreeItems({
+        section,
+        pathname: "/plugins/deployers",
+        search: "",
+        role: "super_admin",
+        reviewCount: 0,
+        preAnnotatedTotal: 0,
+        failedTotal: 0,
+      }),
+    ).toEqual([
+      {
+        id: "plugins-plugins",
+        label: "插件",
+        icon: "blocks",
+        to: "/plugins",
+        active: false,
+        allowReselect: false,
+        replace: false,
+      },
+      {
+        id: "plugins-instances",
+        label: "实例",
+        icon: "shield",
+        to: "/plugins?tab=governance",
+        active: false,
+        allowReselect: false,
+        replace: false,
+      },
+      {
+        id: "plugins-deployers",
+        label: "部署器",
+        icon: "cpu",
+        to: "/plugins/deployers",
+        active: true,
         allowReselect: false,
         replace: false,
       },
@@ -165,6 +234,15 @@ describe("plugin market primary rail navigation", () => {
           allowReselect: false,
           replace: false,
         },
+        {
+          id: "plugins-deployers",
+          label: "部署器",
+          icon: "cpu",
+          to: "/plugins/deployers",
+          active: false,
+          allowReselect: false,
+          replace: false,
+        },
       ]);
     }
 
@@ -197,6 +275,15 @@ describe("plugin market primary rail navigation", () => {
         label: "实例",
         icon: "shield",
         to: "/plugins?tab=governance",
+        active: false,
+        allowReselect: true,
+        replace: false,
+      },
+      {
+        id: "plugins-deployers",
+        label: "部署器",
+        icon: "cpu",
+        to: "/plugins/deployers",
         active: false,
         allowReselect: true,
         replace: false,

@@ -32,7 +32,7 @@ import { buildLocalWindowSecurityHeaders, GpuProfileStore } from "./graphicsPoli
 import { HostRuntimeController } from "./hostBridge.js";
 import { DesktopLifecycleController } from "./lifecycle.js";
 import { buildDesktopMenuTemplate } from "./menu.js";
-import { RemoteComputeCoordinator } from "./remoteCompute.js";
+import { parseManagedRemoteTasks, RemoteComputeCoordinator } from "./remoteCompute.js";
 import {
   APP_SUPPORTED_MAX_SCHEMA,
   assertPersistedSchemaCompatible,
@@ -695,20 +695,20 @@ async function runDesktopMain(): Promise<void> {
     };
   });
 
-  ipcMain.handle(IPC_CHANNELS.getRemoteComputeSnapshot, (event) => {
+  ipcMain.handle(IPC_CHANNELS.getRemoteComputeSnapshot, (event, tasks: unknown) => {
     assertAuthorizedIpc(event, authorizedOrigin, false);
-    return remoteCompute.getSnapshot();
+    return remoteCompute.getSnapshot(parseManagedRemoteTasks(tasks));
   });
 
   ipcMain.handle(
     IPC_CHANNELS.evaluateRemoteContinuity,
-    (event, payload?: { trigger?: "suspend" | "network_switch" | "quit" }) => {
+    (event, payload?: { trigger?: unknown; tasks?: unknown }) => {
       assertAuthorizedIpc(event, authorizedOrigin, false);
       const trigger =
         payload?.trigger === "network_switch" || payload?.trigger === "quit"
           ? payload.trigger
           : "suspend";
-      return remoteCompute.evaluateContinuity(trigger);
+      return remoteCompute.evaluateContinuity(trigger, parseManagedRemoteTasks(payload?.tasks));
     },
   );
 

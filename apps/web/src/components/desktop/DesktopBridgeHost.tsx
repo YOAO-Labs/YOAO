@@ -39,21 +39,23 @@ export function DesktopBridgeHost() {
     (s) => s.session.status === "authenticated" && !s.session.loggingOut,
   );
   const sessionId = useAuthStore((s) => s.sessionId);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const role = useAuthStore((s) => s.user?.role);
+  const diagnosticsKey = authenticated ? `${sessionId}:${role}` : null;
+  const [diagnosticsOwner, setDiagnosticsOwner] = useState<string | null>(null);
 
   const stateRef = useRef({
     authenticated,
     sessionId,
     pathname: location.pathname,
     search: location.search,
-    diagnosticsOpen,
+    diagnosticsKey,
   });
   stateRef.current = {
     authenticated,
     sessionId,
     pathname: location.pathname,
     search: location.search,
-    diagnosticsOpen,
+    diagnosticsKey,
   };
   const openFolderInFlightRef = useRef(false);
 
@@ -79,7 +81,7 @@ export function DesktopBridgeHost() {
             const snap = stateRef.current;
             if (!snap.authenticated) return;
             if (commandId === "open_diagnostics") {
-              setDiagnosticsOpen(true);
+              setDiagnosticsOwner(snap.diagnosticsKey);
               return;
             }
             if (commandId !== "open_folder") return;
@@ -162,7 +164,7 @@ export function DesktopBridgeHost() {
         : () => {};
 
     const unsubOpenDiagnostics = subscribeOpenDesktopDiagnostics(() => {
-      if (stateRef.current.authenticated) setDiagnosticsOpen(true);
+      setDiagnosticsOwner(stateRef.current.diagnosticsKey);
     });
 
     return () => {
@@ -172,10 +174,10 @@ export function DesktopBridgeHost() {
     };
   }, [navigate, pushToast, queryClient]);
 
-  if (!diagnosticsOpen) return null;
+  if (!diagnosticsOwner || diagnosticsOwner !== diagnosticsKey) return null;
   return (
     <Suspense fallback={null}>
-      <DesktopDiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+      <DesktopDiagnosticsModal open onClose={() => setDiagnosticsOwner(null)} />
     </Suspense>
   );
 }

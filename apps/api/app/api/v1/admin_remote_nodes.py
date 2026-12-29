@@ -22,6 +22,8 @@ from app.services.plugin_deploy_operations import (
 from app.services.remote_compute_nodes import (
     RemoteNodeError,
     build_pairing_cleanup_command,
+    build_pairing_install_command,
+    build_restricted_authorized_keys_line,
     confirm_manual_pair_remote_node,
     get_remote_compute_node,
     list_remote_compute_nodes,
@@ -84,6 +86,7 @@ class RemoteComputeNodeOut(BaseModel):
     created_at: str
     updated_at: str
     has_private_key: bool
+    pairing_command: str | None = None
 
 
 class RemoteComputeNodeListOut(BaseModel):
@@ -209,7 +212,22 @@ async def get_paired_remote_node(
     row = await get_remote_compute_node(db, node_id)
     if row is None:
         raise HTTPException(status_code=404, detail="远端配对节点不存在")
-    return RemoteComputeNodeOut(**row)
+    pairing_command: str | None = None
+    if (
+        row.get("status") == "pending_pair"
+        and row.get("has_private_key")
+        and isinstance(row.get("ssh_public_key"), str)
+        and row["ssh_public_key"].strip()
+        and isinstance(row.get("ssh_key_comment"), str)
+        and row["ssh_key_comment"].strip()
+    ):
+        restricted_line = build_restricted_authorized_keys_line(
+            row["ssh_public_key"], row["ssh_key_comment"]
+        )
+        pairing_command = build_pairing_install_command(
+            restricted_line, row["ssh_key_comment"]
+        )
+    return RemoteComputeNodeOut(**row, pairing_command=pairing_command)
 
 
 @router.post("/pair", response_model=PairRemoteComputeNodeOut)

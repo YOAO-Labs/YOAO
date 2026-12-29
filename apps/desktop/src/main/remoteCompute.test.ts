@@ -1,10 +1,63 @@
 import { describe, expect, it, vi } from "vitest";
-import { RemoteComputeCoordinator, type RemoteAttemptObservation } from "./remoteCompute.js";
+import {
+  parseManagedRemoteTasks,
+  RemoteComputeCoordinator,
+  type RemoteAttemptObservation,
+} from "./remoteCompute.js";
 
 const FP_A = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const FP_B = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 describe("D4b RemoteComputeCoordinator", () => {
+  it("assesses managed work without granting SSH access, retaining it, or trusting alleged leases", () => {
+    const coord = new RemoteComputeCoordinator();
+    const tasks = parseManagedRemoteTasks([
+      {
+        kind: "training",
+        taskId: "attempt",
+        nodeId: "remote",
+        nodeLabel: "Lab",
+        status: "slot_occupied",
+        inputMode: "direct_url",
+        leaseExpiresAtMs: Number.MAX_SAFE_INTEGER,
+        transportMode: "bidirectional_lan",
+        dataGrantActive: true,
+      },
+      {
+        kind: "inference",
+        taskId: "batch",
+        nodeId: "model",
+        nodeLabel: "Detector",
+        status: "running",
+        inputMode: "ssh_data_channel",
+      },
+    ]);
+    const snapshot = coord.getSnapshot(tasks);
+    expect(snapshot.nodes).toEqual([]);
+    expect(snapshot.tasks.map((task) => task.taskId)).toEqual(["attempt", "batch"]);
+    expect(snapshot.tasks[0]).not.toHaveProperty("leaseExpiresAtMs");
+    expect(snapshot.tasks[0]).not.toHaveProperty("dataGrantActive");
+    for (const trigger of ["suspend", "quit"] as const) {
+      const notices = coord.evaluateContinuity(trigger, tasks);
+      expect(notices.map((notice) => notice.taskId)).toEqual(["attempt", "batch"]);
+      for (const notice of notices) {
+        expect(notice).toMatchObject({
+          trigger,
+          canContinueOffline: null,
+          preservesRemoteLogsAndCheckpoints: null,
+          stopsUserManagedRemoteServices: false,
+          blocksLocalAnnotation: false,
+        });
+      }
+    }
+    expect(coord.getSnapshot().tasks).toEqual([]);
+    expect(coord.evaluateContinuity("quit")).toEqual([]);
+    expect(() => coord.reconnectNode("remote", FP_A)).toThrow();
+    expect(() => parseManagedRemoteTasks([{ ...tasks[0], status: "completed" }])).toThrow(
+      TypeError,
+    );
+  });
+
   it("reuses pairing on matching fingerprint, disables on mismatch, and separates SSH disconnect from unbind", () => {
     const coord = new RemoteComputeCoordinator({ now: () => 1_000_000 });
     const paired = coord.pairNode({

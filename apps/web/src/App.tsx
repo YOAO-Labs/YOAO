@@ -142,6 +142,9 @@ const SampleEvaluationCreatePage = lazy(() =>
 const TrainingPage = lazy(() =>
   import("@/pages/Training/TrainingPage").then((m) => ({ default: m.TrainingPage })),
 );
+const RemoteNodesPage = lazy(() =>
+  import("@/pages/RemoteNodes/RemoteNodesPage").then((m) => ({ default: m.RemoteNodesPage })),
+);
 const ActiveLearningPage = lazy(() =>
   import("@/pages/Training/ActiveLearningPage").then((m) => ({ default: m.ActiveLearningPage })),
 );
@@ -213,6 +216,11 @@ const SettingsSystemPage = lazy(() =>
 const PluginMarketPage = lazy(() =>
   import("@/pages/PluginMarket/PluginMarketPage").then((m) => ({ default: m.PluginMarketPage })),
 );
+const PluginDeployersPage = lazy(() =>
+  import("@/pages/PluginMarket/PluginDeployersPage").then((m) => ({
+    default: m.PluginDeployersPage,
+  })),
+);
 const ActiveThemePluginHost = lazy(() =>
   import("@/pages/PluginMarket/ActiveThemePluginHost").then((m) => ({
     default: m.ActiveThemePluginHost,
@@ -279,6 +287,7 @@ import {
 import { DiscussionDraftProvider } from "@/pages/Workbench/state/DiscussionDraftProvider";
 import { useAuthenticatedDiscussionSession } from "@/pages/Workbench/state/useAuthenticatedDiscussionSession";
 import { DesktopBridgeHost } from "@/components/desktop/DesktopBridgeHost";
+import { InfraReturnBoundary } from "@/components/routing/InfraReturnBoundary";
 import styles from "./App.module.css";
 
 function DashboardRouter() {
@@ -916,14 +925,32 @@ export function App() {
           >
             <Route path="new" element={<TrainingCreatePage />} />
           </Route>
-          <Route
-            path="/plugins"
-            element={
-              <RequirePagePermission pageKey="plugins">
-                <PluginMarketPage />
-              </RequirePagePermission>
-            }
-          />
+          <Route element={<InfraReturnBoundary key={discussionSession.sessionId} />}>
+            <Route
+              path="/plugins"
+              element={
+                <RequirePagePermission pageKey="plugins">
+                  <PluginMarketPage />
+                </RequirePagePermission>
+              }
+            />
+            <Route
+              path="/plugins/deployers"
+              element={
+                <RequirePagePermission pageKey="plugins">
+                  <PluginDeployersPage />
+                </RequirePagePermission>
+              }
+            />
+            <Route
+              path="/remote-nodes"
+              element={
+                <RequirePagePermission pageKey="remote-nodes">
+                  <RemoteNodesPage />
+                </RequirePagePermission>
+              }
+            />
+          </Route>
           <Route
             path="/project-templates"
             element={

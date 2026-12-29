@@ -792,13 +792,30 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
                 == "inference_assets_not_approved"
             )
 
-            asset_approvals[container_id] = {
-                "revision": 2,
-                "decision": {
-                    "descriptor_sha256": "a" * 64,
-                    "approved": [{"model_id": "m1", "variants": {}}],
-                },
-            }
+            def approval(manifest_sha, approved):
+                return {
+                    "revision": 2,
+                    "decision": {
+                        "descriptor": {"asset_manifest_sha256": manifest_sha},
+                        "descriptor_sha256": "b" * 64,
+                        "approved": approved,
+                    },
+                }
+
+            selected = [{"model_id": "m1", "variants": {}}]
+            for invalid in (approval("c" * 64, selected), approval("a" * 64, [])):
+                asset_approvals[container_id] = invalid
+                blocked = await client.post(
+                    f"/api/v1/plugins/instances/inference/{container_id}/start",
+                    json={"expected_revision": 3},
+                )
+                assert blocked.status_code == 422
+                assert (
+                    blocked.json()["detail"]["error_code"]
+                    == "inference_assets_not_approved"
+                )
+
+            asset_approvals[container_id] = approval("a" * 64, selected)
             r_no_runner = await client.post(
                 f"/api/v1/plugins/instances/inference/{container_id}/start",
                 json={"expected_revision": 3},

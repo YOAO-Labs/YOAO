@@ -29,6 +29,7 @@ export const ROLE_PAGE_ACCESS: Record<UserRole, PageKey[]> = {
     "ai-pre",
     "model-market",
     "training",
+    "remote-nodes",
     "audit",
     "bugs",
     "plugins",

@@ -13,6 +13,7 @@ import {
 import { apiClient } from "@/api/client";
 import type { MeResponse } from "@/api/auth";
 import { useAuthStore } from "@/stores/authStore";
+import { createTestUser } from "@/test/auth";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { DesktopBridgeHost } from "./DesktopBridgeHost";
 import { FilesystemLocationsPanel } from "@/components/connections/FilesystemLocationsPanel";
@@ -328,6 +329,38 @@ describe("DesktopBridgeHost & desktop bridge contracts", () => {
     expect(await screen.findByText("桌面诊断与运行信息")).toBeVisible();
     expect(await screen.findByText("[redacted] supervisor ready")).toBeVisible();
     expect(screen.getByText(/0\.26\.2/)).toBeVisible();
+  });
+
+  it("closes managed diagnostics when the same account loses administrator access", async () => {
+    vi.mocked(mockBridge.getRemoteComputeSnapshot!).mockResolvedValue({
+      nodes: [],
+      tasks: [
+        {
+          taskId: "private-attempt",
+          nodeId: "lab",
+          nodeLabel: "训练机",
+          kind: "training",
+          status: "slot_occupied",
+          inputMode: "blocked",
+        },
+      ],
+      localAnnotationBlocked: false,
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DesktopBridgeHost />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    act(() => commandListeners[0]("open_diagnostics"));
+    expect(await screen.findByText("private-attempt")).toBeInTheDocument();
+    act(() => {
+      useAuthStore
+        .getState()
+        .setUser(createTestUser({ id: "local-user-1", role: "project_admin" }));
+    });
+    expect(screen.queryByText("private-attempt")).not.toBeInTheDocument();
   });
 
   it("renders desktop folder grant controls in FilesystemLocationsPanel with opaque handles", async () => {

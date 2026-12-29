@@ -139,7 +139,7 @@ export function TrainingPage() {
         }
       />
       <div className={tab === "queue" || tab === "start" ? listStyles.pane : "min-w-0 shrink-0"}>
-        <DesktopRemoteComputeSection scope="training" />
+        <DesktopRemoteComputeSection scope="training" compact />
         {catalog.error && (
           <TrainingError message={catalog.error.message} onRetry={() => void catalog.refetch()} />
         )}

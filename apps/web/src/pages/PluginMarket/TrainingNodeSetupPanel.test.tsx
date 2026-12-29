@@ -105,7 +105,7 @@ describe("TrainingNodeSetupPanel", () => {
       .mockResolvedValueOnce([localNode]);
     vi.mocked(adminTrainingNodesApi.provisionNode).mockResolvedValueOnce(provisioned);
 
-    render(<TrainingNodeSetupPanel selectedDeployerNode={null} />);
+    renderPanel();
 
     await waitFor(() => {
       expect(screen.getByText("首次使用需配置节点")).toBeTruthy();
@@ -138,7 +138,7 @@ describe("TrainingNodeSetupPanel", () => {
   it("binds SSH training node provisioning to a paired remote_node_id without SSH password inputs", async () => {
     const pairedRemoteNode: RemoteComputeNodeOut = {
       id: "44444444-5555-4666-8777-888888888888",
-      name: "gpu-worker-88",
+      name: "训练主机",
       ssh_host: "192.168.1.88",
       ssh_port: 22,
       ssh_username: "ubuntu",
@@ -199,7 +199,7 @@ describe("TrainingNodeSetupPanel", () => {
       ],
     };
 
-    vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
+    const remoteNodes = vi.spyOn(adminRemoteNodesApi, "listNodes").mockResolvedValue({
       items: [pairedRemoteNode],
     });
     vi.mocked(adminTrainingNodesApi.listNodes)
@@ -221,16 +221,34 @@ describe("TrainingNodeSetupPanel", () => {
     renderPanel();
     await screen.findByText("首次使用需配置节点");
 
-    fireEvent.change(screen.getByLabelText("训练节点标识"), {
-      target: { value: "ssh-gpu-1" },
-    });
-
     fireEvent.click(screen.getByRole("combobox", { name: "配置方式" }));
     fireEvent.click(await screen.findByText("SSH 安装"));
 
-    expect(await screen.findByText("gpu-worker-88")).toBeInTheDocument();
+    expect(await screen.findByText("训练主机")).toBeInTheDocument();
+    expect(screen.getByLabelText<HTMLInputElement>("训练节点标识").value).toMatch(
+      /^[a-z0-9][a-z0-9_-]{0,63}$/,
+    );
+    fireEvent.change(screen.getByLabelText("训练节点标识"), {
+      target: { value: "ssh-gpu-1" },
+    });
     expect(screen.queryByLabelText("一次性 SSH 密码")).toBeNull();
     expect(screen.queryByLabelText("一次性引导密码")).toBeNull();
+
+    const other = { ...pairedRemoteNode, id: "other", name: "other", ssh_host: "192.168.1.89" };
+    remoteNodes.mockResolvedValue({ items: [other] });
+    fireEvent.focus(window);
+    expect(await screen.findByText(/原选 SSH 节点/)).toBeInTheDocument();
+    expect(screen.getByLabelText("目标主机地址")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "配置 / 复用训练节点" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "收起节点配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置或复用训练节点" }));
+    expect(await screen.findByText(/原选 SSH 节点/)).toBeInTheDocument();
+    expect(adminTrainingNodesApi.provisionNode).not.toHaveBeenCalled();
+
+    remoteNodes.mockResolvedValue({ items: [other, pairedRemoteNode] });
+    fireEvent.focus(window);
+    await screen.findByText("训练主机");
+    expect(screen.getByLabelText("目标主机地址")).toHaveValue("192.168.1.88");
 
     fireEvent.click(screen.getByRole("button", { name: "配置 / 复用训练节点" }));
 
@@ -302,7 +320,7 @@ describe("TrainingNodeSetupPanel", () => {
       contains_lease_signing_key: false,
     });
 
-    render(<TrainingNodeSetupPanel selectedDeployerNode={null} />);
+    renderPanel();
     await screen.findByText("首次使用需配置节点");
 
     fireEvent.change(screen.getByLabelText("训练节点标识"), {
@@ -363,7 +381,7 @@ describe("TrainingNodeSetupPanel", () => {
 
     vi.mocked(adminTrainingNodesApi.listNodes).mockResolvedValueOnce([localNode]);
 
-    render(<TrainingNodeSetupPanel selectedDeployerNode={null} />);
+    renderPanel();
 
     await screen.findByText("可领取 1 / 1 个节点");
     fireEvent.click(screen.getByRole("button", { name: "配置或复用训练节点" }));

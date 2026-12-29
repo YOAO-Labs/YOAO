@@ -210,6 +210,7 @@ async def _enqueue_inference_container_start(
             PluginDeployJobStore,
             launch_identity_snapshot,
             plugin_deploy_operations_directory,
+            verified_runner_binding,
         )
     except ImportError:
         raise HTTPException(
@@ -261,6 +262,7 @@ async def _enqueue_inference_container_start(
             expected_deployment=heartbeat["deployment"],
             expected_runner_id=heartbeat["runner_id"],
             expected_node_id=installation.owner_node_id,
+            expected_binding=await verified_runner_binding(topology, heartbeat),
         )
     except (DeployerUnavailable, DeployerTargetChanged, DeployerValidationError):
         raise HTTPException(
@@ -335,8 +337,11 @@ async def _is_inference_asset_approved(
     decision = approval.get("decision")
     if not isinstance(decision, Mapping):
         return False
-    return decision.get("descriptor_sha256") == asset_manifest_sha256 and bool(
-        decision.get("approved")
+    descriptor = decision.get("descriptor")
+    return (
+        isinstance(descriptor, Mapping)
+        and descriptor.get("asset_manifest_sha256") == asset_manifest_sha256
+        and bool(decision.get("approved"))
     )
 
 

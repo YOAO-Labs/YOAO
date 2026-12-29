@@ -56,10 +56,19 @@ if [[ -z "${DEPLOYMENT_NAME}" || -z "${API_URL}" || -z "${ENDPOINT_HOST}" || -z 
   exit 2
 fi
 
-if [[ ! -f "${TOKEN_FILE}" ]]; then
-  echo "Token file not found: ${TOKEN_FILE}" >&2
+if [[ ! "${DEPLOYMENT_NAME}" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ||
+      ! "${ENDPOINT_HOST}" =~ ^[][A-Za-z0-9_.:-]+$ ||
+      ! "${DOCKER_NETWORK}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ||
+      "${DOCKER_NETWORK}" == host ]]; then
+  echo "Invalid deployment name, endpoint host or Docker network." >&2
+  exit 2
+fi
+
+if [[ -L "${TOKEN_FILE}" || ! -f "${TOKEN_FILE}" ]]; then
+  echo "Token file must be a regular, non-symlink file: ${TOKEN_FILE}" >&2
   exit 1
 fi
+TOKEN_FILE="$(realpath -- "${TOKEN_FILE}")"
 chmod 0600 "${TOKEN_FILE}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -74,15 +83,27 @@ if [[ -z "${RUNNER_SCRIPT}" ]]; then
   fi
 fi
 
+RUNNER_DIR="$(dirname "${RUNNER_SCRIPT}")"
+MANIFEST="app/assembly/runtime_manifest.py"
+if [[ -f "${RUNNER_DIR}/${MANIFEST}" ]]; then
+  MANIFEST_SRC="${RUNNER_DIR}/${MANIFEST}"
+else
+  MANIFEST_SRC="${SCRIPT_DIR}/../../apps/api/${MANIFEST}"
+fi
+
 mkdir -p "${INSTALL_DIR}" "${STATE_ROOT}" "${HOME}/.config/systemd/user"
 chmod 0700 "${STATE_ROOT}"
+INSTALL_DIR="$(realpath "${INSTALL_DIR}")"
+if [[ ! "${MANIFEST_SRC}" -ef "${INSTALL_DIR}/${MANIFEST}" ]]; then
+  install -Dm 0644 "${MANIFEST_SRC}" "${INSTALL_DIR}/${MANIFEST}"
+fi
 STATE_ROOT="$(realpath "${STATE_ROOT}")"
 if [[ "$(realpath "${RUNNER_SCRIPT}")" != "$(realpath "${INSTALL_DIR}/plugin-deployer-runner.py" 2>/dev/null || true)" ]]; then
   cp "${RUNNER_SCRIPT}" "${INSTALL_DIR}/plugin-deployer-runner.py"
 fi
 chmod 0755 "${INSTALL_DIR}/plugin-deployer-runner.py"
 for helper in yoao_runtime_config.py yoao_credentials.py yoao_host.py plugin_image_recipes.py plugin_ssh_deployer.py plugin_source_inspection.py plugin_data_channel.py training_data_channel.py plugin_bundle_exporter.py; do
-  src="$(dirname "${RUNNER_SCRIPT}")/${helper}"
+  src="${RUNNER_DIR}/${helper}"
   if [[ ! "${src}" -ef "${INSTALL_DIR}/${helper}" ]]; then
     install -m 0644 "${src}" "${INSTALL_DIR}/${helper}"
   fi
@@ -116,7 +137,7 @@ else
   "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade 'yoao-sdk[protocol]'
 fi
 
-"${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" 'paramiko>=3.5.1'
+"${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" 'paramiko>=3.5.1' packaging
 
 if ! docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1; then
   echo "[bootstrap] Creating Docker network ${DOCKER_NETWORK}..."
@@ -182,10 +203,35 @@ if private_hosts:
         )
 PYEOF
 
-EXTRA_ARGS=""
+runner=(
+  "${VENV_DIR}/bin/python" "${INSTALL_DIR}/plugin-deployer-runner.py"
+  --transport=http
+  "--deployment-name=${DEPLOYMENT_NAME}"
+  "--api-url=${API_URL}"
+  "--token-file=${TOKEN_FILE}"
+  "--endpoint-host=${ENDPOINT_HOST}"
+  "--allowed-image-hosts=${ALLOWED_IMAGE_HOSTS}"
+  "--docker-network=${DOCKER_NETWORK}"
+  "--allowed-ports=${ALLOWED_PORTS}"
+  "--state-root=${STATE_ROOT}"
+  "--gpu-slots-file=${GPU_SLOTS_FILE}"
+)
 if [[ -n "${GPU_KEYRING_FILE}" && -f "${GPU_KEYRING_FILE}" ]]; then
-  EXTRA_ARGS=" --gpu-verify-keyring-file ${GPU_KEYRING_FILE}"
+  runner+=("--gpu-verify-keyring-file=$(realpath "${GPU_KEYRING_FILE}")")
 fi
+
+exec_start=""
+for arg in "${runner[@]}"; do
+  if [[ "${arg}" =~ [[:cntrl:]] ]]; then
+    echo "Runner arguments cannot contain control characters." >&2
+    exit 2
+  fi
+  arg="${arg//\\/\\\\}"
+  arg="${arg//\"/\\\"}"
+  arg="${arg//%/%%}"
+  arg="${arg//\$/\$\$}"
+  exec_start+=" \"${arg}\""
+done
 
 SERVICE_FILE="${HOME}/.config/systemd/user/yoao-plugin-deployer.service"
 cat > "${SERVICE_FILE}" <<EOF
@@ -196,17 +242,7 @@ After=network-online.target docker.service
 [Service]
 Type=simple
 Environment=NO_PROXY=127.0.0.1,localhost,${ENDPOINT_HOST}
-ExecStart=${VENV_DIR}/bin/python ${INSTALL_DIR}/plugin-deployer-runner.py \\
-  --transport http \\
-  --deployment-name ${DEPLOYMENT_NAME} \\
-  --api-url ${API_URL} \\
-  --token-file ${TOKEN_FILE} \\
-  --endpoint-host ${ENDPOINT_HOST} \\
-  --allowed-image-hosts ${ALLOWED_IMAGE_HOSTS} \\
-  --docker-network ${DOCKER_NETWORK} \\
-  --allowed-ports ${ALLOWED_PORTS} \\
-  --state-root "${STATE_ROOT//%/%%}" \\
-  --gpu-slots-file ${GPU_SLOTS_FILE}${EXTRA_ARGS}
+ExecStart=${exec_start}
 Restart=always
 RestartSec=3
 
@@ -218,4 +254,4 @@ systemctl --user daemon-reload
 systemctl --user enable --now yoao-plugin-deployer.service
 loginctl enable-linger "${USER}" >/dev/null 2>&1 || true
 systemctl --user --no-pager status yoao-plugin-deployer.service | head -n 20
-echo "[bootstrap] Done! Open YOAO Plugin Market and click '节点自检 / 一键放行并接入' for ${DEPLOYMENT_NAME}."
+echo "[bootstrap] 请打开 YOAO「插件市场 → 部署器」，等待 ${DEPLOYMENT_NAME} 上报 HTTP 心跳，再点击「运行自检」。"

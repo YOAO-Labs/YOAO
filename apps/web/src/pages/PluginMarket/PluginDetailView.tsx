@@ -1,12 +1,15 @@
-import { ArrowUpCircle, Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
+import { ArrowUpCircle, ExternalLink, Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
-import type {
-  PluginDeployerStatusOut,
-  PluginDeployJobOut,
-  PluginInstallationUpdateStatusOut,
+import {
+  adminPluginDeploymentsApi,
+  PLUGIN_DEPLOY_JOBS_QUERY_KEY,
+  type PluginDeployerStatusOut,
+  type PluginDeployJobSummaryOut,
+  type PluginInstallationUpdateStatusOut,
 } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
@@ -31,6 +34,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 
 import { BuiltinFormatVariants, FormatMediaBadges } from "./BuiltinFormatVariants";
+import { canDeleteDeployJob, canRetryDeployJob } from "./deployJobActions";
 import { resolveBuiltinNotificationIconSrc } from "./officialPluginCatalog";
 import type { CatalogPluginUpdateSummary } from "./pluginUpdateHelpers";
 import { PluginBrandMark } from "./PluginBrandMark";
@@ -366,14 +370,10 @@ export interface PluginDetailViewProps {
   startingInstanceKey?: string | null;
   deployerStatus: PluginDeployerStatusOut | null;
   ownedContainerIds?: ReadonlySet<string>;
-  recentDeployJobs?: readonly PluginDeployJobOut[];
-  deletingDeployJobId?: string | null;
-  pruningDeployJobs?: boolean;
-  onOpenDeployJob?: (job: PluginDeployJobOut) => void;
-  onRetryDeployJob?: (job: PluginDeployJobOut) => void;
-  onDeployBuiltImage?: (imageRef: string, job: PluginDeployJobOut) => void;
-  onDeleteDeployJob?: (job: PluginDeployJobOut) => void;
-  onPruneDeployJobs?: (jobs: readonly PluginDeployJobOut[], scope: "failed" | "all") => void;
+  onOpenDeployJob?: (job: PluginDeployJobSummaryOut) => void;
+  onRetryDeployJob?: (job: PluginDeployJobSummaryOut) => void;
+  onDeployBuiltImage?: (imageRef: string, job: PluginDeployJobSummaryOut) => void;
+  onDeleteDeployJob?: (job: PluginDeployJobSummaryOut) => void;
   isThemeActive: boolean;
   isPresetInstalled: boolean;
   userChannel: UserNotificationChannelRecord | null;
@@ -436,14 +436,10 @@ export function PluginDetailView({
   startingInstanceKey = null,
   deployerStatus,
   ownedContainerIds,
-  recentDeployJobs = [],
-  deletingDeployJobId = null,
-  pruningDeployJobs = false,
   onOpenDeployJob,
   onRetryDeployJob,
   onDeployBuiltImage,
   onDeleteDeployJob,
-  onPruneDeployJobs,
   isThemeActive,
   isPresetInstalled,
   userChannel,
@@ -506,6 +502,20 @@ export function PluginDetailView({
   );
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
+  const pluginRecentJobsQ = useQuery({
+    queryKey: [...PLUGIN_DEPLOY_JOBS_QUERY_KEY, "plugin-detail", item.catalogId],
+    queryFn: ({ signal }) =>
+      adminPluginDeploymentsApi.listJobs({ catalog_id: item.catalogId, limit: 3 }, signal),
+    enabled:
+      isSuperAdmin &&
+      activeTab === "configure" &&
+      (item.category === "inference" || item.category === "trainer"),
+    staleTime: 15_000,
+    retry: false,
+  });
+
+  const recentJobs = pluginRecentJobsQ.data?.items ?? [];
+
   const isBuiltinOrgNotif =
     item.category === "notification_channel" && Boolean(item.backendBinding.builtinOrgChannel);
   const isBuiltinPersonalNotif =
@@ -1862,60 +1872,46 @@ export function PluginDetailView({
                   </section>
                 )}
 
+                {isSuperAdmin && pluginRecentJobsQ.isError && (
+                  <div role="alert" className="flex items-center gap-2 text-xs text-status-danger">
+                    {recentJobs.length ? "最近任务未刷新，保留上次结果。" : "最近任务加载失败。"}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      onClick={() => void pluginRecentJobsQ.refetch()}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                )}
+
                 {isSuperAdmin &&
                   (item.category === "inference" || item.category === "trainer") &&
-                  recentDeployJobs.length > 0 &&
                   onOpenDeployJob &&
+                  recentJobs.length > 0 &&
                   (() => {
-                    const deletableJobs = recentDeployJobs.filter(
-                      (job) =>
-                        (job.status === "succeeded" ||
-                          job.status === "failed" ||
-                          job.status === "interrupted") &&
-                        !job.requires_inspection,
-                    );
-                    const failedDeletableJobs = deletableJobs.filter(
-                      (job) => job.status === "failed" || job.status === "interrupted",
-                    );
-                    const jobBusy = deletingDeployJobId !== null || pruningDeployJobs;
+                    const allJobsUrl = `/plugins/deployers?tab=jobs&catalog_id=${encodeURIComponent(item.catalogId)}`;
                     return (
                       <section className="flex flex-col gap-2.5 border-b border-border pb-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
                             <h2 className="m-0 text-sm font-semibold text-foreground">
-                              当前插件的部署与构建记录
+                              最近部署与构建记录
                             </h2>
                             <InfoHint
                               kind="help"
                               label="查看部署记录说明"
-                              content={`仅展示 ${item.displayName} 的部署与镜像构建记录，可回看实时日志或清理已结束记录。`}
+                              content={`展示 ${item.displayName} 最近 3 条部署与镜像构建记录；完整筛选与批量清理请前往部署器任务页。`}
                             />
                           </div>
-                          {onPruneDeployJobs && deletableJobs.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {failedDeletableJobs.length > 0 && (
-                                <Button
-                                  type="button"
-                                  size="xs"
-                                  variant="default"
-                                  disabled={jobBusy}
-                                  onClick={() => onPruneDeployJobs(failedDeletableJobs, "failed")}
-                                >
-                                  <Trash2 size={12} />
-                                  清理失败记录 ({failedDeletableJobs.length})
-                                </Button>
-                              )}
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="ghost"
-                                disabled={jobBusy}
-                                onClick={() => onPruneDeployJobs(deletableJobs, "all")}
-                              >
-                                清空已结束记录
-                              </Button>
-                            </div>
-                          )}
+                          <Link
+                            to={allJobsUrl}
+                            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                          >
+                            <span>查看全部任务</span>
+                            <ExternalLink size={12} aria-hidden="true" />
+                          </Link>
                         </div>
                         <Table containerClassName={listStyles.surface}>
                           <TableHeader>
@@ -1927,12 +1923,8 @@ export function PluginDetailView({
                             </TableRow>
                           </TableHeader>
                           <TableBody>
-                            {recentDeployJobs.slice(0, 20).map((job) => {
-                              const canDelete =
-                                (job.status === "succeeded" ||
-                                  job.status === "failed" ||
-                                  job.status === "interrupted") &&
-                                !job.requires_inspection;
+                            {recentJobs.map((job) => {
+                              const builtImage = job.built_image;
                               return (
                                 <TableRow key={job.id}>
                                   <TableCell>
@@ -1974,26 +1966,19 @@ export function PluginDetailView({
                                     <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                       {job.action === "build_plugin_image" &&
                                         job.status === "succeeded" &&
-                                        typeof job.result?.image === "string" &&
+                                        builtImage &&
                                         onDeployBuiltImage && (
                                           <Button
                                             type="button"
                                             size="xs"
                                             variant="primary"
-                                            onClick={() =>
-                                              onDeployBuiltImage(String(job.result!.image), job)
-                                            }
+                                            onClick={() => onDeployBuiltImage(builtImage, job)}
                                           >
                                             <Rocket size={12} />
                                             立即部署
                                           </Button>
                                         )}
-                                      {(job.status === "failed" || job.status === "interrupted") &&
-                                        job.request_summary &&
-                                        (job.action === "deploy_inference_container" ||
-                                          job.action === "deploy_inference_uv" ||
-                                          job.action === "deploy_inference_ssh" ||
-                                          job.action === "build_plugin_image") &&
+                                      {canRetryDeployJob(job, deployerStatus) &&
                                         onRetryDeployJob && (
                                           <Button
                                             type="button"
@@ -2013,17 +1998,17 @@ export function PluginDetailView({
                                       >
                                         查看进度与日志
                                       </Button>
-                                      {onDeleteDeployJob && canDelete && (
+                                      {onDeleteDeployJob && canDeleteDeployJob(job) && (
                                         <Button
                                           type="button"
                                           size="xs"
                                           variant="ghost"
-                                          disabled={jobBusy}
+                                          disabled={pluginRecentJobsQ.isError}
                                           aria-label={`删除记录 ${job.id.slice(0, 8)}`}
                                           onClick={() => onDeleteDeployJob(job)}
                                         >
                                           <Trash2 size={12} />
-                                          {deletingDeployJobId === job.id ? "删除中" : "删除"}
+                                          删除
                                         </Button>
                                       )}
                                     </div>

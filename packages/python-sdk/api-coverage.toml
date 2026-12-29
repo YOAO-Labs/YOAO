@@ -861,6 +861,7 @@ watched_tags = ["*"]
 "GET /api/v1/plugins/instances" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/plugins/instances/{extension_point}/{instance_id}/start" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-deployments/status" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/admin/plugin-deployments/jobs" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/jobs" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-deployments/jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }
 "DELETE /api/v1/admin/plugin-deployments/jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }

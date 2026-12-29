@@ -749,3 +749,83 @@ def test_manage_inference_ssh_accepts_rotated_paired_host_fingerprint(tmp_path):
         expected_runner_id="runner-ssh-1",
     )
     assert reserved["payload"]["expected_host_key_fingerprint"] == new_fp
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", [False, True])
+async def test_get_remote_node_recovers_pending_pairing_command_without_rotating(
+    httpx_client: AsyncClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    mismatch: bool,
+) -> None:
+    from app.services import remote_compute_nodes as rcn
+
+    client = httpx_client
+
+    def verify_login(**kwargs) -> None:
+        if mismatch:
+            raise rcn._PinnedHostKeyMismatch(_SAMPLE_FP, _DRIFT_FP)
+
+    monkeypatch.setattr(rcn, "check_remote_node_egress_allowed", lambda _host: None)
+    monkeypatch.setattr(
+        rcn,
+        "probe_ssh_host_fingerprint",
+        lambda host, port: {"key_type": "ssh-ed25519", "fingerprint": _SAMPLE_FP},
+    )
+    monkeypatch.setattr(rcn, "verify_paired_login_sync", verify_login)
+
+    pair_res = await client.post(
+        "/api/v1/admin/remote-nodes/pair",
+        headers=auth_headers,
+        json={
+            "name": "Manual Box",
+            "ssh_host": "10.20.30.55",
+            "ssh_port": 22,
+            "ssh_username": "yoao",
+            "expected_host_key_fingerprint": _SAMPLE_FP,
+            "host_key_type": "ssh-ed25519",
+            "bootstrap_auth_method": "manual_command",
+        },
+    )
+    assert pair_res.status_code == 200, pair_res.text
+    paired_body = pair_res.json()
+    node_id = paired_body["node"]["id"]
+    initial_cmd = paired_body["pairing_command"]
+    assert initial_cmd
+    assert paired_body["node"]["status"] == "pending_pair"
+    initial_gen = paired_body["node"]["key_generation"]
+    initial_fp = paired_body["node"]["ssh_key_fingerprint"]
+
+    get_res = await client.get(
+        f"/api/v1/admin/remote-nodes/{node_id}", headers=auth_headers
+    )
+    assert get_res.status_code == 200, get_res.text
+    detail = get_res.json()
+    assert detail["status"] == "pending_pair"
+    assert detail["pairing_command"] == initial_cmd
+    assert detail["key_generation"] == initial_gen
+    assert detail["ssh_key_fingerprint"] == initial_fp
+    assert "ssh_private_key_ciphertext" not in detail
+
+    confirm_res = await client.post(
+        f"/api/v1/admin/remote-nodes/{node_id}/confirm-pair", headers=auth_headers
+    )
+    if mismatch:
+        assert confirm_res.status_code == 409, confirm_res.text
+        assert confirm_res.json()["detail"]["error_code"] == "ssh_host_key_mismatch"
+    else:
+        assert confirm_res.status_code == 200, confirm_res.text
+        assert confirm_res.json()["status"] == "paired"
+
+    after_res = await client.get(
+        f"/api/v1/admin/remote-nodes/{node_id}", headers=auth_headers
+    )
+    assert after_res.status_code == 200
+    after = after_res.json()
+    assert after["pairing_command"] is None
+    assert after["key_generation"] == initial_gen
+    assert after["status"] == ("fingerprint_mismatch" if mismatch else "paired")
+    if mismatch:
+        assert after["host_key_fingerprint"] == _SAMPLE_FP
+        assert after["last_observed_fingerprint"] == _DRIFT_FP

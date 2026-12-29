@@ -146,6 +146,7 @@ describe("PluginMarketPage", () => {
     });
     vi.spyOn(notificationChannelsApi, "listUserChannels").mockResolvedValue([]);
     vi.spyOn(adminTrainingNodesApi, "listNodes").mockResolvedValue([]);
+    vi.spyOn(adminPluginDeploymentsApi, "listNodes").mockResolvedValue([]);
     vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
     vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
       version: "v1",
@@ -214,6 +215,12 @@ describe("PluginMarketPage", () => {
       owned_installations: [],
       requires_inspection: false,
       jobs: [],
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
     });
     vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
       items: [],
@@ -546,6 +553,12 @@ describe("PluginMarketPage", () => {
       .mockResolvedValueOnce([buildInstallation("A", 1, "retired")])
       .mockResolvedValueOnce([])
       .mockResolvedValue([buildInstallation("C", 3)]);
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+    });
     vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
       items: [
         buildStatus({ installation_id: "A", superseded_by_installation_id: "B" }),
@@ -1192,18 +1205,8 @@ describe("PluginMarketPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /部署推理服务（uv 或容器）/ }));
     expect(await screen.findByText("2 台部署节点在线")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /接入远程部署节点/ }));
-    fireEvent.change(screen.getByLabelText("目标机 IP / 域名"), {
-      target: { value: "172.26.1.99" },
-    });
-    expect(
-      screen.getByText(/bootstrap-remote-deployer\.sh .*--endpoint-host 172\.26\.1\.99/),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "手动 Runner 命令" }));
-    expect(
-      screen.getByText(/--transport http .*--endpoint-host 172\.26\.1\.99/),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /管理部署器/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /接入远程部署节点/ })).toBeNull();
 
     const user = userEvent.setup();
     const nodeTrigger = screen.getByRole("combobox", { name: "目标部署节点" });
@@ -1400,25 +1403,40 @@ describe("PluginMarketPage", () => {
       asset_manifest_sha256: "a".repeat(64),
     });
 
-    const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkNode").mockResolvedValue({
-      deployment: "gpu-node-17",
-      online: true,
-      overall_status: "ready",
-      can_auto_onboard: false,
-      endpoint_host: "172.26.1.17",
-      checks: [
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      total: 1,
+      has_more: false,
+      next_cursor: null,
+      items: [
         {
-          key: "node_connectivity",
-          label: "节点连通性",
-          status: "ok",
-          message: "172.26.1.17 已就绪",
-          remediation: null,
+          id: failedJobId,
+          action: "deploy_inference_container",
+          status: "failed",
+          phase: "pulling",
+          created_at: "2026-12-14T10:00:00Z",
+          updated_at: "2026-12-14T10:01:00Z",
+          deployment: "gpu-node-17",
+          endpoint_host: "172.26.1.17",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "rapidocr-prev",
+            image: resolvedDigest,
+            host_port: 18105,
+            cpus: 4,
+            gpu_resource_id: "gpu-node-17/GPU-11111111",
+            physical_gpu_uuid: "GPU-11111111-2222-3333-4444-555555555555",
+            prepare_assets: true,
+            run_qualify: true,
+            source_tier: "third_party",
+          },
+          error: "timeout",
+          requires_inspection: false,
+          inspection_kind: null,
+          can_acknowledge: false,
+          can_delete: true,
+          catalog_id: "rapidocr",
         },
       ],
-      suggested_gpu_arbiter_resources_json: null,
-      active_db_ports: [18105],
-      occupied_ports: [18100, 18105],
-      free_ports: [18106],
     });
 
     const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
@@ -1490,16 +1508,13 @@ describe("PluginMarketPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: /修改重试/ }));
     expect(await screen.findByDisplayValue("rapidocr-prev")).toBeInTheDocument();
     expect(screen.getByDisplayValue("4")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /节点自检/ }));
-    await waitFor(() => expect(checkSpy).toHaveBeenCalledWith("gpu-node-17"));
-    expect(await screen.findByText(/172\.26\.1\.17 已就绪/)).toBeInTheDocument();
-    expect(screen.getByText("全部就绪")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /一键放行并接入/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /管理部署器/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /节点自检/ })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1" },
     });
+    await waitFor(() => expect(screen.getByRole("button", { name: /解析 @sha256/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /解析 @sha256/ }));
     await waitFor(() =>
       expect(resolveSpy).toHaveBeenCalledWith({
@@ -1513,6 +1528,9 @@ describe("PluginMarketPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /现场构建新镜像/ }));
     expect(await screen.findByText(/构建受管插件镜像/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /开始构建并推送镜像/ })).toBeEnabled(),
+    );
     fireEvent.click(screen.getByRole("button", { name: /开始构建并推送镜像/ }));
     await waitFor(() =>
       expect(submitSpy).toHaveBeenCalledWith(
@@ -1539,7 +1557,39 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText(rewrittenForRemote)).toBeInTheDocument();
   });
 
-  it("scopes container deployment/build records per plugin and supports deleting and pruning terminal records", async () => {
+  it("offers the completed image in recent jobs without reopening the plugin", async () => {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    const running = buildJob({
+      action: "build_plugin_image",
+      status: "running",
+      phase: "building",
+    });
+    const image = `ghcr.io/yoao-labs/rapidocr@sha256:${"a".repeat(64)}`;
+    const completed = buildJob({
+      ...running,
+      status: "succeeded",
+      phase: "complete",
+      result: { image },
+    });
+    vi.mocked(adminPluginDeploymentsApi.listJobs)
+      .mockResolvedValueOnce({
+        items: [{ ...running, can_acknowledge: false, can_delete: false }],
+        has_more: false,
+      })
+      .mockResolvedValue({
+        items: [{ ...completed, can_acknowledge: false, can_delete: true, built_image: image }],
+        has_more: false,
+      });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue(completed);
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+    fireEvent.click(await screen.findByRole("button", { name: "查看进度与日志" }));
+    expect(await screen.findByText(image)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "完成并关闭" }));
+    const row = await screen.findByRole("row", { name: /55555555.*立即部署/ });
+    expect(within(row).getByRole("button", { name: "立即部署" })).toBeEnabled();
+  });
+
+  it("confirms deletion once from recent plugin tasks and progress, preserving progress on cancel", async () => {
     useAuthStore.setState({
       user: {
         id: "u-super-scope",
@@ -1621,29 +1671,100 @@ describe("PluginMarketPage", () => {
       ],
     });
 
+    const listJobsSpy = vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      total: 2,
+      has_more: false,
+      next_cursor: null,
+      items: [
+        {
+          id: rapidFailId,
+          action: "deploy_inference_container",
+          status: "failed",
+          phase: "qualifying",
+          created_at: "2026-12-15T00:05:00Z",
+          updated_at: "2026-12-15T00:06:00Z",
+          deployment: "gpu-node-17",
+          endpoint_host: "172.26.1.17",
+          request_summary: { catalog_id: "rapidocr", name: "rapidocr" },
+          error: "qualify failed",
+          requires_inspection: false,
+          inspection_kind: null,
+          can_acknowledge: false,
+          can_delete: true,
+          catalog_id: "rapidocr",
+        },
+        {
+          id: rapidOkId,
+          action: "build_plugin_image",
+          status: "succeeded",
+          phase: "complete",
+          created_at: "2026-12-15T00:08:00Z",
+          updated_at: "2026-12-15T00:09:00Z",
+          deployment: "local-host",
+          endpoint_host: "172.17.0.1",
+          request_summary: { catalog_id: "rapidocr", image_repo: "aap/rapidocr" },
+          error: null,
+          requires_inspection: false,
+          inspection_kind: null,
+          can_acknowledge: false,
+          can_delete: true,
+          catalog_id: "rapidocr",
+          plugin_id: "rapidocr",
+        },
+      ],
+    });
+
     const deleteSpy = vi
       .spyOn(adminPluginDeploymentsApi, "deleteJob")
-      .mockResolvedValue({ deleted: true, job_id: rapidOkId });
-    const pruneSpy = vi
-      .spyOn(adminPluginDeploymentsApi, "pruneJobs")
-      .mockResolvedValue({ deleted_count: 1, deleted_ids: [rapidFailId], skipped_count: 0 });
-
-    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
-
-    expect(await screen.findByText(/11111111 · deploy_inference_container/)).toBeInTheDocument();
-    expect(screen.getByText(/22222222 · build_plugin_image/)).toBeInTheDocument();
-    expect(screen.queryByText(/33333333 · deploy_inference_container/)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /清理失败记录 \(1\)/ }));
-    await waitFor(() =>
-      expect(pruneSpy).toHaveBeenCalledWith({
-        statuses: ["failed", "interrupted"],
-        job_ids: [rapidFailId],
+      .mockImplementation(async (jobId) => ({ deleted: true, job_id: jobId }));
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue(
+      buildJob({
+        id: rapidFailId,
+        deployment: "gpu-node-17",
+        action: "deploy_inference_container",
+        status: "failed",
+        can_delete: true,
       }),
     );
 
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+
+    await waitFor(() =>
+      expect(listJobsSpy).toHaveBeenCalledWith(
+        { catalog_id: "rapidocr", limit: 3 },
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByText(/11111111 · deploy_inference_container/)).toBeInTheDocument();
+    expect(screen.getByText(/22222222 · build_plugin_image/)).toBeInTheDocument();
+    expect(screen.queryByText(/33333333 · deploy_inference_container/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /查看全部任务/ })).toHaveAttribute(
+      "href",
+      "/plugins/deployers?tab=jobs&catalog_id=rapidocr",
+    );
+    expect(screen.queryByRole("button", { name: /清理失败记录/ })).toBeNull();
+
     fireEvent.click(screen.getByRole("button", { name: "删除记录 22222222" }));
+    const confirmation = await screen.findByRole("dialog", { name: "删除部署任务记录" });
+    expect(confirmation).toHaveTextContent("22222222");
+    expect(confirmation).toHaveTextContent("local-host");
+    expect(deleteSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "删除任务记录" }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(rapidOkId));
+    expect(deleteSpy).toHaveBeenCalledOnce();
+
+    const failedRow = screen.getByRole("row", { name: /11111111/ });
+    fireEvent.click(within(failedRow).getByRole("button", { name: "查看进度与日志" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除此记录" }));
+    const cancel = await screen.findByRole("dialog", { name: "删除部署任务记录" });
+    expect(cancel).toHaveTextContent("11111111");
+    fireEvent.click(within(cancel).getByRole("button", { name: "取消" }));
+    expect(deleteSpy).toHaveBeenCalledOnce();
+    fireEvent.click(await screen.findByRole("button", { name: "删除此记录" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除任务记录" }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(2));
+    expect(deleteSpy).toHaveBeenLastCalledWith(rapidFailId);
+    await waitFor(() => expect(screen.queryByText("实时部署日志")).not.toBeInTheDocument());
   });
 
   it("syncs remote official plugin catalog, merges new and updated entries, and shows sync summary toast", async () => {
@@ -3727,6 +3848,63 @@ describe("PluginMarketPage", () => {
       ],
     });
 
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      total: 2,
+      has_more: false,
+      next_cursor: null,
+      items: [
+        {
+          id: lockedJobId,
+          action: "deploy_inference_ssh",
+          status: "failed",
+          phase: "preparing",
+          created_at: "2026-12-18T10:00:00Z",
+          updated_at: "2026-12-18T10:01:00Z",
+          deployment: "local",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "remote-drop-ocr",
+            remote_node_id: pendingNodeId,
+            ssh_host: "192.168.10.95",
+            ssh_port: 22,
+            ssh_username: "ubuntu",
+            expected_host_key_fingerprint: pinnedFp,
+            runtime_mode: "container",
+            host_port: 8015,
+          },
+          requires_inspection: true,
+          inspection_kind: "ssh_launch_pending",
+          can_acknowledge: false,
+          can_delete: false,
+          catalog_id: "rapidocr",
+        },
+        {
+          id: retryableJobId,
+          action: "deploy_inference_ssh",
+          status: "failed",
+          phase: "validating",
+          created_at: "2026-12-18T09:00:00Z",
+          updated_at: "2026-12-18T09:01:00Z",
+          deployment: "clean-node",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "remote-retry-ocr",
+            remote_node_id: retryNodeId,
+            runtime_mode: "container",
+            image: `ghcr.io/yoao-labs/rapidocr-cpu@sha256:${"c".repeat(64)}`,
+            host_port: 8025,
+            source_tier: "official",
+          },
+          error: "preflight failed before launch",
+          requires_inspection: false,
+          inspection_kind: null,
+          can_acknowledge: false,
+          can_delete: true,
+          catalog_id: "rapidocr",
+        },
+      ],
+    });
+
     vi.spyOn(adminPluginDeploymentsApi, "resolveTarget").mockResolvedValue({
       plugin_id: "rapidocr",
       version: "1.2.0",
@@ -3811,6 +3989,9 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?plugin=rapidocr&pTab=setup");
     expect(await screen.findByText(/70707070 · deploy_inference_ssh/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("row", { name: /90909090/ })).queryByText("修改重试"),
+    ).toBeNull();
     const viewButtons = screen.getAllByRole("button", { name: "查看进度与日志" });
     await user.click(viewButtons[viewButtons.length - 1]);
 
@@ -3828,6 +4009,7 @@ describe("PluginMarketPage", () => {
     ["logs", "查看运行日志"],
     ["stop", "停止未决远程实例"],
     ["recover", "恢复并启用远程实例"],
+    ["detail", "恢复并启用远程实例"],
     ["foreign", "查看运行日志"],
   ])("binds only explicit recovery to the pending SSH restart: %s", async (operation, menu) => {
     const user = userEvent.setup();
@@ -4018,6 +4200,21 @@ describe("PluginMarketPage", () => {
       .mockResolvedValue(completedJob as never);
     vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue(completedJob as never);
 
+    if (operation === "detail") {
+      renderMarket(`/plugins?tab=governance&detail=inference:${disabledInstId}`);
+      const section = await screen.findByRole("region", { name: "SSH 启动结果未决" });
+      expect(section).toHaveTextContent(pendingRestartJobId.slice(0, 8));
+      expect(within(section).getByRole("button", { name: "卸载远程实例" })).toBeEnabled();
+      expect(submitSpy).not.toHaveBeenCalled();
+      await user.click(within(section).getByRole("button", { name: menu }));
+      await waitFor(() => expect(submitSpy).toHaveBeenCalledOnce());
+      expect(submitSpy.mock.calls[0][0].manage_ssh).toMatchObject({
+        installation_id: disabledInstId,
+        operation: "recover",
+        reconcile_job_id: pendingRestartJobId,
+      });
+      return;
+    }
     renderMarket("/plugins?tab=governance");
     expect(await screen.findByText("RapidOCR 重启失联实例")).toBeInTheDocument();
 
@@ -4368,6 +4565,12 @@ describe("PluginMarketPage", () => {
     const installation = buildInstallation("gpu-1", 3, "disabled");
     installation.installation.desired_state = "running";
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([installation]);
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+    });
     vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({ items: [] });
     const queued = buildJob({
       action: "recover_inference_container",
@@ -4660,6 +4863,12 @@ describe("PluginMarketPage", () => {
       recommended_strategy: "blue_green",
       interruption_expected: false,
     });
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+    });
     vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
       items: [updateItem],
       checked_at: "2026-12-28T08:00:00Z",
@@ -4793,6 +5002,12 @@ describe("PluginMarketPage", () => {
       commit_sha: "a".repeat(40),
     };
     const checkedAt = "2026-12-18T10:07:00Z";
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+    });
     vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
       items: ids.map((id) =>
         buildStatus({
@@ -4868,6 +5083,12 @@ describe("PluginMarketPage", () => {
       can_platform_update: true,
       recommended_strategy: "blue_green",
       interruption_expected: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
     });
     vi.spyOn(adminPluginDeploymentsApi, "getUpdateStatuses").mockResolvedValue({
       items: [updateItem],

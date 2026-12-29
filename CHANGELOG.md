@@ -52,9 +52,11 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- 超级管理员可在插件市场的「部署器」页配对主机、检查连接、轮换或吊销凭据。「部署任务」支持按插件、节点和状态查看全部记录，直接进入异常实例处理问题，或只清理本页选中的已结束任务。
+- 超级管理员可在「智能与模型 → 远端节点」管理 SSH 主机。支持一次性密码、私钥或手动命令配对。刷新后可继续验证或清理，不用重新发证。主机指纹变化时，需先核实身份再重新配对。
 - 新增 SDK 联测、正式发布与下游依赖升级工作流。维护者可先验证配套提交和离线安装，发布后再审查自动生成的依赖升级 PR。
 - Linux 个人桌面版 `.AppImage` 启用自动化 GPG 分离签名与验签闭环（Ed25519 发布公钥存放在 `apps/desktop/packaging/keys/yoao-release-signing-key.asc`，指纹 `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`），打包产物随附 `.AppImage.asc` 与 `YOAO-RELEASE-KEY.asc` 并在 CI 中以干净密钥环完成 `gpg --verify` 与 `releaseEligible=true` 门禁。
-- 个人桌面版在「插件市场」与「训练队列」页面接入远端 GPU 计算状态区（`DesktopRemoteComputeSection`）：直接展示已配对远端目标机、管理 SSH 与数据授权分离状态、主机指纹变更停用告警、实时传输进度与数据集缓存命中、唤醒恢复结果，以及休眠/退出前离线续行影响评估。
+- 个人桌面版在插件市场和训练队列提示休眠或退出对远端任务的影响。远端主机详情集中到「远端节点」。
 - 个人桌面版前端接入 Electron 原生桥接闭环：支持经原生菜单或「登记目录」弹窗动态授权、重新定位与撤销本机文件夹（全程仅传递不透明句柄，不向页面暴露磁盘路径），经菜单或账户菜单查看脱敏运行诊断、图形模式重置、HTTPS 更新源检查与卸载数据保护说明；工作台与设置页同步接入窗口失焦/原生对话框/系统挂起清键及关闭退出未保存拦截。
 - 个人桌面版（`apps/desktop`）补齐三端自包含整包运行时装配、打包合规门禁与更新/卸载 IPC 闭环：支持打包时自动装配并重定位 PostgreSQL 16、strip 后 RustFS 1.1.0、Valkey 9.2.2（Linux/macOS）或 Garnet + 私有 .NET（Windows）、LGPL FFmpeg、`libvips`、CC0 sRGB ICC 与独立 CPython 3.12 运行时；首次启动自动完成主密钥/角色凭据初始化、PostgreSQL 建库与 14 服务受管拉起，并在主进程接入系统验签、HTTPS 更新清单校验与保护授权原图的安全卸载接口。
 - Windows 个人桌面版新增基于 Windows AppContainer 的格式适配器离线沙箱（低完整性、未提升令牌、管理员组仅拒绝、挂起入 Job Object、仅放行作业只读/输出目录且阻断外网与回环通信），支持官方与第三方格式插件按作业安全运行，隔离不可用时严格拒绝降级。
@@ -68,6 +70,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Changed
 
+- 部署、构建和训练配置首次打开时，只有一个合格目标就会自动选中。已选主机失效时保留原选择并暂停提交，不会改用其他主机。前往管理页补充节点后可返回原配置继续填写。插件详情显示最近 3 条相关任务。
 - 无 Docker 推理插件改用固定源码快照安装，停止接收旧安装包地址。官方插件由市场选择提交；自建 Git、受控目录和离线归档须由管理员核对并授权。更新只比较当前插件的源码，其他插件提交不再触发更新。当前运行目标新增能力时，管理员须先确认再更新。升级前请用 `scripts/ops/migrate_uv_plugin_instances.py` 盘点旧实例，逐个验证切流和恢复，保留尚未迁移的运行环境。
 - 插件市场全面优化实例更新体验与容器镜像更新链路：顶部「更新」按钮在同步官方目录后自动联动检查超管已部署推理实例的上游更新状态，并在插件目录卡片、插件详情抽屉与已安装实例表格统一展示「可更新 / 更新中 / 待核查」徽章与直达「一键更新」入口；为 `container` 容器实例补充「跟踪镜像引用（自建 / Compose 容器）」配置与「重新构建镜像」入口，支持 `yolo` → `ultralytics-yolo` 官方别名平滑升级，统一默认自建仓库前缀为 `yoao/` 并更新宿主机 CLI 自建镜像说明；宿主机部署器（`plugin-deployer-runner.py`）新增国内 PyPI/uv 索引源自动探测（兼容 `--require-hashes` 校验）。
 - 个人版工作台快捷键默认不再将单键 `E` 绑定为任务完成（保留按钮触发，避免沿用团队版提交质检肌肉记忆误完成），同时保留 Mask 橡皮 `E` 与视频 `E` 行为、在个人版速查表隐藏团队审核与提交质检条目，并为工作台工具栏按有效字符模式绑定补充 `aria-keyshortcuts` 无障碍声明。
@@ -355,6 +358,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 修复推理容器的模型资产已获审批，项目管理员仍被提示等待审批、无法启动实例的问题。
 - 修复 Windows 个人桌面版自包含整包无法零参数离线拉起及静默卸载挂起的问题：补齐随包 PostgreSQL 16 `share` 目录与构筑期 `initdb` 校验、CI `TrackEval` 子模块检出、随包 `yoao_native` 编译与孤立 Python 路径映射（`yoao_runtime_app.pth`）、Windows 运行时 `YOAO_LIBVIPS_DIR` 加载与 `os.add_dll_directory` 句柄保活、`GarnetServer.exe` 子目录探测、`pg_ctl` 管道句柄防卡死与重启保留 `desktop.env` 凭据键；将 Windows 默认应用数据目录对齐至 `%LOCALAPPDATA%\YOAO Personal`；在普通桌面用户（Medium IL）无权创建 WindowStation 时改在当前站创建隔离私有桌面并按需授权 `S-1-9-1498366287-1` 只读执行权限；为 NSIS 卸载确认框补充 `/SD IDNO` 以确保静默卸载默认保留用户数据与授权原图。
 - 修复个人桌面版前端未在挂载前完成 `yoao-asset://` 桌面资产能力握手、TIFF 回退 Worker 缺少授权同步与迟到能力重同步、3D 点云清单元数据未校验桌面 `yoao-asset://` LOD 路径，以及已具备八叉树 LOD 时仍经 Python API 预取完整原始点云文件的问题，并将测试用资产夹具参数严格限定在未打包 `--smoke-check` 模式。
 - 修复 Windows 个人桌面版非管理员标准用户在只读运行时目录（通过有序原始 ACE 核验已具备 `ALL APPLICATION PACKAGES` 目录及继承读取执行权限且无拒绝或条件项）或无权创建 WindowStation 的会话中启动 AppContainer 格式适配器沙箱失败的问题，同时在交互式会话下严格禁止回退继承宿主桌面。
