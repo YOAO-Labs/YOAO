@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一 — 执行台账
 
-- Plan: [1797924354_plugin-simplification-and-marketplace-unification.md](../../1797924354_plugin-simplification-and-marketplace-unification.md)
+- Plan: [1797924354_plugin-simplification-and-marketplace-unification.md](../../archive/1797924354_plugin-simplification-and-marketplace-unification.md)
 - Main repo base: `41d31bf62` (`ui/plugin-opt`, migration head `bo0574`)
 - Sibling repo bases:
   - `third-party/Plugin-SDK`: `main` `534abb5` (working branch `feat/format-adapter-sdk` was at `5217b26` for superseded HTTP scaffold; W1a replaces with `yoao-format-adapter/stdio-v1`)
@@ -382,12 +382,12 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
 ### Documentation Closure & Plan Archival
 
 - Archived superseded plan to [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md) and updated all Markdown references.
-- Appended `## Outcome` to [1797924354_plugin-simplification-and-marketplace-unification.md](../../1797924354_plugin-simplification-and-marketplace-unification.md) and [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md).
+- Appended `## Outcome` to [1797924354_plugin-simplification-and-marketplace-unification.md](../../archive/1797924354_plugin-simplification-and-marketplace-unification.md) and [archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md](../../archive/1797909341_plugin-marketplace-and-format-adapter-optimization.md).
 - Confirmed all 4 repositories clean (`ui/plugin-opt`, `Plugin-SDK`, `YOAO-Plugins`, `YOAO-Docs`), temporary `/tmp/yoao-w*` artifacts cleaned, and all live services/browser sessions retired.
 
 ## 复审与验收更正
 
-**撤回上轮 W3 个人版本机交接和 W5 联合验收通过的结论。** 上文的 `PASS` 和归档说明仅记录当时执行过的场景。静态复审范围为 `ui/plugin-opt` 的 `41d31bf62..3f247faf5` 及关联仓库。复审没有重新运行应用、发布制品或验证外部服务。4 组 P0 和 10 组 P1 均待[主计划](../../1797924354_plugin-simplification-and-marketplace-unification.md)按生产入口复验，不恢复原市场计划的旧协议。
+**撤回上轮 W3 个人版本机交接和 W5 联合验收通过的结论。** 上文的 `PASS` 和归档说明仅记录当时执行过的场景。静态复审范围为 `ui/plugin-opt` 的 `41d31bf62..3f247faf5` 及关联仓库。复审没有重新运行应用、发布制品或验证外部服务。4 组 P0 和 10 组 P1 均待[主计划](../../archive/1797924354_plugin-simplification-and-marketplace-unification.md)按生产入口复验，不恢复原市场计划的旧协议。
 
 ### 原交付基线
 
@@ -629,3 +629,161 @@ Recorded from the same checkout & isolated worktree baseline (`PR-04a` / `PR-04b
 - **W3 对照门禁（全部通过）**：个人用户打开管理员设置 **0** 次、使用终端 **0** 次、手工绑定项目 **0** 次、配置插件密钥 **0** 次、重复下载已缓存制品 **0** 次、依赖 Docker/SSH/远端节点 **0** 次。
 - **清理核实**：已关闭 `agent-browser --session w3-personal-verify`、回收全部隔离进程与 `/tmp/yoao-w3-personal` 目录，确认 `:15449/:16389/:19019/:19029/:18019/:18029/:13019/:18240-18248` 全部空闲且零残留进程；脱敏截图与状态摘要留存于会话 scratch 目录。
 - **平台边界**：本交接仅覆盖 **Linux x86_64**（RapidOCR CPU 与 Ultralytics RTX 4060 CUDA 无 Docker 路径）；Windows x64、macOS Apple Silicon (MPS)、桌面封装以及未验证的外部 CI / Compose / 第三方 IM / W4 跨机训练回传仍按各自计划独立验收，不以本次结果替代。
+
+## W2–W5 生产/LAN Compose、发布源与官方训练器综合补验
+
+2026-12-29，Linux x86_64（`tyjt-Dell` / `172.26.1.17`，NVIDIA GeForce RTX 4060 Laptop GPU），主仓 `dev` 基线 `5d46aaa25`（单头迁移 `0004`），正式发布源 `yoao-sdk==0.21.0`（PyPI）、`yoao-plugin-sdk==0.2.0`（PyPI）与 `YOAO-Labs/YOAO-Plugins@e8259e41b25a3e7fcf946d9971ad0626284908f9`。所有验证均在一次性隔离 Docker 网络/容器/卷/目录与独立端口上执行，未触碰既有宿主容器或工作库，结束后逐批彻底回收。
+
+### 1. 静态、契约、旧配置清退与发布源空缓存矩阵
+
+- **契约与脚本复核**：`pnpm openapi:check` PASS、`pnpm --filter web typecheck` PASS、`pnpm --filter web lint:css-tokens` PASS、`packages/python-sdk/tests/test_openapi_contract.py` **15/15**、`scripts/tests/{test_yoao_init,test_grant_sql,test_compose_mail}.py` **72 passed + 45 subtests passed**；核对 `docker-compose*.yml`、`infra/compose/` 与 `.env.example` 中零旧插件密钥/白名单/别名/旧协议残留。
+- **发布源空缓存开发者旅程（`yoao-sdk[protocol]==0.21.0`、`yoao-plugin-sdk[inference]==0.2.0`）**：
+  - 空 `UV_CACHE_DIR`、零 `PYTHONPATH` 耗时 `2.39s` 从 PyPI 拉装并确认仅从隔离 venv `site-packages` 加载。
+  - `yoao-plugin init --type format_adapter --example` + `validate` + `format check` 通过（`passed=true, round_trip=true`，单份 `manifest.json` `yoao-format-adapter/stdio-v1`，零 `yoao-plugin.json`）。
+  - `yoao-plugin init --type inference --example` + `validate` + `serve` 验证零平台鉴权中间件：非回环 `0.0.0.0` 无令牌 fail-closed（`rc=1`）、非受监督回环 fail-closed（`rc=1`）、受监督回环 `GET /setup` `200`、启用 `YOAO_PLUGIN_TOKEN_FILE` 后缺/错令牌 `403`、正确令牌 `200` 且重启复用同一令牌文件 `200`。
+- **官方六推理插件空缓存源码矩阵（`YOAO-Plugins@e8259e41`）**：
+  - `validate-catalog.py --check` 通过（`13 validated plugins`）；6 个推理插件 `yoao-plugin validate` **6/6** 通过（均版本 `1.0.0`，零 `yoao-plugin.json`）；空缓存 `uv sync --locked --no-dev` **6/6** 通过（`rapidocr` cpu `5.63s`/Py3.13、`ultralytics-yolo` `72.51s`/Py3.13、`libreyolo` `6.82s`/Py3.13、`onnxtools` `200.34s`/Py3.13、`sam3` `93.46s`/Py3.12、`grounded-sam2` `169.23s`/Py3.10），均核实从各自 venv `site-packages` 加载 `yoao==0.21.0` 与 `yoao-plugin-sdk==0.2.0`。
+
+### 2. 生产 Docker Compose 全栈实测（W2-K / W2-D / W1b）
+
+重建 `infra/docker/Dockerfile.api`、`apps/inference/Dockerfile`、`infra/docker/Dockerfile.web` 生产镜像，基于 `docker-compose.yml` + `docker-compose.prod.yml` + `infra/compose/docker-compose.inference.yml` 独立运行：
+
+- **零手工初始化与最小权限 PostgreSQL**：`yoao-init.py init --mode compose` 输出 `manual_internal_keys_required: 0`；Alembic `0004` + 19 组受限角色授权 + `pg-ordinary-runtime-verify.sql` 通过；原子持久化 `0o600` `data/keys/master.key`（`sha256_prefix=9b12b21ca291ec70`）。
+- **容器 UID / 挂载 / 凭据隔离与跨职责拒绝**：6 个核心容器逐项核验——`inference`（UID `10008`）仅可读 `inference.key`；`celery-worker` 仅可读 `schedule.cap` + `notification.key`；`celery-worker-cpu` 仅可读 `channel.cap`；`celery-worker-export` 与 `celery-beat` 零插件凭据可读；全部容器零 `docker.sock`，全部 Worker 零 `plugin_control_state`。普通 Worker 持 `schedule.cap` 调用 `POST .../runners/claim` 返回 `403`，宿主 `deployer-runner.cap` 心跳与领取返回 `200`。
+- **独立 Inference 消费、HKDF 分域与容器销毁重建持久性**：连接 PyPI `yoao-plugin-sdk==0.2.0` 局域网插件（`auth_required` → `auth_failed` → `ready`），独立 `aap-inference` 读取加密凭据完成健康检查与真实 `predict-test`（`count=1`）；核验 5 个 HKDF 独立域且跨域解密返回 `DENIED_INVALID_TOKEN`；销毁并重建全部 7 个应用容器后 `master.key` 摘要不变、无部署 Runner 下独立 `celery-worker` 重启前后均可经 `/run/yoao/notification/notification.key` 解密持久化 `feishu_dm` 凭据（`app_id=cli_prod_compose_001`）、重建后独立 `aap-inference` 再次 `health` `200` 与 `predict-test` `count=1`。
+- **整机备份恢复与错钥 fail-closed**：`yoao-init.py backup` → 空环境 `restore` 核对 `restored_master_key_matches=true`；注入错误 `YOAO_MASTER_KEY` fail-closed（`rc=1`）且原 `master.key` 未被改写；独立 `agent-browser` 登录生产 Nginx `/plugins` 页面无报错（`page_errors=""`）。
+
+### 3. LAN 生产 Compose（W2-K）与存量离线切换（W2-U）实测
+
+- 基于 `docker-compose.lan-prod.yml` 执行 `migrate` profile + 受限 PG 授权 + 零手工插件密钥启动（`0o600` `master.key` `sha256_prefix=6504b29d5c10983b`），5 个 LAN 容器权限与挂载审计全部通过。
+- **W2-U 混合存量离线切换**：预置可转换推理服务 `w2u-convertible-svc`、缺旧密钥推理服务 `w2u-missing-key-svc` 与旧加密 `feishu_dm` 通知渠道；执行 `yoao-init.py w2-cutover`：第 1 轮成功迁移 1 条推理 + 1 条通知并逐项回读验证、将缺钥项标为 `disconnected`/`needs_reauth`；第 2 轮幂等重入（`migrated=0, already_migrated=1`）。
+- 切换后真实 API `/api/v1/admin/ml-integrations/plugins/installations` 与 `/api/v1/admin/notification-channels` 均返回 `200`（零 5xx），LAN Web `/plugins?tab=governance` 浏览器加载无报错；迁移后的 `feishu_dm` 在独立 `celery-worker` 销毁重建前后均可解密回读；切换前 `pg_dump` 独立还原至空库核对原密文逐字节一致。
+
+### 4. W2-D 受管容器 / 离线交付包 / 局域网严格策略、W2-U 失活重授权预测与 W3a 多角色全链路实测（Slice A）
+
+在独立生产 Compose + 宿主 `plugin-deployer-runner.py --transport http`（`deployer-runner.cap`）上构建并推送基于 PyPI `yoao-sdk==0.21.0` + `yoao-plugin-sdk==0.2.0` 的测试推理 OCI 镜像（`172.26.1.23:5050/aap/w5-sdk-det@sha256:e2ae36fb...`），完成 9 步端到端核验：
+
+- **受管容器部署与 P1-10 服务端冻结范围**：部署作业 `1b3b2a49-8943-47da-9c00-71b38d863385`（`3.04s`）激活容器 `d67ecc2f-9ec8-4b3b-9ffd-1ed5a6efb65b`（仅含 `YOAO_PLUGIN_TOKEN_FILE`，零旧别名）；浏览器清除 `sessionStorage`、关闭重开并切至 `Proj B`，服务端按冻结 `target_project_ids=[Proj A, Proj C]` 在 `Proj C` 被显式禁用后仅启用 `Proj A`、跳过 `Proj C`（`该项目已显式禁用此服务，不会自动覆盖`）、不触碰 `Proj B`；核验未批准资产 `409` 阻断 → `PUT .../assets` 批准 → Celery `ml.cpu` → 独立 `aap-inference` 真实预标注（`2.62s`，`Proj A` 落库预测，`Proj B`/`Proj C` 派发返回 `404`）。
+- **离线交付包导出、核验、`docker load` 启动与真实预测**：导出作业 `c8aa5eb9-fc3e-4c74-b9ee-4e058dc9690c` 生成 `yoao-offline-w5-sdk-det-container-amd64.tar.gz`（`68,209,123 B`，`sha256_prefix=33fbdcadd2ce50c0`），经 `verify_offline_bundle_tar_gz_path` 核验 `contains_platform_secrets=false`；解包执行 `docker load` 启动独立容器并接入预测（`predict-test count=1`）。
+- **局域网直连、停用重连、去重、严格模式与 W2-U 重授权预测**：同址重复登记返回去重后数据库活跃记录严格为 `1`；停用后派发阻断 `404`、`POST .../activate` 重连后再派发成功；`PLUGIN_SECURITY_PROFILE=strict` 下匿名接入拒收 `422`、非可信网段拒收 `422`、配置 `TRUSTED_INTERNAL_NETWORKS=172.26.1.17/32` 后探测 `ready`；对 `needs_reauth` 行核验列表 `200`、派发阻断 `404`，经 `PUT .../credentials`（`200`）+ 重连后真实 `predict-test` 返回 `count=1`。
+- **W3a 多角色浏览器、抽屉 Escape、外部断开与 P1-09 跨重启卸载**：
+  - `super_admin` 浏览器打开 `/plugins` 点击「详情」展开右侧 2 标签抽屉（`概览`/`配置`，截图已通过设计门禁审阅，零嵌套卡片），按 `Escape` 正常关闭且 `page_errors=""`。
+  - `project_admin` `manageable-projects` 仅含自有 `Proj A`（不含 `Proj B`）；`member` `manageable-projects` 返回 `403`，`/plugins` 零管理员部署/连接按钮（`member_has_admin_btn=false`），已授权 `Proj A` 预测回读 `200`、未授权 `Proj B` 派发阻断 `404`；三角色浏览器均 `page_errors=""`。
+  - 外部服务断开（`202`）后对端局域网进程 `/health` 仍返回 `200`；受管实例卸载（`202`，`job=ebc61898-fb7a-4bfa-8b2f-d74224b999d7`）途中停止 Runner 并重启生产 `api` 容器，作业恢复至 `succeeded`，后续派发返回 `404`，历史 `3` 条预测仍可读，受管 Docker 容器已彻底移除。
+
+### 5. W3b 官方 `yoao.trainer.ultralytics-yolo`（RTX 4060 CUDA 零 Docker）完整训练/预览/热换包实测（Slice B）
+
+基于 `YOAO-Plugins@e8259e41` 原始 `plugins/trainer/ultralytics-yolo`（`uv sync --locked --no-dev --extra runtime` 安装 `yoao-plugin-sdk==0.2.0`、`torch==2.14.1+cu132` CUDA、`ultralytics==8.4.183`，受控权重 `yolov8n.pt` SHA-256 `f59b3d833e2ff32e...` + `models/assets.json`），在零 Docker 隔离原生环境 + 受限 PG 角色完成：
+
+- **自动发现与旧入口拒绝**：`POST /admin/trainer-plugins` 返回 `405`；`POST /admin/training/nodes/provision`（`install_mode=local`）自动拉起 RTX 4060 GPU 训练槽位与 CPU 预览槽位，无需手工配置环境变量或密钥，自动发现 `yoao.trainer.ultralytics-yolo`（初始 `package_digest=38e642ad8ed8a387...`）。
+- **试训与去重**：试训 `7de77eb6-f8ea-4608-9f25-f84c2bd86a88` 成功（`status=succeeded`，自动启用 `revision=3`）；同 `(plugin_id, resource_id, digest)` 重复提交去重通过。
+- **真实数据增强预览（W2-K `preview` 租约分域）**：6 张带真实 `vehicle` 标注图冻结数据集 `7213abba-c7ef-4f0e-924b-8fd5bfe88136`（`ready`）→ 预览 `fc2c4249-8981-43c0-ac1b-7e754549696d` 成功并回读真实 PNG（`6,661 B`）。
+- **真实 RTX 4060 正式训练与产物回读（W2-K `training` 租约分域）**：主动发起正式训练 `372a3478-7699-4b9a-8c20-a973820f374d`（`6.09s` 完成 `succeeded`），生成 `best.pt`、`checkpoint-0001.pt`、`metrics.json` 等 9 份产物并真实预签名下载回读 `metrics.json`（`2,198 B`）。
+- **P1-12 执行中热换包重试与撤销**：未重启执行器直接修改包内 `export_requirements.py`，心跳实时捕获新摘要 `a7414132e07ba390...`；按新摘要重跑试训 `bf64e774-1a25-459b-9778-892c5c5efa9c` 成功并将 `approved_artifact` 更新至新摘要；`disable` 后无需重启执行器立即阻断新训练发起（`422`）；`revoke` 节点后返回 `200` 且残留执行器进程为 **0**。
+
+### 6. 本轮暴露的真实工程缺口与诚实未验证边界
+
+1. **W1a 生产 Docker Compose 三处工程缺口**（主机零 Docker 50 图 >32 MiB 已于前序台账闭环，但生产 Compose 尚未打通）：
+   - `infra/docker/Dockerfile.api` 未打包 `official_format_adapters/labelme-json`，容器内 `/app` 布局查找官方适配器源码返回 `503`；
+   - `docker-compose.prod.yml` 与 `docker-compose.lan-prod.yml` 未在 `api` 与 `celery-worker`/`celery-worker-export` 间挂载共享只读 `FORMAT_ADAPTER_ARTIFACTS_DIR`；
+   - 默认容器 seccomp/AppArmor 策略下 `unshare -Urn` 与 `bwrap` 均返回 `Operation not permitted`，容器内 `probe_isolation_environment()` 返回 `unavailable`。
+2. **已发布 `yoao-plugin-sdk==0.2.0` 两处真实缺陷**（位于外部 `Plugin-SDK` 仓，本轮未改外部仓）：
+   - `yoao-plugin init --type inference --example` 生成模板遗漏 `DetectionConfig.plugin_identity`，导致 `POST /connect/inspect` 返回 `incompatible: plugin_identity is missing or invalid`；
+   - `create_detection_app` 在受管 CPU 模式（设置 `expected_registry_id`）下返回的 `/setup` 中 `runtime_info` 为空 `{}`（遗漏 `device: "cpu"`），导致受管容器激活阶段触发 `409 plugin_endpoint_mismatch`（本轮 Slice A 仅在测试插件内临时补齐 `runtime_info.device` 以完成平台侧后续验收）。
+3. **其余未关闭的跨环境 / 制品边界**：
+   - W2-D：官方 `YOAO-Plugins@e8259e41` 尚未在公开 OCI 仓库（如 GHCR）发布六插件容器镜像，且局域网地址对照需第二台独立物理机补齐；
+   - W3a：本轮 `DELETE /api/v1/admin/plugins/custom-catalog/{catalog_id}` 在实测脚本中因响应键名未解析出 `catalog_id` 未实际发出删除请求（单测已覆盖）；
+   - W3b：官方训练器受管容器镜像路径尚未在 Live 中与零 Docker 本机包并行复验；
+   - W4：当前单机环境缺少第二台经授权的可破坏性测试物理机，跨机训练产物回传与实体物理断网/休眠恢复仍记为未验证边界。
+4. **环境清理核实**：全部临时 Docker 容器、卷、网络、临时测试镜像（`yoao-api:w5-verify`、`aap-inference:w5-verify`、`yoao-web:w5-verify`、`registry:2`）、`/tmp/yoao-w5-*` 与 `agent-browser` 会话均已彻底回收，既有宿主服务零受影响；脱敏 JSON 回执与抽屉截图保留于本次会话 scratch 目录。
+
+---
+
+## W1a 生产 Compose 与 Plugin-SDK 两处缺陷修复复验
+
+2026-12-29，Linux x86_64（`172.26.1.17`），主仓 `dev` 基线 `52d084587`、外部 `third-party/Plugin-SDK` 基线 `f7f8523`、`third-party/YOAO-Plugins` 基线 `e8259e4`。
+
+### 1. 改动范围
+
+- **主仓 W1a 生产 Compose 三处缺口闭合**：
+  1. **官方格式插件改为远端拉取官方插件仓库（不冗余入主仓）**：在 `apps/api/app/services/plugin_catalog_sync.py` 新增 `download_official_format_adapter_tree`，在 `apps/api/app/services/format_adapter_artifacts.py` 新增 `acquire_official_format_adapter_source`（优先命中显式本地目录覆写/开发环境，否则复用 `PLUGIN_OFFICIAL_CATALOG_REPO` 与 `codeload.github.com` tar.gz 安全归档拉取 `plugins/format-adapter/<slug>`，自动支持未来新增官方格式插件并跳过 `test/`），并在 `apps/api/app/api/v1/format_adapter_plugins.py` 的 `enable_official_format_adapter` 接入，持久化记录 `source_origin`（含 `repo`/`ref`/`commit_sha`/`repo_path`）。
+  2. **独立共享不可变制品卷**：在 `docker-compose.prod.yml` 与 `docker-compose.lan-prod.yml` 新增命名卷 `format_adapter_artifacts` 及 `FORMAT_ADAPTER_ARTIFACTS_DIR=/var/lib/yoao/format-adapter-artifacts`，仅向 `api` 读写挂载、仅向 `celery-worker`（`media` 队列导入）与 `celery-worker-export`（`export` 队列导出）只读挂载（`:ro`）；其余服务在 `*private-env` 清空该环境变量且不挂载；`plugin_control_state` 保持严格仅 `api` 可见；`format_adapter_artifacts_root()` 在目录已存在时不再调用 `mkdir` 避免只读挂载报错。
+  3. **生产容器最小权限隔离执行**：在 `docker-compose.prod.yml` 与 `docker-compose.lan-prod.yml` 仅对 `api`、`celery-worker`、`celery-worker-export` 声明 `security_opt: [seccomp:unconfined, apparmor:unconfined]`（零 `privileged: true`、零 `CAP_SYS_ADMIN`、零 `docker.sock`）；同时修复 `apps/api/app/services/mask_formats/stdio_runner.py` 两处容器运行问题（`_bwrap_base_args` 只读绑定 `/etc/ld.so.cache` 以加载 `/usr/local/bin/python3` 共享库；`_probe_bwrap` 在 Docker masked `/proc` 下自动回退 `include_proc=False` 同时保留 `--unshare-all --die-with-parent --new-session` 与只读 `/plugin` / `/work/input` 沙箱边界）。
+- **外部 `third-party/Plugin-SDK` 两处缺陷修复**：
+  1. `packages/python/src/yoao_plugin_sdk/inference/_scaffold.py` + `cli.py`：`yoao-plugin init --type inference --example` 与 `manifest.json` 同步注入 `PLUGIN_IDENTITY = {"plugin_id": ..., "version": ...}`、`expected_registry_id=os.environ.get("YOAO_PLUGIN_REGISTRY_ID") or None`、`supported_inputs=["full_image", "crop"]` 与 `if __name__ == "__main__": main()`。
+  2. `packages/python/src/yoao_plugin_sdk/inference/authoring/app.py`：`create_detection_app` 在受管模式（设置 `expected_registry_id`）及非绑定模式下均默认输出 `runtime_info = {"device": "cpu"|"cuda", "runtime_versions": ...}`，并与显式 `config.runtime_info()` 合并，不再返回空 `{}`。
+
+### 2. 单元测试与契约门禁
+
+- `third-party/Plugin-SDK`：Python pytest **436/436 passed**（含新增脚手架直接/受管 CPU `/setup` 与 `test_managed_setup_always_exposes_runtime_info_device` 回归用例）；JS `node --test packages/js/test/sdk.test.mjs` **11/11 passed**。
+- `YOAO`：`scripts/tests/test_compose_mail.py` **18 passed, 42 subtests passed**（含 `test_format_adapter_artifacts_and_sandbox_isolation_are_scoped_to_consumers`）；`scripts/tests/{test_yoao_init,test_grant_sql}.py` **55 passed, 5 subtests passed**；`apps/api/tests/test_format_adapter_stdio.py` 非 DB 用例 **9 passed, 2 skipped**（含远端归档拉取 + `bwrap` 容器回退）；`pnpm openapi:check` PASS；`packages/python-sdk/tests/test_openapi_contract.py` **15/15 passed**；`node scripts/checks/check-doc-version-prefix.mjs` PASS；两仓 `git diff --check` 均通过。
+- **跨仓真实校验（YOAO 真实观测校验器 × 修复后 `Plugin-SDK` 脚手架）**：`derive_direct_plugin_observation`（直接连接）与 `verify_endpoint_observation`（受管 CPU `YOAO_PLUGIN_REGISTRY_ID`）均一次性通过（`custom.inference.sdk-e2e-demo`, `device="cpu"`）。
+
+### 3. 生产 Compose W1a 与 `172.26.1.17` 局域网直连实测
+
+重建生产镜像 `yoao-api:w1a-verify`（零主仓内置 `labelme-json`），基于真实 `docker-compose.yml` + `docker-compose.prod.yml` 启动隔离栈 `yoao-w1a-prod-live`（`postgres`、`redis`、`rustfs`、`api`、`celery-worker`、`celery-worker-export`，专用 `yoao_export_execution` 角色）：
+
+- **容器隔离探测与只读边界**：`GET /api/v1/admin/format-adapters/environment` 返回 `official_backend="official_unshare_net"`、`official_network_isolated=true`、`third_party_backend="third_party_bwrap"`、`third_party_available=true`；在 `celery-worker` 与 `celery-worker-export` 内写入 `/var/lib/yoao/format-adapter-artifacts` 返回 `Read-only file system`，`/var/lib/yoao/control/plugin-deployer` 不存在。
+- **官方 `yoao.format.labelme-json` 远端 1-click 启用**：`POST /api/v1/admin/format-adapters/official/yoao.format.labelme-json/enable` 直接从 `YOAO-Labs/YOAO-Plugins@e8259e41b25a3e7fcf946d9971ad0626284908f9` 拉取并固化到 `format_adapter_artifacts`（`source="remote"`），双 Worker 立即只读可见。
+- **50 图 >32 MiB LabelMe 流式导入导出**：
+  - 构造 **33.07 MiB**（50 张图）LabelMe JSON 数组，经 `api` `unshare -Urn` 预检通过（`plan_digest=cbb79a99...`），由 `celery-worker` 执行提交 **50/50** 任务标注全部 `committed`（`failed_count=0`）；
+  - 经 `celery-worker-export` 执行 `targets=labelme-json`（`include_images=true`）导出 ZIP，校验包含完整 **50 份 `img_XXX.json` + 50 份 `img_XXX.png`**。
+- **第三方 Python stdio 插件 `bwrap` 沙箱执行与断网实证**：上传安装 `acme-bwrap-probe.zip` 并在 `celery-worker-export` 内以 `bwrap` 执行导出，容器内实测结果 `{"task_count": 50, "ext_blocked": true, "lan_blocked": true}`（公网 `1.1.1.1:80` 与宿主机局域网 `172.26.1.17:18197` 均被 `bwrap --unshare-all` 阻断）；旧 HTTP 路由 `/register`、`/probe` 返回 `404`/`405`；执行完成后 `api` 与双 Worker 残留格式进程均为 **0**。
+- **`172.26.1.17` 局域网直连对照（修复后 `Plugin-SDK` 脚手架，零手工补丁）**：启动 `yoao-plugin init --type inference --example` 生成的服务监听 `http://172.26.1.17:18197`，从生产 Compose `api` 容器实测 `POST /api/v1/admin/ml-integrations/connect/inspect`：`auth_required` → 错令牌 `auth_failed` → 正确令牌 `ready`（`9 ms`，`plugin_id="custom.inference.lan-plugin"`，`device="cpu"`），且容器内直连 `http://172.26.1.17:18197/predict` 实测检出 2 个色块目标（`[0, 1]`）。
+- **政策明确与清理核实**：确认官方插件不提供公开预构建 OCI 镜像（由用户自构建并选择自托管镜像位置）；全部临时容器、卷、网络、镜像 `yoao-api:w1a-verify` 与 `/tmp/yoao-w1a-prod-live` 均已彻底清除并核对为空。
+
+---
+
+## W3a/W3b/W4 双物理机补验与 Plugin-SDK 0.2.1 发版记录
+
+2026-12-29，双物理机局域网实测：控制面本机 `tyjt-Dell`（`172.26.1.17`，NVIDIA GeForce RTX 4060 Laptop GPU）↔ 远端物理机 `工作站2` `hehao-Precision-7920-Tower`（`hehao@172.26.1.23`，双 NVIDIA GeForce RTX 3090，自托管镜像仓 `172.26.1.23:5050`）。主仓 `dev` 基线 `52d084587`，`Plugin-SDK/main` 合入提交 `48aaaaa2531d8b9122c85671cbdca43525c2b4fa`（`YOAO-Labs/Plugin-SDK#16`）。
+
+### 1. 实测新捕获并修复的两处主仓生产缺陷
+
+1. **容器模式正式训练退出核验死锁**（`apps/training-executor/training_executor/worker.py`、`apps/training-executor/tests/test_gpu_training_handoff.py`）：
+   - `verify_training_exit_proof` 误调了 `ContainerRuntimePort` 上不存在的 `container_runtime.inspect(...)` 及 `inspection.running`（真实契约为 `inspect_container(container_id=... / name=...)` 与 `inspection.state.running`），导致所有容器模式正式训练在容器退出后恒落入 `container_inspect_failed` 并永久卡在 `LeaseRetainedError` 租约重试循环中无法上传产物或结束尝试。
+   - 修复为按真实 `ContainerRuntimePort` 契约调用 `inspect_container`，并将 `test_gpu_training_handoff.py` 假替身对齐为真实 `ContainerInspection` / `ContainerStateInfo` 契约（`apps/training-executor/tests/{test_gpu_training_handoff,test_trainer_trial_execution}.py` **12/12 passed**）。
+2. **既有远端节点重复调用 `/pair` 时 `ssh_key_comment` 前缀错配**（`apps/api/app/services/remote_compute_nodes.py`、`apps/api/tests/test_remote_compute_node_pairing.py`）：
+   - 对已存在的 `(ssh_host, ssh_port, ssh_username)` 再次调用 `POST /api/v1/admin/remote-nodes/pair` 时，代码先用新随机 `uuid.uuid4()` 生成 `yoao-node:<new_uuid>:g1`，再由数据库 `ON CONFLICT` 保留原行 `id` 并递增 `key_generation`，导致后续 `re-pair`（使用原 `id` 前缀）无法自动淘汰前一代公钥。
+   - 修复为在生成密钥前先按 `(host, port, user)` 查找既有记录并复用其 `id` 与 `key_generation + 1`，新增回归用例 `test_pair_reuses_existing_endpoint_node_id_and_generation_for_key_comment`（`3/3 passed`）。
+
+### 2. W3a 自定义目录删除 Live（不影响在线服务）
+
+- 在隔离栈（API `:18029` + 隔离 PG16 `:15459` / Redis `:16399` / RustFS `:19039`）通过 `POST /api/v1/admin/plugins/custom-catalog` 登记 `custom.inference.w3a-del-plugin`（`source_type="manual"`, `rev=1`），核验指向的在线推理服务 `http://172.26.1.17:18255` 探测为 `ready`；
+- 错误修订 `expected_revision=2` 删除返回 `409`；
+- 正确修订 `DELETE /api/v1/admin/plugins/custom-catalog/custom.inference.w3a-del-plugin?expected_revision=1` 返回 `200`，从 `GET /api/v1/plugins/custom-catalog` 消失且重复删除返回 `404`；
+- 核对在线推理服务 `http://172.26.1.17:18255` 保持 `HTTP 200` 且再次 `connect/inspect` 仍为 `ready`（`W3A_CUSTOM_CATALOG_DELETE_LIVE_PASSED`）。
+
+### 3. W3b 自托管受管容器训练器镜像 Live（RTX 4060 GPU Docker）
+
+- 基于官方 `YOAO-Plugins@e8259e41` `plugins/trainer/ultralytics-yolo`（`torch==2.14.1+cu132`、`ultralytics==8.4.183`、`fonts-dejavu-core`、`fonts-noto-cjk`、`yoao-trainer/v1`）构建两代真实 GPU 训练器 OCI 镜像并推送至局域网自托管仓库 `172.26.1.23:5050`：
+  - `V1`: `172.26.1.23:5050/yoao/w3b-ultralytics-trainer@sha256:e1c3616e61d04e3b9005b1f0a8d043f2e03288b0ced1a9a73a2ba0453884a2ca`
+  - `V2`: `172.26.1.23:5050/yoao/w3b-ultralytics-trainer@sha256:b4a876b8f64b503b4a468c2c7f6624ce39fa50b0340a40c203ab39b6ea0b6373`
+- 经 `POST /api/v1/admin/training/nodes/provision` 配设本地 Docker 节点 `w3b-docker-node`（`GPU-58863733-f399-e302-3980-de3a0ead6df1` + CPU 预览槽位），执行完整容器训练生命周期：
+  - `V1` 容器试训 `5867dad7-84bc-4a2d-a0ae-a5dfebb4d3dd` 在无网 GPU 容器（`network="none"`）通过并自动启用（`execution_mode="container"`, `rev=30`）；
+  - 6 图 `vehicle` 冻结数据集 `435e5aec-6aa9-419e-b784-5183754e8fa2` → 容器数据增强预览 `45ff61bc-8a94-4406-a8fa-f2c179ff4fff` 成功并回读真实 PNG（`971 B`）；
+  - 容器正式 RTX 4060 GPU 训练 `ec66a945-bcc7-4436-b513-95340ee9439b`（attempt `3c9287eb-ecec-4d5f-a7e1-f420ed54d108`）成功退出、通过 `inspect_container` 核验并回读 `metrics.json`；
+  - 容器镜像换包 `V1 → V2` 重验通过（`artifact` 切换为 `V2` 摘要，`rev=33`）；`disable` 后立即阻断新训练发起（`422`）；`revoke` 节点后零残留训练容器（`W3B_SELFHOSTED_CONTAINER_TRAINER_LIVE_PASSED`）。
+
+### 4. W4 双物理机 SSH 配对、跨机 RTX 3090 训练回传、断线恢复与离线解绑 Live
+
+控制面 `tyjt-Dell`（`172.26.1.17:18029` / RustFS `172.26.1.17:19039`）↔ 远端物理机 `工作站2`（`hehao@172.26.1.23`，RTX 3090 `GPU-0d0ff398-3fa6-778c-8611-a45fbadecabb`），全程先备份 `工作站2` 原有 `~/.ssh/authorized_keys`（`1261 B`）且不触碰其既有服务或仓库工作树：
+
+- **P1-14 真实 SSH 配对、指纹防漂移与重配对代次淘汰**：探测实机主机密钥 `ssh-ed25519 SHA256:re4vINYFRQmA5SbtbpoYulp2bQaOC9hAEsulQRIyCMw`，写入 `restrict,port-forwarding,permitlisten="127.0.0.1:*"` 受限公钥并 `confirm-pair` 成功（`node=a1335e0b-37d6-4212-8a23-6e09dcc08373`）；提交伪造指纹调用 `re-pair` 在覆写前即被拦截（`409 ssh_host_key_mismatch`，原代次与状态未变）；使用真实指纹 `re-pair`（`g12 → g13`）后远端自动淘汰 `g12` 公钥、仅留 `g13`。
+- **P0-01 / P1-13 远端 SSH 训练节点安装与回程选路**：经 `install_mode="ssh"` 在 `工作站2` 安装并拉起双用户态 systemd 执行器单元（RTX 3090 GPU + CPU 预览槽位），双槽位成功向 `172.26.1.17:18029` 心跳上线；先实测验证当存储地址仅含 `127.0.0.1` 时控制面严格拒绝下发回环存储给远端节点（`409`）；配置局域网可达存储 `ML_BACKEND_STORAGE_HOST=172.26.1.17:19039` 后选路收敛为 `mode="direct_url"`（零多余隧道）。
+- **跨物理机 RTX 3090 容器试训、预览与正式训练产物回传**：
+  - 跨机容器试训 `051cabec-89bc-4dd9-a2f6-bd28da290b87` 在 `工作站2` RTX 3090 上通过；
+  - 跨机增强预览 `9fb98777-3204-4e54-97c8-bca99bfb459f` 从 `172.26.1.17:19039` 读取冻结数据集并回传 `1065 B` PNG；
+  - 跨机正式 GPU 训练 `5fbef593-2f2d-403d-b3e0-6b36f739b7e2`（attempt `ae94b802-0aa4-4953-9053-354e177cfcde`，`w4-ws2-node/GPU-0d0ff398-3fa6-778c-8611-a45fbadecabb`）在 `工作站2` RTX 3090 完训并将权重与 `metrics.json` 回传至 `172.26.1.17:19039` 供控制面回读。
+- **断线重连恢复演练**：在 `工作站2` 停止远端 GPU 执行器单元模拟远端离线并提交新训练 `6fc1fac4-ad1a-4822-bd36-fc50fa0a61b1`（保持 `queued`），重启远端执行器单元后自动恢复领取并在 **1 次 attempt** 内完训，无重复执行（注：为保护 `工作站2` 既有服务未执行整机断电/S3 休眠）。
+- **在线解绑与离线解绑清理**：在线 `unpair` 自动撤权 `w4-ws2-node` 并清除 `工作站2` YOAO 公钥（`status="unpaired"`, `remote_cleanup_status="verified"`）；随后再次配对并模拟远端不可认证执行离线 `unpair`，立即撤销本地私钥并持久化 `status="cleanup_pending"`，放回测试公钥后在 `工作站2` 执行平台返回的 `cleanup_command` 并 `mark-cleaned` → `status="unpaired"`，最终核验 `工作站2` `~/.ssh/authorized_keys` 与原始备份 `1261 B` 逐字节一致。
+
+### 5. `Plugin-SDK` `0.2.1` 发版推进与清理核实
+
+- **发版链发布与空缓存复验闭环**：将 `YOAO-Labs/Plugin-SDK` Python 与 JS 版本升级至 `0.2.1`，合入 **PR `YOAO-Labs/Plugin-SDK#16`**（20/20 远端 CI 通过，squash 至 `main` `48aaaaa2531d8b9122c85671cbdca43525c2b4fa`）；`sdk-rollout.yml` `mode=preview`（`https://github.com/YOAO-Labs/YOAO/actions/runs/52475827080`）通过；维护者批准 `mode=publish`（`https://github.com/YOAO-Labs/YOAO/actions/runs/52476136967`，deployment `8925072589`，复用已发布 `yoao-sdk` `0.21.0` `61650006fb194dc6627adb8948883640f3b881db`）后，`Verify SDK releases` 与 `Resolve public locks` 均已 `success`（`Propose updates` 保留独立 PR 审批门禁）。
+- **PyPI/npm `0.2.1` 空缓存开发者复验（`PYPI_AND_NPM_021_EMPTY_CACHE_PASSED`）**：
+  - 在空 `UV_CACHE_DIR`、零 `PYTHONPATH` 独立 venv 中直接从 PyPI 安装 `yoao-sdk[protocol]==0.21.0` 与 `yoao-plugin-sdk[inference]==0.2.1`（1.6s），确认仅从隔离 `site-packages` 加载；
+  - `yoao-plugin init --type format_adapter --example` + `validate` + `format check` 往返通过（`yoao-format-adapter/stdio-v1`）；
+  - `yoao-plugin init --type inference --example` + `validate`（`custom.inference.pypi-v021`）核验：非回环无令牌 fail-closed（`rc=1`）、受监督回环免令牌通过 YOAO 真实 `derive_direct_plugin_observation`（`device="cpu"`）、受管令牌模式（`YOAO_PLUGIN_TOKEN_FILE` + `YOAO_PLUGIN_REGISTRY_ID`）无/错令牌 `403`、正确令牌 `/setup` `200` 且返回完整 `plugin_identity` / `runtime_info.device="cpu"` / `registry_id`、重启复用同一令牌文件 `200`；
+  - 空 npm 缓存安装 `@yoao/plugin-sdk@0.2.1` 成功加载并导出规范契约；随后归档主计划至 `docs/plans/archive/1797924354_plugin-simplification-and-marketplace-unification.md` 并放行下游 `1798084595` PR-U5 准入门禁。
+- **双机清理核实**：已终止隔离 API/Celery 进程并回收 `yoao-w3w4-{pg,redis,rustfs}`、`yoao-w3w4-plugins`、临时训练器本地镜像与 `/tmp/yoao-w3-w4-live`；核对 `工作站2` 临时单元为 `0`、`/tmp/yoao-w4-ws2-*` 为 `0`、临时训练容器为 `0`、`~/.ssh/authorized_keys` 保持 `1261 B` 原样。

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
+import tempfile
 from typing import Any
 
 from app.modules.labeling.format_adapter_contract import (
@@ -52,7 +55,8 @@ def format_adapter_artifacts_root(base_dir: Path | None = None) -> Path:
             root = Path(env_dir)
         else:
             root = plugin_deploy_operations_directory() / "format-adapter-artifacts"
-    root.mkdir(parents=True, exist_ok=True)
+    if not root.is_dir():
+        root.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(root, 0o700)
     except OSError:
@@ -356,14 +360,46 @@ def remove_installed_artifact(
     return True
 
 
-def official_format_adapter_source_dir(plugin_id_or_slug: str) -> Path:
-    slug = OFFICIAL_FORMAT_ADAPTER_SLUGS.get(plugin_id_or_slug.strip())
+def _resolve_official_format_adapter_target(
+    plugin_id_or_slug: str,
+) -> tuple[str, str, str | None, str | None]:
+    """Return ``(slug, repo_path, source_repo, pinned_ref)`` for an official format adapter."""
+    from app.services.plugin_catalog_sync import get_cached_official_plugin_catalog
+
+    cleaned = plugin_id_or_slug.strip()
+    needle = cleaned.lower()
+    snapshot = get_cached_official_plugin_catalog()
+    matches = [
+        item
+        for item in snapshot.items
+        if needle == item.catalog_id.lower()
+        or any(needle == alias.lower() for alias in item.match_plugin_ids)
+    ]
+    catalog_item = matches[0] if len(matches) == 1 else None
+    if (
+        catalog_item is not None
+        and catalog_item.extension_point == "format_adapter"
+        and catalog_item.repo_path.startswith("plugins/format-adapter/")
+    ):
+        slug = catalog_item.repo_path.rsplit("/", 1)[-1]
+        return (
+            slug,
+            catalog_item.repo_path,
+            snapshot.source_repo or None,
+            catalog_item.commit_sha or None,
+        )
+
+    slug = OFFICIAL_FORMAT_ADAPTER_SLUGS.get(cleaned)
     if slug is None:
         raise FormatAdapterArtifactError(
             "official_format_adapter_not_found",
             f"未知的官方格式插件：{plugin_id_or_slug!r}",
             status_code=404,
         )
+    return slug, f"plugins/format-adapter/{slug}", None, None
+
+
+def _find_local_official_format_adapter_dir(slug: str) -> Path | None:
     candidates: list[Path] = []
     env_dir = os.environ.get("YOAO_OFFICIAL_FORMAT_ADAPTERS_DIR", "").strip()
     if env_dir:
@@ -378,8 +414,6 @@ def official_format_adapter_source_dir(plugin_id_or_slug: str) -> Path:
         ]
     )
     resolved_parents = Path(__file__).resolve().parents
-    if len(resolved_parents) > 2:
-        candidates.append(resolved_parents[2] / "official_format_adapters" / slug)
     if len(resolved_parents) > 4:
         repo_root = resolved_parents[4]
         candidates.extend(
@@ -390,7 +424,6 @@ def official_format_adapter_source_dir(plugin_id_or_slug: str) -> Path:
                 / "plugins"
                 / "format-adapter"
                 / slug,
-                repo_root / "apps" / "api" / "official_format_adapters" / slug,
                 repo_root.parent.parent
                 / "YOAO-plugins"
                 / "main"
@@ -402,8 +435,85 @@ def official_format_adapter_source_dir(plugin_id_or_slug: str) -> Path:
     for candidate in candidates:
         if (candidate / "manifest.json").is_file():
             return candidate.resolve()
+    return None
+
+
+def official_format_adapter_source_dir(plugin_id_or_slug: str) -> Path:
+    slug, _, _, _ = _resolve_official_format_adapter_target(plugin_id_or_slug)
+    local_dir = _find_local_official_format_adapter_dir(slug)
+    if local_dir is not None:
+        return local_dir
     raise FormatAdapterArtifactError(
         "official_format_adapter_package_unavailable",
         f"当前运行环境未找到官方格式插件 {slug!r} 的本地包，请确认官方插件制品目录可用。",
         status_code=503,
     )
+
+
+@asynccontextmanager
+async def acquire_official_format_adapter_source(
+    plugin_id_or_slug: str,
+) -> AsyncIterator[tuple[Path, dict[str, Any]]]:
+    """Resolve an official format adapter from local override or remote official repo."""
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogSyncError,
+        download_official_format_adapter_tree,
+    )
+
+    slug, repo_path, source_repo, pinned_ref = _resolve_official_format_adapter_target(
+        plugin_id_or_slug
+    )
+    local_dir = _find_local_official_format_adapter_dir(slug)
+    if local_dir is not None:
+        yield (
+            local_dir,
+            {
+                "kind": "official_catalog",
+                "source": "local",
+                "repo_path": repo_path,
+            },
+        )
+        return
+
+    try:
+        (
+            files,
+            owner_repo,
+            resolved_ref,
+            commit_sha,
+        ) = await download_official_format_adapter_tree(
+            repo_path=repo_path,
+            source_repo=source_repo,
+            ref=pinned_ref,
+        )
+    except PluginCatalogSyncError as exc:
+        raise FormatAdapterArtifactError(
+            exc.error_code, exc.message, status_code=exc.status_code
+        ) from None
+
+    with tempfile.TemporaryDirectory(prefix=f"yoao-official-fa-{slug}-") as tmp_str:
+        staged_root = Path(tmp_str).resolve()
+        for rel, (content, mode) in files.items():
+            dst = (staged_root / PurePosixPath(rel)).resolve()
+            if staged_root not in dst.parents:
+                raise FormatAdapterArtifactError(
+                    "bundle_path_traversal",
+                    f"官方格式插件路径越界：{rel!r}",
+                )
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(content)
+            try:
+                os.chmod(dst, mode)
+            except OSError:
+                pass
+        yield (
+            staged_root,
+            {
+                "kind": "official_catalog",
+                "source": "remote",
+                "repo": owner_repo,
+                "ref": resolved_ref,
+                "commit_sha": commit_sha,
+                "repo_path": repo_path,
+            },
+        )

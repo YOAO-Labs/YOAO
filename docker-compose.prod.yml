@@ -150,6 +150,7 @@ x-private-env: &private-env
   LABELING_RUNTIME_VIDEO_WRITER_CONTROL_TOKEN_FILE: ""
   LABELING_RUNTIME_VIDEO_WRITER_MASK_CONTENT_TOKEN_FILE: ""
   PLUGIN_CONTROL_API_URL: ""
+  FORMAT_ADAPTER_ARTIFACTS_DIR: ""
 
 x-jobs-publication-env: &jobs-publication-env
   JOBS_PUBLICATION_DATABASE_URL: ${JOBS_PUBLICATION_DATABASE_URL:-}
@@ -257,6 +258,7 @@ services:
       YOAO_SUPERVISOR_SERVICE: api
       YOAO_INFERENCE_KEY_UID: "10008"
       PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao/control/plugin-deployer
+      FORMAT_ADAPTER_ARTIFACTS_DIR: /var/lib/yoao/format-adapter-artifacts
       PLUGIN_SECURITY_PROFILE: ${PLUGIN_SECURITY_PROFILE:-default}
       TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
       ML_BACKEND_OPERATIONS_DIR: /var/lib/yoao/control/backend-manager
@@ -267,6 +269,7 @@ services:
       - ${YOAO_DATA_DIR:-./data}/keys:/var/lib/yoao/keys
       - ${YOAO_DATA_DIR:-./data}/capabilities/deployer:/var/lib/yoao/capabilities/deployer
       - plugin_control_state:/var/lib/yoao/control/plugin-deployer
+      - format_adapter_artifacts:/var/lib/yoao/format-adapter-artifacts
       - plugin_schedule:/var/lib/yoao/capabilities/schedule
       - plugin_channel:/var/lib/yoao/capabilities/channel
       - plugin_notification:/var/lib/yoao/capabilities/notification
@@ -351,6 +354,9 @@ services:
           create_host_path: false
     ports:
       - "${PROXY_BIND_HOST:-127.0.0.1}:8080:8000"
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -421,10 +427,15 @@ services:
       PLUGIN_CONTROL_API_URL: http://api:8000
       YOAO_SCHEDULE_CAP_FILE: /run/yoao/schedule/schedule.cap
       YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
+      FORMAT_ADAPTER_ARTIFACTS_DIR: /var/lib/yoao/format-adapter-artifacts
     volumes:
       - *worker-source
+      - format_adapter_artifacts:/var/lib/yoao/format-adapter-artifacts:ro
       - plugin_schedule:/run/yoao/schedule:ro
       - plugin_notification:/run/yoao/notification:ro
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
 
   celery-worker-image-pyramid:
     env_file:
@@ -512,8 +523,13 @@ services:
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
       DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
+      FORMAT_ADAPTER_ARTIFACTS_DIR: /var/lib/yoao/format-adapter-artifacts
     volumes:
       - *worker-source
+      - format_adapter_artifacts:/var/lib/yoao/format-adapter-artifacts:ro
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
 
   celery-worker-jobs-recovery:
     environment:
@@ -548,6 +564,7 @@ services:
 
 volumes:
   plugin_control_state:
+  format_adapter_artifacts:
   plugin_schedule:
   plugin_channel:
   plugin_notification:

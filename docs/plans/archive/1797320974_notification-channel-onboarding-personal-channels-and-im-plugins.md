@@ -1,6 +1,6 @@
 # 通知渠道插件安装优化、个人免部署通道与钉钉/微信插件实施计划
 
-> Status: done (archived; P2 通知容器托管部署与 P3 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 已由 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) W1b / W2-D 删除替代，剩余真实供应商投递实测归口 W1b)
+> Status: done (archived; P2 通知容器托管部署与 P3 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 已由 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) W1b / W2-D 删除替代，剩余真实供应商投递实测归口 W1b)
 > Release milestone: Not yet determined
 > Scope note: 本计划跨越主仓（`apps/api`、`apps/web`、`scripts/ops`、`packages/python-sdk`）与官方插件仓（`YOAO-Labs/YOAO-Plugins`），按 4 个可独立验收的阶段推进，先止痛交互与白名单缺口，再落地组织级一键托管部署与个人免部署通道，最后补齐官方钉钉与企业微信/微信通知插件。
 
@@ -282,4 +282,4 @@ flowchart LR
 - **组织托管容器一键部署（P2）**：`yoao-extension-manifest/v1` 新增抗 ReDoS `config_schema` 校验；`plugin_deploy_operations.py`、`admin_plugin_deployments.py` 与 `scripts/ops/plugin-deployer-runner.py` 支持 `deploy/start/stop/retire_notification_channel_container`，实现 `encrypted_secrets` 单次认领即擦除、宿主机 `0400` 只读密钥文件挂载、`--read-only --cap-drop ALL --user 1000:1000` 非 root 运行及失败自动清理；前端新增 `NotificationChannelDeployModal`。
 - **个人免部署通知通道（P3）**：新增迁移 `bo0558` 扩展 `mode = 'builtin_personal'`、独立 Fernet 加密个人凭据列 `secret_ciphertext` 与 `secret_hint`、每 `(user_id, channel_id)` 投递节流及 8 个预置 `disabled` 官方个人通道；新增 `personal_drivers` 零依赖驱动包与 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 公网域名白名单；所有个人通道强制公网 HTTPS + IP 固定防 SSRF。
 - **官方钉钉与企业微信/微信插件（P4）**：`YOAO-Plugins` 新增零依赖 `dingtalk-dm` 与 `wecom-dm` 插件、更新 `feishu-dm`（补齐 `config_schema` 与非 root `Dockerfile`）、新增多架构 GHCR 发布工作流并同步主仓目录与 SVG 图标；新增 [ADR-0217](../../adr/0217-notification-channel-managed-deploy-and-personal-channels.md)、`.env.example`、`DEV.md` 与 `CHANGELOG.md`。
-- **尚未执行的外部环境项**：原远端 GitHub Actions 通知镜像推送与 `bo0558` 迁移已随 `1797924354` W1b（通知退出插件部署体系）及 `0001_baseline.py` 迁移合并而作废；唯一仍有效的真实飞书/钉钉/企业微信/WxPusher/Server酱 线上凭据投递实测已归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) W1b Live 验收。
+- **尚未执行的外部环境项**：原远端 GitHub Actions 通知镜像推送与 `bo0558` 迁移已随 `1797924354` W1b（通知退出插件部署体系）及 `0001_baseline.py` 迁移合并而作废；唯一仍有效的真实飞书/钉钉/企业微信/WxPusher/Server酱 线上凭据投递实测已归口 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) W1b Live 验收。

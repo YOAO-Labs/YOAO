@@ -14,7 +14,7 @@
 - **不新增**平台安装脚本、安装钩子、脚本审批界面或自定义依赖管理配置。只支持官方及管理员明确授权的可信源码，不承诺安全运行任意第三方仓库。
 - **不改变**容器部署、HTTP 直连、`yoao-inference/v2`、单根密钥和 `YOAO_PLUGIN_TOKEN_FILE` 契约。容器镜像构建与更新不在本计划内。取消的是推理插件 Release 安装包，不是 Python 依赖 wheel、SDK 发行或模型权重。
 
-本计划替代[插件体系统一计划](1797924354_plugin-simplification-and-marketplace-unification.md)中依赖预构建包交付 `uv_venv` 的部分。保留单一清单、来源核验、权重许可、进程隔离、资源准入和真实项目推理要求。
+本计划替代[插件体系统一计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)中依赖预构建包交付 `uv_venv` 的部分。保留单一清单、来源核验、权重许可、进程隔离、资源准入和真实项目推理要求。
 
 ## M1：让插件源码完整描述运行条件
 

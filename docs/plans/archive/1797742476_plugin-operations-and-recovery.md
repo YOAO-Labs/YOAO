@@ -1,6 +1,6 @@
 # YOAO 插件修复与优化：网页操作、更新恢复和远端执行
 
-> Status: superseded (archived)。F01、F02、F03、F06、F07、F08、F11 及 F04 隔离制品实机已通过（详见[执行台账 Run 9](../evidence/1797742476_plugin-operations-and-recovery/operations-run-ledger.md#run-9)）。F05、F13、`bo0569→bo0571` 迁移与联合验收已被 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) 与 `0001_baseline.py` 替代；剩余仍有效的 **F10（容器资产入库与离线导出复用）**、**F12（Runner 平台新鲜认证心跳上线判定）** 与 **F14（SIGTERM 持久化全部 >500 条未确认试训日志）** 已转记至 [ROADMAP.md](../../../ROADMAP.md)，本计划归档不再整份继续验收。
+> Status: superseded (archived)。F01、F02、F03、F06、F07、F08、F11 及 F04 隔离制品实机已通过（详见[执行台账 Run 9](../evidence/1797742476_plugin-operations-and-recovery/operations-run-ledger.md#run-9)）。F05、F13、`bo0569→bo0571` 迁移与联合验收已被 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) 与 `0001_baseline.py` 替代；剩余仍有效的 **F10（容器资产入库与离线导出复用）**、**F12（Runner 平台新鲜认证心跳上线判定）** 与 **F14（SIGTERM 持久化全部 >500 条未确认试训日志）** 已转记至 [ROADMAP.md](../../../ROADMAP.md)，本计划归档不再整份继续验收。
 
 用户点“查看日志”不应启用已停用的实例。网页显示哪个实例，后续操作就作用于哪个实例。平台失去连接时，应能区分操作未发生、已经完成和结果未知。远端节点必须能从网页授权开始，实际领取任务、读取样本并交回结果。
 
@@ -145,13 +145,13 @@ flowchart TD
 - [ ] **双机训练。** 从网页授权开始，使用现有正式执行器和登记存储完成冻结、试训、预览、训练、取消恢复、候选试用、发布与原项目推理。分别验证短暂断网和超过租约期限的断网。标准 MinIO 与登记存储结果分列。
 - [ ] **数据库与权限。** 沿用[合并后的单条迁移](../../../apps/api/alembic/versions/0571_trainer_trial_logs_and_module_access.py) `bo0569 → bo0571`，不恢复 `bo0570`、不改历史 SQL、不用 `stamp` 跳过中间状态。只在确有新持久化契约时另行评审前向迁移。保留跨模块授权维护者确认项。权限变更须用隔离 PostgreSQL 和真实受限角色验证允许与拒绝路径，不临时补权。
 - [ ] **证据。** 使用新命名的 `agent-browser` 会话操作真实控件。每项记录候选提交、入口、环境、作业或尝试 ID、故障时点、独立回读、恢复结果和清理情况。台账保留脱敏失败证据，凭据和原始私密回执不入仓。缺少设备、外部发布或维护者授权时标为未验证，不以其他场景替代。
-- [ ] **关闭。** 按影响同步 OpenAPI、生成类型、SDK、部署说明、`CHANGELOG.md` 和 `YOAO-Docs`。按[计划约定](../README.md)补 `Outcome`。以同一候选提交的证据回填[插件安装与更新计划](1797580472_plugin-installation-and-updates.md)的 P0 与 D0a 至 D0d。分别记录物理重启、全新 Compose、正式上游制品、登记存储和授权确认的结论。[桌面计划](../1797590641_yoao-personal-desktop.md)的 D1a、D2a、D3a 按本机适用的 P0、D0a、D0b 和 [W3 本机交接](../1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)验收。双机结果仍是本计划关闭和桌面 D4b 的前置，不阻塞本机交接。本计划不增加桌面专用服务或推定跨平台支持。
+- [ ] **关闭。** 按影响同步 OpenAPI、生成类型、SDK、部署说明、`CHANGELOG.md` 和 `YOAO-Docs`。按[计划约定](../README.md)补 `Outcome`。以同一候选提交的证据回填[插件安装与更新计划](1797580472_plugin-installation-and-updates.md)的 P0 与 D0a 至 D0d。分别记录物理重启、全新 Compose、正式上游制品、登记存储和授权确认的结论。[桌面计划](../1797590641_yoao-personal-desktop.md)的 D1a、D2a、D3a 按本机适用的 P0、D0a、D0b 和 [W3 本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)验收。双机结果仍是本计划关闭和桌面 D4b 的前置，不阻塞本机交接。本计划不增加桌面专用服务或推定跨平台支持。
 
 ## Outcome
 
 - Landed work: F01、F02、F03、F06、F07、F08、F11 的代码修复、回归测试与分项实机验收，以及 F04/F09 隔离制品验证均已完成，详见 [operations-run-ledger.md](../evidence/1797742476_plugin-operations-and-recovery/operations-run-ledger.md)。
 - Release milestone: Not yet determined
-- Superseded items: F13（`InferenceDataChannelPanel.tsx` 已在 `1797924354` W4 删除，改为配对自动回程与解绑）、F05（已被 `1797924354` W3b `TRAINING_LOCAL_PLUGIN_ROOTS` 自动发现与换包失效替代）、F09 上游发行联验与整份联合验收（归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) W2–W5）、`bo0569→bo0571` 迁移（已并入 `0001_baseline.py`）。
+- Superseded items: F13（`InferenceDataChannelPanel.tsx` 已在 `1797924354` W4 删除，改为配对自动回程与解绑）、F05（已被 `1797924354` W3b `TRAINING_LOCAL_PLUGIN_ROOTS` 自动发现与换包失效替代）、F09 上游发行联验与整份联合验收（归口 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) W2–W5）、`bo0569→bo0571` 迁移（已并入 `0001_baseline.py`）。
 - Remaining work (carried over to [ROADMAP.md](../../../ROADMAP.md)):
   - **F10**：容器资产入库复用标准 `assets.json` / `asset-descriptor.json`，以及 `plugin_bundle_exporter.py` 导出已验证包与权重并在无外网目标机推理。
   - **F12**：`yoao-init.py` 以平台收到匹配 `deployment`/`runner_id` 的新鲜认证心跳为准判定 Runner 上线（需结合 W2-K 新凭据体系核对）。

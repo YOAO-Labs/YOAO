@@ -1,6 +1,6 @@
 # YOAO 运行时、插件与训练治理清理方案
 
-> Status: superseded (archived)。C0–C7 本地代码清理与单元测试已完成；`bo0562–bo0565` 已并入 `0001_baseline.py`，后续插件与运行时治理已由 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) 替代，C7 精简栈内存/p95 对照基准已转记至 [ROADMAP.md](../../../ROADMAP.md)。基线审查区间 `335309206..7fca778bc`。
+> Status: superseded (archived)。C0–C7 本地代码清理与单元测试已完成；`bo0562–bo0565` 已并入 `0001_baseline.py`，后续插件与运行时治理已由 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) 替代，C7 精简栈内存/p95 对照基准已转记至 [ROADMAP.md](../../../ROADMAP.md)。基线审查区间 `335309206..7fca778bc`。
 
 目标是让每项对外能力只有一条能跑通的实现。**按文件和调用链清理，不按 G 编号整批回退，也不把旁路类逐个接进主流程。** 先撤销没有证据的交付声明，删除没有生产入口的实现，再修复已经影响注册、领任务和部署的断点。清理结束即停，未交付能力另行批准。
 
@@ -155,4 +155,4 @@ flowchart LR
 - Release milestone: Not yet determined
 - User / Developer documentation: Updated [1797559153_runtime-and-plugin-governance.md](1797559153_runtime-and-plugin-governance.md), [run-ledger.md](../evidence/1797559153_runtime-and-plugin-governance/run-ledger.md), [cleanup-run-ledger.md](../evidence/1797568504_runtime-governance-cleanup/cleanup-run-ledger.md), and `.env.example`
 - CHANGELOG: Overstated `[Unreleased]` block withdrawn in C0
-- Remaining work: Superseded and archived. `bo0562–bo0565` were squashed into `0001_baseline.py`, and subsequent plugin/runtime governance moved to [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md). The C7 Compose compact memory/p95 benchmark is carried over to [ROADMAP.md](../../../ROADMAP.md); any withdrawn capability (G05–G07, G10–G12, G15–G17) still requires separate approval per Section 4.
+- Remaining work: Superseded and archived. `bo0562–bo0565` were squashed into `0001_baseline.py`, and subsequent plugin/runtime governance moved to [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md). The C7 Compose compact memory/p95 benchmark is carried over to [ROADMAP.md](../../../ROADMAP.md); any withdrawn capability (G05–G07, G10–G12, G15–G17) still requires separate approval per Section 4.

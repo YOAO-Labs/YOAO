@@ -10,40 +10,97 @@ from training_executor import observability, worker
 from training_executor.plugin_runner import LeaseRetainedError
 
 
-class _FakeContainerRuntime:
-    def __init__(self, *, running: bool = False, raise_error: bool = False) -> None:
-        self._running = running
-        self._raise_error = raise_error
+from yoao.container_runtime import ContainerInspection, ContainerStateInfo
 
-    def inspect(self, _ref: str):
+
+class _FakeContainerRuntime:
+    def __init__(
+        self,
+        *,
+        running: bool = False,
+        missing: bool = False,
+        raise_error: bool = False,
+    ) -> None:
+        self._running = running
+        self._missing = missing
+        self._raise_error = raise_error
+        self.calls: list[tuple[str | None, str | None]] = []
+
+    def inspect_container(
+        self,
+        *,
+        name: str | None = None,
+        container_id: str | None = None,
+    ) -> ContainerInspection | None:
+        self.calls.append((name, container_id))
         if self._raise_error:
             raise RuntimeError("docker daemon unreachable")
-        return SimpleNamespace(running=self._running)
+        if self._missing:
+            return None
+        return ContainerInspection(
+            container_id=container_id or ("0" * 64),
+            name=name or "yoao-trainer-test",
+            image_id="sha256:" + ("a" * 64),
+            image_ref="registry.example/trainer@sha256:" + ("a" * 64),
+            labels={},
+            host_config={},
+            mounts=(),
+            user="1000:1000",
+            entrypoint=None,
+            cmd=None,
+            state=ContainerStateInfo(
+                running=self._running,
+                restarting=False,
+                paused=False,
+                dead=False,
+                started_at="2026-12-29T00:00:00Z",
+                finished_at="" if self._running else "2026-12-29T00:01:00Z",
+                exit_code=0,
+            ),
+        )
 
 
 def test_verify_training_exit_proof_handles_container_and_process_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    rt_running = _FakeContainerRuntime(running=True)
     running_proof = worker.verify_training_exit_proof(
-        {"container_id": "cid-1", "assignment": {"attempt_id": "att-1"}},
-        container_runtime=_FakeContainerRuntime(running=True),
+        {"container_id": "a" * 64, "assignment": {"attempt_id": "att-1"}},
+        container_runtime=rt_running,
     )
     assert running_proof["proven"] is False
     assert running_proof["reason"] == "container_still_running"
+    assert rt_running.calls == [(None, "a" * 64)]
 
     unavailable_proof = worker.verify_training_exit_proof(
-        {"container_id": "cid-1", "assignment": {"attempt_id": "att-1"}},
+        {"container_id": "a" * 64, "assignment": {"attempt_id": "att-1"}},
         container_runtime=None,
     )
     assert unavailable_proof["proven"] is False
     assert unavailable_proof["reason"] == "container_runtime_unavailable"
 
+    error_proof = worker.verify_training_exit_proof(
+        {"container_id": "a" * 64, "assignment": {"attempt_id": "att-1"}},
+        container_runtime=_FakeContainerRuntime(raise_error=True),
+    )
+    assert error_proof["proven"] is False
+    assert error_proof["reason"] == "container_inspect_failed"
+
     exited_proof = worker.verify_training_exit_proof(
-        {"container_id": "cid-1", "assignment": {"attempt_id": "att-1"}},
+        {"container_id": "a" * 64, "assignment": {"attempt_id": "att-1"}},
         container_runtime=_FakeContainerRuntime(running=False),
     )
     assert exited_proof["proven"] is True
     assert exited_proof["verification_state"] == "container_exited"
+
+    rt_missing = _FakeContainerRuntime(missing=True)
+    removed_proof = worker.verify_training_exit_proof(
+        {"container_name": "yoao-trainer-gone", "assignment": {"attempt_id": "att-1"}},
+        container_runtime=rt_missing,
+    )
+    assert removed_proof["proven"] is True
+    assert removed_proof["verification_state"] == "container_exited"
+    assert rt_missing.calls == [("yoao-trainer-gone", None)]
 
     monkeypatch.setattr(
         worker, "verify_physical_process", lambda *_a, **_kw: "alive_same_process"

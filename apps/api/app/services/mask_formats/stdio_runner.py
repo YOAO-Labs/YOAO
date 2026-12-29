@@ -117,15 +117,17 @@ class IsolationEnvironmentInfo:
 
 _PROBED_UNSHARE_NET: bool | None = None
 _PROBED_BWRAP: bool | None = None
+_PROBED_BWRAP_INCLUDE_PROC: bool = True
 _PROBED_MACOS_SANDBOX: bool | None = None
 _PROBED_WINDOWS_APPCONTAINER: bool | None = None
 
 
 def reset_isolation_probe_cache() -> None:
-    global _PROBED_UNSHARE_NET, _PROBED_BWRAP, _PROBED_MACOS_SANDBOX
-    global _PROBED_WINDOWS_APPCONTAINER
+    global _PROBED_UNSHARE_NET, _PROBED_BWRAP, _PROBED_BWRAP_INCLUDE_PROC
+    global _PROBED_MACOS_SANDBOX, _PROBED_WINDOWS_APPCONTAINER
     _PROBED_UNSHARE_NET = None
     _PROBED_BWRAP = None
+    _PROBED_BWRAP_INCLUDE_PROC = True
     _PROBED_MACOS_SANDBOX = None
     _PROBED_WINDOWS_APPCONTAINER = None
     _reset_shared_macos_sandbox_cache()
@@ -167,6 +169,7 @@ def _bwrap_base_args(
     input_dir: Path,
     output_dir: Path,
     resolved_exe: Path,
+    include_proc: bool | None = None,
 ) -> list[str]:
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -183,6 +186,9 @@ def _bwrap_base_args(
             args.extend(["--symlink", target, root_dir])
         elif p.is_dir():
             args.extend(["--ro-bind", root_dir, root_dir])
+    ld_cache = Path("/etc/ld.so.cache")
+    if ld_cache.is_file() and not ld_cache.is_symlink():
+        args.extend(["--ro-bind", str(ld_cache), str(ld_cache)])
 
     exe_str = str(resolved_exe)
     if not exe_str.startswith("/usr/"):
@@ -194,10 +200,11 @@ def _bwrap_base_args(
                 ["--ro-bind", str(resolved_exe.parent), str(resolved_exe.parent)]
             )
 
+    use_proc = _PROBED_BWRAP_INCLUDE_PROC if include_proc is None else include_proc
+    if use_proc:
+        args.extend(["--proc", "/proc"])
     args.extend(
         [
-            "--proc",
-            "/proc",
             "--dev",
             "/dev",
             "--tmpfs",
@@ -222,7 +229,7 @@ def _bwrap_base_args(
 
 
 def _probe_bwrap() -> bool:
-    global _PROBED_BWRAP
+    global _PROBED_BWRAP, _PROBED_BWRAP_INCLUDE_PROC
     if _PROBED_BWRAP is not None:
         return _PROBED_BWRAP
     if os.environ.get("YOAO_FORMAT_ADAPTER_DISABLE_BWRAP", "").strip().lower() in {
@@ -246,11 +253,20 @@ def _probe_bwrap() -> bool:
             pkg.mkdir()
             inp.mkdir()
             out.mkdir()
-            cmd = _bwrap_base_args(
-                package_dir=pkg, input_dir=inp, output_dir=out, resolved_exe=py
-            ) + [str(py), "-S", "-c", "import os; assert os.getcwd() == '/plugin'"]
-            proc = subprocess.run(cmd, capture_output=True, timeout=5, check=False)
-            _PROBED_BWRAP = proc.returncode == 0
+            for candidate_proc in (True, False):
+                cmd = _bwrap_base_args(
+                    package_dir=pkg,
+                    input_dir=inp,
+                    output_dir=out,
+                    resolved_exe=py,
+                    include_proc=candidate_proc,
+                ) + [str(py), "-S", "-c", "import os; assert os.getcwd() == '/plugin'"]
+                proc = subprocess.run(cmd, capture_output=True, timeout=5, check=False)
+                if proc.returncode == 0:
+                    _PROBED_BWRAP_INCLUDE_PROC = candidate_proc
+                    _PROBED_BWRAP = True
+                    return True
+            _PROBED_BWRAP = False
     except Exception:
         _PROBED_BWRAP = False
     return _PROBED_BWRAP

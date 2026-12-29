@@ -1,8 +1,8 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: in_progress（PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4 已完成并通过 Unit / Live / 对照验收，其中 U2b 已完成正式源空缓存发行校验，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；U5–U6b 尚未实施，不分配发布版本）。主仓核对基线为 `dev@1f38f01dd`（2026-12-24）。本计划不替代[插件体系减法与市场体验统一实施计划](1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: in_progress（PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4 已完成并通过 Unit / Live / 对照验收，其中 U2b 已完成正式源空缓存发行校验，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；**前置 W5 联合验收已通过并归档，PR-U5 准入门禁已放行**，U5–U6b 待按序实施，不分配发布版本）。主仓核对基线为 `dev@52d084587`（2026-12-29）。本计划承接已归档的[插件体系减法与市场体验统一实施计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
 >
-> 当前准入：W2-D 单一清单与推理协议代码已落地，PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4 均已通过验收；W5 联合验收尚未通过（前置计划已有 `Outcome`，不等于所有跨环境与外部发行验收完成）。经维护者批准，已放宽 PR-U3 的 W5 门禁并完成 U3 与下游 U4 的实施与验收；W5 联合验收仍作为 PR-U5 的准入门禁，后续 W5 正式全矩阵发行验收将一并核验含 U3 改动的制品。
+> 当前准入：前置计划 W1–W5（含 W2-D 单一清单与 `0.2.1` PyPI/npm 空缓存发行复验、生产与 LAN Compose、W3a/W3b 与 W4 双物理机实测）已全部通过并归档；PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4 均已通过验收，**PR-U5（只读面板声明与任务级 RPC）现已放行，可进入实施**。
 
 ## 目标与边界
 
@@ -49,7 +49,7 @@ flowchart TD
 ```
 
 - U2a 可以用固定源码构建的真实候选包验证。U2b 删除静态资源前，须从正式来源空缓存下载并验证含图标的制品，不能用本地源码覆盖代替。
-- U5 开始前核对[前置计划的 W5 准入项](1797924354_plugin-simplification-and-marketplace-unification.md)和[验证台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)。本机、双机或单项修复不替代发行、生产和 LAN 环境的合验。U3 已获准放宽 W5 门禁先行，其对 `Plugin-SDK` 与 `YOAO-Plugins` 制品的改动须在后续 W5 全矩阵发行验收中一并重验。
+- U5 前置门禁已满足：[前置计划的 W5 准入项](archive/1797924354_plugin-simplification-and-marketplace-unification.md)和[验证台账](evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md)均已完成发行、生产/LAN Compose 与双物理机合验并归档，PR-U5 现已放行。
 - 框选 OCR 不作为 U3/U4 验收样例。若要支持，单独评审 OCR 输入与路由、文本属性映射、候选确认、保存和撤销，不通过放宽交互分割校验接入。
 
 后续三个 PR 共用一个 `YOAO-Plugins` 质检样例。U5 用已授权的选中项摘要检查必填属性，返回缺项统计和可定位的列表。U6a 在图片和视频中打开该列表、定位并重查。U6b 只在可编辑任务中建议补齐一个允许修改的属性，用户确认后回读、撤销、重做。样例只用规则检查，不启动模型；几何候选、原生 Mask 和真实推理另按各阶段要求验收。
@@ -150,7 +150,7 @@ flowchart TD
 
 ## PR-U5：只读面板声明与任务级 RPC
 
-**依赖：** W5 联合验收通过、U2a。**交付结果：** 项目成员只能对自己可见的任务获取已授权插件的只读质检视图。本 PR 不接收候选或属性修改。
+**依赖：** W5 联合验收通过（已放行，见[已归档前置计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)）、U2a（已通过）。**交付结果：** 项目成员只能对自己可见的任务获取已授权插件的只读质检视图。本 PR 不接收候选或属性修改。
 
 **修改范围：** 主仓共享推理契约、`Plugin-SDK` 的 JS/Python 清单与服务端认证、`YOAO-Plugins` 示例插件；API 的 `plugin_url_inspector.py`、安装投影与观察、`schemas/plugin_ui.py`、`services/plugin_rpc_proxy.py`、`api/v1/plugin_ui_rpc.py` 和 `assembly/modules/` 的路由声明；`apps/inference` 的受控操作、端点、传输与相应权限配置。覆盖本机和独立 Inference 部署。
 

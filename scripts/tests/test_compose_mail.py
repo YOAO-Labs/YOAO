@@ -1032,6 +1032,59 @@ class ComposeMailTests(unittest.TestCase):
                     svc.get("environment", {}).get("YOAO_MASTER_KEY_FILE"), name
                 )
 
+    def test_format_adapter_artifacts_and_sandbox_isolation_are_scoped_to_consumers(
+        self,
+    ):
+        artifacts_target = "/var/lib/yoao/format-adapter-artifacts"
+        consumers = {"api", "celery-worker", "celery-worker-export"}
+        for lan in (False, True):
+            with self.subTest(lan=lan):
+                services = self.config(production=PRODUCTION, lan=lan)
+                for name, service in services.items():
+                    env = service.get("environment", {})
+                    volumes = service.get("volumes", [])
+                    security_opt = set(service.get("security_opt", []))
+                    self.assertFalse(service.get("privileged"), name)
+                    self.assertNotIn("SYS_ADMIN", set(service.get("cap_add", [])), name)
+                    for vol in volumes:
+                        self.assertNotIn(
+                            "docker.sock", str(vol.get("source", "")), name
+                        )
+                    control_mounts = [
+                        v
+                        for v in volumes
+                        if v.get("target") == "/var/lib/yoao/control/plugin-deployer"
+                    ]
+                    if name == "api":
+                        self.assertEqual(len(control_mounts), 1)
+                    else:
+                        self.assertEqual(control_mounts, [], name)
+
+                    artifact_mounts = [
+                        v for v in volumes if v.get("target") == artifacts_target
+                    ]
+                    if name in consumers:
+                        self.assertEqual(
+                            env.get("FORMAT_ADAPTER_ARTIFACTS_DIR"),
+                            artifacts_target,
+                            name,
+                        )
+                        self.assertEqual(len(artifact_mounts), 1, name)
+                        self.assertEqual(artifact_mounts[0]["type"], "volume", name)
+                        if name == "api":
+                            self.assertFalse(artifact_mounts[0].get("read_only"), name)
+                        else:
+                            self.assertIs(
+                                artifact_mounts[0].get("read_only"), True, name
+                            )
+                        self.assertIn("seccomp:unconfined", security_opt, name)
+                        self.assertIn("apparmor:unconfined", security_opt, name)
+                    else:
+                        self.assertFalse(env.get("FORMAT_ADAPTER_ARTIFACTS_DIR"), name)
+                        self.assertEqual(artifact_mounts, [], name)
+                        self.assertNotIn("seccomp:unconfined", security_opt, name)
+                        self.assertNotIn("apparmor:unconfined", security_opt, name)
+
 
 if __name__ == "__main__":
     unittest.main()

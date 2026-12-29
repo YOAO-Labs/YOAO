@@ -24,10 +24,10 @@ from app.modules.labeling.format_adapter_store_postgres import (
 from app.services.audit import AuditService
 from app.services.format_adapter_artifacts import (
     FormatAdapterArtifactError,
+    acquire_official_format_adapter_source,
     commit_immutable_artifact,
     compute_directory_source_digest,
     load_and_validate_package_manifest,
-    official_format_adapter_source_dir,
     remove_installed_artifact,
 )
 from app.services.format_adapter_bundle_staging import (
@@ -240,60 +240,58 @@ async def enable_official_format_adapter(
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterPluginRecord:
     try:
-        source_dir = official_format_adapter_source_dir(plugin_id)
-        parsed, manifest_obj, _ = load_and_validate_package_manifest(source_dir)
-        source_digest = compute_directory_source_digest(source_dir)
-    except FormatAdapterArtifactError as exc:
-        raise HTTPException(
-            status_code=exc.status_code, detail=exc.to_http_detail()
-        ) from None
-
-    store = FormatAdapterStorePostgresData(db)
-    existing = await store.get_plugin(parsed.extension.format_id)
-
-    if (
-        existing is not None
-        and existing.source_tier == "official"
-        and existing.protocol_version == FORMAT_ADAPTER_PROTOCOL_STDIO_V1
-        and existing.artifact_sha256 == source_digest
-    ):
-        if existing.status == "active":
-            return existing
-        if existing.status in {"prepared", "disabled"}:
-            record = await store.transition_plugin(
-                {
-                    "format_id": existing.format_id,
-                    "expected_revision": existing.revision,
-                    "expected_installation_id": str(existing.installation_id)
-                    if existing.installation_id
-                    else None,
-                    "target_status": "active",
-                }
-            )
-            await AuditService.log(
-                db,
-                actor=admin,
-                action="format_adapter_plugin.activate",
-                target_type="format_adapter_plugin",
-                target_id=record.format_id,
-                request=request,
-                detail={
-                    "format_id": record.format_id,
-                    "installation_id": str(record.installation_id),
-                    "revision": record.revision,
-                    "source_tier": "official",
-                },
-            )
-            await db.commit()
-            return record
-
-    installation_id = uuid.uuid4()
-    try:
-        artifact_rel_path, artifact_dir = commit_immutable_artifact(
+        async with acquire_official_format_adapter_source(plugin_id) as (
             source_dir,
-            installation_id=str(installation_id),
-            expected_digest=source_digest,
-        )
+            source_origin,
+        ):
+            parsed, manifest_obj, _ = load_and_validate_package_manifest(source_dir)
+            source_digest = compute_directory_source_digest(source_dir)
+
+            store = FormatAdapterStorePostgresData(db)
+            existing = await store.get_plugin(parsed.extension.format_id)
+
+            if (
+                existing is not None
+                and existing.source_tier == "official"
+                and existing.protocol_version == FORMAT_ADAPTER_PROTOCOL_STDIO_V1
+                and existing.artifact_sha256 == source_digest
+            ):
+                if existing.status == "active":
+                    return existing
+                if existing.status in {"prepared", "disabled"}:
+                    record = await store.transition_plugin(
+                        {
+                            "format_id": existing.format_id,
+                            "expected_revision": existing.revision,
+                            "expected_installation_id": str(existing.installation_id)
+                            if existing.installation_id
+                            else None,
+                            "target_status": "active",
+                        }
+                    )
+                    await AuditService.log(
+                        db,
+                        actor=admin,
+                        action="format_adapter_plugin.activate",
+                        target_type="format_adapter_plugin",
+                        target_id=record.format_id,
+                        request=request,
+                        detail={
+                            "format_id": record.format_id,
+                            "installation_id": str(record.installation_id),
+                            "revision": record.revision,
+                            "source_tier": "official",
+                        },
+                    )
+                    await db.commit()
+                    return record
+
+            installation_id = uuid.uuid4()
+            artifact_rel_path, artifact_dir = commit_immutable_artifact(
+                source_dir,
+                installation_id=str(installation_id),
+                expected_digest=source_digest,
+            )
     except FormatAdapterArtifactError as exc:
         raise HTTPException(
             status_code=exc.status_code, detail=exc.to_http_detail()
@@ -324,7 +322,7 @@ async def enable_official_format_adapter(
         installation_id=installation_id,
         artifact_sha256=source_digest,
         artifact_path=artifact_rel_path,
-        source_origin={"kind": "official_catalog", "plugin_id": parsed.plugin_id},
+        source_origin={**source_origin, "plugin_id": parsed.plugin_id},
         icon_url=icon_url,
         activate=True,
         replace_existing=replace_existing,

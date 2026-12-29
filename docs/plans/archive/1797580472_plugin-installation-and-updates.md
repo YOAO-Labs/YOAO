@@ -1,6 +1,6 @@
 # YOAO 插件安装与更新：修复、补强与桌面前置计划
 
-> Status: superseded (archived)。双机 Linux（`172.26.1.23` 2x RTX 3090 与 `172.26.1.17` RTX 4060 Laptop）隔离实机、独立 Compose、本地包训练器、P0 候选发布、D0d 跨机断网注入及三方仓（`Plugin-SDK` / `YOAO-Plugins` / `YOAO-Docs`）本地同步验收已完成，11 项运行期缺陷已修复（`8d95a56c9` + `5fd79a54b`，单条前向迁移 `bo0569`，现已并入 `0001_baseline.py`）；详见[实机验收台账](../evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)。后续插件体系重构与验收已由 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md) 承接；桌面产品另见 [YOAO-P 独立计划](../1797590641_yoao-personal-desktop.md)。
+> Status: superseded (archived)。双机 Linux（`172.26.1.23` 2x RTX 3090 与 `172.26.1.17` RTX 4060 Laptop）隔离实机、独立 Compose、本地包训练器、P0 候选发布、D0d 跨机断网注入及三方仓（`Plugin-SDK` / `YOAO-Plugins` / `YOAO-Docs`）本地同步验收已完成，11 项运行期缺陷已修复（`8d95a56c9` + `5fd79a54b`，单条前向迁移 `bo0569`，现已并入 `0001_baseline.py`）；详见[实机验收台账](../evidence/1797580472_plugin-installation-and-updates/plugin-run-ledger.md)。后续插件体系重构与验收已由 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md) 承接；桌面产品另见 [YOAO-P 独立计划](../1797590641_yoao-personal-desktop.md)。
 
 **已有服务只填 `IP:端口` 就能试跑。本机选插件点安装。远端有 SSH 就直接装，没有 SSH 就把命令或离线包带过去。** 更新失败后，原项目还能用旧版本完成预标注。选定训练器后，平台用正式训练协议试训，不要求用户填写资格报告。
 

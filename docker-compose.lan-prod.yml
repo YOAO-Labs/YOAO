@@ -162,6 +162,7 @@ x-private-env: &private-env
   PLUGIN_DEPLOYER_ALLOWED_BUILD_ROOTS: ""
   PLUGIN_CATALOG_GITHUB_TOKEN: ""
   PLUGIN_CONTROL_API_URL: ""
+  FORMAT_ADAPTER_ARTIFACTS_DIR: ""
 
 x-broker-env: &broker-env
   REDIS_URL: ${REDIS_URL:-redis://redis-production:6379/0}
@@ -347,6 +348,7 @@ services:
       TRUSTED_INTERNAL_NETWORKS: ${TRUSTED_INTERNAL_NETWORKS:-}
       PLUGIN_CATALOG_GITHUB_TOKEN: ${PLUGIN_CATALOG_GITHUB_TOKEN:-}
       PLUGIN_DEPLOY_OPERATIONS_DIR: /var/lib/yoao/control/plugin-deployer
+      FORMAT_ADAPTER_ARTIFACTS_DIR: /var/lib/yoao/format-adapter-artifacts
       DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *jobs-publication-secret
@@ -388,6 +390,7 @@ services:
       - duckdb:/var/lib/yoao/analytics:ro
       - ${YOAO_DATA_DIR:-./data}/training:/var/lib/yoao/training
       - plugin_control_state:/var/lib/yoao/control/plugin-deployer
+      - format_adapter_artifacts:/var/lib/yoao/format-adapter-artifacts
       - ${YOAO_DATA_DIR:-./data}/keys:/var/lib/yoao/keys
       - ${YOAO_DATA_DIR:-./data}/capabilities/deployer:/var/lib/yoao/capabilities/deployer
       - plugin_schedule:/var/lib/yoao/capabilities/schedule
@@ -400,6 +403,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
     healthcheck:
       test:
         [
@@ -496,6 +502,7 @@ services:
       PLUGIN_CONTROL_API_URL: http://api:8000
       YOAO_SCHEDULE_CAP_FILE: /run/yoao/schedule/schedule.cap
       YOAO_NOTIFICATION_KEY_FILE: /run/yoao/notification/notification.key
+      FORMAT_ADAPTER_ARTIFACTS_DIR: /var/lib/yoao/format-adapter-artifacts
       DUCKDB_PATH: /var/lib/yoao/analytics/analytics.duckdb
     volumes:
       - *jobs-publication-secret
@@ -519,6 +526,7 @@ services:
         bind:
           create_host_path: false
       - duckdb:/var/lib/yoao/analytics
+      - format_adapter_artifacts:/var/lib/yoao/format-adapter-artifacts:ro
       - plugin_schedule:/run/yoao/schedule:ro
       - plugin_notification:/run/yoao/notification:ro
       - type: bind
@@ -527,6 +535,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
 
   celery-worker-maintenance:
     <<: *worker
@@ -611,6 +622,7 @@ services:
           *runtime-env,
         ]
       EXPORT_EXECUTION_DATABASE_URL_FILE: /run/secrets/export_execution_database_url
+      FORMAT_ADAPTER_ARTIFACTS_DIR: /var/lib/yoao/format-adapter-artifacts
     volumes:
       - *jobs-publication-secret
       - *notification-publication-secret
@@ -618,6 +630,10 @@ services:
       - *assets-source-read-secret
       - *assets-source-write-secret
       - *assets-source-cleanup-secret
+      - format_adapter_artifacts:/var/lib/yoao/format-adapter-artifacts:ro
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
 
   celery-worker-image-pyramid:
     <<: *worker
@@ -691,6 +707,7 @@ volumes:
   duckdb:
   beat_data:
   plugin_control_state:
+  format_adapter_artifacts:
   plugin_schedule:
   plugin_channel:
   plugin_notification:

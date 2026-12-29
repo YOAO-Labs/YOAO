@@ -829,3 +829,52 @@ async def test_get_remote_node_recovers_pending_pairing_command_without_rotating
     if mismatch:
         assert after["host_key_fingerprint"] == _SAMPLE_FP
         assert after["last_observed_fingerprint"] == _DRIFT_FP
+
+
+@pytest.mark.asyncio
+async def test_pair_reuses_existing_endpoint_node_id_and_generation_for_key_comment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import remote_compute_nodes as rcn
+
+    existing_id = uuid.uuid4()
+    captured: dict[str, object] = {}
+
+    async def _fake_list(_db, *, include_unpaired: bool = False):
+        assert include_unpaired is True
+        return [
+            {
+                "id": str(existing_id),
+                "ssh_host": "10.20.30.40",
+                "ssh_port": 22,
+                "ssh_username": "yoao",
+                "key_generation": 3,
+                "status": "unpaired",
+            }
+        ]
+
+    async def _fake_upsert(_db, payload):
+        captured["payload"] = dict(payload)
+        return {**payload, "key_generation": 4}
+
+    monkeypatch.setattr(rcn, "list_remote_compute_nodes", _fake_list)
+    monkeypatch.setattr(rcn, "upsert_remote_compute_node_row", _fake_upsert)
+    monkeypatch.setattr(
+        rcn,
+        "probe_ssh_host_fingerprint",
+        lambda _h, _p: {"fingerprint": _SAMPLE_FP, "key_type": "ssh-ed25519"},
+    )
+    monkeypatch.setattr(rcn, "wrap_node_private_key", lambda _pem: "wrapped")
+
+    node_doc, cmd = await rcn.pair_remote_compute_node(
+        None,  # type: ignore[arg-type]
+        name="ws-reuse",
+        ssh_host="10.20.30.40",
+        ssh_port=22,
+        ssh_username="yoao",
+        expected_host_key_fingerprint=_SAMPLE_FP,
+        bootstrap_auth_method="manual_command",
+    )
+    assert node_doc["id"] == str(existing_id)
+    assert captured["payload"]["ssh_key_comment"] == f"yoao-node:{existing_id}:g4"
+    assert cmd and "YOAO_NODE_KEY_INSTALLED" in cmd

@@ -551,8 +551,26 @@ async def pair_remote_compute_node(
     expected_fp = normalize_host_fingerprint(expected_host_key_fingerprint)
     check_remote_node_egress_allowed(host)
 
-    node_id = existing_node_id or uuid.uuid4()
-    prior = await get_remote_compute_node(db, node_id) if existing_node_id else None
+    prior = (
+        await get_remote_compute_node(db, existing_node_id)
+        if existing_node_id is not None
+        else None
+    )
+    if prior is None and existing_node_id is None:
+        existing_rows = await list_remote_compute_nodes(db, include_unpaired=True)
+        for row in existing_rows:
+            if (
+                str(row.get("ssh_host") or "").strip().lower() == host.lower()
+                and int(row.get("ssh_port") or 22) == port
+                and str(row.get("ssh_username") or "").strip() == user
+            ):
+                prior = row
+                break
+    node_id = (
+        existing_node_id
+        if existing_node_id is not None
+        else (uuid.UUID(str(prior["id"])) if prior is not None else uuid.uuid4())
+    )
     next_gen = int(prior["key_generation"]) + 1 if prior else 1
     pub_key, priv_pem, key_fp, comment = generate_node_ed25519_keypair(
         node_id, next_gen

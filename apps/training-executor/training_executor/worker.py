@@ -284,7 +284,14 @@ def verify_training_exit_proof(
                 "reason": "container_runtime_unavailable",
             }
         try:
-            inspection = container_runtime.inspect(container_id or container_name)
+            if container_id:
+                inspection = container_runtime.inspect_container(
+                    container_id=str(container_id)
+                )
+            else:
+                inspection = container_runtime.inspect_container(
+                    name=str(container_name)
+                )
         except Exception:
             return {
                 "proven": False,
@@ -292,7 +299,7 @@ def verify_training_exit_proof(
                 "attempt_id": attempt_id,
                 "reason": "container_inspect_failed",
             }
-        if inspection is not None and inspection.running:
+        if inspection is not None and inspection.state.running:
             return {
                 "proven": False,
                 "verification_state": "container_running",

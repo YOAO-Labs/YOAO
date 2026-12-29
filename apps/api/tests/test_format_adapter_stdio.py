@@ -1023,3 +1023,106 @@ sys.stdout.write(json.dumps({{"type": "end", "summary": {{"item_count": 0}}}}) +
         stop_accept.set()
         bg.join(timeout=2.0)
         listener.close()
+
+
+@pytest.mark.asyncio
+async def test_official_format_adapter_remote_repo_fetch_and_bwrap_container_fallback(
+    tmp_path: Path, monkeypatch
+):
+    import tarfile
+
+    from app.services import format_adapter_artifacts as fa_artifacts
+    from app.services import plugin_catalog_sync as catalog_sync
+    from app.services.mask_formats import stdio_runner
+
+    archive_buf = io.BytesIO()
+    manifest_bytes = json.dumps(
+        _valid_manifest(
+            plugin_id="yoao.format.labelme-json",
+            format_id="labelme-json",
+            entrypoint=["node", "src/main.mjs"],
+        )
+    ).encode("utf-8")
+    with tarfile.open(fileobj=archive_buf, mode="w:gz") as tf:
+        for rel_path, content in (
+            (
+                "YOAO-Plugins-main/plugins/format-adapter/labelme-json/manifest.json",
+                manifest_bytes,
+            ),
+            (
+                "YOAO-Plugins-main/plugins/format-adapter/labelme-json/src/main.mjs",
+                b"console.log('ok');\n",
+            ),
+            (
+                "YOAO-Plugins-main/plugins/format-adapter/labelme-json/test/unit.test.mjs",
+                b"// skipped\n",
+            ),
+        ):
+            info = tarfile.TarInfo(name=rel_path)
+            info.size = len(content)
+            info.mode = 0o644
+            tf.addfile(info, io.BytesIO(content))
+    archive_bytes = archive_buf.getvalue()
+
+    monkeypatch.setattr(
+        fa_artifacts, "_find_local_official_format_adapter_dir", lambda _slug: None
+    )
+    orig_download = catalog_sync.download_official_format_adapter_tree
+
+    async def fake_download(**kwargs):
+        return await orig_download(**kwargs, archive_bytes=archive_bytes)
+
+    monkeypatch.setattr(
+        catalog_sync, "download_official_format_adapter_tree", fake_download
+    )
+
+    async with fa_artifacts.acquire_official_format_adapter_source(
+        "yoao.format.labelme-json"
+    ) as (staged_dir, origin):
+        assert origin["kind"] == "official_catalog"
+        assert origin["source"] == "remote"
+        assert origin["repo_path"] == "plugins/format-adapter/labelme-json"
+        assert (staged_dir / "manifest.json").is_file()
+        assert (staged_dir / "src" / "main.mjs").is_file()
+        assert not (staged_dir / "test").exists()
+        parsed, _, _ = fa_artifacts.load_and_validate_package_manifest(staged_dir)
+        assert parsed.plugin_id == "yoao.format.labelme-json"
+
+    ro_root = tmp_path / "ro-artifacts"
+    ro_root.mkdir()
+    assert fa_artifacts.format_adapter_artifacts_root(ro_root) == ro_root.resolve()
+
+    reset_isolation_probe_cache()
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmds.append(list(cmd))
+        rc = 1 if "--proc" in cmd else 0
+        return subprocess.CompletedProcess(cmd, rc, b"", b"")
+
+    monkeypatch.setattr(
+        stdio_runner.shutil,
+        "which",
+        lambda name: "/usr/bin/bwrap" if name == "bwrap" else shutil.which(name),
+    )
+    monkeypatch.setattr(stdio_runner.subprocess, "run", fake_run)
+    try:
+        assert stdio_runner._probe_bwrap() is True
+        assert len(seen_cmds) == 2
+        assert "--proc" in seen_cmds[0]
+        assert "--proc" not in seen_cmds[1]
+        assert "--unshare-all" in seen_cmds[1]
+        assert "--ro-bind" in seen_cmds[1]
+        if Path("/etc/ld.so.cache").is_file():
+            assert "/etc/ld.so.cache" in seen_cmds[1]
+
+        followup = stdio_runner._bwrap_base_args(
+            package_dir=tmp_path,
+            input_dir=tmp_path,
+            output_dir=tmp_path,
+            resolved_exe=Path(os.path.realpath(sys.executable)),
+        )
+        assert "--proc" not in followup
+        assert "--unshare-all" in followup
+    finally:
+        reset_isolation_probe_cache()

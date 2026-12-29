@@ -2031,6 +2031,104 @@ def get_cached_official_plugin_catalog(
     return store.read()
 
 
+async def download_official_format_adapter_tree(
+    *,
+    repo_path: str,
+    source_repo: str | None = None,
+    ref: str | None = None,
+    github_token: str | None = None,
+    archive_bytes: bytes | None = None,
+) -> tuple[dict[str, tuple[bytes, int]], str, str, str]:
+    """Download one official format-adapter package tree from the official catalog repo.
+
+    Returns ``(files_by_rel_path, owner_repo, resolved_ref, commit_sha)`` where each
+    entry maps a validated relative path (excluding ``test/``) to ``(content_bytes, mode)``.
+    """
+    from app.config import settings
+
+    cleaned_path = repo_path.strip().strip("/")
+    parts = cleaned_path.split("/")
+    if (
+        len(parts) != 3
+        or parts[0] != "plugins"
+        or parts[1] != "format-adapter"
+        or not _SLUG_RE.fullmatch(parts[2])
+    ):
+        raise PluginCatalogSyncError(
+            404,
+            "official_format_adapter_not_found",
+            f"非法的官方格式插件目录路径：{repo_path!r}",
+        )
+
+    raw_repo = (
+        source_repo
+        if source_repo is not None
+        else settings.plugin_official_catalog_repo
+    )
+    raw_ref = ref if ref is not None else settings.plugin_official_catalog_ref
+    owner, repo_name = parse_github_repo(raw_repo)
+    resolved_ref = validate_catalog_ref(raw_ref)
+    token = (
+        github_token
+        if github_token is not None
+        else settings.plugin_catalog_github_token
+    )
+    cleaned_token = (token or "").strip()
+
+    if archive_bytes is None:
+        headers: dict[str, str] = {"User-Agent": "YOAO-Plugin-Catalog-Sync/1.0"}
+        if cleaned_token:
+            headers["Authorization"] = f"Bearer {cleaned_token}"
+        timeout = httpx.Timeout(30.0, connect=10.0)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            commit_sha = await _resolve_commit_sha_via_git_smart_http(
+                client=client, owner=owner, repo=repo_name, ref=resolved_ref
+            )
+            archive_url = (
+                f"https://codeload.github.com/{owner}/{repo_name}/tar.gz/{commit_sha}"
+            )
+            status_code, archive_bytes = await _stream_bounded_bytes(
+                client,
+                archive_url,
+                headers=headers,
+                max_bytes=MAX_CATALOG_ARCHIVE_BYTES,
+                timeout_message="下载官方格式插件压缩包超时，请稍后重试。",
+                network_message="无法连接 GitHub 下载官方格式插件，请检查网络连通性或配置本地镜像目录。",
+                oversize_message="官方插件目录压缩包体积超出安全上限。",
+            )
+            if status_code != 200:
+                raise _map_github_api_error(status_code, None, ref=resolved_ref)
+    else:
+        commit_sha = (
+            resolved_ref if _COMMIT_SHA_RE.fullmatch(resolved_ref) else "0" * 40
+        )
+
+    tree, blobs = await asyncio.to_thread(_read_catalog_archive, archive_bytes)
+    prefix = f"{cleaned_path}/"
+    modes = {
+        entry["path"]: 0o755 if entry.get("mode") == "100755" else 0o644
+        for entry in tree
+        if entry.get("type") == "blob"
+    }
+    files: dict[str, tuple[bytes, int]] = {}
+    for full_path, data in blobs.items():
+        if not full_path.startswith(prefix):
+            continue
+        rel = full_path[len(prefix) :]
+        top_segment = rel.split("/", 1)[0]
+        if top_segment in {"test", "tests", "__pycache__"}:
+            continue
+        files[rel] = (data, modes.get(full_path, 0o644))
+
+    if "manifest.json" not in files:
+        raise PluginCatalogSyncError(
+            404,
+            "official_format_adapter_not_found",
+            f"官方插件仓库 {owner}/{repo_name}@{resolved_ref} 中未找到 {cleaned_path}/manifest.json。",
+        )
+    return files, f"{owner}/{repo_name}", resolved_ref, commit_sha
+
+
 async def sync_official_plugin_catalog(
     *,
     repo: str | None = None,

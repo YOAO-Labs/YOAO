@@ -1,6 +1,6 @@
 # YOAO 插件修复与优化：生产路径、故障恢复与桌面交接
 
-> Status: superseded (archived)。R1–R10、DB、H1–H3 的代码修复、自动化回归、PG16 迁移复验及 Run 2 双机实测已完成，详见[修复运行台账](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。未关闭项与后续插件体系简化已分别归口 [1797742476](1797742476_plugin-operations-and-recovery.md)、[1797906851](1797906851_local-gpu-plugin-recovery.md) 与 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)，本计划不再单独继续验收。
+> Status: superseded (archived)。R1–R10、DB、H1–H3 的代码修复、自动化回归、PG16 迁移复验及 Run 2 双机实测已完成，详见[修复运行台账](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。未关闭项与后续插件体系简化已分别归口 [1797742476](1797742476_plugin-operations-and-recovery.md)、[1797906851](1797906851_local-gpu-plugin-recovery.md) 与 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md)，本计划不再单独继续验收。
 
 用户从网页选定插件和项目后，试跑必须命中所选模型。升级中断后，平台能说明哪个版本正在接单。远端推理和训练必须能读到获准的真实样本。平台不能仅凭作业返回成功就卸载旧实例、释放训练槽或宣称网络已连通。
 
@@ -148,10 +148,10 @@ flowchart TD
 - [x] 台账按分项记录提交、运行方式、实际命令、目标设备、浏览器动作、作业与尝试标识、制品摘要、故障注入点、恢复前后状态及清理结果。失败记录与后续通过记录并存。仅保留脱敏证据。使用独立测试环境，按归属回收进程、容器、数据库和存储。不得重启共享开发机。（Run 1 与 Run 2 台账及双机彻底清理记录已落盘）
 - [ ] 网页用新命名的 `agent-browser` 会话操作正式控件并刷新。跨机验收使用两台独立物理主机、独立 Docker Daemon 和隔离网络，不共享制品目录。同机 `sshd`、独立 Session 类、手填候选目录或手工补权限只能定位问题，不能替代相应的验收。
 - [ ] 接口变更同步 OpenAPI、生成类型、SDK 与调用方。更新实际受影响的 `README.md`、`DEV.md`、`.env.example`、`CHANGELOG.md` 和 `YOAO-Docs`。变更原计划列出的 ADR 边界前取得维护者确认。验收后按[计划约定](../README.md)补 `Outcome`，不预定发布版本。
-- [ ] 将 P0、D0a、D0b、D0c、D0d 分别链接到同一候选提交的通过证据，在原计划回填复验结论。整体验收仍需五项。桌面 D1a、D2a、D3a 只等本机适用的 P0、D0a、D0b 和 [W3 本机交接](../1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)，D0c、D0d 和 W4 只约束 D4b。仅交接已验证的 Linux 能力，不推定 Windows、macOS、ARM64 或 MPS 已通过。
+- [ ] 将 P0、D0a、D0b、D0c、D0d 分别链接到同一候选提交的通过证据，在原计划回填复验结论。整体验收仍需五项。桌面 D1a、D2a、D3a 只等本机适用的 P0、D0a、D0b 和 [W3 本机交接](1797924354_plugin-simplification-and-marketplace-unification.md#w3-个人版本机交接)，D0c、D0d 和 W4 只约束 D4b。仅交接已验证的 Linux 能力，不推定 Windows、macOS、ARM64 或 MPS 已通过。
 
 ## Outcome
 
 - Landed work: R1–R10、DB（`bo0571`，现已并入 `0001_baseline.py`）与 H1–H3 的代码修复、自动化回归及 Run 1 / Run 2 双机隔离实机复验已落地，详见 [repair-run-ledger.md](../evidence/1797655886_plugin-reliability-and-desktop-handoff/repair-run-ledger.md)。
 - Release milestone: Not yet determined
-- Superseded / Remaining work: 本计划多项前置入口（`lan` 档位、`TRAINING_LOCAL_PLUGINS_FILE`、手工数据通道面板等）已在后续架构中移除；剩余有效验收项已全部分流：物理宿主机重启归口 [1797906851](1797906851_local-gpu-plugin-recovery.md) PR5；真实登记存储联调已在 [1797742476](1797742476_plugin-operations-and-recovery.md) F06 通过；上游 `YOAO-Plugins` 正式发行、全新生产/LAN Compose 及 P0/D0 联合验收与桌面交接归口 [1797924354](../1797924354_plugin-simplification-and-marketplace-unification.md)（W2–W5）。
+- Superseded / Remaining work: 本计划多项前置入口（`lan` 档位、`TRAINING_LOCAL_PLUGINS_FILE`、手工数据通道面板等）已在后续架构中移除；剩余有效验收项已全部分流：物理宿主机重启归口 [1797906851](1797906851_local-gpu-plugin-recovery.md) PR5；真实登记存储联调已在 [1797742476](1797742476_plugin-operations-and-recovery.md) F06 通过；上游 `YOAO-Plugins` 正式发行、全新生产/LAN Compose 及 P0/D0 联合验收与桌面交接归口 [1797924354](1797924354_plugin-simplification-and-marketplace-unification.md)（W2–W5）。
