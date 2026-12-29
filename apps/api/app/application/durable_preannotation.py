@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 import uuid
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -13,6 +12,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
+from yoao_media_runtime.workspace import temporary_workspace
 from app.application.preannotation_results import (
     PreannotationResultDeferred,
     restore_write_scope,
@@ -73,8 +73,8 @@ async def _retained_input(execution, member):
             current = await gateway.verify_source(request)
             if current.sha256 != actual.sha256 or current.byte_size != actual.byte_size:
                 raise ValueError("retained source changed")
-            with tempfile.TemporaryDirectory(prefix="batch-result-input-") as directory:
-                path = Path(directory) / "source"
+            with temporary_workspace(prefix="batch-result-input-") as directory:
+                path = directory / "source"
                 await gateway.download(reference, path)
                 yield RetainedBatchInput(
                     reference=reference,

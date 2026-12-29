@@ -4,9 +4,7 @@
 1. 「平台支持哪些 AI 标注能力?」 → 协议层 (capability_registry.py + /protocol 端点)。
 2. 「现在跑着哪些 model 可用?」 → 实例层 (本模块 + /instances 端点)。
 
-ADR-0044 · 数据源为**全局注册表 ml_backend_registry**：env 配置的 backend
-启动钩子已自动 upsert 成 source=env 注册行, 不再有 env-only 临时探测分支。每行优先读
-health_meta.capabilities 快照, 缺失时 fallback live 探测 /setup。
+只展示已激活的推理插件，优先读取能力快照，缺失时按注册 ID 探测 /setup。
 
 输出字段裁剪: 只暴露 backend_id / state / source / display_name / infra / models[], 不暴露 url /
 gpu_info / cache / pool 等运维敏感信息, 让普通用户安全消费。
@@ -17,6 +15,7 @@ from __future__ import annotations
 import logging
 
 from yoao_inference import extract_capabilities
+from yoao_inference_contract.topology import to_record
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.inference_backend_control import (
@@ -24,6 +23,8 @@ from app.services.inference_backend_control import (
     BackendControlService,
 )
 from app.services.inference_limits import capability_limits_from_settings
+from app.services.inference_topology_data import InferenceTopologyData
+from app.services.inference_project_availability import is_plugin_service_approved
 
 logger = logging.getLogger(__name__)
 
@@ -82,18 +83,22 @@ async def load_capability_instances(
     control = BackendControlService(
         db, operation_context_factory=operation_context_factory
     )
-    backends = await control.catalog_rows()
+    backends = await InferenceTopologyData(db).registry_catalog()
     if not backends:
         return []
 
     instances: list[dict] = []
     for backend in backends:
-        health_meta = backend.health_meta
+        if backend.state == "disconnected" or not is_plugin_service_approved(
+            backend.extra_params, error_message=backend.error_message
+        ):
+            continue
+        health_meta = to_record(backend.health_meta)
         caps = (
             health_meta.get("capabilities") if isinstance(health_meta, dict) else None
         )
         if not _shape_models(caps):
-            setup_result = await control.setup(backend.registry_id)
+            setup_result = await control.setup(backend.id)
             setup = setup_result.setup
             caps = (
                 extract_capabilities(setup, limits=capability_limits_from_settings())
@@ -109,7 +114,7 @@ async def load_capability_instances(
             continue
         instances.append(
             {
-                "backend_id": str(backend.registry_id),
+                "backend_id": str(backend.id),
                 "state": backend.state,
                 "source": backend.source,
                 "name": backend.name,

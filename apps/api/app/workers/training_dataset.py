@@ -926,7 +926,11 @@ async def _build_dataset_contents(
                     log.exception("Training attempt cleanup failed: %s", attempt_id)
 
 
-@celery_app.task(name="app.workers.training_dataset.run_training_dataset", bind=True)
+@celery_app.task(
+    tracks_async_job=True,
+    name="app.workers.training_dataset.run_training_dataset",
+    bind=True,
+)
 def run_training_dataset(self, version_id: str, job_id: str, attempt_id: str) -> None:
     async def run():
         engine = create_async_engine(settings.database_url, poolclass=NullPool)

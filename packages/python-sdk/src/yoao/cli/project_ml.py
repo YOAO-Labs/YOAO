@@ -12,7 +12,6 @@ from yoao.cli._output import (
     read_json_body,
 )
 from yoao.project_ml_models import (
-    ProjectMLBackendCreateRequest,
     ProjectMLBackendReloadRequest,
     ProjectMLBackendUpdateRequest,
     ProjectMLFrameInteractiveRequest,
@@ -26,26 +25,6 @@ app = typer.Typer(
     no_args_is_help=True,
     rich_markup_mode="rich",
 )
-
-
-@app.command("create-backend")
-def create_backend(
-    project_id: str = typer.Argument(..., help="项目 UUID"),
-    body_file: Path = typer.Option(
-        ..., "--body-file", help="请求 JSON 文件，或 - 读取 stdin"
-    ),
-    yes: bool = typer.Option(
-        False, "--yes", "-y", help="确认登记或启用全局模型服务实例"
-    ),
-    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
-) -> None:
-    """登记或复用全局模型服务实例，并在此项目启用。"""
-    with cli_errors(json_output):
-        body = read_json_body(body_file, ProjectMLBackendCreateRequest)
-        confirm_destructive("确认登记或启用该项目的模型服务？", yes, json_output)
-        with get_client(json_output) as client:
-            result = client.project_ml.create_backend(project_id, body)
-    print_learning_result(result, json_output)
 
 
 @app.command("update-backend")

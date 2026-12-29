@@ -34,6 +34,7 @@ async def _ensure_async(months_ahead: int) -> dict:
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.audit_partition.archive_old_audit_partitions",
 )

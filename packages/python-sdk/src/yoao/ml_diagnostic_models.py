@@ -1,4 +1,4 @@
-"""Typed admin diagnostics for global and environment-managed ML backends."""
+"""Typed admin diagnostics for global ML backends."""
 
 from __future__ import annotations
 
@@ -34,10 +34,6 @@ class ProbeResponse(_SDKModel):
     gpu_info: GpuInfo | dict[str, Any] | None = None
     cache: dict[str, Any] | None = None
     model_version: str | None = None
-
-
-class RuntimeHints(_SDKModel):
-    ml_backend_default_url: str | None = None
 
 
 class StorageOverview(_SDKModel):

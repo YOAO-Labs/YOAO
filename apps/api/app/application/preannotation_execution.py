@@ -11,6 +11,7 @@ from yoao_inference_contract.execution import (
     freeze_json,
     thaw_json,
 )
+from yoao_media_runtime.workspace import temporary_workspace
 from app.application.preannotation_contract import (
     BatchPredictionRequest,
     FramePreannotationDispatchRequest,
@@ -23,7 +24,6 @@ import asyncio
 import logging
 import time
 import uuid
-import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -702,7 +702,7 @@ async def _prepare_manifest_member(manifest: _PreparedAcceptedManifest, member):
         task_id=member.task_id,
     )
     try:
-        temporary_directory = tempfile.TemporaryDirectory(prefix="manifest-input-")
+        temporary_directory = temporary_workspace(prefix="manifest-input-")
     except OSError:
         yield _PreparedManifestMember(
             reference=None,
@@ -712,7 +712,7 @@ async def _prepare_manifest_member(manifest: _PreparedAcceptedManifest, member):
         )
         return
     with temporary_directory as directory:
-        local_path = Path(directory) / "source"
+        local_path = directory / "source"
         reference = None
         error = None
         try:
@@ -977,11 +977,11 @@ async def _prepare_accepted_input(request: BatchPredictionRequest, SessionLocal)
         ):
             raise ValueError("accepted image input receipt differs from admitted task")
         try:
-            temporary_directory = tempfile.TemporaryDirectory(prefix="accepted-input-")
+            temporary_directory = temporary_workspace(prefix="accepted-input-")
         except OSError as exc:
             raise PreannotationInputDeferred("storage_unavailable") from exc
         with temporary_directory as directory:
-            local_path = Path(directory) / "source"
+            local_path = directory / "source"
             try:
                 await gateway.download(reference, local_path)
             except c.InputFailure as exc:

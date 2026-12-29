@@ -158,6 +158,7 @@ export function InstanceActionsMenu({
   };
 
   const memberTraffic = member?.traffic_state ?? null;
+  const pluginManaged = Boolean(registryEditTarget(backend, null).plugin);
   type ActionEntry =
     | { id: string; divider: true }
     | { id: string; label: string; icon: IconName; disabled?: boolean; onSelect: () => void };
@@ -166,13 +167,14 @@ export function InstanceActionsMenu({
       id: "health",
       label: "健康检查",
       icon: "activity",
-      disabled: health.isPending,
+      disabled: !pluginManaged || health.isPending,
       onSelect: onHealth,
     },
     {
       id: "edit",
       label: "编辑",
       icon: "edit",
+      disabled: !pluginManaged,
       onSelect: onEditClick,
     },
     { id: "div-1", divider: true },
@@ -187,10 +189,10 @@ export function InstanceActionsMenu({
       id: "resume",
       label: "恢复接流",
       icon: "play",
-      disabled: !poolId || memberTraffic !== "draining" || resume.isPending,
+      disabled: !pluginManaged || !poolId || memberTraffic !== "draining" || resume.isPending,
       onSelect: onResume,
     },
-    ...(memberTraffic === "disabled"
+    ...(pluginManaged && memberTraffic === "disabled"
       ? [
           {
             id: "review-capability-drift",
@@ -205,7 +207,7 @@ export function InstanceActionsMenu({
       id: "unload",
       label: "卸载",
       icon: "box",
-      disabled: unloadGate !== null && !unloadGate.can_unload,
+      disabled: !pluginManaged || (unloadGate !== null && !unloadGate.can_unload),
       onSelect: () => onConfirm({ kind: "unload", backend }),
     },
     {
@@ -453,7 +455,11 @@ function DetailBody({
             <RuntimeStatusBadge axis="health" value={registryStateToHealthAxis(backend.state)} />
           </DetailRow>
           <DetailRow label="来源">
-            <span>{backend.source_project_name || "—"}</span>
+            <span>
+              {registryEditTarget(backend, null).plugin
+                ? backend.source_project_name || "插件"
+                : "历史实例，请在插件市场重新连接"}
+            </span>
           </DetailRow>
           <DetailRow label="所属服务池">
             {poolInfo ? (

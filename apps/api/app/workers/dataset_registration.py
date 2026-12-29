@@ -152,6 +152,7 @@ async def process_one(db, run_id, task_id, fence, work):
 
 
 @celery_app.task(
+    tracks_async_job=True,
     bind=True,
     name="app.workers.dataset_registration.run_dataset_registration",
     acks_late=True,

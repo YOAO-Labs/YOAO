@@ -12,6 +12,7 @@ import os
 from typing import Any, Protocol
 import uuid
 
+from yoao_inference_contract.plugin import plugin_is_active
 from yoao_inference_contract.routing import (
     ROUTING_DATA_PROTOCOL,
     ROUTING_RESULT_PROTOCOL,
@@ -537,14 +538,21 @@ class RoutingManager:
         if type(members_raw) is not list:
             raise RoutingUnavailable()
         members: list[tuple[HealthPoolMemberRow, BackendHealthRow, int]] = []
+        direct_backend: BackendHealthRow | None = None
         for item in members_raw:
             item_value = _exact_mapping(item, {"member", "registry", "max_concurrency"})
             member_raw = item_value["member"]
             registry_raw = item_value["registry"]
-            if member_raw is None or registry_raw is None:
+            if registry_raw is None:
+                continue
+            registry = _decode_routing_backend(registry_raw)
+            if body["mode"] == "direct":
+                if direct_backend is not None:
+                    raise RoutingUnavailable()
+                direct_backend = registry
+            if member_raw is None:
                 continue
             member = _decode_routing_member(member_raw)
-            registry = _decode_routing_backend(registry_raw)
             max_concurrency = item_value["max_concurrency"]
             if type(max_concurrency) is not int or max_concurrency <= 0:
                 raise RoutingUnavailable()
@@ -556,6 +564,7 @@ class RoutingManager:
             body,
             pool,
             members,
+            direct_backend=direct_backend,
             observed_at=observed_at,
             health_max_age_seconds=self.health_max_age_seconds,
         )
@@ -1411,18 +1420,7 @@ def _attempt_view(value: Any) -> dict[str, Any]:
 def _plugin_routing_approved(backend: BackendHealthRow) -> bool:
     if (backend.error_message or "").strip() == "w2_cutover_needs_reauth":
         return False
-    extra = backend.extra_params
-    if not isinstance(extra, Mapping):
-        return True
-    plugin = extra.get("plugin")
-    if not isinstance(plugin, Mapping):
-        return True
-    if plugin.get("needs_reauth") is True:
-        return False
-    status = plugin.get("status")
-    if isinstance(status, str) and status.strip():
-        return status.strip().lower() == "active"
-    return True
+    return plugin_is_active(backend.extra_params)
 
 
 def _eligible_registry_ids(
@@ -1430,6 +1428,7 @@ def _eligible_registry_ids(
     pool: HealthServicePoolRow | None,
     members: list[tuple[HealthPoolMemberRow, BackendHealthRow, int]],
     *,
+    direct_backend: BackendHealthRow | None,
     observed_at: datetime,
     health_max_age_seconds: int,
 ) -> list[uuid.UUID]:
@@ -1446,11 +1445,13 @@ def _eligible_registry_ids(
     )
     if mode == "direct":
         exact_id = required_instance or registry_id
-        if exact_id is None:
+        if (
+            exact_id is None
+            or direct_backend is None
+            or direct_backend.id != exact_id
+            or not _plugin_routing_approved(direct_backend)
+        ):
             raise _Rejected("pool_unavailable")
-        for _member, backend, _max_concurrency in members:
-            if backend.id == exact_id and not _plugin_routing_approved(backend):
-                raise _Rejected("pool_unavailable")
         return [exact_id]
     if pool is None:
         raise _Rejected("pool_unavailable")
@@ -1496,10 +1497,14 @@ def _eligible_registry_ids(
         if legacy is None:
             raise _Rejected("pool_not_enabled")
         legacy_backend = next(
-            (backend for _m, backend, _mc in active_members if backend.id == legacy),
+            (
+                backend
+                for member, backend, _max_concurrency in members
+                if member.pool_id == pool.id and backend.id == legacy
+            ),
             None,
         )
-        if legacy_backend is not None and not _plugin_routing_approved(legacy_backend):
+        if legacy_backend is None or not _plugin_routing_approved(legacy_backend):
             raise _Rejected("pool_unavailable")
         if required_instance is not None:
             if required_instance != legacy or legacy not in eligible:

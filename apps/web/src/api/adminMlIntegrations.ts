@@ -144,26 +144,6 @@ export interface MLIntegrationsOverview {
   connected_backends: number;
 }
 
-export interface ProbeRequest {
-  url: string;
-  auth_method?: "none" | "token";
-  auth_token?: string | null;
-}
-
-export interface ProbeResponse {
-  ok: boolean;
-  latency_ms: number;
-  status_code?: number | null;
-  error?: string | null;
-  gpu_info?: Record<string, unknown> | null;
-  cache?: Record<string, unknown> | null;
-  model_version?: string | null;
-}
-
-export interface RuntimeHints {
-  ml_backend_default_url: string | null;
-}
-
 export interface GlobalBackendItem {
   id: string;
   name: string;
@@ -205,20 +185,6 @@ export interface MLBackendOut {
   updated_at: string;
 }
 
-export type MLBackendAuthMethod = "none" | "token";
-
-export interface MLBackendRegistryUpdatePayload {
-  name?: string;
-  url?: string;
-  is_interactive?: boolean;
-  auth_method?: MLBackendAuthMethod;
-  auth_token?: string | null;
-  extra_params?: Record<string, unknown>;
-  gpu_resource_id?: string | null;
-  vram_budget_mb?: number | null;
-  eviction_priority?: number;
-}
-
 export interface RegistryHealthResponse {
   status: "ok" | "error";
   backend_id: string;
@@ -254,24 +220,6 @@ export interface ObserveTarget {
 export interface ObserveResponse {
   targets: ObserveTarget[];
   configured_count: number;
-}
-
-export interface SmokeTestRequest {
-  url: string;
-  sam_variant?: string;
-  dino_variant?: string;
-  variant?: Record<string, string>;
-}
-
-export interface SmokeTestResponse {
-  ok: boolean;
-  skipped: boolean;
-  reloaded?: boolean | null;
-  auto_unloaded: boolean;
-  load_latency_ms?: number | null;
-  loaded_variant?: { sam_variant?: string; dino_variant?: string } | null;
-  message: string;
-  error?: string | null;
 }
 
 export type InferenceReadinessCheckStatus = "ok" | "warn" | "action_required";
@@ -414,8 +362,6 @@ export interface RegistryDisconnectResponse {
 
 export const adminMlIntegrationsApi = {
   overview: () => apiClient.get<MLIntegrationsOverview>("/admin/ml-integrations/overview"),
-  probe: (payload: ProbeRequest) =>
-    apiClient.post<ProbeResponse>("/admin/ml-integrations/probe", payload),
   inspectConnect: (payload: InferenceConnectInspectRequest) =>
     apiClient.silentPost<InferenceConnectInspectResponse>(
       "/admin/ml-integrations/connect/inspect",
@@ -425,7 +371,6 @@ export const adminMlIntegrationsApi = {
     apiClient.silentPost<InferenceConnectResponse>("/admin/ml-integrations/connect", payload),
   disconnectRegistry: (id: string) =>
     apiClient.post<RegistryDisconnectResponse>(`/admin/ml-integrations/registry/${id}/disconnect`),
-  runtimeHints: () => apiClient.get<RuntimeHints>("/admin/ml-integrations/runtime-hints"),
   listAll: () => apiClient.get<GlobalBackendListResponse>("/admin/ml-integrations/all"),
   gpuResources: () =>
     apiClient.get<GPUArbiterResourcesResponse>("/admin/ml-integrations/gpu-resources"),
@@ -437,10 +382,6 @@ export const adminMlIntegrationsApi = {
       { gpu_resource_id: gpuResourceId },
     ),
   observe: () => apiClient.get<ObserveResponse>("/admin/ml-integrations/observe"),
-  observeSmokeTest: (payload: SmokeTestRequest) =>
-    apiClient.post<SmokeTestResponse>("/admin/ml-integrations/observe/smoke-test", payload),
-  updateRegistry: (id: string, payload: MLBackendRegistryUpdatePayload) =>
-    apiClient.put<MLBackendOut>(`/admin/ml-integrations/registry/${id}`, payload),
   deleteRegistry: (id: string) => apiClient.delete<void>(`/admin/ml-integrations/registry/${id}`),
   registryHealth: (id: string) =>
     apiClient.post<RegistryHealthResponse>(`/admin/ml-integrations/registry/${id}/health`),

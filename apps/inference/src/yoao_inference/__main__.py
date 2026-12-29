@@ -22,7 +22,6 @@ from .host_guard import (
 from .pipeline_manager import PipelineManager
 from .pipeline_postgres import PipelinePostgresData
 from .pipeline_server import PipelineHttpServer
-from .registry_ingress_manager import RegistryEnvSyncManager
 from .routing_runtime import RoutingRuntime
 
 
@@ -254,8 +253,6 @@ async def run() -> None:
     probe_token = _environment_value("INFERENCE_BACKEND_PROBE_CONTROL_TOKEN")
     observation_dsn = _environment_value("INFERENCE_HEALTH_OBSERVATION_DATABASE_URL")
     observation_token = _environment_value("INFERENCE_HEALTH_OBSERVATION_TOKEN")
-    registry_dsn = _environment_value("INFERENCE_REGISTRY_INGRESS_DATABASE_URL")
-    registry_token = _environment_value("INFERENCE_REGISTRY_INGRESS_TOKEN")
     routing_dsn = _environment_value("INFERENCE_ROUTING_DATABASE_URL")
     routing_token = _environment_value("INFERENCE_ROUTING_TOKEN")
     execution_token = _environment_value("INFERENCE_MODEL_EXECUTION_TOKEN")
@@ -264,7 +261,6 @@ async def run() -> None:
     for name, database_url, bearer in (
         ("backend probe", probe_dsn, probe_token),
         ("health observation", observation_dsn, observation_token),
-        ("registry ingress", registry_dsn, registry_token),
         ("routing", routing_dsn, routing_token),
     ):
         if (database_url is None) != (bearer is None):
@@ -301,9 +297,7 @@ async def run() -> None:
         ),
     )
     async with AsyncExitStack() as stack:
-        data = manager = probe_manager = observation_manager = registry_manager = (
-            routing
-        ) = None
+        data = manager = probe_manager = observation_manager = routing = None
         if dsn and token:
             data = PipelinePostgresData(dsn)
             stack.push_async_callback(data.close)
@@ -318,9 +312,6 @@ async def run() -> None:
             observation_manager = BackendHealthObservationManager(
                 observation_data, options=options
             )
-        if registry_dsn is not None and registry_token is not None:
-            registry_manager = RegistryEnvSyncManager(registry_dsn)
-            stack.push_async_callback(registry_manager.close)
         if routing_dsn is not None and routing_token is not None:
             routing = RoutingRuntime(
                 routing_dsn,
@@ -416,8 +407,6 @@ async def run() -> None:
             backend_probe_control_token=probe_token,
             health_observation_manager=observation_manager,
             health_observation_control_token=observation_token,
-            registry_ingress_manager=registry_manager,
-            registry_ingress_control_token=registry_token,
             routing_manager=routing,
             routing_control_token=routing_token,
             model_execution_manager=execution,

@@ -1,0 +1,9 @@
+[workspace]
+channels = ["conda-forge"]
+name = "yoao-desktop-runtime"
+platforms = ["osx-arm64"]
+
+[dependencies]
+openssl = "3.*"
+libvips = ">=8.15"
+ffmpeg = { version = "*", build = "lgpl_*" }

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -15,6 +14,7 @@ from yoao_media_video_inputs.evidence import (
     VideoInputEvidence,
     VideoInputFailureEvidence,
 )
+from yoao_media_runtime.workspace import temporary_workspace
 from app.services.labeling_core_read_relations import (
     failed_prediction_row,
     get_core_row,
@@ -394,13 +394,11 @@ async def _prepare_retry_input(
                 task_id=member.task_id,
             )
             try:
-                temporary_directory = tempfile.TemporaryDirectory(
-                    prefix="manifest-retry-"
-                )
+                temporary_directory = temporary_workspace(prefix="manifest-retry-")
             except OSError as exc:
                 raise FrozenInputRetryDeferred("storage_unavailable") from exc
             with temporary_directory as directory:
-                local_path = Path(directory) / "source"
+                local_path = directory / "source"
                 reference = None
                 terminal_error = None
                 try:
@@ -526,11 +524,11 @@ async def _prepare_retry_input(
     )
     async with input_gateway(session_factory=session_factory) as gateway:
         try:
-            temporary_directory = tempfile.TemporaryDirectory(prefix="accepted-retry-")
+            temporary_directory = temporary_workspace(prefix="accepted-retry-")
         except OSError as exc:
             raise FrozenInputRetryDeferred("storage_unavailable") from exc
         with temporary_directory as directory:
-            local_path = Path(directory) / "source"
+            local_path = directory / "source"
             reference = None
             try:
                 reference = await gateway.reference(request)

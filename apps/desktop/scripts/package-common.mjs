@@ -130,11 +130,12 @@ export function inspectFfmpegLicense(ffmpegBin) {
     return { checked: false, compliantLgpl: false, reason: "ffmpeg_missing" };
   }
   try {
-    const out = execFileSync(ffmpegBin, ["-version"], {
+    const probeOptions = {
       encoding: "utf8",
-      timeout: 10_000,
+      timeout: 60_000,
       stdio: ["ignore", "pipe", "pipe"],
-    });
+    };
+    const out = execFileSync(ffmpegBin, ["-version"], probeOptions);
     const hasGpl = /--enable-gpl\b/.test(out);
     const hasNonfree = /--enable-nonfree\b/.test(out);
     if (hasNonfree) {
@@ -143,7 +144,18 @@ export function inspectFfmpegLicense(ffmpegBin) {
     if (hasGpl) {
       return { checked: true, compliantLgpl: false, reason: "ffmpeg_gpl_enabled" };
     }
-    return { checked: true, compliantLgpl: true, reason: null };
+    const notice = execFileSync(ffmpegBin, ["-L"], probeOptions);
+    const major = notice.match(
+      /GNU Lesser General Public License[^]*?either version (2\.1|3(?:\.0)?) of the License/i,
+    )?.[1];
+    if (!major) return { checked: true, compliantLgpl: false, reason: "ffmpeg_lgpl_unconfirmed" };
+    return {
+      checked: true,
+      compliantLgpl: true,
+      reason: null,
+      version: out.match(/^ff(?:mpeg|probe) version (\S+)/)?.[1],
+      license: major === "2.1" ? "LGPL-2.1-or-later" : "LGPL-3.0-or-later",
+    };
   } catch (err) {
     return {
       checked: false,
@@ -302,12 +314,11 @@ export function buildThirdPartyNotices(platform, runtimeManifest = null) {
     "- YOAO Personal / yoao-host: Repository LICENSE",
     "- sRGB-CC0.icc: CC0 1.0 Universal (Public Domain Dedication)",
     "- PostgreSQL 16: PostgreSQL License (when bundled)",
-    "- RustFS 1.1.0: Apache License 2.0 (when bundled)",
     platform === "win32"
       ? "- Microsoft Garnet: MIT License + .NET Runtime redistribution terms (when bundled)"
       : "- Valkey 9: BSD-3-Clause License (when bundled)",
     "- Python / uv: PSF-2.0 / MIT / Apache-2.0 (when bundled)",
-    "- FFmpeg (LGPL build): LGPL-2.1+ (GPL builds prohibited for release distribution)",
+    "- FFmpeg / FFprobe: see component licenses below (https://ffmpeg.org/)",
     "- libvips / pyvips: LGPL-2.1+ (dynamic library) / MIT",
     "- pycocotools / DuckDB: BSD-2-Clause / MIT",
   ];
@@ -320,6 +331,22 @@ export function buildThirdPartyNotices(platform, runtimeManifest = null) {
         }`,
       );
     }
+  }
+  const { ffmpeg, ffprobe } = runtimeManifest?.components ?? {};
+  if (ffmpeg?.sourceSha256) {
+    lines.push(
+      "",
+      "FFmpeg source, build recipe and patches: macos-arm64-ffmpeg-source.zip alongside the DMG.",
+      "YOAO relocates dynamic library paths and re-signs the macOS binaries.",
+      `Source archive SHA-256: ${ffmpeg.sourceSha256}`,
+    );
+  }
+  const licenses = [ffmpeg?.license, ffprobe?.license];
+  const texts = [];
+  if (licenses.includes("LGPL-2.1-or-later")) texts.push("COPYING.LGPLv2.1");
+  if (licenses.includes("LGPL-3.0-or-later")) texts.push("COPYING.LGPLv3", "COPYING.GPLv3");
+  for (const file of texts) {
+    lines.push("", fs.readFileSync(path.join(desktopDir, "packaging", "licenses", file), "utf8"));
   }
   return lines.join("\n") + "\n";
 }

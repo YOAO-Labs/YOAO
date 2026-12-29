@@ -1,6 +1,4 @@
-import { listStyles } from "@/components/ui/listStyles";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
@@ -21,7 +19,6 @@ import {
 import { mlBackendsApi, type MLBackendVariant } from "@/api/ml-backends";
 import { mergeTopologyAndSnapshot, type RuntimeTopologyViewModel } from "./runtimeTopology";
 import { ServicePoolRuntimeTable } from "./runtime/ServicePoolRuntimeTable";
-import { EnvOnlyContainerCard } from "./runtime/EnvOnlyContainerCard";
 import { FreshnessIndicator } from "./runtime/FreshnessIndicator";
 import type { VariantWarmTarget } from "./VariantPanel";
 import { invalidateRuntimeQueries } from "./runtime/LifecycleActions";
@@ -109,20 +106,6 @@ export function RuntimeObservePanel(): React.ReactElement {
     return map;
   }, [overviewQ.data]);
 
-  const registeredUrls = useMemo(() => {
-    const set = new Set<string>();
-    for (const b of backendsById.values()) set.add(normalizeUrl(b.url));
-    return set;
-  }, [backendsById]);
-
-  const envOnlyTargets = useMemo(
-    () =>
-      (observeQ.data?.targets ?? []).filter(
-        (t) => t.registered === false && !registeredUrls.has(normalizeUrl(t.url)),
-      ),
-    [observeQ.data, registeredUrls],
-  );
-
   const loading =
     topologyQ.isLoading || snapshotQ.isLoading || observeQ.isLoading || allQ.isLoading;
   const fetching =
@@ -183,7 +166,6 @@ export function RuntimeObservePanel(): React.ReactElement {
                 topology={topology}
                 poolCount={poolCount}
                 memberCount={memberCount}
-                envOnlyCount={envOnlyTargets.length}
               />
             ) : loading ? (
               <RuntimeSummarySkeleton />
@@ -210,8 +192,6 @@ export function RuntimeObservePanel(): React.ReactElement {
             ) : topology ? (
               <ServicePoolRuntimeTable topology={topology} lookup={lookup} onWarm={onWarm} />
             ) : null}
-
-            {envOnlyTargets.length > 0 && <EnvOnlySection targets={envOnlyTargets} />}
           </div>
         </section>
       </div>
@@ -223,12 +203,10 @@ function RuntimeSummaryBand({
   topology,
   poolCount,
   memberCount,
-  envOnlyCount,
 }: {
   topology: RuntimeTopologyViewModel;
   poolCount: number;
   memberCount: number;
-  envOnlyCount: number;
 }): React.ReactElement {
   const routable = topology.pools.reduce((sum, pool) => sum + pool.availability.routable, 0);
   const attentionPools = topology.pools.filter((pool) => pool.status !== "healthy").length;
@@ -276,9 +254,6 @@ function RuntimeSummaryBand({
           </Badge>
         ) : (
           <span className="font-medium">未上报</span>
-        )}
-        {envOnlyCount > 0 && (
-          <span className="text-xs text-status-caution">{envOnlyCount} 个容器未纳管</span>
         )}
       </span>
     </div>
@@ -419,43 +394,6 @@ function formatObservedAt(iso: string | null): string {
     second: "2-digit",
     hour12: false,
   });
-}
-
-function EnvOnlySection({ targets }: { targets: ObserveTarget[] }): React.ReactElement {
-  const [collapsed, setCollapsed] = useState(true);
-  return (
-    <section className="flex flex-col gap-2.5">
-      <button
-        type="button"
-        className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent p-0 text-left text-xs font-semibold text-muted-foreground hover:text-foreground"
-        onClick={() => setCollapsed((v) => !v)}
-        aria-expanded={!collapsed}
-      >
-        {collapsed ? (
-          <ChevronRight className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
-        ) : (
-          <ChevronDown className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
-        )}
-        <span>未纳管容器（{targets.length}）</span>
-        <span className="text-xs font-normal">来自 ML_BACKEND_OBSERVE_URLS，未注册到全局表</span>
-      </button>
-      {!collapsed && (
-        <VirtualListViewport
-          items={targets}
-          getItemKey={(t) => t.url}
-          estimateSize={96}
-          ariaLabel="未纳管容器"
-          className={`${listStyles.surface} max-h-96`}
-        >
-          {(t) => (
-            <div className={listStyles.row}>
-              <EnvOnlyContainerCard target={t} />
-            </div>
-          )}
-        </VirtualListViewport>
-      )}
-    </section>
-  );
 }
 
 function useWarmupDispatcher(

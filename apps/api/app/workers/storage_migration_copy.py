@@ -461,7 +461,11 @@ async def _run(job_id, task_id):
         return await execute(db, job_id, task_id)
 
 
-@celery_app.task(bind=True, name="app.workers.storage_migration_copy.copy_storage")
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.storage_migration_copy.copy_storage",
+)
 def copy_storage(self, job_id):
     return asyncio.run(_run(uuid.UUID(str(job_id)), str(self.request.id or "")))
 

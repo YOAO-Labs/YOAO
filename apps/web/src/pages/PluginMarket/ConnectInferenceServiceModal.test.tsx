@@ -659,6 +659,23 @@ describe("ConnectInferenceServiceModal", () => {
     });
   });
 
+  it("requires reconnecting a historical instance through a plugin", () => {
+    renderModal({
+      backend: {
+        id: "reg-legacy",
+        name: "Legacy",
+        url: "http://localhost:8080",
+        auth_method: "none",
+        gpu_resource_id: null,
+        vram_budget_mb: null,
+        eviction_priority: 0,
+      },
+    });
+
+    expect(screen.getByText(/请在插件市场连接推理服务/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+  });
+
   it("supports scheduling edit and in-place direct credential update in unified edit mode", async () => {
     vi.spyOn(adminMlIntegrationsApi, "gpuResources").mockResolvedValue({
       global_desired_mode: "enforce",

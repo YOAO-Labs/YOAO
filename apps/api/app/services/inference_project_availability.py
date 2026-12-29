@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from typing import Any, Literal
 import uuid
 
+from yoao_inference_contract.plugin import plugin_is_active
+
 from app.config import settings
 
 Edition = Literal["team", "personal"]
@@ -76,13 +78,7 @@ def is_plugin_service_approved(
 ) -> bool:
     if (error_message or "").strip() == "w2_cutover_needs_reauth":
         return False
-    plugin = _plugin_meta(extra_params)
-    if plugin is not None and plugin.get("needs_reauth") is True:
-        return False
-    status = plugin_status(extra_params)
-    if status is None:
-        return True
-    return status == "active"
+    return plugin_is_active(extra_params)
 
 
 def _extract_models(

@@ -190,14 +190,18 @@ async def _run(job_id, task_id, *, reference=False):
 
 
 @celery_app.task(
-    bind=True, name="app.workers.managed_original_reclaim.reclaim_managed_original"
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.managed_original_reclaim.reclaim_managed_original",
 )
 def reclaim_managed_original(self, job_id):
     return asyncio.run(_run(uuid.UUID(str(job_id)), str(self.request.id or "")))
 
 
 @celery_app.task(
-    bind=True, name="app.workers.managed_original_reclaim.reconcile_references"
+    tracks_async_job=True,
+    bind=True,
+    name="app.workers.managed_original_reclaim.reconcile_references",
 )
 def reconcile_references(self, job_id):
     return asyncio.run(

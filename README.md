@@ -49,6 +49,8 @@ More than a labeling canvas, YOAO brings **dataset management, a multimodal work
 - **Collaboration, Review & Export**: Multi-view Data Manager, role and project permission separation, batch assignment, review workbench, discussion threads, and 11 built-in format families (COCO, YOLO, DAVIS, MOT, KITTI, NuScenes, and more) with multi-target export. See [Import & Export Formats](https://yoao-labs.github.io/YOAO-Docs/user-guide/reference/export-formats).
 - **Plugin Marketplace & Open Ecosystem**: Decoupled inference, trainer, format-adapter, and theme plugins installed from [YOAO-Plugins](https://github.com/YOAO-Labs/YOAO-Plugins) or custom repositories, Team and Personal editions, full OpenAPI contracts, and `yoao-sdk` (Python SDK / CLI / TUI).
 
+Both editions use the Plugin Marketplace for inference. Install a plugin or connect a running service with a valid plugin manifest. Existing plugins keep working. Reconnect legacy services through the marketplace before using them for inference.
+
 <table>
   <tr>
     <td width="33%" align="center">
@@ -78,6 +80,8 @@ More than a labeling canvas, YOAO brings **dataset management, a multimodal work
 ## Release Artifacts
 
 **YOAO Personal desktop previews** · [Downloads](https://github.com/YOAO-Labs/YOAO/releases) · [Code signing policy](./CODE_SIGNING_POLICY.md). Windows previews are unsigned. Check the release notes and SHA-256 checksums before installing.
+
+On first launch, YOAO Personal can download RustFS or use an existing official executable matching the displayed version and platform. YOAO verifies the file, starts and stops RustFS locally, and reuses it offline.
 
 | Artifact                   | Official Entry                                                                                                                                 | How to Choose                                                                                                                                                                      |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

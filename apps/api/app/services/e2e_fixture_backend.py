@@ -20,6 +20,112 @@ import uvicorn
 from yoao_protocol_v2.routing_runtime import install_backend_routing_controller
 
 
+def fixture_models():
+    model = {
+        "id": "e2-detect",
+        "display_name": "E2 detector",
+        "task": "detection",
+        "model_family": "yolo",
+        "infra": "onnx",
+        "composition": "atom",
+        "is_interactive": False,
+        "supported_prompts": ["none"],
+        "supported_inputs": ["full_image"],
+        "default_input_type": "full_image",
+        "supported_geometric_outputs": ["bbox"],
+        "output_attribute_types": ["select"],
+        "output_attribute_schema": [
+            {
+                "key": "color",
+                "label": "颜色",
+                "type": "select",
+                "options": ["blue", "red"],
+            }
+        ],
+        "resource_profile": {"device": "cpu", "batchable": True},
+        "supported_variants": [
+            {
+                "key": "size",
+                "title": "档位",
+                "variants": [
+                    {"value": "small", "label": "小"},
+                    {"value": "large", "label": "大"},
+                ],
+            }
+        ],
+        "default_variants": {"size": "small"},
+        "default_thresholds": {"confidence": 0.25},
+        "params": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "number",
+                    "title": "置信度阈值",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0.25,
+                    "x-platform-role": "confidence",
+                }
+            },
+        },
+        "classes": [{"index": 0, "name": "car"}],
+    }
+    secondary = {
+        **model,
+        "id": "e2-secondary",
+        "display_name": "E2 secondary detector",
+        "supported_prompts": ["text"],
+        "supported_inputs": ["crop"],
+        "default_input_type": "crop",
+    }
+    interactive = {
+        "id": "e2-interactive",
+        "display_name": "E2 interactive fixture",
+        "task": "segmentation",
+        "is_interactive": True,
+        "supported_prompts": ["bbox", "point"],
+        "supported_inputs": ["full_image"],
+        "supported_geometric_outputs": ["mask"],
+    }
+    return [model, secondary, interactive]
+
+
+def fixture_installation(registry_id: UUID) -> dict:
+    """The isolated workbench provider uses controlled routing, including epoch reconciliation."""
+    from yoao_inference_contract.plugin import PluginInstallation, PluginModelCapability
+    from yoao_task_contract import normalize_task
+
+    models = [
+        {
+            **{k: row[k] for k in PluginModelCapability.model_fields},
+            "task": normalize_task(row["task"]),
+        }
+        for row in fixture_models()
+    ]
+    return PluginInstallation.model_validate(
+        {
+            "installation_id": registry_id,
+            "execution_mode": "uv_venv",
+            "status": "active",
+            "revision": 1,
+            "resource": {"logical_device": "cpu"},
+            "manifest": {
+                "plugin_id": "yoao.e2e.workbench",
+                "version": "1",
+                "publisher": "YOAO",
+                "license": "MIT",
+                "execution_mode": "uv_venv",
+                "entrypoint": ["python", "-m", "app.services.e2e_fixture_backend"],
+                "lockfile_sha256": "0" * 64,
+                "resource": {"device": "cpu", "memory_mb": 128},
+                "capabilities": ["inference", "detection", "interactive"],
+                "models": models,
+                "pools": {model["id"]: {"cap": 1} for model in models},
+            },
+        }
+    ).model_dump(mode="json")
+
+
 class FixtureOfflineFence:
     """Fence HTTP admission before sampling all provider work."""
 
@@ -90,72 +196,6 @@ class FixtureBackendRuntime:
         @app.get("/setup")
         async def setup(request: Request):
             authorize(request)
-            model = {
-                "id": "e2-detect",
-                "display_name": "E2 detector",
-                "task": "detection",
-                "model_family": "yolo",
-                "infra": "onnx",
-                "composition": "atom",
-                "is_interactive": False,
-                "supported_prompts": ["none"],
-                "supported_inputs": ["full_image"],
-                "default_input_type": "full_image",
-                "supported_geometric_outputs": ["bbox"],
-                "output_attribute_types": ["select"],
-                "output_attribute_schema": [
-                    {
-                        "key": "color",
-                        "label": "颜色",
-                        "type": "select",
-                        "options": ["blue", "red"],
-                    }
-                ],
-                "resource_profile": {"device": "cpu", "batchable": True},
-                "supported_variants": [
-                    {
-                        "key": "size",
-                        "title": "档位",
-                        "variants": [
-                            {"value": "small", "label": "小"},
-                            {"value": "large", "label": "大"},
-                        ],
-                    }
-                ],
-                "default_variants": {"size": "small"},
-                "default_thresholds": {"confidence": 0.25},
-                "params": {
-                    "type": "object",
-                    "properties": {
-                        "confidence": {
-                            "type": "number",
-                            "title": "置信度阈值",
-                            "minimum": 0,
-                            "maximum": 1,
-                            "default": 0.25,
-                            "x-platform-role": "confidence",
-                        }
-                    },
-                },
-                "classes": [{"index": 0, "name": "car"}],
-            }
-            secondary = {
-                **model,
-                "id": "e2-secondary",
-                "display_name": "E2 secondary detector",
-                "supported_prompts": ["text"],
-                "supported_inputs": ["crop"],
-                "default_input_type": "crop",
-            }
-            interactive = {
-                "id": "e2-interactive",
-                "display_name": "E2 interactive fixture",
-                "task": "segmentation",
-                "is_interactive": True,
-                "supported_prompts": ["bbox", "point"],
-                "supported_inputs": ["full_image"],
-                "supported_geometric_outputs": ["mask"],
-            }
             return {
                 "name": "E2 AI request fixture",
                 "version": "1",
@@ -164,7 +204,7 @@ class FixtureBackendRuntime:
                 "model_version": "e2-ai-request",
                 "is_interactive": True,
                 "infra": "onnx",
-                "models": [model, secondary, interactive],
+                "models": fixture_models(),
             }
 
         @app.get("/classes")

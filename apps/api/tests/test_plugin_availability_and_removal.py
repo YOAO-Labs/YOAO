@@ -10,6 +10,7 @@ from app.config import settings
 from app.services.inference_project_availability import (
     current_edition,
     is_personal_edition,
+    is_plugin_service_approved,
     is_registry_available_for_project,
     service_compatible_with_project,
 )
@@ -21,6 +22,33 @@ from app.services.plugin_removal import (
 )
 from yoao_inference_contract.master_key import generate_master_key
 from yoao_inference_contract.plugin import RegisterDirectPluginRequest
+from tests.plugin_catalog_fixtures import active_plugin_extra_params
+
+
+@pytest.mark.parametrize("edition", ["personal", "team"])
+@pytest.mark.parametrize(
+    ("extra_params", "approved"),
+    [
+        (None, False),
+        ({}, False),
+        ({"connection_mode": "external_backend"}, False),
+        ({"plugin": {"status": "active"}}, False),
+        (active_plugin_extra_params(), True),
+    ],
+)
+def test_only_active_plugins_are_available_in_both_editions(
+    edition, extra_params, approved
+):
+    assert is_plugin_service_approved(extra_params) is approved
+    assert (
+        is_registry_available_for_project(
+            edition=edition,
+            association_enabled=True,
+            project_data_type="image",
+            extra_params=extra_params,
+        )
+        is approved
+    )
 
 
 def test_compatibility_and_edition_availability_pure_rules(monkeypatch):
@@ -50,7 +78,7 @@ def test_compatibility_and_edition_availability_pure_rules(monkeypatch):
             ]
         }
     }
-    active_plugin = {"plugin": {"status": "active"}}
+    active_plugin = active_plugin_extra_params()
     disabled_plugin = {"plugin": {"status": "disabled"}}
 
     assert service_compatible_with_project("image", health_meta=img_meta)[0] is True
@@ -834,7 +862,7 @@ def test_pure_rules_reauth_desktop_runtime_and_modality_drift(monkeypatch):
             association_enabled=True,
             project_data_type="image",
             health_meta=img_meta,
-            extra_params={"plugin": {"status": "active"}},
+            extra_params=active_plugin_extra_params(),
             error_message="w2_cutover_needs_reauth",
         )
         is False
@@ -886,7 +914,7 @@ async def test_execution_gateway_blocks_disable_drift_removal_and_never_reroutes
                 ]
             }
         },
-        "reg_a_extra": None,
+        "reg_a_extra": active_plugin_extra_params(),
         "reg_a_error": None,
         "reg_a_traffic": "active",
     }
@@ -955,7 +983,7 @@ async def test_execution_gateway_blocks_disable_drift_removal_and_never_reroutes
                             ]
                         }
                     },
-                    extra_params={"plugin": {"status": "active"}},
+                    extra_params=active_plugin_extra_params(),
                 )
             return None
 
@@ -1155,7 +1183,7 @@ async def test_model_catalog_personal_default_disable_drift_and_builtin_not_trai
             id=reg_id,
             name="YOLO Plugin",
             state="connected",
-            extra_params=None,
+            extra_params=active_plugin_extra_params(),
             error_message=None,
             last_checked_at=now,
             health_meta=state["health_meta"],
@@ -1329,7 +1357,7 @@ async def test_ml_backend_service_list_available_and_upgrade_drift_no_db(
                 "supported_trackers": ["sam3_video"],
             }
         },
-        "extra_params": {"plugin": {"status": "active"}},
+        "extra_params": active_plugin_extra_params(),
         "error_message": None,
         "removal_jobs": [],
     }

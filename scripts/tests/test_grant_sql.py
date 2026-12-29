@@ -242,7 +242,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "health_observation",
             "owner",
             "pipelines",
-            "registry_ingress",
             "routing",
             "video_restore",
         ),

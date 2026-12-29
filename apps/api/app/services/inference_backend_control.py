@@ -20,7 +20,6 @@ from yoao_inference.backend_endpoint import (
 from yoao_inference.health import BackendHealthCoordinator
 from yoao_inference_contract.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
-    BackendCatalogFact,
     BackendControlFailure,
     BackendControlOperation,
     BackendControlReply,
@@ -30,14 +29,12 @@ from yoao_inference_contract.backend_control import (
     BackendRegistrationLabel,
     BackendRequestOnlyEndpoint,
     BackendRequestOnlyProbeFact,
-    BackendRequestOnlyProbeReply,
     BackendRequestOnlyProbeRequest,
     BackendSmokeRequest,
     BackendStatsFact,
     BackendStatsSnapshot,
     BackendStatsSnapshotsRequest,
     BackendStatsSnapshotsResult,
-    BackendUnregisteredSmokeResult,
 )
 from yoao_inference_contract.backend_control_client import (
     BackendControlUnavailable,
@@ -74,9 +71,6 @@ _ENDPOINT_CAPTURE = text(
     f"SELECT {_ENDPOINT_SCHEMA}.capture_backend_endpoint_subject("
     "CAST(:registry_id AS uuid),CAST(:request_id AS uuid),CAST(:purpose AS text),"
     "CAST(:binding_json AS text))"
-)
-_CATALOG_ROWS = text(
-    f"SELECT row_value FROM {_ENDPOINT_SCHEMA}.catalog_endpoint_rows() AS row_value"
 )
 _STATS_ROWS = text(
     f"SELECT row_value FROM {_ENDPOINT_SCHEMA}.stats_endpoint_rows() AS row_value"
@@ -566,48 +560,6 @@ class BackendControlService:
             raise BackendControlUnavailable()
         return BackendRequestOnlyProbeFact.model_validate(rows[0])
 
-    async def environment_observation(
-        self,
-        endpoints: tuple[BackendRequestOnlyEndpoint, ...],
-        *,
-        timeout_seconds: int | float,
-    ) -> BackendRequestOnlyProbeReply:
-        request = BackendRequestOnlyProbeRequest(
-            kind="request_only",
-            schema=BACKEND_CONTROL_PROTOCOL,
-            operation="environment_observation",
-            request_id=uuid.uuid4(),
-            endpoints=endpoints,
-            timeout_seconds=timeout_seconds,
-        )
-        result = await self._request_only_result(request)
-        if set(result) != {"results"} or type(result["results"]) is not list:
-            raise BackendControlUnavailable()
-        try:
-            return BackendRequestOnlyProbeReply.model_validate(
-                {"request_id": request.request_id, "results": tuple(result["results"])}
-            )
-        except (TypeError, ValueError):
-            raise BackendControlUnavailable() from None
-
-    async def smoke_unregistered(
-        self,
-        endpoint: BackendRequestOnlyEndpoint,
-        body: dict[str, Any],
-    ) -> BackendUnregisteredSmokeResult:
-        request = BackendSmokeRequest(
-            kind="smoke_unregistered",
-            schema=BACKEND_CONTROL_PROTOCOL,
-            request_id=uuid.uuid4(),
-            endpoint=endpoint,
-            body=dict(body),
-        )
-        result = await self._request_only_result(request)
-        try:
-            return BackendUnregisteredSmokeResult.model_validate(result)
-        except (TypeError, ValueError):
-            raise BackendControlUnavailable() from None
-
     async def unload(
         self, registry_id: uuid.UUID, *, expected_topology: Any = None
     ) -> dict[str, Any] | None:
@@ -645,26 +597,6 @@ class BackendControlService:
         if not await self._registry_exists(registry_id):
             return None
         return await self._execute("warmup", registry_id, body=dict(body or {}))
-
-    async def catalog_rows(self) -> tuple[BackendCatalogFact, ...]:
-        result = await self.db.execute(_CATALOG_ROWS)
-        facts: list[BackendCatalogFact] = []
-        for value in result.scalars():
-            row = _native_json(value)
-            facts.append(
-                BackendCatalogFact.model_validate(
-                    {
-                        "registry_id": uuid.UUID(row["registry_id"]),
-                        "name": row.get("name"),
-                        "url": row.get("url"),
-                        "state": row.get("state"),
-                        "source": row.get("source"),
-                        "is_interactive": row.get("is_interactive"),
-                        "health_meta": row.get("health_meta"),
-                    }
-                )
-            )
-        return tuple(facts)
 
     async def stats_rows(self) -> tuple[BackendStatsFact, ...]:
         result = await self.db.execute(_STATS_ROWS)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from plugin_fixtures import active_plugin_extra_params
 from pydantic import ValidationError
 
 from yoao_inference_contract.preannotate import PipelineStage, PreannotateRequest
@@ -190,7 +191,7 @@ async def test_model_execution_provider_blocks_local_locator_before_remote_http_
                 gpu_resource_id=None,
                 vram_budget_mb=None,
                 eviction_priority=0,
-                extra_params=None,
+                extra_params=active_plugin_extra_params(),
                 auth_revision=0,
                 plugin_asset_approval=None,
             )

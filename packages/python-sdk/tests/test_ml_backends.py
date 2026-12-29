@@ -213,14 +213,6 @@ def test_registry_crud_health_and_unload(client, respx_mock):
     )
     assert isinstance(client.ml_registry.list()[0], MLBackend)
 
-    create = respx_mock.post(f"{API}/admin/ml-integrations/registry").mock(
-        return_value=httpx.Response(201, json=backend)
-    )
-    client.ml_registry.create(name="sam2", url="http://gpu:9000")
-    assert (
-        create.calls.last.request.content == b'{"name":"sam2","url":"http://gpu:9000"}'
-    )
-
     update = respx_mock.put(f"{API}/admin/ml-integrations/registry/{BID}").mock(
         return_value=httpx.Response(200, json={**backend, "name": "renamed"})
     )
@@ -257,11 +249,6 @@ def test_registry_crud_health_and_unload(client, respx_mock):
     [
         ("get", "/admin/ml-integrations/all", lambda c: c.ml_registry.list()),
         (
-            "post",
-            "/admin/ml-integrations/registry",
-            lambda c: c.ml_registry.create(name="x", url="http://x"),
-        ),
-        (
             "put",
             f"/admin/ml-integrations/registry/{BID}",
             lambda c: c.ml_registry.update(BID, name="x"),
@@ -282,7 +269,7 @@ def test_registry_crud_health_and_unload(client, respx_mock):
             lambda c: c.ml_registry.unload(BID),
         ),
     ],
-    ids=(None, None, "update", "delete", "health", "unload"),
+    ids=(None, "update", "delete", "health", "unload"),
 )
 def test_registry_maps_permission_error(client, respx_mock, method, path, call):
     getattr(respx_mock, method)(f"{API}{path}").mock(

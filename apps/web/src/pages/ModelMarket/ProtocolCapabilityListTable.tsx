@@ -120,9 +120,7 @@ export function ProtocolCapabilityListTable({
                               <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                 {infra && <span>{infraLabel(infra)}</span>}
                                 {m.model.is_interactive && <span>交互式</span>}
-                                <Badge variant={m.source === "env_only" ? "success" : "outline"}>
-                                  {m.source === "env_only" ? "自带" : "已注册"}
-                                </Badge>
+                                <Badge variant="outline">已注册</Badge>
                                 <span
                                   className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-ellipsis whitespace-nowrap"
                                   title={m.backendName}

@@ -145,3 +145,21 @@ const desktopBridge: YoaoDesktopBridge = {
 
 contextBridge.exposeInMainWorld("__YOAO_LOCAL_SESSION_BOOTSTRAP__", localSessionBootstrap);
 contextBridge.exposeInMainWorld("__YOAO_DESKTOP__", desktopBridge);
+
+if (location.protocol === "data:" && location.hash === "#rustfs-setup") {
+  window.addEventListener("DOMContentLoaded", () => {
+    for (const action of ["download", "select", "cancel"]) {
+      document.getElementById(action)!.onclick = () =>
+        ipcRenderer.send(IPC_CHANNELS.rustfsSetup, action);
+    }
+    ipcRenderer.on(IPC_CHANNELS.rustfsProgress, (_event, { message, percent, error }) => {
+      document.getElementById("choices")!.hidden = Boolean(message);
+      document.getElementById("working")!.hidden = !message;
+      document.getElementById("status")!.textContent = message;
+      document.getElementById("error")!.textContent = error ?? "";
+      const bar = document.querySelector("progress")!;
+      if (percent === undefined) bar.removeAttribute("value");
+      else bar.value = percent;
+    });
+  });
+}

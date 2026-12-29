@@ -113,7 +113,7 @@ export interface OutputAttributeSchemaItem {
 export interface CapabilityInstance {
   backend_id: string;
   state: string;
-  source: "env" | "manual" | string;
+  source: string;
   name: string;
   infra: string;
   warmup_endpoint?: boolean;

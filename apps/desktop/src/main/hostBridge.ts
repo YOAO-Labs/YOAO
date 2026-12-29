@@ -241,7 +241,7 @@ export class HostRuntimeController {
     ];
     try {
       const res = await this.runner(this.options.hostBinary, downArgs, {
-        timeoutMs: timeoutMs + 5_000,
+        timeoutMs: Math.max(60_000, timeoutMs + 5_000),
       });
       const parsed = JSON.parse(res.stdout || "{}") as {
         ok?: boolean;

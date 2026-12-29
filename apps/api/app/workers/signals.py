@@ -6,9 +6,9 @@ Design:
   ``video_tracker`` / ``predictions_import`` and the mask / quality jobs mark
   their own terminal state; these handlers only cover the paths a worker did
   not reach (process crash, Celery revoke, an uncaught raise).
-* The generic ``async_jobs`` row is looked up through ``celery_task_id``; a
-  task without a matching ``async_jobs`` row (``ml_health`` / ``cleanup`` and
-  other high-frequency housekeeping) is silently ignored.
+* Only tasks binding their own Celery id to an async job declare
+  ``tracks_async_job=True`` on the task. Check the registered sender before
+  opening a connection. Some maintenance workers have no general DB login.
 * Application workflow :mod:`app.application.job_terminal` binds domain ledger
   handlers and interrupted-inference rules. Domains own special terminal values
   such as ``partial`` and ``rollback_failed``; the signal never flattens them.
@@ -181,7 +181,7 @@ def _on_task_failure(  # noqa: ARG001
     **signal_kwargs,
 ):
     """Fallback: an exception the task body did not catch."""
-    if not task_id:
+    if not task_id or not getattr(sender, "tracks_async_job", False):
         return
     try:
         error = f"{type(exception).__name__}: {exception}" if exception else "unknown"
@@ -201,7 +201,7 @@ def _on_task_revoked(  # noqa: ARG001
 ):
     """Fallback: Celery revoke / terminate / expired."""
     task_id = getattr(request, "id", None) if request else None
-    if not task_id:
+    if not task_id or not getattr(sender, "tracks_async_job", False):
         return
     try:
         asyncio.run(

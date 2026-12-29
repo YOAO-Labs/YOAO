@@ -1,4 +1,5 @@
 import json
+import uuid
 from typing import Any
 
 
@@ -34,6 +35,38 @@ def inference_manifest_bytes(plugin_id: str, version: str, **fields) -> bytes:
             **fields,
         }
     ).encode()
+
+
+def active_plugin_extra_params():
+    return {
+        "plugin": {
+            "installation_id": str(uuid.uuid4()),
+            "manifest": {
+                "plugin_id": "test",
+                "version": "1",
+                "publisher": "test",
+                "license": "MIT",
+                "execution_mode": "direct",
+                "capabilities": ["inference", "detection"],
+                "models": [
+                    {
+                        "id": "detector",
+                        "task": "detect",
+                        "is_interactive": False,
+                        "supported_prompts": ["none"],
+                        "supported_inputs": ["full_image"],
+                        "supported_geometric_outputs": ["bbox"],
+                    }
+                ],
+                "pools": {"detector": {"cap": 1}},
+                "resource": {"device": "cpu"},
+            },
+            "status": "active",
+            "revision": 1,
+            "resource": {"logical_device": "cpu"},
+            "execution_mode": "direct",
+        }
+    }
 
 
 def inference_source_files(

@@ -323,7 +323,13 @@ async def recover(db):
     await dispatch(db, job)
 
 
-@celery_app.task(bind=True, acks_late=True, soft_time_limit=150, time_limit=180)
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    acks_late=True,
+    soft_time_limit=150,
+    time_limit=180,
+)
 def inventory_usage(self, job_id):
     asyncio.run(_session(lambda db: execute(db, uuid.UUID(job_id), self.request.id)))
 

@@ -12,14 +12,10 @@ import {
   adminMlIntegrationsApi,
   type GlobalBackendItem,
   type GPUConfigDiagnostic,
-  type MLBackendAuthMethod,
-  type MLBackendRegistryUpdatePayload,
-  type ProbeResponse,
 } from "@/api/adminMlIntegrations";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { Icon } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
@@ -27,7 +23,6 @@ import { formatGpuResourceLabel } from "@/pages/ModelMarket/registry/registryMod
 import {
   invalidateRegistryQueries,
   useDrainPoolMember,
-  useUpdateRegistry,
 } from "@/pages/ModelMarket/useGlobalRegistry";
 import { gpuSchedulingModeLabel } from "@/utils/inferenceErrorCopy";
 
@@ -118,21 +113,26 @@ const INPUT_CLASS =
 
 const HELP_CLASS = "mt-1 text-xs leading-normal text-muted-foreground";
 
-type Field =
-  | "name"
-  | "url"
-  | "auth-token"
-  | "max-concurrency"
-  | "vram-budget"
-  | "eviction-priority"
-  | "extra";
+type Field = "name" | "url" | "max-concurrency" | "vram-budget" | "eviction-priority";
 
-export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: Props): ReactNode {
+export function InferenceEditBackendModal(props: Props): ReactNode {
+  if (!props.backend.plugin) {
+    return (
+      <Modal open={props.open} onClose={props.onClose} title="历史推理实例">
+        <p className="text-sm text-muted-foreground">
+          此实例尚未由插件管理。请在插件市场连接推理服务后使用。
+        </p>
+      </Modal>
+    );
+  }
+  return <PluginInferenceEditBackendModal {...props} />;
+}
+
+function PluginInferenceEditBackendModal({ open, backend, onClose, onDeploy }: Props): ReactNode {
   const pushToast = useToastStore((s) => s.push);
   const formId = useId();
-  const update = useUpdateRegistry();
-  const plugin = backend.plugin;
-  const showGpu = !plugin || !!backend.gpu_resource_id;
+  const plugin = backend.plugin!;
+  const showGpu = !!backend.gpu_resource_id;
   const queryClient = useQueryClient();
   const drain = useDrainPoolMember();
   const scheduling = useMutation({
@@ -151,11 +151,6 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
 
   const [pluginRevision, setPluginRevision] = useState(plugin?.revision ?? 1);
   const [name, setName] = useState(backend.name);
-  const [url, setUrl] = useState(backend.url);
-  const [authMethod, setAuthMethod] = useState<MLBackendAuthMethod>(
-    (backend.auth_method as MLBackendAuthMethod) ?? "none",
-  );
-  const [authToken, setAuthToken] = useState("");
   const [directToken, setDirectToken] = useState("");
   const [updatingCreds, setUpdatingCreds] = useState(false);
   const [credsFeedback, setCredsFeedback] = useState<{
@@ -165,7 +160,6 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
   const [maxConcurrency, setMaxConcurrency] = useState(
     String(backend.plugin?.maxConcurrency ?? ""),
   );
-  const [extraText, setExtraText] = useState("");
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const [gpuResourceId, setGpuResourceId] = useState(backend.gpu_resource_id ?? "");
   const [vramBudgetMb, setVramBudgetMb] = useState(
@@ -181,8 +175,7 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
 
   useEffect(() => {
     if (!error?.field) return;
-    if ((error.field === "extra" || error.field === "eviction-priority") && advancedRef.current)
-      advancedRef.current.open = true;
+    if (error.field === "eviction-priority" && advancedRef.current) advancedRef.current.open = true;
     const input = document.getElementById(`global-backend-${error.field}`);
     input?.focus({ preventScroll: true });
     input?.parentElement?.scrollIntoView({ block: "nearest" });
@@ -211,13 +204,6 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
     );
   }
 
-  const hintsQ = useQuery({
-    queryKey: ["admin", "ml-integrations", "runtime-hints"],
-    queryFn: () => adminMlIntegrationsApi.runtimeHints(),
-    staleTime: Infinity,
-    enabled: open && !plugin,
-  });
-  const urlPlaceholder = hintsQ.data?.ml_backend_default_url ?? "http://172.17.0.1:8001";
   const resourcesQ = useQuery({
     queryKey: ["admin", "ml-integrations", "gpu-resources"],
     queryFn: () => adminMlIntegrationsApi.gpuResources(),
@@ -232,58 +218,15 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
     !selectedResource &&
     backend.gpu_resource_id === gpuResourceId;
 
-  const [probing, setProbing] = useState(false);
-  const [probeResult, setProbeResult] = useState<ProbeResponse | null>(null);
-
-  const probeSequence = useRef(0);
-  useEffect(() => {
-    probeSequence.current++;
-    setProbeResult(null);
-    setProbing(false);
-  }, [url, authMethod, authToken, open]);
-
-  const onProbe = async () => {
-    const sequence = ++probeSequence.current;
-    const trimmedUrl = url.trim();
-    if (!trimmedUrl) {
-      setProbeResult({ ok: false, latency_ms: 0, error: "请先填 URL" });
-      return;
-    }
-    if (!/^https?:\/\//i.test(trimmedUrl)) {
-      setProbeResult({ ok: false, latency_ms: 0, error: "URL 需 http(s):// 开头" });
-      return;
-    }
-    setProbing(true);
-    setProbeResult(null);
-    try {
-      const res = await adminMlIntegrationsApi.probe({
-        url: trimmedUrl,
-        auth_method: authMethod as "none" | "token",
-        auth_token: authMethod === "token" && authToken.trim() ? authToken.trim() : null,
-      });
-      if (sequence === probeSequence.current) setProbeResult(res);
-    } catch (e) {
-      if (sequence === probeSequence.current)
-        setProbeResult({ ok: false, latency_ms: 0, error: (e as Error).message ?? "请求失败" });
-    } finally {
-      if (sequence === probeSequence.current) setProbing(false);
-    }
-  };
-
   useEffect(() => {
     if (!open) return;
     setError(null);
     setGpuDiagnostics([]);
-    setProbeResult(null);
     setPluginRevision(backend.plugin?.revision ?? 1);
     setName(backend.name);
-    setUrl(backend.url);
-    setAuthMethod((backend.auth_method as MLBackendAuthMethod) ?? "none");
-    setAuthToken("");
     setDirectToken("");
     setCredsFeedback(null);
     setMaxConcurrency(String(backend.plugin?.maxConcurrency ?? ""));
-    setExtraText("");
     if (advancedRef.current) advancedRef.current.open = false;
     setGpuResourceId(backend.gpu_resource_id ?? "");
     setVramBudgetMb(backend.vram_budget_mb == null ? "" : String(backend.vram_budget_mb));
@@ -316,7 +259,7 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
     }
   };
 
-  const submitting = update.isPending || scheduling.isPending || drain.isPending || updatingCreds;
+  const submitting = scheduling.isPending || drain.isPending || updatingCreds;
   const parsedBudget = Number(vramBudgetMb);
   const previousBudgetOnResource =
     backend.gpu_resource_id === gpuResourceId ? (backend.vram_budget_mb ?? 0) : 0;
@@ -341,20 +284,10 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
     setError(null);
     setGpuDiagnostics([]);
     const trimmedName = name.trim();
-    const trimmedUrl = url.trim();
     if (!trimmedName) {
       invalid("name", "名称不能为空");
       return;
     }
-    if (!trimmedUrl) {
-      invalid("url", "URL 不能为空");
-      return;
-    }
-    if (!/^https?:\/\//i.test(trimmedUrl)) {
-      invalid("url", "URL 需以 http:// 或 https:// 开头");
-      return;
-    }
-
     const priority = Number(evictionPriority);
     if (!Number.isInteger(priority) || priority < -2_147_483_648 || priority > 2_147_483_647) {
       invalid("eviction-priority", "驱逐优先级需为 32 位整数");
@@ -377,19 +310,6 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
       }
     }
 
-    let extraParams: Record<string, unknown> | undefined;
-    if (extraText.trim()) {
-      try {
-        const parsed = JSON.parse(extraText);
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("extra_params 必须是 JSON 对象");
-        }
-        extraParams = parsed as Record<string, unknown>;
-      } catch {
-        invalid("extra", '请输入 JSON 对象，例如 {"threshold": 0.5}。');
-        return;
-      }
-    }
     let limit: number | null = null;
     if (maxConcurrency.trim()) {
       const mc = Number(maxConcurrency);
@@ -398,50 +318,25 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
         return;
       }
       limit = mc;
-      if (!plugin) extraParams = { ...extraParams, max_concurrency: mc };
-    }
-
-    const token = authMethod === "token" && authToken.trim() ? authToken.trim() : undefined;
-    if (authMethod === "token" && !token && backend.auth_method !== "token") {
-      invalid("auth-token", "请填写服务端使用的 Token；留空不会自动生成。");
-      return;
     }
 
     try {
-      if (plugin) {
-        await scheduling.mutateAsync({
-          id: plugin.id,
-          policy: {
-            expected_revision: pluginRevision,
-            name: trimmedName,
-            gpu_resource_id: backend.gpu_resource_id,
-            vram_budget_mb: budget,
-            eviction_priority: priority,
-            max_concurrency: limit,
-          },
-        });
-        pushToast({
-          msg: "已保存实例配置",
-          sub: scheduleChanged ? "请执行健康检查，确认就绪后恢复接流。" : undefined,
-          kind: "success",
-        });
-        onClose();
-        return;
-      }
-      const payload: MLBackendRegistryUpdatePayload = {
-        name: trimmedName,
-        url: trimmedUrl,
-        auth_method: authMethod,
-      };
-      if (extraParams !== undefined) payload.extra_params = extraParams;
-      if (token) payload.auth_token = token;
-      if (gpuResourceId !== (backend.gpu_resource_id ?? "") || budget !== backend.vram_budget_mb) {
-        payload.gpu_resource_id = gpuResourceId || null;
-        payload.vram_budget_mb = budget;
-      }
-      if (priority !== backend.eviction_priority) payload.eviction_priority = priority;
-      await update.mutateAsync({ id: backend.id, payload });
-      pushToast({ msg: "已更新实例配置", kind: "success" });
+      await scheduling.mutateAsync({
+        id: plugin.id,
+        policy: {
+          expected_revision: pluginRevision,
+          name: trimmedName,
+          gpu_resource_id: backend.gpu_resource_id,
+          vram_budget_mb: budget,
+          eviction_priority: priority,
+          max_concurrency: limit,
+        },
+      });
+      pushToast({
+        msg: "已保存实例配置",
+        sub: scheduleChanged ? "请执行健康检查，确认就绪后恢复接流。" : undefined,
+        kind: "success",
+      });
       onClose();
     } catch (e) {
       const apiErr = e as {
@@ -539,7 +434,7 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
         }}
       >
         <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-          <legend className="mb-3 text-sm font-medium">{plugin ? "实例信息" : "连接与认证"}</legend>
+          <legend className="mb-3 text-sm font-medium">实例信息</legend>
           <div>
             <label
               htmlFor="global-backend-name"
@@ -552,7 +447,7 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
               className={INPUT_CLASS}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              maxLength={plugin ? 255 : 120}
+              maxLength={255}
             />
             {fieldError("name")}
           </div>
@@ -568,109 +463,36 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
             <div className="flex flex-wrap items-center gap-2">
               <input
                 {...field("url")}
-                readOnly={!!plugin}
+                readOnly
                 type="url"
-                placeholder={urlPlaceholder}
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                value={backend.url}
                 className={clsx(INPUT_CLASS, "min-w-0 flex-1 basis-48")}
               />
-              {!plugin && (
-                <Button type="button" size="sm" onClick={onProbe} disabled={probing}>
-                  {probing ? "测试中…" : "测试连接"}
-                </Button>
-              )}
             </div>
             {fieldError("url")}
-            <div role="status">
-              {probeResult && (
-                <span
-                  className={clsx(
-                    "inline-flex items-center gap-1 text-xs",
-                    probeResult.ok ? "text-status-positive" : "text-status-danger",
-                  )}
-                >
-                  <Icon name={probeResult.ok ? "check" : "warning"} size={11} />
-                  {probeResult.ok ? (
-                    <>
-                      端点可访问（{probeResult.latency_ms}ms
-                      {probeResult.model_version ? `, ${probeResult.model_version}` : ""}）
-                    </>
-                  ) : (
-                    <>
-                      请检查地址和认证信息后重试：
-                      <CopyableError message={probeResult.error ?? "未知错误"} />
-                    </>
-                  )}
-                </span>
-              )}
-            </div>
           </div>
-          {plugin ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground sm:col-span-2">
-              <span>
-                {plugin.executionMode === "direct"
-                  ? "地址和物理 GPU 由服务部署决定；外部直连服务支持在下方原地更新访问凭据。"
-                  : "地址、认证和物理 GPU 由部署决定，换卡需部署新实例。"}
-              </span>
-              {onDeploy && (
-                <Button
-                  type="button"
-                  size="xs"
-                  onClick={() => {
-                    onClose();
-                    onDeploy();
-                  }}
-                >
-                  部署新实例
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div>
-              <label htmlFor="global-backend-auth-method" className={LABEL_CLASS}>
-                认证方式
-              </label>
-              <select
-                id="global-backend-auth-method"
-                value={authMethod}
-                aria-describedby="global-backend-auth-method-help"
-                onChange={(e) => setAuthMethod(e.target.value as MLBackendAuthMethod)}
-                className={INPUT_CLASS}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground sm:col-span-2">
+            <span>
+              {plugin.executionMode === "direct"
+                ? "地址和物理 GPU 由服务部署决定；外部直连服务支持在下方原地更新访问凭据。"
+                : "地址、认证和物理 GPU 由部署决定，换卡需部署新实例。"}
+            </span>
+            {onDeploy && (
+              <Button
+                type="button"
+                size="xs"
+                onClick={() => {
+                  onClose();
+                  onDeploy();
+                }}
               >
-                <option value="none">无认证</option>
-                <option value="token">手动 Token</option>
-              </select>
-              <p id="global-backend-auth-method-help" className={HELP_CLASS}>
-                严格安全模式下需选择手动 Token 认证。
-              </p>
-            </div>
-          )}
-          {!plugin && authMethod === "token" && (
-            <div>
-              <label htmlFor="global-backend-auth-token" className={LABEL_CLASS}>
-                Token
-              </label>
-              <input
-                {...field("auth-token", "global-backend-auth-help")}
-                type="password"
-                autoComplete="new-password"
-                value={authToken}
-                onChange={(e) => setAuthToken(e.target.value)}
-                className={INPUT_CLASS}
-              />
-              <div className={HELP_CLASS} id="global-backend-auth-help">
-                {backend.auth_method === "token"
-                  ? "留空保留原值，测试连接不会使用已保存的 Token。"
-                  : "请填写与服务端相同的 Token。"}
-                YOLO 模型回流需至少 32 个字符，并与 YOLO_MANAGED_MODELS_TOKEN 一致。
-              </div>
-              {fieldError("auth-token")}
-            </div>
-          )}
+                部署新实例
+              </Button>
+            )}
+          </div>
         </fieldset>
 
-        {plugin && plugin.executionMode === "direct" && (
+        {plugin.executionMode === "direct" && (
           <section
             aria-label="更新访问凭据"
             className="flex min-w-0 flex-col gap-2 border-t border-border pt-3"
@@ -830,7 +652,7 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
                   )}
                   {hasUnknownCurrentResource && !resourcesQ.isError && (
                     <span className="text-status-caution">
-                      原 GPU 已不在配置中，{plugin ? "请检查部署节点配置。" : "请重新选择。"}
+                      原 GPU 已不在配置中，请检查部署节点配置。
                     </span>
                   )}
                   <details>
@@ -847,18 +669,18 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
               )}
             </div>
           )}
-          {plugin && !plugin.active ? (
+          {!plugin.active ? (
             <div role="status" className="text-xs text-status-caution">
               请先启用实例，再修改配置。
             </div>
           ) : (
-            (plugin ? scheduleChanged : gpuChanged) && (
+            scheduleChanged && (
               <div
                 role="status"
                 className="flex flex-wrap items-center gap-2 text-xs text-status-caution"
               >
                 <span>
-                  {paused ? "已暂停接流。" : plugin && !pausePool ? "" : "请先暂停接流，"}
+                  {paused ? "已暂停接流。" : !pausePool ? "" : "请先暂停接流，"}
                   等待在途任务结束
                   {gpuResourceId ? "并卸载模型" : ""}后再保存。保存后需手动恢复接流。
                 </span>
@@ -901,13 +723,11 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
             </ul>
           )}
         </section>
-        {(!plugin || gpuResourceId) && (
+        {gpuResourceId && (
           <details ref={advancedRef} className="border-t border-border pt-3">
             <summary className="w-fit cursor-pointer text-sm font-medium">
               高级配置{" "}
-              <span className="ml-1 text-xs font-normal text-muted-foreground">
-                {plugin ? "驱逐优先级" : "驱逐优先级、额外参数"}
-              </span>
+              <span className="ml-1 text-xs font-normal text-muted-foreground">驱逐优先级</span>
             </summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
               <div>
@@ -928,25 +748,6 @@ export function InferenceEditBackendModal({ open, backend, onClose, onDeploy }: 
                 </div>
                 {fieldError("eviction-priority")}
               </div>
-              {!plugin && (
-                <div>
-                  <label htmlFor="global-backend-extra" className={LABEL_CLASS}>
-                    额外参数（JSON）
-                  </label>
-                  <textarea
-                    {...field("extra", "extra-help")}
-                    rows={4}
-                    className="w-full resize-y rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-2 font-mono text-xs aria-invalid:border-destructive"
-                    value={extraText}
-                    onChange={(e) => setExtraText(e.target.value)}
-                    placeholder='{ "model_size": "large" }'
-                  />
-                  <div id="extra-help" className={HELP_CLASS}>
-                    留空保留现有参数。
-                  </div>
-                  {fieldError("extra")}
-                </div>
-              )}
             </div>
           </details>
         )}

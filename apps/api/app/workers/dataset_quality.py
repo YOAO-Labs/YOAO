@@ -256,7 +256,13 @@ async def _session(work):
         await engine.dispose()
 
 
-@celery_app.task(bind=True, acks_late=True, soft_time_limit=150, time_limit=180)
+@celery_app.task(
+    tracks_async_job=True,
+    bind=True,
+    acks_late=True,
+    soft_time_limit=150,
+    time_limit=180,
+)
 def detect_quality(self, run_id):
     asyncio.run(
         _session(

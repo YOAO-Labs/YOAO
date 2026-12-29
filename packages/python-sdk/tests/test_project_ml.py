@@ -11,7 +11,6 @@ from yoao.models import MLBackendUnloadResult
 from yoao.project_ml import ProjectML
 from yoao.project_ml_models import (
     ProjectMLBackendCapabilities,
-    ProjectMLBackendCreateRequest,
     ProjectMLBackendOut,
     ProjectMLBackendReloadRequest,
     ProjectMLBackendUpdateRequest,
@@ -63,9 +62,6 @@ def _resource(client) -> ProjectML:
 def test_project_ml_configuration_and_runtime_routes(client, respx_mock):
     project_id, backend_id = _id(), _id()
     backend = _backend(project_id, backend_id)
-    create = respx_mock.post(f"{API}/projects/{project_id}/ml-backends").mock(
-        return_value=httpx.Response(201, json=backend)
-    )
     update = respx_mock.put(
         f"{API}/projects/{project_id}/ml-backends/{backend_id}"
     ).mock(return_value=httpx.Response(200, json={**backend, "name": "updated"}))
@@ -98,15 +94,6 @@ def test_project_ml_configuration_and_runtime_routes(client, respx_mock):
     ).mock(return_value=httpx.Response(200, json={"ok": True, "loaded": "tiny"}))
 
     resource = _resource(client)
-    created = resource.create_backend(
-        project_id,
-        ProjectMLBackendCreateRequest(
-            name="vision",
-            url="https://ml.example",
-            auth_method="token",
-            auth_token="create-secret",
-        ),
-    )
     updated = resource.update_backend(
         project_id,
         backend_id,
@@ -128,7 +115,6 @@ def test_project_ml_configuration_and_runtime_routes(client, respx_mock):
         ProjectMLWarmupRequest.model_validate({"variant": "tiny"}),
     )
 
-    assert isinstance(created, ProjectMLBackendOut)
     assert isinstance(updated, ProjectMLBackendOut)
     assert updated.name == "updated"
     assert setup_result["models"][0]["id"] == "sam"
@@ -139,10 +125,7 @@ def test_project_ml_configuration_and_runtime_routes(client, respx_mock):
     assert isinstance(unloaded, MLBackendUnloadResult)
     assert unloaded.unloaded is True
     assert warmed == {"ok": True, "loaded": "tiny"}
-    sent_create = json.loads(create.calls.last.request.content)
     sent_update = json.loads(update.calls.last.request.content)
-    assert sent_create["url"] == "https://ml.example"
-    assert sent_create["auth_token"] == "create-secret"
     assert sent_update == {"name": "updated", "auth_token": "update-secret"}
     assert json.loads(reload.calls.last.request.content) == {
         "sam_variant": "tiny",
@@ -152,7 +135,6 @@ def test_project_ml_configuration_and_runtime_routes(client, respx_mock):
     assert all(
         route.called
         for route in (
-            create,
             update,
             disable,
             setup,
@@ -249,8 +231,6 @@ def test_project_ml_inference_routes_include_multipart_frames(
 
 def test_project_ml_body_validation_and_no_local_filesystem_io(tmp_path):
     with pytest.raises(ValidationError):
-        ProjectMLBackendCreateRequest(name="bad", url="http://localhost:9000")
-    with pytest.raises(ValidationError):
         ProjectMLFrameInteractiveRequest(
             frame_path=tmp_path / "missing.jpg",
             task_id=_id(),
@@ -260,26 +240,11 @@ def test_project_ml_body_validation_and_no_local_filesystem_io(tmp_path):
 
 
 def test_project_backend_tokens_are_hidden_from_repr_and_validation_errors():
-    from yoao.project_ml_models import (
-        ProjectMLBackendCreateRequest,
-        ProjectMLBackendUpdateRequest,
-    )
-
     secret = "project-backend-secret"
-    create = ProjectMLBackendCreateRequest(
-        name="vision",
-        url="https://ml.example",
-        auth_method="token",
-        auth_token=secret,
-    )
     update = ProjectMLBackendUpdateRequest(auth_token=secret)
-    assert secret not in repr(create)
     assert secret not in repr(update)
-    assert create.model_dump(mode="json")["auth_token"] == secret
     assert update.model_dump(mode="json")["auth_token"] == secret
 
     with pytest.raises(ValidationError) as error:
-        ProjectMLBackendCreateRequest(
-            name="vision", url="https://ml.example", auth_token={"token": secret}
-        )
+        ProjectMLBackendUpdateRequest(auth_token={"token": secret})
     assert secret not in str(error.value)
