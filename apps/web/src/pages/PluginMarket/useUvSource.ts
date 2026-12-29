@@ -69,6 +69,19 @@ export function initialUvChoice(official: boolean, summary?: Record<string, unkn
   return git ? { kind: "git", ...git } : emptyUvChoice("git");
 }
 
+export function isControlledSourcePath(path: string, roots: readonly string[]): boolean {
+  return (
+    path.startsWith("/") &&
+    !path.includes("\0") &&
+    !path.includes("\\") &&
+    !path.split("/").includes("..") &&
+    roots.some((root) => {
+      const base = root.replace(/\/+$/, "");
+      return base !== "" && (path === base || path.startsWith(`${base}/`));
+    })
+  );
+}
+
 function inputError(choice: UvChoice, node: PluginDeployerNodeOut): string | null {
   if (choice.kind === "official") return null;
   if (choice.kind === "git") {
@@ -95,17 +108,7 @@ function inputError(choice: UvChoice, node: PluginDeployerNodeOut): string | nul
   if (!roots?.length) return "节点未配置受控源码根目录，请先配置允许的目录或改用 Git。";
   const path = choice.path.trim();
   if (!path) return null;
-  if (
-    !path.startsWith("/") ||
-    path.includes("\0") ||
-    path.includes("\\") ||
-    path.split("/").includes("..") ||
-    !roots.some((root) => {
-      const base = root.replace(/\/+$/, "");
-      return base !== "" && (path === base || path.startsWith(`${base}/`));
-    })
-  )
-    return "请输入受控源码根目录内的绝对路径。";
+  if (!isControlledSourcePath(path, roots)) return "请输入受控源码根目录内的绝对路径。";
   if (choice.kind === "offline" && !path.endsWith(".tar.gz"))
     return "请填写 .tar.gz 离线包的路径。";
   return null;
@@ -153,7 +156,7 @@ function officialSource(
   device: UvDevice,
   resolution: Resolution | null,
 ): { payload: UvSourcePayload | null; error: string | null } {
-  if (resolution?.status !== "resolved") {
+  if (resolution?.status !== "resolved" || !resolution.artifact) {
     return { payload: null, error: resolution?.status === "failed" ? resolution.message : null };
   }
   const { plugin_id, execution_mode, target, git_source } = resolution.artifact;

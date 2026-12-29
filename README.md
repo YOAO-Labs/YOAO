@@ -120,6 +120,7 @@ pnpm dev
 - **[Online Documentation](https://yoao-labs.github.io/YOAO-Docs/)** — Full user, developer, API, and operations documentation
 - **[User Guide](https://yoao-labs.github.io/YOAO-Docs/user-guide/)** — Projects, datasets, multimodal workbench, AI preannotation, review, and online learning
 - **[Plugin Installation & Management](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install)** — Managed container and standalone `uv` installs, on-demand weights, SSH data channels, and recovery. Official `uv` updates require confirmation when the selected runtime target adds capabilities.
+- **[Deployment hosts and jobs](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/)**: Super admins can pair runners and review deployment jobs at `/plugins/deployers`. Manage SSH host trust separately at `/remote-nodes`.
 - **[Developer Guide](https://yoao-labs.github.io/YOAO-Docs/dev/)** — Architecture concepts, local setup ([DEV.md](./DEV.md)), Python SDK, and plugin protocols
 - **[API Reference](https://yoao-labs.github.io/YOAO-Docs/api/)** — OpenAPI specification and module integration guides
 - **[Deployment & Operations](https://yoao-labs.github.io/YOAO-Docs/ops/)** — Docker Compose, LAN production stack, Site Agents, monitoring, and backup/restore

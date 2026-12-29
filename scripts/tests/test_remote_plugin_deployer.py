@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +31,6 @@ def _load_runner_module():
 def test_cold_heartbeat_reports_only_local_container_reboot_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import json
     from uuid import uuid4
 
     import httpx
@@ -225,76 +224,97 @@ def test_poll_once_propagates_unrelated_module_not_found(
         runner.poll_once()
 
 
-def test_bootstrap_remote_deployer_installs_all_required_helpers(
-    tmp_path: Path,
-) -> None:
-    script_text = (OPS_DIR / "bootstrap-remote-deployer.sh").read_text(encoding="utf-8")
-    match = re.search(r"for helper in ([^;]+); do", script_text)
-    assert match is not None, (
-        "helper copy loop not found in bootstrap-remote-deployer.sh"
-    )
-    helpers = match.group(1).split()
-
-    for required in (
-        "yoao_runtime_config.py",
-        "yoao_credentials.py",
-        "yoao_host.py",
-        "plugin_image_recipes.py",
-        "plugin_ssh_deployer.py",
-        "plugin_data_channel.py",
-        "training_data_channel.py",
-        "plugin_bundle_exporter.py",
-    ):
-        assert required in helpers, (
-            f"{required} missing from bootstrap-remote-deployer.sh"
-        )
-
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux systemd bootstrap")
+def test_bootstrapped_runner_preflight_without_api_package(tmp_path: Path) -> None:
     install_dir = tmp_path / "install"
-    install_dir.mkdir()
-    shutil.copy2(
-        OPS_DIR / "plugin-deployer-runner.py",
-        install_dir / "plugin-deployer-runner.py",
-    )
-    for helper in helpers:
-        shutil.copy2(OPS_DIR / helper, install_dir / helper)
-
-    probe = f"""
-import importlib.abc, pathlib, sys
-
-class _HideApp(importlib.abc.MetaPathFinder):
-    def __init__(self, orig):
-        self._orig = orig
-    def find_spec(self, fullname, path, target=None):
-        if fullname == "app" or fullname.startswith("app."):
-            return None
-        for finder in self._orig:
-            if hasattr(finder, "find_spec"):
-                spec = finder.find_spec(fullname, path, target)
-                if spec is not None:
-                    return spec
-        return None
-
-sys.meta_path[:] = [_HideApp(list(sys.meta_path))]
-sys.path = [{str(install_dir)!r}, {str(SDK_SRC_DIR)!r}] + [
-    p for p in sys.path if p != str(pathlib.Path({str(REPO_ROOT / "apps/api")!r})) and p != str(pathlib.Path({str(OPS_DIR)!r}))
-]
-from yoao_host import verify_plugin_deployer_preflight
-import plugin_image_recipes
-assert callable(verify_plugin_deployer_preflight)
-assert callable(plugin_image_recipes.is_rapidocr_plugin_source)
-print("ok")
-"""
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    proc = subprocess.run(
-        [sys.executable, "-c", probe],
+    bin_dir = install_dir / "venv/bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python").symlink_to(sys.executable)
+    for tool in ("uv", "docker", "systemctl", "loginctl", "nvidia-smi"):
+        (bin_dir / tool).symlink_to("/bin/true")
+    token = tmp_path / "token"
+    token.write_text("test-credential-for-remote-runner", encoding="utf-8")
+    env = {
+        "HOME": str(tmp_path),
+        "USER": "runner",
+        "PATH": f"{bin_dir}:{os.defpath}",
+    }
+    args = [
+        "--deployment-name",
+        "gpu-node-1",
+        "--api-url",
+        "http://127.0.0.1:8000",
+        "--endpoint-host",
+        "10.0.0.1",
+        "--token-file",
+        str(token),
+        "--allowed-image-hosts",
+        "ghcr.io",
+    ]
+    subprocess.run(
+        [
+            "bash",
+            str(OPS_DIR / "bootstrap-remote-deployer.sh"),
+            "--install-dir",
+            str(install_dir),
+            *args,
+        ],
+        cwd=tmp_path,
+        env=env,
         capture_output=True,
         text=True,
-        env=env,
-        timeout=30,
+        timeout=10,
+        check=True,
+    )
+
+    assert token.stat().st_mode & 0o777 == 0o600
+
+    probe = f"""
+import importlib.machinery, os, runpy, sys
+class InstalledAppOnly:
+    def find_spec(self, fullname, path, target=None):
+        if fullname == "app":
+            spec = importlib.machinery.PathFinder.find_spec(fullname, [{str(install_dir)!r}])
+            if spec is None:
+                raise ModuleNotFoundError("app", name=fullname)
+            return spec
+
+sys.meta_path.insert(0, InstalledAppOnly())
+sys.path[:0] = [{str(install_dir)!r}, {str(SDK_SRC_DIR)!r}]
+import plugin_image_recipes, plugin_source_inspection, plugin_ssh_deployer, training_data_channel
+assert importlib.machinery.PathFinder.find_spec("plugin_bundle_exporter", [{str(install_dir)!r}])
+sys.argv.pop(0)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    assert "MIGRATION_DATABASE_URL" not in os.environ
+"""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            probe,
+            str(install_dir / "plugin-deployer-runner.py"),
+            "--preflight-only",
+            "--allow-no-docker",
+            "--transport",
+            "http",
+            *args,
+        ],
+        cwd=tmp_path,
+        env={**env, "MIGRATION_DATABASE_URL": "not-for-the-runner"},
+        capture_output=True,
+        text=True,
+        timeout=10,
         check=False,
     )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "ok"
+    assert proc.stdout, proc.stderr
+    report = json.loads(proc.stdout)
+    checks = {item["component"]: item["ok"] for item in report["checks"]}
+    assert checks["deployer_token"] and checks["deployer_state_root"], report
+    assert set(report["failed_components"]) <= {"runner_non_root", "allowed_ports"}
+    assert proc.returncode == (0 if report["ok"] else 1), proc.stderr
 
 
 def _make_subprocess_ssh_client(

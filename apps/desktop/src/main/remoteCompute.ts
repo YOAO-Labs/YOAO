@@ -1,4 +1,5 @@
 import type {
+  DesktopManagedRemoteTask,
   DesktopRemoteContinuityNotice,
   DesktopRemoteNodeSnapshot,
   DesktopRemoteTaskSnapshot,
@@ -8,6 +9,56 @@ import type {
 } from "../shared/ipc.js";
 
 const FINGERPRINT_RE = /^SHA256:[A-Za-z0-9+/=]{32,64}$/;
+
+export function parseManagedRemoteTasks(input: unknown): DesktopManagedRemoteTask[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) throw new TypeError("Invalid managed task list");
+  return input.map<DesktopManagedRemoteTask>((value: Record<string, unknown>) => {
+    const { taskId, nodeId, nodeLabel, kind, inputMode, status } = value;
+    if (
+      typeof taskId !== "string" ||
+      !taskId ||
+      typeof nodeId !== "string" ||
+      !nodeId ||
+      typeof nodeLabel !== "string" ||
+      (inputMode !== "direct_url" && inputMode !== "ssh_data_channel" && inputMode !== "blocked")
+    ) {
+      throw new TypeError("Invalid managed task observation");
+    }
+    if (kind === "inference" && status === "running") {
+      return { taskId, nodeId, nodeLabel, kind, inputMode, status };
+    }
+    if (kind === "training" && (status === "slot_occupied" || status === "heartbeat_missing")) {
+      return { taskId, nodeId, nodeLabel, kind, inputMode, status };
+    }
+    throw new TypeError("Invalid managed task status");
+  });
+}
+
+const managedImpact = {
+  direct_url: "存储直连不代表任务可独立续跑，尚未核实执行租约。",
+  ssh_data_channel: "SSH 数据通道可能中断，影响数据读取或结果回传。",
+  blocked: "当前数据回程受阻，任务可能无法读取数据或回传结果。",
+};
+
+function managedNotice(
+  task: DesktopManagedRemoteTask,
+  trigger: DesktopRemoteContinuityNotice["trigger"],
+): DesktopRemoteContinuityNotice {
+  const event = trigger === "quit" ? "退出应用" : trigger === "suspend" ? "系统休眠" : "切换网络";
+  const check = task.kind === "training" ? "训练尝试和检查点" : "推理任务和结果";
+  return {
+    taskId: task.taskId,
+    nodeId: task.nodeId,
+    kind: task.kind,
+    trigger,
+    canContinueOffline: null,
+    preservesRemoteLogsAndCheckpoints: null,
+    stopsUserManagedRemoteServices: false,
+    blocksLocalAnnotation: false,
+    summary: `${event}后，${managedImpact[task.inputMode]}恢复连接后请核对${check}。`,
+  };
+}
 
 export interface RemoteAttemptObservation {
   readonly taskId: string;
@@ -216,9 +267,10 @@ export class RemoteComputeCoordinator {
 
   evaluateContinuity(
     trigger: "suspend" | "network_switch" | "quit",
+    managedTasks: readonly DesktopManagedRemoteTask[] = [],
   ): DesktopRemoteContinuityNotice[] {
     const nowMs = this.now();
-    const notices: DesktopRemoteContinuityNotice[] = [];
+    const notices = managedTasks.map((task) => managedNotice(task, trigger));
     for (const task of this.tasks.values()) {
       if (task.status !== "running" && task.status !== "suspended_continuing") {
         continue;
@@ -228,6 +280,7 @@ export class RemoteComputeCoordinator {
       notices.push({
         taskId: task.taskId,
         nodeId: task.nodeId,
+        kind: task.kind,
         trigger,
         canContinueOffline,
         preservesRemoteLogsAndCheckpoints: true,
@@ -402,15 +455,13 @@ export class RemoteComputeCoordinator {
     };
   }
 
-  getSnapshot(): {
-    nodes: DesktopRemoteNodeSnapshot[];
-    tasks: DesktopRemoteTaskSnapshot[];
-    localAnnotationBlocked: false;
-  } {
+  getSnapshot(managedTasks: readonly DesktopManagedRemoteTask[] = []) {
+    const tasks: (DesktopManagedRemoteTask | DesktopRemoteTaskSnapshot)[] = [...managedTasks];
+    for (const task of this.tasks.values()) tasks.push({ ...task });
     return {
-      nodes: [...this.nodes.values()].map((n) => ({ ...n })),
-      tasks: [...this.tasks.values()].map((t) => ({ ...t })),
-      localAnnotationBlocked: false,
+      nodes: Array.from(this.nodes.values(), (node) => ({ ...node })),
+      tasks,
+      localAnnotationBlocked: false as const,
     };
   }
 }

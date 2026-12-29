@@ -185,12 +185,29 @@ export interface DesktopRemoteTaskSnapshot {
   readonly detail: string;
 }
 
+export type DesktopManagedRemoteTask = {
+  readonly taskId: string;
+  readonly nodeId: string;
+  readonly nodeLabel: string;
+  readonly inputMode: "direct_url" | "ssh_data_channel" | "blocked";
+} & (
+  | { readonly kind: "inference"; readonly status: "running" }
+  | { readonly kind: "training"; readonly status: "slot_occupied" | "heartbeat_missing" }
+);
+
+export type DesktopRemoteScope = DesktopManagedRemoteTask["kind"] | "all";
+export type DesktopRemoteTaskSource = (scope: DesktopRemoteScope) => Promise<{
+  tasks: DesktopManagedRemoteTask[];
+  unavailable: DesktopManagedRemoteTask["kind"][];
+}>;
+
 export interface DesktopRemoteContinuityNotice {
   readonly taskId: string;
   readonly nodeId: string;
   readonly trigger: "suspend" | "network_switch" | "quit";
-  readonly canContinueOffline: boolean;
-  readonly preservesRemoteLogsAndCheckpoints: boolean;
+  readonly kind: DesktopManagedRemoteTask["kind"];
+  readonly canContinueOffline: boolean | null;
+  readonly preservesRemoteLogsAndCheckpoints: boolean | null;
   readonly stopsUserManagedRemoteServices: false;
   readonly blocksLocalAnnotation: false;
   readonly summary: string;
@@ -206,7 +223,8 @@ export interface DesktopRemoteWakeOutcome {
 
 export interface DesktopRemoteComputeSnapshot {
   readonly nodes: DesktopRemoteNodeSnapshot[];
-  readonly tasks: DesktopRemoteTaskSnapshot[];
+  readonly tasks: (DesktopRemoteTaskSnapshot | DesktopManagedRemoteTask)[];
+  readonly unavailable: DesktopManagedRemoteTask["kind"][];
   readonly localAnnotationBlocked: false;
 }
 
@@ -261,9 +279,11 @@ export interface YoaoDesktopBridge {
   getAssetTelemetry: () => Promise<DesktopAssetTelemetrySnapshot>;
   getGraphicsProfile: () => Promise<DesktopGraphicsProfile>;
   resetGraphicsProfile: () => Promise<DesktopGraphicsProfile>;
-  getRemoteComputeSnapshot: () => Promise<DesktopRemoteComputeSnapshot>;
+  registerRemoteTaskSource: (read: DesktopRemoteTaskSource) => void;
+  getRemoteComputeSnapshot: (scope?: DesktopRemoteScope) => Promise<DesktopRemoteComputeSnapshot>;
   evaluateRemoteContinuity: (
     trigger: "suspend" | "network_switch" | "quit",
+    tasks?: DesktopManagedRemoteTask[],
   ) => Promise<DesktopRemoteContinuityNotice[]>;
   getReleaseInfo: () => Promise<DesktopReleaseInfo>;
   checkForUpdates: (feedUrl: string) => Promise<DesktopUpdateCheckResult>;

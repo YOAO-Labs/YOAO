@@ -1,13 +1,15 @@
-import { ArrowUpCircle } from "lucide-react";
+import { ArrowUpCircle, ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import type { PluginRemovalJobOut } from "@/api/adminInferencePlugins";
-import type {
-  PluginDeployerNodeOut,
-  PluginDeployerStatusOut,
-  PluginInstallationUpdateStatusOut,
-  PluginSshTargetOut,
-  SshManageOperation,
+import {
+  resolveDeployerNodes,
+  type PluginDeployerNodeOut,
+  type PluginDeployerStatusOut,
+  type PluginInstallationUpdateStatusOut,
+  type PluginSshTargetOut,
+  type SshManageOperation,
 } from "@/api/adminPluginDeployments";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
@@ -188,8 +190,59 @@ export function PluginGovernanceTable({
     retired ||
     q.trim().length > 0;
 
+  const nodes = resolveDeployerNodes(deployerStatus);
+  const affectedNode = nodes.find(
+    (node) =>
+      (!node.online || node.requires_inspection) &&
+      filteredGovernance.some(
+        (entry) =>
+          entry.extensionPoint === "inference" &&
+          entry.rawStatus !== "retired" &&
+          (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv") &&
+          (entry.raw.installation.owner_node_id
+            ? entry.raw.installation.owner_node_id === node.node_id
+            : node.owned_installations.includes(entry.primaryId) ||
+              node.ssh_targets?.some((target) => target.installation_id === entry.primaryId)),
+      ),
+  );
+  const missingDeployer =
+    nodes.length === 0 &&
+    deployerStatus !== null &&
+    !deployerStatus.available &&
+    filteredGovernance.some(
+      (entry) =>
+        entry.extensionPoint === "inference" &&
+        entry.rawStatus !== "retired" &&
+        (entry.runtimeKind === "container" || entry.runtimeKind === "uv_venv"),
+    );
+
   return (
     <div className="flex flex-col gap-3">
+      {(affectedNode || missingDeployer) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-foreground"
+        >
+          <span>
+            {affectedNode
+              ? `部署器 ${affectedNode.deployment} ${affectedNode.requires_inspection ? "有任务待核查" : "已离线"}，相关实例运维受限。`
+              : deployerStatus?.reason || "当前没有可用的在线部署器，受管实例运维受限。"}
+          </span>
+          <Link
+            to={
+              affectedNode?.requires_inspection
+                ? `/plugins/deployers?tab=jobs&requires_inspection=true&deployment=${encodeURIComponent(affectedNode.deployment)}`
+                : affectedNode
+                  ? `/plugins/deployers?node=${encodeURIComponent(affectedNode.deployment)}`
+                  : "/plugins/deployers"
+            }
+            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+          >
+            <span>查看部署器</span>
+            <ExternalLink size={12} aria-hidden="true" />
+          </Link>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="max-w-full overflow-x-auto">
           <SegmentedControl

@@ -8,10 +8,12 @@ import {
   type DesktopDiagnosticsSnapshot,
   type DesktopFocusStateEvent,
   type DesktopGraphicsProfile,
+  type DesktopManagedRemoteTask,
   type DesktopNotificationRequest,
   type DesktopReleaseInfo,
   type DesktopRemoteComputeSnapshot,
   type DesktopRemoteContinuityNotice,
+  type DesktopRemoteTaskSource,
   type DesktopUninstallPlan,
   type DesktopUpdateCheckResult,
   type FolderGrantActionResult,
@@ -44,6 +46,8 @@ const localSessionBootstrap = {
     ipcRenderer.invoke(IPC_CHANNELS.consumeBootstrapToken),
 };
 
+let remoteTaskSource: DesktopRemoteTaskSource | undefined;
+
 const desktopBridge: YoaoDesktopBridge = {
   platform: process.platform,
   getStartupState: (): Promise<StartupState> => ipcRenderer.invoke(IPC_CHANNELS.getStartupState),
@@ -69,12 +73,25 @@ const desktopBridge: YoaoDesktopBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.getGraphicsProfile),
   resetGraphicsProfile: (): Promise<DesktopGraphicsProfile> =>
     ipcRenderer.invoke(IPC_CHANNELS.resetGraphicsProfile),
-  getRemoteComputeSnapshot: (): Promise<DesktopRemoteComputeSnapshot> =>
-    ipcRenderer.invoke(IPC_CHANNELS.getRemoteComputeSnapshot),
-  evaluateRemoteContinuity: (
+  registerRemoteTaskSource: (read) => {
+    remoteTaskSource = read;
+  },
+  getRemoteComputeSnapshot: async (scope = "all"): Promise<DesktopRemoteComputeSnapshot> => {
+    const observed = await remoteTaskSource?.(scope);
+    const snapshot = await ipcRenderer.invoke(
+      IPC_CHANNELS.getRemoteComputeSnapshot,
+      observed?.tasks,
+    );
+    return { ...snapshot, unavailable: observed?.unavailable ?? [] };
+  },
+  evaluateRemoteContinuity: async (
     trigger: "suspend" | "network_switch" | "quit",
+    tasks?: DesktopManagedRemoteTask[],
   ): Promise<DesktopRemoteContinuityNotice[]> =>
-    ipcRenderer.invoke(IPC_CHANNELS.evaluateRemoteContinuity, { trigger }),
+    ipcRenderer.invoke(IPC_CHANNELS.evaluateRemoteContinuity, {
+      trigger,
+      tasks: tasks ?? (await remoteTaskSource?.("all"))?.tasks,
+    }),
   getReleaseInfo: (): Promise<DesktopReleaseInfo> =>
     ipcRenderer.invoke(IPC_CHANNELS.getReleaseInfo),
   checkForUpdates: (feedUrl: string): Promise<DesktopUpdateCheckResult> =>

@@ -45020,6 +45020,16 @@
             ],
             "title": "Blocker Code"
           },
+          "can_acknowledge": {
+            "default": false,
+            "title": "Can Acknowledge",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -45060,6 +45070,23 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "inspection_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual_acknowledge",
+                  "ssh_launch_pending",
+                  "cutover_pending",
+                  "recovery_governance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection Kind"
           },
           "logs": {
             "items": {
@@ -45315,6 +45342,329 @@
         "title": "PluginDeployJobSubmission",
         "type": "object"
       },
+      "PluginDeployJobSummaryOut": {
+        "properties": {
+          "action": {
+            "enum": [
+              "open_inference_data_channel",
+              "close_inference_data_channel",
+              "open_training_data_channel",
+              "close_training_data_channel",
+              "probe_inference_return_path",
+              "inspect_inference_source",
+              "deploy_inference_container",
+              "deploy_inference_uv",
+              "deploy_inference_ssh",
+              "manage_inference_ssh",
+              "prepare_inference_weights",
+              "update_inference_plugin",
+              "start_inference_container",
+              "stop_inference_container",
+              "retire_inference_container",
+              "recover_inference_container",
+              "logs_inference_container",
+              "build_plugin_image",
+              "run_format_adapter_stdio"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "attempt_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Count"
+          },
+          "blocker_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker Code"
+          },
+          "built_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built Image"
+          },
+          "can_acknowledge": {
+            "default": false,
+            "title": "Can Acknowledge",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
+            "type": "boolean"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inspection_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual_acknowledge",
+                  "ssh_launch_pending",
+                  "cutover_pending",
+                  "recovery_governance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection Kind"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Id"
+          },
+          "max_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Attempts"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "operation_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Key"
+          },
+          "phase": {
+            "enum": [
+              "queued",
+              "validating",
+              "pulling",
+              "preparing",
+              "building",
+              "pushing",
+              "describing",
+              "qualifying",
+              "activating",
+              "stopping",
+              "retiring",
+              "recovering",
+              "complete"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "recovery_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Stage"
+          },
+          "request_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Summary"
+          },
+          "requires_inspection": {
+            "default": false,
+            "title": "Requires Inspection",
+            "type": "boolean"
+          },
+          "result_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Outcome"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "waiting_for": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting For",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "status",
+          "phase",
+          "created_at",
+          "updated_at",
+          "deployment"
+        ],
+        "title": "PluginDeployJobSummaryOut",
+        "type": "object"
+      },
+      "PluginDeployJobsPageOut": {
+        "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PluginDeployJobSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PluginDeployJobsPageOut",
+        "type": "object"
+      },
       "PluginDeployJobsPruneIn": {
         "additionalProperties": false,
         "properties": {
@@ -45465,6 +45815,18 @@
             ],
             "title": "Endpoint Host"
           },
+          "expected_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Node Id"
+          },
           "hostname": {
             "anyOf": [
               {
@@ -45476,6 +45838,21 @@
               }
             ],
             "title": "Hostname"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "create_only",
+                  "rotate"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
           }
         },
         "required": [
@@ -46056,6 +46433,11 @@
             "title": "Execution Modes",
             "type": "array"
           },
+          "in_progress_jobs_count": {
+            "default": 0,
+            "title": "In Progress Jobs Count",
+            "type": "integer"
+          },
           "jobs": {
             "items": {
               "$ref": "#/components/schemas/PluginDeployJobOut"
@@ -46077,6 +46459,11 @@
             "title": "Owned Installations",
             "type": "array"
           },
+          "queued_jobs_count": {
+            "default": 0,
+            "title": "Queued Jobs Count",
+            "type": "integer"
+          },
           "reason": {
             "anyOf": [
               {
@@ -46093,6 +46480,11 @@
             "title": "Requires Inspection",
             "type": "boolean"
           },
+          "requires_inspection_jobs_count": {
+            "default": 0,
+            "title": "Requires Inspection Jobs Count",
+            "type": "integer"
+          },
           "runner_id": {
             "anyOf": [
               {
@@ -46103,6 +46495,11 @@
               }
             ],
             "title": "Runner Id"
+          },
+          "running_jobs_count": {
+            "default": 0,
+            "title": "Running Jobs Count",
+            "type": "integer"
           },
           "ssh_targets": {
             "items": {
@@ -58426,6 +58823,17 @@
             ],
             "title": "Paired At"
           },
+          "pairing_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Command"
+          },
           "remote_cleanup_error": {
             "anyOf": [
               {
@@ -60929,6 +61337,16 @@
             ],
             "title": "Blocker Code"
           },
+          "can_acknowledge": {
+            "default": false,
+            "title": "Can Acknowledge",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -60969,6 +61387,23 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "inspection_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual_acknowledge",
+                  "ssh_launch_pending",
+                  "cutover_pending",
+                  "recovery_governance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection Kind"
           },
           "logs": {
             "items": {
@@ -94108,6 +94543,163 @@
       }
     },
     "/api/v1/admin/plugin-deployments/jobs": {
+      "get": {
+        "operationId": "list_plugin_deploy_jobs_api_v1_admin_plugin_deployments_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "deployment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Deployment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "queued",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "interrupted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "requires_inspection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Requires Inspection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "catalog_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Catalog Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include Total"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobsPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Plugin Deploy Jobs",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      },
       "post": {
         "operationId": "submit_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs_post",
         "requestBody": {

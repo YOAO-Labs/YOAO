@@ -120,6 +120,7 @@ pnpm dev
 - **[在线文档站](https://yoao-labs.github.io/YOAO-Docs/)** — 完整的用户、开发、API 与运维文档
 - **[使用指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/)** — 项目管理、数据集、多模态工作台、AI 预标注、审阅与在线学习
 - **[插件安装与管理](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install)** — 受管容器与独立 `uv` 安装、按需权重下载、SSH 数据通道与异常恢复
+- **[部署主机与任务](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/)**：超级管理员在 `/plugins/deployers` 配对部署器和查看部署任务，在 `/remote-nodes` 单独管理 SSH 主机信任。
 - **[开发文档](https://yoao-labs.github.io/YOAO-Docs/dev/)** — 架构概念、本地开发（[DEV.md](./DEV.md)）、Python SDK 与插件协议
 - **[API 参考](https://yoao-labs.github.io/YOAO-Docs/api/)** — OpenAPI 契约与各模块集成指南
 - **[部署与运维](https://yoao-labs.github.io/YOAO-Docs/ops/)** — Docker Compose、局域网生产部署、站点 Agent、监控与备份恢复

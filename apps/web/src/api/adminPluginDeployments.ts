@@ -37,6 +37,12 @@ export type PluginDeployPhase =
 
 export type PluginDeployLogStream = "stdout" | "stderr" | "system";
 
+export type JobInspectionKind =
+  | "manual_acknowledge"
+  | "ssh_launch_pending"
+  | "cutover_pending"
+  | "recovery_governance";
+
 export type SshManageOperation = "logs" | "restart" | "stop" | "uninstall" | "recover";
 
 export interface PluginSshTargetOut {
@@ -128,6 +134,9 @@ export interface PluginDeployJobOut {
   error?: string | null;
   result?: Record<string, unknown> | null;
   requires_inspection: boolean;
+  inspection_kind?: JobInspectionKind | null;
+  can_acknowledge?: boolean;
+  can_delete?: boolean;
   operation_key?: string | null;
   attempt_count?: number | null;
   max_attempts?: number | null;
@@ -135,6 +144,84 @@ export interface PluginDeployJobOut {
   waiting_for?: string[];
   blocker_code?: string | null;
   recovery_stage?: string | null;
+}
+
+export interface PluginDeployJobSummaryOut {
+  id: string;
+  action: PluginDeployAction;
+  status: "queued" | "running" | "succeeded" | "failed" | "interrupted";
+  phase: PluginDeployPhase;
+  created_at: string;
+  updated_at: string;
+  deployment: string;
+  endpoint_host?: string | null;
+  request_summary?: Record<string, unknown> | null;
+  error?: string | null;
+  requires_inspection: boolean;
+  inspection_kind?: JobInspectionKind | null;
+  can_acknowledge: boolean;
+  can_delete: boolean;
+  installation_id?: string | null;
+  plugin_id?: string | null;
+  catalog_id?: string | null;
+  built_image?: string | null;
+  result_outcome?: string | null;
+  operation_key?: string | null;
+  attempt_count?: number | null;
+  max_attempts?: number | null;
+  next_attempt_at?: string | null;
+  waiting_for?: string[];
+  blocker_code?: string | null;
+  recovery_stage?: string | null;
+}
+
+export interface PluginDeployJobsPageOut {
+  items: PluginDeployJobSummaryOut[];
+  next_cursor?: string | null;
+  has_more: boolean;
+  total?: number | null;
+}
+
+export interface ListPluginDeployJobsParams {
+  deployment?: string;
+  status?: PluginDeployJobOut["status"];
+  requires_inspection?: boolean;
+  catalog_id?: string;
+  limit?: number;
+  cursor?: string;
+  include_total?: boolean;
+}
+
+export interface PluginDeployNodeRecordOut {
+  node_id: string;
+  deployment: string;
+  status: "active" | "revoked";
+  hostname?: string | null;
+  endpoint_host?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  last_seen_at?: string | null;
+  revoked_at?: string | null;
+}
+
+export type PluginDeployNodePairIn =
+  | {
+      deployment: string;
+      hostname?: string | null;
+      endpoint_host?: string | null;
+      mode: "create_only";
+      expected_node_id?: never;
+    }
+  | {
+      deployment: string;
+      hostname?: string | null;
+      endpoint_host?: string | null;
+      mode: "rotate";
+      expected_node_id: string;
+    };
+
+export interface PluginDeployNodePairOut extends PluginDeployNodeRecordOut {
+  token: string;
 }
 
 export interface RunnerObservedContainerOut {
@@ -210,6 +297,10 @@ export interface PluginDeployerStatusOut {
   allowed_build_roots?: string[];
   allowed_git_hosts?: string[];
   requires_inspection: boolean;
+  queued_jobs_count?: number;
+  running_jobs_count?: number;
+  in_progress_jobs_count?: number;
+  requires_inspection_jobs_count?: number;
   nodes?: PluginDeployerNodeOut[];
   jobs: PluginDeployJobOut[];
 }
@@ -612,12 +703,6 @@ export interface PluginDeployJobsPruneOut {
   skipped_count: number;
 }
 
-export interface NodeOnboardOut {
-  deployment: string;
-  actions_taken: string[];
-  readiness: NodeReadinessCheckOut;
-}
-
 export function resolveDeployerNodes(
   status: PluginDeployerStatusOut | null | undefined,
 ): PluginDeployerNodeOut[] {
@@ -663,9 +748,44 @@ export function resolveDeployerNodes(
 }
 
 export const PLUGIN_DEPLOYER_STATUS_QUERY_KEY = ["admin", "plugin-deployments", "status"] as const;
+export const PLUGIN_DEPLOYER_NODES_QUERY_KEY = ["admin", "plugin-deployments", "nodes"] as const;
+export const PLUGIN_DEPLOY_JOBS_QUERY_KEY = ["admin", "plugin-deployments", "jobs"] as const;
 
 export const adminPluginDeploymentsApi = {
-  getStatus: () => apiClient.get<PluginDeployerStatusOut>("/admin/plugin-deployments/status"),
+  getStatus: (ctx?: { signal?: AbortSignal }) =>
+    apiClient.silentGet<PluginDeployerStatusOut>("/admin/plugin-deployments/status", {
+      signal: ctx?.signal,
+    }),
+  listNodes: (signal?: AbortSignal) =>
+    apiClient.silentGet<PluginDeployNodeRecordOut[]>("/admin/plugin-deployments/nodes", {
+      signal,
+    }),
+  pairNode: (body: PluginDeployNodePairIn) =>
+    apiClient.silentPost<PluginDeployNodePairOut>("/admin/plugin-deployments/nodes/pair", body),
+  revokeNode: (nodeId: string) =>
+    apiClient.silentPost<PluginDeployNodeRecordOut>(
+      `/admin/plugin-deployments/nodes/${encodeURIComponent(nodeId)}/revoke`,
+      {},
+    ),
+  listJobs: (params: ListPluginDeployJobsParams = {}, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    if (params.deployment) query.set("deployment", params.deployment);
+    if (params.status) query.set("status", params.status);
+    if (typeof params.requires_inspection === "boolean") {
+      query.set("requires_inspection", params.requires_inspection ? "true" : "false");
+    }
+    if (params.catalog_id) query.set("catalog_id", params.catalog_id);
+    if (typeof params.limit === "number") query.set("limit", String(params.limit));
+    if (params.cursor) query.set("cursor", params.cursor);
+    if (typeof params.include_total === "boolean") {
+      query.set("include_total", params.include_total ? "true" : "false");
+    }
+    const qs = query.toString();
+    return apiClient.silentGet<PluginDeployJobsPageOut>(
+      `/admin/plugin-deployments/jobs${qs ? `?${qs}` : ""}`,
+      { signal },
+    );
+  },
   submitJob: (body: PluginDeployJobSubmission) =>
     apiClient.silentPost<PluginDeployJobOut>("/admin/plugin-deployments/jobs", body),
   readJob: (jobId: string) =>
@@ -714,11 +834,6 @@ export const adminPluginDeploymentsApi = {
   checkNode: (deployment: string) =>
     apiClient.silentPost<NodeReadinessCheckOut>(
       `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/check`,
-      {},
-    ),
-  onboardNode: (deployment: string) =>
-    apiClient.silentPost<NodeOnboardOut>(
-      `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/onboard`,
       {},
     ),
   getLegacyTakeoverPreflight: (installationId: string) =>

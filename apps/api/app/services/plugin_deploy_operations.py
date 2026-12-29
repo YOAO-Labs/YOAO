@@ -8,11 +8,20 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import time
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 from urllib.parse import urlparse
 import uuid
 
+from app.core.cursor import (
+    CREATED_ID_DESC_ORDER,
+    decode_created_uuid_cursor,
+    encode_created_cursor,
+)
+from app.services.plugin_catalog_sync import OFFICIAL_PLUGIN_ALIASES
 from app.services.private_queue import PrivateJobStore
+
+if TYPE_CHECKING:
+    from app.services.inference_topology_data import InferenceTopologyData
 
 DeployAction = Literal[
     "open_inference_data_channel",
@@ -53,6 +62,12 @@ DeployPhase = Literal[
 ]
 
 LogStream = Literal["stdout", "stderr", "system"]
+JobInspectionKind = Literal[
+    "manual_acknowledge",
+    "ssh_launch_pending",
+    "cutover_pending",
+    "recovery_governance",
+]
 
 DEPLOY_ACTIONS = frozenset(get_args(DeployAction))
 
@@ -383,13 +398,60 @@ def _validate_ssh_targets(raw_items: Any) -> list[dict[str, Any]]:
     return result
 
 
+def _public_http_host(url: str) -> str | None:
+    try:
+        parsed = urlparse(url)
+        if (
+            parsed.scheme in {"https", "http"}
+            and parsed.port != 0
+            and parsed.username is None
+            and not parsed.query
+            and not parsed.fragment
+            and not parsed.params
+            and "\\" not in url
+            and not any(c.isspace() or ord(c) < 32 for c in url)
+        ):
+            return parsed.hostname
+    except ValueError:
+        return None
+    return None
+
+
+def _summary_fields(
+    payload: Mapping[str, Any], keys: tuple[str, ...]
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for key in keys:
+        if key not in payload:
+            continue
+        value = payload[key]
+        if isinstance(value, str):
+            if key in {"git_url", "return_probe_url"} or "://" in value:
+                if not _public_http_host(value):
+                    continue
+            elif key == "repo" and not re.fullmatch(r"[\w.-]+/[\w.-]+", value):
+                continue
+        elif isinstance(value, Mapping):
+            if key in {"git_source", "candidate_git_source"}:
+                value = _summary_fields(value, ("repo", "ref", "subdir", "commit_sha"))
+            elif key in {"local_source", "candidate_local_source"}:
+                value = _summary_fields(
+                    value, ("path", "source_tree_sha256", "offline_bundle_sha256")
+                )
+            else:
+                continue
+        elif value is not None and not isinstance(value, (bool, int, float)):
+            continue
+        summary[key] = value
+    return summary
+
+
 def build_request_summary(
     action: DeployAction, payload: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Build sanitized non-secret input summary stored on a job for UI retry prefill."""
     if action == "deploy_inference_container":
         keys = (
-            "catalog_id",
             "name",
             "image",
             "host_port",
@@ -402,7 +464,6 @@ def build_request_summary(
         )
     elif action == "deploy_inference_uv":
         keys = (
-            "catalog_id",
             "name",
             "git_source",
             "local_source",
@@ -414,7 +475,6 @@ def build_request_summary(
         )
     elif action == "deploy_inference_ssh":
         keys = (
-            "catalog_id",
             "name",
             "remote_node_id",
             "ssh_host",
@@ -438,7 +498,6 @@ def build_request_summary(
         )
     elif action == "manage_inference_ssh":
         keys = (
-            "installation_id",
             "expected_revision",
             "reconcile_job_id",
             "ssh_host",
@@ -452,7 +511,6 @@ def build_request_summary(
         )
     elif action == "update_inference_plugin":
         keys = (
-            "installation_id",
             "expected_revision",
             "candidate_image",
             "candidate_git_source",
@@ -478,7 +536,6 @@ def build_request_summary(
         keys = ("registry_id", "node_id", "channel_epoch", "remote_bind_port")
     elif action == "build_plugin_image":
         keys = (
-            "catalog_id",
             "source_mode",
             "source_path",
             "git_url",
@@ -494,10 +551,9 @@ def build_request_summary(
             "inject_sdk",
         )
     elif action == "logs_inference_container":
-        keys = ("installation_id", "expected_revision", "tail")
+        keys = ("expected_revision", "tail")
     elif action == "recover_inference_container":
         keys = (
-            "installation_id",
             "expected_revision",
             "expected_intent_revision",
             "previous_host_boot_id",
@@ -507,10 +563,13 @@ def build_request_summary(
             "host_port",
         )
     else:
-        keys = ("installation_id", "expected_revision")
-    summary = {k: payload[k] for k in keys if k in payload}
-    if "manual_catalog_id" in payload:
-        summary["catalog_id"] = payload["manual_catalog_id"]
+        keys = ("expected_revision",)
+    summary = _summary_fields(
+        payload,
+        (*keys, "installation_id", "plugin_id", "catalog_id", "manual_catalog_id"),
+    )
+    if "manual_catalog_id" in summary:
+        summary["catalog_id"] = summary.pop("manual_catalog_id")
     return summary
 
 
@@ -994,6 +1053,118 @@ def _cutover_pending(job: Mapping[str, Any]) -> bool:
     )
 
 
+def _parse_iso_utc(raw: str) -> datetime:
+    cleaned = raw.strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(cleaned)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def classify_job_inspection(
+    job: Mapping[str, Any],
+    heartbeat: Mapping[str, Any] | None = None,
+) -> tuple[JobInspectionKind | None, bool, bool]:
+    """Return (inspection_kind, can_acknowledge, can_delete) for one deploy job."""
+    requires_inspection = bool(job.get("requires_inspection"))
+    inspection_kind: JobInspectionKind | None = None
+    if requires_inspection:
+        if job.get("action") == "recover_inference_container":
+            inspection_kind = "recovery_governance"
+        elif heartbeat is not None and _pending_ssh_launch(
+            str(job.get("id") or ""), heartbeat
+        ):
+            inspection_kind = "ssh_launch_pending"
+        elif _cutover_pending(job):
+            inspection_kind = "cutover_pending"
+        else:
+            inspection_kind = "manual_acknowledge"
+    can_acknowledge = inspection_kind == "manual_acknowledge"
+    can_delete = job.get("status") in TERMINAL_STATUSES and not requires_inspection
+    return inspection_kind, can_acknowledge, can_delete
+
+
+def _job_installation_ids(
+    job: Mapping[str, Any], heartbeat: Mapping[str, Any] | None
+) -> tuple[str, ...]:
+    result = job.get("result")
+    scope = job.get("project_authorization_scope")
+    candidates = (
+        result.get("installation_id") if isinstance(result, Mapping) else None,
+        job["request_summary"].get("installation_id"),
+        job["payload"].get("installation_id"),
+        scope.get("installation_id") if isinstance(scope, Mapping) else None,
+        result.get("candidate_installation_id")
+        if isinstance(result, Mapping)
+        else None,
+        result.get("previous_installation_id") if isinstance(result, Mapping) else None,
+        job["payload"].get("candidate_installation_id"),
+    )
+    ids = tuple(
+        raw.strip() for raw in candidates if isinstance(raw, str) and raw.strip()
+    )
+    if not ids and heartbeat and job.get("requires_inspection"):
+        return tuple(
+            target["installation_id"]
+            for target in heartbeat["ssh_targets"]
+            if target["pending_start_job_id"] == job["id"]
+        )
+    return ids
+
+
+_CATALOG_ALIASES = {
+    alias: catalog_id
+    for catalog_id, aliases in OFFICIAL_PLUGIN_ALIASES.items()
+    for alias in aliases
+}
+
+
+def _catalog_key(raw: str) -> str:
+    name = raw.strip().lower()
+    if name.startswith("yoao.trainer."):
+        return f"{name.removeprefix('yoao.trainer.')}-trainer"
+    return _CATALOG_ALIASES.get(name, name.removeprefix("yoao."))
+
+
+def _job_plugin_attribution(
+    job: Mapping[str, Any],
+    installation_plugin_ids: Mapping[str, str],
+    heartbeat: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None, str | None]:
+    ids = _job_installation_ids(job, heartbeat)
+    installation_id = ids[0] if ids else None
+    plugin_id = catalog_id = None
+    for item in ids:
+        owner = installation_plugin_ids.get(item)
+        if not owner:
+            continue
+        key = _catalog_key(owner)
+        if catalog_id is not None and key != catalog_id:
+            return installation_id, None, None
+        plugin_id = plugin_id or owner
+        catalog_id = key
+    payload = job["payload"]
+    summary = job["request_summary"]
+    result = job.get("result")
+    expected = payload.get("catalog_expected_identity")
+    for source in (result, payload, summary, expected):
+        if not isinstance(source, Mapping):
+            continue
+        for field in ("plugin_id", "catalog_id", "manual_catalog_id"):
+            value = source.get(field)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            key = _catalog_key(value)
+            if catalog_id is not None and key != catalog_id:
+                return installation_id, None, None
+            catalog_id = key
+            if field == "plugin_id" and not plugin_id:
+                plugin_id = value.strip()
+    return installation_id, plugin_id or catalog_id, catalog_id
+
+
 def compute_recovery_backoff_seconds(attempts_in_window: int) -> int:
     """Compute bounded exponential backoff (5s initial, 300s cap)."""
     exp = max(0, int(attempts_in_window) - 1)
@@ -1137,6 +1308,29 @@ def _record_result(
         job["requires_inspection"] = True
 
 
+async def verified_runner_binding(
+    topology: InferenceTopologyData, heartbeat: Mapping[str, Any] | None
+) -> tuple[str, str | None]:
+    if heartbeat is None:
+        raise DeployerUnavailable()
+    transport, node_id = heartbeat["transport"], heartbeat["node_id"]
+    if transport == "http":
+        record = await topology.get_plugin_deploy_node_by_deployment(
+            heartbeat["deployment"]
+        )
+        if record is None:
+            if node_id is not None:
+                raise DeployerTargetChanged()
+        elif (
+            record["status"] != "active"
+            or str(record["node_id"]) != node_id
+            or heartbeat["timestamp"]
+            <= _parse_iso_utc(record["updated_at"]).timestamp()
+        ):
+            raise DeployerTargetChanged()
+    return transport, node_id
+
+
 class PluginDeployJobStore(PrivateJobStore):
     @property
     def nodes_directory(self) -> Path:
@@ -1145,6 +1339,15 @@ class PluginDeployJobStore(PrivateJobStore):
     def prepare(self) -> None:
         super().prepare()
         self._ensure_private_dir(self.nodes_directory)
+
+    def read(self, name: str) -> dict[str, Any]:
+        job = super().read(name)
+        summary = job.get("request_summary")
+        if summary is None:
+            summary = job.get("payload")
+        if isinstance(summary, Mapping) and job.get("action") in DEPLOY_ACTIONS:
+            job["request_summary"] = build_request_summary(job["action"], summary)
+        return job
 
     def _save_progress(self, job: dict[str, Any]) -> None:
         self.write(f"{job['id']}.json", job)
@@ -1280,16 +1483,129 @@ class PluginDeployJobStore(PrivateJobStore):
                 self.validate_job(job, job_id)
                 job.setdefault("logs", [])
                 job.setdefault("endpoint_host", None)
-                if job.get("request_summary") is None and isinstance(
-                    job.get("payload"), Mapping
-                ):
-                    job["request_summary"] = build_request_summary(
-                        job["action"], job["payload"]
-                    )
                 jobs.append(job)
             except (KeyError, TypeError) as exc:
                 raise ValueError("Invalid plugin deploy queue document") from exc
-        return sorted(jobs, key=lambda j: j["created_at"], reverse=True)
+        return sorted(
+            jobs,
+            key=lambda j: (_parse_iso_utc(j["created_at"]), uuid.UUID(j["id"])),
+            reverse=True,
+        )
+
+    def query_jobs(
+        self,
+        *,
+        deployment: str | None = None,
+        status: str | None = None,
+        requires_inspection: bool | None = None,
+        catalog_id: str | None = None,
+        installation_plugin_ids: Mapping[str, str] | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+        include_total: bool = True,
+    ) -> dict[str, Any]:
+        cursor_key: tuple[datetime, uuid.UUID] | None = None
+        if cursor is not None:
+            cursor_key = decode_created_uuid_cursor(
+                cursor,
+                order=CREATED_ID_DESC_ORDER,
+                detail="无效的分页游标。",
+            )
+
+        heartbeats = self._all_heartbeats_map()
+        installations = installation_plugin_ids or {}
+        target_catalog = _catalog_key(catalog_id) if catalog_id is not None else None
+        total = 0
+        has_more = False
+        items: list[dict[str, Any]] = []
+        for job in self.jobs():
+            if deployment is not None and job.get("deployment") != deployment:
+                continue
+            if status is not None and job.get("status") != status:
+                continue
+            if (
+                requires_inspection is not None
+                and bool(job.get("requires_inspection")) != requires_inspection
+            ):
+                continue
+            hb = heartbeats.get(job["deployment"])
+            installation_id, plugin_id, resolved_catalog = _job_plugin_attribution(
+                job, installations, hb
+            )
+            if target_catalog is not None and resolved_catalog != target_catalog:
+                continue
+            total += 1
+            if (
+                cursor_key is not None
+                and (_parse_iso_utc(job["created_at"]), uuid.UUID(job["id"]))
+                >= cursor_key
+            ):
+                continue
+            if len(items) == limit:
+                has_more = True
+                if not include_total:
+                    break
+                continue
+
+            inspection_kind, can_acknowledge, can_delete = classify_job_inspection(
+                job, hb
+            )
+            raw_result = job.get("result")
+            built_image: str | None = None
+            result_outcome: str | None = None
+            if isinstance(raw_result, Mapping):
+                raw_img = raw_result.get("image")
+                if isinstance(raw_img, str) and raw_img.strip():
+                    built_image = raw_img.strip()
+                raw_outcome = raw_result.get("outcome")
+                if isinstance(raw_outcome, str) and raw_outcome.strip():
+                    result_outcome = raw_outcome.strip()
+            items.append(
+                {
+                    "id": job["id"],
+                    "action": job["action"],
+                    "status": job["status"],
+                    "phase": job["phase"],
+                    "created_at": job["created_at"],
+                    "updated_at": job["updated_at"],
+                    "deployment": job["deployment"],
+                    "endpoint_host": job.get("endpoint_host"),
+                    "request_summary": job.get("request_summary"),
+                    "error": job.get("error"),
+                    "requires_inspection": bool(job.get("requires_inspection")),
+                    "inspection_kind": inspection_kind,
+                    "can_acknowledge": can_acknowledge,
+                    "can_delete": can_delete,
+                    "installation_id": installation_id,
+                    "plugin_id": plugin_id,
+                    "catalog_id": resolved_catalog,
+                    "built_image": built_image,
+                    "result_outcome": result_outcome,
+                    "operation_key": job.get("operation_key"),
+                    "attempt_count": job.get("attempt_count"),
+                    "max_attempts": job.get("max_attempts"),
+                    "next_attempt_at": job.get("next_attempt_at"),
+                    "waiting_for": list(job.get("waiting_for") or []),
+                    "blocker_code": job.get("blocker_code"),
+                    "recovery_stage": job.get("recovery_stage"),
+                }
+            )
+
+        next_cursor = (
+            encode_created_cursor(
+                _parse_iso_utc(items[-1]["created_at"]),
+                items[-1]["id"],
+                order=CREATED_ID_DESC_ORDER,
+            )
+            if has_more
+            else None
+        )
+        return {
+            "items": items,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+            "total": total if include_total else None,
+        }
 
     def _all_heartbeats_map(self) -> dict[str, dict[str, Any]]:
         by_name: dict[str, dict[str, Any]] = {}
@@ -1753,6 +2069,10 @@ class PluginDeployJobStore(PrivateJobStore):
                 "owned_installations": [],
                 "ssh_targets": [],
                 "requires_inspection": True,
+                "queued_jobs_count": 0,
+                "running_jobs_count": 0,
+                "in_progress_jobs_count": 0,
+                "requires_inspection_jobs_count": 0,
                 "nodes": [],
                 "jobs": [],
             }
@@ -1885,25 +2205,26 @@ class PluginDeployJobStore(PrivateJobStore):
                     seen_ssh_ids.add(inst_key)
                     all_ssh_targets.append({**item, "deployment": node["deployment"]})
 
+        queued_jobs_count = sum(1 for j in jobs if j["status"] == "queued")
+        running_jobs_count = sum(1 for j in jobs if j["status"] == "running")
+        in_progress_jobs_count = queued_jobs_count + running_jobs_count
+        requires_inspection_jobs_count = sum(
+            1 for j in jobs if j.get("requires_inspection")
+        )
+
         sanitized_jobs: list[dict[str, Any]] = []
         for index, raw_job in enumerate(jobs):
             if index >= 30 and not raw_job.get("requires_inspection"):
                 continue
             public_job = dict(raw_job)
-            raw_payload = public_job.get("payload")
-            if isinstance(raw_payload, Mapping):
-                public_job["payload"] = {
-                    k: v
-                    for k, v in raw_payload.items()
-                    if k
-                    not in {
-                        "encrypted_secrets",
-                        "secret_values",
-                        "ssh_password",
-                        "ssh_private_key",
-                        "ssh_passphrase",
-                    }
-                }
+            hb = all_heartbeats.get(str(raw_job.get("deployment") or ""))
+            inspection_kind, can_acknowledge, can_delete = classify_job_inspection(
+                raw_job, hb
+            )
+            public_job["inspection_kind"] = inspection_kind
+            public_job["can_acknowledge"] = can_acknowledge
+            public_job["can_delete"] = can_delete
+            public_job.pop("payload", None)
             sanitized_jobs.append(public_job)
 
         return {
@@ -1927,6 +2248,10 @@ class PluginDeployJobStore(PrivateJobStore):
             if primary
             else [],
             "requires_inspection": any_uncertain,
+            "queued_jobs_count": queued_jobs_count,
+            "running_jobs_count": running_jobs_count,
+            "in_progress_jobs_count": in_progress_jobs_count,
+            "requires_inspection_jobs_count": requires_inspection_jobs_count,
             "nodes": node_views,
             "jobs": sanitized_jobs,
         }
@@ -2290,6 +2615,12 @@ class PluginDeployJobStore(PrivateJobStore):
             source_mode = str(payload.get("source_mode") or "")
             if source_mode not in {"official_catalog", "local_source", "git_url"}:
                 raise DeployerValidationError("不支持的构建源码模式")
+            raw_git_url = str(payload.get("git_url") or "").strip()
+            git_host = _public_http_host(raw_git_url) if raw_git_url else None
+            if (raw_git_url or source_mode == "git_url") and not git_host:
+                raise DeployerValidationError(
+                    "Git 仓库地址必须为 HTTP(S) URL，不能包含凭据、查询参数或片段。"
+                )
             allowed_roots = list(hb.get("allowed_build_roots") or [])
             allowed_git_hosts = {
                 str(h).strip().lower() for h in (hb.get("allowed_git_hosts") or [])
@@ -2306,13 +2637,6 @@ class PluginDeployJobStore(PrivateJobStore):
                         f"节点 {hb['deployment']} 未配置本地源码根目录或 Git 白名单，无法拉取官方插件源码"
                     )
             else:
-                raw_git_url = str(payload.get("git_url") or "").strip()
-                parsed_git = urlparse(raw_git_url)
-                git_host = (parsed_git.hostname or "").strip().lower()
-                if parsed_git.scheme not in {"https", "http"} or not git_host:
-                    raise DeployerValidationError(
-                        "Git 仓库地址必须为合法的 https:// 或 http:// URL"
-                    )
                 if git_host not in allowed_git_hosts:
                     raise DeployerValidationError(
                         f"Git 主机 {git_host!r} 不在节点 {hb['deployment']} 允许的 --allowed-git-hosts 白名单内"
@@ -2395,6 +2719,7 @@ class PluginDeployJobStore(PrivateJobStore):
         expected_deployment: str,
         expected_runner_id: str,
         expected_node_id: uuid.UUID | None = None,
+        expected_binding: tuple[str, str | None] | None = None,
         target_project_ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         if action not in DEPLOY_ACTIONS:
@@ -2413,6 +2738,10 @@ class PluginDeployJobStore(PrivateJobStore):
                 or (
                     expected_node_id is not None
                     and hb["node_id"] != str(expected_node_id)
+                )
+                or (
+                    expected_binding is not None
+                    and (hb["transport"], hb["node_id"]) != expected_binding
                 )
             ):
                 raise DeployerTargetChanged()
@@ -2821,12 +3150,14 @@ class PluginDeployJobStore(PrivateJobStore):
             normalized = str(uuid.UUID(job_id))
             job = self.read(f"{normalized}.json")
             self.validate_job(job, normalized)
-            if _cutover_pending(job) or _pending_ssh_launch(
-                normalized, self._all_heartbeats_map().get(job["deployment"], {})
+            if (
+                not job.get("requires_inspection")
+                or _cutover_pending(job)
+                or _pending_ssh_launch(
+                    normalized, self._all_heartbeats_map().get(job["deployment"], {})
+                )
             ):
                 raise DeployerConflict(normalized)
-            if not job.get("requires_inspection"):
-                return job
             now_iso = utc_now_iso()
             job["requires_inspection"] = False
             job["updated_at"] = now_iso
@@ -2891,14 +3222,14 @@ class PluginDeployJobStore(PrivateJobStore):
                 if deployment is not None and job.get("deployment") != deployment:
                     continue
                 if job["status"] not in allowed_statuses:
-                    if target_ids is not None:
-                        skipped_count += 1
                     continue
                 if job.get("requires_inspection"):
                     skipped_count += 1
                     continue
                 (self.directory / f"{jid}.json").unlink(missing_ok=True)
                 deleted_ids.append(jid)
+        if target_ids is not None:
+            skipped_count = len(target_ids) - len(deleted_ids)
         return deleted_ids, skipped_count
 
     def event(

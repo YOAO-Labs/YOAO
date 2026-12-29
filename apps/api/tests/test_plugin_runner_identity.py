@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import delete, event, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.core.master_key import internal_capability_token
+from app.core.security import create_access_token
+from app.db.models.audit_log import AuditLog
+from app.db.models.user import User
+from app.deps import get_db
 from app.services.inference_topology_data import InferenceTopologyData
+from tests.factory import create_user
 from yoao._plugin_docker import read_host_boot_id
 from yoao_inference_contract.plugin import (
     PluginManifest,
@@ -431,3 +437,151 @@ async def test_heartbeat_payload_size_and_constant_query_bound_for_32_instances(
     assert 0 < len(queries) <= 4, (
         f"Expected bounded application SQL for 32 instances, got {queries}"
     )
+
+
+@pytest.fixture
+async def pairing_clients(test_engine: AsyncEngine, app_module, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        settings, "plugin_deploy_operations_dir", str(tmp_path / "ops-pair-mode")
+    )
+    deployment = f"pair-guard-{uuid4().hex}"
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    async with sessions.begin() as db:
+        admin = await create_user(
+            db, "super_admin", f"{deployment}@test.local", "Admin"
+        )
+
+    arrivals = asyncio.Barrier(2)
+
+    async def request_db():
+        nonlocal arrivals
+        async with sessions() as db:
+            if arrivals is not None:
+                await db.connection()
+                async with asyncio.timeout(10):
+                    await arrivals.wait()
+                arrivals = None
+            yield db
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setitem(app_module.dependency_overrides, get_db, request_db)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app_module), base_url="http://test"
+            ) as client:
+                token = create_access_token(subject=str(admin.id), role="super_admin")
+                yield client, {"Authorization": f"Bearer {token}"}, deployment
+    finally:
+        async with sessions.begin() as db:
+            await db.execute(
+                text(
+                    "DELETE FROM yoao_inference_topology_v1.plugin_deploy_nodes "
+                    "WHERE deployment = :deployment"
+                ),
+                {"deployment": deployment},
+            )
+            await db.execute(text("SET LOCAL \"app.allow_audit_update\" = 'true'"))
+            await db.execute(delete(AuditLog).where(AuditLog.actor_id == admin.id))
+            await db.execute(delete(User).where(User.id == admin.id))
+
+
+async def test_pair_node_create_only_and_rotate_atomicity(pairing_clients):
+    httpx_client, admin_headers, deployment = pairing_clients
+    r1, r2 = await asyncio.gather(
+        httpx_client.post(
+            "/api/v1/admin/plugin-deployments/nodes/pair",
+            headers=admin_headers,
+            json={
+                "deployment": deployment,
+                "hostname": "host-a",
+                "endpoint_host": "10.0.0.10",
+                "mode": "create_only",
+            },
+        ),
+        httpx_client.post(
+            "/api/v1/admin/plugin-deployments/nodes/pair",
+            headers=admin_headers,
+            json={
+                "deployment": deployment,
+                "hostname": "host-b",
+                "endpoint_host": "10.0.0.11",
+                "mode": "create_only",
+            },
+        ),
+    )
+    statuses = sorted([r1.status_code, r2.status_code])
+    assert statuses == [200, 409], (r1.text, r2.text)
+    ok_resp, conflict_resp = (r1, r2) if r1.status_code == 200 else (r2, r1)
+    first_data = ok_resp.json()
+    node_id = first_data["node_id"]
+    token_1 = first_data["token"]
+    assert (
+        conflict_resp.json()["detail"]["error_code"]
+        == "plugin_deployer_node_already_exists"
+    )
+    assert conflict_resp.json()["detail"]["existing_node_id"] == node_id
+
+    hb_body = {
+        "deployment": deployment,
+        "node_id": node_id,
+        "runner_id": "runner-guard-1",
+        "runner_session_id": "runner-guard-1",
+        "host_boot_id": read_host_boot_id() or str(uuid4()),
+        "endpoint_host": "10.0.0.10",
+        "hostname": "host-a",
+        "allowed_image_hosts": ["127.0.0.1:5050"],
+        "docker_network": "yoao-plugins",
+        "allowed_ports": [18101],
+        "available_gpus": [],
+        "owned_installations": [],
+        "observed_containers": [],
+    }
+    hb1 = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/runners/heartbeat",
+        headers={"Authorization": f"Bearer {token_1}"},
+        json=hb_body,
+    )
+    assert hb1.status_code == 200, hb1.text
+
+    bad_rot = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/nodes/pair",
+        headers=admin_headers,
+        json={
+            "deployment": deployment,
+            "mode": "rotate",
+            "expected_node_id": str(uuid4()),
+        },
+    )
+    assert bad_rot.status_code == 409
+    assert (
+        bad_rot.json()["detail"]["error_code"] == "plugin_deployer_node_target_mismatch"
+    )
+
+    rot = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/nodes/pair",
+        headers=admin_headers,
+        json={
+            "deployment": deployment,
+            "mode": "rotate",
+            "expected_node_id": node_id,
+        },
+    )
+    assert rot.status_code == 200, rot.text
+    rot_data = rot.json()
+    assert rot_data["node_id"] == node_id
+    token_2 = rot_data["token"]
+    assert token_2 != token_1
+
+    old_hb = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/runners/heartbeat",
+        headers={"Authorization": f"Bearer {token_1}"},
+        json=hb_body,
+    )
+    assert old_hb.status_code == 401
+
+    new_hb = await httpx_client.post(
+        "/api/v1/admin/plugin-deployments/runners/heartbeat",
+        headers={"Authorization": f"Bearer {token_2}"},
+        json=hb_body,
+    )
+    assert new_hb.status_code == 200, new_hb.text

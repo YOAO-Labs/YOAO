@@ -1,17 +1,21 @@
-import { useCallback, useState } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   getDesktopBridge,
-  type DesktopRemoteContinuityNotice,
+  type DesktopManagedRemoteTask,
   type DesktopRemoteNodeSnapshot,
+  type DesktopRemoteScope,
   type DesktopRemoteTaskSnapshot,
 } from "@/api/desktopBridge";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/shadcn/ui/progress";
+import { useAuthStore } from "@/stores/authStore";
 
 interface DesktopRemoteComputeSectionProps {
-  scope: "inference" | "training";
+  scope: DesktopRemoteScope;
+  compact?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -89,41 +93,204 @@ function transportLabel(mode: DesktopRemoteTaskSnapshot["transportMode"]): strin
   }
 }
 
-export function DesktopRemoteComputeSection({ scope }: DesktopRemoteComputeSectionProps) {
-  const bridge = getDesktopBridge();
-  const hasRemoteBridge = Boolean(bridge?.getRemoteComputeSnapshot);
-  const [continuityTrigger, setContinuityTrigger] = useState<"suspend" | "quit" | null>(null);
-  const [continuityNotices, setContinuityNotices] = useState<DesktopRemoteContinuityNotice[]>([]);
-  const [checkingContinuity, setCheckingContinuity] = useState(false);
+const inputModeLabel = {
+  direct_url: "存储直连",
+  ssh_data_channel: "SSH 数据通道",
+  blocked: "数据回程受阻",
+};
 
+function taskKey(task: Pick<DesktopRemoteTaskSnapshot, "kind" | "nodeId" | "taskId">) {
+  return `${task.kind}:${task.nodeId}:${task.taskId}`;
+}
+
+function ManagedTask({ task }: { task: DesktopManagedRemoteTask }) {
+  return (
+    <li className="flex flex-wrap items-center gap-2 py-2.5 text-xs">
+      <span className="font-medium">{task.kind === "training" ? "训练尝试" : "批量推理"}</span>
+      <span className="break-all font-mono">{task.taskId}</span>
+      <span className="break-all text-muted-foreground">
+        {task.kind === "training" ? "训练节点" : "推理服务"}：{task.nodeLabel}（{task.nodeId}）
+      </span>
+      <Badge variant={task.status === "heartbeat_missing" ? "warning" : "default"}>
+        {task.status === "running"
+          ? "运行中"
+          : task.status === "slot_occupied"
+            ? "已占用训练槽位"
+            : "执行器心跳待核实"}
+      </Badge>
+      <span className="text-muted-foreground">当前通道：{inputModeLabel[task.inputMode]}</span>
+    </li>
+  );
+}
+
+export function DesktopRemoteComputeSection({
+  scope,
+  compact = false,
+}: DesktopRemoteComputeSectionProps) {
+  const bridge = getDesktopBridge();
+  const session = useAuthStore((state) => state.session);
+  const owner = session.status === "authenticated" && !session.loggingOut ? session : null;
+  const canManage = owner?.user.role === "super_admin";
+  const enabled = Boolean(bridge?.getRemoteComputeSnapshot && owner);
+  const [trigger, setTrigger] = useState<"suspend" | "quit" | null>(null);
+  const key = ["desktop-remote-compute", owner?.sessionId, owner?.user.role, scope];
   const snapshotQ = useQuery({
-    queryKey: ["desktop-remote-compute", scope],
-    queryFn: () => bridge!.getRemoteComputeSnapshot!(),
-    enabled: hasRemoteBridge,
+    queryKey: key,
+    queryFn: () => bridge!.getRemoteComputeSnapshot!(scope),
+    enabled,
     refetchInterval: 5000,
+    gcTime: 0,
     retry: false,
   });
 
-  const handleCheckContinuity = useCallback(
-    async (trigger: "suspend" | "quit") => {
-      if (!bridge?.evaluateRemoteContinuity) return;
-      setCheckingContinuity(true);
-      setContinuityTrigger(trigger);
-      try {
-        const notices = await bridge.evaluateRemoteContinuity(trigger);
-        setContinuityNotices(notices);
-      } finally {
-        setCheckingContinuity(false);
-      }
-    },
-    [bridge],
+  const { refetch } = snapshotQ;
+  useEffect(() => {
+    if (!enabled) return;
+    return bridge?.onFocusState?.((event) => {
+      if (event.reason === "resume") void refetch();
+    });
+  }, [bridge, enabled, refetch]);
+
+  const scopedTasks = (snapshotQ.data?.tasks ?? []).filter(
+    (task) => (scope === "all" || task.kind === scope) && (canManage || !("inputMode" in task)),
   );
+  const activeScopedTasks = scopedTasks.filter(
+    (task) => task.status !== "completed" && task.status !== "cancelled",
+  );
+  const noticesQ = useQuery({
+    queryKey: [...key, trigger, snapshotQ.dataUpdatedAt],
+    queryFn: () =>
+      bridge!.evaluateRemoteContinuity!(
+        trigger!,
+        activeScopedTasks.filter((task): task is DesktopManagedRemoteTask => "inputMode" in task),
+      ),
+    enabled: Boolean(
+      enabled &&
+      trigger &&
+      bridge?.evaluateRemoteContinuity &&
+      activeScopedTasks.length &&
+      !snapshotQ.isError,
+    ),
+    gcTime: 0,
+    retry: false,
+  });
 
-  if (!hasRemoteBridge || !snapshotQ.data) return null;
+  if (!enabled) return null;
+  const unavailable = snapshotQ.data?.unavailable ?? [];
+  const warning = (snapshotQ.isError || unavailable.length > 0) && (
+    <div
+      role="status"
+      className="mb-2 flex flex-wrap items-center gap-2 text-xs text-status-caution"
+    >
+      {snapshotQ.isError
+        ? "无法读取桌面远端任务。"
+        : `无法读取远端${unavailable.map((kind) => (kind === "training" ? "训练" : "推理")).join("和")}任务。`}
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        disabled={snapshotQ.isFetching}
+        onClick={() => void refetch()}
+      >
+        重试
+      </Button>
+    </div>
+  );
+  if (snapshotQ.isError || !snapshotQ.data) return warning || null;
 
-  const { nodes, tasks } = snapshotQ.data;
-  const scopedTasks = tasks.filter((task) => task.kind === scope);
-  if (nodes.length === 0 && scopedTasks.length === 0) return null;
+  const { nodes } = snapshotQ.data;
+  const alertedNodes = nodes.filter(
+    (node) => node.pairingState === "fingerprint_changed" || node.pendingRemoteCleanup,
+  );
+  const checks = bridge?.evaluateRemoteContinuity && activeScopedTasks.length > 0 && (
+    <>
+      <Button
+        type="button"
+        size={compact ? "xs" : "sm"}
+        variant="ghost"
+        disabled={noticesQ.isFetching}
+        onClick={() => setTrigger("suspend")}
+      >
+        {compact ? "休眠影响" : "休眠影响说明"}
+      </Button>
+      <Button
+        type="button"
+        size={compact ? "xs" : "sm"}
+        variant="ghost"
+        disabled={noticesQ.isFetching}
+        onClick={() => setTrigger("quit")}
+      >
+        {compact ? "退出影响" : "退出影响说明"}
+      </Button>
+    </>
+  );
+  const activeKeys = noticesQ.data && new Set(activeScopedTasks.map(taskKey));
+  const notices = noticesQ.data?.filter(
+    (notice) => notice.trigger === trigger && activeKeys?.has(taskKey(notice)),
+  );
+  const panel = trigger && activeScopedTasks.length > 0 && (
+    <div className="w-full border-t border-border pt-2 text-xs">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="font-medium">
+          {trigger === "suspend" ? "系统休眠影响评估" : "退出应用影响评估"}
+        </span>
+        <Button type="button" size="xs" variant="ghost" onClick={() => setTrigger(null)}>
+          收起
+        </Button>
+      </div>
+      {noticesQ.isError || notices?.length === 0 ? (
+        <p role="status">暂时无法评估离线影响，请刷新远端状态后重试。</p>
+      ) : (
+        <ul className="m-0 list-none space-y-1 p-0 text-muted-foreground">
+          {notices?.map((notice) => (
+            <li key={taskKey(notice)} className="flex flex-wrap items-center gap-2">
+              <span className="break-all font-mono text-foreground">{notice.taskId}</span>
+              <Badge variant={notice.canContinueOffline ? "success" : "warning"}>
+                {notice.canContinueOffline ? "离线可继续运行" : "无法保证离线继续"}
+              </Badge>
+              <span>{notice.summary}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+  if (compact) {
+    if (activeScopedTasks.length === 0 && alertedNodes.length === 0) return warning || null;
+    return (
+      <section
+        aria-label="桌面远端 GPU 算力提示"
+        className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs text-foreground"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">
+            {scope === "training" ? "远端训练算力" : "远端推理算力"}
+          </span>
+          {activeScopedTasks.length > 0 && (
+            <Badge variant="default" dot>
+              {activeScopedTasks.length} 项远端任务
+            </Badge>
+          )}
+          {alertedNodes.length > 0 && (
+            <Badge variant="warning" dot>
+              {alertedNodes.length} 个远端节点需处理
+            </Badge>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {checks}
+          {canManage && (
+            <Link to="/remote-nodes" className="text-primary hover:underline">
+              管理远端节点
+            </Link>
+          )}
+        </div>
+        {warning}
+        {panel}
+      </section>
+    );
+  }
+  if (nodes.length === 0 && scopedTasks.length === 0) return warning || null;
 
   const nodeLabelById = new Map(nodes.map((node) => [node.nodeId, node.label]));
 
@@ -136,41 +303,25 @@ export function DesktopRemoteComputeSection({ scope }: DesktopRemoteComputeSecti
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold">
-              {scope === "training" ? "远端训练 GPU 节点" : "远端推理 GPU 节点"}
+              {scope === "all"
+                ? "桌面端远端算力与任务连续性"
+                : scope === "training"
+                  ? "远端训练 GPU 节点"
+                  : "远端推理 GPU 节点"}
             </h2>
             <span className="font-sans text-xs tabular-nums text-muted-foreground">
-              {nodes.length} 个节点 · {scopedTasks.length} 项
-              {scope === "training" ? "训练" : "推理"}
+              {nodes.length > 0 && `${nodes.length} 个桌面快照节点 · `}
+              {scopedTasks.length} 项
+              {scope === "all" ? "训练与推理" : scope === "training" ? "训练" : "推理"}
               任务
             </span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            仅向目标机发送本次任务所需数据；远端断开不阻塞本机标注，且不向远端开放本机管理接口。
+            任务快照仅供查看，不能用来确认 SSH 配对或数据授权。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {bridge?.evaluateRemoteContinuity && scopedTasks.length > 0 && (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={checkingContinuity}
-                onClick={() => void handleCheckContinuity("suspend")}
-              >
-                休眠影响说明
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={checkingContinuity}
-                onClick={() => void handleCheckContinuity("quit")}
-              >
-                退出影响说明
-              </Button>
-            </>
-          )}
+          {checks}
           <Button
             type="button"
             size="sm"
@@ -183,6 +334,7 @@ export function DesktopRemoteComputeSection({ scope }: DesktopRemoteComputeSecti
         </div>
       </div>
 
+      {warning}
       {nodes.length > 0 && (
         <ul className="mt-3 divide-y divide-border border-t border-border">
           {nodes.map((node) => {
@@ -222,6 +374,9 @@ export function DesktopRemoteComputeSection({ scope }: DesktopRemoteComputeSecti
       {scopedTasks.length > 0 && (
         <ul className="mt-3 divide-y divide-border border-t border-border">
           {scopedTasks.map((task) => {
+            if ("inputMode" in task) {
+              return <ManagedTask key={taskKey(task)} task={task} />;
+            }
             const status = taskStatusBadge(task.status);
             const pct =
               task.totalBytes > 0
@@ -266,37 +421,7 @@ export function DesktopRemoteComputeSection({ scope }: DesktopRemoteComputeSecti
         </ul>
       )}
 
-      {continuityTrigger && continuityNotices.length > 0 && (
-        <div className="mt-3 border-t border-border pt-2.5">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">
-              {continuityTrigger === "suspend" ? "系统休眠影响评估" : "退出应用影响评估"}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                setContinuityTrigger(null);
-                setContinuityNotices([]);
-              }}
-            >
-              收起
-            </Button>
-          </div>
-          <ul className="space-y-1 text-xs text-muted-foreground">
-            {continuityNotices.map((notice) => (
-              <li key={notice.taskId} className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-foreground">{notice.taskId}</span>
-                <Badge variant={notice.canContinueOffline ? "success" : "warning"}>
-                  {notice.canContinueOffline ? "离线可继续运行" : "离线将暂停并保留检查点"}
-                </Badge>
-                <span>{notice.summary}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {panel}
     </section>
   );
 }

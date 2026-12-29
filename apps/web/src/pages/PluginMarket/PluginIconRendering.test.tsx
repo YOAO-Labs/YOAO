@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FormatAdapterPluginRecord } from "@/api/adminFormatAdapters";
 import type { PluginInstallationResponse } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
+import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import type { CustomThemePluginPreference } from "@/api/auth";
 import {
@@ -746,6 +747,12 @@ describe("PluginIconRendering", () => {
   });
 
   it("keeps installed artifact icon A distinct from upgraded remote catalog icon B for the same plugin_id", async () => {
+    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+      total: 0,
+    });
     vi.spyOn(adminMlIntegrationsApi, "inferenceReadiness").mockResolvedValue({
       ready: true,
       mode: "ready",

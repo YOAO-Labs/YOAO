@@ -1,3 +1,5 @@
+import type { ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -123,6 +125,11 @@ function makeOnlineNode(overrides: Partial<TrainingNodeOut> = {}): TrainingNodeO
   };
 }
 
+function renderModal(modal: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{modal}</QueryClientProvider>);
+}
+
 describe("TrainerContainerOnboardModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -151,7 +158,7 @@ describe("TrainerContainerOnboardModal", () => {
       }),
     );
 
-    render(
+    renderModal(
       <TrainerContainerOnboardModal
         open={true}
         prefill={{ catalogId: "yoao.trainer.libreyolo", displayName: "LibreYOLO" }}
@@ -213,7 +220,7 @@ describe("TrainerContainerOnboardModal", () => {
       }),
     );
 
-    render(
+    renderModal(
       <TrainerContainerOnboardModal
         open={true}
         prefill={{ catalogId: "yoao.trainer.libreyolo", displayName: "LibreYOLO" }}
@@ -311,7 +318,7 @@ describe("TrainerContainerOnboardModal", () => {
       }),
     );
 
-    render(
+    renderModal(
       <TrainerContainerOnboardModal
         open={true}
         prefill={{ catalogId: "yoao.trainer.libreyolo", displayName: "LibreYOLO" }}
@@ -364,7 +371,7 @@ describe("TrainerContainerOnboardModal", () => {
       }),
     );
 
-    render(
+    renderModal(
       <TrainerContainerOnboardModal
         open={true}
         prefill={{ image: digestImage }}

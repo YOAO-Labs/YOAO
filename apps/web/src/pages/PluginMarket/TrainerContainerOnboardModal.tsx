@@ -130,8 +130,8 @@ export function TrainerContainerOnboardModal({
   const [executionMode, setExecutionMode] = useState<"container" | "local_process">("container");
   const [selectedLocalKey, setSelectedLocalKey] = useState("");
   const [selectedContainerSlot, setSelectedContainerSlot] = useState(AUTO_SLOT_VALUE);
-  const [image, setImage] = useState("");
-  const [autoEnable, setAutoEnable] = useState(true);
+  const [image, setImage] = useState(prefill?.image ?? "");
+  const [autoEnable, setAutoEnable] = useState(prefill?.autoEnable ?? true);
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -213,23 +213,8 @@ export function TrainerContainerOnboardModal({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    notifiedTrialIdRef.current = null;
-    userTouchedModeRef.current = false;
-    userTouchedLocalRef.current = false;
-    setErrorMsg(null);
-    setSubmitting(false);
-    setCancelling(false);
-    setActiveTrial(null);
-    setResolvedMeta(null);
-    setExecutionMode("container");
-    setSelectedLocalKey("");
-    setSelectedContainerSlot(AUTO_SLOT_VALUE);
-    setImage(prefill?.image ?? "");
-    setAutoEnable(prefill?.autoEnable ?? true);
-    setNodesLoaded(false);
-    void loadTrainingNodes();
-  }, [open, prefill, loadTrainingNodes]);
+    if (open) void loadTrainingNodes();
+  }, [open, loadTrainingNodes]);
 
   useEffect(() => {
     if (!open || activeTrial) return;

@@ -12,6 +12,7 @@ export type DestinationId =
   | "aiPre"
   | "modelMarket"
   | "training"
+  | "remoteNodes"
   | "datasets"
   | "storage"
   | "projectTemplates"
@@ -41,6 +42,7 @@ export const NAV: Record<DestinationId, NavDestination> = {
   aiPre: { page: "ai-pre", path: "/ai-pre", icon: "sparkles", label: "AI 预标注" },
   modelMarket: { page: "model-market", path: "/model-market", icon: "bot", label: "模型市场" },
   training: { page: "training", path: "/training", icon: "listStart", label: "训练队列" },
+  remoteNodes: { page: "remote-nodes", path: "/remote-nodes", icon: "server", label: "远端节点" },
   datasets: { page: "datasets", path: "/datasets", icon: "layers", label: "数据集" },
   storage: { page: "storage", path: "/storage", icon: "db", label: "存储管理" },
   projectTemplates: {
@@ -258,7 +260,7 @@ export function getUsersNavigation(search = "") {
   return { label: NAV.users.label, tabs: USERS_TABS, selected, items };
 }
 
-export type PluginMarketSectionKey = "plugins" | "instances";
+export type PluginMarketSectionKey = "plugins" | "instances" | "deployers";
 
 export interface PluginMarketSectionMeta {
   key: PluginMarketSectionKey;
@@ -270,6 +272,9 @@ export function pluginMarketSectionPath(
   section: PluginMarketSectionKey,
   role: PlatformRole,
 ): string {
+  if (section === "deployers" && role === "super_admin") {
+    return `${NAV.plugins.path}/deployers`;
+  }
   if (section === "instances") {
     if (role === "super_admin") return `${NAV.plugins.path}?tab=governance`;
     if (role === "project_admin") return `${NAV.plugins.path}?tab=instances`;
@@ -277,12 +282,13 @@ export function pluginMarketSectionPath(
   return NAV.plugins.path;
 }
 
-export function getPluginMarketNavigation(role: PlatformRole, search = "") {
+export function getPluginMarketNavigation(role: PlatformRole, search = "", pathname = "") {
   const sections: readonly PluginMarketSectionMeta[] =
     role === "super_admin"
       ? [
           { key: "plugins", label: "插件", icon: "blocks" },
           { key: "instances", label: "实例", icon: "shield" },
+          { key: "deployers", label: "部署器", icon: "cpu" },
         ]
       : role === "project_admin"
         ? [
@@ -290,13 +296,16 @@ export function getPluginMarketNavigation(role: PlatformRole, search = "") {
             { key: "instances", label: "实例", icon: "layers" },
           ]
         : [{ key: "plugins", label: "插件", icon: "blocks" }];
+  const cleanPathname = pathname.replace(/\/+$/, "");
   const params = new URLSearchParams(search);
   const rawTab = params.get("tab");
   const activeKey: PluginMarketSectionKey =
-    (role === "super_admin" && (rawTab === "governance" || rawTab === "instances")) ||
-    (role === "project_admin" && rawTab === "instances")
-      ? "instances"
-      : "plugins";
+    role === "super_admin" && cleanPathname === `${NAV.plugins.path}/deployers`
+      ? "deployers"
+      : (role === "super_admin" && (rawTab === "governance" || rawTab === "instances")) ||
+          (role === "project_admin" && rawTab === "instances")
+        ? "instances"
+        : "plugins";
   const selected = sections.find((item) => item.key === activeKey) ?? sections[0];
   const hasSelectedPlugin = Boolean(params.get("plugin")?.trim());
   const items: SubNavItem[] = sections.map((item) => ({
@@ -334,7 +343,7 @@ export const navSectionsForRole = (role: PlatformRole): NavSection[] => [
     icon: "brain",
     shortLabel: "智能",
     label: "智能与模型",
-    items: ["aiPre", "modelMarket", "training"],
+    items: ["aiPre", "modelMarket", "training", "remoteNodes"],
   },
   {
     id: "assets",
@@ -590,7 +599,11 @@ export function buildSectionTreeItems({
   const cleanPathname = pathname.replace(/\/+$/, "") || "/";
   if (section.id === "plugins") {
     const onPlugins = Boolean(matchPath({ path: NAV.plugins.path, end: false }, cleanPathname));
-    const pluginNav = getPluginMarketNavigation(role, onPlugins ? search : "");
+    const pluginNav = getPluginMarketNavigation(
+      role,
+      onPlugins ? search : "",
+      onPlugins ? cleanPathname : "",
+    );
     return pluginNav.items.map((item) => ({
       id: `plugins-${item.key}`,
       label: item.label,

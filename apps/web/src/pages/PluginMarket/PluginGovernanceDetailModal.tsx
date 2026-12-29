@@ -18,6 +18,7 @@ import {
   type PluginDeployerStatusOut,
 } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi, type TrainerTrialJobOut } from "@/api/adminTrainerPlugins";
+import { ApiError } from "@/api/client";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
@@ -125,6 +126,10 @@ export interface GovernanceInstanceDetailModalProps {
   deployerStatus?: PluginDeployerStatusOut | null;
   onViewContainerLogs?: (entry: InstalledPluginEntry) => void;
   pendingInference?: { installationId: string; loading: boolean } | null;
+  pendingSshStart?: {
+    jobId: string;
+    manage: (operation: "recover" | "uninstall") => Promise<void>;
+  };
   onSuperseded?: (newInstallationId: string) => void;
   onRefreshInference?: () => void;
   focusUpdateSection?: boolean;
@@ -208,6 +213,7 @@ function InferenceRecoverySection({
       onRefreshInference?.();
     } catch (err) {
       setRequest({ kind: "error", message: err instanceof Error ? err.message : "操作失败" });
+      if (err instanceof ApiError && err.status === 409) onRefreshInference?.();
     }
   };
 
@@ -479,6 +485,7 @@ export function GovernanceInstanceDetailModal({
   deployerStatus,
   onViewContainerLogs,
   pendingInference,
+  pendingSshStart,
   onSuperseded,
   onRefreshInference,
   focusUpdateSection = false,
@@ -497,6 +504,7 @@ export function GovernanceInstanceDetailModal({
   const idPrefix = useId();
   const { role } = usePermissions();
   const canManageInstances = isSuperAdmin ?? role === "super_admin";
+  const [managingSsh, setManagingSsh] = useState(false);
 
   const [trainerTrial, setTrainerTrial] = useState<TrainerTrialJobOut | null>(null);
   const [qualifyError, setQualifyError] = useState<string | null>(null);
@@ -880,6 +888,7 @@ export function GovernanceInstanceDetailModal({
     canWrite &&
     !isActive &&
     !isInferenceContainer &&
+    !pendingSshStart &&
     !weightPlan &&
     !orgChannelNeedsConfig &&
     (entry.extensionPoint !== "trainer" || hasVerifiedTrainerEvidence);
@@ -1035,6 +1044,41 @@ export function GovernanceInstanceDetailModal({
             <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
           )}
         </div>
+
+        {canManageInstances && pendingSshStart && (
+          <section
+            aria-label="SSH 启动结果未决"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs"
+          >
+            <span>SSH 任务 {pendingSshStart.jobId.slice(0, 8)} 启动结果未决，请核对远程实例。</span>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="primary"
+                disabled={managingSsh}
+                onClick={() => {
+                  setManagingSsh(true);
+                  void pendingSshStart.manage("recover").finally(() => setManagingSsh(false));
+                }}
+              >
+                恢复并启用远程实例
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="danger"
+                disabled={managingSsh}
+                onClick={() => {
+                  setManagingSsh(true);
+                  void pendingSshStart.manage("uninstall").finally(() => setManagingSsh(false));
+                }}
+              >
+                卸载远程实例
+              </Button>
+            </div>
+          </section>
+        )}
 
         {entry.description && (
           <p className="m-0 text-sm text-muted-foreground">{entry.description}</p>

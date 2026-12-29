@@ -282,6 +282,9 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
         def __init__(self, _db):
             pass
 
+        async def get_plugin_deploy_node_by_deployment(self, deployment):
+            return {"node_id": revoked_node_id, "status": "revoked"}
+
         async def list_plugin_installations(self):
             return [container_inst]
 
@@ -300,7 +303,8 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
             return {
                 "revision": 1,
                 "decision": {
-                    "descriptor_sha256": "b" * 64,
+                    "descriptor": {"asset_manifest_sha256": "b" * 64},
+                    "descriptor_sha256": "c" * 64,
                     "approved": [{"model_id": "m1", "variants": {}}],
                 },
             }
@@ -361,6 +365,24 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
                     },
                 )
             ).status_code == 403
+
+            revoked_node_id = str(uuid4())
+            heartbeat = store.heartbeat("host-a")
+            store.record_node_heartbeat(
+                {**heartbeat, "transport": "http", "node_id": revoked_node_id}
+            )
+            unavailable = await client.post(
+                f"/api/v1/plugins/instances/inference/{inst_id}/start",
+                json={"expected_revision": 3},
+            )
+            assert unavailable.status_code == 503
+            assert (
+                unavailable.json()["detail"]["error_code"] == "host_runner_unavailable"
+            )
+            assert revoked_node_id not in unavailable.text
+            assert "host-a" not in unavailable.text
+            assert store.jobs() == []
+            store.record_node_heartbeat(heartbeat)
 
             r_start = await client.post(
                 f"/api/v1/plugins/instances/inference/{inst_id}/start",
@@ -656,8 +678,14 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
     from app.services import plugin_deploy_operations as ops_mod
     from app.services.audit import AuditService
     from app.services.identity_contracts import IdentityActorFacts
+    from app.services.inference_topology_data import InferenceTopologyData
 
     monkeypatch.setattr(settings, "audit_async", False)
+    monkeypatch.setattr(
+        InferenceTopologyData,
+        "get_plugin_deploy_node_by_deployment",
+        AsyncMock(return_value=None),
+    )
     queue_dir = tmp_path / "multi-node-queue"
     store = PluginDeployJobStore(queue_dir)
     monkeypatch.setattr(
@@ -912,8 +940,14 @@ async def test_image_resolve_build_job_node_check_onboard_and_occupied_ports(
     from app.services import plugin_image_resolver as resolver_mod
     from app.services.audit import AuditService
     from app.services.identity_contracts import IdentityActorFacts
+    from app.services.inference_topology_data import InferenceTopologyData
 
     monkeypatch.setattr(settings, "audit_async", False)
+    monkeypatch.setattr(
+        InferenceTopologyData,
+        "get_plugin_deploy_node_by_deployment",
+        AsyncMock(return_value=None),
+    )
     queue_dir = tmp_path / "p012-queue"
     store = PluginDeployJobStore(queue_dir)
     monkeypatch.setattr(
@@ -1134,6 +1168,30 @@ async def test_image_resolve_build_job_node_check_onboard_and_occupied_ports(
                 },
             )
             assert r_bad_build.status_code == 422
+
+            for url in (
+                "https://user:private-token@github.com/example/plugin",
+                "https://github.com/example/plugin?token=private-token",
+                "https://github.com/example/plugin#private-token",
+            ):
+                rejected = await client.post(
+                    "/api/v1/admin/plugin-deployments/jobs",
+                    json={
+                        "action": "build_plugin_image",
+                        "expected_deployment": "gpu-node-17",
+                        "expected_runner_id": "runner-17",
+                        "build_image": {
+                            "source_mode": "git_url",
+                            "git_url": url,
+                            "target_registry": "172.26.1.23:5050",
+                            "image_repo": "aap/rapidocr",
+                            "image_tag": "v1",
+                        },
+                    },
+                )
+                assert rejected.status_code == 422
+                assert "private-token" not in rejected.text
+            assert store.jobs() == []
 
             r_build = await client.post(
                 "/api/v1/admin/plugin-deployments/jobs",
@@ -1433,6 +1491,26 @@ async def test_delete_and_prune_plugin_deploy_jobs(tmp_path: Path, monkeypatch):
         assert prune_body["deleted_ids"] == [failed_job["id"]]
         assert prune_body["deleted_count"] == 1
         assert prune_body["skipped_count"] == 1
+
+        selected = await client.post(
+            "/api/v1/admin/plugin-deployments/jobs/prune",
+            json={
+                "statuses": ["failed", "interrupted"],
+                "job_ids": [
+                    job["id"] for job in (failed_job, locked_job, succeeded_job)
+                ],
+            },
+        )
+        assert selected.status_code == 200
+        assert selected.json() == {
+            "deleted_ids": [],
+            "deleted_count": 0,
+            "skipped_count": 3,
+        }
+        stale_ack = await client.post(
+            f"/api/v1/admin/plugin-deployments/jobs/{succeeded_job['id']}/acknowledge"
+        )
+        assert stale_ack.status_code == 409
 
         del_ok = await client.delete(
             f"/api/v1/admin/plugin-deployments/jobs/{succeeded_job['id']}"
@@ -4924,3 +5002,757 @@ async def test_uv_source_mutual_exclusivity_trust_and_queue_validation(
         "source_tier": "official",
         "git_source": official_payload["git_source"],
     }
+
+
+def test_store_query_jobs_pagination_attribution_and_status_counts(tmp_path):
+    from datetime import UTC, datetime, timedelta
+    from fastapi import HTTPException
+    from app.api.v1.admin_plugin_deployments import PluginDeployNodePairIn
+    from app.services.plugin_deploy_operations import PluginDeployJobStore
+
+    store = PluginDeployJobStore(tmp_path / "ops-unit-query")
+    ssh_pending_job_id = str(uuid4())
+    ssh_inst_id = str(uuid4())
+    db_inst_id = str(uuid4())
+    conflict_inst_id = str(uuid4())
+
+    store.record_node_heartbeat(
+        {
+            "deployment": "node-a",
+            "runner_id": "runner-a",
+            "endpoint_host": "10.0.0.1",
+            "docker_available": True,
+            "docker_network": "yoao-plugins",
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_ports": [18100],
+            "occupied_ports": [],
+            "available_gpus": [],
+            "owned_installations": [],
+            "ssh_targets": [
+                {
+                    "installation_id": ssh_inst_id,
+                    "pending_start_job_id": ssh_pending_job_id,
+                    "ssh_host": "10.0.0.99",
+                    "ssh_port": 22,
+                    "ssh_username": "yoao",
+                    "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
+                    "runtime_mode": "container",
+                    "host_port": 18100,
+                }
+            ],
+            "catalog_images": [],
+            "execution_modes": ["container"],
+        }
+    )
+
+    base_ts = datetime(2026, 12, 29, 10, 0, 0, tzinfo=UTC)
+
+    def _write_job(
+        *,
+        job_id: str,
+        created_at: datetime,
+        deployment: str,
+        action: str = "deploy_inference_container",
+        status: str = "succeeded",
+        phase: str = "complete",
+        requires_inspection: bool = False,
+        catalog_id: str | None = "rapidocr",
+        installation_id: str | None = None,
+        result: dict | None = None,
+    ) -> None:
+        ts_iso = created_at.isoformat()
+        payload: dict = {"name": "demo"}
+        if catalog_id:
+            payload["catalog_id"] = catalog_id
+        if installation_id:
+            payload["installation_id"] = installation_id
+        doc = {
+            "id": job_id,
+            "action": action,
+            "status": status,
+            "phase": phase,
+            "created_at": ts_iso,
+            "updated_at": ts_iso,
+            "deployment": deployment,
+            "runner_id": "runner-a" if deployment == "node-a" else "runner-b",
+            "submitted": True,
+            "endpoint_host": "10.0.0.1",
+            "requested_by_id": str(uuid4()),
+            "requested_by_role": "super_admin",
+            "payload": payload,
+            "request_summary": dict(payload),
+            "events": [{"at": ts_iso, "phase": phase, "message": "ok", "kind": "info"}],
+            "logs": [
+                {
+                    "seq": 1,
+                    "at": ts_iso,
+                    "phase": phase,
+                    "stream": "stdout",
+                    "line": "log",
+                }
+            ],
+            "error": None,
+            "result": result,
+            "requires_inspection": requires_inspection,
+        }
+        store.write(f"{job_id}.json", doc)
+
+    same_ts = base_ts + timedelta(seconds=10)
+    for idx in range(32):
+        ts = same_ts if idx in {5, 6, 7} else base_ts + timedelta(seconds=idx)
+        _write_job(
+            job_id=str(uuid4()),
+            created_at=ts,
+            deployment="node-a" if idx % 2 == 0 else "node-b",
+            catalog_id="rapidocr" if idx < 20 else "libreyolo",
+        )
+    inst_job_id = str(uuid4())
+    _write_job(
+        job_id=inst_job_id,
+        created_at=base_ts + timedelta(seconds=33),
+        deployment="node-a",
+        action="start_inference_container",
+        catalog_id=None,
+        installation_id=db_inst_id,
+    )
+    conflict_job_id = str(uuid4())
+    _write_job(
+        job_id=conflict_job_id,
+        created_at=base_ts + timedelta(seconds=34),
+        deployment="node-a",
+        catalog_id="rapidocr",
+        installation_id=conflict_inst_id,
+    )
+    _write_job(
+        job_id=str(uuid4()),
+        created_at=base_ts + timedelta(seconds=35),
+        deployment="node-a",
+        status="queued",
+        phase="queued",
+    )
+    _write_job(
+        job_id=str(uuid4()),
+        created_at=base_ts + timedelta(seconds=36),
+        deployment="node-b",
+        status="running",
+        phase="pulling",
+    )
+    manual_id = str(uuid4())
+    _write_job(
+        job_id=manual_id,
+        created_at=base_ts + timedelta(seconds=37),
+        deployment="node-a",
+        status="interrupted",
+        phase="activating",
+        requires_inspection=True,
+    )
+    _write_job(
+        job_id=ssh_pending_job_id,
+        created_at=base_ts + timedelta(seconds=38),
+        deployment="node-a",
+        action="deploy_inference_ssh",
+        status="interrupted",
+        phase="activating",
+        requires_inspection=True,
+    )
+    cutover_id = str(uuid4())
+    _write_job(
+        job_id=cutover_id,
+        created_at=base_ts + timedelta(seconds=39),
+        deployment="node-a",
+        action="update_inference_plugin",
+        status="interrupted",
+        phase="activating",
+        requires_inspection=True,
+        result={"outcome": "switching_routing"},
+    )
+    recovery_id = str(uuid4())
+    _write_job(
+        job_id=recovery_id,
+        created_at=base_ts + timedelta(seconds=40),
+        deployment="node-a",
+        action="recover_inference_container",
+        status="interrupted",
+        phase="recovering",
+        requires_inspection=True,
+    )
+
+    st = store.status()
+    assert st["queued_jobs_count"] == 1
+    assert st["running_jobs_count"] == 1
+    assert st["in_progress_jobs_count"] == 2
+    assert st["requires_inspection_jobs_count"] == 4
+
+    with pytest.raises(HTTPException) as exc_info:
+        store.query_jobs(cursor="bad-cursor")
+    assert exc_info.value.status_code == 422
+
+    inst_map = {db_inst_id: "yoao.libreyolo", conflict_inst_id: "libreyolo"}
+
+    seen: list[str] = []
+    cur: str | None = None
+    for page_idx in range(10):
+        page = store.query_jobs(
+            limit=12,
+            cursor=cur,
+            include_total=(page_idx == 0),
+            installation_plugin_ids=inst_map,
+        )
+        if page_idx == 0:
+            assert page["total"] == 40
+            _write_job(
+                job_id=str(uuid4()),
+                created_at=base_ts + timedelta(seconds=99),
+                deployment="node-a",
+            )
+        seen.extend(item["id"] for item in page["items"])
+        if not page["has_more"]:
+            break
+        cur = page["next_cursor"]
+    assert len(seen) == 40
+    assert len(set(seen)) == 40
+
+    libreyolo_page = store.query_jobs(
+        catalog_id="libreyolo", installation_plugin_ids=inst_map, limit=50
+    )
+    libreyolo_ids = {item["id"] for item in libreyolo_page["items"]}
+    assert inst_job_id in libreyolo_ids
+    assert conflict_job_id not in libreyolo_ids
+
+    insp_page = store.query_jobs(requires_inspection=True, limit=20)
+    insp_by_id = {item["id"]: item for item in insp_page["items"]}
+    assert insp_by_id[manual_id]["inspection_kind"] == "manual_acknowledge"
+    assert insp_by_id[manual_id]["can_acknowledge"] is True
+    assert insp_by_id[ssh_pending_job_id]["inspection_kind"] == "ssh_launch_pending"
+    assert insp_by_id[ssh_pending_job_id]["installation_id"] == ssh_inst_id
+    assert insp_by_id[ssh_pending_job_id]["can_acknowledge"] is False
+    assert insp_by_id[cutover_id]["inspection_kind"] == "cutover_pending"
+    assert insp_by_id[cutover_id]["can_acknowledge"] is False
+    assert insp_by_id[recovery_id]["inspection_kind"] == "recovery_governance"
+    assert insp_by_id[recovery_id]["can_acknowledge"] is False
+
+    with pytest.raises(ValueError):
+        PluginDeployNodePairIn(deployment="n1", mode="rotate")
+    with pytest.raises(ValueError):
+        PluginDeployNodePairIn(
+            deployment="n1", mode="create_only", expected_node_id=uuid4()
+        )
+    valid_create = PluginDeployNodePairIn(deployment="n1", mode="create_only")
+    assert valid_create.mode == "create_only"
+    valid_rotate = PluginDeployNodePairIn(
+        deployment="n1", mode="rotate", expected_node_id=uuid4()
+    )
+    assert valid_rotate.mode == "rotate"
+
+
+def test_deployment_history_keeps_conflicting_provenance_out_of_plugin_cleanup(
+    tmp_path,
+):
+    store = PluginDeployJobStore(tmp_path / "history")
+    installation_id = str(uuid4())
+    now = "2026-12-29T10:00:00+00:00"
+
+    def add(action, payload, *, result=None, summary=None):
+        job_id = str(uuid4())
+        store.write(
+            f"{job_id}.json",
+            {
+                "id": job_id,
+                "action": action,
+                "status": "succeeded",
+                "phase": "complete",
+                "created_at": now,
+                "updated_at": now,
+                "deployment": "host-a",
+                "runner_id": "runner-1",
+                "submitted": True,
+                "payload": payload,
+                "request_summary": summary,
+                "events": [],
+                "result": result,
+            },
+        )
+        return job_id
+
+    inference = add("build_plugin_image", {"catalog_id": "libreyolo"})
+    trainer = add("build_plugin_image", {"catalog_id": "libreyolo-trainer"})
+    legacy = add("build_plugin_image", {"catalog_id": "yolo"})
+    alias = add(
+        "deploy_inference_uv",
+        {"manual_catalog_id": "yoao-yolo-plugin"},
+        result={"plugin_id": "yoao.ultralytics-yolo"},
+    )
+    conflict = add(
+        "deploy_inference_container",
+        {"catalog_id": "libreyolo"},
+        result={
+            "plugin_id": "yoao.trainer.libreyolo",
+            "installation_id": installation_id,
+        },
+    )
+    inconsistent = add(
+        "build_plugin_image",
+        {"catalog_id": "rapidocr"},
+        summary={"catalog_id": "libreyolo"},
+    )
+    other_installation = str(uuid4())
+    mixed_installations = add(
+        "update_inference_plugin",
+        {"installation_id": installation_id},
+        result={"candidate_installation_id": other_installation},
+    )
+
+    def matching(catalog_id):
+        page = store.query_jobs(
+            catalog_id=catalog_id,
+            installation_plugin_ids={
+                installation_id: "yoao.libreyolo",
+                other_installation: "rapidocr",
+            },
+        )
+        return {row["id"] for row in page["items"]}
+
+    assert matching("yoao.libreyolo") == {inference}
+    assert matching("yoao.trainer.libreyolo") == {trainer}
+    assert matching("libreyolo-trainer") == {trainer}
+    assert matching("ultralytics-yolo") == {legacy, alias}
+    assert matching("rapidocr") == set()
+    assert {conflict, inconsistent, mixed_installations} <= matching(None)
+
+
+@pytest.mark.asyncio
+async def test_job_queries_redact_historical_credentials_and_preserve_retry(
+    httpx_client, super_admin, db_session, tmp_path, monkeypatch
+):
+    from app.config import settings
+    from tests.test_plugin_availability_and_removal import _seed_active_direct_plugin
+
+    installation, _ = await _seed_active_direct_plugin(
+        db_session,
+        name="Job history",
+        url="http://127.0.0.1:19983",
+        supported_inputs=["full_image"],
+    )
+    inst = installation.installation
+    queue_dir = tmp_path / "deploy-queue"
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(queue_dir))
+    store = PluginDeployJobStore(queue_dir)
+    _write_heartbeat(store, owned_installations=[str(inst.installation_id)])
+    store.record_node_heartbeat(
+        {
+            **store.heartbeat(),
+            "build_enabled": True,
+            "allowed_git_hosts": ["github.com"],
+        }
+    )
+    requester = {
+        "requested_by_id": str(super_admin[0].id),
+        "requested_by_role": "super_admin",
+        "expected_deployment": "host-a",
+        "expected_runner_id": "runner-1",
+    }
+    managed = store.reserve(
+        action="logs_inference_container",
+        payload={"installation_id": str(inst.installation_id), "tail": 10},
+        **requester,
+    )
+    managed = store.publish(managed["id"])
+    store.event(managed, "complete", "done", status="succeeded")
+    git_url = "https://github.com/example/plugin.git"
+    build = store.reserve(
+        action="build_plugin_image",
+        payload={
+            "source_mode": "git_url",
+            "git_url": git_url,
+            "git_ref": "main",
+            "target_registry": "ghcr.io",
+            "image_repo": "example/plugin",
+            "image_tag": "v1",
+            "push": False,
+        },
+        **requester,
+    )
+    assert build["request_summary"]["git_url"] == git_url
+    build = store.publish(build["id"])
+    build["request_summary"].update(
+        git_url="https://token:secret-value@github.com/example/plugin.git",
+        ssh_password="secret-value",
+    )
+    store.write(f"{build['id']}.json", build)
+    legacy_id = str(uuid4())
+    store.write(
+        f"{legacy_id}.json",
+        {
+            **build,
+            "id": legacy_id,
+            "request_summary": None,
+            "payload": {**build["payload"], "git_url": git_url + "?auth=secret-value"},
+        },
+    )
+
+    source_id = str(uuid4())
+    store.write(
+        f"{source_id}.json",
+        {
+            **build,
+            "id": source_id,
+            "action": "deploy_inference_uv",
+            "request_summary": {
+                "git_source": {
+                    "repo": git_url + "?token=secret-value",
+                    "ref": "release",
+                    "password": "secret-value",
+                },
+            },
+        },
+    )
+    headers = {"Authorization": f"Bearer {super_admin[1]}"}
+    base = "/api/v1/admin/plugin-deployments"
+    filtered = await httpx_client.get(
+        f"{base}/jobs", headers=headers, params={"catalog_id": inst.manifest.plugin_id}
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["total"] == 1
+    item = filtered.json()["items"][0]
+    assert item["id"] == managed["id"]
+    assert item["plugin_id"] == inst.manifest.plugin_id
+    assert item["installation_id"] == str(inst.installation_id)
+
+    for path in ("jobs", "status", f"jobs/{build['id']}", f"jobs/{legacy_id}"):
+        response = await httpx_client.get(f"{base}/{path}", headers=headers)
+        assert response.status_code == 200, response.text
+        assert "secret-value" not in response.text
+        if path.startswith("jobs/"):
+            assert response.json()["request_summary"]["git_ref"] == "main"
+    source = await httpx_client.get(f"{base}/jobs/{source_id}", headers=headers)
+    assert source.json()["request_summary"]["git_source"] == {"ref": "release"}
+
+
+@pytest.mark.asyncio
+async def test_submit_rechecks_cached_http_identity_but_allows_local_runner(
+    httpx_client, super_admin, db_session, tmp_path, monkeypatch
+):
+    from app.config import settings
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    directory = tmp_path / "ops"
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(directory))
+    store = PluginDeployJobStore(directory)
+    _write_heartbeat(store)
+    heartbeat = {**store.heartbeat(), "transport": "http"}
+    topology = InferenceTopologyData(db_session)
+    node_id = uuid4()
+
+    async def register():
+        await topology.register_plugin_deploy_node(
+            node_id=node_id,
+            deployment="host-a",
+            token_sha256=hashlib.sha256(uuid4().bytes).hexdigest(),
+        )
+
+    async def submit():
+        return await httpx_client.post(
+            "/api/v1/admin/plugin-deployments/jobs",
+            headers={"Authorization": f"Bearer {super_admin[1]}"},
+            json={
+                "action": "deploy_inference_container",
+                "expected_deployment": "host-a",
+                "expected_runner_id": "runner-1",
+                "deploy_inference": {
+                    "name": "test",
+                    "image": f"ghcr.io/example/plugin@sha256:{'a' * 64}",
+                    "host_port": 18100,
+                    "cpus": 2,
+                },
+            },
+        )
+
+    await register()
+    for wrong_id in (None, str(uuid4())):
+        store.record_node_heartbeat({**heartbeat, "node_id": wrong_id})
+        assert (await submit()).status_code == 409
+
+    store.record_node_heartbeat({**heartbeat, "node_id": str(node_id)})
+    await register()
+    assert (await submit()).status_code == 409
+    store.record_node_heartbeat({**heartbeat, "node_id": str(node_id)})
+    active = await submit()
+    assert active.status_code == 202, active.text
+    job = store.claim_next_job(deployment="host-a", runner_id="runner-1")
+    store.event(job, "complete", "done", status="succeeded")
+
+    await topology.revoke_plugin_deploy_node(node_id)
+    rejected = await submit()
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["error_code"] == "plugin_deployer_target_changed"
+    assert [job["id"] for job in store.jobs()] == [active.json()["id"]]
+    store.record_node_heartbeat({**heartbeat, "transport": "local"})
+    local = await submit()
+    assert local.status_code == 202, local.text
+
+
+@pytest.mark.asyncio
+async def test_list_plugin_deploy_jobs_pagination_filtering_and_global_counts(
+    httpx_client,
+    super_admin,
+    project_admin,
+    monkeypatch,
+    tmp_path,
+):
+    from datetime import UTC, datetime, timedelta
+    from app.config import settings
+    from app.services.plugin_deploy_operations import PluginDeployJobStore
+
+    ops_dir = tmp_path / "ops-jobs-query"
+    monkeypatch.setattr(settings, "plugin_deploy_operations_dir", str(ops_dir))
+    store = PluginDeployJobStore(ops_dir)
+    ssh_pending_job_id = str(uuid4())
+    ssh_inst_id = str(uuid4())
+    store.record_node_heartbeat(
+        {
+            "deployment": "node-a",
+            "runner_id": "runner-a",
+            "endpoint_host": "10.0.0.1",
+            "docker_available": True,
+            "docker_network": "yoao-plugins",
+            "allowed_image_hosts": ["ghcr.io"],
+            "allowed_ports": [18100, 18101],
+            "occupied_ports": [],
+            "available_gpus": [],
+            "owned_installations": [],
+            "ssh_targets": [
+                {
+                    "installation_id": ssh_inst_id,
+                    "pending_start_job_id": ssh_pending_job_id,
+                    "ssh_host": "10.0.0.99",
+                    "ssh_port": 22,
+                    "ssh_username": "yoao",
+                    "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
+                    "runtime_mode": "container",
+                    "host_port": 18100,
+                }
+            ],
+            "catalog_images": [],
+            "execution_modes": ["container"],
+        }
+    )
+
+    base_ts = datetime(2026, 12, 29, 10, 0, 0, tzinfo=UTC)
+
+    def _write_job(
+        *,
+        job_id: str,
+        created_at: datetime,
+        deployment: str,
+        action: str = "deploy_inference_container",
+        status: str = "succeeded",
+        phase: str = "complete",
+        requires_inspection: bool = False,
+        catalog_id: str | None = "rapidocr",
+        result: dict | None = None,
+    ) -> None:
+        ts_iso = created_at.isoformat()
+        doc = {
+            "id": job_id,
+            "action": action,
+            "status": status,
+            "phase": phase,
+            "created_at": ts_iso,
+            "updated_at": ts_iso,
+            "deployment": deployment,
+            "runner_id": "runner-a" if deployment == "node-a" else "runner-b",
+            "submitted": True,
+            "endpoint_host": "10.0.0.1" if deployment == "node-a" else "10.0.0.2",
+            "requested_by_id": str(uuid4()),
+            "requested_by_role": "super_admin",
+            "payload": {"catalog_id": catalog_id, "name": "demo"}
+            if catalog_id
+            else {"name": "demo"},
+            "request_summary": {"catalog_id": catalog_id, "name": "demo"}
+            if catalog_id
+            else {"name": "demo"},
+            "events": [{"at": ts_iso, "phase": phase, "message": "ok", "kind": "info"}],
+            "logs": [
+                {
+                    "seq": 1,
+                    "at": ts_iso,
+                    "phase": phase,
+                    "stream": "stdout",
+                    "line": "secret-not-in-list",
+                }
+            ],
+            "error": "boom" if status in {"failed", "interrupted"} else None,
+            "result": result,
+            "requires_inspection": requires_inspection,
+        }
+        store.write(f"{job_id}.json", doc)
+
+    same_ts = base_ts + timedelta(seconds=10)
+    for idx in range(32):
+        ts = same_ts if idx in {5, 6, 7} else base_ts + timedelta(seconds=idx)
+        _write_job(
+            job_id=str(uuid4()),
+            created_at=ts,
+            deployment="node-a" if idx % 2 == 0 else "node-b",
+            catalog_id="rapidocr" if idx < 20 else "libreyolo",
+            status="succeeded",
+        )
+
+    _write_job(
+        job_id=str(uuid4()),
+        created_at=base_ts + timedelta(seconds=40),
+        deployment="node-a",
+        status="queued",
+        phase="queued",
+        catalog_id="rapidocr",
+    )
+    _write_job(
+        job_id=str(uuid4()),
+        created_at=base_ts + timedelta(seconds=41),
+        deployment="node-b",
+        status="running",
+        phase="pulling",
+        catalog_id="libreyolo",
+    )
+
+    manual_job_id = str(uuid4())
+    _write_job(
+        job_id=manual_job_id,
+        created_at=base_ts + timedelta(seconds=42),
+        deployment="node-a",
+        action="deploy_inference_container",
+        status="interrupted",
+        phase="activating",
+        requires_inspection=True,
+        catalog_id="rapidocr",
+    )
+    _write_job(
+        job_id=ssh_pending_job_id,
+        created_at=base_ts + timedelta(seconds=43),
+        deployment="node-a",
+        action="deploy_inference_ssh",
+        status="interrupted",
+        phase="activating",
+        requires_inspection=True,
+        catalog_id="rapidocr",
+    )
+    cutover_job_id = str(uuid4())
+    _write_job(
+        job_id=cutover_job_id,
+        created_at=base_ts + timedelta(seconds=44),
+        deployment="node-a",
+        action="update_inference_plugin",
+        status="interrupted",
+        phase="activating",
+        requires_inspection=True,
+        catalog_id="rapidocr",
+        result={"outcome": "cutover_uncertain"},
+    )
+    recovery_job_id = str(uuid4())
+    _write_job(
+        job_id=recovery_job_id,
+        created_at=base_ts + timedelta(seconds=45),
+        deployment="node-a",
+        action="recover_inference_container",
+        status="interrupted",
+        phase="recovering",
+        requires_inspection=True,
+        catalog_id="rapidocr",
+    )
+
+    _, admin_token = super_admin
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    _, pa_token = project_admin
+    pa_headers = {"Authorization": f"Bearer {pa_token}"}
+
+    denied = await httpx_client.get(
+        "/api/v1/admin/plugin-deployments/jobs",
+        headers=pa_headers,
+    )
+    assert denied.status_code == 403
+
+    status_resp = await httpx_client.get(
+        "/api/v1/admin/plugin-deployments/status",
+        headers=admin_headers,
+    )
+    assert status_resp.status_code == 200, status_resp.text
+    status_body = status_resp.json()
+    assert status_body["queued_jobs_count"] == 1
+    assert status_body["running_jobs_count"] == 1
+    assert status_body["in_progress_jobs_count"] == 2
+    assert status_body["requires_inspection_jobs_count"] == 4
+
+    bad_cursor = await httpx_client.get(
+        "/api/v1/admin/plugin-deployments/jobs",
+        headers=admin_headers,
+        params={"cursor": "not-valid-base64"},
+    )
+    assert bad_cursor.status_code == 422
+
+    seen_ids: list[str] = []
+    cursor: str | None = None
+    page_num = 0
+    while True:
+        params: dict[str, object] = {"limit": 10}
+        if cursor is not None:
+            params["cursor"] = cursor
+        resp = await httpx_client.get(
+            "/api/v1/admin/plugin-deployments/jobs",
+            headers=admin_headers,
+            params=params,
+        )
+        assert resp.status_code == 200, resp.text
+        page = resp.json()
+        if page_num == 0:
+            assert page["total"] == 38
+            _write_job(
+                job_id=str(uuid4()),
+                created_at=base_ts + timedelta(seconds=99),
+                deployment="node-a",
+                status="succeeded",
+                catalog_id="rapidocr",
+            )
+        else:
+            assert page["total"] is None
+        for item in page["items"]:
+            assert "logs" not in item
+            assert "payload" not in item
+            seen_ids.append(item["id"])
+        page_num += 1
+        if not page["has_more"]:
+            assert page["next_cursor"] is None
+            break
+        cursor = page["next_cursor"]
+        assert cursor is not None
+
+    assert len(seen_ids) == 38
+    assert len(set(seen_ids)) == 38
+
+    insp_resp = await httpx_client.get(
+        "/api/v1/admin/plugin-deployments/jobs",
+        headers=admin_headers,
+        params={"requires_inspection": "true"},
+    )
+    assert insp_resp.status_code == 200
+    insp_by_id = {item["id"]: item for item in insp_resp.json()["items"]}
+    assert insp_resp.json()["total"] == 4
+    assert insp_by_id[manual_job_id]["inspection_kind"] == "manual_acknowledge"
+    assert insp_by_id[manual_job_id]["can_acknowledge"] is True
+    assert insp_by_id[manual_job_id]["can_delete"] is False
+    assert insp_by_id[ssh_pending_job_id]["inspection_kind"] == "ssh_launch_pending"
+    assert insp_by_id[ssh_pending_job_id]["can_acknowledge"] is False
+    assert insp_by_id[cutover_job_id]["inspection_kind"] == "cutover_pending"
+    assert insp_by_id[cutover_job_id]["can_acknowledge"] is False
+    assert insp_by_id[recovery_job_id]["inspection_kind"] == "recovery_governance"
+    assert insp_by_id[recovery_job_id]["can_acknowledge"] is False
+
+    libreyolo_resp = await httpx_client.get(
+        "/api/v1/admin/plugin-deployments/jobs",
+        headers=admin_headers,
+        params={"catalog_id": "yoao.libreyolo"},
+    )
+    assert libreyolo_resp.status_code == 200
+    assert libreyolo_resp.json()["total"] == 13
+    assert all(
+        item["catalog_id"] == "libreyolo" for item in libreyolo_resp.json()["items"]
+    )
