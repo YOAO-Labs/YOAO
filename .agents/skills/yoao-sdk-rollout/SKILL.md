@@ -1,0 +1,63 @@
+---
+name: yoao-sdk-rollout
+description: Upgrade, preview, publish or recover YOAO SDK releases and refresh downstream dependency PRs across YOAO, Plugin-SDK and YOAO-Plugins. Use for yoao-sdk, yoao-plugin-sdk, @yoao/plugin-sdk or the SDK rollout workflow.
+---
+
+# YOAO SDK rollout
+
+Start in `YOAO-Labs/YOAO`. Record the requested versions, repositories and stopping point. Check existing runs, releases and open update PRs before dispatching. Resume an existing run when possible.
+
+**A version bump does not authorize publication. Publication does not authorize merging.** Obtain explicit permission for production writes and for merging. Never bypass environment reviews, request private keys or repeatedly summon Codex on GitHub.
+
+Use [SDK rollout](../../../.github/workflows/sdk-rollout.yml), not a manual tag push. The [release guide](https://yoao-labs.github.io/YOAO-Docs/dev/release#sdk-rollout) covers one-time setup. Do not change the application version or `__platform_target_version__` for an SDK-only release.
+
+## Prepare the source PRs
+
+- Platform SDK: update `__version__` in `YOAO/packages/python-sdk/src/yoao/_version.py`. Follow [SDK contracts](../yoao-sdk-contracts/SKILL.md) for affected contracts, CLI and distribution checks.
+- Plugin SDK: keep `Plugin-SDK/packages/python/src/yoao_plugin_sdk/_version.py` and `Plugin-SDK/packages/js/package.json` at the same stable version. Check the Python protocol requirement accepts the target `yoao-sdk`.
+- Bump only the requested SDKs. Refresh their own generated files and locks. Keep consumers on released versions until rollout. Never commit a local wheel path, temporary Git source or a preview lock.
+- Link related source PRs. Record each candidate SHA. Use the YOAO candidate branch for `--ref` and full 40-character PR head SHAs for the other two repositories. Omit either optional input to use that repository's `main`.
+
+```sh
+gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref "${YOAO_REF:-dev}" -f mode=preview \
+  -f plugin_sha="${PLUGIN_SDK_SHA:-}" -f plugins_sha="${PLUGINS_SHA:-}"
+```
+
+`preview` builds both Python wheels and the npm tarball. Check offline installation, temporary lock resolution and catalog validation. It neither publishes nor opens PRs. Stop here for a preview request. Before production, confirm the approved source changes landed on `YOAO/dev`, `Plugin-SDK/main` and `YOAO-Plugins/main` as applicable.
+
+## Choose one production action
+
+Both modes read versions from the current sources, require `dev`, and can open PRs. Never pass `plugin_sha` or `plugins_sha` in production. Check both versions are stable `X.Y.Z` before dispatch.
+
+- `publish`: publish missing releases in dependency order, first `yoao-sdk` on PyPI, then `yoao-plugin-sdk` on PyPI and `@yoao/plugin-sdk` on npm. **Both** missing releases can be dispatched. For a one-SDK upgrade, verify the other release already exists before proceeding.
+- `refresh`: verify existing releases and regenerate downstream updates without publishing. Use this after a successful release if only the consumer updates need work.
+
+For a reused version, [the registry check](../../../scripts/ci/sdk_registry.py) accepts the tagged commit or a descendant with unchanged package trees. A downstream lock change under `packages/python-sdk` counts as a tree change. In that case, supply the original tag's full commit SHA in `released_sdk_sha` or `released_plugin_sha` for the reused package only. Resolve `sdk-vX.Y.Z` in YOAO or `vX.Y.Z` in Plugin-SDK to a commit, not a tag object. Never mask unreleased SDK changes with an old SHA. A new release must use the current default-branch head.
+
+```sh
+gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode="${MODE:?choose publish or refresh}" \
+  -f released_sdk_sha="${RELEASED_SDK_SHA:-}" -f released_plugin_sha="${RELEASED_PLUGIN_SHA:-}"
+```
+
+For every mode, capture the returned run URL and ID. If absent, match workflow, event, ref, head, actor and dispatch time. Never redispatch on an ambiguous response. Follow the exact run and its child publishers with `gh run watch --exit-status` in the owning repo. Check waiting jobs for pending deployments. Share the run link, stage, SHAs and versions with the approver.
+
+1. **Verify SDK releases**: compare `Check SDK pair` outputs with the intended three commits and two versions. Obtain maintainer approval for this `sdk-rollout` gate. Confirm the tags, GitHub Releases, `SHA256SUMS`, PyPI wheel hashes and npm tarball integrity. Check any reused version against its original release commit.
+2. **Propose updates**: after `Resolve public locks` succeeds, inspect the `sdk-updates` artifact. Obtain approval for PR creation separately from publication. Only repositories with changes need PRs. The workflow never merges them.
+
+## Review and land
+
+Find the `automation/sdk-<sdk-version>-<plugin-version>` PRs, cross-link them and the run, and check the actual diffs against [pin generation](../../../scripts/ci/sdk_pins.py) and [PR creation](../../../scripts/ci/sdk_pr.py):
+
+- `YOAO`: plugin test dependency, Python SDK lock and API, inference and training-executor locks.
+- `Plugin-SDK`: `scripts/protocol-requirements.lock` pins the public platform wheel by hash.
+- `YOAO-Plugins`: plugin dependencies and locks, hashed requirements, catalog and trainer manifests. Check the PR's Dockerfile label against the manifest and CPU/CUDA lock hashes. The PR writer derives the label from the trusted base, not the uploaded artifact.
+
+Watch each PR's current head with `gh pr checks --watch`. Inspect failed steps with `gh run view --log-failed`, fix rollout-caused failures and address actionable review threads. Recheck after each push. Without merge permission, report the green PRs and stop.
+
+When authorized, merge prerequisite fixes first, then YOAO, Plugin-SDK and YOAO-Plugins, skipping unchanged repositories. Recheck the destination, current head, reviews and CI before each squash. Use `gh pr merge` with `--match-head-commit` and confirm `MERGED` and the merge commit on the intended branch before advancing. Wait for same-branch push CI before the next merge to avoid cancellation. Verify final push checks and installed pins. Report release links, reused versions, PRs, merge SHAs and any unverified steps.
+
+## Resume safely
+
+- If PyPI release metadata is visible before `uv` sees the wheels, let the bounded index check finish. Retry only failed jobs for the same inputs. If a default branch advanced, use `refresh` against the new heads once both releases exist.
+- If a tag, release asset or registry file conflicts or only part of a release exists, stop. Compare the original publisher run, commit and hashes. Recover only missing artifacts through the owning publisher before `refresh`. Never move a tag, replace published bytes or republish an existing version.
+- If the generated branch differs, inspect its PR before proceeding. Identical updates can reuse the branch. Never force-push over a different tree or base.
