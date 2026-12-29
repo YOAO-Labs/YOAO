@@ -3,11 +3,13 @@
 import asyncio
 import hashlib
 import io
+import os
 import tempfile
 from types import SimpleNamespace
 
 import pytest
 
+from app.services.managed_original_reader import BinaryStage
 from app.services.original_playback_response import PlaybackResponse
 
 
@@ -94,8 +96,11 @@ async def test_playback_response_reads_in_memory_bytesio_stage():
 
 
 @pytest.mark.asyncio
-async def test_playback_response_reads_file_backed_stage():
-    payload = b"0123456789abcdef" * 4096
+@pytest.mark.parametrize("without_pread", [False, True])
+async def test_playback_response_reads_file_backed_stage(monkeypatch, without_pread):
+    if without_pread:
+        monkeypatch.delattr(os, "pread", raising=False)
+    payload = bytes(range(251)) * 3000
     sha = hashlib.sha256(payload).hexdigest()
     releases = 0
 
@@ -106,16 +111,28 @@ async def test_playback_response_reads_file_backed_stage():
     with tempfile.TemporaryFile() as fh:
         fh.write(payload)
         fh.flush()
-        stage = SimpleNamespace(file=fh, size=len(payload), sha256=sha)
+        fh.seek(27)
+        stage = BinaryStage(fh, sha, len(payload), {})
         resp = PlaybackResponse(
             stage,
             media_type="application/octet-stream",
             range_header="bytes=100-1099",
             release=release,
         )
-        status, headers, body = await _collect(resp)
+        other = PlaybackResponse(
+            stage,
+            media_type="video/mp4",
+            range_header="bytes=240000-670000",
+            release=release,
+        )
+        (status, headers, body), (other_status, _, other_body) = await asyncio.gather(
+            _collect(resp), _collect(other)
+        )
+        assert fh.tell() == 27
+        assert other_status == 206
+        assert other_body == payload[240000:670001]
 
     assert status == 206
     assert body == payload[100:1100]
     assert headers[b"content-range"] == f"bytes 100-1099/{len(payload)}".encode()
-    assert releases == 1
+    assert releases == 2

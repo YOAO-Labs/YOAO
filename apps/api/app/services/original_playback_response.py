@@ -7,7 +7,6 @@ one response pin, released after every physical offset read has finished.
 import asyncio
 import contextvars
 import io
-import os
 from collections.abc import Awaitable, Callable
 
 from starlette.responses import StreamingResponse
@@ -100,8 +99,7 @@ class PlaybackResponse(StreamingResponse):
                 self._pending_read = asyncio.get_running_loop().run_in_executor(
                     None,
                     context.run,
-                    os.pread,
-                    self.stage.file.fileno(),
+                    self.stage.read_at,
                     requested,
                     offset,
                 )

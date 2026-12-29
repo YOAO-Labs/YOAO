@@ -9,6 +9,7 @@ import asyncio
 import contextvars
 import hashlib
 import math
+import os
 import re
 import sys
 import tempfile
@@ -128,6 +129,14 @@ class BinaryStage:
     _retain_on_close_error: bool = field(default=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
     _lock: object = field(default_factory=threading.Lock, init=False, repr=False)
+
+    def read_at(self, size: int, offset: int) -> bytes:
+        if hasattr(os, "pread"):
+            return os.pread(self.file.fileno(), size, offset)
+        from app.services.media_process import read_at
+
+        with self._lock:
+            return read_at(self.file, size, offset)
 
     def close(self):
         with self._lock:

@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 from typing import Any, Protocol, Sequence
 
 from yoao_media.contract import (
@@ -39,6 +38,7 @@ from yoao_media_probe.probe import (
 )
 
 from .storage import MediaOriginalStorage, _run_blocking
+from .workspace import temporary_workspace
 
 FFMPEG_POSTER_TIMEOUT_SECONDS = 60
 FFMPEG_TRANSCODE_TIMEOUT_SECONDS = 600
@@ -153,7 +153,10 @@ def extract_video_frame_image(
 
 
 def _h264_options(*, chunk: bool = False) -> list[str]:
-    if sys.platform == "darwin" and os.environ.get("YOAO_RUNTIME") == "desktop":
+    if (
+        sys.platform in {"darwin", "win32"}
+        and os.environ.get("YOAO_RUNTIME") == "desktop"
+    ):
         return ["-c:v", "libopenh264", "-pix_fmt", "yuv420p"]
     return [
         "-c:v",
@@ -816,9 +819,9 @@ async def probe_source_timetable(
     if source.object_identity is not None and identity != source.object_identity:
         raise MediaFailure("source_changed")
     captured = source.model_copy(update={"object_identity": identity})
-    with tempfile.TemporaryDirectory(prefix="video-timetable-") as temp:
+    with temporary_workspace(prefix="video-timetable-") as temp:
         suffix = Path(source.file_name).suffix or ".mp4"
-        path = Path(temp) / f"source{suffix}"
+        path = temp / f"source{suffix}"
         await storage.download_source(captured, path)
         size, digest = _file_digest(path)
         if (
