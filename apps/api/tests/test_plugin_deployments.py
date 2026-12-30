@@ -1960,11 +1960,53 @@ def test_lan_official_auto_approves_assets_and_rejects_tampered_weights(
         )
 
 
+@pytest.mark.parametrize("uv_available", [False, True])
+def test_docker_probe_timeout_preserves_heartbeat_and_recovers(
+    tmp_path, monkeypatch, uv_available
+):
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "queue")
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=tmp_path / "state",
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        allowed_git_hosts=["github.com"],
+        uv_prober=lambda: uv_available,
+        port_prober=lambda _: [],
+        catalog_prober=lambda _: [],
+    )
+
+    def probe(cmd, *, timeout, **kwargs):
+        assert cmd[:4] == ["docker", "--context", "default", "info"]
+        if cmd[-1] == "{{json .RegistryConfig}}" or outcome == "timeout":
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(
+            cmd, returncode=int(outcome == "offline"), stdout="27.0.0"
+        )
+
+    monkeypatch.setattr(runner_mod.shutil, "which", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", probe)
+    for outcome in ("online", "timeout", "offline", "online"):
+        runner.write_heartbeat()
+        (node,) = store.status()["nodes"]
+        docker_available = outcome == "online"
+        assert node["online"] is True
+        assert node["available"] is (docker_available or uv_available)
+        assert node["docker_available"] is docker_available
+        assert node["build_enabled"] is docker_available
+        assert node["uv_available"] is uv_available
+        assert node["execution_modes"] == (
+            ["container"] if docker_available else []
+        ) + (["uv_venv"] if uv_available else [])
+
+
 def test_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspection(
     tmp_path, monkeypatch
 ):
-    import subprocess
-
     runner_mod = _load_runner_module()
     store = PluginDeployJobStore(tmp_path / "queue")
     state_root = tmp_path / "state"
@@ -1987,19 +2029,22 @@ def test_logs_redacts_secrets_and_uninstall_failure_marks_requires_inspection(
         endpoint_host="127.0.0.1",
         available_gpus=[],
         api_token="runner-api-secret-token",
+        runtime=SimpleNamespace(),
+        uv_prober=lambda: False,
         retirement_checker=lambda _id: None,
     )
-    runner.write_heartbeat()
 
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *_args, **_kwargs: SimpleNamespace(
+    def read_logs(cmd, **kwargs):
+        assert cmd[:4] == ["docker", "--context", "default", "logs"]
+        return subprocess.CompletedProcess(
+            cmd,
             returncode=0,
             stdout="started ok\nAuthorization: Bearer super-secret-plugin-token\nkey=runner-api-secret-token\n",
             stderr="",
-        ),
-    )
+        )
+
+    monkeypatch.setattr(subprocess, "run", read_logs)
+    runner.write_heartbeat()
 
     log_job = store.reserve(
         action="logs_inference_container",
@@ -2207,10 +2252,10 @@ def test_uv_venv_queue_validation_and_runner_lifecycle(
         available_gpus=[],
         allowed_build_roots=[str(pkg_root)],
         api_client=SimpleNamespace(plugins=_FakePluginsClient()),
+        docker_prober=lambda: False,
+        uv_prober=lambda: True,
+        port_prober=lambda _: [],
         retirement_checker=lambda _id: None,
-    )
-    monkeypatch.setattr(
-        runner, "_detect_execution_capabilities", lambda: (False, True, ["uv_venv"])
     )
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *_a, **_kw: None)
     runner.write_heartbeat()
@@ -4381,9 +4426,8 @@ def test_stale_queued_stop_and_retire_rejected_after_session_restart_for_uv_and_
         allowed_ports=[18120, 18121],
         allowed_build_roots=[str(pkg_root)],
         api_client=SimpleNamespace(plugins=plugins_api),
-        docker_prober=lambda: True,
+        runtime=SimpleNamespace(),
         uv_prober=lambda: True,
-        port_prober=lambda _p: [],
         retirement_checker=lambda _id: None,
     )
     monkeypatch.setattr(runner, "_wait_local_http_ready", lambda *a, **k: None)
