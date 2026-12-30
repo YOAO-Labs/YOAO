@@ -19,7 +19,7 @@ from yoao_inference.gpu.contracts import (
     GPUDispatchRequest,
     GPUDispatchUncertainReason,
 )
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPU_ADMIN_HTTP_PROTOCOL,
     GPU_ADMIN_ACTIVATE_PATH,
     GPU_ADMIN_COLLECT_PATH,

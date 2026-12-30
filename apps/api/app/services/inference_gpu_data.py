@@ -9,7 +9,7 @@ from yoao_inference.gpu.caller_admin import (
     GPUCallerAdministrativeData,
     bind_gpu_caller_administrative_data,
 )
-from yoao_inference_contract.gpu import GPUAuthorityUnavailable
+from yoao.contracts.inference.gpu import GPUAuthorityUnavailable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

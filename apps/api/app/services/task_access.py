@@ -7,6 +7,8 @@ account/membership/resource lock order and transaction boundaries.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
 import uuid
 
 from fastapi import HTTPException
@@ -211,12 +213,15 @@ async def assert_task_visible(
     actor_id: uuid.UUID,
     *,
     access: ProjectAccess | None = None,
+    project: Any | None = None,
+    batch_facts: tuple[str | None, uuid.UUID | None] | None = None,
 ) -> None:
     """Enforce project-bound batch/status and effective-assignment visibility."""
 
-    project = await get_workspace_project(
-        db, actor_id=actor_id, project_id=task.project_id
-    )
+    if project is None:
+        project = await get_workspace_project(
+            db, actor_id=actor_id, project_id=task.project_id
+        )
     if project is None:
         raise HTTPException(status_code=404, detail="Task not found")
     if access is None:
@@ -237,7 +242,15 @@ async def assert_task_visible(
         ):
             return
         raise HTTPException(status_code=404, detail="Task not found")
-    batch = await get_core_row(db, batch_row, task.batch_id)
+    if batch_facts is None:
+        batch = await get_core_row(db, batch_row, task.batch_id)
+    else:
+        status, annotator_id = batch_facts
+        batch = (
+            SimpleNamespace(status=status, annotator_id=annotator_id)
+            if status is not None
+            else None
+        )
     if batch is None:
         raise HTTPException(status_code=404, detail="Task not found")
 

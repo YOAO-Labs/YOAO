@@ -57,7 +57,9 @@ async def reference_task_guard(
         return
     if (
         request.method == "POST"
-        and request.url.path.endswith("/ai-mask-candidates/accept")
+        and request.url.path.endswith(
+            ("/ai-mask-candidates/accept", "/plugin-proposals/commit")
+        )
         and (is_reference(task.file_path) or task.file_type == "image")
     ):
         from pydantic import ValidationError
@@ -71,41 +73,46 @@ async def reference_task_guard(
             from app.services.managed_native_inference import qualify_native_acceptance
 
         try:
-            data = AiMaskAcceptRequest.model_validate(await request.json())
+            body = await request.json()
+            if request.url.path.endswith("/plugin-proposals/commit"):
+                body = body.get("native_mask") if isinstance(body, dict) else None
+            data = AiMaskAcceptRequest.model_validate(body)
         except (ValidationError, ValueError):
-            return
-        try:
-            setattr(
-                request.state,
-                "reference_native_acceptance"
-                if reference
-                else "original_native_acceptance",
-                await qualify_native_acceptance(db, task, actor, request, data),
-            )
-        except AiMaskAcceptError as exc:
-            raise HTTPException(exc.status_code, detail=exc.detail) from None
-        except Exception as exc:
-            from sqlalchemy.exc import DBAPIError
-            from app.services.project_write_guard import _busy_lock_error
-
-            if isinstance(exc, DBAPIError) and _busy_lock_error(exc):
-                await db.rollback()
-                raise HTTPException(
-                    409,
-                    detail={
-                        "code": "reference_inference_busy"
-                        if reference
-                        else "managed_inference_busy"
-                    },
-                ) from None
-            if not reference:
-                from app.services.managed_image_inference import (
-                    managed_inference_http_error,
+            if not request.url.path.endswith("/plugin-proposals/commit"):
+                return
+        else:
+            try:
+                setattr(
+                    request.state,
+                    "reference_native_acceptance"
+                    if reference
+                    else "original_native_acceptance",
+                    await qualify_native_acceptance(db, task, actor, request, data),
                 )
+            except AiMaskAcceptError as exc:
+                raise HTTPException(exc.status_code, detail=exc.detail) from None
+            except Exception as exc:
+                from sqlalchemy.exc import DBAPIError
+                from app.services.project_write_guard import _busy_lock_error
 
-                raise managed_inference_http_error(exc) from None
-            raise content_http_error(exc) from None
-        return
+                if isinstance(exc, DBAPIError) and _busy_lock_error(exc):
+                    await db.rollback()
+                    raise HTTPException(
+                        409,
+                        detail={
+                            "code": "reference_inference_busy"
+                            if reference
+                            else "managed_inference_busy"
+                        },
+                    ) from None
+                if not reference:
+                    from app.services.managed_image_inference import (
+                        managed_inference_http_error,
+                    )
+
+                    raise managed_inference_http_error(exc) from None
+                raise content_http_error(exc) from None
+            return
     if not is_reference(task.file_path):
         video_operation = re.fullmatch(
             r"/api/v1/tasks/[^/]+/predictions/[^/]+/(accept|reject)", request.url.path
@@ -259,7 +266,7 @@ async def reference_task_guard(
         return
 
     manual = re.fullmatch(
-        r"/api/v1/tasks/[^/]+/(annotations(?:/[0-9a-f-]{36})?|submit|skip|withdraw|reopen|accept-rejection|lock(?:/heartbeat)?)",
+        r"/api/v1/tasks/[^/]+/(annotations(?:/[0-9a-f-]{36})?|plugin-proposals/commit|submit|skip|withdraw|reopen|accept-rejection|lock(?:/heartbeat)?)",
         path,
     )
     bulk = path.endswith("/annotations/bulk-update")

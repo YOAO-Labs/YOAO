@@ -13,13 +13,23 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+)
 
 from yoao_media import contract as c
 from yoao_media.client import MediaClient
 from yoao_media_runtime.database import validate_native_result
 from app.config import settings
 from app.services.assets_executor_db import executor_sessions
+
+
+_READ_MEDIA_SUMMARIES = text(
+    "SELECT yoao_assets_v1.read_media_summaries(CAST(:item_ids AS uuid[]))"
+)
 
 
 class SqlAlchemyMediaDatabase:
@@ -141,6 +151,18 @@ class _IndependentMediaDatabase:
                         ).call(operation, request)
 
         async with factory() as db:
+            if operation == "read_media_summaries":
+                if type(request) is not c.SummaryRequest:
+                    raise c.MediaFailure("invalid_request")
+                if len(c.json_bytes(request)) > c.REQUEST_BYTES:
+                    raise c.MediaFailure("resource_budget_exceeded")
+                try:
+                    raw = await db.scalar(
+                        _READ_MEDIA_SUMMARIES, {"item_ids": request.item_ids}
+                    )
+                    return validate_native_result(operation, request, raw)
+                except SQLAlchemyError:
+                    raise c.MediaFailure("storage_unavailable") from None
             return await SqlAlchemyMediaDatabase(db).call(operation, request)
 
     @asynccontextmanager
@@ -401,39 +423,44 @@ class MediaGateway:
         raise c.MediaFailure("storage_unavailable")
 
 
+def _independent_media_session_factory(db: AsyncSession | AsyncConnection | None):
+    if db is None:
+        return None
+    bind = db.engine if isinstance(db, AsyncConnection) else db.bind
+    if isinstance(bind, AsyncConnection):
+        bind = bind.engine
+    if bind is None:
+        raise ValueError("independent media calls require a bound database session")
+    return async_sessionmaker(bind, class_=AsyncSession, expire_on_commit=False)
+
+
+def _remote_media_client() -> MediaClient:
+    return MediaClient(
+        settings.assets_media_url,
+        settings.assets_media_token,
+        timeout_seconds=settings.assets_media_timeout_seconds,
+    )
+
+
+async def read_media_summaries(
+    db: AsyncSession, request: c.SummaryRequest
+) -> c.MediaSummaries:
+    provider = (
+        _remote_media_client()
+        if settings.assets_media_url
+        else _IndependentMediaDatabase(_independent_media_session_factory(db))
+    )
+    return await provider.call("read_media_summaries", request)
+
+
 def media_gateway(
     db: AsyncSession | None = None,
     *,
     caller_transaction: bool = False,
     session_factory=None,
 ) -> MediaGateway:
-    independent_session_factory = session_factory
-    if (
-        not caller_transaction
-        and independent_session_factory is None
-        and db is not None
-    ):
-        from sqlalchemy.ext.asyncio import (
-            AsyncConnection,
-            AsyncSession,
-            async_sessionmaker,
-        )
-
-        bind = db.engine if isinstance(db, AsyncConnection) else db.bind
-        if isinstance(bind, AsyncConnection):
-            bind = bind.engine
-        if bind is None:
-            raise ValueError("independent media calls require a bound database session")
-        independent_session_factory = async_sessionmaker(
-            bind, class_=AsyncSession, expire_on_commit=False
-        )
-
     if settings.assets_media_url and not caller_transaction:
-        provider = MediaClient(
-            settings.assets_media_url,
-            settings.assets_media_token,
-            timeout_seconds=settings.assets_media_timeout_seconds,
-        )
+        provider = _remote_media_client()
     else:
         from yoao_media_runtime.control import MediaControl
 
@@ -442,7 +469,9 @@ def media_gateway(
                 raise ValueError("caller transaction requires a database session")
             database = SqlAlchemyMediaDatabase(db, commit=False)
         else:
-            database = _IndependentMediaDatabase(independent_session_factory)
+            database = _IndependentMediaDatabase(
+                session_factory or _independent_media_session_factory(db)
+            )
         provider = MediaControl(
             database,
             media_storage(control=True),

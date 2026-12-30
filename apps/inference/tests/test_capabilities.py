@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from yoao_protocol_v2 import vocab
-from yoao_protocol_v2.lifecycle import ManagedLifecycleCapabilities
+from yoao.contracts.protocol_v2 import vocab
+from yoao.contracts.protocol_v2.lifecycle import ManagedLifecycleCapabilities
 
-from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao.contracts.inference.capabilities import CapabilityLimits
 from yoao_inference import (
     ModelCapability,
     derive_modalities,

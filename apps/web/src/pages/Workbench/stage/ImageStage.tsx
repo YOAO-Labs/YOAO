@@ -1,3 +1,4 @@
+import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { CommitPolygonSlice } from "./usePolygonSlice";
 import {
@@ -186,6 +187,7 @@ interface ImageStageProps {
         }
       | { kind: "exemplar"; bbox: [number, number, number, number]; alt: boolean },
   ) => void;
+  pluginCandidates?: readonly ProposalCandidateItemV1[];
   samCandidates?: SamCandidateShape[];
   samMaskRecords?: readonly RasterMaskRenderRecord<"interactive">[];
   onSelectSamMaskCandidate?: (candidateId: string) => void;
@@ -316,6 +318,7 @@ export function ImageStage({
   onCommitRotatedBbox,
   onCommitRotateBbox,
   onSamPrompt,
+  pluginCandidates,
   samCandidates,
   samMaskRecords = EMPTY_SAM_MASK_RECORDS,
   onSelectSamMaskCandidate,
@@ -1842,6 +1845,7 @@ export function ImageStage({
             drag={drag}
             maskCompareActive={maskCompareActive}
             maskEditor={maskEditor}
+            pluginCandidates={pluginCandidates}
             samCandidates={samCandidates}
             samActiveIdx={samActiveIdx}
             displayedSamMaskRecords={displayedSamMaskRecords}

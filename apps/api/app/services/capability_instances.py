@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 
 from yoao_inference import extract_capabilities
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.inference_backend_control import (

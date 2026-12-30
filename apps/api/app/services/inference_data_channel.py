@@ -15,7 +15,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     FileLockHandle,
     acquire_file_lock,
     atomic_write_text,
@@ -43,7 +43,7 @@ from yoao_inference.input_locators import (
     endpoint_is_colocated,
     map_locators,
 )
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     DispatchBoundary,
     ExecutionFailure,
     FrozenModelOperation,
@@ -1227,7 +1227,7 @@ def batch_channel_route(
 
 
 async def _batch_grant_scope(db, registry_id: uuid.UUID, data: BatchInputGrantRequest):
-    from yoao_inference_contract.routing import RoutingUnavailable
+    from yoao.contracts.inference.routing import RoutingUnavailable
 
     from app.services import jobs_lifecycle_data
     from app.services.inference_topology_data import InferenceTopologyData

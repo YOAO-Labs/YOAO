@@ -25,6 +25,7 @@ MAX_AVATAR_MULTIPART_BODY_BYTES = MAX_AVATAR_FILE_BYTES + 256 * 1024
 MAX_AI_MASK_ACCEPT_BODY_BYTES = MAX_UNCOMPRESSED_BYTES + 1024 * 1024
 MAX_INTERACTIVE_CONTEXT_BODY_BYTES = 1024 * 1024
 MAX_MASK_MUTATION_BODY_BYTES = 12 * 1024 * 1024
+MAX_PLUGIN_UI_RPC_BODY_BYTES = 256 * 1024
 
 
 async def _json_error(send, status: int, detail: Any) -> None:
@@ -152,6 +153,11 @@ class UploadBodyLimitMiddleware:
         is_interactive_context = "/ml-backends/" in path and path.endswith(
             "/interactive-annotating"
         )
+        is_plugin_ui_rpc = (
+            path.startswith("/api/v1/projects/")
+            and "/plugins/" in path
+            and ("/rpc/" in path or "/proposals/" in path)
+        )
         is_avatar = path == "/api/v1/auth/me/avatar"
         if is_mask and headers.get(b"content-encoding", b"").lower() not in {
             b"",
@@ -180,12 +186,19 @@ class UploadBodyLimitMiddleware:
         }:
             await _json_error(send, 415, "Unsupported Content-Encoding")
             return
+        if is_plugin_ui_rpc and headers.get(b"content-encoding", b"").lower() not in {
+            b"",
+            b"identity",
+        }:
+            await _json_error(send, 415, "Unsupported Content-Encoding")
+            return
         if (
             not is_frame
             and not is_mask_gzip
             and not is_ai_mask_accept
             and not is_mask_mutation
             and not is_interactive_context
+            and not is_plugin_ui_rpc
             and not is_avatar
         ):
             await self.app(scope, receive, send)
@@ -200,6 +213,7 @@ class UploadBodyLimitMiddleware:
                     (is_ai_mask_accept, MAX_AI_MASK_ACCEPT_BODY_BYTES),
                     (is_mask_mutation, MAX_MASK_MUTATION_BODY_BYTES),
                     (is_interactive_context, MAX_INTERACTIVE_CONTEXT_BODY_BYTES),
+                    (is_plugin_ui_rpc, MAX_PLUGIN_UI_RPC_BODY_BYTES),
                 )
                 if flag
             ),

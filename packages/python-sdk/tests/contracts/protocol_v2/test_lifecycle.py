@@ -8,8 +8,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from yoao_protocol_v2.errors import LifecycleErrorCode, LifecycleHTTPError
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.errors import LifecycleErrorCode, LifecycleHTTPError
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     AdmissionTokenClaims,
     AdmissionTokenError,

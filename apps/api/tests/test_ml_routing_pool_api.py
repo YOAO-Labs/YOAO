@@ -144,8 +144,8 @@ async def test_isolated_fixture_attaches_only_its_own_plugin(db_session, monkeyp
     from app.config import settings
     from app.api.v1._test_seed import _set_fixture_plugin
     from app.services.inference_topology_data import InferenceTopologyData
-    from yoao_inference_contract.plugin import plugin_is_active
-    from yoao_inference_contract.plugin_assets import plugin_requires_asset_approval
+    from yoao.contracts.inference.plugin import plugin_is_active
+    from yoao.contracts.inference.plugin_assets import plugin_requires_asset_approval
 
     backend, _ = await create_registry_with_pool(
         db_session,

@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import errno
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     FileLockHandle,
     acquire_file_lock,
     atomic_write_text,

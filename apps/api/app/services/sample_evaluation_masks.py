@@ -7,8 +7,11 @@ import json
 import math
 from collections import Counter
 
-from yoao_protocol_v2.mask_interaction import CocoRlePayload, canonical_rle_bytes
-from yoao_training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT
+from yoao.contracts.protocol_v2.mask_interaction import (
+    CocoRlePayload,
+    canonical_rle_bytes,
+)
+from yoao.contracts.training.dataset import SEGMENTATION_OUTPUT_CONTRACT
 
 from app.services import sample_evaluation_engine as detection
 from app.services.training_dataset_bridge import content_digest

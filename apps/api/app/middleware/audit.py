@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import logging
 
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import settings
 from app.db.base import async_session
@@ -24,34 +22,51 @@ _SKIP_PATHS = {
 }
 
 
-class AuditMiddleware(BaseHTTPMiddleware):
+class AuditMiddleware:
     """
     全自动写请求审计：
       - 仅匹配 /api/v1 + 写方法（POST/PATCH/PUT/DELETE）
-      - 在 call_next 之后写入，绝不阻塞主响应
+      - 在主响应发送之后写入，绝不阻塞主响应
       - 默认走所选异步任务队列，投递失败时回退同步
       - 任何异常被吞掉，仅 logger.warning，永不影响响应
       - actor 仅取认证依赖写入的 Identity principal，不自行解析凭据
     """
 
     def __init__(self, app: ASGIApp) -> None:
-        super().__init__(app)
+        self.app = app
 
-    async def dispatch(self, request: Request, call_next):
-        response: Response = await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
 
-        path = request.url.path
-        method = request.method
-
+        method = str(scope.get("method") or "")
+        path = str(scope.get("path") or "")
         if (
             method not in _WRITE_METHODS
             or not path.startswith(_API_PREFIX)
             or path in _SKIP_PATHS
         ):
-            return response
+            await self.app(scope, receive, send)
+            return
+
+        status_code = 500
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 500))
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+        state = scope.get("state")
+        if isinstance(state, dict) and state.get("audit_recorded"):
+            return
 
         try:
-            payload = _build_payload(request, response.status_code)
+            request = Request(scope)
+            payload = _build_payload(request, status_code)
             if settings.audit_async:
                 if not _enqueue_audit(payload):
                     await _persist_audit_sync(payload)
@@ -59,8 +74,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 await _persist_audit_sync(payload)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("AuditMiddleware persist failed: %s", exc)
-
-        return response
 
 
 def _build_payload(request: Request, status_code: int) -> dict:

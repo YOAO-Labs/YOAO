@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 from yoao import _plugin_uv as uv
 from yoao.container_runtime import LocalDockerRuntime
-from yoao_inference_contract.plugin import PluginManifest
+from yoao.contracts.inference.plugin import PluginManifest
 
 
 @pytest.fixture

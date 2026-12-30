@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_training_contract.budget import POLICY_DIGEST, validate_receipt
+from yoao.contracts.training.budget import POLICY_DIGEST, validate_receipt
 
 from app.services.learning_context import LearningActorContext, LearningProjectContext
 from app.schemas.training_study import TrainingStudyCreate

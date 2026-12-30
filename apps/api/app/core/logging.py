@@ -76,6 +76,7 @@ def setup_logging(level: str = "INFO") -> None:
         "s3transfer",
         "urllib3",
         "httpcore",
+        "httpx",
         "watchfiles",
     ):
         logging.getLogger(name).setLevel(logging.WARNING)

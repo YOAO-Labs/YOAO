@@ -525,7 +525,7 @@ async def test_api_official_labelme_one_click_and_third_party_upload_drift_and_t
 ):
     _, token = super_admin
     headers = {"Authorization": f"Bearer {token}"}
-    from yoao_inference_contract import os_primitives
+    from yoao.contracts.inference import os_primitives
 
     ops_dir = tmp_path / "ops"
     os_primitives.ensure_private_state_dir(ops_dir)
@@ -715,7 +715,7 @@ async def test_host_runner_delegation_stages_files_in_shared_operations_dir(
     from app.services.mask_formats.stdio_runner import _run_via_host_runner
     from app.services.plugin_deploy_operations import PluginDeployJobStore
 
-    from yoao_inference_contract import os_primitives
+    from yoao.contracts.inference import os_primitives
 
     ops_dir = tmp_path / "ops"
     os_primitives.ensure_private_state_dir(ops_dir)

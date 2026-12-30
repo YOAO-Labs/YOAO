@@ -15,7 +15,7 @@ from app.api.v1.bug_reports import close_bug_reopen_redis_pool
 from app.core.logging import setup_logging
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
+from slowapi.middleware import SlowAPIASGIMiddleware
 
 from app.core.local_origin_guard import LocalOriginHostMiddleware
 from app.core.ratelimit import limiter
@@ -71,6 +71,9 @@ if settings.sentry_dsn:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from yoao.contracts.inference.backend_control_client import (
+        backend_control_transport_pool,
+    )
     from yoao_media_runtime.additional_original import (
         load_additional_original_config,
     )
@@ -92,6 +95,7 @@ async def lifespan(app: FastAPI):
     from app.core.master_key import verify_or_initialize_master_key_in_db
     from app.db.base import AsyncSessionLocal
     from app.services.plugin_control_access import initialize_control_capabilities
+    from app.services.plugin_rpc_proxy import rpc_audits, warm_plugin_rpc_pool
 
     async with AsyncSessionLocal() as master_key_session:
         fingerprint = await verify_or_initialize_master_key_in_db(master_key_session)
@@ -102,39 +106,42 @@ async def lifespan(app: FastAPI):
             await ensure_personal_local_user(personal_session)
             await personal_session.commit()
     initialize_control_capabilities(fingerprint=fingerprint)
-    storage_service.ensure_all_buckets()
-    from app.services.original_playback_registry import PlaybackRegistry
-    from app.services.ondemand_worker_wake import (
-        OnDemandQueueReconciler,
-        reset_publisher_wake_dispatcher,
-    )
+    async with backend_control_transport_pool():
+        await warm_plugin_rpc_pool(AsyncSessionLocal)
+        storage_service.ensure_all_buckets()
+        from app.services.original_playback_registry import PlaybackRegistry
+        from app.services.ondemand_worker_wake import (
+            OnDemandQueueReconciler,
+            reset_publisher_wake_dispatcher,
+        )
 
-    playback_registry = PlaybackRegistry()
-    app.state.original_playback_registry = playback_registry
-    playback_registry.start_reaper()
-    ondemand_reconciler = OnDemandQueueReconciler.from_env(
-        broker_url=settings.effective_celery_broker,
-    )
-    if ondemand_reconciler is not None:
-        ondemand_reconciler.start()
-    app.state.ondemand_reconciler = ondemand_reconciler
-    try:
-        yield
-    finally:
+        playback_registry = PlaybackRegistry()
+        app.state.original_playback_registry = playback_registry
+        playback_registry.start_reaper()
+        ondemand_reconciler = OnDemandQueueReconciler.from_env(
+            broker_url=settings.effective_celery_broker,
+        )
         if ondemand_reconciler is not None:
-            ondemand_reconciler.stop()
-        reset_publisher_wake_dispatcher()
+            ondemand_reconciler.start()
+        app.state.ondemand_reconciler = ondemand_reconciler
         try:
-            await playback_registry.shutdown()
-            remaining = playback_registry.diagnostics()
-            if remaining["stages"]:
-                raise RuntimeError(f"Original playback did not drain: {remaining}")
+            yield
         finally:
+            if ondemand_reconciler is not None:
+                ondemand_reconciler.stop()
+            reset_publisher_wake_dispatcher()
             try:
-                await _close_ws_redis_pool()
-                await close_bug_reopen_redis_pool()
-            except Exception:
-                pass
+                await rpc_audits.drain()
+                await playback_registry.shutdown()
+                remaining = playback_registry.diagnostics()
+                if remaining["stages"]:
+                    raise RuntimeError(f"Original playback did not drain: {remaining}")
+            finally:
+                try:
+                    await _close_ws_redis_pool()
+                    await close_bug_reopen_redis_pool()
+                except Exception:
+                    pass
 
 
 app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
@@ -286,7 +293,15 @@ async def _request_validation_error_handler(
 
 app.add_exception_handler(RequestValidationError, _request_validation_error_handler)
 
-app.add_middleware(SlowAPIMiddleware)
+if any(
+    limiter.get_app_config(key)
+    for key in (
+        "RATELIMIT_DEFAULT",
+        "RATELIMIT_APPLICATION",
+        "RATELIMIT_IN_MEMORY_FALLBACK",
+    )
+):
+    app.add_middleware(SlowAPIASGIMiddleware)
 app.add_middleware(AuditMiddleware)
 app.add_middleware(RequestIDMiddleware)
 if settings.environment == "production":

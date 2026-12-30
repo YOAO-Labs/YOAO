@@ -1,3 +1,5 @@
+import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
+import { PluginProposalOverlay } from "./PluginProposalOverlay";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Button } from "@/components/ui/Button";
 import { useTheme } from "@/hooks/useTheme";
@@ -334,6 +336,7 @@ interface VideoKonvaStageProps {
       | VideoTrackPolylineGeometry,
   ) => void;
   onSamPrompt?: (prompt: VideoSamPrompt) => void;
+  pluginCandidates?: readonly ProposalCandidateItemV1[];
   samCandidates?: VideoSamCandidateShape[];
   samMaskRecords?: readonly RasterMaskRenderRecord<"interactive">[];
   onSelectSamMaskCandidate?: (candidateId: string) => void;
@@ -442,6 +445,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onPendingDraw,
       onUpdate,
       onSamPrompt,
+      pluginCandidates,
       samCandidates = EMPTY_SAM_CANDIDATES,
       samMaskRecords = EMPTY_SAM_MASK_RECORDS,
       onSelectSamMaskCandidate,
@@ -3519,6 +3523,14 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                     </Group>
                   );
                 })()}
+              {pluginCandidates && pluginCandidates.length > 0 && (
+                <PluginProposalOverlay
+                  candidates={pluginCandidates}
+                  width={size.w}
+                  height={size.h}
+                  scale={vp.scale}
+                />
+              )}
               {(samCandidates.length > 0 ||
                 samSessionPoints.length > 0 ||
                 samSessionBoxes.length > 0) && (

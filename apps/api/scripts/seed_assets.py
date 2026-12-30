@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable
 
 import httpx
-from yoao_inference_contract.paths import default_cache_dir as platform_cache_dir
+from yoao.contracts.inference.paths import default_cache_dir as platform_cache_dir
 
 
 MANIFEST_PATH = Path(__file__).with_name("seed-assets.toml")

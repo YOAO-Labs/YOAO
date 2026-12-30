@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { Maximize2, Minimize2, Redo2, Undo2 } from "lucide-react";
+import { Maximize2, Minimize2, Puzzle, Redo2, Undo2 } from "lucide-react";
 import { Badge } from "@/components/shadcn/ui/badge";
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -52,6 +52,8 @@ interface TopbarProps {
   trackerRunning?: boolean;
   trackerDisabled?: boolean;
   trackerDisabledReason?: string;
+  onTogglePluginPanel?: () => void;
+  pluginPanelOpen?: boolean;
   onPrev: () => void;
   onNext: () => void;
   onSubmit: () => void;
@@ -126,6 +128,8 @@ export function Topbar({
   trackerRunning = false,
   trackerDisabled = false,
   trackerDisabledReason,
+  onTogglePluginPanel,
+  pluginPanelOpen = false,
   onPrev,
   onNext,
   onSubmit,
@@ -607,6 +611,20 @@ export function Topbar({
                 </Button>
               )}
             </>
+          )}
+          {onTogglePluginPanel && (
+            <Button
+              size="sm"
+              onClick={onTogglePluginPanel}
+              aria-label="插件面板"
+              aria-pressed={pluginPanelOpen}
+              title={pluginPanelOpen ? "隐藏插件面板" : "打开插件面板"}
+              className={TOPBAR_AI_BTN_CLASS}
+              data-testid="workbench-plugin-panel-toggle"
+            >
+              <Puzzle size={14} aria-hidden />
+              <span className="@max-[1100px]:hidden">插件面板</span>
+            </Button>
           )}
           {guideSlot && <div className="flex shrink-0 items-center">{guideSlot}</div>}
           {onNotificationNavigate && (

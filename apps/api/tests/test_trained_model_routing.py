@@ -5,7 +5,7 @@ import uuid
 import pytest
 from fastapi import HTTPException
 
-from yoao_inference_contract.execution import ModelTaskResult
+from yoao.contracts.inference.execution import ModelTaskResult
 from app.services import trained_models
 from app.services.trained_model_reference_contract import FreezeModelReferenceError
 from tests.factory import create_project

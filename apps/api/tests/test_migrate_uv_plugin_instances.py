@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from yoao_inference_contract.plugin_assets import PluginAssetDescriptor
+from yoao.contracts.inference.plugin_assets import PluginAssetDescriptor
 
 OPS = Path(__file__).resolve().parents[3] / "scripts/ops"
 if str(OPS) not in sys.path:

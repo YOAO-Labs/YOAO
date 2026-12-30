@@ -9,7 +9,7 @@ import math
 from types import SimpleNamespace
 import uuid
 
-from yoao_inference_contract.execution import ModelTaskResult
+from yoao.contracts.inference.execution import ModelTaskResult
 from yoao_inference.tracker import TrackerFrameResult
 
 from app.services.content_snapshot import ContentError

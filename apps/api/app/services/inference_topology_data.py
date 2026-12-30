@@ -17,7 +17,7 @@ from yoao_inference.topology import (
     RegistryTopologySnapshot,
     RepairModelLockStatus,
 )
-from yoao_inference_contract.topology import (
+from yoao.contracts.inference.topology import (
     PoolFacts,
     PoolMemberFacts,
     ProjectAssociationFacts,
@@ -28,7 +28,7 @@ from yoao_inference_contract.topology import (
     RegistryReference,
     to_record,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginInstallation,
     PluginInstallationResponse,
     PreparePluginInstallation,
@@ -197,6 +197,10 @@ _ENQUEUE_PLUGIN_REMOVAL_JOB = text(
 _GET_PLUGIN_REMOVAL_JOB = text(
     f"SELECT {_SCHEMA}.get_plugin_removal_job(CAST(:job_id AS uuid))"
 )
+PLUGIN_RPC_ROUTE = f"""{_SCHEMA}.plugin_rpc_route(
+    CAST(:project_id AS uuid), CAST(:installation_id AS uuid)
+)"""
+_PLUGIN_RPC_PROJECT_CONTEXT = text(f"SELECT * FROM {PLUGIN_RPC_ROUTE}")
 _LIST_PLUGIN_REMOVAL_JOBS = text(
     f"SELECT {_SCHEMA}.list_plugin_removal_jobs(CAST(:installation_id AS uuid))"
 )
@@ -497,7 +501,7 @@ class InferenceTopologyData:
             config=settings,
         )
         stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
-        intent = payload.model_dump(mode="json")
+        intent = payload.model_dump(mode="json", exclude={"update_job_id"})
         intent["auth_token"] = stored_token
         intent["auth_token_sha256"] = token_sha256
         row = await self._plugin_scalar(_PREPARE_PLUGIN, {"intent": _json(intent)})
@@ -638,6 +642,39 @@ class InferenceTopologyData:
         return (
             PluginInstallationResponse.model_validate(row) if row is not None else None
         )
+
+    async def get_plugin_installation_status_revision(
+        self, installation_id: UUID
+    ) -> tuple[str, int] | None:
+        row = _object(await self._plugin_scalar(_GET_PLUGIN, {"id": installation_id}))
+        if row is None:
+            return None
+        inst = row.get("installation")
+        if not isinstance(inst, dict):
+            return None
+        status = inst.get("status")
+        revision = inst.get("revision")
+        if not isinstance(status, str) or type(revision) is not int:
+            return None
+        return status, revision
+
+    async def read_plugin_rpc_project_context(
+        self,
+        project_id: UUID,
+        installation_id: UUID,
+    ) -> Mapping[str, Any]:
+        """Read the requested installation's route rather than either topology catalog."""
+        if self.db.autoflush:
+            await self.db.flush()
+        try:
+            result = await self.db.execute(
+                _PLUGIN_RPC_PROJECT_CONTEXT.execution_options(autoflush=False),
+                {"project_id": project_id, "installation_id": installation_id},
+            )
+        except DBAPIError as error:
+            self._raise_native_error(error)
+            raise
+        return result.mappings().one()
 
     async def list_plugin_installations(self) -> list[PluginInstallationResponse]:
         rows = _array(await self._plugin_scalar(_LIST_PLUGINS))
@@ -811,7 +848,7 @@ class InferenceTopologyData:
         process_identity: Mapping[str, Any] | Any | None = None,
     ) -> None:
         import re
-        from yoao_inference_contract.gpu import GPUProcessLaunchIdentity
+        from yoao.contracts.inference.gpu import GPUProcessLaunchIdentity
 
         if (container_id is None) == (process_identity is None):
             raise ValueError("invalid_identity")

@@ -33,7 +33,7 @@ from yoao_inference.gpu.ledger.types import (
     GPUBackendDomainMember,
 )
 from yoao_inference.gpu.native import GPUAuthorityPoolData
-from yoao_inference_contract.gpu import GPUInstallationOfflineTerminateRequest
+from yoao.contracts.inference.gpu import GPUInstallationOfflineTerminateRequest
 
 pytestmark = pytest.mark.asyncio
 

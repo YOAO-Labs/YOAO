@@ -2,7 +2,7 @@
 
 import uuid
 
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 
 from app.services.content_snapshot import ContentError
 from app.services.inference_topology_data import InferenceTopologyData

@@ -9,6 +9,7 @@ import re
 import socket
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -149,6 +150,11 @@ def normalize_trusted_internal_networks(entries: Sequence[str]) -> tuple[str, ..
         raise InferenceAllowlistInvalid(
             "trusted_internal_networks has too many entries"
         )
+    return _normalize_trusted_entries(tuple(entries))
+
+
+@lru_cache(maxsize=16)
+def _normalize_trusted_entries(entries: tuple[str, ...]) -> tuple[str, ...]:
     normalized: list[str] = []
     seen: set[str] = set()
     for entry in entries:

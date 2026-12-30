@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.identity.account_contract import AccountFailure, decode_account_request
 from app.modules.identity.contract import Principal
-from app.deps import get_current_principal, get_db
+from app.deps import get_current_principal, get_db, request_identity_gateway
 from app.middleware.request_id import request_id_var
 from app.services.audit import audit_origin_from_request
 from app.services.identity_account_commands import (
@@ -18,13 +18,13 @@ from app.services.identity_account_commands import (
     IdentityAccountCommands,
 )
 from app.services.identity_contracts import IdentityGatewayUnavailable
-from app.services.identity_gateway import IdentityGateway, get_identity_gateway
+from app.services.identity_gateway import IdentityGateway
 
 
 def get_account_commands(
     principal: Principal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
-    identity: IdentityGateway = Depends(get_identity_gateway),
+    identity: IdentityGateway = Depends(request_identity_gateway),
 ) -> AccountCommandsPort:
     return IdentityAccountCommands(db, identity, expected_principal=principal)
 

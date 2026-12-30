@@ -69,6 +69,7 @@ import type { useWorkbenchMaskAndVideoSam } from "./useWorkbenchMaskAndVideoSam"
 import type { useWorkbenchSelectionAndContinuous } from "./useWorkbenchSelectionAndContinuous";
 import type { useWorkbenchVideoDomain } from "./useWorkbenchVideoDomain";
 import type { useWorkbenchWorkspaceUi } from "./useWorkbenchWorkspaceUi";
+import type { WorkbenchPluginBridgeState } from "../useWorkbenchPluginBridge";
 
 type WorkbenchLayoutReady = Omit<ComponentProps<typeof WorkbenchLayout>, "videoTracker">;
 type WorkbenchStoreState = ReturnType<typeof useWorkbenchState>;
@@ -333,6 +334,8 @@ export interface BuildWorkbenchLayoutPropsParams {
   setConflictOpen: (open: boolean) => void;
   discussionDraftStore: ReturnType<typeof useDiscussionDraftStore>;
   videoCommentAnchor: AnnotationCommentAnchor | null;
+  pluginBridge: WorkbenchPluginBridgeState;
+  onPluginPanelVisibilityChange: (visible: boolean) => void;
 }
 
 const SIDEBAR_MIN_PX = 180;
@@ -540,6 +543,8 @@ export function buildWorkbenchLayoutProps(
     setConflictOpen,
     discussionDraftStore,
     videoCommentAnchor,
+    pluginBridge,
+    onPluginPanelVisibilityChange,
   } = params;
 
   const { topbarActions } = modeState;
@@ -561,10 +566,24 @@ export function buildWorkbenchLayoutProps(
           ? "3d-box-track"
           : "3d-box";
 
+  const proposal = pluginBridge.pendingProposal;
+  const maskProposal =
+    proposal?.bundle.kind === "propose_candidates"
+      ? proposal.bundle.candidates.find(
+          (candidate) => candidate.geometry.type === "native_mask_ref",
+        )
+      : undefined;
+  const samMaskRecords =
+    maskProposal && !proposal?.selectedCandidateIds.includes(maskProposal.id)
+      ? []
+      : interactiveAi.samMaskCandidates.records;
+
   return {
     workspace: {
       context: `${mode}:${stageKind}`,
       trackWorkbenchAvailable: stageKind !== "3d" || !!currentProject?.scene_mode,
+      pluginPanelAvailable: stageKind !== "3d" && pluginBridge.hasAvailablePanels,
+      pluginPanelAvailabilityReady: stageKind === "3d" || pluginBridge.panelsLoaded,
       legacy: {
         layout: { ...s.workbenchLayout, leftOpen: s.leftOpen, rightOpen: s.rightOpen },
         common: s.workbenchConfig.common,
@@ -744,6 +763,11 @@ export function buildWorkbenchLayoutProps(
       trackerRunning: Boolean(seedCollection.trackingJobId),
       trackerDisabled: dialogProps.trackerEntryDisabled,
       trackerDisabledReason: aiRouting.trackerUnavailableReason,
+      onTogglePluginPanel:
+        stageKind !== "3d" && pluginBridge.hasAvailablePanels
+          ? () => workspaceCommands.current?.toggle("plugin-panel")
+          : undefined,
+      pluginPanelOpen: workspaceUi.workspaceState.pluginPanelVisible,
       onPrev: () => navigateTask("prev"),
       onNext: () => navigateTask("next"),
       onSubmit: sceneWriteBlocked
@@ -823,6 +847,7 @@ export function buildWorkbenchLayoutProps(
     stageHost: {
       common: {
         stageKind,
+        pluginCandidates: pluginBridge.previewCandidates,
         maskCompareStore: maskQcReview.store,
         taskId: taskId ?? null,
         readOnly: isLockedForActions || (!!continuousCreation && !continuousCreation.className),
@@ -1050,7 +1075,7 @@ export function buildWorkbenchLayoutProps(
         onVideoSamPrompt: interactiveAi.onVideoSamPrompt,
         samPolarity: s.samPolarity,
         samCandidates: isVideoTask ? interactiveAi.samDisplayCandidates : undefined,
-        samMaskRecords: isVideoTask ? interactiveAi.samMaskCandidates.records : undefined,
+        samMaskRecords: isVideoTask ? samMaskRecords : undefined,
         onSelectSamMaskCandidate: isVideoTask ? interactiveAi.selectSamMaskCandidate : undefined,
         samActiveIdx: isVideoTask ? interactiveAi.sam.activeIdx : undefined,
         samSessionPoints: isVideoTask
@@ -1186,7 +1211,7 @@ export function buildWorkbenchLayoutProps(
       },
       ai: {
         samCandidates: interactiveAi.samDisplayCandidates,
-        samMaskRecords: interactiveAi.samMaskCandidates.records,
+        samMaskRecords,
         onSelectSamMaskCandidate: interactiveAi.selectSamMaskCandidate,
         samActiveIdx: interactiveAi.sam.activeIdx,
         samSessionPoints: interactiveAi.sam.sessionPoints,
@@ -1650,6 +1675,10 @@ export function buildWorkbenchLayoutProps(
       stageKind,
       shortcuts: workspaceUi.shortcutPrefs,
       isPersonal,
+    },
+    pluginPanel: {
+      bridge: pluginBridge,
+      onVisibilityChange: onPluginPanelVisibilityChange,
     },
     offlineQueue: {
       open: offlineQ.drawerOpen,

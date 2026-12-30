@@ -7,8 +7,8 @@ import json
 from typing import Any, Protocol
 from uuid import UUID
 
-from yoao_inference_contract.capabilities import CapabilityLimits
-from yoao_inference_contract.probe import (
+from yoao.contracts.inference.capabilities import CapabilityLimits
+from yoao.contracts.inference.probe import (
     BACKEND_PROBE_PROTOCOL,
     BackendProbeFailure,
     BackendProbeRequest,

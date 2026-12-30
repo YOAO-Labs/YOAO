@@ -1,4 +1,4 @@
-from yoao_task_contract import Task as VisualTaskName, normalize_task_fields
+from yoao.contracts.task import Task as VisualTaskName, normalize_task_fields
 import logging
 
 from pydantic import (

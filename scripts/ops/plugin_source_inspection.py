@@ -85,6 +85,7 @@ def _describe(package: Any, digest: str, **source: Any) -> dict[str, Any]:
         "permissions": list(manifest.capabilities),
         "models": [model.id for model in manifest.models],
         "asset_manifest_sha256": manifest.asset_manifest_sha256,
+        "ui": manifest.ui.model_dump(mode="json") if manifest.ui is not None else None,
         "lockfile_sha256": package.lockfile_sha256,
         "source_tree_sha256": digest,
         **source,

@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 from plugin_fixtures import active_plugin_extra_params
-from yoao_inference_contract.routing import (
+from yoao.contracts.inference.routing import (
     ROUTING_DATA_PROTOCOL,
     RoutingRejectedResult,
     RoutingUnavailable,
@@ -1172,7 +1172,7 @@ async def test_enforce_routing_and_quiescence_for_control_plugins(
     expects_control_header,
 ):
     from yoao_inference.routing_runtime import RoutingRuntime
-    from yoao_inference_contract.routing import make_routing_quiescence_request
+    from yoao.contracts.inference.routing import make_routing_quiescence_request
 
     registry_row = {
         **_registry_row(_LEGACY_ID, capabilities=_CAPABILITIES),

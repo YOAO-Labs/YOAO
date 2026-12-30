@@ -7,7 +7,7 @@ import base64
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import validate_plugin_icon_path
+from yoao.contracts.inference.plugin import validate_plugin_icon_path
 
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole

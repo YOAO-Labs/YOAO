@@ -10,7 +10,7 @@ from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError, GPUArbiterErrorCode
 from yoao_inference.gpu.membership_activation import promote_gpu_backend_membership
 from yoao_inference.gpu.installation_bootstrap import bootstrap_gpu_installation
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPUInstallationActivationReply,
     GPUInstallationControlRequest,
 )
@@ -86,7 +86,7 @@ async def activate_gpu_installation(
             raise GPUArbiterDispatchError(
                 GPUArbiterErrorCode.NOT_READY, message="installation identity changed"
             )
-        from yoao_inference_contract.execution import thaw_json
+        from yoao.contracts.inference.execution import thaw_json
 
         expected_proc = request.process_identity.model_dump(mode="json")
         launch_proc = thaw_json(

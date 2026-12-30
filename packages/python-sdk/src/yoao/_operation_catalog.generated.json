@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 892,
+  "operation_count": 896,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -19444,6 +19444,55 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/projects/{project_id}/plugin-ui/panels",
+      "method": "GET",
+      "path": "/api/v1/projects/{project_id}/plugin-ui/panels",
+      "operation_id": "get_project_plugin_ui_panels_api_v1_projects__project_id__plugin_ui_panels_get",
+      "summary": "List authorized read-only plugin UI panels available in a project",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiPanelsResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/projects/{project_id}/point-cloud-quality/evaluations",
@@ -50217,6 +50266,162 @@
       }
     },
     {
+      "name": "POST /api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}",
+      "method": "POST",
+      "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}",
+      "operation_id": "post_project_plugin_ui_proposal_api_v1_projects__project_id__plugins__installation_id__proposals__method__post",
+      "summary": "Invoke a plugin write-proposal method for an editable annotate task without writing DB",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "method",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Method",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiProposalInvokeResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUiProposalInvokeRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}",
+      "method": "POST",
+      "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}",
+      "operation_id": "post_project_plugin_ui_rpc_api_v1_projects__project_id__plugins__installation_id__rpc__method__post",
+      "summary": "Invoke a read-only plugin UI RPC method for a visible task",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "method",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Method",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiRpcInvokeResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUiRpcInvokeRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/projects/{project_id}/point-cloud-quality/evaluations",
       "method": "POST",
       "path": "/api/v1/projects/{project_id}/point-cloud-quality/evaluations",
@@ -56709,6 +56914,81 @@
               "title": "Payload",
               "type": "object",
               "additionalProperties": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/tasks/{task_id}/plugin-proposals/commit",
+      "method": "POST",
+      "path": "/api/v1/tasks/{task_id}/plugin-proposals/commit",
+      "operation_id": "post_task_plugin_proposal_commit_api_v1_tasks__task_id__plugin_proposals_commit_post",
+      "summary": "Atomically commit a user-confirmed plugin proposal under Labeling transaction and version checks",
+      "description": null,
+      "tags": [
+        "tasks"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Task Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "If-Match",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "If-Match",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiProposalCommitResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUiProposalCommitRequest"
             }
           }
         }

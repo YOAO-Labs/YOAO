@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import hashlib
 import json
 import math
@@ -14,7 +15,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
-from yoao_inference_contract.backend_control import (
+from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
     BackendControlFailure,
     BackendControlObservation,
@@ -29,11 +30,17 @@ from yoao_inference_contract.backend_control import (
     BackendStatsSnapshotsRequest,
     decode_backend_control_request,
 )
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointBinding,
     BackendEndpointPurpose,
 )
-from yoao_inference_contract.plugin import PluginInstallation, plugin_is_active
+from yoao.contracts.inference.plugin import PluginInstallation, plugin_is_active
+from yoao.contracts.plugin.ui import (
+    PLUGIN_UI_MAX_PAYLOAD_BYTES,
+    PluginUiManifestV1,
+    parse_plugin_proposal_bundle_bytes,
+    parse_plugin_ui_view_bytes,
+)
 
 from .backend_control_stats_postgres import (
     BackendControlStatsUnavailable,
@@ -117,6 +124,31 @@ class UnregisteredSmokeDispatch(Protocol):
     def __call__(self, url: str, operation: str) -> AsyncContextManager[None]: ...
 
 
+class _ReadOnlyTransportConfig:
+    """Zero-copy read-only transport config for plugin_ui_rpc (avoids thawing manifest)."""
+
+    __slots__ = (
+        "id",
+        "url",
+        "auth_method",
+        "auth_token",
+        "gpu_resource_id",
+        "vram_budget_mb",
+        "extra_params",
+        "health_meta",
+    )
+
+    def __init__(self, endpoint: BackendEndpointSnapshot) -> None:
+        self.id = endpoint.registry_id
+        self.url = endpoint.url
+        self.auth_method = endpoint.auth_method
+        self.auth_token = endpoint.auth_token
+        self.gpu_resource_id = endpoint.gpu_resource_id
+        self.vram_budget_mb = endpoint.vram_budget_mb
+        self.extra_params = endpoint.extra_params
+        self.health_meta = None
+
+
 class _NoAuthConfiguration:
     """Preserve the catalog's existing unauthenticated live fallback behavior."""
 
@@ -176,6 +208,44 @@ class BackendControlManager:
         self.unregistered_smoke_dispatch = unregistered_smoke_dispatch
         self.stats_data = stats_data
         self.error_factory = error_factory
+        self._plugin_rpc_transports: dict[
+            tuple[asyncio.AbstractEventLoop, str, tuple[str, ...], bool],
+            httpx.AsyncBaseTransport,
+        ] = {}
+        self._plugin_ui_manifests: dict[str, PluginUiManifestV1] = {}
+
+    def _plugin_rpc_transport(
+        self, *, is_managed_local: bool
+    ) -> httpx.AsyncBaseTransport:
+        profile = resolve_inference_security_profile(
+            getattr(self.options, "plugin_security_profile", None)
+        )
+        opt_trusted = getattr(self.options, "trusted_internal_networks", None)
+        trusted = tuple(
+            parse_trusted_internal_networks(opt_trusted)
+            if opt_trusted is not None
+            else env_trusted_internal_networks()
+        )
+        loop = asyncio.get_running_loop()
+        key = (loop, profile, trusted, is_managed_local)
+        transport = self._plugin_rpc_transports.get(key)
+        if transport is None:
+            transport = build_pinned_http_transport(
+                security_profile=profile,
+                trusted_internal_networks=trusted,
+                is_managed_local=is_managed_local,
+            )
+            self._plugin_rpc_transports[key] = transport
+        return transport
+
+    async def close(self) -> None:
+        transports = list(self._plugin_rpc_transports.values())
+        self._plugin_rpc_transports.clear()
+        for transport in transports:
+            try:
+                await transport.aclose()
+            except Exception:
+                pass
 
     async def readiness(self) -> bool:
         try:
@@ -258,12 +328,25 @@ class BackendControlManager:
                 "managed_evaluation_seal",
             } and not plugin_is_active(endpoint.extra_params):
                 raise BackendEndpointUnavailable()
+            plugin_ui_installation: _ValidatedPluginUiInstallation | None = None
+            if request.operation == "plugin_ui_rpc":
+                plugin_ui_installation = _validate_plugin_ui_rpc_installation(
+                    request, endpoint, self._plugin_ui_manifests
+                )
             configuration = (
                 _NoAuthConfiguration(endpoint)
                 if request.operation == "catalog_fallback"
-                else endpoint.transport_configuration()
+                else (
+                    _ReadOnlyTransportConfig(endpoint)
+                    if request.operation == "plugin_ui_rpc"
+                    else endpoint.transport_configuration()
+                )
             )
-            dispatch_context = self.dispatch_context_factory(request, endpoint)
+            dispatch_context = (
+                _readonly_dispatch
+                if request.operation == "plugin_ui_rpc"
+                else self.dispatch_context_factory(request, endpoint)
+            )
             request_context = self.request_context_factory(
                 request, endpoint, request.binding
             )
@@ -275,7 +358,9 @@ class BackendControlManager:
                 error_factory=self.error_factory,
                 request_context=request_context,
             )
-            result = await self._registered_operation(request, transport)
+            result = await self._registered_operation(
+                request, transport, plugin_ui_installation=plugin_ui_installation
+            )
             return BackendControlReply(
                 schema=BACKEND_CONTROL_PROTOCOL,
                 request_id=request.request_id,
@@ -286,7 +371,11 @@ class BackendControlManager:
             return self._error_reply(request.request_id, error, observations)
 
     async def _registered_operation(
-        self, request: BackendControlRequest, transport: BackendTransport
+        self,
+        request: BackendControlRequest,
+        transport: BackendTransport,
+        *,
+        plugin_ui_installation: _ValidatedPluginUiInstallation | None = None,
     ) -> dict[str, Any] | list[Any]:
         operation = request.operation
         body = request.body
@@ -356,7 +445,126 @@ class BackendControlManager:
             ):
                 raise ValueError("Invalid versions response")
             return result
+        if operation == "plugin_ui_rpc":
+            return await self._execute_plugin_ui_rpc(
+                request, transport, plugin_ui_installation
+            )
         raise ValueError("unsupported backend-control operation")
+
+    async def _execute_plugin_ui_rpc(
+        self,
+        request: BackendControlRequest,
+        transport: BackendTransport,
+        installation: _ValidatedPluginUiInstallation | None,
+    ) -> dict[str, Any]:
+        if installation is None:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_ui_not_authorized"},
+            )
+        payload = _require_object(request.body)
+        panel_id = payload["panel_id"]
+        method_name = payload["method"]
+        timeout_ms = payload["timeout_ms"]
+        rpc_payload = payload["payload"]
+        panel = next(
+            (item for item in installation.ui.panels if item.id == panel_id),
+            None,
+        )
+        method_spec = next(
+            (item for item in installation.ui.rpc_methods if item.name == method_name),
+            None,
+        )
+        is_read_only_method = (
+            panel is not None
+            and method_spec is not None
+            and method_name in panel.methods
+            and method_spec.read_only is True
+            and method_spec.output_kind == "ui_view"
+        )
+        is_proposal_method = (
+            panel is not None
+            and method_spec is not None
+            and method_name in panel.proposal_methods
+            and method_spec.read_only is False
+            and method_spec.output_kind == "proposal_bundle"
+        )
+        if not is_read_only_method and not is_proposal_method:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_ui_method_not_authorized"},
+            )
+        if is_proposal_method:
+            context_val = str(rpc_payload.get("context") or "")
+            if rpc_payload.get("trial") is True or not context_val.startswith(
+                "annotate:"
+            ):
+                raise BackendTransportError(
+                    status_code=403,
+                    detail={"reason": "plugin_proposal_context_forbidden"},
+                )
+            expected_req_id = rpc_payload.get("request_id")
+            expected_src_rev = rpc_payload.get("source_revision")
+            if (
+                type(expected_req_id) is not str
+                or not expected_req_id
+                or type(expected_src_rev) is not str
+                or not expected_src_rev
+            ):
+                raise BackendTransportError(
+                    status_code=422,
+                    detail={"reason": "plugin_proposal_missing_revision"},
+                )
+        effective_timeout_s = min(timeout_ms, method_spec.timeout_ms) / 1000.0
+        raw_bytes, plugin_duration_ms = await transport.plugin_ui_rpc(
+            method_name,
+            rpc_payload,
+            timeout_seconds=effective_timeout_s,
+            max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
+            pinned_transport=self._plugin_rpc_transport(
+                is_managed_local=installation.execution_mode in {"container", "uv_venv"}
+            ),
+        )
+        if is_read_only_method:
+            try:
+                view = parse_plugin_ui_view_bytes(
+                    raw_bytes,
+                    allowed_methods=panel.methods,
+                    method_schemas={
+                        item.name: item.input_schema
+                        for item in installation.ui.rpc_methods
+                    },
+                    max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
+                )
+            except ValueError as exc:
+                raise BackendTransportError(
+                    status_code=502,
+                    detail={"reason": "invalid_plugin_ui_view"},
+                ) from exc
+            return {
+                "view": view.model_dump(mode="json", by_alias=True, exclude_none=True),
+                "plugin_duration_ms": round(plugin_duration_ms, 3),
+                "installation_revision": installation.revision,
+            }
+        try:
+            proposal = parse_plugin_proposal_bundle_bytes(
+                raw_bytes,
+                expected_request_id=expected_req_id,
+                expected_source_revision=expected_src_rev,
+                max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
+            )
+        except ValueError as exc:
+            raise BackendTransportError(
+                status_code=502,
+                detail={"reason": "invalid_plugin_proposal_bundle"},
+            ) from exc
+        return {
+            "proposal": proposal.model_dump(
+                mode="json", by_alias=True, exclude_none=True
+            ),
+            "plugin_duration_ms": round(plugin_duration_ms, 3),
+            "installation_revision": installation.revision,
+        }
 
     def _request_only_transport(
         self, *, enforce_policy: bool
@@ -862,6 +1070,93 @@ def _require_object(value: object) -> dict[str, Any]:
     if type(value) is not dict:
         raise ValueError("backend response must be an object")
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class _ValidatedPluginUiInstallation:
+    execution_mode: str
+    revision: int
+    ui: PluginUiManifestV1
+
+
+def _validate_plugin_ui_rpc_installation(
+    request: BackendControlRequest,
+    endpoint: BackendEndpointSnapshot,
+    manifests: dict[str, PluginUiManifestV1],
+) -> _ValidatedPluginUiInstallation:
+    body = _require_object(request.body)
+    expected_revision = body.get("expected_revision")
+    extra = endpoint.extra_params
+    plugin = extra.get("plugin") if isinstance(extra, Mapping) else None
+    if not isinstance(plugin, Mapping):
+        raise BackendTransportError(
+            status_code=403,
+            detail={"reason": "plugin_ui_not_authorized"},
+        )
+    try:
+        inst_id = UUID(str(plugin.get("installation_id")))
+    except (TypeError, ValueError):
+        raise BackendTransportError(
+            status_code=403,
+            detail={"reason": "plugin_ui_not_authorized"},
+        ) from None
+    if inst_id != request.registry_id:
+        raise BackendTransportError(
+            status_code=403,
+            detail={"reason": "plugin_ui_not_authorized"},
+        )
+    manifest = plugin.get("manifest")
+    execution_mode = str(
+        plugin.get("execution_mode")
+        or (manifest.get("execution_mode") if isinstance(manifest, Mapping) else None)
+        or "container"
+    )
+    if execution_mode == "direct":
+        raise BackendTransportError(
+            status_code=403,
+            detail={"reason": "direct_plugin_ui_forbidden"},
+        )
+    status = str(plugin.get("status") or "")
+    if status != "active":
+        raise BackendTransportError(
+            status_code=409,
+            detail={"reason": "installation_inactive"},
+        )
+    revision = plugin.get("revision")
+    if type(revision) is not int or revision != expected_revision:
+        raise BackendTransportError(
+            status_code=409,
+            detail={
+                "reason": "installation_revision_mismatch",
+                "current_revision": revision if type(revision) is int else None,
+            },
+        )
+    raw_ui = manifest.get("ui") if isinstance(manifest, Mapping) else None
+    if not isinstance(raw_ui, Mapping):
+        raise BackendTransportError(
+            status_code=403,
+            detail={"reason": "plugin_ui_not_declared"},
+        )
+    ui = manifests.get(endpoint.endpoint_sha256)
+    if ui is None:
+        try:
+            ui = PluginUiManifestV1.model_validate_json(
+                json.dumps(
+                    raw_ui,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    default=lambda o: dict(o) if isinstance(o, Mapping) else o,
+                )
+            )
+        except (TypeError, ValueError) as exc:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_ui_not_authorized"},
+            ) from exc
+        if len(manifests) >= 128:
+            del manifests[next(iter(manifests))]
+        manifests[endpoint.endpoint_sha256] = ui
+    return _ValidatedPluginUiInstallation(execution_mode, revision, ui)
 
 
 def _safe_probe_error(error: Exception) -> str:

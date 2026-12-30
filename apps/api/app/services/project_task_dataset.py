@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import func, select
-from yoao_task_contract import VISUAL_TASK_VALUES
+from yoao.contracts.task import VISUAL_TASK_VALUES
 
 from app.services import training_dataset_data as data
 

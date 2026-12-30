@@ -19,11 +19,11 @@ from yoao_inference.backend_transport import (
     raise_for_backend_status,
 )
 from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.master_key import (
     INFERENCE_KEY_FILE_ENV_VAR,
     generate_master_key,
 )
-from yoao_protocol_v2.lifecycle import AdmissionScope
+from yoao.contracts.protocol_v2.lifecycle import AdmissionScope
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _TEST_FERNET_KEY = generate_master_key()
@@ -534,11 +534,19 @@ def test_host_guard_and_runtime_pinning_enforce_default_strict_and_ipv6_mapped_b
         resolve_pinned_inference_ips(
             "http://192.168.1.50:8080", security_profile="strict"
         )
+    trusted_networks = ["192.168.1.0/24"]
     assert resolve_pinned_inference_ips(
         "http://192.168.1.50:8080",
         security_profile="strict",
-        trusted_internal_networks=("192.168.1.0/24",),
+        trusted_internal_networks=trusted_networks,
     ) == ("192.168.1.50", ["192.168.1.50"])
+    trusted_networks[0] = "192.168.2.0/24"
+    with pytest.raises(InferenceHostDenied):
+        resolve_pinned_inference_ips(
+            "http://192.168.1.50:8080",
+            security_profile="strict",
+            trusted_internal_networks=trusted_networks,
+        )
 
     with pytest.raises(InferenceHostDenied):
         resolve_pinned_inference_ips(

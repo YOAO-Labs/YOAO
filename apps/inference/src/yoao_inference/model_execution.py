@@ -13,8 +13,8 @@ from yoao_inference.backend_endpoint import (
     BackendEndpointSnapshot,
     BackendEndpointSource,
 )
-from yoao_inference_contract.backend_endpoint import BackendEndpointSubject
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.backend_endpoint import BackendEndpointSubject
+from yoao.contracts.inference.execution import (
     DispatchBoundary,
     ExecutionFailure,
     ExecutionProvenance,
@@ -29,8 +29,8 @@ from yoao_inference_contract.execution import (
     tracker_response_digest,
     thaw_json,
 )
-from yoao_inference_contract.plugin import plugin_is_active
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin import plugin_is_active
+from yoao.contracts.inference.plugin_assets import (
     plugin_asset_reason,
     plugin_requires_asset_approval,
     resolve_plugin_selection,

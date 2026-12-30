@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from yoao_inference.backend_endpoint import BackendEndpointSnapshot, _snapshot
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_endpoint import (
     BACKEND_ENDPOINT_MAX_BYTES,
     BackendEndpointAuthority,
     BackendEndpointBinding,

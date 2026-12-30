@@ -152,7 +152,7 @@ import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from PIL import Image, ImageDraw
-from yoao_lifecycle_contract import (
+from yoao.contracts.lifecycle import (
     REQUIRED_CONTRACT_CHECKS,
     memory_cycle_evidence,
     validate_managed_lifecycle_evidence,
@@ -166,7 +166,7 @@ from yoao_plugin_sdk.inference.runtime.qualification_http import (
     bind_operator_routes,
     http_client,
 )
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     AdmissionTokenClaims,
     GPU_ADMISSION_TOKEN_HEADER,

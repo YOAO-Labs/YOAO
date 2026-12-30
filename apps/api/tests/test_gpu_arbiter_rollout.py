@@ -18,7 +18,7 @@ from yoao_inference.gpu.rollout_state import (
 from yoao_inference.gpu.settings import GPUArbiterMode, GPUAuthoritySettings
 from app.db.models.gpu_arbiter_rollout import GPUArbiterRollout
 from app.services.inference_gpu_data import open_gpu_authority_data
-from yoao_inference_contract.gpu import GPUAdminRolloutSnapshot
+from yoao.contracts.inference.gpu import GPUAdminRolloutSnapshot
 
 
 def _resource_id() -> str:

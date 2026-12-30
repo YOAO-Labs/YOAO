@@ -1,4 +1,4 @@
-from yoao_task_contract import normalize_task_fields
+from yoao.contracts.task import normalize_task_fields
 from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import date, datetime
 from typing import Literal

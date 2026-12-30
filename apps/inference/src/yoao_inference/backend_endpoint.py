@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Any, Protocol
 from uuid import UUID
 
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointAuthority,
     BackendEndpointBinding,
     BackendEndpointPurpose,

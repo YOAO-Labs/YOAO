@@ -14,7 +14,7 @@ import tempfile
 import uuid
 
 from botocore.exceptions import BotoCoreError, ClientError
-from yoao_training_contract.observability import (
+from yoao.contracts.training.observability import (
     LOG_BYTES,
     REDACTION_REVISION,
     RedactedLines,

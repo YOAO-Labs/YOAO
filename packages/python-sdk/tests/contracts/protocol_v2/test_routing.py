@@ -8,7 +8,7 @@ from uuid import uuid4
 import jwt
 import pytest
 
-from yoao_protocol_v2.routing import (
+from yoao.contracts.protocol_v2.routing import (
     ROUTE_ADMISSION_AUDIENCE,
     ROUTE_ADMISSION_PROTOCOL,
     ROUTE_CONTROL_PROTOCOL,
@@ -123,3 +123,110 @@ def test_uuid_and_timestamp_claims_are_strict():
     token = jwt.encode(claims, key, algorithm="HS256", headers={"typ": "JWT"})
     with pytest.raises(RoutingProtocolError):
         decode_route_admission_token(token, key)
+
+
+@pytest.mark.asyncio
+async def test_plugin_rpc_routing_auth_phase_and_active_request_tracking():
+    from yoao.contracts.protocol_v2.routing_runtime import (
+        BackendRoutingController,
+        RouteAuthorizationError,
+        RouteControlConflict,
+    )
+
+    registry_id = str(uuid4())
+    epoch = str(uuid4())
+    controller = BackendRoutingController(
+        registry_id=registry_id,
+        control_token="instance-secret-token",
+    )
+
+    with pytest.raises(RouteAuthorizationError):
+        await controller.begin_plugin_rpc_request(
+            "/plugin-rpc/inspect_required_attributes",
+            [b"Bearer instance-secret-token"],
+        )
+
+    init_cmd_id = str(uuid4())
+    init_drain_cmd = decode_backend_route_control_command(
+        json.dumps(
+            {
+                "schema": ROUTE_CONTROL_PROTOCOL,
+                "command_id": init_cmd_id,
+                "registry_id": registry_id,
+                "authority_epoch": epoch,
+                "retired_epoch": None,
+                "challenge": "a" * 64,
+                "action": "drain",
+                "signing_key": None,
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    init_reply = await controller.apply_control(init_drain_cmd)
+    assert init_reply.phase == "drained"
+
+    bind_cmd = decode_backend_route_control_command(
+        json.dumps(
+            {
+                "schema": ROUTE_CONTROL_PROTOCOL,
+                "command_id": init_cmd_id,
+                "registry_id": registry_id,
+                "authority_epoch": epoch,
+                "retired_epoch": None,
+                "challenge": "a" * 64,
+                "action": "bind",
+                "signing_key": base64.urlsafe_b64encode(b"s" * 32)
+                .decode("ascii")
+                .rstrip("="),
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    reply = await controller.apply_control(bind_cmd)
+    assert reply.phase == "bound"
+
+    with pytest.raises(RouteAuthorizationError):
+        await controller.begin_plugin_rpc_request(
+            "/plugin-rpc/inspect_required_attributes",
+            [b"Bearer wrong-token"],
+        )
+    with pytest.raises(RouteAuthorizationError):
+        await controller.begin_plugin_rpc_request(
+            "/plugin-rpc/nested/path",
+            [b"Bearer instance-secret-token"],
+        )
+
+    lease = await controller.begin_plugin_rpc_request(
+        "/plugin-rpc/inspect_required_attributes",
+        [b"Bearer instance-secret-token"],
+    )
+    assert controller.active_requests == 1
+
+    next_epoch = str(uuid4())
+    drain_cmd = decode_backend_route_control_command(
+        json.dumps(
+            {
+                "schema": ROUTE_CONTROL_PROTOCOL,
+                "command_id": str(uuid4()),
+                "registry_id": registry_id,
+                "authority_epoch": next_epoch,
+                "retired_epoch": epoch,
+                "challenge": "b" * 64,
+                "action": "drain",
+                "signing_key": None,
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    drain_reply = await controller.apply_control(drain_cmd)
+    assert drain_reply.phase == "draining"
+    assert drain_reply.active_requests == 1
+    with pytest.raises(RouteControlConflict):
+        await controller.begin_plugin_rpc_request(
+            "/plugin-rpc/inspect_required_attributes",
+            [b"Bearer instance-secret-token"],
+        )
+
+    await controller.finish_request(lease)
+    assert controller.active_requests == 0
+    assert controller.phase == "drained"

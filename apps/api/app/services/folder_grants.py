@@ -29,7 +29,7 @@ from yoao_site_storage import (
     canonicalize_macos_sip_root,
     capture_anchor,
 )
-from yoao_inference_contract import os_primitives
+from yoao.contracts.inference import os_primitives
 
 from app.config import settings
 

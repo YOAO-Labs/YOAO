@@ -31,7 +31,7 @@ from yoao_credentials import (  # noqa: E402
     rotate_credential,
     write_env_file_atomic,
 )
-from yoao_inference_contract.master_key import (  # noqa: E402
+from yoao.contracts.inference.master_key import (  # noqa: E402
     MasterKeyError,
     MasterKeyMismatchError,
     compute_master_key_fingerprint,
@@ -282,7 +282,7 @@ def _parse_json_object(raw: object) -> dict[str, object]:
 
 
 def _installation_extra(raw: object, *, digest: str | None) -> dict[str, object]:
-    from yoao_inference_contract.plugin import PluginInstallation
+    from yoao.contracts.inference.plugin import PluginInstallation
 
     extra = _parse_json_object(raw)
     extra.pop("needs_reauth", None)

@@ -7,14 +7,14 @@ import re
 from typing import Any
 
 from fastapi import HTTPException
-from yoao_training_contract.dataset import DETECTION, SEGMENTATION, is_instance_rle
-from yoao_training_contract.trainer_plugin import (
+from yoao.contracts.training.dataset import DETECTION, SEGMENTATION, is_instance_rle
+from yoao.contracts.training.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     canonical_json_digest,
 )
-from yoao_training_contract.validation import validate_value
-from yoao_inference_contract.topology import to_record
-from yoao_task_contract import normalize_task
+from yoao.contracts.training.validation import validate_value
+from yoao.contracts.inference.topology import to_record
+from yoao.contracts.task import normalize_task
 
 from app.config import settings
 from app.schemas.trainer_plugin import TrainerPluginRecord

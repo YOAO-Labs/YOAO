@@ -35,7 +35,7 @@ python -m pip install 'yoao-sdk[protocol]'
 
 离线或自建场景也可改为指向本地构建并校验后的 wheel 路径安装。
 
-核心支持 Python `>=3.10`，内置平台客户端与五组便携协议契约（`yoao_task_contract`、`yoao_lifecycle_contract`、`yoao_inference_contract`、`yoao_protocol_v2`、`yoao_training_contract`，并保留 `training_contract` 兼容别名供既有插件平滑过渡），仅依赖 httpx 与 pydantic（Python 3.10 额外引入纯 Python 的 `tomli`）。CLI、TUI、本机插件部署与协议运行时（`[protocol]`：FastAPI / cryptography / PyJWT）按需选装，不再要求单独安装 5 个独立的 `yoao-*-contract` 发行包。
+核心支持 Python `>=3.10`，内置平台客户端与统一命名空间 `yoao.contracts.*` 下的六组便携协议契约（`yoao.contracts.task`、`yoao.contracts.lifecycle`、`yoao.contracts.plugin`、`yoao.contracts.inference`、`yoao.contracts.protocol_v2`、`yoao.contracts.training`），仅依赖 httpx 与 pydantic（Python 3.10 额外引入纯 Python 的 `tomli`）。CLI、TUI、本机插件部署与协议运行时（`[protocol]`：FastAPI / cryptography / PyJWT）按需选装，不再要求单独安装多个独立的 `yoao-*-contract` 发行包。
 
 旧客户端升级时显式运行 `yoao migrate-config`（支持 `--json`）：它把
 `~/.config/ai-annotation/config.toml` 复制到 `~/.config/yoao/config.toml`，保留原文件，

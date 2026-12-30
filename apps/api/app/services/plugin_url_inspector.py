@@ -17,10 +17,10 @@ from urllib.parse import parse_qsl, urlparse
 import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import (
-    InferenceExtensionManifestV1,
-    validate_plugin_icon_path,
-)
+from yoao.contracts.inference.plugin import InferenceExtensionManifestV1
+from yoao.contracts.plugin.assets import validate_plugin_icon_path
+from yoao.contracts.plugin.manifest import EXTENSION_MANIFEST_SCHEMA, MAX_MANIFEST_BYTES
+from yoao.contracts.plugin.ui import check_plugin_ui_compatibility
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
 from app.services.plugin_icon_store import (
@@ -30,8 +30,6 @@ from app.services.plugin_icon_store import (
     sanitize_plugin_icon,
 )
 
-EXTENSION_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
-MAX_MANIFEST_BYTES = 65_536
 MAX_TOKENS_BYTES = 65_536
 MAX_README_BYTES = 262_144
 MAX_LICENSE_BYTES = 32_768
@@ -141,6 +139,7 @@ _TOP_LEVEL_MANIFEST_KEYS = frozenset(
         "capabilities",
         "resource",
         "extension",
+        "ui",
         "artifact",
         "icon",
     }
@@ -275,6 +274,7 @@ class InspectedManifestSummaryOut(BaseModel):
     artifact: str | None = None
     icon: str | None = None
     extension: dict[str, Any] = Field(default_factory=dict)
+    ui: dict[str, Any] | None = None
 
 
 class PluginUrlInspectResponse(BaseModel):
@@ -527,7 +527,24 @@ def validate_extension_manifest_v1(
         if entrypoint[0].lower() in _SHELL_EXECUTABLES:
             raise ValueError("entrypoint must not invoke a shell executable")
 
+    raw_ui = parsed.get("ui")
+    if raw_ui is not None and point != "inference":
+        raise ValueError(
+            f"manifest ui declaration is only supported for extension_point='inference', not {point!r}"
+        )
+
     if point == "inference":
+        if raw_ui is not None:
+            compat = check_plugin_ui_compatibility(raw_ui)
+            if not compat.compatible:
+                missing_str = ", ".join(
+                    compat.missing_capabilities
+                    or compat.unsupported_features
+                    or compat.errors
+                )
+                raise ValueError(
+                    f"incompatible plugin ui declaration (missing/unsupported: {missing_str})"
+                )
         InferenceExtensionManifestV1.model_validate(parsed)
 
     if point != "theme" and point != "inference" and entrypoint is None:
@@ -550,6 +567,7 @@ def validate_extension_manifest_v1(
         artifact=artifact,
         icon=icon,
         extension=extension,
+        ui=raw_ui if isinstance(raw_ui, dict) else None,
     )
 
 

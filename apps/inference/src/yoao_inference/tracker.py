@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     FrozenModelOperation,
     ModelOperationResult,
     freeze_json,

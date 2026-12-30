@@ -6,12 +6,12 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from yoao_inference_contract.ui_modes import (
+from yoao.contracts.inference.ui_modes import (
     INTERACTIVE_PROMPT_REQUIRED_INPUTS,
     evaluate_interactive_model_capability,
     required_inputs_for_interactive_prompt,
 )
-from yoao_protocol_v2 import (
+from yoao.contracts.protocol_v2 import (
     MAX_MASK_DIMENSION,
     MAX_MASK_PIXELS,
     MAX_MASK_RUNS,

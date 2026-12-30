@@ -866,6 +866,7 @@ async def update_annotation(
             detail=exc.detail,
             headers=exc.headers,
         ) from exc
+    await db.commit()
     response.headers["ETag"] = f'W/"{annotation.version}"'
     return annotation
 

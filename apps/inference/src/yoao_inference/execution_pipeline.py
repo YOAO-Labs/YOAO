@@ -15,7 +15,7 @@ from PIL import Image
 
 from yoao_mask_store.codec import validate_reference_for_rle
 from yoao_mask_store.contract import MASK_PREFIX
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ExecutionProvenance,
     FrozenModelOperation,
     ModelExecutionDispatch,

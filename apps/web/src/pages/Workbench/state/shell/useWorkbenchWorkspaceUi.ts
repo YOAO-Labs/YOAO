@@ -159,6 +159,7 @@ export function useWorkbenchWorkspaceUi({
     aiTaskVisible: false,
     videoTrackerVisible: false,
     videoTrackerContentVisible: false,
+    pluginPanelVisible: false,
     triViewVisible: false,
     cameraViewVisible: false,
     cameraPresentation: "floating",

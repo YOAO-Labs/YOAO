@@ -9,8 +9,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import PluginInstallationResponse
-from yoao_inference_contract.topology import PoolFacts
+from yoao.contracts.inference.plugin import PluginInstallationResponse
+from yoao.contracts.inference.topology import PoolFacts
 
 from app.db.models.audit_log import AuditLog
 from app.services.inference_topology_data import InferenceTopologyData
@@ -18,6 +18,17 @@ from app.services.plugin_deploy_operations import PluginDeployJobStore
 
 COMMITTED = "ml_plugin_installation.update_cutover"
 ABANDONED = "ml_plugin_installation.abandon_cutover"
+
+
+def update_job(store: PluginDeployJobStore, job_id: UUID) -> dict[str, Any] | None:
+    try:
+        job = store.read(f"{job_id}.json")
+        store.validate_job(job, str(job_id))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if job["action"] == "update_inference_plugin" and job["submitted"]:
+        return job
+    return None
 
 
 class CutoverIdentity(BaseModel):
@@ -36,25 +47,52 @@ class CutoverIdentity(BaseModel):
             == str(self.candidate_installation_id)
         )
 
+    def matches_reservation(self, record: object) -> bool:
+        return (
+            isinstance(record, Mapping)
+            and record.get("job_id") == str(self.job_id)
+            and record.get("previous_installation_id")
+            == str(self.previous_installation_id)
+        )
+
     def pending_job(
         self, store: PluginDeployJobStore, *, candidate_revision: int
     ) -> bool:
-        try:
-            job = store.read(f"{self.job_id}.json")
-            store.validate_job(job, str(self.job_id))
-        except (OSError, ValueError, KeyError, TypeError):
+        job = self.original_job(store)
+        if job is None:
             return False
         result = job.get("result")
         return (
-            job["action"] == "update_inference_plugin"
-            and job["submitted"]
-            and (job["status"] == "running" or job.get("requires_inspection"))
-            and job["payload"].get("installation_id")
-            == str(self.previous_installation_id)
+            (job["status"] == "running" or job.get("requires_inspection"))
             and isinstance(result, Mapping)
             and result.get("outcome") in {"switching_routing", "cutover_uncertain"}
             and self.matches(result)
             and result.get("candidate_expected_revision") == candidate_revision
+        )
+
+    def original_job(self, store: PluginDeployJobStore) -> dict[str, Any] | None:
+        job = update_job(store, self.job_id)
+        if job and job["payload"].get("installation_id") == str(
+            self.previous_installation_id
+        ):
+            return job
+        return None
+
+    async def change_candidate(
+        self, db: AsyncSession, action: str, revision: int
+    ) -> bool:
+        return await db.scalar(
+            text(
+                "SELECT yoao_inference_topology_v1.change_plugin_update_candidate("
+                ":candidate, :job, :previous, :action, :revision)"
+            ),
+            {
+                "candidate": self.candidate_installation_id,
+                "job": self.job_id,
+                "previous": self.previous_installation_id,
+                "action": action,
+                "revision": revision,
+            },
         )
 
 

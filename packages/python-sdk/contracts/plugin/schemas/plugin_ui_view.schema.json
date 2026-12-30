@@ -1,0 +1,721 @@
+{
+  "$defs": {
+    "UiActionBarNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "action_bar",
+          "title": "Type",
+          "type": "string"
+        },
+        "actions": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "focus_annotation": "#/$defs/UiActionFocusAnnotationV1",
+                "invoke_rpc": "#/$defs/UiActionInvokeRpcV1",
+                "seek_frame": "#/$defs/UiActionSeekFrameV1"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/UiActionFocusAnnotationV1"
+              },
+              {
+                "$ref": "#/$defs/UiActionSeekFrameV1"
+              },
+              {
+                "$ref": "#/$defs/UiActionInvokeRpcV1"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Actions",
+          "type": "array"
+        }
+      },
+      "required": ["type", "actions"],
+      "title": "UiActionBarNodeV1",
+      "type": "object"
+    },
+    "UiActionFocusAnnotationV1": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "focus_annotation",
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "annotation_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Annotation Id",
+          "type": "string"
+        },
+        "frame_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frame Index"
+        }
+      },
+      "required": ["kind", "label", "annotation_id"],
+      "title": "UiActionFocusAnnotationV1",
+      "type": "object"
+    },
+    "UiActionInvokeRpcV1": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "invoke_rpc",
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "method": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+          "title": "Method",
+          "type": "string"
+        },
+        "input": {
+          "additionalProperties": true,
+          "title": "Input",
+          "type": "object"
+        },
+        "style": {
+          "default": "default",
+          "enum": ["default", "primary", "ghost"],
+          "title": "Style",
+          "type": "string"
+        }
+      },
+      "required": ["kind", "label", "method"],
+      "title": "UiActionInvokeRpcV1",
+      "type": "object"
+    },
+    "UiActionSeekFrameV1": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "seek_frame",
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "frame_index": {
+          "minimum": 0,
+          "title": "Frame Index",
+          "type": "integer"
+        }
+      },
+      "required": ["kind", "label", "frame_index"],
+      "title": "UiActionSeekFrameV1",
+      "type": "object"
+    },
+    "UiAlertNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "alert",
+          "title": "Type",
+          "type": "string"
+        },
+        "tone": {
+          "default": "info",
+          "enum": ["info", "positive", "caution", "danger"],
+          "title": "Tone",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        }
+      },
+      "required": ["type", "title"],
+      "title": "UiAlertNodeV1",
+      "type": "object"
+    },
+    "UiFormNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "form",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "submit_label": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Submit Label",
+          "type": "string"
+        },
+        "method": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+          "title": "Method",
+          "type": "string"
+        },
+        "schema": {
+          "additionalProperties": true,
+          "title": "Schema",
+          "type": "object"
+        },
+        "initial_values": {
+          "additionalProperties": true,
+          "title": "Initial Values",
+          "type": "object"
+        }
+      },
+      "required": ["type", "submit_label", "method", "schema"],
+      "title": "UiFormNodeV1",
+      "type": "object"
+    },
+    "UiKvItemV1": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "title": "Value"
+        },
+        "mono": {
+          "default": false,
+          "title": "Mono",
+          "type": "boolean"
+        },
+        "tone": {
+          "default": "neutral",
+          "enum": ["neutral", "info", "positive", "caution", "danger"],
+          "title": "Tone",
+          "type": "string"
+        }
+      },
+      "required": ["key", "value"],
+      "title": "UiKvItemV1",
+      "type": "object"
+    },
+    "UiKvListNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "kv_list",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UiKvItemV1"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": ["type", "items"],
+      "title": "UiKvListNodeV1",
+      "type": "object"
+    },
+    "UiMarkdownNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "markdown",
+          "title": "Type",
+          "type": "string"
+        },
+        "content": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        }
+      },
+      "required": ["type", "content"],
+      "title": "UiMarkdownNodeV1",
+      "type": "object"
+    },
+    "UiMetricItemV1": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 48,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "tone": {
+          "default": "neutral",
+          "enum": ["neutral", "info", "positive", "caution", "danger"],
+          "title": "Tone",
+          "type": "string"
+        }
+      },
+      "required": ["label", "value"],
+      "title": "UiMetricItemV1",
+      "type": "object"
+    },
+    "UiMetricRowNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "metric_row",
+          "title": "Type",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UiMetricItemV1"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": ["type", "items"],
+      "title": "UiMetricRowNodeV1",
+      "type": "object"
+    },
+    "UiSectionNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "section",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "collapsible": {
+          "default": false,
+          "title": "Collapsible",
+          "type": "boolean"
+        },
+        "default_open": {
+          "default": true,
+          "title": "Default Open",
+          "type": "boolean"
+        },
+        "children": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "action_bar": "#/$defs/UiActionBarNodeV1",
+                "alert": "#/$defs/UiAlertNodeV1",
+                "form": "#/$defs/UiFormNodeV1",
+                "kv_list": "#/$defs/UiKvListNodeV1",
+                "markdown": "#/$defs/UiMarkdownNodeV1",
+                "metric_row": "#/$defs/UiMetricRowNodeV1",
+                "section": "#/$defs/UiSectionNodeV1",
+                "table": "#/$defs/UiTableNodeV1"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/UiSectionNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiKvListNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiTableNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiMetricRowNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiFormNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiActionBarNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiAlertNodeV1"
+              },
+              {
+                "$ref": "#/$defs/UiMarkdownNodeV1"
+              }
+            ]
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "title": "Children",
+          "type": "array"
+        }
+      },
+      "required": ["type", "title", "children"],
+      "title": "UiSectionNodeV1",
+      "type": "object"
+    },
+    "UiTableColumnV1": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "align": {
+          "default": "left",
+          "enum": ["left", "right", "center"],
+          "title": "Align",
+          "type": "string"
+        },
+        "mono": {
+          "default": false,
+          "title": "Mono",
+          "type": "boolean"
+        }
+      },
+      "required": ["key", "label"],
+      "title": "UiTableColumnV1",
+      "type": "object"
+    },
+    "UiTableNodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "table",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/UiTableColumnV1"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/UiTableRowV1"
+          },
+          "maxItems": 200,
+          "title": "Rows",
+          "type": "array"
+        },
+        "empty_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Empty Text"
+        }
+      },
+      "required": ["type", "columns"],
+      "title": "UiTableNodeV1",
+      "type": "object"
+    },
+    "UiTableRowV1": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "cells": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Cells",
+          "type": "object"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "focus_annotation": "#/$defs/UiActionFocusAnnotationV1",
+                  "invoke_rpc": "#/$defs/UiActionInvokeRpcV1",
+                  "seek_frame": "#/$defs/UiActionSeekFrameV1"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/UiActionFocusAnnotationV1"
+                },
+                {
+                  "$ref": "#/$defs/UiActionSeekFrameV1"
+                },
+                {
+                  "$ref": "#/$defs/UiActionInvokeRpcV1"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action"
+        },
+        "tone": {
+          "default": "neutral",
+          "enum": ["neutral", "info", "positive", "caution", "danger"],
+          "title": "Tone",
+          "type": "string"
+        }
+      },
+      "required": ["id", "cells"],
+      "title": "UiTableRowV1",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Strict read-only declarative view returned by plugin UI RPCs.",
+  "properties": {
+    "protocol": {
+      "const": "yoao-ui-view/v1",
+      "default": "yoao-ui-view/v1",
+      "title": "Protocol",
+      "type": "string"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Title"
+    },
+    "summary": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Summary"
+    },
+    "nodes": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "action_bar": "#/$defs/UiActionBarNodeV1",
+            "alert": "#/$defs/UiAlertNodeV1",
+            "form": "#/$defs/UiFormNodeV1",
+            "kv_list": "#/$defs/UiKvListNodeV1",
+            "markdown": "#/$defs/UiMarkdownNodeV1",
+            "metric_row": "#/$defs/UiMetricRowNodeV1",
+            "section": "#/$defs/UiSectionNodeV1",
+            "table": "#/$defs/UiTableNodeV1"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/UiSectionNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiKvListNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiTableNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiMetricRowNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiFormNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiActionBarNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiAlertNodeV1"
+          },
+          {
+            "$ref": "#/$defs/UiMarkdownNodeV1"
+          }
+        ]
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Nodes",
+      "type": "array"
+    }
+  },
+  "required": ["nodes"],
+  "title": "PluginUiViewV1",
+  "type": "object"
+}

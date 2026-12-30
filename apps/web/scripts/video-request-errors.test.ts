@@ -147,8 +147,12 @@ test("annotation, Issue and preference writes never become expected cancellation
   expectDenied({ ...abort, method: "DELETE", path: `${task}/lock` }, videoWorkbenchAborts);
 });
 
-test("comment count and discussion tab cancellations permit only their exact GET reads", () => {
-  for (const path of [`${task}/discussion/annotation-counts`, `${task}/discussion/page`]) {
+test("discussion and plugin discovery cancellations permit only their exact GET reads", () => {
+  for (const path of [
+    `${task}/discussion/annotation-counts`,
+    `${task}/discussion/page`,
+    `${project}/plugin-ui/panels`,
+  ]) {
     const request = { ...abort, method: "GET", path };
     expectAllowed(request, imageWorkbenchAborts);
     expectAllowed(request, videoWorkbenchAborts);

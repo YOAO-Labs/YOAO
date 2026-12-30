@@ -40,15 +40,15 @@ from yoao_inference.host_guard import (
     normalize_inference_address,
     resolve_pinned_inference_ips,
 )
-from yoao_inference_contract.backend_control import BackendRequestOnlyEndpoint
-from yoao_inference_contract.backend_control_client import BackendControlUnavailable
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.backend_control import BackendRequestOnlyEndpoint
+from yoao.contracts.inference.backend_control_client import BackendControlUnavailable
+from yoao.contracts.inference.plugin import (
     ManagedModelCompatibility,
     PluginSourceTier,
     RegisterDirectPluginRequest,
     has_reserved_plugin_metadata,
 )
-from yoao_inference_contract.topology import to_record
+from yoao.contracts.inference.topology import to_record
 
 from app.application.ml_registry_deletion import (
     delete_registry as delete_registry_command,
@@ -2725,8 +2725,8 @@ async def get_inference_readiness(
 ) -> InferenceReadinessResponse:
     """Return 5-item plain-Chinese readiness checklists for all active inference backends."""
     import asyncio
-    from yoao_inference_contract.execution import thaw_json
-    from yoao_inference_contract.plugin_assets import (
+    from yoao.contracts.inference.execution import thaw_json
+    from yoao.contracts.inference.plugin_assets import (
         PluginAssetApprovalState,
         plugin_asset_reason,
         plugin_requires_asset_approval,

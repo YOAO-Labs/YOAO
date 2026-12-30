@@ -16,6 +16,7 @@ from app.api.v1.tasks import (
     mask_capabilities,
     mask_mutations,
     multicamera_annotations,
+    plugin_proposals,
     point_cloud_lod,
     predictions,
     scene_timeline,
@@ -49,6 +50,7 @@ router.include_router(acceptance_history.router, prefix="/tasks")
 router.include_router(annotation_slices.router, prefix="/tasks")
 router.include_router(multicamera_annotations.router, prefix="/tasks")
 router.include_router(annotations.router, prefix="/tasks")
+router.include_router(plugin_proposals.router, prefix="/tasks")
 router.include_router(ai_masks.router, prefix="/tasks")
 router.include_router(predictions.router, prefix="/tasks")
 router.include_router(lifecycle.router, prefix="/tasks")

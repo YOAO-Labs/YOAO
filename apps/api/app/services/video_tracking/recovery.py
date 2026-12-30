@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from uuid import uuid5
 
-from yoao_inference_contract.routing import RoutingUnavailable
-from yoao_inference_contract.scope_retirement import (
+from yoao.contracts.inference.routing import RoutingUnavailable
+from yoao.contracts.inference.scope_retirement import (
     ScopeRetirementView,
     make_scope_retirement_request,
 )

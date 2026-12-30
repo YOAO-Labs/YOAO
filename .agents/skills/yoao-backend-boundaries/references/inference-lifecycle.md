@@ -16,7 +16,7 @@ Trace `api/v1/admin_plugin_deployments.py` and `services/plugin_deploy_operation
 
 ## Inference installation
 
-Use `packages/python-sdk/src/yoao_inference_contract/plugin.py`, `apps/api/app/api/v1/admin_plugin_installations.py` and `apps/api/app/services/plugin_installation_observation.py`.
+Use `packages/python-sdk/contracts/inference/plugin.py`, `apps/api/app/api/v1/admin_plugin_installations.py` and `apps/api/app/services/plugin_installation_observation.py`.
 
 - **Container** — Bind the approved OCI digest, manifest, assets, installation, instance and resource. Verify the launch receipt and independently check the authenticated endpoint's fresh challenge, setup, health, capabilities and runtime. Preserve CUDA qualification where required. A changed artifact needs a new installation identity.
 - **Direct** — Registration derives the manifest from a live endpoint. Re-probe on reactivation. Direct activation rejects container receipts. Preserve the GPU identity and local-arbiter collision checks and the direct terminal drain requirements. A remote service has no runner-owned container to stop.

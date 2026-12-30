@@ -11,7 +11,7 @@ import stat
 import tempfile
 from typing import Any
 
-from yoao_inference_contract import os_primitives
+from yoao.contracts.inference import os_primitives
 
 
 class PrivateJobStore:

@@ -24,11 +24,11 @@ if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
     sys.path.insert(0, str(_SDK_SRC))
 
 try:
-    from yoao_inference_contract.macos_sandbox import (  # noqa: E402
+    from yoao.contracts.inference.macos_sandbox import (  # noqa: E402
         probe_macos_sandbox,
         wrap_macos_deny_secrets,
     )
-    from yoao_inference_contract.os_primitives import (  # noqa: E402
+    from yoao.contracts.inference.os_primitives import (  # noqa: E402
         FileLockHandle,
         acquire_file_lock,
         atomic_write_text,
@@ -1123,7 +1123,7 @@ def _macos_service_argv(
     if wrap_macos_deny_secrets is None:
         raise HostSupervisorError(
             "host_isolation",
-            "Shared Host credentials on macOS require yoao_inference_contract.macos_sandbox.",
+            "Shared Host credentials on macOS require yoao.contracts.inference.macos_sandbox.",
         )
 
     hidden: set[Path] = {
@@ -1496,7 +1496,7 @@ def verify_plugin_deployer_preflight(
         else:
             cap_file = deployer_cap_path(env_map, runtime_config)
             if os.name == "nt":
-                from yoao_inference_contract.os_primitives import read_private_bytes
+                from yoao.contracts.inference.os_primitives import read_private_bytes
 
                 capability = read_private_bytes(cap_file).decode("utf-8")
             else:
@@ -1514,7 +1514,7 @@ def verify_plugin_deployer_preflight(
         sr_path = Path(raw_state_root)
         if sr_path.exists():
             if os.name == "nt":
-                from yoao_inference_contract.os_primitives import check_private_path
+                from yoao.contracts.inference.os_primitives import check_private_path
 
                 try:
                     check_private_path(sr_path, expect_dir=True)

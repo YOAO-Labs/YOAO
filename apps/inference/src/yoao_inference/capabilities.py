@@ -19,12 +19,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from yoao_inference_contract.capabilities import CapabilityLimits
-from yoao_inference_contract.ui_modes import normalize_ui_modes
+from yoao.contracts.inference.capabilities import CapabilityLimits
+from yoao.contracts.inference.ui_modes import normalize_ui_modes
 
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 
-from yoao_protocol_v2.lifecycle import canonical_managed_lifecycle_capabilities
+from yoao.contracts.protocol_v2.lifecycle import (
+    canonical_managed_lifecycle_capabilities,
+)
 
 from .capability_registry import (
     GEOMETRY_VALUES,
@@ -411,7 +413,7 @@ def extract_capabilities(
     managed_compatibility = []
     compatibility_warning = None
     if "managed_model_compatibility" in setup:
-        from yoao_inference_contract.plugin import ManagedModelCompatibility
+        from yoao.contracts.inference.plugin import ManagedModelCompatibility
 
         try:
             raw_compatibility = setup["managed_model_compatibility"]

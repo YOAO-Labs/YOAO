@@ -2982,6 +2982,10 @@ ALTER FUNCTION yoao_labeling_v1.discussion_command(jsonb)
     OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.task_event_command(jsonb)
     OWNER TO :"labeling_owner";
+ALTER FUNCTION yoao_labeling_v1.accept_plugin_vectors(uuid,uuid,uuid,uuid,uuid,text,jsonb,jsonb,uuid)
+    OWNER TO :"labeling_owner";
+ALTER FUNCTION yoao_labeling_v1.record_plugin_attribute_receipt(uuid,uuid,uuid,text,text,jsonb)
+    OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1.mask_edit_command(jsonb)
     OWNER TO :"labeling_owner";
 ALTER FUNCTION yoao_labeling_v1._acceptance_history(jsonb)

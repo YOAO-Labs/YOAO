@@ -108,7 +108,7 @@ def _private_context(value: Mapping[str, object]) -> dict[str, object]:
 
 
 def _command(context: Mapping[str, object]) -> tuple[bytes, str, str]:
-    from yoao_protocol_v2.scope_retirement import (
+    from yoao.contracts.protocol_v2.scope_retirement import (
         SCOPE_RETIREMENT_PATH,
         SCOPE_RETIREMENT_PROTOCOL,
         decode_backend_scope_retirement_command,
@@ -192,7 +192,7 @@ async def execute_backend_scope_retirement(
         raise BackendScopeRetirementUnavailable() from None
     if not auth_token:
         raise BackendScopeRetirementUnavailable()
-    from yoao_protocol_v2.scope_retirement import (
+    from yoao.contracts.protocol_v2.scope_retirement import (
         decode_backend_scope_retirement_reply,
     )
 

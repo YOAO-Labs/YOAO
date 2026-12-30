@@ -176,6 +176,7 @@ import {
   buildWorkbenchDialogProps,
   type WorkbenchShellIssueSection,
 } from "./shell/buildWorkbenchDialogProps";
+import { useWorkbenchPluginBridge } from "./useWorkbenchPluginBridge";
 import { buildWorkbenchLayoutProps } from "./shell/buildWorkbenchLayoutProps";
 import { useWorkbenchAiExecution, useWorkbenchAiRouting } from "./shell/useWorkbenchAiRouting";
 import { useWorkbenchClassCreation } from "./shell/useWorkbenchClassCreation";
@@ -3042,6 +3043,148 @@ export function useWorkbenchShellModel({
     };
   }, [sceneTimelineSnapshot]);
 
+  const [pluginPanelContentVisible, setPluginPanelContentVisible] = useState(false);
+  const pluginWorkspaceContext = `${mode}:${stageKind}` as const;
+
+  const handlePluginFocusAnnotation = useCallback(
+    async (annotationId: string, targetFrame?: number | null): Promise<boolean> => {
+      if (!taskId) return false;
+      const target = visibleAnnotationsData.find(
+        (ann) => ann.id === annotationId && ann.task_id === taskId,
+      );
+      if (!target) return false;
+
+      if (isVideoTask) {
+        if (
+          videoDomain.videoCollaborationEnabled &&
+          videoDomain.activeVideoSegmentId &&
+          target.video_segment_id !== videoDomain.activeVideoSegmentId
+        ) {
+          return false;
+        }
+        cancelVideoIssueNavigation();
+        const isCurrent = () => true;
+        if (typeof targetFrame === "number" && Number.isInteger(targetFrame)) {
+          const maxFrames = Math.max(1, videoFrameCount || 1);
+          if (targetFrame < 0 || targetFrame >= maxFrames) return false;
+          const seekResult = await requestVideoIssueFrame(targetFrame, isCurrent, {
+            recordHistory: false,
+          });
+          if (seekResult.status === "cancelled") return false;
+        }
+        const selected = await requestVideoSelectionReady(annotationId, isCurrent);
+        if (!selected) return false;
+        videoControlsRef.current?.focusObject(annotationId);
+        return true;
+      }
+
+      if (imageActions.hasManualDraft || maskCompareInteractionBlocked) {
+        return false;
+      }
+      if (needsMaskLeaveGuard) {
+        const ok = await maskNavigationGuardRef.current();
+        if (!ok) return false;
+      }
+      handleSelectBox(annotationId);
+      return true;
+    },
+    [
+      cancelVideoIssueNavigation,
+      handleSelectBox,
+      imageActions.hasManualDraft,
+      isVideoTask,
+      maskCompareInteractionBlocked,
+      maskNavigationGuardRef,
+      needsMaskLeaveGuard,
+      requestVideoIssueFrame,
+      requestVideoSelectionReady,
+      taskId,
+      videoControlsRef,
+      videoDomain.activeVideoSegmentId,
+      videoDomain.videoCollaborationEnabled,
+      videoFrameCount,
+      visibleAnnotationsData,
+    ],
+  );
+
+  const handlePluginSeekFrame = useCallback(
+    async (targetFrame: number): Promise<boolean> => {
+      if (!isVideoTask || !taskId) return false;
+      const maxFrames = Math.max(1, videoFrameCount || 1);
+      if (!Number.isInteger(targetFrame) || targetFrame < 0 || targetFrame >= maxFrames) {
+        return false;
+      }
+      cancelVideoIssueNavigation();
+      const result = await requestVideoIssueFrame(targetFrame, () => true, {
+        recordHistory: false,
+      });
+      return result.status !== "cancelled" && result.status !== "unavailable";
+    },
+    [cancelVideoIssueNavigation, isVideoTask, requestVideoIssueFrame, taskId, videoFrameCount],
+  );
+
+  const handlePluginProposalCommitted = useCallback(
+    (result: import("@/api/pluginUi").PluginUiProposalCommitResponse) => {
+      if (!taskId) return;
+      if (result.kind === "propose_candidates" && result.acceptance_key) {
+        history.push({
+          kind: "acceptance",
+          acceptanceKey: result.acceptance_key,
+          videoSegmentId: isVideoTask ? videoDomain.activeVideoSegmentId : null,
+          resultVersions: result.result_versions ?? {},
+          restoreExpiresAt: result.restore_expires_at ?? undefined,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+      } else if (result.kind === "patch_selected_attributes") {
+        history.recordPluginAttributeCommit(result);
+      }
+    },
+    [history, isVideoTask, queryClient, taskId, videoDomain.activeVideoSegmentId],
+  );
+
+  const handlePluginProposalConflict = useCallback(() => {
+    if (!taskId) return;
+    void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+  }, [queryClient, taskId]);
+
+  const canProposePluginChanges =
+    mode === "annotate" &&
+    !isLocked &&
+    currentProject?.ai_interactive_enabled !== false &&
+    Boolean(taskId);
+
+  const pluginSelectedAnnotationIds = useMemo(
+    () => (s.selectedIds.length > 0 ? s.selectedIds : s.selectedId ? [s.selectedId] : []),
+    [s.selectedId, s.selectedIds],
+  );
+
+  const activeMask = sam.candidates[sam.activeIdx];
+  const pluginBridge = useWorkbenchPluginBridge({
+    nativeMask:
+      activeMask?.type === "mask" &&
+      !activeMask.refineSource &&
+      activeMask.frameIndex === (isVideoTask ? s.videoFrameIndex : null) &&
+      interactiveAi.samMaskCandidates.records.some((record) => record.id === activeMask.id)
+        ? activeMask
+        : undefined,
+    onNativeMaskAccepted: sam.cancel,
+    userId: meUserId,
+    projectId,
+    taskId,
+    workspaceContext: pluginWorkspaceContext,
+    frameIndex: isVideoTask ? s.videoFrameIndex : null,
+    videoSegmentId: isVideoTask ? videoDomain.activeVideoSegmentId : null,
+    selectedAnnotationIds: pluginSelectedAnnotationIds,
+    annotations: visibleAnnotationsData,
+    canEdit: canProposePluginChanges,
+    panelVisible: pluginPanelContentVisible,
+    onFocusAnnotation: handlePluginFocusAnnotation,
+    onSeekFrame: handlePluginSeekFrame,
+    onProposalCommitted: handlePluginProposalCommitted,
+    onProposalConflict: handlePluginProposalConflict,
+    onProposalReconcile: handlePluginProposalConflict,
+  });
+
   if (
     isProjectLoading ||
     waitingForTaskList ||
@@ -3334,6 +3477,8 @@ export function useWorkbenchShellModel({
     setConflictOpen,
     discussionDraftStore,
     videoCommentAnchor,
+    pluginBridge,
+    onPluginPanelVisibilityChange: setPluginPanelContentVisible,
   });
 
   return {

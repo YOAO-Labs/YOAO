@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from yoao_task_contract import normalize_task_fields
+from yoao.contracts.task import normalize_task_fields
 
 
 def build_predict_context(

@@ -20,13 +20,13 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from yoao_inference_contract.macos_sandbox import (
+from yoao.contracts.inference.macos_sandbox import (
     probe_macos_sandbox as _probe_shared_macos_sandbox,
     reset_macos_sandbox_probe_cache as _reset_shared_macos_sandbox_cache,
     safe_macos_runtime_ro_paths,
     wrap_macos_strict_allowlist,
 )
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     apply_posix_rlimit,
     start_new_session_in_child,
     terminate_process_group,

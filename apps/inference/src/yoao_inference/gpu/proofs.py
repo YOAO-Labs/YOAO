@@ -22,7 +22,7 @@ import uuid
 from typing import Any, Literal, TypeVar, Union, get_args, get_origin, get_type_hints
 
 import structlog
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     managed_lifecycle_capability_sha256,
     validate_canonical_positive_int64,
 )
@@ -43,7 +43,7 @@ from yoao_inference.gpu.policy import (
 )
 from yoao_inference.gpu.resource import validate_gpu_resource_id
 from yoao_inference.gpu.fences import _validate_token_expiry
-from yoao_inference_contract.gpu import GPUAuthorityUnavailable
+from yoao.contracts.inference.gpu import GPUAuthorityUnavailable
 
 
 logger = structlog.get_logger(__name__)

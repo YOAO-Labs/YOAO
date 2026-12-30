@@ -70,7 +70,7 @@ class NativeStage:
         try:
             os.mkdir(self.path, 0o700)
             observed = os.lstat(self.path)
-            from yoao_inference_contract.os_primitives import (
+            from yoao.contracts.inference.os_primitives import (
                 check_owner_matches_current_user,
             )
 

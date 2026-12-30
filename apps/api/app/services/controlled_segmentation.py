@@ -4,9 +4,9 @@ import json
 import math
 from dataclasses import replace
 
-from yoao_inference_contract.execution import ModelTaskResult, thaw_json
+from yoao.contracts.inference.execution import ModelTaskResult, thaw_json
 
-from yoao_training_contract.dataset import SEGMENTATION_OUTPUT_CONTRACT
+from yoao.contracts.training.dataset import SEGMENTATION_OUTPUT_CONTRACT
 
 from app.schemas._jsonb_types import RasterMaskGeometry
 from app.services.raster_mask_storage import (

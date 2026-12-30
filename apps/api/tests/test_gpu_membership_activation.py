@@ -11,7 +11,7 @@ import uuid
 
 import asyncpg
 import pytest
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     LifecycleModeResponse,
     ManagedLifecycleCapabilities,
@@ -30,7 +30,7 @@ from yoao_inference.backend_endpoint import (
     BackendEndpointBinding,
     BackendEndpointSnapshot,
 )
-from yoao_inference_contract.backend_endpoint import BackendEndpointAuthority
+from yoao.contracts.inference.backend_endpoint import BackendEndpointAuthority
 from yoao_inference.gpu.fences import (
     activate_gpu_backend_membership,
     advance_gpu_backend_fence,

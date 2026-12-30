@@ -7,7 +7,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Literal, Protocol
 from uuid import UUID
 
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     DrainTransitionResponse,
     LifecycleModeRequest,
     LifecycleModeResponse,

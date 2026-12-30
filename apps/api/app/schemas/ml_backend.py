@@ -2,15 +2,15 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.protocol_v2.lifecycle import (
     ManagedLifecycleCapabilities,
     canonical_managed_lifecycle_capabilities,
 )
 from yoao_inference import ModelCapability
 from yoao_inference.host_guard import InferenceHostDenied, normalize_inference_address
-from yoao_inference_contract.ui_modes import InferenceUiModeV1
+from yoao.contracts.inference.ui_modes import InferenceUiModeV1
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from yoao_task_contract import normalize_modality_fields
+from yoao.contracts.task import normalize_modality_fields
 
 from app.utils.gpu_resource import validate_gpu_resource_id
 

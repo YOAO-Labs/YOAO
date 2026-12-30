@@ -1,7 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
-import { aiMasksApi, type AiMaskAcceptResponse, type AiMaskAcceptTarget } from "@/api/aiMasks";
+import {
+  aiMasksApi,
+  type AiMaskAcceptRequest,
+  type AiMaskAcceptResponse,
+  type AiMaskAcceptTarget,
+} from "@/api/aiMasks";
 import type { AnnotationResponse } from "@/types";
 import { isCurrentAuthOwner } from "@/stores/authStore";
 import type { PendingMaskCandidate } from "@/pages/Workbench/state/useInteractiveAI";
@@ -15,6 +20,32 @@ export interface AcceptNativeMaskCandidateInput {
   candidate: PendingMaskCandidate;
   className: string;
   target: AiMaskAcceptTarget;
+}
+
+export function nativeMaskAcceptance(
+  { candidate, className, target }: AcceptNativeMaskCandidateInput,
+  videoSegmentId?: string | null,
+): AiMaskAcceptRequest {
+  return {
+    idempotency_key: candidate.idempotencyKey,
+    candidate: {
+      candidate: {
+        type: "mask",
+        value: { rle: candidate.rle, masklabels: [className] },
+        score: candidate.score,
+        candidate_id: candidate.candidateId,
+      },
+      candidate_index: candidate.candidateIndex,
+      prompt_revision: candidate.promptRevision,
+      receipt: candidate.receipt,
+    },
+    class_name: className,
+    video_segment_id: videoSegmentId ?? null,
+    target,
+    prompt_summary: candidate.promptSummary,
+    routing: candidate.routing,
+    inference: candidate.inference,
+  };
 }
 
 export function useAcceptNativeMaskCandidate(args: {
@@ -50,26 +81,10 @@ export function useAcceptNativeMaskCandidate(args: {
         return undefined;
       inFlightRef.current.add(candidate.idempotencyKey);
       try {
-        const accepted = await aiMasksApi.accept(taskId, {
-          idempotency_key: candidate.idempotencyKey,
-          candidate: {
-            candidate: {
-              type: "mask",
-              value: { rle: candidate.rle, masklabels: [className] },
-              score: candidate.score,
-              candidate_id: candidate.candidateId,
-            },
-            candidate_index: candidate.candidateIndex,
-            prompt_revision: candidate.promptRevision,
-            receipt: candidate.receipt,
-          },
-          class_name: className,
-          video_segment_id: videoSegmentId ?? null,
-          target,
-          prompt_summary: candidate.promptSummary,
-          routing: candidate.routing,
-          inference: candidate.inference,
-        });
+        const accepted = await aiMasksApi.accept(
+          taskId,
+          nativeMaskAcceptance({ candidate, className, target }, videoSegmentId),
+        );
         if (!isCurrentOwner()) return undefined;
         queryClient.setQueryData<AnnotationResponse[]>(
           annotationQueryKey ?? ["annotations", taskId],

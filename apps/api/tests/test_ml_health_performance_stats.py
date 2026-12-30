@@ -5,7 +5,7 @@ from types import MappingProxyType, SimpleNamespace
 import uuid
 
 import pytest
-from yoao_inference_contract.backend_control import BackendStatsSnapshot
+from yoao.contracts.inference.backend_control import BackendStatsSnapshot
 
 from app.services.ml_stats_snapshot import stats_node_index, stats_payload
 from app.workers import ml_health

@@ -15,7 +15,7 @@ from app.config import settings
 from app.core.master_key import internal_capability_token
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.plugin_deploy_operations import PluginDeployJobStore
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginManifest,
     PluginResourceBinding,
     PreparePluginInstallation,

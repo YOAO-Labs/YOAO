@@ -7,7 +7,7 @@ from app.services import training_write_accounting as write_accounting
 from contextlib import nullcontext
 from app.services import storage_access
 
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 
 import asyncio
 import copy
@@ -67,7 +67,7 @@ def engine_for(value):
 
 async def frozen_mask_truth(project_id, version, member, source, classes, *, db):
     from app.services import sample_evaluation_masks as masks
-    from yoao_training_contract.dataset import segmentation_labels
+    from yoao.contracts.training.dataset import segmentation_labels
 
     result = []
     if version.manifest.get("schema") == 4:

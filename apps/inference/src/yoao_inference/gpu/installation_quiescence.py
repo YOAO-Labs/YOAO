@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
-from yoao_protocol_v2.lifecycle import AdmissionScope, AdmissionTokenClaims
+from yoao.contracts.protocol_v2.lifecycle import AdmissionScope, AdmissionTokenClaims
 from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
 from yoao_inference.gpu.contracts import (
     GPUArbiterDispatchError,
@@ -16,7 +16,7 @@ from yoao_inference.gpu.contracts import (
 )
 from yoao_inference.gpu.ledger import GPUArbiterStoreError
 from yoao_inference.gpu.ledger.installation_domain import ensure_installation_domain
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPUAuthorityUnavailable,
     GPUInstallationControlRequest,
     GPUInstallationOfflineTerminateReply,

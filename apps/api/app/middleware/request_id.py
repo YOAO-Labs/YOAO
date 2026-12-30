@@ -4,11 +4,9 @@ import time
 import uuid
 from contextvars import ContextVar
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.routing import Match
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.observability.metrics import (
     HTTP_REQUEST_DURATION_SECONDS,
@@ -22,18 +20,18 @@ HEADER_NAME = "X-Request-ID"
 _METRIC_PREFIX = "/api/"
 
 
-def _metric_route_path(request: Request) -> str:
+def _metric_route_path_from_scope(scope: Scope) -> str:
     """Return a bounded route template, never a UUID-bearing request path."""
-    route = request.scope.get("route")
+    route = scope.get("route")
     template = getattr(route, "path_format", None) or getattr(route, "path", None)
     if isinstance(template, str) and template.startswith(_METRIC_PREFIX):
         return template
 
     partial_template: str | None = None
-    app = request.scope.get("app")
+    app = scope.get("app")
     routes = getattr(getattr(app, "router", None), "routes", ())
     for candidate in routes:
-        match, _ = candidate.matches(request.scope)
+        match, _ = candidate.matches(scope)
         candidate_template = getattr(candidate, "path_format", None) or getattr(
             candidate, "path", None
         )
@@ -50,35 +48,52 @@ def _metric_route_path(request: Request) -> str:
     return "/api/unmatched"
 
 
-class RequestIDMiddleware(BaseHTTPMiddleware):
+def _metric_route_path(request) -> str:
+    """Compatibility wrapper accepting a Starlette Request."""
+    return _metric_route_path_from_scope(request.scope)
+
+
+class RequestIDMiddleware:
     """
     1. 生成/透传 X-Request-ID → ContextVar，审计日志用
     2. 记录 Prometheus HTTP 计数 + 延迟（仅 /api/ 路径）
     """
 
     def __init__(self, app: ASGIApp) -> None:
-        super().__init__(app)
+        self.app = app
 
-    async def dispatch(self, request: Request, call_next) -> Response:
-        rid = request.headers.get(HEADER_NAME) or uuid.uuid4().hex
-        request_id_var.set(rid)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
 
+        rid = Headers(scope=scope).get(HEADER_NAME) or uuid.uuid4().hex
+        token = request_id_var.set(rid)
+        status_code = 500
         start = time.monotonic()
-        response: Response = await call_next(request)
-        elapsed = time.monotonic() - start
 
-        response.headers[HEADER_NAME] = rid
+        async def send_with_request_id(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 500))
+                headers = MutableHeaders(scope=message)
+                headers[HEADER_NAME] = rid
+            await send(message)
 
-        if request.url.path.startswith(_METRIC_PREFIX):
-            path = _metric_route_path(request)
-            HTTP_REQUESTS_TOTAL.labels(
-                method=request.method,
-                path=path,
-                status_code=str(response.status_code),
-            ).inc()
-            HTTP_REQUEST_DURATION_SECONDS.labels(
-                method=request.method,
-                path=path,
-            ).observe(elapsed)
-
-        return response
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            elapsed = time.monotonic() - start
+            path_raw = str(scope.get("path") or "")
+            if path_raw.startswith(_METRIC_PREFIX):
+                path = _metric_route_path_from_scope(scope)
+                HTTP_REQUESTS_TOTAL.labels(
+                    method=str(scope.get("method") or "GET"),
+                    path=path,
+                    status_code=str(status_code),
+                ).inc()
+                HTTP_REQUEST_DURATION_SECONDS.labels(
+                    method=str(scope.get("method") or "GET"),
+                    path=path,
+                ).observe(elapsed)
+            request_id_var.reset(token)

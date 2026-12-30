@@ -35,6 +35,13 @@ type Tree = (
   | { group: WorkspaceGroup; size: number }
   | { axis: Axis; children: Tree[]; size: number }
 ) & { visible?: boolean };
+type SuspendedPluginPanel = {
+  placement: PanelReturn;
+  active: boolean;
+  replacementTab?: string;
+  collapsed: boolean;
+};
+const PLUGIN_PANEL = "plugin-panel";
 const opposite = (axis: Axis): Axis => (axis === "HORIZONTAL" ? "VERTICAL" : "HORIZONTAL");
 
 function treeFromNode(node: WorkspaceNode, axis: Axis, includeHidden = false): Tree | null {
@@ -111,6 +118,10 @@ function groupsIn(node: WorkspaceNode): WorkspaceGroup[] {
 function findNode(node: WorkspaceNode, id: string): WorkspaceNode | undefined {
   if (node.type === "leaf") return node.data.id === id ? node : undefined;
   return node.data.map((child) => findNode(child, id)).find(Boolean);
+}
+function findCanvasPath(node: WorkspaceNode, path: number[] = []): number[] | undefined {
+  if (node.type === "leaf") return node.data.id === "canvas" ? path : undefined;
+  return node.data.map((child, index) => findCanvasPath(child, [...path, index])).find(Boolean);
 }
 function takeCanvas(tree: Tree): { canvas: Tree | null; rest: Tree | null } {
   if ("group" in tree)
@@ -224,6 +235,7 @@ export interface WorkbenchLayoutExecutor {
   reassertReservedGroups(): void;
   syncConstraints(): void;
   capture(): WorkspaceSnapshot;
+  setPluginPanelAvailable(available: boolean): void;
   restore(snapshot: WorkspaceSnapshot): void;
   recover(snapshot: WorkspaceSnapshot): void;
   setReturns(returns: WorkspaceSnapshot["returns"], sourceSnapshot?: WorkspaceSnapshot): void;
@@ -285,6 +297,9 @@ export function createWorkbenchLayoutExecutor(
   let compactCameraIntent: "shown" | "hidden" | undefined;
   const requestedDockSizes = new Map<string, WorkspaceBounds>();
   let desktop: WorkspaceSnapshot | null = null;
+  let pluginPanelAvailable = true;
+  let suspendedPlugin: SuspendedPluginPanel | null = null;
+  let compactPluginOpen = false;
   let restoreMaximizedSizes: ReturnType<typeof rememberGridSizes> | undefined;
   const pendingShows = new Set<SidePanelId>();
   const constraints = new WeakMap<object, string>();
@@ -482,14 +497,7 @@ export function createWorkbenchLayoutExecutor(
     }
     if (hiddenSizes.size) restoreHiddenExtents(layout.grid.root, layout.grid.orientation);
     if (layout.grid.maximizedNode) {
-      const findCanvas = (
-        node: typeof layout.grid.root,
-        path: number[] = [],
-      ): number[] | undefined => {
-        if (node.type === "leaf") return node.data.id === "canvas" ? path : undefined;
-        return node.data.map((child, index) => findCanvas(child, [...path, index])).find(Boolean);
-      };
-      const location = findCanvas(layout.grid.root);
+      const location = findCanvasPath(layout.grid.root);
       if (location) layout.grid.maximizedNode.location = location;
     }
     if (layout.activeGroup && !getGroup(layout.activeGroup)?.api.isVisible)
@@ -499,7 +507,7 @@ export function createWorkbenchLayoutExecutor(
       bounds,
     );
   }
-  function remember(id: SidePanelId, saveDock = id === "camera-view") {
+  function getPanelReturn(id: SidePanelId, saveDock: boolean): PanelReturn | undefined {
     const item = panel(id),
       group = item.group;
     if (["parking", "compact-overlay"].includes(group.id)) return;
@@ -566,7 +574,11 @@ export function createWorkbenchLayoutExecutor(
         );
       }
     }
-    returns[id] = entry;
+    return entry;
+  }
+  function remember(id: SidePanelId, saveDock = id === "camera-view") {
+    const entry = getPanelReturn(id, saveDock);
+    if (entry) returns[id] = entry;
   }
   function hide(id: PanelId) {
     if (id === "canvas") return;
@@ -574,8 +586,10 @@ export function createWorkbenchLayoutExecutor(
       cameraIntent = "hidden";
       if (desktop) compactCameraIntent = cameraIntent;
     }
-    if (desktop) pendingShows.delete(id);
-    else remember(id);
+    if (desktop) {
+      pendingShows.delete(id);
+      if (id === PLUGIN_PANEL) compactPluginOpen = false;
+    } else remember(id);
     move(id, ensureParking());
     ensureParking();
     canvas().api.setActive();
@@ -583,7 +597,10 @@ export function createWorkbenchLayoutExecutor(
   }
   function defaultGroup(id: SidePanelId) {
     if (
-      (id === "ai-task" || id === "video-chapters" || id === "track-workbench") &&
+      (id === "ai-task" ||
+        id === "video-chapters" ||
+        id === "track-workbench" ||
+        id === "plugin-panel") &&
       panel("inspector").group.id !== "parking"
     )
       return panel("inspector").group;
@@ -627,6 +644,7 @@ export function createWorkbenchLayoutExecutor(
       });
   }
   function compactShow(id: SidePanelId) {
+    compactPluginOpen = false;
     for (const other of PANEL_IDS)
       if (other !== "canvas" && other !== id && panel(other).group.id !== "parking")
         move(other, ensureParking());
@@ -872,11 +890,12 @@ export function createWorkbenchLayoutExecutor(
     cameraPresentation = snapshot.cameraPresentation;
     cameraIntent = snapshot.visibilityIntent["camera-view"];
   }
-  function restoreDock(panelId: SidePanelId, saved: PanelReturn) {
-    const dock = saved.dock!;
-    let groupId = saved.group;
-    for (let index = 0; getGroup(groupId); index++) groupId = `${panelId}-return-${index}`;
-    const snapshot = rawSnapshot();
+  function insertDock(
+    snapshot: WorkspaceSnapshot,
+    group: WorkspaceGroup,
+    dock: NonNullable<PanelReturn["dock"]>,
+    projected?: { collapsed: boolean },
+  ) {
     const tree = treeFromNode(snapshot.layout.grid.root, snapshot.layout.grid.orientation, true)!;
     const members = (node: Tree): PanelId[] =>
       "group" in node ? node.group.views : node.children.flatMap(members);
@@ -885,38 +904,39 @@ export function createWorkbenchLayoutExecutor(
     if (!anchors.length) anchors.push("canvas");
     const axis: Axis =
       dock.direction === "left" || dock.direction === "right" ? "HORIZONTAL" : "VERTICAL";
-    const insert = (node: Tree): Tree => {
+    const insert = (node: Tree, box: WorkspaceBounds, parentAxis?: Axis): Tree => {
       if ("children" in node) {
         const childIndex = node.children.findIndex((child) =>
           anchors.every((id) => members(child).includes(id)),
         );
         if (childIndex !== -1) {
-          node.children[childIndex] = insert(node.children[childIndex]);
+          const child = node.children[childIndex];
+          const dimension = node.axis === "HORIZONTAL" ? "width" : "height";
+          node.children[childIndex] = insert(child, { ...box, [dimension]: child.size }, node.axis);
           return node;
         }
       }
-      const size = axis === "HORIZONTAL" ? dock.width : dock.height;
-      const extent = axis === "HORIZONTAL" ? getBounds().width : getBounds().height;
+      const dimension = axis === "HORIZONTAL" ? "width" : "height";
+      const size = dock[dimension];
+      const extent = (projected ? box : getBounds())[dimension];
+      const sameSplit = projected && parentAxis === axis;
       const restored: Tree = {
-        group: { id: groupId, views: [panelId], activeView: panelId },
+        group,
         size,
+        ...(projected?.collapsed ? { visible: false } : {}),
       };
-      const target = { ...node, size: Math.max(1, extent - size) };
+      const target = sameSplit ? node : { ...node, size: Math.max(1, extent - size) };
       return {
         axis,
-        size: node.size,
+        size: sameSplit ? node.size + size : node.size,
         children:
           dock.direction === "left" || dock.direction === "above"
             ? [restored, target]
             : [target, restored],
       };
     };
-    const root = normalizeTree(insert(tree));
-    const parking = structuredClone(findNode(snapshot.layout.grid.root, "parking")!);
-    if (parking.type === "leaf") {
-      parking.data.views = parking.data.views.filter((id) => id !== panelId);
-      if (parking.data.activeView === panelId) parking.data.activeView = parking.data.views[0];
-    }
+    const root = normalizeTree(insert(tree, snapshot.layout.grid));
+    const parking = findNode(snapshot.layout.grid.root, "parking")!;
     const node = nodeFromTree(root);
     if (node.type !== "branch" || !("axis" in root))
       throw new Error("Panel dock requires a branch");
@@ -924,6 +944,22 @@ export function createWorkbenchLayoutExecutor(
     snapshot.layout.grid.root = node;
     snapshot.layout.grid.orientation =
       root.axis as WorkspaceSnapshot["layout"]["grid"]["orientation"];
+  }
+  function removeParkedPanel(snapshot: WorkspaceSnapshot, panelId: SidePanelId) {
+    const parking = findNode(snapshot.layout.grid.root, "parking");
+    if (parking?.type !== "leaf") return;
+    const index = parking.data.views.indexOf(panelId);
+    if (index !== -1) parking.data.views.splice(index, 1);
+    if (parking.data.activeView === panelId) parking.data.activeView = parking.data.views[0];
+  }
+  function restoreDock(panelId: SidePanelId, saved: PanelReturn) {
+    const dock = saved.dock!;
+    let groupId = saved.group;
+    for (let index = 0; getGroup(groupId); index++) groupId = `${panelId}-return-${index}`;
+    const snapshot = rawSnapshot();
+    removeParkedPanel(snapshot, panelId);
+    insertDock(snapshot, { id: groupId, views: [panelId], activeView: panelId }, dock);
+    const parking = findNode(snapshot.layout.grid.root, "parking")!;
     const revealIds = new Set<string>([groupId]);
     for (const side of ["left", "right"] as const) {
       const ids = sideGroups(snapshot, side);
@@ -959,6 +995,71 @@ export function createWorkbenchLayoutExecutor(
     replay(snapshot);
     requestedDockSizes.set(groupId, { width: dock.width, height: dock.height });
   }
+  function suspendPluginPanel() {
+    if (pluginPanelAvailable || desktop) return;
+    const item = api.getPanel(PLUGIN_PANEL);
+    if (!item || item.group.id === "parking") return;
+
+    stable(
+      () => {
+        const group = item.group;
+        const placement = getPanelReturn(PLUGIN_PANEL, true)!;
+        const active = group.activePanel?.id === PLUGIN_PANEL;
+        const collapsed = !group.api.isVisible;
+        move(PLUGIN_PANEL, ensureParking());
+        suspendedPlugin = {
+          placement,
+          active,
+          replacementTab: getGroup(group.id)?.activePanel?.id,
+          collapsed,
+        };
+      },
+      undefined,
+      true,
+    );
+  }
+
+  function capture(bounds = getBounds()): WorkspaceSnapshot {
+    if (desktop) return structuredClone(desktop);
+    const snapshot = rawSnapshot(bounds);
+    if (!suspendedPlugin) return snapshot;
+
+    const { placement, active, replacementTab, collapsed } = suspendedPlugin;
+    const layout = snapshot.layout;
+    const docked = findNode(layout.grid.root, placement.group);
+    const floating = layout.floatingGroups?.find((entry) => entry.data?.id === placement.group);
+    const target =
+      docked?.type === "leaf" ? docked.data : (floating?.data as WorkspaceGroup | undefined);
+    removeParkedPanel(snapshot, PLUGIN_PANEL);
+    if (target) {
+      target.views.splice(placement.index, 0, PLUGIN_PANEL);
+      if (!target.activeView || (active && target.activeView === replacementTab)) {
+        target.activeView = PLUGIN_PANEL;
+      }
+    } else {
+      const group: WorkspaceGroup = {
+        id: placement.group,
+        views: [PLUGIN_PANEL],
+        activeView: PLUGIN_PANEL,
+      };
+      if (placement.position) {
+        (layout.floatingGroups ??= []).push({ data: group, position: placement.position });
+      } else {
+        insertDock(snapshot, group, placement.dock!, { collapsed });
+        if (layout.grid.maximizedNode) {
+          layout.grid.maximizedNode.location = findCanvasPath(layout.grid.root)!;
+        }
+      }
+    }
+    return sanitizeWorkspaceSnapshot(snapshot, bounds);
+  }
+
+  function restore(snapshot: WorkspaceSnapshot) {
+    suspendedPlugin = null;
+    replay(snapshot);
+    suspendPluginPanel();
+  }
+
   function changeCameraPresentation(mode: CameraPresentation) {
     if (desktop) return;
     if (mode === "floating") {
@@ -1164,20 +1265,34 @@ export function createWorkbenchLayoutExecutor(
       if (parking && parking.api.location.type === "grid") parking.api.setVisible(false);
     },
     syncConstraints,
-    capture() {
-      if (desktop) return structuredClone(desktop);
-      return rawSnapshot();
+    capture,
+    setPluginPanelAvailable(available) {
+      pluginPanelAvailable = available;
+      if (desktop) {
+        if (!available && api.getPanel(PLUGIN_PANEL)?.group.id === "compact-overlay") {
+          move(PLUGIN_PANEL, ensureParking());
+          compactPluginOpen = true;
+        } else if (available && compactPluginOpen) {
+          compactShow(PLUGIN_PANEL);
+        }
+      } else if (!available) {
+        suspendPluginPanel();
+      } else if (suspendedPlugin) {
+        restore(capture());
+      }
     },
     restore(snapshot) {
       if (desktop) throw new Error("Desktop restore is disabled in compact mode");
-      replay(snapshot);
+      restore(snapshot);
     },
     recover(snapshot) {
       desktop = null;
+      compactPluginOpen = false;
       pendingShows.clear();
-      replay(snapshot);
+      restore(snapshot);
     },
     setReturns(value, sourceSnapshot) {
+      suspendedPlugin = null;
       returns = structuredClone(value);
       hiddenSizes.clear();
       hiddenSizes = gridSizes(sourceSnapshot ?? rawSnapshot());
@@ -1206,8 +1321,8 @@ export function createWorkbenchLayoutExecutor(
     redock: (id) => stable(() => redock(id), id),
     moveCanvas(position) {
       if (desktop) return;
-      const next = placeCanvas(rawSnapshot(), position, getBounds());
-      replay(next);
+      const next = placeCanvas(capture(), position, getBounds());
+      restore(next);
     },
     toggleCanvasMaximized() {
       if (desktop) return;
@@ -1231,6 +1346,12 @@ export function createWorkbenchLayoutExecutor(
       exitCanvasMaximized();
       const groups = sideGroups(rawSnapshot(), side).map((id) => getGroup(id)!);
       const expand = !groups.some((group) => group.api.isVisible);
+      if (
+        suspendedPlugin &&
+        sideGroups(capture(), side).includes(suspendedPlugin.placement.group)
+      ) {
+        suspendedPlugin.collapsed = !expand;
+      }
       const restoreSizes = rememberGridSizes();
       for (const group of groups)
         if (group.api.isVisible)
@@ -1247,12 +1368,14 @@ export function createWorkbenchLayoutExecutor(
         if (api.hasMaximizedGroup()) exitCanvasMaximized();
         else maximizeCanvas();
       } else {
-        replay(createWorkspacePreset(preset, getBounds()));
+        restore(createWorkspacePreset(preset, getBounds()));
       }
     },
     enterCompact() {
       if (desktop) return;
-      desktop = rawSnapshot({ width: api.width, height: api.height });
+      desktop = capture({ width: api.width, height: api.height });
+      suspendedPlugin = null;
+      compactPluginOpen = false;
       pendingShows.clear();
       compactCameraIntent = undefined;
       exitCanvasMaximized();
@@ -1276,6 +1399,8 @@ export function createWorkbenchLayoutExecutor(
         stable(() => (cameraChange === "shown" ? show("camera-view") : hide("camera-view")));
       }
       compactCameraIntent = undefined;
+      compactPluginOpen = false;
+      suspendPluginPanel();
       return changed;
     },
     resizeCompact() {

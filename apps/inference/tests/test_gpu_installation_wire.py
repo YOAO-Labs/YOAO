@@ -9,7 +9,7 @@ import pytest
 from yoao_inference.gpu.client import GPUAuthorityHTTPClient
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError, GPUArbiterErrorCode
 from yoao_inference.pipeline_server import PipelineHttpServer
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.gpu import (
     GPU_ADMIN_INSTALLATION_ACTIVATE_PATH,
     GPU_ADMIN_INSTALLATION_QUIESCE_PATH,
     GPUInstallationActivationReply,
@@ -343,7 +343,7 @@ async def test_uv_venv_activation_identity_compares_frozen_tuple_entrypoint_with
     from types import SimpleNamespace
     import uuid
     from yoao_inference.gpu.installation_activation import activate_gpu_installation
-    from yoao_inference_contract.execution import freeze_json
+    from yoao.contracts.inference.execution import freeze_json
 
     inst_id = uuid.uuid4()
     proc_identity = GPUProcessLaunchIdentity(
@@ -425,7 +425,7 @@ async def test_uv_venv_activation_identity_compares_frozen_tuple_entrypoint_with
 @pytest.mark.asyncio
 async def test_offline_terminate_wire_route_and_unloaded_false_contract():
     from pydantic import ValidationError
-    from yoao_inference_contract.gpu import (
+    from yoao.contracts.inference.gpu import (
         GPU_ADMIN_INSTALLATION_OFFLINE_TERMINATE_PATH,
         GPUInstallationOfflineTerminateReply,
         GPUInstallationOfflineTerminateRequest,

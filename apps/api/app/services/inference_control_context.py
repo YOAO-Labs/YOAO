@@ -6,8 +6,8 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from yoao_inference_contract.backend_control_client import BackendControlHttpClient
-from yoao_inference_contract.backend_endpoint import BackendEndpointBinding
+from yoao.contracts.inference.backend_control_client import BackendControlHttpClient
+from yoao.contracts.inference.backend_endpoint import BackendEndpointBinding
 from app.modules.workspace.config import secret_source
 
 from app.config import settings
@@ -23,6 +23,7 @@ _READ_OPERATIONS = frozenset(
         "managed_evaluation_profile",
         "managed_evaluation_receipt",
         "versions",
+        "plugin_ui_rpc",
     }
 )
 _CONTROL_OPERATIONS = frozenset({"unload", "reload", "terminal_drain"})

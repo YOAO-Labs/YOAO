@@ -1000,7 +1000,7 @@ def build_manual_install_plan(
             }
         )
         if uv_icon_rel:
-            from yoao_inference_contract.plugin import validate_plugin_icon_path
+            from yoao.contracts.inference.plugin import validate_plugin_icon_path
 
             validated_icon_rel = validate_plugin_icon_path(uv_icon_rel)
             if validated_icon_rel:

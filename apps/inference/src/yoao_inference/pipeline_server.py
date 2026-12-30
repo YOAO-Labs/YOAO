@@ -6,12 +6,13 @@ import asyncio
 import hmac
 import json
 import math
+import socket
 from typing import Any
 from dataclasses import replace
 
 from pydantic import ValidationError
 
-from yoao_inference_contract.probe import (
+from yoao.contracts.inference.probe import (
     BACKEND_PROBE_REQUEST_MAX_BYTES,
     BACKEND_PROBE_REPLY_MAX_BYTES,
     BackendProbeInvalidRequest,
@@ -20,7 +21,7 @@ from yoao_inference_contract.probe import (
     decode_backend_probe_reply,
     decode_backend_probe_request,
 )
-from yoao_inference_contract.health_observation import (
+from yoao.contracts.inference.health_observation import (
     HEALTH_OBSERVATION_REPLY_MAX_BYTES,
     HEALTH_OBSERVATION_REQUEST_MAX_BYTES,
     BackendHealthObservationInvalidRequest,
@@ -29,7 +30,7 @@ from yoao_inference_contract.health_observation import (
     decode_health_observation_request,
     health_observation_reply_bytes,
 )
-from yoao_inference_contract.routing import (
+from yoao.contracts.inference.routing import (
     ROUTING_REPLY_MAX_BYTES,
     ROUTING_REQUEST_MAX_BYTES,
     RoutingUnavailable,
@@ -45,7 +46,7 @@ from yoao_inference_contract.routing import (
     decode_routing_quiescence_result,
     routing_quiescence_result_bytes,
 )
-from yoao_inference_contract.scope_retirement import (
+from yoao.contracts.inference.scope_retirement import (
     SCOPE_RETIREMENT_REPLY_MAX_BYTES,
     SCOPE_RETIREMENT_REQUEST_MAX_BYTES,
     ScopeRetirementUnavailable,
@@ -53,7 +54,7 @@ from yoao_inference_contract.scope_retirement import (
     decode_scope_retirement_result,
     scope_retirement_result_bytes,
 )
-from yoao_inference_contract.video_execution import (
+from yoao.contracts.inference.video_execution import (
     VIDEO_EXECUTION_STATUS_PATH,
     VIDEO_EXECUTION_STATUS_REPLY_MAX_BYTES,
     VIDEO_EXECUTION_STATUS_REQUEST_MAX_BYTES,
@@ -62,20 +63,19 @@ from yoao_inference_contract.video_execution import (
     decode_video_execution_status_result,
     video_execution_status_result_bytes,
 )
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ModelExecutionError,
     decode_model_operation_request,
     model_execution_failure_bytes,
     model_operation_result_bytes,
 )
-from yoao_inference_contract.execution_client import MODEL_EXECUTION_PATH
-from yoao_inference_contract.backend_control import (
+from yoao.contracts.inference.execution_client import MODEL_EXECUTION_PATH
+from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_REQUEST_MAX_BYTES,
     BACKEND_CONTROL_REPLY_MAX_BYTES,
     decode_backend_control_request,
-    decode_backend_control_reply,
 )
-from yoao_inference_contract import gpu as gpu_contract
+from yoao.contracts.inference import gpu as gpu_contract
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 
 from .pipeline_contract import (
@@ -286,12 +286,19 @@ class PipelineHttpServer:
         self._server = None
         self._draining = False
         self._handlers: set[asyncio.Task] = set()
+        self._idle_writers: set[asyncio.StreamWriter] = set()
         self._close_task: asyncio.Task | None = None
         self._lifecycle_lock = asyncio.Lock()
 
     def _accept(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
         task = asyncio.create_task(self._handle(reader, writer))
         self._handlers.add(task)
         task.add_done_callback(self._handlers.discard)
@@ -333,6 +340,11 @@ class PipelineHttpServer:
             if server is not None:
                 server.close()
                 await server.wait_closed()
+        for writer in tuple(self._idle_writers):
+            try:
+                writer.close()
+            except Exception:
+                pass
         await asyncio.sleep(0)
         while self._handlers:
             batch = tuple(self._handlers)
@@ -342,71 +354,105 @@ class PipelineHttpServer:
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        if self._draining:
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except (ConnectionError, OSError):
-                pass
-            return
-        if not self._reserve_request():
-            try:
-                await self._write_json(
-                    writer, 503, {"detail": "Inference pipeline owner busy"}
-                )
-            finally:
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except (ConnectionError, OSError):
-                    pass
-            return
         try:
-            path = ""
-            try:
-                method, path, headers, body = await self._read_request(reader)
-                status, response_body = await self._dispatch(
-                    method, path, headers, body
-                )
-            except _BadRequest:
-                status, response_body = (
-                    400,
-                    _json_bytes({"detail": "Invalid HTTP request"}),
-                )
-            except _PayloadTooLarge:
-                status, response_body = (
-                    413,
-                    _json_bytes({"detail": "Request body too large"}),
-                )
-            except _UnauthorizedRequest:
-                status, response_body = (
-                    401,
-                    _json_bytes({"detail": "Unauthorized"}),
-                )
-            except PipelineInvalidRequest:
-                status, response_body = (
-                    400,
-                    _json_bytes({"detail": "Invalid Inference pipeline request"}),
-                )
-            except PipelineUnavailable:
-                status, response_body = (
-                    503,
-                    _json_bytes({"detail": "Inference pipeline owner unavailable"}),
-                )
-            except Exception:
-                status, response_body = (
-                    500,
-                    _json_bytes({"detail": "Internal Server Error"}),
-                )
-            response_limit = self._response_limit(path)
-            if response_limit is not None and len(response_body) > response_limit:
-                status, response_body = (
-                    503,
-                    _json_bytes({"detail": "Inference pipeline owner unavailable"}),
-                )
-            await self._write_bytes(writer, status, response_body)
+            first_request = True
+            while not self._draining and not writer.is_closing():
+                if not first_request:
+                    self._idle_writers.add(writer)
+                    try:
+                        async with asyncio.timeout(5.0):
+                            next_line = await reader.readline()
+                    except (asyncio.TimeoutError, ConnectionError, OSError):
+                        break
+                    finally:
+                        self._idle_writers.discard(writer)
+                    if not next_line or self._draining:
+                        break
+                    prefetched_line: bytes | None = next_line
+                else:
+                    prefetched_line = None
+                    first_request = False
+
+                if not self._reserve_request():
+                    await self._write_json(
+                        writer, 503, {"detail": "Inference pipeline owner busy"}
+                    )
+                    break
+
+                keep_alive = False
+                try:
+                    path = ""
+                    try:
+                        method, path, headers, body = await self._read_request(
+                            reader, first_line=prefetched_line
+                        )
+                        conn_hdr = headers.get("connection", "").lower()
+                        keep_alive = conn_hdr == "keep-alive" and not self._draining
+                        status, response_body = await self._dispatch(
+                            method, path, headers, body
+                        )
+                    except _BadRequest:
+                        keep_alive = False
+                        status, response_body = (
+                            400,
+                            _json_bytes({"detail": "Invalid HTTP request"}),
+                        )
+                    except _PayloadTooLarge:
+                        keep_alive = False
+                        status, response_body = (
+                            413,
+                            _json_bytes({"detail": "Request body too large"}),
+                        )
+                    except _UnauthorizedRequest:
+                        keep_alive = False
+                        status, response_body = (
+                            401,
+                            _json_bytes({"detail": "Unauthorized"}),
+                        )
+                    except PipelineInvalidRequest:
+                        keep_alive = False
+                        status, response_body = (
+                            400,
+                            _json_bytes(
+                                {"detail": "Invalid Inference pipeline request"}
+                            ),
+                        )
+                    except PipelineUnavailable:
+                        keep_alive = False
+                        status, response_body = (
+                            503,
+                            _json_bytes(
+                                {"detail": "Inference pipeline owner unavailable"}
+                            ),
+                        )
+                    except Exception:
+                        keep_alive = False
+                        status, response_body = (
+                            500,
+                            _json_bytes({"detail": "Internal Server Error"}),
+                        )
+                    response_limit = self._response_limit(path)
+                    if (
+                        response_limit is not None
+                        and len(response_body) > response_limit
+                    ):
+                        keep_alive = False
+                        status, response_body = (
+                            503,
+                            _json_bytes(
+                                {"detail": "Inference pipeline owner unavailable"}
+                            ),
+                        )
+                    keep_alive = keep_alive and status == 200 and not self._draining
+                    await self._write_bytes(
+                        writer, status, response_body, keep_alive=keep_alive
+                    )
+                finally:
+                    self._active -= 1
+                if not keep_alive or writer.is_closing():
+                    break
         finally:
-            self._active -= 1
+            self._idle_writers.discard(writer)
             writer.close()
             try:
                 await writer.wait_closed()
@@ -429,47 +475,69 @@ class PipelineHttpServer:
             raise _BadRequest()
         return value
 
-    async def _read_request(self, reader: asyncio.StreamReader):
-        request_line = await self._read_line(reader)
-        if not request_line.endswith(b"\r\n"):
-            raise _BadRequest()
-        parts = request_line[:-2].split(b" ")
-        if len(parts) != 3:
-            raise _BadRequest()
+    async def _read_request(
+        self,
+        reader: asyncio.StreamReader,
+        *,
+        first_line: bytes | None = None,
+    ):
         try:
-            method = parts[0].decode("ascii")
-            target = parts[1].decode("ascii")
-            version = parts[2].decode("ascii")
-        except UnicodeError:
-            raise _BadRequest() from None
-        if version != "HTTP/1.1" or not target.startswith("/"):
-            raise _BadRequest()
-        request_limit = self._request_limit(target)
+            async with asyncio.timeout(self.read_timeout_seconds):
+                request_line = (
+                    first_line if first_line is not None else await reader.readline()
+                )
+                if (
+                    not request_line
+                    or len(request_line) > _MAX_HEADER_BYTES
+                    or not request_line.endswith(b"\r\n")
+                ):
+                    raise _BadRequest()
+                parts = request_line[:-2].split(b" ")
+                if len(parts) != 3:
+                    raise _BadRequest()
+                try:
+                    method = parts[0].decode("ascii")
+                    target = parts[1].decode("ascii")
+                    version = parts[2].decode("ascii")
+                except UnicodeError:
+                    raise _BadRequest() from None
+                if version != "HTTP/1.1" or not target.startswith("/"):
+                    raise _BadRequest()
+                request_limit = self._request_limit(target)
 
-        headers: dict[str, str] = {}
-        header_size = len(request_line)
-        while True:
-            line = await self._read_line(reader)
-            header_size += len(line)
-            if header_size > _MAX_HEADER_BYTES:
-                raise _BadRequest()
-            if line == b"\r\n":
-                break
-            if not line.endswith(b"\r\n") or b":" not in line:
-                raise _BadRequest()
-            name, value = line[:-2].split(b":", 1)
-            try:
-                key = name.decode("ascii").strip().lower()
-                text_value = value.decode("latin-1").strip()
-            except UnicodeError:
-                raise _BadRequest() from None
-            if (
-                not key
-                or any(character.isspace() for character in key)
-                or key in headers
-            ):
-                raise _BadRequest()
-            headers[key] = text_value
+                headers: dict[str, str] = {}
+                header_size = len(request_line)
+                while True:
+                    line = await reader.readline()
+                    if not line:
+                        raise _BadRequest()
+                    header_size += len(line)
+                    if header_size > _MAX_HEADER_BYTES:
+                        raise _BadRequest()
+                    if line == b"\r\n":
+                        break
+                    if not line.endswith(b"\r\n") or b":" not in line:
+                        raise _BadRequest()
+                    name, value = line[:-2].split(b":", 1)
+                    try:
+                        key = name.decode("ascii").strip().lower()
+                        text_value = value.decode("latin-1").strip()
+                    except UnicodeError:
+                        raise _BadRequest() from None
+                    if (
+                        not key
+                        or any(character.isspace() for character in key)
+                        or key in headers
+                    ):
+                        raise _BadRequest()
+                    headers[key] = text_value
+        except (
+            asyncio.TimeoutError,
+            asyncio.LimitOverrunError,
+            asyncio.IncompleteReadError,
+            ValueError,
+        ):
+            raise _BadRequest() from None
 
         if "transfer-encoding" in headers:
             raise _BadRequest()
@@ -507,10 +575,11 @@ class PipelineHttpServer:
             if content_type != "application/json":
                 raise _BadRequest()
             try:
-                body = await asyncio.wait_for(
-                    reader.readexactly(content_length),
-                    timeout=None if model_execution else self.read_timeout_seconds,
-                )
+                if model_execution:
+                    body = await reader.readexactly(content_length)
+                else:
+                    async with asyncio.timeout(self.read_timeout_seconds):
+                        body = await reader.readexactly(content_length)
             except (asyncio.TimeoutError, asyncio.IncompleteReadError):
                 raise _BadRequest() from None
         else:
@@ -665,7 +734,9 @@ class PipelineHttpServer:
         except (ValueError, TypeError):
             return 400, _json_bytes({"detail": "Invalid backend control request"})
         reply = await self.backend_control_manager.execute(request)
-        return 200, _model_bytes(decode_backend_control_reply(request, reply))
+        if reply.request_id != request.request_id:
+            return 503, _json_bytes({"detail": "Inference backend control unavailable"})
+        return 200, _model_bytes(reply)
 
     async def _dispatch_gpu(self, path, headers, body: bytes) -> tuple[int, bytes]:
         if self.gpu_manager is None or self.gpu_control_token is None:
@@ -1157,14 +1228,20 @@ class PipelineHttpServer:
         await self._write_bytes(writer, status, _json_bytes(payload))
 
     async def _write_bytes(
-        self, writer: asyncio.StreamWriter, status: int, body: bytes
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        body: bytes,
+        *,
+        keep_alive: bool = False,
     ) -> None:
         reason = _STATUS_TEXT.get(status, "Internal Server Error")
+        connection = "keep-alive" if keep_alive else "close"
         header = (
             f"HTTP/1.1 {status} {reason}\r\n"
             "Content-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\n"
-            "Connection: close\r\n\r\n"
+            f"Connection: {connection}\r\n\r\n"
         ).encode("ascii")
         try:
             writer.write(header + body)

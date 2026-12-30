@@ -18,7 +18,7 @@ from typing import Annotated, Any, Iterator, Literal, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from yoao.errors import SDKError
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     atomic_create_private,
     atomic_write_text,
     check_owner_matches_current_user,

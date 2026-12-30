@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from yoao_inference_contract.os_primitives import lock_fd
+from yoao.contracts.inference.os_primitives import lock_fd
 import hashlib
 import json
 import os
@@ -15,9 +15,9 @@ from typing import Any
 import uuid
 
 import httpx
-from yoao_training_contract.observability import redact_text
-from yoao_training_contract.preview import LIMITS
-from yoao_training_contract.trainer_plugin import (
+from yoao.contracts.training.observability import redact_text
+from yoao.contracts.training.preview import LIMITS
+from yoao.contracts.training.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     PreviewReportV1,
     PreviewSourceV1,

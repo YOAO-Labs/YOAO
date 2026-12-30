@@ -1,4 +1,4 @@
-from yoao_inference_contract.capabilities import CapabilityLimits
+from yoao.contracts.inference.capabilities import CapabilityLimits
 
 from app.config import settings
 

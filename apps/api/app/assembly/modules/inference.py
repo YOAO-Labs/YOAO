@@ -42,6 +42,10 @@ MANIFEST = BuiltinModuleManifest(
             prefix="/ml-capabilities",
             tags=("ml-capabilities",),
         ),
+        RouterMount(
+            module_path="app.api.v1.plugin_ui_rpc",
+            tags=("plugin-ui",),
+        ),
         RouterMount(module_path="app.api.v1.predictions", tags=("predictions",)),
         RouterMount(
             module_path="app.api.v1.admin_plugin_installations",

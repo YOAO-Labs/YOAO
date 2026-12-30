@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from yoao_inference_contract.paths import YoaoPaths
+from yoao.contracts.inference.paths import YoaoPaths
 
 _APP_SERVICES: tuple[str, ...] = (
     "api",

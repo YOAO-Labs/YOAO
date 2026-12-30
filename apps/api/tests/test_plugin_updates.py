@@ -23,6 +23,7 @@ from app.services import plugin_update_service
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.plugin_cutover import CutoverIdentity
 from app.services.plugin_deploy_operations import DeployerConflict, PluginDeployJobStore
+from app.services.plugin_image_resolver import resolve_oci_image_reference
 from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
@@ -31,9 +32,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import text
 from yoao.plugin_artifact_cache import detect_local_target_machine
-from yoao_inference_contract.master_key import generate_master_key
-from yoao_inference_contract.os_primitives import ensure_private_dir
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.master_key import generate_master_key
+from yoao.contracts.inference.os_primitives import ensure_private_dir
+from yoao.contracts.inference.plugin import (
     PluginActivateRequest,
     PluginInstallation,
     PluginInstallationResponse,
@@ -47,7 +48,7 @@ from yoao_inference_contract.plugin import (
     PluginResourceRequirements,
     PreparePluginInstallation,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
     PluginWeightPlan,
@@ -1186,6 +1187,98 @@ def test_runner_recovers_blue_green_retirement_without_repeating_cleanup(
     assert not (runner.state_root / "update-jobs" / f"{job['id']}.json").exists()
 
 
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_runner_reconciles_interrupted_smoke_without_publishing_candidate(
+    tmp_path: Path, rollback_fails: bool
+) -> None:
+    plugins = _InMemoryPluginsApi()
+    cutovers = []
+    runner, store, old, _, image, live = _setup_local_container_runner(
+        tmp_path, plugins_api=plugins, cutover_calls=cutovers
+    )
+    old_id = str(old.installation.installation_id)
+    job = store.reserve(
+        action="update_inference_plugin",
+        payload={
+            "installation_id": old_id,
+            "expected_revision": old.installation.revision,
+            "candidate_image": image,
+            "cutover_strategy": "blue_green",
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(job["id"])
+    candidate_id = None
+
+    def interrupted(iid, previous=None):
+        nonlocal candidate_id
+        assert previous == old_id
+        candidate_id = iid
+        raise SystemExit
+
+    runner._fixed_sample_runner = interrupted
+    with pytest.raises(SystemExit):
+        runner.poll_once()
+    assert candidate_id is not None and candidate_id != old_id
+    assert f"yoao-plugin-{candidate_id}" in live
+    assert plugins.get(candidate_id).installation.status == "active"
+
+    def retest(iid, previous=None):
+        assert iid == old_id and previous is None
+        assert f"yoao-plugin-{candidate_id}" not in live
+        return {"ok": not rollback_fails, "liveness_ok": True, "fixed_sample_ok": True}
+
+    runner._fixed_sample_runner = retest
+    status = {
+        "committed": False,
+        "abandoned": True,
+        "evidence_consistent": True,
+        "cutover_result": None,
+        "candidate_referenced_project_ids": [],
+        "previous_revision": old.installation.revision,
+        "candidate_revision": plugins.get(candidate_id).installation.revision,
+    }
+    disable = plugins.disable
+
+    def lose_first_halt_response(iid, revision):
+        if iid == old_id:
+            raise TimeoutError("halt did not reach the platform")
+        return disable(iid, revision)
+
+    with (
+        patch.object(
+            runner.transport, "get_cutover_status", return_value=status
+        ) as resolve,
+        patch.object(plugins, "disable", side_effect=lose_first_halt_response),
+    ):
+        runner.recover()
+    resolve.assert_called_once_with(
+        previous_installation_id=old_id,
+        candidate_installation_id=candidate_id,
+        job_id=job["id"],
+        abandon=True,
+    )
+    assert cutovers == []
+    assert plugins.get(candidate_id).installation.status == "retired"
+    record = store.read(f"{job['id']}.json")
+    if rollback_fails:
+        assert record["requires_inspection"]
+        runner.recover()
+        outcome = "rollback_failed_halted"
+        assert plugins.get(old_id).installation.status == "disabled"
+    else:
+        outcome = "rolled_back"
+        assert plugins.get(old_id).installation.status == "active"
+    record = store.read(f"{job['id']}.json")
+    assert record["status"] == "failed"
+    assert record["result"]["outcome"] == outcome
+    assert not record["requires_inspection"]
+    assert cutovers == []
+
+
 def test_runner_single_gpu_disable_quiesce_exit_order_and_rollback_plus_halted(
     tmp_path: Path,
 ) -> None:
@@ -2311,6 +2404,8 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                 "tracked_image_ref": "ghcr.io/yoao-labs/rapidocr-cpu:v1",
                 "upstream_version": "1.1.0",
                 "upstream_artifact": art_b,
+                "upstream_ui": None,
+                "upstream_ui_digest": art_b.split("@", 1)[1],
             },
         )
 
@@ -2378,6 +2473,7 @@ def test_http_update_routes_shared_job_lock_confirmations_and_scheduled_auto_app
                         "version": "1.2.0",
                         "models": ["rapidocr-v4"],
                         "permissions": ["inference"],
+                        "ui": None,
                     }
                 ),
             ),
@@ -2722,6 +2818,9 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
         },
     )
 
+    identity = _pending_cutover_job(tmp_path, monkeypatch, old_id, cand_id, 3)
+    from tests.test_plugin_ui_rpc_and_upgrades import _sample_ui, _valid_view
+
     cand_prep = await topo.prepare_plugin_installation(
         PreparePluginInstallation(
             installation_id=cand_id,
@@ -2729,10 +2828,16 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
             url=f"http://127.0.0.1:18302/{cand_id.hex[:6]}",
             auth_token="n" * 40,
             manifest=PluginManifest.model_validate(
-                _container_manifest_dict(version="1.1.0", artifact=art_cand)
+                {
+                    **_container_manifest_dict(version="1.1.0", artifact=art_cand),
+                    "ui": _sample_ui(),
+                }
             ),
             resource=cpu_res,
         )
+    )
+    assert await identity.change_candidate(
+        db_session, "reserve", cand_prep.installation.revision
     )
     cand_launch = PluginLaunchReceipt(
         installation_id=cand_id,
@@ -2774,7 +2879,6 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
     new_pool_row.capability_snapshot = {"models": ["rapidocr-v4"]}
     await db_session.flush()
     await topo.patch_pool(old_pool.id, {"enabled": True})
-    await topo.patch_pool(new_pool.id, {"enabled": True})
     await topo.set_project_pool_enablement(
         project.id,
         old_pool.id,
@@ -2784,8 +2888,34 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
     project.ml_backend_pool_id = old_pool.id
     await db_session.flush()
 
+    from app.config import settings
+    from app.services.ml_backend import MLBackendService
+    from app.services.ml_routing.authority import RoutingAuthority
+    from app.services.plugin_rpc_proxy import list_project_plugin_ui_panels
+
+    monkeypatch.setattr(settings, "yoao_edition", "personal")
+    assert not new_pool.enabled
+    await topo.patch_pool(new_pool.id, {"enabled": True})
+    service = MLBackendService(db_session)
+    assert not await service.is_enabled(project.id, cand_id)
+    assert cand_id not in {
+        row.id for row, _ in await service.list_available_for_project(project.id)
+    }
+    assert new_pool.id not in {
+        pool.id
+        for pool, _, _ in await service.list_pools_available_for_project(project.id)
+    }
+
+    assert (await list_project_plugin_ui_panels(db_session, project.id)).panels == []
+
     fake_ctrl = MagicMock()
     fake_ctrl.check_health = AsyncMock(return_value=True)
+    fake_ctrl.plugin_ui_rpc = AsyncMock(
+        side_effect=[
+            {"view": {"protocol": "yoao-ui-view/v1", "nodes": [{"type": "unknown"}]}},
+            {"view": _valid_view()},
+        ]
+    )
     bad_port = MagicMock()
     bad_port.execute = AsyncMock(
         return_value=SimpleNamespace(results=(SimpleNamespace(result="bad"),))
@@ -2815,9 +2945,21 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
         )
     )
 
+    from starlette.requests import Request
+
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/runners/cutover", "headers": []}
+    )
+    monkeypatch.setattr(
+        deployments_api, "_assert_runner_node_binding", AsyncMock(return_value=None)
+    )
     with (
         patch(
             "app.services.inference_backend_control.backend_control_service",
+            return_value=fake_ctrl,
+        ),
+        patch(
+            "app.services.plugin_rpc_proxy.backend_control_service",
             return_value=fake_ctrl,
         ),
         patch(
@@ -2826,7 +2968,7 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
         ),
     ):
         with patch(
-            "app.services.inference_model_execution.model_execution_port",
+            "app.services.inference_model_execution.candidate_trial_model_execution_port",
             return_value=bad_port,
         ):
             with pytest.raises(deployments_api.HTTPException) as bad_exc:
@@ -2835,6 +2977,7 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
                     deployments_api.RunnerCandidateSmokeIn(
                         previous_installation_id=old_id
                     ),
+                    request=request,
                     db=db_session,
                     _admin=IdentityActorFacts(
                         id=user.id,
@@ -2847,21 +2990,36 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
             assert bad_exc.value.status_code == 422
 
         with patch(
-            "app.services.inference_model_execution.model_execution_port",
+            "app.services.inference_model_execution.candidate_trial_model_execution_port",
             return_value=good_port,
         ):
-            smoke_ok = await deployments_api.run_runner_installation_fixed_sample_smoke(
-                cand_id,
-                deployments_api.RunnerCandidateSmokeIn(previous_installation_id=old_id),
-                db=db_session,
-                _admin=IdentityActorFacts(
-                    id=user.id,
-                    name=user.name,
-                    email=user.email,
-                    role=UserRole.SUPER_ADMIN,
-                    is_active=True,
-                ),
+            actor = IdentityActorFacts(
+                id=user.id,
+                name=user.name,
+                email=user.email,
+                role=UserRole.SUPER_ADMIN,
+                is_active=True,
             )
+            smoke_args = deployments_api.RunnerCandidateSmokeIn(
+                previous_installation_id=old_id
+            )
+            with pytest.raises(deployments_api.HTTPException) as invalid_ui:
+                await deployments_api.run_runner_installation_fixed_sample_smoke(
+                    cand_id, smoke_args, request=request, db=db_session, _admin=actor
+                )
+            assert (
+                invalid_ui.value.detail["error_code"]
+                == "plugin_candidate_ui_trial_failed"
+            )
+            assert not await service.is_enabled(project.id, cand_id)
+            assert not await identity.change_candidate(db_session, "publish", 3)
+            smoke_ok = await deployments_api.run_runner_installation_fixed_sample_smoke(
+                cand_id, smoke_args, request=request, db=db_session, _admin=actor
+            )
+            assert not smoke_ok.ui_trial_skipped
+            assert (
+                await list_project_plugin_ui_panels(db_session, project.id)
+            ).panels == []
             assert smoke_ok.ok is True
             assert smoke_ok.fixed_sample_ok is True
             assert smoke_ok.shape_count == 1
@@ -2872,18 +3030,8 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
                 image.load()
                 assert image.format == "PNG"
 
-    from app.config import settings
-    from app.services.ml_routing.authority import RoutingAuthority
-
-    candidate = await topo.get_plugin_installation(cand_id)
-    identity = _pending_cutover_job(
-        tmp_path, monkeypatch, old_id, cand_id, candidate.installation.revision
-    )
     monkeypatch.setattr(settings, "inference_routing_url", "http://routing.invalid")
-    with (
-        patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()),
-        patch.object(RoutingAuthority, "runtime_snapshot") as runtime,
-    ):
+    with patch.object(RoutingAuthority, "runtime_snapshot") as runtime:
         runtime.return_value = SimpleNamespace(registries=[])
         with pytest.raises(deployments_api.HTTPException) as missing:
             await deployments_api._inspect_installation_in_flight(db_session, old_id)
@@ -2897,7 +3045,7 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
                 **identity.model_dump(),
                 retire_previous_when_quiescent=False,
             ),
-            request=MagicMock(),
+            request=request,
             db=db_session,
             admin=IdentityActorFacts(
                 id=user.id,
@@ -2911,30 +3059,12 @@ async def test_postgres_fixed_sample_smoke_and_project_pool_cutover_migration(
     assert cut_busy.replaced_primary_bindings == 1
     assert cut_busy.previous_status == "active"
 
-    with (
-        patch("app.api.v1.admin_plugin_deployments.AuditService.log", new=AsyncMock()),
-        patch.object(
-            RoutingAuthority,
-            "runtime_snapshot",
-            return_value=SimpleNamespace(registries=[SimpleNamespace(open_scopes=0)]),
-        ),
-    ):
-        cut = await deployments_api.cutover_runner_plugin_installation(
-            deployments_api.RunnerCutoverIn(
-                **identity.model_dump(),
-                retire_previous_when_quiescent=False,
-            ),
-            request=MagicMock(),
-            db=db_session,
-            admin=IdentityActorFacts(
-                id=user.id,
-                name=user.name,
-                email=user.email,
-                role=UserRole.SUPER_ADMIN,
-                is_active=True,
-            ),
-        )
-    assert cut.previous_status == "disabled"
+    assert await service.is_enabled(project.id, cand_id)
+    assert not await service.is_enabled(project.id, old_id)
+    panels = (await list_project_plugin_ui_panels(db_session, project.id)).panels
+    assert [(panel.installation_id, panel.panel_id) for panel in panels] == [
+        (cand_id, "inspect")
+    ]
 
     new_assoc = await db_session.scalar(
         text(
@@ -4163,6 +4293,7 @@ async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_
     async_session_factory = async_sessionmaker(test_engine, expire_on_commit=False)
     old_id = uuid.uuid4()
     cand_id = uuid.uuid4()
+    identity = _pending_cutover_job(tmp_path, monkeypatch, old_id, cand_id, 3)
     art_a = f"ghcr.io/yoao-labs/rapidocr@sha256:{'a' * 64}"
     art_b = f"ghcr.io/yoao-labs/rapidocr@sha256:{'b' * 64}"
     cpu_res = PluginResourceBinding(logical_device="cpu")
@@ -4204,6 +4335,10 @@ async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_
                     resource=cpu_res,
                 )
             )
+            if iid == cand_id:
+                assert await identity.change_candidate(
+                    setup_db, "reserve", prep.installation.revision
+                )
             launch = PluginLaunchReceipt(
                 installation_id=iid,
                 registry_id=prep.registry_id,
@@ -4218,7 +4353,7 @@ async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_
                 "record_launch",
                 launch.model_dump(mode="json"),
             )
-            await topo.command_plugin_installation(
+            activated = await topo.command_plugin_installation(
                 iid,
                 rec.installation.revision,
                 "activate",
@@ -4229,6 +4364,10 @@ async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_
                     "control_epoch": None,
                 },
             )
+            if iid == cand_id:
+                assert await identity.change_candidate(
+                    setup_db, "record_smoke", activated.installation.revision
+                )
 
         old_pool = await topo.pool_for_registry(old_id)
         new_pool = await topo.pool_for_registry(cand_id)
@@ -4243,7 +4382,6 @@ async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_
         new_pool_row.capability_snapshot = {"models": ["rapidocr-v4"]}
         await setup_db.flush()
         await topo.patch_pool(old_pool.id, {"enabled": True})
-        await topo.patch_pool(new_pool.id, {"enabled": True})
         await topo.set_project_pool_enablement(project_id, old_pool.id, True, {})
         project.ml_backend_pool_id = old_pool.id
         await setup_db.commit()
@@ -4267,10 +4405,8 @@ async def test_postgres_cutover_transaction_atomicity_idempotency_and_in_flight_
         state=SimpleNamespace(request_id="req-r2"),
     )
 
-    async with async_session_factory() as reader:
-        candidate = await InferenceTopologyData(reader).get_plugin_installation(cand_id)
-    identity = _pending_cutover_job(
-        tmp_path, monkeypatch, old_id, cand_id, candidate.installation.revision
+    monkeypatch.setattr(
+        deployments_api, "_assert_runner_node_binding", AsyncMock(return_value=None)
     )
     cutover_job_id = identity.job_id
     record_testsuite_property(f"cutover_{ordering}", str(cutover_job_id))
@@ -5070,6 +5206,7 @@ async def test_legacy_git_migration_binds_pinned_commit_and_inspected_tree(
         models=[],
         permissions=[],
         git_source={**git, "commit_sha": "b" * 40},
+        ui=None,
     )
     monkeypatch.setattr(
         deployments_api, "_inspect_source", AsyncMock(return_value=preview)
@@ -5143,6 +5280,8 @@ async def test_checked_local_source_requires_approval_of_current_snapshot(
             "upstream_source_tier": "third_party",
             "upstream_source_tree_sha256": candidate["source_tree_sha256"],
             "upstream_lockfile_sha256": "c" * 64,
+            "upstream_ui": None,
+            "upstream_ui_digest": candidate["source_tree_sha256"],
             "upstream_version": "1.0.0",
             "upstream_device": "cpu",
         },
@@ -5356,6 +5495,7 @@ async def test_checked_uv_source_rejects_substitution_and_invalidates_incomplete
         commit_sha="a" * 40,
         content_hash="d" * 64,
         source_tree_sha256="9" * 64,
+        raw_manifest_json=inference_manifest_bytes("rapidocr", "1.0.0").decode(),
         lockfile="uv.lock",
         lockfile_sha256="a" * 64,
         python_version=">=3.10",
@@ -5425,6 +5565,9 @@ async def test_checked_uv_source_rejects_substitution_and_invalidates_incomplete
     assert not store.jobs()
 
     entry.source_tree_sha256 = "9" * 64
+    entry.raw_manifest_json = inference_manifest_bytes(
+        "rapidocr", entry.version
+    ).decode()
     checked = await check()
     assert checked.upstream_available_version == "1.1.0"
     with pytest.raises(HTTPException) as stale:
@@ -5523,6 +5666,24 @@ async def test_uv_candidate_approval_is_job_scoped_and_smoke_uses_approved_varia
         assert rejected.value.status_code == 409
     result = await installations.set_asset_approval(target, grant, None, db, actor)
     states[target] = PluginAssetApprovalState.model_validate(result)
+    topology.registry_facts = AsyncMock(
+        return_value=SimpleNamespace(
+            extra_params={
+                "plugin_update_candidate": {
+                    "job_id": job["id"],
+                    "previous_installation_id": str(source),
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(deployments_api, "_assert_runner_node_binding", AsyncMock())
+    monkeypatch.setattr(
+        deployments_api.plugin_cutover, "lock_identity", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        deployments_api.plugin_cutover, "decision", AsyncMock(return_value=None)
+    )
+    db.scalar.return_value = True
     port = AsyncMock()
     port.execute.return_value = SimpleNamespace(
         results=(SimpleNamespace(result=(), score=None, model_version="1.1.0"),)
@@ -5537,15 +5698,16 @@ async def test_uv_candidate_approval_is_job_scoped_and_smoke_uses_approved_varia
             side_effect=OSError,
         ),
         patch(
-            "app.services.inference_model_execution.model_execution_port",
+            "app.services.inference_model_execution.candidate_trial_model_execution_port",
             return_value=port,
         ),
     ):
         await deployments_api.run_runner_installation_fixed_sample_smoke(
             target,
             deployments_api.RunnerCandidateSmokeIn(previous_installation_id=source),
-            db,
-            actor,
+            request=MagicMock(),
+            db=db,
+            _admin=actor,
         )
     request = port.execute.await_args.args[0]
     assert request.required_instance_id == target
@@ -5640,6 +5802,7 @@ async def test_device_and_asset_manifest_reconfirm_deferred_busy_and_superseded_
                 return_value={
                     "resolved_image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'b' * 64}",
                     "version": "1.0.1",
+                    "ui": None,
                 }
             ),
         ),
@@ -5728,6 +5891,7 @@ def f08_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             return_value={
                 "resolved_image": f"ghcr.io/yoao-labs/rapidocr-cpu@sha256:{'c' * 64}",
                 "version": "1.2.0",
+                "ui": None,
             }
         ),
     )
@@ -5743,6 +5907,478 @@ def f08_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 async def _f08_beat():
     return await deployments_api.run_shared_plugin_update_check_and_auto_apply(
         AsyncMock(), sync_catalog=False, auto_apply_idle=True, trigger="scheduled"
+    )
+
+
+def _candidate_ui(*, title="Inspection", propose=False):
+    method = {
+        "name": "inspect",
+        "read_only": True,
+        "output_kind": "ui_view",
+        "timeout_ms": 1000,
+        "input_schema": {"type": "object", "additionalProperties": False},
+    }
+    panel = {
+        "id": "inspect",
+        "title": title,
+        "slot": "workbench.inspector",
+        "renderer": "declarative",
+        "contexts": ["annotate:image"],
+        "methods": ["inspect"],
+        "initial_method": "inspect",
+    }
+    methods = [method]
+    if propose:
+        panel["proposal_methods"] = ["propose"]
+        methods.append(
+            {
+                **method,
+                "name": "propose",
+                "read_only": False,
+                "output_kind": "proposal_bundle",
+            }
+        )
+    return {"panels": [panel], "rpc_methods": methods}
+
+
+def _approval_installation(topology, iid, *, uv=False, ui=None, tier="official"):
+    sample = _sample_installation(
+        inst_id=iid, execution_mode="uv_venv" if uv else "container"
+    )
+    installed = sample.installation
+    manifest = installed.manifest.model_dump(mode="json")
+    manifest["ui"] = ui
+    installation = installed.model_copy(
+        update={
+            "manifest": PluginManifest.model_validate(manifest),
+            "source_tier": tier,
+        }
+    )
+    prepared = sample.model_copy(update={"installation": installation})
+    topology.list_plugin_installations.return_value = [prepared]
+    topology.get_plugin_installation.return_value = prepared
+
+
+@pytest.mark.parametrize(
+    "change", ["added", "proposal", "copy", "absent", "unverified"]
+)
+async def test_official_uv_ui_approval_uses_serialized_catalog_manifest(
+    f08_updates, monkeypatch, change
+):
+    from fastapi import HTTPException
+    from app.services import plugin_catalog_sync as catalogs
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    installed_ui = _candidate_ui() if change in {"proposal", "copy"} else None
+    _approval_installation(topology, iid, uv=True, ui=installed_ui)
+    candidate_ui = {
+        "added": _candidate_ui(),
+        "proposal": _candidate_ui(propose=True),
+        "copy": _candidate_ui(title="Copy edit only"),
+    }.get(change)
+    raw = (
+        None
+        if change == "unverified"
+        else inference_manifest_bytes(
+            "rapidocr", "1.1.0", **({"ui": candidate_ui} if candidate_ui else {})
+        ).decode()
+    )
+    candidate_tree = "b" * 64
+    commit = "a" * 40
+    entry = catalogs.RemoteCatalogPluginItemOut.model_validate(
+        {
+            "catalog_id": "rapidocr",
+            "category": "inference",
+            "extension_point": "inference",
+            "scope_tier": "platform",
+            "display_name": "RapidOCR",
+            "version": "1.1.0",
+            "publisher": "YOAO",
+            "license": "Apache-2.0",
+            "summary": "OCR",
+            "homepage": "https://example.com/rapidocr",
+            "source_url": "https://example.com/rapidocr",
+            "repo_path": "plugins/inference/rapidocr",
+            "commit_sha": commit,
+            "content_hash": "c" * 64,
+            "source_tree_sha256": candidate_tree,
+            "lockfile_sha256": "d" * 64,
+            "capabilities": ["inference"],
+            "raw_manifest_json": raw,
+            "target_artifacts": [
+                {
+                    "os": "linux",
+                    "arch": "amd64",
+                    "device": "cpu",
+                    "execution_mode": "uv_venv",
+                    "entrypoint": ["python", "serve.py"],
+                    "lockfile": "uv.lock",
+                    "lockfile_sha256": "d" * 64,
+                }
+            ],
+        }
+    )
+    snapshot = catalogs.RemotePluginCatalogResponse(
+        source_repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        commit_sha=commit,
+        cached=True,
+        items=[entry],
+    )
+    serialized = snapshot.model_dump_json()
+    monkeypatch.setattr(
+        catalogs,
+        "get_cached_official_plugin_catalog",
+        lambda: catalogs.RemotePluginCatalogResponse.model_validate_json(serialized),
+    )
+    states = PluginUpdateStateStore(store.directory)
+    states.record_installed_source_snapshot(str(iid), source_tree_sha256="e" * 64)
+    states.set_policy(str(iid), policy="auto_compatible_idle")
+
+    (status,), jobs = await _f08_beat()
+    assert status.upstream_digest == candidate_tree
+    diff = status.ui_approval_diff
+    if change in {"copy", "absent"}:
+        assert not status.requires_reconfirmation
+        assert len(jobs) == 1
+        if change == "copy":
+            assert diff.panels_changed[0].copy_only
+        else:
+            assert diff is None
+        queued_id = jobs[0]["id"]
+    else:
+        assert not jobs
+        assert status.requires_reconfirmation
+        assert diff.candidate_artifact_digest == candidate_tree
+        assert diff.missing_capabilities == (
+            ["ui_manifest_unverified"] if change == "unverified" else []
+        )
+        if change == "proposal":
+            assert diff.panels_changed[0].proposal_methods_added == ["propose"]
+        if change == "added":
+            assert diff.panels_added[0].id == "inspect"
+        with pytest.raises(HTTPException) as denied:
+            await _apply_uv_update(iid, checked_at=status.last_checked_at)
+        assert denied.value.status_code == 422
+        with pytest.raises(HTTPException) as unbound:
+            await _apply_uv_update(
+                iid, confirm_permission_expansion=True, allow_incompatible=True
+            )
+        assert unbound.value.status_code == 409
+        queued = await _apply_uv_update(
+            iid,
+            checked_at=status.last_checked_at,
+            confirm_permission_expansion=True,
+            allow_incompatible=True,
+        )
+        queued_id = queued.id
+    payload = store.read(f"{queued_id}.json")["payload"]
+    assert payload["candidate_git_source"]["commit_sha"] == commit
+    assert (
+        payload["catalog_expected_identity"]["expected_source_tree_sha256"]
+        == candidate_tree
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["registry-ui", "registry-absent", "malformed-ui", "unbound-config", "cache"],
+)
+async def test_oci_ui_approval_requires_digest_bound_registry_manifest(
+    f08_updates, monkeypatch, source
+):
+    import httpx
+
+    from fastapi import HTTPException
+    from app.services import plugin_image_resolver as images
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    installed_ui = _candidate_ui() if source in {"cache", "registry-absent"} else None
+    _approval_installation(topology, iid, ui=installed_ui)
+    ref = "ghcr.io/yoao-labs/rapidocr-cpu"
+    tag = f"{ref}:next"
+    raw = {
+        "plugin_id": "rapidocr",
+        "version": "1.1.0",
+        "device": "cpu",
+        **({"ui": _candidate_ui()} if source == "registry-ui" else {}),
+    }
+    if source == "malformed-ui":
+        raw["ui"] = []
+    cfg = json.dumps(
+        {
+            "os": "linux",
+            "architecture": "amd64",
+            "config": {"Labels": {"io.yoao.plugin.manifest": json.dumps(raw)}},
+        }
+    ).encode()
+    sha = f"sha256:{hashlib.sha256(cfg).hexdigest()}"
+    manifest_doc = json.dumps(
+        {
+            "config": {
+                "digest": "sha256:" + "f" * 64 if source == "unbound-config" else sha
+            }
+        }
+    ).encode()
+    digest = f"sha256:{hashlib.sha256(manifest_doc).hexdigest()}"
+    image = f"{ref}@{digest}"
+    heartbeat_row = deployments_api.RunnerCatalogImageIn.model_validate(
+        {
+            "image": image,
+            "repo_tag": tag,
+            "registry_host": "ghcr.io",
+            "repository": "yoao-labs/rapidocr-cpu",
+            "digest": digest,
+            "source": "local",
+            "plugin_id": "rapidocr",
+            "version": "1.1.0",
+        }
+    )
+    store.record_node_heartbeat(
+        {
+            **store.heartbeat("local"),
+            "catalog_images": [json.loads(heartbeat_row.model_dump_json())],
+        }
+    )
+
+    def registry(request):
+        if source == "cache":
+            raise httpx.ConnectError("registry is unavailable", request=request)
+        if "/manifests/" in request.url.path:
+            return httpx.Response(200, content=manifest_doc)
+        return httpx.Response(200, content=cfg)
+
+    async def resolve_http(*args, **kwargs):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(registry)) as client:
+            return await resolve_oci_image_reference(
+                *args, **kwargs, http_client=client
+            )
+
+    monkeypatch.setattr(images, "resolve_oci_image_reference", resolve_http)
+    states = PluginUpdateStateStore(store.directory)
+    states.set_policy(str(iid), policy="auto_compatible_idle", tracked_image_ref=tag)
+    (status,), jobs = await _f08_beat()
+    assert status.candidate_artifact == image
+    if source == "registry-absent":
+        assert status.ui_approval_diff.panels_removed[0].id == "inspect"
+        assert status.compatible and len(jobs) == 1
+    else:
+        assert not jobs
+        assert status.requires_reconfirmation
+        diff = status.ui_approval_diff
+        assert diff.candidate_artifact_digest == digest
+        if source == "registry-ui":
+            assert diff.panels_added[0].id == "inspect"
+        elif source == "malformed-ui":
+            assert diff.compatibility_errors == ["ui must be an object"]
+        else:
+            assert diff.missing_capabilities == ["ui_manifest_unverified"]
+            assert not diff.panels_removed
+        if source == "cache":
+            with pytest.raises(HTTPException) as denied:
+                await _apply_uv_update(iid, checked_at=status.last_checked_at)
+            assert denied.value.detail["error_code"] == "plugin_update_incompatible"
+            queued = await _apply_uv_update(
+                iid,
+                checked_at=status.last_checked_at,
+                confirm_permission_expansion=True,
+                allow_incompatible=True,
+            )
+            assert (
+                store.read(f"{queued.id}.json")["payload"]["candidate_image"] == image
+            )
+
+
+@pytest.mark.parametrize("source_kind", ["git", "offline", "tracked"])
+async def test_manual_uv_candidate_approval_uses_submitted_source_not_old_check(
+    f08_updates, tmp_path, monkeypatch, source_kind
+):
+    from fastapi import HTTPException
+    from app.services.plugin_offline_bundle import (
+        BundleDiskFileSpec,
+        write_offline_bundle_tar_gz_to_path,
+    )
+    from scripts.ops import plugin_source_inspection
+    from yoao._plugin_uv import (
+        compute_source_tree_sha256,
+        materialize_local_source_snapshot,
+    )
+
+    store, _, topology, flight = f08_updates
+    iid = uuid.UUID(flight.installation_id)
+    _approval_installation(
+        topology, iid, uv=True, ui=_candidate_ui(), tier="third_party"
+    )
+    store.record_node_heartbeat(
+        {**store.heartbeat("local"), "allowed_build_roots": [str(tmp_path)]}
+    )
+    source_dir = tmp_path / "candidate"
+    source_dir.mkdir()
+    target = {
+        "arch": "amd64",
+        "device": "cpu",
+        "execution_mode": "uv_venv",
+        "entrypoint": ["python", "serve.py"],
+    }
+    files = inference_source_files("rapidocr", "1.1.0", [target])
+    candidate_manifest = json.loads(files["manifest.json"])
+    candidate_manifest.update(
+        ui=_candidate_ui(propose=True), capabilities=["inference"]
+    )
+    files["manifest.json"] = json.dumps(candidate_manifest).encode()
+    for name, content in files.items():
+        (source_dir / name).write_bytes(content)
+
+    runner = SimpleNamespace(
+        state_root=tmp_path,
+        host_os="linux",
+        host_arch="amd64",
+        allowed_build_roots=[str(tmp_path)],
+        allowed_git_hosts=["github.com"],
+    )
+    tree = compute_source_tree_sha256(source_dir)
+    if source_kind == "git":
+
+        def materialize_git(_git, dest, *, allowed_git_hosts):
+            assert allowed_git_hosts == ["github.com"]
+            return materialize_local_source_snapshot(
+                source_dir, dest, allowed_roots=[tmp_path]
+            )
+
+        monkeypatch.setattr(
+            plugin_source_inspection, "materialize_git_source_snapshot", materialize_git
+        )
+        descriptor = {
+            "repo": "example/plugins",
+            "ref": "main",
+            "subdir": "plugins/rapidocr",
+            "commit_sha": "a" * 40,
+        }
+        inspect_payload = {"git_source": descriptor, "offline_bundle": False}
+    else:
+        archive = tmp_path / "rapidocr.tar.gz"
+        write_offline_bundle_tar_gz_to_path(
+            archive,
+            plan={
+                "execution_mode": "uv_venv",
+                "plugin_id": "rapidocr",
+                "plugin_version": "1.1.0",
+                "target_os": "linux",
+                "target_arch": "amd64",
+                "target_python_version": "3.12.12",
+                "device": "cpu",
+                "host_port": 18000,
+                "container_port": 8000,
+                "complete": True,
+                "restricted_weights": [],
+                "uv_source_dir": str(source_dir),
+                "uv_entrypoint": target["entrypoint"],
+                "uv_lockfile_sha256": hashlib.sha256(files["uv.lock"]).hexdigest(),
+                "source_tree_sha256": tree,
+                "selected_extras": [],
+                "python_requirement": ">=3.11,<3.13",
+                "runtime_prerequisites": {
+                    "os": "linux",
+                    "target_arch": "amd64",
+                    "device": "cpu",
+                    "execution_mode": "uv_venv",
+                    "network_access_required": False,
+                    "required_commands": ["uv"],
+                },
+            },
+            artifact_files=[
+                BundleDiskFileSpec(f"package/{name}", source_dir / name, "Apache-2.0")
+                for name in files
+            ],
+        )
+        descriptor = {
+            "path": str(archive),
+            "source_tree_sha256": tree,
+            "offline_bundle_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        }
+        inspect_payload = {
+            "local_source": {"path": str(archive)},
+            "offline_bundle": True,
+        }
+
+    inspected = plugin_source_inspection.inspect_source(
+        runner, {"payload": {"device": "cpu", **inspect_payload}}
+    )
+    snapshot = deployments_api.InspectedPluginSourceOut.model_validate_json(
+        json.dumps(inspected)
+    )
+    inspect = AsyncMock(return_value=snapshot)
+    monkeypatch.setattr(deployments_api, "_inspect_source", inspect)
+    states = PluginUpdateStateStore(store.directory)
+    states.record_installed_source_snapshot(str(iid), source_tree_sha256="e" * 64)
+    earlier = {"path": str(tmp_path / "earlier"), "source_tree_sha256": "e" * 64}
+    states.merge_check_state(
+        str(iid),
+        {
+            "last_checked_at": "2026-12-27T11:00:00+00:00",
+            "upstream_source_tree_sha256": earlier["source_tree_sha256"],
+            "upstream_local_source": earlier,
+            "upstream_ui": None,
+            "upstream_ui_digest": earlier["source_tree_sha256"],
+        },
+    )
+
+    request_field = (
+        "candidate_git_source" if source_kind == "git" else "candidate_local_source"
+    )
+    if source_kind == "tracked":
+        states.record_installed_source_snapshot(
+            str(iid),
+            source_tree_sha256=earlier["source_tree_sha256"],
+            tracked_source={"local_source": descriptor, "source_tier": "third_party"},
+        )
+        states.set_policy(str(iid), policy="auto_compatible_idle")
+        (status,), jobs = await _f08_beat()
+        assert not jobs
+        assert status.ui_approval_diff.candidate_artifact_digest == tree
+        assert status.ui_approval_diff.panels_changed[0].proposal_methods_added == [
+            "propose"
+        ]
+        apply_args = {"checked_at": status.last_checked_at}
+    else:
+        apply_args = {request_field: descriptor}
+    with pytest.raises(HTTPException) as denied:
+        await _apply_uv_update(iid, approved_source_snapshot=True, **apply_args)
+    assert (
+        denied.value.detail["error_code"]
+        == "plugin_update_permission_reconfirm_required"
+    )
+    diff = denied.value.detail["ui_approval_diff"]
+    assert diff["candidate_artifact_digest"] == tree
+    assert diff["panels_changed"][0]["proposal_methods_added"] == ["propose"]
+    assert not store.jobs()
+    inspection = inspect.await_args.args[0]
+    assert inspection.offline_bundle == (source_kind != "git")
+    if source_kind == "offline":
+        stale = {**descriptor, "offline_bundle_sha256": "f" * 64}
+        with pytest.raises(HTTPException) as mismatched:
+            await _apply_uv_update(
+                iid,
+                approved_source_snapshot=True,
+                confirm_permission_expansion=True,
+                **{request_field: stale},
+            )
+        assert mismatched.value.status_code == 422
+        assert not store.jobs()
+    queued = await _apply_uv_update(
+        iid,
+        approved_source_snapshot=True,
+        confirm_permission_expansion=True,
+        **apply_args,
+    )
+    payload = store.read(f"{queued.id}.json")["payload"]
+    assert payload[request_field] == descriptor
+    assert payload["catalog_expected_identity"]["expected_source_tree_sha256"] == tree
+    assert (
+        payload["catalog_expected_identity"]["expected_lockfile_sha256"]
+        == inspected["lockfile_sha256"]
     )
 
 

@@ -12,15 +12,15 @@ from yoao_inference import (
 )
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError
 from yoao_inference.gpu.policy import GPUClaimConfigurationError
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     DispatchBoundary,
     FrozenModelOperation,
     ModelExecutionError,
     thaw_json,
 )
-from yoao_inference_contract.topology import to_record
-from yoao_inference_contract.ui_modes import setup_references_plugin_svg
-from yoao_protocol_v2 import (
+from yoao.contracts.inference.topology import to_record
+from yoao.contracts.inference.ui_modes import setup_references_plugin_svg
+from yoao.contracts.protocol_v2 import (
     MAX_MASK_RESPONSE_BYTES,
     CocoRlePayload,
     canonical_rle_bytes,

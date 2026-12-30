@@ -11,23 +11,33 @@ import {
 function legacySnapshot(snapshot: WorkspaceSnapshot, version = 1): unknown {
   const legacy = structuredClone(snapshot);
   const removed =
-    version >= 7
-      ? ["track-workbench"]
-      : version >= 6
-        ? ["video-chapters", "track-workbench"]
-        : version >= 5
-          ? ["history", "video-chapters", "track-workbench"]
-          : version >= 3
-            ? ["history", "video-chapters", "track-workbench", "tri-view", "camera-view"]
-            : [
-                "history",
-                "video-chapters",
-                "track-workbench",
-                "ai-task",
-                "video-tracker",
-                "tri-view",
-                "camera-view",
-              ];
+    version >= 8
+      ? ["plugin-panel"]
+      : version >= 7
+        ? ["track-workbench", "plugin-panel"]
+        : version >= 6
+          ? ["video-chapters", "track-workbench", "plugin-panel"]
+          : version >= 5
+            ? ["history", "video-chapters", "track-workbench", "plugin-panel"]
+            : version >= 3
+              ? [
+                  "history",
+                  "video-chapters",
+                  "track-workbench",
+                  "plugin-panel",
+                  "tri-view",
+                  "camera-view",
+                ]
+              : [
+                  "history",
+                  "video-chapters",
+                  "track-workbench",
+                  "plugin-panel",
+                  "ai-task",
+                  "video-tracker",
+                  "tri-view",
+                  "camera-view",
+                ];
   for (const id of removed) {
     delete legacy.layout.panels[id];
     delete legacy.returns[id as keyof typeof legacy.returns];
@@ -68,7 +78,10 @@ describe("workspace snapshot boundary", () => {
   });
   it("requires schema 5+ presentation metadata, preserves docked v5 on upgrade, and forbids native floating camera groups", () => {
     const snapshot = createWorkspacePreset("standard");
-    expect(readWorkspaceEnvelope({ schemaVersion: 8, snapshot }).snapshot).toEqual(snapshot);
+    expect(readWorkspaceEnvelope({ schemaVersion: 9, snapshot }).snapshot).toEqual(snapshot);
+    expect(
+      readWorkspaceEnvelope({ schemaVersion: 8, snapshot: legacySnapshot(snapshot, 8) }).snapshot,
+    ).toEqual(snapshot);
     expect(
       readWorkspaceEnvelope({ schemaVersion: 7, snapshot: legacySnapshot(snapshot, 7) }).snapshot,
     ).toEqual(snapshot);
@@ -80,7 +93,7 @@ describe("workspace snapshot boundary", () => {
     ).toEqual(snapshot);
     const incomplete = structuredClone(snapshot);
     delete (incomplete as Partial<WorkspaceSnapshot>).cameraPresentation;
-    expect(readWorkspaceEnvelope({ schemaVersion: 8, snapshot: incomplete }).readOnlyReason).toBe(
+    expect(readWorkspaceEnvelope({ schemaVersion: 9, snapshot: incomplete }).readOnlyReason).toBe(
       "invalid",
     );
     const incompleteV5 = legacySnapshot(snapshot, 5) as Partial<WorkspaceSnapshot>;
@@ -152,7 +165,10 @@ describe("workspace snapshot boundary", () => {
         renderer: "onlyWhenVisible",
       });
       expect(clean.layout).not.toHaveProperty("popoutGroups");
-      expect(readWorkspaceEnvelope({ schemaVersion: 8, snapshot: clean }).snapshot).toEqual(clean);
+      expect(readWorkspaceEnvelope({ schemaVersion: 9, snapshot: clean }).snapshot).toEqual(clean);
+      expect(
+        readWorkspaceEnvelope({ schemaVersion: 8, snapshot: legacySnapshot(clean, 8) }).snapshot,
+      ).toEqual(clean);
       expect(
         readWorkspaceEnvelope({ schemaVersion: 7, snapshot: legacySnapshot(clean, 7) }).snapshot,
       ).toEqual(clean);
@@ -197,7 +213,7 @@ describe("workspace snapshot boundary", () => {
   });
 
   it("does not interpret newer envelopes as v1", () => {
-    for (const schemaVersion of [9, 10])
+    for (const schemaVersion of [10, 11])
       expect(readWorkspaceEnvelope({ schemaVersion, snapshot: {} })).toEqual({
         snapshot: null,
         readOnlyReason: "newer-schema",
@@ -242,7 +258,7 @@ describe("workspace snapshot boundary", () => {
     expect(() => sanitizeWorkspaceSnapshot(deep)).toThrow();
     const limit = createWorkspacePreset("standard");
     if (limit.layout.grid.root.type !== "branch") throw new Error("Expected branch");
-    for (let i = 0; i < 7; i++)
+    for (let i = 0; i < 8; i++)
       limit.layout.grid.root.data.push({
         type: "leaf",
         data: { id: `empty-${i}`, views: [] },

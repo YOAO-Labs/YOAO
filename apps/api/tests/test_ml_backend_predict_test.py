@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from yoao_inference_contract.execution import ModelTaskResult
+from yoao.contracts.inference.execution import ModelTaskResult
 
 from app.db.models.ml_backend_registry import ProjectMLBackendPool
 from app.services import video_frame_service

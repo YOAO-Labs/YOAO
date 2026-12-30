@@ -8,7 +8,7 @@ from app.schemas.training_run import ExecutorFence, ExecutorHeartbeat
 from app.services import training_previews, training_runs
 from app.services.training_datasets import bind_training_authority
 from fastapi import HTTPException
-from yoao_inference_contract.master_key import generate_master_key
+from yoao.contracts.inference.master_key import generate_master_key
 
 from tests.test_training_previews import claim_body as preview_claim_body
 from tests.test_training_previews import preview as seed_preview

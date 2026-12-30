@@ -8,7 +8,7 @@ from uuid import UUID
 
 from yoao._http import HttpTransport
 from yoao.errors import APIStatusError
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     DirectPluginProbeResponse,
     PluginActivateRequest,
     PluginDesiredStateRequest,
@@ -22,7 +22,7 @@ from yoao_inference_contract.plugin import (
     PluginQuiesceResponse,
     RegisterDirectPluginRequest,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
 )

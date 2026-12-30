@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from yoao_task_contract import TASK_VALUES as CANONICAL_TASK_VALUES
+from yoao.contracts.task import TASK_VALUES as CANONICAL_TASK_VALUES
 
 
 @dataclass(frozen=True)

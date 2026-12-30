@@ -1190,13 +1190,13 @@ async def _serve(payload):
     from yoao_inference.gpu.native import GPUAuthorityPostgresData
     from yoao_inference.health_data_postgres import HealthDataPostgresData
     from yoao_inference.model_execution import BackendTransportModelExecutionProvider
-    from yoao_inference_contract.backend_endpoint import backend_endpoint_policy_ready
+    from yoao.contracts.inference.backend_endpoint import backend_endpoint_policy_ready
     import asyncpg
     from yoao_inference.owner_transport import (
         RoutingBackendControlRequestContextFactory,
         RoutingModelRequestContextFactory,
     )
-    from yoao_inference_contract.capabilities import CapabilityLimits
+    from yoao.contracts.inference.capabilities import CapabilityLimits
     from yoao_inference.health_observation_manager import (
         BackendHealthObservationManager,
     )

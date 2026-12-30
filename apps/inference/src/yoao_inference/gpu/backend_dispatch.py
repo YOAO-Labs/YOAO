@@ -13,7 +13,7 @@ from uuid import UUID
 
 import structlog
 
-from yoao_protocol_v2.lifecycle import AdmissionScope
+from yoao.contracts.protocol_v2.lifecycle import AdmissionScope
 from yoao_inference.backend_endpoint import BackendEndpointSnapshot
 from yoao_inference.gpu.contracts import (
     GPUArbiterDispatchError,
@@ -47,8 +47,8 @@ from yoao_inference.gpu.rollout_state import (
     resolve_gpu_arbiter_rollout,
 )
 from yoao_inference.gpu.settings import GPUArbiterMode, GPUAuthoritySettings
-from yoao_inference_contract.backend_control import BackendControlRequest
-from yoao_inference_contract.execution import FrozenModelOperation
+from yoao.contracts.inference.backend_control import BackendControlRequest
+from yoao.contracts.inference.execution import FrozenModelOperation
 
 
 logger = structlog.get_logger(__name__)

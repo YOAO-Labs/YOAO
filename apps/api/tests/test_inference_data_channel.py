@@ -20,7 +20,7 @@ import httpx
 import pytest
 from urllib.parse import urlsplit
 
-from yoao_inference_contract.execution import (
+from yoao.contracts.inference.execution import (
     ExecutionProvenance,
     FrozenModelOperation,
     ModelExecutionDispatch,
@@ -884,12 +884,12 @@ async def test_admin_inference_data_channels_router_lifecycle(
 async def pending_batch_channel(tmp_path, monkeypatch, db_session, super_admin):
     from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
     from app.services.storage import storage_service
-    from yoao_inference_contract.master_key import (
+    from yoao.contracts.inference.master_key import (
         MASTER_KEY_ENV_VAR,
         MASTER_KEY_FILE_ENV_VAR,
         generate_master_key,
     )
-    from yoao_inference_contract.routing import (
+    from yoao.contracts.inference.routing import (
         RoutingScopeStatusResult,
         RoutingScopeView,
     )

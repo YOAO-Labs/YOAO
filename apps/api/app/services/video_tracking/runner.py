@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import redis.asyncio as aioredis
 from fastapi import HTTPException
-from yoao_protocol_v2 import CorrectionFramePrompt
+from yoao.contracts.protocol_v2 import CorrectionFramePrompt
 from app.modules.labeling.preannotation_results import contract as video_contract
 from app.modules.labeling.preannotation_results.video_execution import ExecutionSettled
 from app.modules.labeling.preannotation_results.video_execution_plan import (
@@ -31,10 +31,10 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.util import identity_key
-from yoao_training_contract.observability import redact_text
+from yoao.contracts.training.observability import redact_text
 
 from yoao_inference.tracker import TrackerFrameResult, TrackerSessionState
-from yoao_inference_contract.execution import ModelExecutionError, thaw_json
+from yoao.contracts.inference.execution import ModelExecutionError, thaw_json
 from yoao_inference.gpu.contracts import (
     GPUArbiterErrorCode,
     gpu_arbiter_failure_record,
@@ -222,7 +222,7 @@ async def publish_tracker_event(channel: str, payload: dict) -> None:
 
 async def _renew_tracker_route(router, lease, job_id: uuid.UUID) -> bool:
     """Retry liveness updates without turning contention into tracker failure."""
-    from yoao_inference_contract.routing import RoutingUnavailable
+    from yoao.contracts.inference.routing import RoutingUnavailable
     from app.services.ml_routing.authority import RoutingRejected
 
     while True:
@@ -3502,7 +3502,7 @@ async def _run_tracker_job_claimed(
         )
         progress = 0
         if backend is not None:
-            from yoao_inference_contract.plugin_assets import (
+            from yoao.contracts.inference.plugin_assets import (
                 plugin_asset_reason,
                 resolve_plugin_selection,
             )
@@ -3701,7 +3701,7 @@ async def _run_tracker_job_claimed(
             and tracker_lease.scope is not None
         ):
             await db.commit()
-            from yoao_inference_contract.routing import RoutingUnavailable
+            from yoao.contracts.inference.routing import RoutingUnavailable
 
             try:
                 runtime_snapshot = await tracker_router.authority.runtime_snapshot(

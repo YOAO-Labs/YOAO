@@ -24,6 +24,7 @@ export interface WorkbenchWorkspaceState {
   aiTaskVisible: boolean;
   videoTrackerVisible: boolean;
   videoTrackerContentVisible: boolean;
+  pluginPanelVisible: boolean;
   triViewVisible: boolean;
   cameraViewVisible: boolean;
   cameraPresentation: CameraPresentation;
@@ -173,6 +174,20 @@ export const WORKBENCH_PANEL_REGISTRY = {
     height: 480,
     closable: false,
   },
+  "plugin-panel": {
+    modes: ["annotate", "review"],
+    stages: ["image", "video"],
+    capabilities: SIDE_CAPABILITIES,
+    id: "plugin-panel",
+    title: "插件面板",
+    renderer: "onlyWhenVisible",
+    defaultPosition: "right",
+    minWidth: 300,
+    minHeight: 240,
+    width: 360,
+    height: 480,
+    closable: false,
+  },
   "tri-view": {
     modes: ["annotate", "review"],
     stages: ["3d"],
@@ -229,6 +244,7 @@ export const PERIPHERAL_PANELS = [
   "video-tracker",
   "video-chapters",
   "track-workbench",
+  "plugin-panel",
   "tri-view",
   "camera-view",
 ] as const;

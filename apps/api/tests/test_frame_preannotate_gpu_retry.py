@@ -8,7 +8,7 @@ import pytest
 
 from app.workers import frame_preannotate
 from yoao_inference.gpu.contracts import GPUArbiterDispatchError, GPUArbiterErrorCode
-from yoao_inference_contract.execution import ExecutionFailure, ModelExecutionError
+from yoao.contracts.inference.execution import ExecutionFailure, ModelExecutionError
 
 
 def _model_error(

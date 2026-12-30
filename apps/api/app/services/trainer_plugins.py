@@ -13,12 +13,12 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_training_contract.trainer_plugin import (
+from yoao.contracts.training.trainer_plugin import (
     TRAINER_PROTOCOL_VERSION,
     canonical_json_digest,
     trainer_entrypoint_digest,
 )
-from yoao_inference_contract.plugin import validate_oci_digest_reference
+from yoao.contracts.inference.plugin import validate_oci_digest_reference
 
 from app.db.enums import UserRole
 from app.schemas.trainer_plugin import (
@@ -538,7 +538,7 @@ def validate_registration_payload(
         manifest.get("description"), field_name="description", max_length=280
     )
     homepage = validate_homepage_url(manifest.get("homepage"))
-    from yoao_inference_contract.plugin import (
+    from yoao.contracts.inference.plugin import (
         validate_hosted_plugin_icon_url,
         validate_plugin_icon_path,
     )

@@ -52,6 +52,8 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Added
 
+- 工作台插件面板新增人工确认的写提案能力（`yoao-ui-proposal/v1`）：在可编辑的图像与视频标注上下文中，标注员可主动触发插件声明的候选几何或属性补齐提案（`panel.proposal_methods`，与只读方法严格分离；审核模式从网关到界面全程禁用），宿主自动绑定不可复用的 `request_id` / `source_revision` 与原始版本，响应到达及确认时执行两次新鲜度与权限检查（切任务、切帧再切回、编辑或撤权立即失效并提示重新生成），几何提案以虚线预览并支持单选/多选同一幂等键原子事务提交，属性修改展示前后差异并以原始版本 `If-Match` 防覆盖冲突（409 保留当前编辑且不入撤销栈），全部已确认提案支持版本校验的撤销/重做并在插件停用后仍可恢复；插件市场升级审批差异同步展示新增/移除的写提案方法并暂停自动更新直至核准。
+- 工作台支持只读「插件面板」（布局协议升级至 `schemaVersion: 9`，自动兼容迁移旧版工作区快照与命名预设）：当图像或视频标注/审核项目启用了已冻结声明式 UI 的插件时，顶栏展示入口，面板支持多安装实例切换隔离、8 类安全声明式视图节点、聚焦标注、跳转视频帧、浮动与重新停靠，停用插件或切至无插件项目时自动隐藏且不破坏个人布局与命名预设。
 - 超级管理员可在插件市场的「部署器」页配对主机、检查连接、轮换或吊销凭据。「部署任务」支持按插件、节点和状态查看全部记录，直接进入异常实例处理问题，或只清理本页选中的已结束任务。
 - 超级管理员可在「智能与模型 → 远端节点」管理 SSH 主机。支持一次性密码、私钥或手动命令配对。刷新后可继续验证或清理，不用重新发证。主机指纹变化时，需先核实身份再重新配对。
 - 新增 SDK 联测、正式发布与下游依赖升级工作流。维护者可先验证配套提交和离线安装，发布后再审查自动生成的依赖升级 PR。
@@ -65,6 +67,7 @@ docs/changelogs/<major>.<minor>.x.md。
 
 - `pnpm dev:worktree` 新增面向 Agent 与自动化的 CLI 能力：`up --detach --json` 后台就绪返回、`status [--all] --json` 本地快速状态查询、`logs [--service <name>] [--lines <n>] [--follow] [--json]` 脱敏日志查看、`cleanup-scenario --mode e2e` 手动筛选验收清理，以及全命令 `--json` 结构化错误/结果信封；`dev`/`test` 模式默认优先使用宿主机 `redis-server`（可通过 `--redis-backend native|docker` 切换），`test` 模式改为按需创建 Docker MinIO `fixture-store`（可通过 `--with-fixture-store` 显式开启）。
 - 新增统一本地开发环境引导命令 `pnpm setup` / `pnpm setup:check` / `pnpm setup:compose`（`scripts/dev-bootstrap.py`）与宿主机启停快捷命令（`pnpm dev:up` / `dev:status` / `dev:logs` / `dev:down`）：默认采用无 Docker 的本机直连模式（`--mode host`），自动校验前置工具、初始化 `TrackEval` 与 `Plugin-SDK` wheel、对齐 Python 3.12 同步 API/SDK 环境、初始化密钥与 6 个 PostgreSQL 受限角色、复用 `scripts.bootstrap_admin` 幂等注入默认本地超管（`admin` / `123456`，支持 `ADMIN_*` / `--skip-admin` 且与 `bootstrap_admin.py` 及 `seed.py` 兼容）并生成 `yoao-host.py` 配置；同时支持 `--mode compose` 兼容 Docker Compose 开发栈。
+- 推理插件新增只读工作台面板声明（`yoao-extension-manifest/v1.ui`）、声明式视图协议（`yoao-ui-view/v1`）与任务级只读 RPC（`GET /api/v1/projects/{project_id}/plugin-ui/panels`、`POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}`），并同步将 `yoao-sdk` 全部便携协议契约收敛至统一目录 `packages/python-sdk/contracts/{task,lifecycle,plugin,inference,training,protocol_v2}` 与统一命名空间 `yoao.contracts.*`（新增一级平台插件契约 `yoao.contracts.plugin` 承载通用清单、图标/资源与插件 UI 契约，由 `yoao.contracts.inference` 单向依赖，并同步迁移主仓、`Plugin-SDK`、`YOAO-Plugins` 与 `YOAO-Docs` 全部消费者）：仅受管推理安装冻结 `panels[]` 与 `rpc_methods[]`（直连服务与未核准实时声明不可暴露面板），未知渲染器/协议或缺少宿主能力在安装预检拒绝并列明缺项；插件市场更新面板展示面板、上下文、方法与输入范围的授权差异，权限扩大或新增面板时暂停自动更新并要求重新核准，候选升级在探活与固定样本推理之外追加经 Inference 执行的隔离合成 UI 试运行；任务级调用严格由 API 校验账号、项目、任务可见性、分段/帧范围与修订并构建脱敏任务上下文，由独立 Inference 以实例凭据固定出站 `POST /plugin-rpc/{method}`（请求/响应各限 256 KiB、返回前重验撤权与停用、记录审计日志且不触发模型执行或写入标注）。
 - 工作台新增交互模式预设选择、路由绑定与会话隔离（同步更新 `YOAO-Docs`）：标注员可在左侧 `ToolDock`「AI 预设」子菜单或 `InteractiveToolBar`「模式预设」选择器中选用推理后端声明的 `ui_modes[]`（如 SAM3「框选分割」），在当前项目内原子绑定声明后端、模式、目标模型、提示工具、临时参数与有效输出几何，候选继续走原生确认与撤销/重做流程；按图片/视频、原生 Mask 精修前提与 Exemplar 实际输出形态动态筛选可见预设；参数遵循「Schema 默认 < 个人偏好 < 预设默认 < 预设内临时编辑」四层覆盖，支持「恢复预设默认」与退出预设后原样恢复个人偏好；切换预设/有效参数、后端停用、能力失效或切换项目时立即递增会话代次并作废在途请求与旧候选（即便同后端同模型也丢弃迟到响应），后端不可用或失去目标模型时安全退出并提示而不静默回退；托管单色 SVG 图标以 `mask-image` + `currentColor` 渲染并带失败回退，`suggested_hotkey` 仅在无冲突时生效。
 - 推理插件 `/setup` 新增受执行能力约束的可执行交互预设 `ui_modes[]`（同步更新 `Plugin-SDK`、`YOAO-Plugins` 的 SAM3 `sam3-box-polygon` 预设与 `YOAO-Docs`）：单后端最多 16 条严格契约模式，平台在 `/setup`、`/capabilities`、`POST /capabilities/refresh` 与健康快照复用同一规范化路径，仅放行指向当前响应中已声明交互分割模型且满足提示族、必需输入、几何输出及参数约束的预设，越界或无效条目以结构化 `warnings[]` 排除且不阻断普通模型能力；`icon.kind="plugin_svg"` 仅允许已安装插件引用经核验的制品自有单色 SVG 并解析为同源托管 `icon_url`，`ui_modes[]` 不参与服务池能力指纹计算。
 
@@ -361,6 +364,9 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ### Fixed
 
+- 减少图片和视频任务连续打开插件面板时的偶发停顿，尤其是在审计写入较慢时。升级切换后，旧面板中尚未确认的提案不会写入标注。
+- 插件更新按实际制品核对面板和写入权限，未经批准的候选不再提前进入工作台。切换项目、停用插件或撤回权限后，旧请求不会覆盖当前面板或个人布局。
+- 工作台按项目工具配置检查提案，支持设置插件声明的候选数量。批量确认失败可安全重试，属性撤销和重做不会覆盖其他会话的新编辑。
 - 修复生产与局域网 Docker Compose 中启用官方格式适配器及沙箱执行失败的问题：官方格式适配器改为直接从官方插件仓库拉取（不再冗余打包进主仓镜像），在 `api` 与导入/导出 Celery Worker 间挂载只读共享 `format_adapter_artifacts` 命名卷，并在容器内补齐 `bwrap` 动态库缓存绑定与 masked `/proc` 回退。
 - 修复受管容器模式训练器在正式训练退出后因 `verify_training_exit_proof` 误调接口导致的租约核验死锁，以及对既有远端计算节点重复配对时公钥注释前缀不一致导致旧代次公钥未被自动淘汰的问题。
 - 修复推理容器的模型资产已获审批，项目管理员仍被提示等待审批、无法启动实例的问题。

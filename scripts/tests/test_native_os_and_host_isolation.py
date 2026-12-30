@@ -21,7 +21,7 @@ for p in (OPS_DIR, SDK_SRC, API_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from yoao_inference_contract import os_primitives  # noqa: E402
+from yoao.contracts.inference import os_primitives  # noqa: E402
 from yoao_runtime_config import (  # noqa: E402
     _find_in_tree,
     build_minimal_role_env,
@@ -113,7 +113,7 @@ class NativeOsPrimitivesTests(unittest.TestCase):
                 probe_script = (
                     f"import sys\n"
                     f"sys.path.insert(0, {str(SDK_SRC)!r})\n"
-                    f"from yoao_inference_contract import os_primitives\n"
+                    f"from yoao.contracts.inference import os_primitives\n"
                     f"try:\n"
                     f"    h = os_primitives.acquire_file_lock({str(lock_path)!r}, exclusive=True, blocking=False)\n"
                     f"    h.close()\n"

@@ -13,8 +13,8 @@ from dataclasses import dataclass, field as dataclass_field
 from enum import Enum
 from typing import Any, Callable, Iterable, Literal, Mapping, Protocol
 
-from yoao_inference_contract.execution import ModelExecutionError
-from yoao_protocol_v2.lifecycle import (
+from yoao.contracts.inference.execution import ModelExecutionError
+from yoao.contracts.protocol_v2.lifecycle import (
     AdmissionScope,
     validate_canonical_positive_int64,
 )

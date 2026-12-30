@@ -8,7 +8,7 @@ import uuid
 
 from yoao_inference.gpu.native import GPUCallerData
 from yoao_inference.gpu.settings import GPUArbiterMode, GPUAuthoritySettings
-from yoao_inference_contract.gpu import GPUAuthorityUnavailable
+from yoao.contracts.inference.gpu import GPUAuthorityUnavailable
 
 GPURolloutState = Literal[
     "off",

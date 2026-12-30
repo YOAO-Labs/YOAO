@@ -79,6 +79,8 @@ import { createWorkbenchViewportRegions } from "./workbenchViewportRegions";
 export interface WorkbenchDockWorkspaceProps {
   context: WorkspaceContext;
   trackWorkbenchAvailable: boolean;
+  pluginPanelAvailable?: boolean;
+  pluginPanelAvailabilityReady?: boolean;
   legacy: Parameters<typeof migrateLegacyWorkspace>[0];
   commandsRef?: Ref<WorkbenchWorkspaceCommands>;
   onStateChange?: (state: WorkbenchWorkspaceState) => void;
@@ -170,9 +172,14 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
     >
       <WorkbenchPanelVisibleContext.Provider value={visible}>
         {hasBeenVisible ||
-        !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(
-          api.id,
-        )
+        ![
+          "history",
+          "ai-task",
+          "video-tracker",
+          "video-chapters",
+          "track-workbench",
+          "plugin-panel",
+        ].includes(api.id)
           ? slots[api.id as PanelId]
           : null}
       </WorkbenchPanelVisibleContext.Provider>
@@ -303,6 +310,7 @@ const EMPTY_STATE: WorkbenchWorkspaceState = {
   aiTaskVisible: false,
   videoTrackerVisible: false,
   videoTrackerContentVisible: false,
+  pluginPanelVisible: false,
   triViewVisible: false,
   cameraViewVisible: false,
   cameraPresentation: "floating",
@@ -333,11 +341,17 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const userId = user?.id;
   const legacyAccount = useRef(userId);
   const compact = useMediaQuery("(max-width: 1024px)");
+  const pluginPanelAvailable = Boolean(
+    props.pluginPanelAvailabilityReady !== false &&
+    props.pluginPanelAvailable &&
+    panelSupportsContext("plugin-panel", context),
+  );
   const supportsPanel = useCallback(
     (id: PanelId) =>
       (id !== "track-workbench" || props.trackWorkbenchAvailable) &&
+      (id !== "plugin-panel" || pluginPanelAvailable) &&
       panelSupportsContext(id, context),
-    [context, props.trackWorkbenchAvailable],
+    [context, pluginPanelAvailable, props.trackWorkbenchAvailable],
   );
   const availablePanels = useMemo(() => PERIPHERAL_PANELS.filter(supportsPanel), [supportsPanel]);
   const host = useRef<HTMLDivElement>(null);
@@ -398,6 +412,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     return acquireShared3dOverlayHost(document.documentElement);
   }, [isShared3D]);
   const owner = useWorkbenchWorkspaceLayout(context, fallback, standard, compact);
+  const { initialized: layoutInitialized, failRestore: failLayoutRestore } = owner;
   const [api, setApi] = useState<DockviewApi | null>(null);
   const dropOverlays = useMemo(
     () => ({
@@ -458,6 +473,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       aiTaskVisible: opened.includes("ai-task"),
       videoTrackerVisible: opened.includes("video-tracker"),
       videoTrackerContentVisible: isPanelContentVisible(api.getPanel("video-tracker")?.api),
+      pluginPanelVisible: opened.includes("plugin-panel"),
       triViewVisible: opened.includes("tri-view"),
       cameraViewVisible: opened.includes("camera-view"),
       cameraPresentation: engine.getCameraPresentation(),
@@ -682,9 +698,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         parking.api.setVisible(false);
       }
       for (const id of PERIPHERAL_PANELS) {
+        if (id === "plugin-panel") continue;
         if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking")
           engine.hide(id);
       }
+      engine.setPluginPanelAvailable(pluginPanelAvailable);
       if (maximizeAfterHydration) {
         engine.syncConstraints();
         engine.toggleCanvasMaximized();
@@ -697,7 +715,32 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     } finally {
       restoring.current = false;
     }
-  }, [api, availablePanels, bounds, compact, context, dismissUndo, owner, publish, userId]);
+  }, [
+    api,
+    availablePanels,
+    bounds,
+    compact,
+    context,
+    dismissUndo,
+    owner,
+    pluginPanelAvailable,
+    publish,
+    userId,
+  ]);
+
+  useLayoutEffect(() => {
+    const engine = executor.current;
+    if (!api || !engine || !layoutInitialized) return;
+    restoring.current = true;
+    try {
+      engine.setPluginPanelAvailable(pluginPanelAvailable);
+      publish();
+    } catch {
+      failLayoutRestore();
+    } finally {
+      restoring.current = false;
+    }
+  }, [api, layoutInitialized, failLayoutRestore, pluginPanelAvailable, publish]);
 
   useLayoutEffect(() => {
     const engine = executor.current;

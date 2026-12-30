@@ -9,7 +9,7 @@ import zipfile
 from copy import deepcopy
 from pathlib import Path
 
-from yoao_training_contract.dataset import (
+from yoao.contracts.training.dataset import (
     DETECTION_CONTRACT,
     INSTANCE_RLE_CONTRACT,
     INSTANCE_RLE_LIMITS,
@@ -24,8 +24,8 @@ from yoao_training_contract.dataset import (
     polygon_area,
     segmentation_labels,
 )
-from yoao_training_contract.lineage import validate_source_lineage
-from yoao_task_contract import normalize_task
+from yoao.contracts.training.lineage import validate_source_lineage
+from yoao.contracts.task import normalize_task
 
 from app.services import storage_access
 from app.services.storage_errors import TrainingDatasetError
@@ -399,7 +399,7 @@ def semantic_partitions(manifest: dict) -> dict:
 
 def instance_rle_payload(sample, classes, width, height, *, load_rle=None):
     """Materialize only frozen sources, one instance at a time, never contours."""
-    from yoao_training_contract.dataset import instance_mask_annotations
+    from yoao.contracts.training.dataset import instance_mask_annotations
 
     from app.services.mask_conversion import rasterize_region_geometry
     from app.services.raster_mask_storage import load_coco_rle_sync

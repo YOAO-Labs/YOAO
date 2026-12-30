@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
-from yoao_inference_contract.backend_control import BackendStatsFact
-from yoao_inference_contract.backend_endpoint import (
+from yoao.contracts.inference.backend_control import BackendStatsFact
+from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointSubject,
     backend_endpoint_policy_ready,
     make_backend_endpoint_subject,

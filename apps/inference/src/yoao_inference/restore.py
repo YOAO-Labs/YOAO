@@ -7,7 +7,7 @@ from collections.abc import Mapping
 import json
 from typing import Any
 
-from yoao_protocol_v2.routing import (
+from yoao.contracts.protocol_v2.routing import (
     BackendRouteControlReply,
     RoutingProtocolError,
     decode_backend_route_control_reply,

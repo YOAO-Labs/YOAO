@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
-from yoao_inference_contract.routing import (
+from yoao.contracts.inference.routing import (
     RoutingCommand,
     RoutingRuntimeRequest,
     RoutingRuntimeResult,
@@ -24,7 +24,7 @@ from yoao_inference_contract.routing import (
     decode_routing_quiescence_request,
     decode_routing_quiescence_result,
 )
-from yoao_inference_contract.scope_retirement import (
+from yoao.contracts.inference.scope_retirement import (
     ScopeRetirementRequest,
     ScopeRetirementUnavailable,
     decode_scope_retirement_request,
@@ -94,6 +94,8 @@ class RoutingRuntime:
         self.dsn = dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
         self.connect_timeout_seconds = float(connect_timeout_seconds)
         self.command_timeout_seconds = float(command_timeout_seconds)
+        self._pools: dict[asyncio.AbstractEventLoop, Any] = {}
+        self._pool_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
         self.manager = RoutingManager(
             self._transaction,
             health_max_age_seconds=health_max_age_seconds,
@@ -311,7 +313,11 @@ class RoutingRuntime:
         return await self.manager.video_execution_status(proof)
 
     async def readiness(self) -> bool:
-        return await self.manager.readiness()
+        try:
+            async with self._fresh_verified_transaction():
+                return True
+        except Exception:
+            return False
 
     async def retire_scope(self, request: ScopeRetirementRequest | dict | bytes | str):
         typed_request = decode_scope_retirement_request(request)
@@ -327,10 +333,54 @@ class RoutingRuntime:
         return await self.scope_retirement_manager.status(typed_request)
 
     async def close(self) -> None:
+        pools = list(self._pools.values())
+        self._pools.clear()
+        self._pool_locks.clear()
+        for pool in pools:
+            try:
+                await asyncio.wait_for(pool.close(), timeout=2.0)
+            except Exception:
+                try:
+                    pool.terminate()
+                except BaseException:
+                    pass
         await self.manager.close()
 
+    async def _init_connection(self, connection: Any) -> None:
+        await RoutingPostgresData.verify_connection(
+            connection, expected_login=self.expected_login
+        )
+
+    async def _pool_for_loop(self) -> Any:
+        import asyncpg
+
+        loop = asyncio.get_running_loop()
+        pool = self._pools.get(loop)
+        if pool is not None:
+            return pool
+        lock = self._pool_locks.setdefault(loop, asyncio.Lock())
+        async with lock:
+            pool = self._pools.get(loop)
+            if pool is not None:
+                return pool
+            for stale_loop in [lp for lp in self._pools if lp.is_closed()]:
+                self._pools.pop(stale_loop, None)
+                self._pool_locks.pop(stale_loop, None)
+            pool = await asyncpg.create_pool(
+                self.dsn,
+                user=self.expected_login,
+                min_size=1,
+                max_size=8,
+                timeout=self.connect_timeout_seconds,
+                command_timeout=self.command_timeout_seconds,
+                server_settings={"application_name": "yoao-inference-routing"},
+                init=self._init_connection,
+            )
+            self._pools[loop] = pool
+            return pool
+
     @asynccontextmanager
-    async def _transaction(self):
+    async def _fresh_verified_transaction(self):
         import asyncpg
 
         connection = None
@@ -347,7 +397,7 @@ class RoutingRuntime:
             transaction = connection.transaction(readonly=False)
             await transaction.start()
             data = await RoutingPostgresData.bind(
-                connection, expected_login=self.expected_login
+                connection, expected_login=self.expected_login, verify_role=True
             )
             try:
                 yield data
@@ -367,6 +417,25 @@ class RoutingRuntime:
                     connection,
                     primary_failure=primary_error is not None,
                 )
+
+    @asynccontextmanager
+    async def _transaction(self):
+        pool = await self._pool_for_loop()
+        async with pool.acquire(timeout=self.connect_timeout_seconds) as connection:
+            transaction = connection.transaction(readonly=False)
+            await transaction.start()
+            data = await RoutingPostgresData.bind(
+                connection, expected_login=self.expected_login, verify_role=False
+            )
+            try:
+                yield data
+            except BaseException:
+                try:
+                    await asyncio.shield(transaction.rollback())
+                except BaseException:
+                    pass
+                raise
+            await transaction.commit()
 
     @staticmethod
     async def _close_connection(connection, *, primary_failure: bool) -> None:

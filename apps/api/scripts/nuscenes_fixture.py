@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
 import httpx
-from yoao_inference_contract.paths import default_cache_dir
+from yoao.contracts.inference.paths import default_cache_dir
 
 
 NUSCENES_MINI_URL = "https://www.nuscenes.org/data/v1.0-mini.tgz"

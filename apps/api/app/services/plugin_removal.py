@@ -8,7 +8,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_inference_contract.plugin import PluginInstallation
+from yoao.contracts.inference.plugin import PluginInstallation
 
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts

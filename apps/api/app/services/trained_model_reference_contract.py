@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, NotRequired, Protocol, TypedDict
 
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 
 from app.services.training_dataset_bridge import content_digest
 

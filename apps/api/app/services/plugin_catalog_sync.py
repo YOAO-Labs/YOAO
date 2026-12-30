@@ -13,17 +13,19 @@ import stat
 import tarfile
 import tempfile
 import tomllib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TextIO
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from yoao._plugin_uv import is_source_tree_input, update_source_tree_digest
+from yoao.contracts.inference.os_primitives import acquire_file_lock, lock_fd
 from yoao.plugin_artifact_cache import normalize_target_arch
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
@@ -31,6 +33,7 @@ from app.services.plugin_icon_store import (
     PluginIconError,
     PluginIconStore,
     SanitizedPluginIcon,
+    migrate_official_catalog_snapshot_icons,
     sanitize_plugin_icon,
 )
 from app.services.plugin_url_inspector import (
@@ -57,6 +60,8 @@ MAX_CATALOG_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_PYPROJECT_BYTES = 262_144
 MAX_PLUGIN_INPUT_BYTES = 32 * 1024 * 1024
 _TARGET_ARTIFACTS_SOURCE = "source-v3"
+_CACHE_LOCK_FILENAME = ".official-catalog.lock"
+_HAS_DIR_FD = os.name == "posix"
 
 _CATALOG_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,64}$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -1333,13 +1338,22 @@ async def _sync_single_plugin(
         )
 
 
+def _is_link(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or (
+        os.name == "nt"
+        and bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    )
+
+
+def _path_is_link(path: Path) -> bool:
+    try:
+        return _is_link(path.lstat())
+    except FileNotFoundError:
+        return False
+
+
 def _path_has_symlink(path: Path) -> bool:
-    if path.is_symlink():
-        return True
-    for parent in path.parents:
-        if parent.is_symlink():
-            return True
-    return False
+    return any(_path_is_link(part) for part in (path, *path.parents))
 
 
 class PluginCatalogCacheStore:
@@ -1364,28 +1378,50 @@ class PluginCatalogCacheStore:
             warnings=[],
         )
 
-    def read(
-        self, *, source_repo: str | None = None, ref: str | None = None
-    ) -> RemotePluginCatalogResponse:
-        """Read cached snapshot; returns uncached empty response if missing, corrupt, or symlinked."""
-        if _path_has_symlink(self.cache_dir) or self.snapshot_path.is_symlink():
-            return self._empty_response(source_repo=source_repo, ref=ref)
+    def _open_snapshot(self) -> TextIO | None:
         flags = (
             os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         )
         try:
+            if _path_has_symlink(self.snapshot_path):
+                return None
             fd = os.open(self.snapshot_path, flags)
         except OSError:
-            return self._empty_response(source_repo=source_repo, ref=ref)
+            return None
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                os.close(fd)
-                return self._empty_response(source_repo=source_repo, ref=ref)
-            with os.fdopen(fd, "r", encoding="utf-8") as handle:
-                raw_data = json.load(handle)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return self._empty_response(source_repo=source_repo, ref=ref)
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                return os.fdopen(fd, "r", encoding="utf-8")
+        except OSError:
+            pass
+        os.close(fd)
+        return None
 
+    @staticmethod
+    def _read_text(handle: TextIO) -> str | None:
+        try:
+            return handle.read()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    @staticmethod
+    def _decode_document(text: str | None) -> dict[str, Any] | None:
+        if text is None:
+            return None
+        try:
+            raw_data = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        return raw_data if isinstance(raw_data, dict) else None
+
+    def _parse_document(
+        self,
+        raw_data: dict[str, Any] | None,
+        *,
+        source_repo: str | None = None,
+        ref: str | None = None,
+    ) -> RemotePluginCatalogResponse:
+        if raw_data is None:
+            return self._empty_response(source_repo=source_repo, ref=ref)
         try:
             parsed = RemotePluginCatalogResponse.model_validate(raw_data)
         except ValidationError:
@@ -1395,16 +1431,58 @@ class PluginCatalogCacheStore:
                 item for item in parsed.items if item.extension_point != "inference"
             ]
             parsed.warnings.append("推理目录需要重新同步插件源码和运行目标")
-        return parsed.model_copy(update={"cached": True})
+        parsed.cached = True
+        return parsed
+
+    def read(
+        self, *, source_repo: str | None = None, ref: str | None = None
+    ) -> RemotePluginCatalogResponse:
+        """Read cached snapshot; returns uncached empty response if missing, corrupt, or symlinked."""
+        handle = self._open_snapshot()
+        if handle is None:
+            return self._empty_response(source_repo=source_repo, ref=ref)
+        with handle:
+            text = self._read_text(handle)
+        return self._parse_document(
+            self._decode_document(text), source_repo=source_repo, ref=ref
+        )
+
+    async def read_with_icon_migration(
+        self, db: AsyncSession
+    ) -> RemotePluginCatalogResponse:
+        """Migrate icons only if the inspected snapshot is still current."""
+        handle = self._open_snapshot()
+        if handle is None:
+            return self._empty_response()
+        with handle:
+            text = self._read_text(handle)
+            raw_data = self._decode_document(text)
+            if not _HAS_DIR_FD:
+                handle.close()
+            if (
+                raw_data is not None
+                and isinstance(items := raw_data.get("items"), list)
+                and await migrate_official_catalog_snapshot_icons(db, items)
+            ):
+                await db.commit()
+                if not self._write_document_atomic(
+                    raw_data,
+                    expected=os.fstat(handle.fileno()) if _HAS_DIR_FD else text,
+                ):
+                    return self.read()
+        return self._parse_document(raw_data)
 
     def _write_atomic(self, snapshot: RemotePluginCatalogResponse) -> None:
-        if _path_has_symlink(self.cache_dir):
-            raise PluginCatalogSyncError(
-                500,
-                "catalog_cache_unsafe",
-                "官方插件目录缓存路径包含符号链接，已拒绝写入。",
-            )
+        document = snapshot.model_dump(mode="json")
+        document["_target_artifacts_source"] = _TARGET_ARTIFACTS_SOURCE
+        self._write_document_atomic(document)
+
+    def _write_document_atomic(
+        self, document: dict[str, Any], *, expected: os.stat_result | str | None = None
+    ) -> bool:
+        """Serialize the snapshot check and replacement across all API writers."""
         try:
+            self._check_cache_directory()
             self.cache_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise PluginCatalogSyncError(
@@ -1412,37 +1490,21 @@ class PluginCatalogCacheStore:
                 "catalog_cache_write_failed",
                 f"创建官方插件目录本地缓存目录失败：{exc.strerror or exc}。",
             ) from None
-        if _path_has_symlink(self.cache_dir) or self.snapshot_path.is_symlink():
-            raise PluginCatalogSyncError(
-                500,
-                "catalog_cache_unsafe",
-                "官方插件目录缓存目标为符号链接，已拒绝写入。",
-            )
-        try:
-            dir_fd = os.open(
-                self.cache_dir,
-                os.O_RDONLY
-                | getattr(os, "O_DIRECTORY", 0)
-                | getattr(os, "O_NOFOLLOW", 0),
-            )
-        except OSError:
-            raise PluginCatalogSyncError(
-                500,
-                "catalog_cache_unsafe",
-                "官方插件目录缓存目录不可安全打开，已拒绝写入。",
-            ) from None
-        os.close(dir_fd)
-
-        serialized = json.dumps(
-            {
-                **snapshot.model_dump(mode="json"),
-                "_target_artifacts_source": _TARGET_ARTIFACTS_SOURCE,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
+        dir_fd: int | None = None
         tmp_path: str | None = None
         try:
+            self._check_cache_directory()
+            if _HAS_DIR_FD:
+                try:
+                    dir_fd = os.open(
+                        self.cache_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                    )
+                except OSError:
+                    raise PluginCatalogSyncError(
+                        500,
+                        "catalog_cache_unsafe",
+                        "官方插件目录缓存目录不可安全打开，已拒绝写入。",
+                    ) from None
             with tempfile.NamedTemporaryFile(
                 mode="w",
                 encoding="utf-8",
@@ -1452,12 +1514,48 @@ class PluginCatalogCacheStore:
                 delete=False,
             ) as tmp_file:
                 tmp_path = tmp_file.name
-                tmp_file.write(serialized)
+                tmp_file.write(json.dumps(document, ensure_ascii=False, indent=2))
                 tmp_file.flush()
+                if dir_fd is not None:
+                    os.fchmod(tmp_file.fileno(), 0o600)
                 os.fsync(tmp_file.fileno())
-            os.chmod(tmp_path, 0o600)
-            os.replace(tmp_path, self.snapshot_path)
-            tmp_path = None
+            with self._write_lock(dir_fd):
+                try:
+                    current = (
+                        self.snapshot_path.lstat()
+                        if dir_fd is None
+                        else os.stat(
+                            CACHE_FILENAME, dir_fd=dir_fd, follow_symlinks=False
+                        )
+                    )
+                except FileNotFoundError:
+                    current = None
+                if current is not None and (
+                    _is_link(current) or not stat.S_ISREG(current.st_mode)
+                ):
+                    raise self._unsafe_cache_target()
+                if isinstance(expected, str):
+                    handle = self._open_snapshot()
+                    if handle is None:
+                        return False
+                    with handle:
+                        if self._read_text(handle) != expected:
+                            return False
+                elif expected is not None and (
+                    current is None or not os.path.samestat(expected, current)
+                ):
+                    return False
+                if dir_fd is None:
+                    os.replace(tmp_path, self.snapshot_path)
+                else:
+                    os.replace(
+                        os.path.basename(tmp_path),
+                        CACHE_FILENAME,
+                        src_dir_fd=dir_fd,
+                        dst_dir_fd=dir_fd,
+                    )
+                tmp_path = None
+            return True
         except OSError as exc:
             raise PluginCatalogSyncError(
                 500,
@@ -1465,11 +1563,53 @@ class PluginCatalogCacheStore:
                 f"写入官方插件目录本地缓存失败：{exc.strerror or exc}。",
             ) from None
         finally:
+            if dir_fd is not None:
+                os.close(dir_fd)
             if tmp_path is not None:
                 try:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
+
+    @contextmanager
+    def _write_lock(self, dir_fd: int | None) -> Iterator[None]:
+        if dir_fd is None:
+            lock_path = self.cache_dir / _CACHE_LOCK_FILENAME
+            if _path_is_link(lock_path):
+                raise self._unsafe_cache_target()
+            with acquire_file_lock(lock_path):
+                self._check_cache_directory()
+                info = lock_path.lstat()
+                if _is_link(info) or not stat.S_ISREG(info.st_mode):
+                    raise self._unsafe_cache_target()
+                yield
+            return
+
+        fd = os.open(
+            _CACHE_LOCK_FILENAME,
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o600,
+            dir_fd=dir_fd,
+        )
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise self._unsafe_cache_target()
+            lock_fd(fd)
+            yield
+        finally:
+            os.close(fd)
+
+    def _check_cache_directory(self) -> None:
+        if _path_has_symlink(self.cache_dir):
+            raise self._unsafe_cache_target()
+
+    @staticmethod
+    def _unsafe_cache_target() -> PluginCatalogSyncError:
+        return PluginCatalogSyncError(
+            500,
+            "catalog_cache_unsafe",
+            "官方插件目录缓存路径包含符号链接或非普通文件，已拒绝写入。",
+        )
 
     async def sync(
         self,

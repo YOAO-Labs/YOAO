@@ -32,8 +32,8 @@ _SDK_SRC = Path(__file__).resolve().parents[2] / "packages" / "python-sdk" / "sr
 if _SDK_SRC.is_dir() and str(_SDK_SRC) not in sys.path:
     sys.path.insert(0, str(_SDK_SRC))
 
-from yoao_inference_contract import os_primitives  # noqa: E402
-from yoao_inference_contract.master_key import (  # noqa: E402
+from yoao.contracts.inference import os_primitives  # noqa: E402
+from yoao.contracts.inference.master_key import (  # noqa: E402
     MasterKeyError,
     compute_master_key_fingerprint,
     derive_capability_token,
@@ -42,12 +42,12 @@ from yoao_inference_contract.master_key import (  # noqa: E402
     resolve_master_key_bytes,
 )
 
-from yoao_inference_contract.os_primitives import (  # noqa: E402
+from yoao.contracts.inference.os_primitives import (  # noqa: E402
     acquire_file_lock,
     current_uid,
     is_unix_root,
 )
-from yoao_inference_contract.paths import YoaoPaths  # noqa: E402
+from yoao.contracts.inference.paths import YoaoPaths  # noqa: E402
 from yoao_runtime_config import (  # noqa: E402
     RuntimeConfig,
     _find_in_tree,

@@ -380,6 +380,7 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
         "source_repo": catalog.source_repo,
         "commit_sha": "1" * 40,
         "content_hash": entry.content_hash,
+        "ui": None,
     }
     candidates = await resolve_ssh_install_candidates(
         catalog=catalog,
@@ -1403,7 +1404,7 @@ def test_local_uv_update_checks_target_then_switches_to_approved_snapshot(
         "ensure_isolated_venv",
         lambda venv_dir, *_a, **_kw: (venv_dir / "bin" / "python", True),
     )
-    from yoao_inference_contract.plugin import PluginProcessLaunchReceipt
+    from yoao.contracts.inference.plugin import PluginProcessLaunchReceipt
 
     monkeypatch.setattr(
         plugin_uv_mod,

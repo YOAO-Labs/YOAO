@@ -24,16 +24,18 @@ from app.services.training_node_registry import (
     build_slot_supervisor_env_lines,
 )
 from app.services.training_runs import runtime_compatible
-from yoao_training_contract.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
-from yoao_training_contract.input_membership import POLICY_DIGEST as INPUT_POLICY_DIGEST
-from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+from yoao.contracts.training.budget import POLICY_DIGEST as BUDGET_POLICY_DIGEST
+from yoao.contracts.training.input_membership import (
+    POLICY_DIGEST as INPUT_POLICY_DIGEST,
+)
+from yoao.contracts.training.trainer_plugin import TRAINER_PROTOCOL_VERSION
 from yoao.plugin_artifact_cache import (
     TargetMachineSpec,
     UnsupportedTargetError,
     select_target_artifact,
 )
 from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginInstallation,
     PluginInstallationResponse,
     PluginLifecycleQualification,
@@ -42,7 +44,7 @@ from yoao_inference_contract.plugin import (
     PluginResourceBinding,
     RegisterDirectPluginRequest,
 )
-from yoao_protocol_v2.version import PROTOCOL_VERSION
+from yoao.contracts.protocol_v2.version import PROTOCOL_VERSION
 
 
 def _hex64(ch: str = "a") -> str:

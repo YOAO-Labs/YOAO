@@ -1229,7 +1229,7 @@ class YoaoHostSupervisorTests(unittest.TestCase):
 
             api_stub_code = (
                 "import http.server, json, os, pathlib, sys\n"
-                "from yoao_inference_contract.master_key import derive_capability_token, resolve_master_key_bytes\n"
+                "from yoao.contracts.inference.master_key import derive_capability_token, resolve_master_key_bytes\n"
                 "port = int(sys.argv[1])\n"
                 "tok = derive_capability_token(resolve_master_key_bytes(auto_create=False), 'deployer_runner')\n"
                 "marker = pathlib.Path(os.environ['DUCKDB_PATH']).parent / 'persisted.txt'\n"

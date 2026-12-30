@@ -51,11 +51,11 @@ from yoao.plugin_artifact_cache import (
     WeightArtifactSpec,
     select_target_artifact,
 )
-from yoao_inference_contract.macos_sandbox import (
+from yoao.contracts.inference.macos_sandbox import (
     safe_macos_runtime_ro_paths,
     wrap_macos_strict_allowlist,
 )
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     host_boot_id as _native_host_boot_id,
     is_unix_root,
     is_valid_start_ticks as _is_valid_start_ticks,
@@ -65,12 +65,14 @@ from yoao_inference_contract.os_primitives import (
     process_identity as _os_process_identity,
     terminate_process_group,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     InferenceExtensionManifestV1,
-    MAX_PLUGIN_ICON_BYTES,
     PluginManifest,
     PluginProcessLaunchReceipt,
     PluginResourceBinding,
+)
+from yoao.contracts.plugin.assets import (
+    MAX_PLUGIN_ICON_BYTES,
     validate_plugin_icon_path,
 )
 

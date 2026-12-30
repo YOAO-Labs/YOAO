@@ -15,15 +15,15 @@ from typing import Any
 
 from fastapi import HTTPException
 from PIL import Image
-from yoao_training_contract.observability import redact_text
-from yoao_training_contract.preview import (
+from yoao.contracts.training.observability import redact_text
+from yoao.contracts.training.preview import (
     LIMITS,
     POLICY,
     POLICY_DIGEST,
     input_digest,
     validate_request,
 )
-from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+from yoao.contracts.training.trainer_plugin import TRAINER_PROTOCOL_VERSION
 
 from app.config import settings
 from app.schemas.training_preview import (

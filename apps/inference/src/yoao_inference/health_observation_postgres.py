@@ -8,7 +8,7 @@ import math
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
-from yoao_inference_contract.health_observation import (
+from yoao.contracts.inference.health_observation import (
     BackendHealthObservationUnavailable,
     health_observation_policy_ready,
 )

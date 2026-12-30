@@ -520,8 +520,7 @@ export function useDeleteAnnotation(
 type UpdateAnnotationInput = {
   annotationId: string;
   payload: AnnotationUpdatePayload;
-  etag?: string;
-};
+} & ({ etag?: string; expectedVersion?: never } | { etag?: never; expectedVersion: number });
 type UpdateAnnotationContext = {
   prev: AnnotationResponse[] | undefined;
   queryKey: readonly [string, string | undefined] | readonly [string, string | undefined, string];
@@ -537,13 +536,14 @@ type UpdateAnnotationOptions = MutateOptions<
   optimistic?: boolean;
 };
 
-interface SubmittedUpdateAnnotation extends UpdateAnnotationInput, AnnotationMutationOwner {
-  taskId: string | undefined;
-  videoSegmentId: string | null | undefined;
-  includeCameraMembers: boolean;
-  callbacks?: UpdateAnnotationOptions;
-  queueOffline: boolean;
-}
+type SubmittedUpdateAnnotation = UpdateAnnotationInput &
+  AnnotationMutationOwner & {
+    taskId: string | undefined;
+    videoSegmentId: string | null | undefined;
+    includeCameraMembers: boolean;
+    callbacks?: UpdateAnnotationOptions;
+    queueOffline: boolean;
+  };
 
 export function useUpdateAnnotation(
   taskId: string | undefined,
@@ -565,13 +565,19 @@ export function useUpdateAnnotation(
   >({
     mutationKey: ["annotation-write", taskId],
     networkMode: "always",
+    retry: false,
     mutationFn: (variables) => {
-      const { annotationId, payload, etag, taskId: submittedTaskId } = variables;
+      const { annotationId, payload, expectedVersion, taskId: submittedTaskId } = variables;
       if (!submittedTaskId) throw new Error("No task selected");
       if (!isCurrentAnnotationMutationOwner(variables)) {
         throw new AnnotationMutationOwnerChangedError();
       }
-      return tasksApi.updateAnnotation(submittedTaskId, annotationId, payload, etag);
+      return tasksApi.updateAnnotation(
+        submittedTaskId,
+        annotationId,
+        payload,
+        expectedVersion === undefined ? variables.etag : `W/"${expectedVersion}"`,
+      );
     },
     onMutate: async (variables) => {
       const {
@@ -590,7 +596,7 @@ export function useUpdateAnnotation(
       if (!isCurrentAnnotationMutationOwner(variables)) {
         return { prev: undefined, queryKey, ownerValid: false };
       }
-      if (variables.callbacks?.optimistic === false)
+      if (variables.expectedVersion !== undefined || variables.callbacks?.optimistic === false)
         return { prev: undefined, queryKey, ownerValid: true };
       const prev = qc.getQueryData<AnnotationResponse[]>(queryKey);
       qc.setQueryData<AnnotationResponse[]>(queryKey, (old) =>
@@ -614,7 +620,11 @@ export function useUpdateAnnotation(
       return { prev, queryKey, ownerValid: true };
     },
     onError: async (err, variables, ctx, mutationContext) => {
-      if (err instanceof ApiError && err.status === 409) {
+      if (
+        variables.expectedVersion === undefined &&
+        err instanceof ApiError &&
+        err.status === 409
+      ) {
         const detail = err.detailRaw as { current_version?: number } | undefined;
         const annotationId = variables.annotationId;
         if (
@@ -665,9 +675,11 @@ export function useUpdateAnnotation(
     },
     onSuccess: (annotation, variables, ctx, mutationContext) => {
       if (ctx?.ownerValid !== false && isCurrentAnnotationMutationOwner(variables)) {
-        qc.setQueryData<AnnotationResponse[]>(ctx.queryKey, (old) =>
-          (old ?? []).map((item) => (item.id === annotation.id ? annotation : item)),
-        );
+        if (variables.expectedVersion === undefined) {
+          qc.setQueryData<AnnotationResponse[]>(ctx.queryKey, (old) =>
+            (old ?? []).map((item) => (item.id === annotation.id ? annotation : item)),
+          );
+        }
         variables.callbacks?.onSuccess?.(annotation, variables, ctx, mutationContext);
       }
     },
@@ -680,7 +692,12 @@ export function useUpdateAnnotation(
         qc.invalidateQueries({ queryKey: ["scene-timeline"] });
       }
       const annotationId = vars?.annotationId;
-      if (annotationId && onSettledAnnotation && isCurrentAnnotationMutationOwner(vars))
+      if (
+        vars.expectedVersion === undefined &&
+        annotationId &&
+        onSettledAnnotation &&
+        isCurrentAnnotationMutationOwner(vars)
+      )
         onSettledAnnotation(annotationId);
       vars.callbacks?.onSettled?.(_data, _err, vars, ctx, mutationContext);
     },
@@ -696,7 +713,9 @@ export function useUpdateAnnotation(
         includeCameraMembers,
         ...captureAnnotationMutationOwner(),
         callbacks: mutateOptions,
-        queueOffline: mutateOptions?.queueOffline ?? !mutateOptions?.onError,
+        queueOffline:
+          input.expectedVersion === undefined &&
+          (mutateOptions?.queueOffline ?? !mutateOptions?.onError),
       }),
     [runMutation, taskId, videoSegmentId, includeCameraMembers],
   );
@@ -712,7 +731,9 @@ export function useUpdateAnnotation(
       ? {
           annotationId: mutation.variables.annotationId,
           payload: mutation.variables.payload,
-          etag: mutation.variables.etag,
+          ...(mutation.variables.expectedVersion === undefined
+            ? { etag: mutation.variables.etag }
+            : { expectedVersion: mutation.variables.expectedVersion }),
         }
       : undefined,
     mutate,

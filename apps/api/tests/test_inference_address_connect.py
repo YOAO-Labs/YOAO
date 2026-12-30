@@ -15,8 +15,8 @@ from yoao_inference.gpu.settings import (
     parse_gpu_resources,
 )
 from yoao_inference.host_guard import InferenceHostDenied
-from yoao_protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_HEADER
-from yoao_protocol_v2.version import PROTOCOL_VERSION
+from yoao.contracts.protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_HEADER
+from yoao.contracts.protocol_v2.version import PROTOCOL_VERSION
 
 from app.api.v1 import admin_ml_integrations
 from app.db.enums import UserRole
@@ -774,7 +774,7 @@ async def test_db_connect_binds_project_pool_recovers_partial_failure_deduplicat
         plugin_installation_observation,
     )
     from yoao_inference.backend_transport import GPU_HEALTH_CHALLENGE_ECHO_MARKER
-    from yoao_protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_QUERY_PARAM
+    from yoao.contracts.protocol_v2.lifecycle import GPU_HEALTH_CHALLENGE_QUERY_PARAM
 
     monkeypatch.setattr(settings, "plugin_security_profile", "default")
     monkeypatch.setattr(settings, "inference_health_observation_url", None)
@@ -1179,13 +1179,13 @@ async def test_db_enforce_routing_and_quiescence_sql_across_anonymous_bearer_and
         canonicalize_capability,
         capability_fingerprint,
     )
-    from yoao_inference_contract.routing import (
+    from yoao.contracts.inference.routing import (
         ROUTING_DATA_PROTOCOL,
         ROUTING_QUIESCENCE_RESULT_PROTOCOL,
         decode_routing_quiescence_result,
         make_routing_quiescence_request,
     )
-    from yoao_protocol_v2.routing import ROUTE_ADMISSION_HEADER
+    from yoao.contracts.protocol_v2.routing import ROUTE_ADMISSION_HEADER
     from app.db.models.ml_backend_pool import (
         MLBackendPoolMember,
         MLBackendServicePool,
@@ -1997,7 +1997,7 @@ def test_legacy_registration_paths_are_absent():
 @pytest.mark.asyncio
 async def test_observation_and_catalog_only_use_active_plugins(monkeypatch):
     from unittest.mock import AsyncMock
-    from yoao_inference_contract.topology import freeze_json
+    from yoao.contracts.inference.topology import freeze_json
     from app.services.capability_instances import load_capability_instances
     from app.services.inference_topology_data import InferenceTopologyData
 

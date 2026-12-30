@@ -118,9 +118,9 @@ class TrackedHttpClient:
         hooks = dict(kwargs.pop("event_hooks", {}) or {})
         hooks["request"] = [*hooks.get("request", []), self._before_request]
         hooks["response"] = [self._after_response, *hooks.get("response", [])]
+        if "transport" not in kwargs and pinned_transport_factory is not None:
+            kwargs["transport"] = pinned_transport_factory()
         self.client = httpx.AsyncClient(event_hooks=hooks, **kwargs)
-        if "transport" not in kwargs:
-            _attach_pinned_transport(self.client, pinned_transport_factory)
 
     async def _before_request(self, request):
         attempt = None

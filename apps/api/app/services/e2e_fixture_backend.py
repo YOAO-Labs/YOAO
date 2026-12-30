@@ -17,7 +17,9 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
 import uvicorn
-from yoao_protocol_v2.routing_runtime import install_backend_routing_controller
+from yoao.contracts.protocol_v2.routing_runtime import (
+    install_backend_routing_controller,
+)
 
 
 def fixture_models():
@@ -92,8 +94,11 @@ def fixture_models():
 
 def fixture_installation(registry_id: UUID) -> dict:
     """The isolated workbench provider uses controlled routing, including epoch reconciliation."""
-    from yoao_inference_contract.plugin import PluginInstallation, PluginModelCapability
-    from yoao_task_contract import normalize_task
+    from yoao.contracts.inference.plugin import (
+        PluginInstallation,
+        PluginModelCapability,
+    )
+    from yoao.contracts.task import normalize_task
 
     models = [
         {

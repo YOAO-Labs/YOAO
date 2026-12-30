@@ -11,8 +11,8 @@ import asyncpg
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from yoao_inference_contract.routing import RoutingUnavailable
-from yoao_inference_contract.scope_retirement import (
+from yoao.contracts.inference.routing import RoutingUnavailable
+from yoao.contracts.inference.scope_retirement import (
     ScopeRetirementView,
     make_scope_retirement_request,
 )

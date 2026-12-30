@@ -412,6 +412,14 @@ def extract_plugin_metadata_from_labels(
         "asset_manifest_sha256": str(asset_sha).strip()
         if isinstance(asset_sha, str) and asset_sha.strip()
         else None,
+        **(
+            {"ui": manifest.get("ui")}
+            if isinstance(plugin_id, str)
+            and plugin_id.strip()
+            and isinstance(version, str)
+            and version.strip()
+            else {}
+        ),
     }
 
 
@@ -677,15 +685,18 @@ async def resolve_oci_image_reference(
                 last_error = f"镜像仓库返回 HTTP {manifest_resp.status_code}"
                 continue
 
-            raw_bytes = manifest_resp.content
+            manifest_digest = (
+                f"sha256:{hashlib.sha256(manifest_resp.content).hexdigest()}"
+            )
             header_digest = (
                 manifest_resp.headers.get("docker-content-digest") or ""
             ).strip()
             resolved_digest = (
                 header_digest
                 if _DIGEST_RE.fullmatch(header_digest)
-                else f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
+                else manifest_digest
             )
+            ui_digest_verified = resolved_digest == manifest_digest
 
             if parsed.digest and resolved_digest != parsed.digest:
                 raise ImageResolveError("镜像仓库返回的摘要与请求的摘要不一致")
@@ -747,6 +758,9 @@ async def resolve_oci_image_reference(
                 child_header = child_resp.headers.get("docker-content-digest")
                 if child_header and child_header.strip() != child_digest:
                     raise ImageResolveError("子镜像摘要与镜像索引不一致")
+                ui_digest_verified = ui_digest_verified and (
+                    hashlib.sha256(child_resp.content).hexdigest() == child_digest[7:]
+                )
                 resolved_digest = child_digest
 
             config_obj = manifest_doc.get("config")
@@ -810,6 +824,11 @@ async def resolve_oci_image_reference(
             raw_labels = cfg.get("Labels") if isinstance(cfg, Mapping) else None
             labels = raw_labels if isinstance(raw_labels, Mapping) else {}
             meta = extract_plugin_metadata_from_labels(labels)
+            if "ui" in meta and (
+                not ui_digest_verified
+                or hashlib.sha256(blob_resp.content).hexdigest() != config_digest[7:]
+            ):
+                del meta["ui"]
             img_device = meta.get("device")
             if (
                 effective_device is not None
@@ -1056,6 +1075,19 @@ class _OfficialRelease:
             proof["expected_source_tree_sha256"] = self.entry.source_tree_sha256
             proof["expected_extras"] = list(spec.extras)
             proof["permissions"] = list(capabilities)
+            if self.entry.raw_manifest_json is not None:
+                try:
+                    manifest = json.loads(self.entry.raw_manifest_json)
+                except ValueError:
+                    manifest = None
+                if (
+                    isinstance(manifest, Mapping)
+                    and manifest.get("manifest_schema") == "yoao-extension-manifest/v1"
+                    and manifest.get("extension_point") == "inference"
+                    and manifest.get("plugin_id") == self.entry.catalog_id
+                    and manifest.get("version") == self.entry.version
+                ):
+                    proof["ui"] = manifest.get("ui")
             if spec.system_dependencies:
                 proof["expected_system_dependencies"] = list(spec.system_dependencies)
             return proof
@@ -1098,6 +1130,8 @@ class _OfficialRelease:
         for field in ("models", "asset_manifest_sha256"):
             if oci.get(field) is not None:
                 proof[field] = oci[field]
+        if "ui" in oci:
+            proof["ui"] = oci["ui"]
         return proof
 
 

@@ -17,7 +17,7 @@ from yoao_inference.capability_registry import (
     PROMPTS,
     TASKS,
 )
-from yoao_task_contract import TASK_ALIASES
+from yoao.contracts.task import TASK_ALIASES
 
 import hashlib
 import json

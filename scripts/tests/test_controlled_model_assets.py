@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from yoao_training_contract.assets import (
+from yoao.contracts.training.assets import (
     AssetReference,
     asset_object_key,
     resolve_asset,

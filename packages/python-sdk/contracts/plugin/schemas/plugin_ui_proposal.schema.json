@@ -1,0 +1,378 @@
+{
+  "$defs": {
+    "ProposalAttributePatchV1": {
+      "additionalProperties": false,
+      "properties": {
+        "annotation_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Annotation Id",
+          "type": "string"
+        },
+        "expected_version": {
+          "minimum": 1,
+          "title": "Expected Version",
+          "type": "integer"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "required": ["annotation_id", "expected_version", "attributes"],
+      "title": "ProposalAttributePatchV1",
+      "type": "object"
+    },
+    "ProposalBundlePatchSelectedAttributesV1": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "yoao-ui-proposal/v1",
+          "default": "yoao-ui-proposal/v1",
+          "title": "Protocol",
+          "type": "string"
+        },
+        "kind": {
+          "const": "patch_selected_attributes",
+          "title": "Kind",
+          "type": "string"
+        },
+        "request_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Request Id",
+          "type": "string"
+        },
+        "source_revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Source Revision",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        },
+        "patch": {
+          "$ref": "#/$defs/ProposalAttributePatchV1"
+        }
+      },
+      "required": ["kind", "request_id", "source_revision", "patch"],
+      "title": "ProposalBundlePatchSelectedAttributesV1",
+      "type": "object"
+    },
+    "ProposalBundleProposeCandidatesV1": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "yoao-ui-proposal/v1",
+          "default": "yoao-ui-proposal/v1",
+          "title": "Protocol",
+          "type": "string"
+        },
+        "kind": {
+          "const": "propose_candidates",
+          "title": "Kind",
+          "type": "string"
+        },
+        "request_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Request Id",
+          "type": "string"
+        },
+        "source_revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Source Revision",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/ProposalCandidateItemV1"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "title": "Candidates",
+          "type": "array"
+        }
+      },
+      "required": ["kind", "request_id", "source_revision", "candidates"],
+      "title": "ProposalBundleProposeCandidatesV1",
+      "type": "object"
+    },
+    "ProposalCandidateBboxV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "bbox",
+          "title": "Type",
+          "type": "string"
+        },
+        "x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "X"
+        },
+        "y": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Y"
+        },
+        "w": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "W"
+        },
+        "h": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "H"
+        }
+      },
+      "required": ["type", "x", "y", "w", "h"],
+      "title": "ProposalCandidateBboxV1",
+      "type": "object"
+    },
+    "ProposalCandidateItemV1": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "geometry": {
+          "discriminator": {
+            "mapping": {
+              "bbox": "#/$defs/ProposalCandidateBboxV1",
+              "native_mask_ref": "#/$defs/ProposalCandidateNativeMaskRefV1",
+              "polygon": "#/$defs/ProposalCandidatePolygonV1"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProposalCandidateBboxV1"
+            },
+            {
+              "$ref": "#/$defs/ProposalCandidatePolygonV1"
+            },
+            {
+              "$ref": "#/$defs/ProposalCandidateNativeMaskRefV1"
+            }
+          ],
+          "title": "Geometry"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "frame_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frame Index"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        }
+      },
+      "required": ["id", "label", "geometry"],
+      "title": "ProposalCandidateItemV1",
+      "type": "object"
+    },
+    "ProposalCandidateNativeMaskRefV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "native_mask_ref",
+          "title": "Type",
+          "type": "string"
+        },
+        "candidate_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Candidate Id",
+          "type": "string"
+        },
+        "acceptance_receipt": {
+          "maxLength": 512,
+          "minLength": 16,
+          "title": "Acceptance Receipt",
+          "type": "string"
+        }
+      },
+      "required": ["type", "candidate_id", "acceptance_receipt"],
+      "title": "ProposalCandidateNativeMaskRefV1",
+      "type": "object"
+    },
+    "ProposalCandidatePolygonV1": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "polygon",
+          "title": "Type",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "maxItems": 512,
+          "minItems": 3,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": ["type", "points"],
+      "title": "ProposalCandidatePolygonV1",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "patch_selected_attributes": "#/$defs/ProposalBundlePatchSelectedAttributesV1",
+      "propose_candidates": "#/$defs/ProposalBundleProposeCandidatesV1"
+    },
+    "propertyName": "kind"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ProposalBundleProposeCandidatesV1"
+    },
+    {
+      "$ref": "#/$defs/ProposalBundlePatchSelectedAttributesV1"
+    }
+  ]
+}

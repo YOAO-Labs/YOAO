@@ -12,7 +12,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import make_url
-from yoao_inference_contract.paths import (
+from yoao.contracts.inference.paths import (
     CONTAINER_DATA_DIR,
     YoaoPaths,
     default_cache_dir,

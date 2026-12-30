@@ -9,7 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     apply_posix_rlimit,
     current_uid_gid_spec,
     terminate_process_group,
@@ -23,7 +23,7 @@ import time
 from typing import Any, Protocol, runtime_checkable
 
 import psutil
-from yoao_training_contract.observability import InputMismatchError
+from yoao.contracts.training.observability import InputMismatchError
 from yoao.container_runtime import (
     ContainerInspection,
     ContainerMount,
@@ -33,7 +33,7 @@ from yoao.container_runtime import (
     OneShotContainerSpec,
 )
 from yoao.errors import SDKError
-from yoao_inference_contract.plugin import validate_oci_digest_reference
+from yoao.contracts.plugin.manifest import validate_oci_digest_reference
 
 _EXECUTABLE_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 _SHELL_EXECUTABLES = frozenset(

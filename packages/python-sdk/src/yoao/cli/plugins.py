@@ -26,8 +26,8 @@ def _deployment_module():
     try:
         from yoao import plugin_deployment
     except ModuleNotFoundError as exc:
-        if exc.name != "yoao_inference_contract" and not (exc.name or "").startswith(
-            "yoao_inference_contract."
+        if exc.name != "yoao.contracts.inference" and not (exc.name or "").startswith(
+            "yoao.contracts.inference."
         ):
             raise
         raise InstallError(
@@ -373,7 +373,7 @@ def migrate_state(
     """Update a legacy receipt only after Registry and local ownership checks."""
     with cli_errors(json_output):
         _deployment_module()
-        from yoao_inference_contract.plugin import PluginManifest
+        from yoao.contracts.inference.plugin import PluginManifest
 
         body = read_json_body(manifest, PluginManifest)
         confirm_destructive("Migrate this local plugin receipt?", yes, json_output)
@@ -414,7 +414,7 @@ def approve_assets(
     """Replace decisions and measure available bytes for the owned active installation."""
     with cli_errors(json_output):
         _deployment_module()
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAssetChoices,
             PluginAssetDescriptor,
         )
@@ -598,7 +598,7 @@ def register_direct(
     """Register, probe, and activate a D1 unarbitrated direct inference plugin."""
     with cli_errors(json_output):
         from uuid import UUID
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             ManagedModelCompatibility,
             RegisterDirectPluginRequest,
         )

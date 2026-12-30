@@ -331,7 +331,12 @@ export function useVideoToolCommands(options: Options) {
   );
 
   const requestFrameReady = useCallback(
-    async (frameIndex: number, isRelevant: () => boolean): Promise<VideoFrameSeekResult> => {
+    async (
+      frameIndex: number,
+      isRelevant: () => boolean,
+      options?: { recordHistory?: boolean },
+    ): Promise<VideoFrameSeekResult> => {
+      const recordHistory = options?.recordHistory ?? true;
       let ready: Promise<VideoFrameSeekResult> | undefined;
       const admitted = await request({
         kind: "frame",
@@ -339,7 +344,7 @@ export function useVideoToolCommands(options: Options) {
         isRelevant,
         onAdmitted: (controls) => {
           ready = controls
-            ? controls.seekToFrameReady(frameIndex, { recordHistory: true })
+            ? controls.seekToFrameReady(frameIndex, { recordHistory })
             : Promise.resolve({ status: "unavailable", frameIndex, source: null });
         },
       });

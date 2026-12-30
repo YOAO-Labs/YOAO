@@ -68,6 +68,7 @@ export const PANEL_DEFAULT_POSITION = {
   "video-tracker": "right",
   "video-chapters": "right",
   "track-workbench": "right",
+  "plugin-panel": "right",
   "tri-view": "right",
   "camera-view": "right",
 } as const;
@@ -109,7 +110,7 @@ export function createWorkspacePreset(
           ? ["discussion", "history", "ai-task"]
           : ["ai-task", "video-tracker"];
   if (!showChapters) parked.push("video-chapters");
-  parked.push("track-workbench", "tri-view", "camera-view");
+  parked.push("track-workbench", "plugin-panel", "tri-view", "camera-view");
   const inspectorViews: PanelId[] = showChapters ? ["inspector", "video-chapters"] : ["inspector"];
   const parking = leaf("parking", parked, 0, true);
   const root =
@@ -189,6 +190,7 @@ export function createWorkspacePreset(
           id !== "video-tracker" &&
           id !== "video-chapters" &&
           id !== "track-workbench" &&
+          id !== "plugin-panel" &&
           id !== "tri-view" &&
           id !== "camera-view",
       )

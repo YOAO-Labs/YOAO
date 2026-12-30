@@ -68,10 +68,19 @@ if [[ -L "${TOKEN_FILE}" || ! -f "${TOKEN_FILE}" ]]; then
   echo "Token file must be a regular, non-symlink file: ${TOKEN_FILE}" >&2
   exit 1
 fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${SDK_SPEC}" ]]; then
+  SDK_SRC="${SCRIPT_DIR}/../../packages/python-sdk"
+  if [[ ! -f "${SDK_SRC}/pyproject.toml" ]]; then
+    echo "Standalone bootstrap requires --sdk-wheel-or-dir with a compatible yoao-sdk wheel from the same platform source as the runner." >&2
+    exit 1
+  fi
+  SDK_SPEC="${SDK_SRC}"
+fi
+
 TOKEN_FILE="$(realpath -- "${TOKEN_FILE}")"
 chmod 0600 "${TOKEN_FILE}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${RUNNER_SCRIPT}" ]]; then
   if [[ -f "${SCRIPT_DIR}/plugin-deployer-runner.py" ]]; then
     RUNNER_SCRIPT="${SCRIPT_DIR}/plugin-deployer-runner.py"
@@ -91,23 +100,8 @@ else
   MANIFEST_SRC="${SCRIPT_DIR}/../../apps/api/${MANIFEST}"
 fi
 
-mkdir -p "${INSTALL_DIR}" "${STATE_ROOT}" "${HOME}/.config/systemd/user"
-chmod 0700 "${STATE_ROOT}"
+mkdir -p "${INSTALL_DIR}"
 INSTALL_DIR="$(realpath "${INSTALL_DIR}")"
-if [[ ! "${MANIFEST_SRC}" -ef "${INSTALL_DIR}/${MANIFEST}" ]]; then
-  install -Dm 0644 "${MANIFEST_SRC}" "${INSTALL_DIR}/${MANIFEST}"
-fi
-STATE_ROOT="$(realpath "${STATE_ROOT}")"
-if [[ "$(realpath "${RUNNER_SCRIPT}")" != "$(realpath "${INSTALL_DIR}/plugin-deployer-runner.py" 2>/dev/null || true)" ]]; then
-  cp "${RUNNER_SCRIPT}" "${INSTALL_DIR}/plugin-deployer-runner.py"
-fi
-chmod 0755 "${INSTALL_DIR}/plugin-deployer-runner.py"
-for helper in yoao_runtime_config.py yoao_credentials.py yoao_host.py plugin_image_recipes.py plugin_ssh_deployer.py plugin_source_inspection.py plugin_data_channel.py training_data_channel.py plugin_bundle_exporter.py; do
-  src="${RUNNER_DIR}/${helper}"
-  if [[ ! "${src}" -ef "${INSTALL_DIR}/${helper}" ]]; then
-    install -m 0644 "${src}" "${INSTALL_DIR}/${helper}"
-  fi
-done
 
 UV_BIN="$(command -v uv || true)"
 if [[ -z "${UV_BIN}" && -x "${HOME}/.local/bin/uv" ]]; then
@@ -129,15 +123,29 @@ if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
   fi
 fi
 
-if [[ -n "${SDK_SPEC}" ]]; then
-  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SDK_SPEC}"
-elif [[ -d "${SCRIPT_DIR}/../../packages/python-sdk" ]]; then
-  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SCRIPT_DIR}/../../packages/python-sdk[protocol]"
-else
-  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade 'yoao-sdk[protocol]'
+"${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --reinstall-package yoao-sdk \
+  "${SDK_SPEC}" 'yoao-sdk[protocol]' 'paramiko>=3.5.1' packaging
+if ! "${VENV_DIR}/bin/python" -I -c 'from yoao.contracts.inference import os_primitives; from yoao.contracts.inference.plugin import parse_inference_manifest; from yoao.contracts.inference.paths import YoaoPaths'; then
+  echo "Installed yoao-sdk does not provide the runner's inference contracts. Pass a matching SDK wheel with --sdk-wheel-or-dir." >&2
+  exit 1
 fi
 
-"${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" 'paramiko>=3.5.1' packaging
+mkdir -p "${STATE_ROOT}" "${HOME}/.config/systemd/user"
+chmod 0700 "${STATE_ROOT}"
+STATE_ROOT="$(realpath "${STATE_ROOT}")"
+if [[ ! "${MANIFEST_SRC}" -ef "${INSTALL_DIR}/${MANIFEST}" ]]; then
+  install -Dm 0644 "${MANIFEST_SRC}" "${INSTALL_DIR}/${MANIFEST}"
+fi
+if [[ "$(realpath "${RUNNER_SCRIPT}")" != "$(realpath "${INSTALL_DIR}/plugin-deployer-runner.py" 2>/dev/null || true)" ]]; then
+  cp "${RUNNER_SCRIPT}" "${INSTALL_DIR}/plugin-deployer-runner.py"
+fi
+chmod 0755 "${INSTALL_DIR}/plugin-deployer-runner.py"
+for helper in yoao_runtime_config.py yoao_credentials.py yoao_host.py plugin_image_recipes.py plugin_ssh_deployer.py plugin_source_inspection.py plugin_data_channel.py training_data_channel.py plugin_bundle_exporter.py; do
+  src="${RUNNER_DIR}/${helper}"
+  if [[ ! "${src}" -ef "${INSTALL_DIR}/${helper}" ]]; then
+    install -m 0644 "${src}" "${INSTALL_DIR}/${helper}"
+  fi
+done
 
 if ! docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1; then
   echo "[bootstrap] Creating Docker network ${DOCKER_NETWORK}..."

@@ -159,7 +159,7 @@ async def test_project_readiness_uses_frozen_versions_and_reports_configuration_
 async def test_catalog_distinguishes_heartbeat_and_template_compatibility(
     db_session, httpx_client, super_admin
 ):
-    from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+    from yoao.contracts.training.trainer_plugin import TRAINER_PROTOCOL_VERSION
     from tests.trainer_plugin_fixtures import (
         DEFAULT_TEST_BASE_ASSET_SHAS,
         ULTRALYTICS_VERSION,
@@ -208,8 +208,8 @@ async def test_catalog_distinguishes_heartbeat_and_template_compatibility(
 async def test_segmentation_only_catalog_reports_qualified_runtime_and_actual_capabilities(
     db_session, httpx_client, super_admin, monkeypatch
 ):
-    from yoao_training_contract.dataset import SEGMENTATION
-    from yoao_training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION
+    from yoao.contracts.training.dataset import SEGMENTATION
+    from yoao.contracts.training.trainer_plugin import TRAINER_PROTOCOL_VERSION
     from tests.trainer_plugin_fixtures import (
         ULTRALYTICS_VERSION,
         retire_trainer_plugin,

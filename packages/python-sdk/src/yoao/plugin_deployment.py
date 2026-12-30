@@ -39,12 +39,12 @@ from yoao._plugin_docker import (
 from yoao._plugin_receipt import ReceiptStore, _check_private, atomic_write_private
 from yoao.container_runtime import ContainerRuntimePort
 from yoao.errors import SDKError, APIStatusError, InstallError
-from yoao_inference_contract.os_primitives import (
+from yoao.contracts.inference.os_primitives import (
     atomic_create_private,
     ensure_private_dir,
     read_private_bytes,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
     PluginActivateRequest,
     PluginInstallationResponse,
@@ -56,7 +56,7 @@ from yoao_inference_contract.plugin import (
     PluginResourceBinding,
     validate_oci_digest_reference,
 )
-from yoao_inference_contract.plugin_assets import (
+from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalUpdate,
     PluginAssetDescriptor,
     PluginSelectionKey,
@@ -363,6 +363,7 @@ class LocalPluginDeployment:
             auth_token=receipt["token"],
             manifest=config.manifest,
             resource=self._binding(config),
+            update_job_id=receipt.get("update_job_id"),
         )
 
     @staticmethod
@@ -451,7 +452,9 @@ class LocalPluginDeployment:
                 self.store.save(candidate)
             return result
 
-    def prepare(self, config: LocalPluginConfig) -> PluginInstallationResponse:
+    def prepare(
+        self, config: LocalPluginConfig, *, update_job_id: str | None = None
+    ) -> PluginInstallationResponse:
         with self.store.locked(create=True):
             receipt = self.store.load()
             body = config.model_dump(mode="json")
@@ -464,9 +467,12 @@ class LocalPluginDeployment:
                     "owner": secrets.token_hex(32),
                     "config": body,
                 }
+                if update_job_id is not None:
+                    receipt["update_job_id"] = update_job_id
                 self.store.save(receipt)
             elif (
                 receipt.get("api_origin") != self.api_origin
+                or receipt.get("update_job_id") != update_job_id
                 or LocalPluginConfig.model_validate(receipt.get("config")).model_dump(
                     mode="json"
                 )
@@ -716,7 +722,7 @@ class LocalPluginDeployment:
     @staticmethod
     def _lifecycle_validators():
         try:
-            from yoao_lifecycle_contract import (
+            from yoao.contracts.lifecycle import (
                 validate_managed_lifecycle_evidence,
             )
         except ModuleNotFoundError as exc:

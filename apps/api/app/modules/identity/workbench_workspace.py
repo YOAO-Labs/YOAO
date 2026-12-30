@@ -24,6 +24,7 @@ PanelId = Literal[
     "video-tracker",
     "video-chapters",
     "track-workbench",
+    "plugin-panel",
     "tri-view",
     "camera-view",
 ]
@@ -35,6 +36,7 @@ THREE_D_PANELS = {"tri-view", "camera-view"}
 HISTORY_PANELS = {"history"}
 CHAPTER_PANELS = {"video-chapters"}
 TRACK_WORKBENCH_PANELS = {"track-workbench"}
+PLUGIN_PANELS = {"plugin-panel"}
 MAX_SNAPSHOT_BYTES = 64 * 1024
 MAX_NAMED_PRESETS = 5
 MAX_PRESET_NAME_LENGTH = 40
@@ -53,7 +55,7 @@ class WorkspacePosition(WorkspaceModel):
 
 class WorkspaceDockReturn(WorkspaceModel):
     reference: PanelId
-    anchors: list[PanelId] = Field(min_length=1, max_length=11)
+    anchors: list[PanelId] = Field(min_length=1, max_length=12)
     direction: Literal["left", "right", "above", "below"]
     width: float = Field(gt=0, le=1_000_000)
     height: float = Field(gt=0, le=1_000_000)
@@ -61,7 +63,7 @@ class WorkspaceDockReturn(WorkspaceModel):
 
 class WorkspaceReturn(WorkspaceModel):
     group: GroupId
-    index: int = Field(ge=0, le=11)
+    index: int = Field(ge=0, le=12)
     position: WorkspacePosition | None = None
     dock: WorkspaceDockReturn | None = None
 
@@ -74,7 +76,7 @@ class WorkspaceReturn(WorkspaceModel):
 
 class WorkspaceGroup(WorkspaceModel):
     id: GroupId
-    views: list[PanelId] = Field(max_length=12)
+    views: list[PanelId] = Field(max_length=13)
     activeView: PanelId | None = None
     locked: bool | Literal["no-drop-target"] | None = None
     hideHeader: bool | None = None
@@ -99,7 +101,7 @@ class WorkspaceLeaf(WorkspaceModel):
 
 class WorkspaceBranch(WorkspaceModel):
     type: Literal["branch"]
-    data: list["WorkspaceNode"] = Field(min_length=1, max_length=12)
+    data: list["WorkspaceNode"] = Field(min_length=1, max_length=13)
     size: float | None = Field(default=None, ge=0)
     visible: bool | None = None
 
@@ -108,7 +110,7 @@ WorkspaceNode = Annotated[WorkspaceLeaf | WorkspaceBranch, Field(discriminator="
 
 
 class WorkspaceMaximizedNode(WorkspaceModel):
-    location: list[Annotated[int, Field(ge=0, le=10)]] = Field(max_length=12)
+    location: list[Annotated[int, Field(ge=0, le=12)]] = Field(max_length=12)
 
 
 class WorkspaceGrid(WorkspaceModel):
@@ -133,16 +135,16 @@ class WorkspaceFloatingGroup(WorkspaceModel):
 
 class WorkspaceLayout(WorkspaceModel):
     grid: WorkspaceGrid
-    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=12)
+    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=13)
     activeGroup: GroupId | None = None
     floatingGroups: list[WorkspaceFloatingGroup] = Field(
-        default_factory=list, max_length=12
+        default_factory=list, max_length=13
     )
 
 
 class WorkspaceSnapshot(WorkspaceModel):
     layout: WorkspaceLayout
-    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=11)
+    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=12)
     visibilityIntent: (
         dict[
             Literal["ai-task", "video-tracker", "tri-view", "camera-view"],
@@ -167,7 +169,7 @@ class WorkspaceSnapshot(WorkspaceModel):
 
 
 class WorkspaceContextEnvelope(WorkspaceModel):
-    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7, 8]
+    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
     snapshot: WorkspaceSnapshot
 
     @field_validator("schemaVersion", mode="before")
@@ -190,6 +192,10 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             expected |= CHAPTER_PANELS
         if self.schemaVersion >= 8:
             expected |= TRACK_WORKBENCH_PANELS
+        if self.schemaVersion >= 9:
+            expected |= PLUGIN_PANELS
+        max_panels = len(expected)
+        max_peripheral = max_panels - 1
         if set(layout.panels) != expected:
             raise ValueError("panel set does not match schemaVersion")
         if any(key != panel.id for key, panel in layout.panels.items()):
@@ -211,9 +217,15 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             raise ValueError(
                 "schemaVersion 5 requires camera presentation and tool visibility"
             )
-        if "canvas" in snapshot.returns or not set(snapshot.returns) <= expected:
+        if (
+            "canvas" in snapshot.returns
+            or not set(snapshot.returns) <= expected
+            or len(snapshot.returns) > max_peripheral
+        ):
             raise ValueError("returns can only describe peripheral panels")
         for panel, destination in snapshot.returns.items():
+            if destination.index > max_peripheral:
+                raise ValueError("return index exceeds schemaVersion limits")
             if panel == "camera-view" and destination.position is not None:
                 raise ValueError("camera gallery cannot return to a native float")
             if destination.dock is not None and (
@@ -222,6 +234,8 @@ class WorkspaceContextEnvelope(WorkspaceModel):
                 or destination.dock.reference not in expected
                 or destination.dock.reference not in destination.dock.anchors
                 or panel in destination.dock.anchors
+                or not set(destination.dock.anchors) <= expected
+                or len(destination.dock.anchors) > max_peripheral
                 or len(set(destination.dock.anchors)) != len(destination.dock.anchors)
             ):
                 raise ValueError("invalid dock return")
@@ -233,7 +247,9 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             node, depth, parent_visible = pending.pop()
             nodes += 1
             if depth > 12 or nodes > (
-                52
+                56
+                if self.schemaVersion >= 9
+                else 52
                 if self.schemaVersion >= 8
                 else 48
                 if self.schemaVersion >= 7
@@ -246,9 +262,17 @@ class WorkspaceContextEnvelope(WorkspaceModel):
                 raise ValueError("workspace grid exceeds node/depth limits")
             visible = parent_visible and node.visible is not False
             if isinstance(node, WorkspaceBranch):
+                if len(node.data) > max_panels:
+                    raise ValueError("workspace branch exceeds schemaVersion limits")
                 pending.extend((child, depth + 1, visible) for child in node.data)
             else:
+                if len(node.data.views) > max_panels:
+                    raise ValueError(
+                        "workspace group views exceed schemaVersion limits"
+                    )
                 groups.append((node.data, True, visible))
+        if len(layout.floatingGroups) > max_panels:
+            raise ValueError("floatingGroups exceed schemaVersion limits")
         groups.extend(
             (floating.data, False, True) for floating in layout.floatingGroups
         )
@@ -257,7 +281,9 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             len(ids) != len(set(ids))
             or len(ids)
             > (
-                13
+                14
+                if self.schemaVersion >= 9
+                else 13
                 if self.schemaVersion >= 8
                 else 12
                 if self.schemaVersion >= 7
@@ -269,7 +295,9 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             )
             or sum(id != "parking" for id in ids)
             > (
-                12
+                13
+                if self.schemaVersion >= 9
+                else 12
                 if self.schemaVersion >= 8
                 else 11
                 if self.schemaVersion >= 7

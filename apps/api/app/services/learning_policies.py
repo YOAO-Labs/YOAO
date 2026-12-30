@@ -155,7 +155,7 @@ async def save(
     if task == "segment":
         policy.config = {**policy.config, "bridge": parent.manifest["bridge"]}
     if configuration is not None:
-        from yoao_training_contract.validation import CANONICAL
+        from yoao.contracts.training.validation import CANONICAL
 
         policy.config = {
             **policy.config,

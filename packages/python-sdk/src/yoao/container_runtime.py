@@ -12,7 +12,7 @@ import subprocess
 from typing import Any, Protocol, runtime_checkable
 
 from yoao.errors import SDKError
-from yoao_inference_contract.plugin import validate_oci_digest_reference
+from yoao.contracts.plugin.manifest import validate_oci_digest_reference
 
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
 _IMAGE_ID = re.compile(r"^sha256:[0-9a-f]{64}$")

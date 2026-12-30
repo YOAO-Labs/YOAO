@@ -319,6 +319,8 @@ BEGIN
         'yoao_settings_v1.put_plugin_icon(text,text,text,bytea)',
         'yoao_settings_v1.get_plugin_icon(text,text)',
         'yoao_settings_v1.plugin_icon_exists(text)',
+        'yoao_inference_topology_v1.change_plugin_update_candidate(uuid,uuid,uuid,text,integer)',
+        'yoao_inference_topology_v1.plugin_rpc_route(uuid,uuid)',
         'yoao_settings_v1.delete_unreferenced_plugin_icon(text,text[])',
         'yoao_inference_routing_v1.reconcile_offline_host_reboot_scopes(uuid,text,text)',
         'yoao_inference_topology_v1.register_plugin_deploy_node(uuid,text,text,text,text)',

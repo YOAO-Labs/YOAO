@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from yoao_protocol_v2.routing import (
+from yoao.contracts.protocol_v2.routing import (
     ROUTE_CONTROL_PATH,
     ROUTE_CONTROL_PROTOCOL,
     ROUTE_STATUS_PATH,

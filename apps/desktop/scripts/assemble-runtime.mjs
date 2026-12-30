@@ -828,7 +828,12 @@ try {
         filter: (file) => {
           const name = path.basename(file);
           if (name === "__pycache__" || name.endsWith(".egg-info")) return false;
-          return path.dirname(file) !== source || name === "src" || fs.statSync(file).isFile();
+          return (
+            path.dirname(file) !== source ||
+            name === "src" ||
+            name === "contracts" ||
+            fs.statSync(file).isFile()
+          );
         },
       });
       return staging;
@@ -1050,7 +1055,9 @@ try {
           `assert sys.prefix.startswith(${JSON.stringify(path.resolve(pyDstRoot))}), f"prefix leaked: {sys.prefix}"; ` +
           "from app.services.media_process import prepare_windows_libvips_dll_path; " +
           "prepare_windows_libvips_dll_path(); " +
-          "import app.assembly.runtime_manifest, app.main, app.workers.celery_app, yoao_native, yoao_site_storage, yoao_site_storage.roots, yoao_inference_contract.paths, pyvips, duckdb, pycocotools; " +
+          "import app.assembly.runtime_manifest, app.main, app.workers.celery_app, yoao_native, yoao_site_storage, yoao_site_storage.roots, yoao.contracts.inference.paths, pyvips, duckdb, pycocotools; " +
+          "from importlib.resources import files; " +
+          "assert files('yoao.contracts.inference').joinpath('backend_probe.schema.json').is_file(), 'SDK inference schema unavailable'; " +
           "assert yoao_site_storage.NATIVE_SAFE_ROOT_AVAILABLE, 'yoao_native safe root unavailable'; " +
           "img = pyvips.Image.black(8, 8, bands=3); " +
           "assert img.width == 8; " +

@@ -1,3 +1,4 @@
+import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
 import type { CommitPolygonSlice } from "../../stage/usePolygonSlice";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -133,6 +134,7 @@ export interface ImageWorkbenchProps {
       | { kind: "scribble"; points: [number, number][]; alt: boolean; width: number }
       | { kind: "exemplar"; bbox: [number, number, number, number]; alt: boolean },
   ) => void;
+  pluginCandidates?: readonly ProposalCandidateItemV1[];
   samCandidates: {
     id: string;
     type: "polygonlabels" | "rectanglelabels";
@@ -262,6 +264,7 @@ export function ImageWorkbench({
   onCommitRotatedBbox,
   onCommitRotateBbox,
   onSamPrompt,
+  pluginCandidates,
   samCandidates,
   samMaskRecords,
   onSelectSamMaskCandidate,
@@ -1270,6 +1273,7 @@ export function ImageWorkbench({
           onCommitRotatedBbox={onCommitRotatedBbox}
           onCommitRotateBbox={onCommitRotateBbox}
           onSamPrompt={onSamPrompt}
+          pluginCandidates={pluginCandidates}
           samCandidates={samCandidates}
           samMaskRecords={samMaskRecords}
           onSelectSamMaskCandidate={onSelectSamMaskCandidate}

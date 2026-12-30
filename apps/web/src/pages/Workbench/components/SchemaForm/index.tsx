@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 
 import { Switch } from "@/components/shadcn/ui/switch";
+import { Textarea } from "@/components/shadcn/ui/textarea";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { NativeSelect } from "@/components/ui/NativeSelect";
@@ -22,7 +23,7 @@ export function parseParamUiWidget(raw: unknown): ParamUiWidget | undefined {
 }
 
 export interface JsonSchemaField {
-  type?: "number" | "integer" | "boolean" | "string";
+  type?: "number" | "integer" | "boolean" | "string" | "array" | "object";
   title?: string;
   description?: string;
   default?: unknown;
@@ -31,6 +32,12 @@ export interface JsonSchemaField {
   minLength?: number;
   maxLength?: number;
   enum?: Array<string | number>;
+  items?: unknown;
+  minItems?: number;
+  maxItems?: number;
+  properties?: Record<string, unknown>;
+  required?: string[];
+  additionalProperties?: boolean;
   "x-platform-role"?:
     | "confidence"
     | "iou"
@@ -445,6 +452,26 @@ function SchemaField({
     );
   }
 
+  if (field.type === "array" || field.type === "object") {
+    return (
+      <StructuredSchemaField
+        key={field.type}
+        name={name}
+        field={field}
+        kind={field.type}
+        value={value}
+        required={required}
+        disabled={ro}
+        inputId={inputId}
+        descId={descId}
+        title={title}
+        desc={desc}
+        hint={hint}
+        onChange={onChange}
+      />
+    );
+  }
+
   const v = typeof value === "string" ? value : String(field.default ?? "");
   return (
     <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1.5">
@@ -469,6 +496,147 @@ function SchemaField({
   );
 }
 
+function structuredValueError(
+  field: JsonSchemaField,
+  value: unknown,
+  path = "$",
+): string | undefined {
+  switch (field.type) {
+    case "array": {
+      if (!Array.isArray(value)) return `${path} 必须是数组。`;
+      if (field.minItems !== undefined && value.length < field.minItems) {
+        return `${path} 至少需要 ${field.minItems} 项。`;
+      }
+      if (field.maxItems !== undefined && value.length > field.maxItems) {
+        return `${path} 最多允许 ${field.maxItems} 项。`;
+      }
+      const itemSchema = asField(field.items);
+      for (let i = 0; i < value.length; i++) {
+        const error = structuredValueError(itemSchema, value[i], `${path}[${i}]`);
+        if (error) return error;
+      }
+      return;
+    }
+    case "object": {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        return `${path} 必须是对象。`;
+      }
+      for (const key of field.required ?? []) {
+        if (!Object.prototype.hasOwnProperty.call(value, key)) return `${path}.${key} 为必填项。`;
+      }
+      const record = value as Record<string, unknown>;
+      for (const key of Object.keys(record)) {
+        const property =
+          field.properties && Object.prototype.hasOwnProperty.call(field.properties, key)
+            ? field.properties[key]
+            : undefined;
+        if (!property && field.additionalProperties === false) {
+          return `${path}.${key} 不在允许的字段中。`;
+        }
+        const error = structuredValueError(asField(property), record[key], `${path}.${key}`);
+        if (error) return error;
+      }
+      return;
+    }
+    case "string":
+      if (typeof value !== "string") return `${path} 必须是字符串。`;
+      return;
+    case "boolean":
+      if (typeof value !== "boolean") return `${path} 必须是布尔值。`;
+      return;
+    case "integer":
+      if (!Number.isInteger(value)) return `${path} 必须是整数。`;
+      return;
+    case "number":
+      if (!Number.isFinite(value)) return `${path} 必须是有限数字。`;
+      return;
+  }
+}
+
+interface SchemaFieldControlProps extends Omit<
+  SchemaFieldProps,
+  "compactNumberInput" | "descriptionMode"
+> {
+  inputId: string;
+  descId: string | undefined;
+  title: string;
+  desc: React.ReactNode;
+  hint: React.ReactNode;
+}
+
+function StructuredSchemaField({
+  name,
+  inputId,
+  descId,
+  title,
+  desc,
+  hint,
+  field,
+  kind,
+  value,
+  required,
+  disabled,
+  onChange,
+}: SchemaFieldControlProps & { kind: "array" | "object" }) {
+  const [draft, setDraft] = useState<{ text: string; value: unknown; error: string | undefined }>();
+  const currentDraft = draft && Object.is(draft.value, value) ? draft : undefined;
+  const currentValue = value === undefined && field.readOnly ? field.default : value;
+  const text = currentDraft?.text ?? JSON.stringify(currentValue, null, 2) ?? "";
+  const error = currentDraft
+    ? currentDraft.error
+    : currentValue === undefined
+      ? undefined
+      : structuredValueError(field, currentValue);
+  const formatId = `${inputId}-format`;
+
+  return (
+    <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-h-5 items-center gap-1">
+        <label htmlFor={inputId} className={LABEL_CLASS}>
+          {title}
+        </label>
+        {hint}
+      </div>
+      <Textarea
+        id={inputId}
+        name={name}
+        value={text}
+        placeholder={kind === "array" ? "[]" : "{}"}
+        spellCheck={false}
+        disabled={disabled}
+        required={required}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={descId ? `${descId} ${formatId}` : formatId}
+        ref={(input) => input?.setCustomValidity(error ?? "")}
+        className="rounded-[var(--radius-sm)] font-mono"
+        onChange={(event) => {
+          const nextText = event.target.value;
+          let nextValue: unknown;
+          let nextError: string | undefined;
+          if (nextText.trim()) {
+            try {
+              nextValue = JSON.parse(nextText);
+            } catch {
+              nextError = "请输入有效的 JSON。";
+            }
+            nextError ??= structuredValueError(field, nextValue);
+          }
+          if (nextError) nextValue = undefined;
+          setDraft({ text: nextText, value: nextValue, error: nextError });
+          if (!Object.is(nextValue, value)) onChange(nextValue);
+        }}
+      />
+      <span
+        id={formatId}
+        className={cn("text-xs", error ? "text-status-danger" : "text-muted-foreground")}
+      >
+        {error ?? (kind === "array" ? "输入 JSON 数组。" : "输入 JSON 对象。")}
+      </span>
+      {desc}
+    </div>
+  );
+}
+
 function formatBoundedValue(value: number, isInt: boolean): string {
   if (isInt) return String(Math.round(value));
   return String(Number(value.toFixed(4)));
@@ -479,20 +647,9 @@ function clampNumericValue(value: number, min: number, max: number, isInt: boole
   return isInt ? Math.round(clamped) : clamped;
 }
 
-interface NumericSchemaFieldProps {
-  name: string;
-  inputId: string;
-  descId: string | undefined;
-  title: string;
-  desc: React.ReactNode;
-  hint: React.ReactNode;
+interface NumericSchemaFieldProps extends SchemaFieldControlProps {
   compactNumberInput: boolean;
-  field: JsonSchemaField;
   widget: ParamUiWidget | undefined;
-  value: unknown;
-  required: boolean;
-  disabled: boolean;
-  onChange: (next: unknown) => void;
 }
 
 function NumericSchemaField({

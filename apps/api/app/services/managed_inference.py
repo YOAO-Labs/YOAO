@@ -17,7 +17,7 @@ from app.services import sample_evaluation_engine as engine, trained_models
 from app.services import training_adapters
 from app.services.inference_topology_data import InferenceTopologyData
 from yoao_inference.backend_transport import PredictionResult
-from yoao_task_contract import normalize_task
+from yoao.contracts.task import normalize_task
 from app.services.training_dataset_bridge import content_digest
 from app.services.trained_model_reference_contract import (
     FreezeModelReferenceError,
@@ -200,7 +200,7 @@ async def backend_control_handle(db, model_ref, *, session_factory):
 
 
 def _prediction_result(result):
-    from yoao_inference_contract.execution import thaw_json
+    from yoao.contracts.inference.execution import thaw_json
 
     return PredictionResult(
         task_id=result.task_id,
@@ -217,7 +217,7 @@ def _prediction_result(result):
 
 
 def recovered_result(receipt, model_ref):
-    from yoao_inference_contract.execution import ModelTaskResult
+    from yoao.contracts.inference.execution import ModelTaskResult
 
     response = receipt.get("response")
     if (
@@ -307,7 +307,7 @@ def checked_receipt(row, receipt):
 
 
 async def predict(db, factory, *, project_id, spec, row, png, owner, operation):
-    from yoao_inference_contract.execution import FrozenModelOperation
+    from yoao.contracts.inference.execution import FrozenModelOperation
     from app.services.inference_model_execution import model_execution_port
 
     registry_id = uuid.UUID(spec["model_ref"]["registry_id"])

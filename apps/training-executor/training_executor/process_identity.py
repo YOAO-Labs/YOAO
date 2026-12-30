@@ -24,7 +24,7 @@ _BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
 
 def read_os_boot_id() -> str | None:
-    from yoao_inference_contract.os_primitives import host_boot_id
+    from yoao.contracts.inference.os_primitives import host_boot_id
 
     return host_boot_id()
 

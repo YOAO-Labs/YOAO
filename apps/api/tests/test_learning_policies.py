@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import func, select
-from yoao_training_contract.dataset import DETECTION_CONTRACT
-from yoao_training_contract.input_membership import POLICY_DIGEST
+from yoao.contracts.training.dataset import DETECTION_CONTRACT
+from yoao.contracts.training.input_membership import POLICY_DIGEST
 
 from app.db.models.learning_policy import LearningPolicy, LearningTrigger
 from app.db.models.training_dataset import TrainingDatasetVersion

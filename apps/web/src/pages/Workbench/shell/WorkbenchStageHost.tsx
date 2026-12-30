@@ -1,3 +1,4 @@
+import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
 import type { CommitPolygonSlice } from "../stage/usePolygonSlice";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import type { VideoTrackContextBarProps } from "../stage/VideoTrackContextBar";
@@ -138,6 +139,7 @@ type VideoGeometry =
 interface WorkbenchStageHostCommonProps {
   maskCompareStore?: MaskCompareTileStore | null;
   stageKind: StageKind;
+  pluginCandidates?: readonly ProposalCandidateItemV1[];
   taskId: string | null;
   overlays: ReactNode;
   readOnly: boolean;
@@ -409,6 +411,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
     const { common, video, image, ai, editors } = props;
     const {
       stageKind,
+      pluginCandidates,
       maskCompareStore,
       taskId,
       overlays,
@@ -721,6 +724,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             videoTool={videoTool}
             isVideoToolEnabled={isVideoToolEnabled}
             onSamPrompt={onVideoSamPrompt}
+            pluginCandidates={pluginCandidates}
             samCandidates={videoSamCandidates}
             samMaskRecords={videoSamMaskRecords}
             onSelectSamMaskCandidate={onSelectVideoSamMaskCandidate}
@@ -842,6 +846,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onCommitRotatedBbox={onCommitRotatedBbox}
             onCommitRotateBbox={onCommitRotateBbox}
             onSamPrompt={onSamPrompt}
+            pluginCandidates={pluginCandidates}
             samCandidates={samCandidates}
             samMaskRecords={samMaskRecords}
             onSelectSamMaskCandidate={onSelectSamMaskCandidate}

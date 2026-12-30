@@ -46,18 +46,18 @@ function mountExecutor() {
   return { api: resolvedApi, executor, unmount: view.unmount };
 }
 
-describe("floating workbench panels", () => {
-  function measureOverlay() {
-    const measure = HTMLElement.prototype.getBoundingClientRect;
-    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (!this.classList.contains("dv-resize-container")) return measure.call(this);
-      const { left, top, width, height } = this.style;
-      return new DOMRect(parseFloat(left), parseFloat(top), parseFloat(width), parseFloat(height));
-    });
-  }
+function measureOverlay() {
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (!this.classList.contains("dv-resize-container")) return measure.call(this);
+    const { left, top, width, height } = this.style;
+    return new DOMRect(parseFloat(left), parseFloat(top), parseFloat(width), parseFloat(height));
+  });
+}
 
+describe("floating workbench panels", () => {
   it("returns a detached tab to its group and preserves its siblings", () => {
     const overlay = measureOverlay();
     const { api, executor, unmount } = mountExecutor();
@@ -110,6 +110,109 @@ describe("floating workbench panels", () => {
       expect(group.activePanel?.id).toBe("inspector");
       act(() => executor.setCameraPresentation("docked"));
       expect(group.activePanel?.id).toBe("camera-view");
+    } finally {
+      unmount();
+    }
+  });
+});
+
+describe("unavailable plugin panel layout", () => {
+  it("retains floating placement and redock destination through compact mode", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    const position = { left: 120, top: 90, width: 440, height: 460 };
+    try {
+      act(() => {
+        executor.tab("plugin-panel", "inspector");
+        executor.float("plugin-panel", position);
+      });
+      const floating = executor.capture().layout.floatingGroups;
+      act(() => {
+        executor.setPluginPanelAvailable(false);
+        executor.enterCompact();
+        executor.exitCompact();
+      });
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+      expect(executor.capture().layout.floatingGroups).toEqual(floating);
+
+      act(() => executor.setPluginPanelAvailable(true));
+      expect(api.getPanel("plugin-panel")!.group.api.location.type).toBe("floating");
+      act(() => executor.redock("plugin-panel"));
+      expect(api.getPanel("plugin-panel")!.group).toBe(api.getPanel("inspector")!.group);
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("keeps the saved dock across unrelated layout changes and a reload", () => {
+    const original = mountExecutor();
+    const reloaded = mountExecutor();
+    try {
+      act(() => {
+        original.executor.hide("inspector");
+        original.executor.show("plugin-panel");
+      });
+      const groupId = original.api.getPanel("plugin-panel")!.group.id;
+
+      act(() => {
+        original.executor.setPluginPanelAvailable(false);
+        original.executor.hide("task-queue");
+        original.executor.toggleCanvasMaximized();
+      });
+      expect(original.executor.isVisible("plugin-panel")).toBe(false);
+      const persisted = JSON.parse(JSON.stringify(original.executor.capture()));
+      act(() => {
+        reloaded.executor.setPluginPanelAvailable(false);
+        reloaded.executor.restore(persisted);
+      });
+      expect(reloaded.executor.isVisible("plugin-panel")).toBe(false);
+      expect(reloaded.executor.isCanvasMaximized()).toBe(true);
+
+      act(() => {
+        reloaded.executor.setPluginPanelAvailable(true);
+        reloaded.executor.toggleCanvasMaximized();
+      });
+      expect(reloaded.executor.isVisible("plugin-panel")).toBe(true);
+      expect(reloaded.api.getPanel("plugin-panel")!.group.id).toBe(groupId);
+      expect(reloaded.executor.isVisible("task-queue")).toBe(false);
+    } finally {
+      original.unmount();
+      reloaded.unmount();
+    }
+  });
+
+  it("uses the applied preset's tab intent while unavailable, not an earlier layout's intent", () => {
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      const closed = executor.capture();
+      act(() => executor.tab("plugin-panel", "inspector"));
+      const open = executor.capture();
+      const returnMap = open.returns;
+      act(() => {
+        executor.setPluginPanelAvailable(false);
+        executor.restore(closed);
+        executor.setPluginPanelAvailable(true);
+      });
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+
+      act(() => {
+        executor.setPluginPanelAvailable(false);
+        executor.restore(open);
+        executor.hide("task-queue");
+      });
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+      const savedAsNamed = executor.capture();
+      expect(savedAsNamed.returns["plugin-panel"]).toEqual(returnMap["plugin-panel"]);
+
+      act(() => {
+        executor.restore(closed);
+        executor.restore(savedAsNamed);
+        executor.setPluginPanelAvailable(true);
+      });
+      expect(api.getPanel("plugin-panel")!.group).toBe(api.getPanel("inspector")!.group);
+      expect(api.getPanel("plugin-panel")!.group.activePanel?.id).toBe("plugin-panel");
+      expect(executor.isVisible("task-queue")).toBe(false);
     } finally {
       unmount();
     }

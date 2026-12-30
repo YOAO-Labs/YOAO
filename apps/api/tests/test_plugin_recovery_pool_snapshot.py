@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.admin_plugin_installations import _restore_pool_snapshot_after_recovery
 from app.services.inference_topology_data import InferenceTopologyData
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginManifest,
     PluginResourceBinding,
     PreparePluginInstallation,

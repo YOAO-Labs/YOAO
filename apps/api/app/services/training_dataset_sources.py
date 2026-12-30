@@ -5,8 +5,8 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import text
-from yoao_training_contract.dataset import DatasetContractError
-from yoao_training_contract.lineage import (
+from yoao.contracts.training.dataset import DatasetContractError
+from yoao.contracts.training.lineage import (
     SOURCE_LINEAGE_CONTRACT,
     validate_source_lineage,
 )
@@ -20,7 +20,7 @@ from app.services.training_dataset_bridge import TrainingDatasetError
 
 def frozen_source_evidence(snapshot, manifest, member, source, snapshot_digest):
     """Project retained provenance only; never resolve a current original or locator."""
-    from yoao_training_contract.lineage import source_lineage_evidence
+    from yoao.contracts.training.lineage import source_lineage_evidence
 
     lineage = source_lineage_evidence(manifest, member)
     result = {**lineage, "kind": "unknown", "managed_evidence": None}

@@ -34,12 +34,12 @@ from yoao._plugin_uv import (
     verify_entrypoint_unchanged,
     verify_process_identity,
 )
-from yoao_inference_contract.backend_endpoint import BackendTerminalEndpointRequest
-from yoao_inference_contract.gpu import (
+from yoao.contracts.inference.backend_endpoint import BackendTerminalEndpointRequest
+from yoao.contracts.inference.gpu import (
     GPUInstallationControlRequest,
     GPUProcessLaunchIdentity,
 )
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginActivateRequest,
     PluginManifest,
     PluginProcessLaunchReceipt,
@@ -143,7 +143,7 @@ def _uv_sandbox_available() -> bool:
     if shutil.which("bwrap"):
         return True
     if sys.platform == "darwin":
-        from yoao_inference_contract.macos_sandbox import probe_macos_sandbox
+        from yoao.contracts.inference.macos_sandbox import probe_macos_sandbox
 
         return probe_macos_sandbox()
     return False
@@ -891,7 +891,7 @@ def test_verify_process_identity_accepts_framework_python_via_virtual_env(
 
 
 def test_safe_macos_runtime_ro_paths_excludes_home_local_and_homebrew_var(tmp_path):
-    from yoao_inference_contract.macos_sandbox import safe_macos_runtime_ro_paths
+    from yoao.contracts.inference.macos_sandbox import safe_macos_runtime_ro_paths
 
     fake_home_bin = Path.home() / "bin" / "custom-tool"
     if os.name == "nt":
@@ -1059,7 +1059,7 @@ source = {{ registry = "https://pypi.org/simple" }}
 
 def test_source_manifest_runtime_targets_resolve_and_reject_mismatches(tmp_path):
     from yoao.plugin_artifact_cache import TargetMachineSpec, UnsupportedTargetError
-    from yoao_inference_contract.plugin import parse_inference_manifest
+    from yoao.contracts.inference.plugin import parse_inference_manifest
 
     pkg = _write_source_uv_plugin(tmp_path)
     validated = validate_uv_package_source(

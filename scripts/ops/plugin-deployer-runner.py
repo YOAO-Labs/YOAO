@@ -42,7 +42,7 @@ from yoao_runtime_config import (
 
 bootstrap_runner_imports(Path(__file__))
 
-from yoao_inference_contract import os_primitives  # noqa: E402
+from yoao.contracts.inference import os_primitives  # noqa: E402
 
 if TYPE_CHECKING:
     from plugin_data_channel import RestrictedSshChannelSession
@@ -3661,16 +3661,33 @@ class PluginDeployerRunner:
         phase = ledger.get("cutover_phase")
         prev_id = ledger.get("previous_installation_id")
         cand_id = ledger.get("candidate_installation_id")
+        if not prev_id or prev_id != job["payload"].get("installation_id"):
+            return False, "更新记录与原实例不一致，保留核查锁。", None
+        if phase == "halt_failed_pending":
+            halted, error = self._halt_previous_installation_traffic(prev_id)
+            if not halted:
+                return False, f"原实例仍未确认停流（{error}），保留核查锁。", None
+            return self._reconciled_rollback(
+                job_id,
+                prev_id,
+                cand_id,
+                halted=True,
+                verified_clean=ledger.get("candidate_cleanup_pending") is False,
+            )
+        if phase == "restoring_previous":
+            try:
+                return self._reconcile_previous_restore(job, ledger)
+            except Exception as exc:
+                return False, f"恢复原实例未完成（{exc}），保留核查锁。", None
         if (
             phase
             not in {
+                "smoke_testing",
                 "switching_routing",
                 "cutover_uncertain",
                 "cutover_committed",
                 "cutover_abandoned",
             }
-            or not prev_id
-            or prev_id != job["payload"].get("installation_id")
             or not cand_id
         ):
             return False, f"更新中断于 {phase}，保留原作业与核查锁。", None
@@ -3680,7 +3697,8 @@ class PluginDeployerRunner:
                 job_id=job_id,
                 previous_installation_id=prev_id,
                 candidate_installation_id=cand_id,
-                abandon=phase in {"switching_routing", "cutover_uncertain"},
+                abandon=phase
+                in {"smoke_testing", "switching_routing", "cutover_uncertain"},
             )
             if (
                 not status["evidence_consistent"]
@@ -3694,6 +3712,8 @@ class PluginDeployerRunner:
                 "candidate_installation_id": cand_id,
             }
             if status["abandoned"]:
+                if phase == "smoke_testing" and ledger.get("delivery_mode") == "local":
+                    return self._reconcile_interrupted_smoke(job, ledger, status)
                 self._write_update_job_ledger(
                     job_id, {"cutover_phase": "cutover_abandoned"}
                 )
@@ -3782,6 +3802,144 @@ class PluginDeployerRunner:
             )
         except Exception as exc:
             return False, f"切流 {phase} 对账未完成（{exc}），保留核查锁。", None
+
+    def _reconciled_rollback(
+        self,
+        job_id: str,
+        prev_id: str,
+        cand_id: str | None,
+        *,
+        halted: bool,
+        verified_clean: bool = True,
+    ) -> tuple[bool, str, dict[str, Any]]:
+        outcome = "rollback_failed_halted" if halted else "rolled_back"
+        message = (
+            "原版本恢复复测未通过，已核实停止业务流量并告警。"
+            if halted
+            else "已核实候选未切流并恢复原版本，固定样本复测通过。"
+        )
+        return (
+            verified_clean,
+            message,
+            {
+                "job_id": job_id,
+                "previous_installation_id": prev_id,
+                "candidate_installation_id": cand_id,
+                "active_installation_id": None if halted else prev_id,
+                "outcome": outcome,
+                "status": outcome,
+                "requires_inspection": not verified_clean,
+                "traffic_halted": halted,
+                "alert_required": halted,
+                "rolled_back": not halted,
+                "message": message,
+            },
+        )
+
+    def _reconcile_interrupted_smoke(
+        self,
+        job: Mapping[str, Any],
+        ledger: Mapping[str, Any],
+        status: Mapping[str, Any],
+    ) -> tuple[bool, str, dict[str, Any] | None]:
+        job_id = job["id"]
+        cand_id = ledger["candidate_installation_id"]
+        old_revision = ledger.get("previous_expected_revision")
+        if type(old_revision) is not int or old_revision != status.get(
+            "previous_revision"
+        ):
+            return False, "原实例修订已变更，禁止自动恢复。", None
+        mode = ledger.get("execution_mode")
+        _, cand_dir, receipt = self._require_owned_state(cand_id)
+        if (
+            str(cand_dir) != ledger.get("candidate_state_dir")
+            or receipt.get("delivery_mode") == "ssh"
+        ):
+            return False, "更新记录与受管收据不一致，禁止自动清理。", None
+        reporter = _JobProgressReporter(
+            self.transport,
+            dict(job),
+            deployment=self.deployment,
+            runner_id=self.runner_id,
+        )
+        if mode == "uv_venv":
+            self._stop_uv_inference(
+                cand_id,
+                cand_dir,
+                receipt,
+                reporter,
+                retire=True,
+                expected_revision=status["candidate_revision"],
+            )
+        elif mode == "container":
+            self._make_deployment(cand_dir).uninstall(
+                expected_revision=status["candidate_revision"]
+            )
+            self.artifact_cache.release_owner_refs(f"installation:{cand_id}")
+        else:
+            return False, "候选运行方式不明，禁止自动清理。", None
+        ledger = self._write_update_job_ledger(
+            job_id, {"cutover_phase": "restoring_previous"}
+        )
+        shutil.rmtree(cand_dir, ignore_errors=True)
+        return self._reconcile_previous_restore(job, ledger)
+
+    def _reconcile_previous_restore(
+        self, job: Mapping[str, Any], ledger: Mapping[str, Any]
+    ) -> tuple[bool, str, dict[str, Any] | None]:
+        job_id = job["id"]
+        prev_id = ledger["previous_installation_id"]
+        cand_id = ledger["candidate_installation_id"]
+        _, old_dir, old_receipt = self._require_owned_state(prev_id)
+        if (
+            old_receipt.get("delivery_mode") == "ssh"
+            or ledger["delivery_mode"] != "local"
+        ):
+            return False, "原实例需要重新授权远端恢复。", None
+        if self.api_client.plugins.get(cand_id).installation.status != "retired":
+            return False, "候选实例尚未核实退役，禁止自动恢复。", None
+        current = self.api_client.plugins.get(prev_id).installation
+        old_revision = ledger["previous_expected_revision"]
+        try:
+            if (
+                current.status == "disabled"
+                and ledger["strategy"] == "drain_and_replace"
+            ):
+                if current.revision != old_revision:
+                    return False, "原实例修订已变更，禁止自动恢复。", None
+                if ledger["execution_mode"] == "uv_venv":
+                    reporter = _JobProgressReporter(
+                        self.transport,
+                        dict(job),
+                        deployment=self.deployment,
+                        runner_id=self.runner_id,
+                    )
+                    self._start_uv_inference(
+                        prev_id,
+                        old_dir,
+                        old_receipt,
+                        reporter,
+                        expected_revision=old_revision,
+                    )
+                else:
+                    self._make_deployment(old_dir).restart(
+                        expected_revision=old_revision
+                    )
+            self._run_fixed_sample_smoke(prev_id)
+        except Exception as exc:
+            self._write_update_job_ledger(
+                job_id,
+                {
+                    "cutover_phase": "halt_failed_pending",
+                    "candidate_cleanup_pending": False,
+                    "rollback_error": str(exc),
+                },
+            )
+            halted, error = self._halt_previous_installation_traffic(prev_id)
+            if not halted:
+                return False, f"原实例复测失败，且未确认停流（{error}）。", None
+            return self._reconciled_rollback(job_id, prev_id, cand_id, halted=True)
+        return self._reconciled_rollback(job_id, prev_id, cand_id, halted=False)
 
     def reconcile_pending_jobs(
         self, *, skip_job_ids: Sequence[str] = ()
@@ -4342,7 +4500,7 @@ class PluginDeployerRunner:
         previous: Any = None,
     ) -> tuple[dict[str, Any], bool]:
         from yoao.plugin_deployment import inspect_image as inspect_plugin_image
-        from yoao_inference_contract.plugin import PluginManifest
+        from yoao.contracts.inference.plugin import PluginManifest
 
         runtime = self._runtime()
         reporter.event("pulling", f"正在校验本地缓存或拉取不可变镜像：{image}")
@@ -4637,7 +4795,7 @@ class PluginDeployerRunner:
         inst: Any,
         reporter: _JobProgressReporter,
     ) -> bool:
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAsset,
             PluginAssetDescriptor,
             PluginAssetSelection,
@@ -5092,7 +5250,7 @@ class PluginDeployerRunner:
             stop_uv_plugin_process,
         )
         from yoao.plugin_artifact_cache import ArtifactCacheError, TargetMachineSpec
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginResourceBinding,
             PreparePluginInstallation,
@@ -5471,7 +5629,7 @@ class PluginDeployerRunner:
         offline: bool = False,
     ) -> dict[str, Any]:
         from yoao.plugin_artifact_cache import WeightArtifactSpec
-        from yoao_inference_contract.plugin_assets import PluginWeightRequest
+        from yoao.contracts.inference.plugin_assets import PluginWeightRequest
 
         payload = job["payload"]
         inst_id = str(inst.installation_id)
@@ -5564,7 +5722,7 @@ class PluginDeployerRunner:
         expected_launch_identity: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         from yoao._plugin_uv import spawn_uv_plugin_process, stop_uv_plugin_process
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginResourceBinding,
         )
@@ -5784,7 +5942,7 @@ class PluginDeployerRunner:
         expected_launch_identity: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         from yoao._plugin_uv import stop_uv_plugin_process, uv_process_group_exited
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginProcessExit,
             PluginProcessLaunchReceipt,
         )
@@ -6081,7 +6239,7 @@ class PluginDeployerRunner:
     def _recover_inference_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
-        from yoao_inference_contract.plugin import PluginOfflineContainerTermination
+        from yoao.contracts.inference.plugin import PluginOfflineContainerTermination
 
         payload = job["payload"]
         inst_id = str(payload["installation_id"])
@@ -6828,8 +6986,8 @@ class PluginDeployerRunner:
         remote_sha256: str | None = None,
     ) -> Any | None:
         """Load and strictly verify a reusable SSH CUDA qualification report when identity still matches."""
-        from yoao_inference_contract.plugin import PluginLifecycleQualification
-        from yoao_lifecycle_contract import validate_managed_lifecycle_evidence
+        from yoao.contracts.inference.plugin import PluginLifecycleQualification
+        from yoao.contracts.lifecycle import validate_managed_lifecycle_evidence
 
         report: dict[str, Any] | None = None
         expected_sha: str | None = None
@@ -6949,7 +7107,7 @@ class PluginDeployerRunner:
         set_approval = getattr(self.api_client.plugins, "set_asset_approval", None)
         if not callable(set_approval) or not container_id or not image_id:
             return False
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAssetApprovalUpdate,
             PluginSelectionKey,
         )
@@ -6996,7 +7154,7 @@ class PluginDeployerRunner:
         reporter: _JobProgressReporter,
     ) -> Any:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import PluginLifecycleQualification
+        from yoao.contracts.inference.plugin import PluginLifecycleQualification
 
         if not qualification_command:
             raise DeployerRunnerError(
@@ -7122,7 +7280,7 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginLaunchReceipt,
             PluginProcessLaunchReceipt,
@@ -7856,7 +8014,7 @@ class PluginDeployerRunner:
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginLaunchReceipt,
             PluginProcessLaunchReceipt,
@@ -9130,6 +9288,7 @@ class PluginDeployerRunner:
             not res.get("ok")
             or not res.get("liveness_ok")
             or not res.get("fixed_sample_ok")
+            or res.get("ui_trial_passed") is False
         ):
             raise DeployerRunnerError(
                 str(res.get("message") or "实例未通过独立探活与固定样本真实推理校验")
@@ -9468,7 +9627,8 @@ class PluginDeployerRunner:
     ) -> Any:
         base_extra = dict(extra_result or {})
         if recovered:
-            self._clear_update_job_ledger(job_id)
+            if not base_extra.get("requires_inspection"):
+                self._clear_update_job_ledger(job_id)
             rb_msg = f"{mode_label}候选版本校验失败（{update_exc}），已自动回滚至原版本并通过探活与固定样本复测。"
             raise DeployerRunnerError(
                 rb_msg,
@@ -9489,7 +9649,8 @@ class PluginDeployerRunner:
 
         halted, halt_err = self._halt_previous_installation_traffic(normalized)
         if halted:
-            self._clear_update_job_ledger(job_id)
+            if not base_extra.get("requires_inspection"):
+                self._clear_update_job_ledger(job_id)
             halt_msg = (
                 f"rollback_failed_halted: {mode_label}更新失败（{update_exc}）且原版本恢复复测未通过"
                 + (f"（{rollback_err}）" if rollback_err else "")
@@ -9520,6 +9681,9 @@ class PluginDeployerRunner:
                 "candidate_installation_id": cand_id,
                 "rollback_error": rollback_err,
                 "halt_error": halt_err,
+                "candidate_cleanup_pending": bool(
+                    base_extra.get("requires_inspection")
+                ),
             },
         )
         pending_msg = (
@@ -9555,15 +9719,14 @@ class PluginDeployerRunner:
         *,
         cand_activated: bool,
         reporter: _JobProgressReporter,
-    ) -> None:
+    ) -> bool:
         if cand_id is None or cand_state_dir is None:
-            return
+            return cand_id is None
         if cand_activated and cand_deployment is not None:
-            self._rollback_activated_deploy(
+            return self._rollback_activated_deploy(
                 cand_deployment, cand_id, cand_state_dir, reporter
             )
-        else:
-            self._rollback_failed_deploy(cand_id, cand_state_dir, reporter)
+        return self._rollback_failed_deploy(cand_id, cand_state_dir, reporter)
 
     def _cleanup_failed_candidate_local_uv(
         self,
@@ -9890,11 +10053,14 @@ class PluginDeployerRunner:
                 "previous_installation_id": normalized,
                 "candidate_artifact": pinned_candidate,
                 "strategy": strategy,
+                "delivery_mode": "local",
+                "execution_mode": "container",
                 "cutover_phase": "pre_cutover",
             },
         )
 
         old_deployment = self._make_deployment(old_state_dir)
+        prev_expected_rev = current_resp.installation.revision
         old_drained = False
         if strategy == "drain_and_replace":
             reporter.event(
@@ -9904,7 +10070,8 @@ class PluginDeployerRunner:
             self._write_update_job_ledger(
                 job_id, {"cutover_phase": "draining_previous"}
             )
-            old_deployment.disable()
+            stopped = old_deployment.disable(expected_revision=prev_expected_rev)
+            prev_expected_rev = stopped.installation.revision
             self._verify_local_container_exited(old_state_dir, normalized)
             old_drained = True
 
@@ -9928,7 +10095,7 @@ class PluginDeployerRunner:
                     elif entry.is_file() and not entry.is_symlink():
                         shutil.copy2(entry, dest)
 
-            prepared = cand_deployment.prepare(resolved.config)
+            prepared = cand_deployment.prepare(resolved.config, update_job_id=job_id)
             cand_id = str(prepared.installation.installation_id)
             if cand_id == normalized:
                 raise DeployerRunnerError("候选实例禁止复用原 installation_id")
@@ -10024,7 +10191,13 @@ class PluginDeployerRunner:
                 "qualifying",
                 f"正在对候选实例 {cand_id} 执行独立探活与固定样本真实推理校验",
             )
-            self._write_update_job_ledger(job_id, {"cutover_phase": "smoke_testing"})
+            self._write_update_job_ledger(
+                job_id,
+                {
+                    "cutover_phase": "smoke_testing",
+                    "previous_expected_revision": prev_expected_rev,
+                },
+            )
             smoke_res = self._run_fixed_sample_smoke(
                 cand_id, previous_installation_id=normalized
             )
@@ -10034,7 +10207,7 @@ class PluginDeployerRunner:
                 f"候选版本校验或切流前失败（{exc}），正在清理候选实例并回滚复测原版本",
                 kind="error",
             )
-            self._cleanup_failed_candidate_local_container(
+            cleaned = self._cleanup_failed_candidate_local_container(
                 cand_deployment,
                 cand_id,
                 cand_state_dir,
@@ -10047,17 +10220,13 @@ class PluginDeployerRunner:
                 cand_id=cand_id,
                 old_deployment=old_deployment,
                 old_drained=old_drained,
+                candidate_cleaned=cleaned,
                 strategy=strategy,
                 update_exc=exc,
             )
 
         reporter.event(
             "activating", "候选实例固定样本推理通过，正在原子切换路由与项目绑定"
-        )
-        prev_expected_rev = (
-            int(payload["expected_revision"])
-            if not old_drained and payload.get("expected_revision") is not None
-            else None
         )
         cutover_res, cutover_err = self._perform_cutover_with_reconciliation(
             job_id=job_id,
@@ -10080,7 +10249,7 @@ class PluginDeployerRunner:
                 f"切流未提交（{cutover_err}），正在清理未引用候选实例并回滚复测原版本",
                 kind="error",
             )
-            self._cleanup_failed_candidate_local_container(
+            cleaned = self._cleanup_failed_candidate_local_container(
                 cand_deployment,
                 cand_id,
                 cand_state_dir,
@@ -10093,6 +10262,7 @@ class PluginDeployerRunner:
                 cand_id=cand_id,
                 old_deployment=old_deployment,
                 old_drained=old_drained,
+                candidate_cleaned=cleaned,
                 strategy=strategy,
                 update_exc=cutover_err,
             )
@@ -10148,6 +10318,7 @@ class PluginDeployerRunner:
         cand_id: str | None,
         old_deployment: Any,
         old_drained: bool,
+        candidate_cleaned: bool,
         strategy: str,
         update_exc: Exception,
     ) -> dict[str, Any]:
@@ -10171,6 +10342,7 @@ class PluginDeployerRunner:
             recovered=recovered,
             rollback_err=rollback_err,
             mode_label="",
+            extra_result=None if candidate_cleaned else {"requires_inspection": True},
         )
 
     def _update_local_uv_plugin(
@@ -10188,7 +10360,7 @@ class PluginDeployerRunner:
     ) -> dict[str, Any]:
         from yoao._plugin_uv import prepare_uv_package_weights, spawn_uv_plugin_process
         from yoao.plugin_artifact_cache import ArtifactCacheError, TargetMachineSpec
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginResourceBinding,
             PreparePluginInstallation,
@@ -10298,6 +10470,7 @@ class PluginDeployerRunner:
         cand_id: str | None = None
         cand_activated = False
         cand_receipt: dict[str, Any] | None = None
+        uv_prev_rev = current_resp.installation.revision
 
         def rollback(update_exc: Exception) -> Any:
             cleaned = self._cleanup_failed_candidate_local_uv(
@@ -10334,6 +10507,8 @@ class PluginDeployerRunner:
                 {
                     "previous_installation_id": normalized,
                     "strategy": strategy,
+                    "delivery_mode": "local",
+                    "execution_mode": "uv_venv",
                     "cutover_phase": "pre_cutover",
                 },
             )
@@ -10342,14 +10517,15 @@ class PluginDeployerRunner:
                 self._write_update_job_ledger(
                     job_id, {"cutover_phase": "draining_previous"}
                 )
-                self._stop_uv_inference(
+                stopped = self._stop_uv_inference(
                     normalized,
                     old_state_dir,
                     old_receipt,
                     reporter,
                     retire=False,
-                    expected_revision=payload["expected_revision"],
+                    expected_revision=uv_prev_rev,
                 )
+                uv_prev_rev = stopped["revision"]
                 old_drained = True
                 self._verify_local_uv_exited(normalized, old_receipt)
 
@@ -10368,9 +10544,18 @@ class PluginDeployerRunner:
                     auth_token=auth_token,
                     manifest=validated.manifest,
                     resource=binding,
+                    update_job_id=job_id,
                 )
             )
             cand_id = str(prepared.installation.installation_id)
+            self._write_update_job_ledger(
+                job_id,
+                {
+                    "candidate_installation_id": cand_id,
+                    "candidate_state_dir": str(cand_state_dir),
+                    "cutover_phase": "candidate_prepared",
+                },
+            )
             if validated.weights:
                 reporter.event(
                     "preparing",
@@ -10396,13 +10581,6 @@ class PluginDeployerRunner:
                     stream="stdout",
                     phase="preparing",
                 )
-            self._write_update_job_ledger(
-                job_id,
-                {
-                    "candidate_installation_id": cand_id,
-                    "cutover_phase": "candidate_prepared",
-                },
-            )
             spawned_receipt, spawned_boot_id = spawn_uv_plugin_process(
                 installation_id=prepared.installation.installation_id,
                 registry_id=prepared.registry_id,
@@ -10440,6 +10618,7 @@ class PluginDeployerRunner:
                 "launch": spawned_receipt.model_dump(mode="json"),
                 "host_boot_id": spawned_boot_id,
             }
+            self._save_uv_receipt(cand_state_dir, cand_receipt)
             expected_dev = validated.manifest.resource.device
             self._wait_local_http_ready(
                 cand_port,
@@ -10478,7 +10657,13 @@ class PluginDeployerRunner:
             reporter.event(
                 "qualifying", f"正在对候选 uv 实例 {cand_id} 执行探活与固定样本真实推理"
             )
-            self._write_update_job_ledger(job_id, {"cutover_phase": "smoke_testing"})
+            self._write_update_job_ledger(
+                job_id,
+                {
+                    "cutover_phase": "smoke_testing",
+                    "previous_expected_revision": uv_prev_rev,
+                },
+            )
             smoke_res = self._run_fixed_sample_smoke(
                 cand_id, previous_installation_id=normalized
             )
@@ -10490,11 +10675,6 @@ class PluginDeployerRunner:
         uv_cand_rev = (
             int(activated_uv.installation.revision)
             if getattr(activated_uv, "installation", None) is not None
-            else None
-        )
-        uv_prev_rev = (
-            int(payload["expected_revision"])
-            if not old_drained and payload.get("expected_revision") is not None
             else None
         )
         cutover_res, cutover_err = self._perform_cutover_with_reconciliation(
@@ -10592,7 +10772,7 @@ class PluginDeployerRunner:
             return False
         if not all(key.model_id in cand_model_ids for key in decision.approved):
             return False
-        from yoao_inference_contract.plugin_assets import (
+        from yoao.contracts.inference.plugin_assets import (
             PluginAssetApprovalUpdate,
             PluginAssetDescriptor,
         )
@@ -10803,7 +10983,7 @@ class PluginDeployerRunner:
         reporter: _JobProgressReporter,
     ) -> dict[str, Any]:
         import plugin_ssh_deployer
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginActivateRequest,
             PluginLaunchReceipt,
             PluginProcessLaunchReceipt,
@@ -11079,11 +11259,15 @@ class PluginDeployerRunner:
                 )
             raise DeployerRunnerError(str(exc), rolled_back=True) from None
 
+        ssh_prev_rev = current_resp.installation.revision
         try:
             self._write_update_job_ledger(
                 job_id,
                 {
                     "previous_installation_id": normalized,
+                    "strategy": strategy,
+                    "delivery_mode": "ssh",
+                    "execution_mode": runtime_mode,
                     "cutover_phase": "pre_cutover",
                 },
             )
@@ -11107,6 +11291,7 @@ class PluginDeployerRunner:
                 proof = self.api_client.plugins.quiesce(
                     normalized, cur_old.installation.revision
                 )
+                ssh_prev_rev = proof.installation.revision
                 if getattr(proof, "safe_to_stop", True) is False:
                     raise DeployerRunnerError(
                         "远端原实例尚有在途流量未排空", rolled_back=True
@@ -11132,6 +11317,7 @@ class PluginDeployerRunner:
                     auth_token=auth_token,
                     manifest=manifest,
                     resource=binding,
+                    update_job_id=job_id,
                 )
             )
             cand_id = str(prepared.installation.installation_id)
@@ -11451,8 +11637,8 @@ class PluginDeployerRunner:
                         self.api_client.plugins.retire(
                             cand_id, c_q.installation.revision
                         )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    cleanup_error = str(exc)
                 if cand_launched:
                     try:
                         plugin_ssh_deployer.manage_remote_instance(
@@ -11664,11 +11850,6 @@ class PluginDeployerRunner:
         ssh_cand_rev = (
             int(activated_cand.installation.revision)
             if getattr(activated_cand, "installation", None) is not None
-            else None
-        )
-        ssh_prev_rev = (
-            int(payload["expected_revision"])
-            if not old_drained and payload.get("expected_revision") is not None
             else None
         )
         assert cand_id is not None and cand_state_dir is not None
@@ -12711,7 +12892,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     from yoao_host import read_paired_deployer_node, verify_plugin_deployer_preflight
-    from yoao_inference_contract.paths import YoaoPaths
+    from yoao.contracts.inference.paths import YoaoPaths
 
     paths = YoaoPaths.default()
     args.state_root = Path(

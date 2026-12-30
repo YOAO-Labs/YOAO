@@ -189,7 +189,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertNotIn("PLUGIN_LAN_POLICY_ENABLED", strict_env)
 
     def test_mutual_exclusion_and_existing_value_precedence(self) -> None:
-        from yoao_inference_contract.master_key import generate_master_key
+        from yoao.contracts.inference.master_key import generate_master_key
 
         existing_key = generate_master_key()
         self.env_file.write_text(
@@ -268,7 +268,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertTrue(any("chmod 600" in err for err in check_file["errors"]))
 
     def test_init_reuses_compose_api_root_and_refuses_a_second_source(self) -> None:
-        from yoao_inference_contract.master_key import generate_master_key
+        from yoao.contracts.inference.master_key import generate_master_key
 
         self.master.parent.mkdir(mode=0o700)
         original = generate_master_key()
@@ -289,7 +289,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertFalse((self.root / "conflict").exists())
 
     def test_init_refuses_nonempty_data_missing_or_replaced_root(self) -> None:
-        from yoao_inference_contract.master_key import generate_master_key
+        from yoao.contracts.inference.master_key import generate_master_key
 
         options = dict(env_file=self.env_file, secrets_dir=self.secrets_dir)
         prior = self.root / "postgres"
@@ -317,7 +317,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertFalse(key.exists())
 
     def test_concurrent_first_init_uses_one_host_root(self) -> None:
-        from yoao_inference_contract.master_key import (
+        from yoao.contracts.inference.master_key import (
             derive_capability_token,
             resolve_master_key_bytes,
         )
@@ -342,7 +342,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_external_roots_require_separate_recovery_and_are_not_archived(
         self,
     ) -> None:
-        from yoao_inference_contract.master_key import generate_master_key
+        from yoao.contracts.inference.master_key import generate_master_key
 
         for source in ("YOAO_MASTER_KEY", "YOAO_MASTER_KEY_FILE"):
             with self.subTest(source=source):
@@ -395,7 +395,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_cutover_uses_the_configured_compose_root_without_creating_one(
         self,
     ) -> None:
-        from yoao_inference_contract.master_key import (
+        from yoao.contracts.inference.master_key import (
             generate_master_key,
             resolve_master_key_bytes,
         )
@@ -425,7 +425,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self.assertFalse((self.root / "state/master.key").exists())
 
     def test_process_only_root_never_becomes_a_local_default(self) -> None:
-        from yoao_inference_contract.master_key import generate_master_key
+        from yoao.contracts.inference.master_key import generate_master_key
 
         options = dict(env_file=self.env_file, secrets_dir=self.secrets_dir)
         material = generate_master_key()
@@ -442,7 +442,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_desktop_init_keeps_one_private_root_across_restarts_and_restore(
         self,
     ) -> None:
-        from yoao_inference_contract.os_primitives import check_private_path
+        from yoao.contracts.inference.os_primitives import check_private_path
         from yoao_runtime_config import (
             ManagedInfraConfig,
             configure_runtime,
@@ -565,7 +565,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
     def test_snapshot_binds_dump_and_artifacts_before_cross_directory_restore(
         self,
     ) -> None:
-        from yoao_inference_contract.master_key import (
+        from yoao.contracts.inference.master_key import (
             compute_master_key_fingerprint,
             generate_master_key,
             resolve_master_key_bytes,
@@ -826,7 +826,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         import importlib.util
         from cryptography.fernet import Fernet
         from sqlalchemy import create_engine, text
-        from yoao_inference_contract.plugin import (
+        from yoao.contracts.inference.plugin import (
             PluginInstallation,
             parse_inference_manifest,
         )
@@ -840,7 +840,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
             decrypt_plugin_token,
             encrypt_plugin_token,
         )
-        from yoao_inference_contract.master_key import (
+        from yoao.contracts.inference.master_key import (
             MasterKeyMismatchError,
             compute_master_key_fingerprint,
             derive_fernet_key,
@@ -1156,7 +1156,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         from cryptography.fernet import Fernet
         from sqlalchemy import create_engine, text
         from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
-        from yoao_inference_contract.master_key import (
+        from yoao.contracts.inference.master_key import (
             generate_master_key,
             resolve_master_key_bytes,
         )
@@ -1284,7 +1284,7 @@ class YoaoCredentialsInitTests(unittest.TestCase):
         self,
     ) -> None:
         from yoao_host import build_host_service_plan, build_service_env
-        from yoao_inference_contract.master_key import (
+        from yoao.contracts.inference.master_key import (
             derive_capability_token,
             resolve_master_key_bytes,
         )

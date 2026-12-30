@@ -19,7 +19,7 @@ from app.deps import get_db
 from app.services.inference_topology_data import InferenceTopologyData
 from tests.factory import create_user
 from yoao._plugin_docker import read_host_boot_id
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PluginManifest,
     PluginResourceBinding,
     PreparePluginInstallation,

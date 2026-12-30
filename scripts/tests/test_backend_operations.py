@@ -185,7 +185,7 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(job["submitted"])
         document = self.store.directory / f"{job['id']}.json"
         if os.name == "nt":
-            from yoao_inference_contract.os_primitives import check_private_path
+            from yoao.contracts.inference.os_primitives import check_private_path
 
             check_private_path(self.store.directory, expect_dir=True)
             check_private_path(document)

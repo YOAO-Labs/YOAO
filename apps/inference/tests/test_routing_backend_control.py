@@ -1,16 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
+from yoao_inference.backend_endpoint import BackendEndpointSnapshot
+from yoao_inference.backend_transport import BackendTransport, BackendTransportError
+from yoao_inference.owner_transport import RoutingBackendControlRequestContextFactory
 from yoao_inference.plugin_credential_crypto import encrypt_plugin_token
-from yoao_inference_contract.master_key import (
+from yoao.contracts.inference.backend_control import (
+    BACKEND_CONTROL_PROTOCOL,
+    BackendControlRequest,
+)
+from yoao.contracts.inference.backend_endpoint import BackendEndpointSubject
+from yoao.contracts.inference.master_key import (
     INFERENCE_KEY_FILE_ENV_VAR,
     generate_master_key,
 )
-from yoao_protocol_v2.routing import (
+from yoao.contracts.inference.routing import RoutingUnavailable
+from yoao.contracts.protocol_v2.routing import (
     ROUTE_CONTROL_PATH,
     ROUTE_CONTROL_REPLY_PROTOCOL,
     ROUTE_STATUS_PATH,
@@ -262,3 +274,132 @@ def test_registered_control_target_preserves_exact_encoded_base_path(
         )
         is accepted
     )
+
+
+@pytest.fixture
+def routed_ui_transport():
+    request_id = uuid4()
+    registry_id = uuid4()
+    request = BackendControlRequest(
+        kind="registered",
+        schema=BACKEND_CONTROL_PROTOCOL,
+        operation="plugin_ui_rpc",
+        request_id=request_id,
+        registry_id=registry_id,
+        endpoint_subject=BackendEndpointSubject(
+            schema="aap-inference-backend-endpoint/v1",
+            request_id=request_id,
+            registry_id=registry_id,
+            purpose="backend_read",
+            authority=None,
+            subject="v1.AAAA",
+        ),
+        binding=None,
+        body={
+            "method": "inspect",
+            "panel_id": "qc",
+            "expected_revision": 1,
+            "timeout_ms": 1000,
+            "payload": {},
+        },
+    )
+    backend = SimpleNamespace(
+        url="https://backend.example.test/base%20path/",
+        auth_method="token",
+        auth_token=encrypt_plugin_token("registry-token", _INFERENCE_KEY),
+    )
+    endpoint = BackendEndpointSnapshot(
+        registry_id=registry_id,
+        request_id=request_id,
+        purpose="backend_read",
+        authority=None,
+        endpoint_sha256="a" * 64,
+        url=backend.url,
+        auth_method=backend.auth_method,
+        auth_token=backend.auth_token,
+        gpu_resource_id=None,
+        vram_budget_mb=None,
+        eviction_priority=0,
+        extra_params=None,
+    )
+    return BackendTransport(
+        backend,
+        options=SimpleNamespace(),
+        dispatch_context=None,
+        observe=None,
+        request_context=RoutingBackendControlRequestContextFactory(object())(
+            request, endpoint, None
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_ui_rpc_reuses_transport_without_forwarding_plugin_cookies(
+    routed_ui_transport,
+):
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.raw_path == b"/base%20path/plugin-rpc/inspect"
+        assert request.method == "POST"
+        assert request.headers["authorization"] == "Bearer registry-token"
+        assert request.headers.get("cookie") is None
+        assert json.loads(request.content) == {"context": "annotate:image"}
+        return httpx.Response(
+            200,
+            content=b"{}",
+            headers={
+                "Set-Cookie": "plugin-secret=abc; Path=/",
+                "X-YOAO-Plugin-Duration-Ms": "0",
+            },
+        )
+
+    async with httpx.MockTransport(respond) as transport:
+        for _ in range(2):
+            assert await routed_ui_transport.plugin_ui_rpc(
+                "inspect",
+                {"context": "annotate:image"},
+                timeout_seconds=1,
+                pinned_transport=transport,
+            ) == (b"{}", 0.0)
+        with pytest.raises(RoutingUnavailable):
+            await routed_ui_transport.plugin_ui_rpc(
+                "different_method", {}, timeout_seconds=1, pinned_transport=transport
+            )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_case", "error_status", "reason"),
+    [
+        ("overflow", 502, "plugin_rpc_response_too_large"),
+        ("upstream_timeout", 504, "plugin_rpc_timeout"),
+    ],
+)
+async def test_ui_rpc_closes_failed_response(
+    routed_ui_transport, response_case, error_status, reason
+):
+    closed = asyncio.Event()
+
+    class ResponseStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"1234"
+            if response_case == "upstream_timeout":
+                await asyncio.Future()
+            yield b"5"
+
+        async def aclose(self):
+            closed.set()
+
+    async with httpx.MockTransport(
+        lambda _: httpx.Response(200, stream=ResponseStream())
+    ) as transport:
+        with pytest.raises(BackendTransportError) as error:
+            await routed_ui_transport.plugin_ui_rpc(
+                "inspect",
+                {},
+                timeout_seconds=0.05,
+                max_bytes=4,
+                pinned_transport=transport,
+            )
+        assert error.value.status_code == error_status
+        assert error.value.detail == {"reason": reason}
+        assert closed.is_set()

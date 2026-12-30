@@ -270,6 +270,11 @@ async def check_update_candidate(
                         "asset_manifest_sha256"
                     ),
                 )
+                if "ui" in resolved:
+                    fields.update(
+                        upstream_ui=resolved["ui"],
+                        upstream_ui_digest=image.split("@", 1)[1],
+                    )
             else:
                 if mode == "container" and (
                     entry is None
@@ -320,6 +325,15 @@ async def check_update_candidate(
                     upstream_asset_manifest_sha256=proof.get("asset_manifest_sha256"),
                     supported_targets=proof["supported_targets"],
                 )
+                if "ui" in proof:
+                    fields.update(
+                        upstream_ui=proof["ui"],
+                        upstream_ui_digest=(
+                            proof["expected_source_tree_sha256"]
+                            if mode == "uv_venv"
+                            else proof["expected_image"].split("@", 1)[1]
+                        ),
+                    )
     except TargetUnsupportedImageError as exc:
         fields.update(
             target_supported=False,

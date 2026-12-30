@@ -2469,7 +2469,7 @@ class Client:
         try:
             from yoao.plugins import PluginInstallations
         except ModuleNotFoundError as exc:
-            if exc.name != "yoao_inference_contract":
+            if exc.name != "yoao.contracts.inference":
                 raise
             raise InstallError(
                 "Plugin administration requires 'yoao-sdk[plugins]'"

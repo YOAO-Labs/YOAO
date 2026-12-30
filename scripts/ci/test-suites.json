@@ -4,10 +4,10 @@
       "id": "shared-protocol-v2",
       "owner": "protocol and task contracts",
       "paths": [
-        "packages/python-sdk/src/yoao_protocol_v2/",
-        "packages/python-sdk/src/yoao_task_contract/",
+        "packages/python-sdk/contracts/protocol_v2/",
+        "packages/python-sdk/contracts/task/",
         "packages/python-sdk/tests/contracts/protocol_v2/",
-        "packages/python-sdk/tests/contracts/task_contract/"
+        "packages/python-sdk/tests/contracts/task/"
       ],
       "python": "3.10",
       "resources": "package test dependencies; CPU",
@@ -19,9 +19,8 @@
       "paths": [
         "scripts/ci/prepare-controlled-model-assets.py",
         "scripts/tests/test_controlled_model_assets.py",
-        "packages/python-sdk/src/yoao_training_contract/",
-        "packages/python-sdk/src/training_contract/",
-        "packages/python-sdk/tests/contracts/training_contract/"
+        "packages/python-sdk/contracts/training/",
+        "packages/python-sdk/tests/contracts/training/"
       ],
       "python": "3.12",
       "resources": "task and training contracts; CPU",

@@ -10,7 +10,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol
 import uuid
 
-from yoao_inference_contract.scope_retirement import (
+from yoao.contracts.inference.scope_retirement import (
     SCOPE_RETIREMENT_ACTIONS,
     SCOPE_RETIREMENT_DATA_PROTOCOL,
     SCOPE_RETIREMENT_NATIVE_FUNCTIONS,
@@ -227,7 +227,7 @@ def _reply_dict(value: object) -> dict[str, Any]:
             raw = value.as_dict()
         else:
             raise ScopeRetirementUnavailable()
-        from yoao_protocol_v2.scope_retirement import (
+        from yoao.contracts.protocol_v2.scope_retirement import (
             decode_backend_scope_retirement_reply,
         )
 

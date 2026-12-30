@@ -5,9 +5,9 @@ import uuid
 
 from fastapi import HTTPException
 from botocore.exceptions import BotoCoreError, ClientError
-from yoao_training_contract.initialization import validate_pin
-from yoao_task_contract import normalize_task
-from yoao_training_contract.dataset import (
+from yoao.contracts.training.initialization import validate_pin
+from yoao.contracts.task import normalize_task
+from yoao.contracts.training.dataset import (
     SEGMENTATION,
     config_task,
     data_contract,

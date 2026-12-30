@@ -545,7 +545,7 @@ class CustomThemePluginPreference(BaseModel):
     def _validate_icon_url(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return None
-        from yoao_inference_contract.plugin import validate_hosted_plugin_icon_url
+        from yoao.contracts.inference.plugin import validate_hosted_plugin_icon_url
 
         return validate_hosted_plugin_icon_url(value)
 

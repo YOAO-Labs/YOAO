@@ -11,7 +11,7 @@
   503 `model_unavailable` + Retry-After (演示错误形态, 见 _resolve_variants)。
 
 为保持示例零外部依赖 (仅 fastapi + pydantic), 错误体在本文件手写;
-生产 backend 请直接用 `yoao-sdk[protocol]`（`packages/python-sdk/src/yoao_protocol_v2`）的
+生产 backend 请直接用 `yoao-sdk[protocol]`（`packages/python-sdk/contracts/protocol_v2`）的
 `VariantNotSupportedError` / `ModelUnavailableError` / `WarmupResponse`。
 
 启动:
@@ -248,7 +248,7 @@ _AXIS_ALLOWED = {
 def _resolve_variants(variants: dict) -> dict:
     """校验 model_variants 并演示 422 / 503 两种标准错误形态。
 
-    生产服务可使用 yoao_protocol_v2 的 VariantNotSupportedError / ModelUnavailableError，
+    生产服务可使用 yoao.contracts.protocol_v2 的 VariantNotSupportedError / ModelUnavailableError，
     HTTP 形态与这里手写的完全一致。
     """
     resolved = {**_YOLO_DEFAULT_VARIANTS, **variants}

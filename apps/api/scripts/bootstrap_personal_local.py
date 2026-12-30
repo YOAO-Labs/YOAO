@@ -19,7 +19,7 @@ from pathlib import Path
 import sys
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from yoao_inference_contract.os_primitives import atomic_write_text
+from yoao.contracts.inference.os_primitives import atomic_write_text
 
 from app.config import settings
 from app.services.personal_local_session import (

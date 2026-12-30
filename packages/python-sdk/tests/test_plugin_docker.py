@@ -18,7 +18,7 @@ from yoao._plugin_docker import (
 )
 from yoao.container_runtime import ContainerInspection, ContainerStateInfo
 from yoao.errors import SDKError
-from yoao_inference_contract.plugin import (
+from yoao.contracts.inference.plugin import (
     PLUGIN_MANIFEST_OCI_LABEL,
     PLUGIN_QUALIFICATION_COMMAND_OCI_LABEL,
 )

@@ -16,11 +16,11 @@ from yoao_inference.preannotate import (
     PipelineStage as LegacyPipelineStage,
     PreannotateRequest as LegacyPreannotateRequest,
 )
-from yoao_inference_contract.pipeline import (
+from yoao.contracts.inference.pipeline import (
     PipelineValidationError,
     validate_saved_pipeline,
 )
-from yoao_inference_contract.preannotate import PipelineStage, PreannotateRequest
+from yoao.contracts.inference.preannotate import PipelineStage, PreannotateRequest
 
 
 def test_inference_reexports_shared_pipeline_contracts_by_identity():
