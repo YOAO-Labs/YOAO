@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
+import subprocess
+import sys
 
 import pytest
 from app.api.v1.plugins import PublicPluginCatalogStatusItem
@@ -1284,6 +1288,102 @@ async def test_sync_official_plugin_catalog_rejects_invalid_ref(tmp_path, bad_re
         )
     assert exc_info.value.status_code == 422
     assert exc_info.value.error_code == "invalid_catalog_ref"
+
+
+def test_plugin_catalog_router_imports_without_fcntl():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            'import subprocess, sys; sys.modules["fcntl"] = None; '
+            "from app.api.v1.plugins import router; "
+            'assert any(route.path == "/catalog-status" for route in router.routes)',
+        ],
+        check=True,
+        timeout=10,
+    )
+
+
+@pytest.mark.parametrize("portable", [False, True], ids=["native", "path-based"])
+def test_catalog_cache_holds_lock_for_snapshot_check_and_replace(
+    tmp_path, monkeypatch, portable
+):
+    from pathlib import Path
+
+    from app.services import plugin_catalog_sync as catalog
+    from yoao.contracts.inference.os_primitives import acquire_file_lock
+
+    if portable:
+        monkeypatch.setattr(catalog, "_HAS_DIR_FD", False)
+    store = catalog.PluginCatalogCacheStore(tmp_path)
+    lock = tmp_path / ".official-catalog.lock"
+    original = {"ref": "old"}
+    newer = {"ref": "new"}
+    store._write_document_atomic(original)
+
+    native_stat = os.stat
+    native_lstat = Path.lstat
+    native_replace = os.replace
+
+    def assert_lock_held():
+        with pytest.raises(BlockingIOError):
+            with acquire_file_lock(lock, blocking=False):
+                pytest.fail("the catalog write lock was not held")
+
+    def guard_stat(path, *args, **kwargs):
+        if path == catalog.CACHE_FILENAME and kwargs.get("dir_fd") is not None:
+            assert_lock_held()
+        return native_stat(path, *args, **kwargs)
+
+    def guard_lstat(path):
+        if path == store.snapshot_path:
+            assert_lock_held()
+        return native_lstat(path)
+
+    def guard_replace(source, target, **kwargs):
+        assert_lock_held()
+        return native_replace(source, target, **kwargs)
+
+    expected = (
+        store.snapshot_path.stat()
+        if catalog._HAS_DIR_FD
+        else store.snapshot_path.read_text(encoding="utf-8")
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "stat", guard_stat)
+        patch.setattr(Path, "lstat", guard_lstat)
+        patch.setattr(os, "replace", guard_replace)
+        assert store._write_document_atomic(newer, expected=expected)
+
+    assert json.loads(store.snapshot_path.read_text(encoding="utf-8")) == newer
+    assert not list(tmp_path.glob(".official-catalog.*.tmp"))
+    if os.name == "posix":
+        assert stat.S_IMODE(store.snapshot_path.stat().st_mode) == 0o600
+        assert not stat.S_IMODE(lock.stat().st_mode) & 0o077
+
+
+@pytest.mark.parametrize("filename", ["official-catalog.json", ".official-catalog.lock"])
+def test_catalog_cache_rejects_symlinked_files(tmp_path, filename):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogCacheStore,
+        PluginCatalogSyncError,
+    )
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    target = tmp_path / "target"
+    target.write_text("outside", encoding="utf-8")
+    link = cache_dir / filename
+    link.symlink_to(target)
+
+    store = PluginCatalogCacheStore(cache_dir)
+    with pytest.raises(PluginCatalogSyncError):
+        store._write_document_atomic({"ref": "main"})
+
+    assert target.read_text(encoding="utf-8") == "outside"
+    assert link.is_symlink()
+    assert not store.read().cached
+    assert not list(cache_dir.glob(".official-catalog.*.tmp"))
 
 
 @pytest.mark.asyncio

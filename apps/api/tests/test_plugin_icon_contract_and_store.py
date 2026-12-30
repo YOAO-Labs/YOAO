@@ -691,9 +691,12 @@ def _write_legacy_catalog(store: PluginCatalogCacheStore, **icons: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("portable", [False, True], ids=["native", "path-based"])
 async def test_legacy_catalog_readers_do_not_replace_competing_sync(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, portable: bool
 ):
+    if portable:
+        monkeypatch.setattr(plugin_catalog_sync, "_HAS_DIR_FD", False)
     store = PluginCatalogCacheStore(tmp_path)
     png = _make_png()
     _write_legacy_catalog(
