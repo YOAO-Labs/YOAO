@@ -106,23 +106,34 @@ def receive(state, run):
         raise ValueError("Invalid official distribution digests")
     updates = receipt["updates"]
     next_prs = sdk_lock_proof.members(updates, versions)
-    if old := state.get("delivery"):
-        if hashes != old["hashes"]:
-            raise ValueError(
-                "A refresh cannot replace the approved distribution hashes"
-            )
-        for repo, number in sdk_lock_proof.members(
-            old["updates"], old["versions"]
-        ).items():
-            if next_prs.get(repo) != number:
-                raise ValueError(
-                    f"{repo}: a refresh cannot discard a registered dependency PR"
-                )
     for repo, update in updates.items():
         if update["base_sha"] != handoff["baselines"][repo]:
             raise ValueError(
                 f"{repo}: update was generated against a different baseline"
             )
+    if old := state.get("delivery"):
+        if (
+            handoff["mode"] != "refresh"
+            or hashes != old["hashes"]
+            or versions != old["versions"]
+        ):
+            raise ValueError("A refresh cannot replace the approved SDK releases")
+        prior = sdk_lock_proof.members(old["updates"], versions)
+        if any(
+            next_prs[repo] != prior[repo] for repo in prior.keys() & next_prs.keys()
+        ):
+            raise ValueError("A refresh cannot replace a registered dependency PR")
+        if landed := prior.keys() - next_prs.keys():
+            revisions = sdk_lock_proof.verify(
+                old["updates"], versions, handoff["baselines"], root=root
+            )
+            updates = updates.copy()
+            for repo in landed:
+                if not revisions[repo]["merge_sha"]:
+                    raise ValueError(
+                        f"{repo}: a refresh cannot discard an unmerged dependency PR"
+                    )
+                updates[repo] = old["updates"][repo]
     _require(
         github(f"{store.ROOT}/actions/runs/{run['id']}"),
         id=run["id"],

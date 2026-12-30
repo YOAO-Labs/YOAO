@@ -88,6 +88,8 @@ def _production(root, state):
         raise ValueError("Expected all four SDK repositories")
     baselines = {name: commit_sha(rev["base_sha"]) for name, rev in revisions.items()}
     versions = inputs["versions"]
+    if state.get("delivery") and state["delivery"]["versions"] != versions:
+        raise ValueError("Cannot refresh a different version of a delivered group")
     if (
         inputs["coordinator_sha"] != baselines["YOAO"]
         or baselines["YOAO"] != os.environ["GITHUB_SHA"]

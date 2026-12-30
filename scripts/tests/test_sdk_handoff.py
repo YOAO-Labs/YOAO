@@ -185,7 +185,10 @@ def test_refuses_inactive_unregistered_or_already_delivered_publish(group, field
 
 
 def test_refresh_can_recover_delivered_but_incomplete_group(group, monkeypatch):
-    group.register(delivery={"run": 900, "attempt": 1, "updates": {}})
+    versions = gate.live(10)[0]["versions"]
+    group.register(
+        delivery={"run": 900, "attempt": 1, "updates": {}, "versions": versions}
+    )
     monkeypatch.setenv("MODE", "refresh")
     frozen = handoff.freeze(10)
     assert frozen["mode"] == "refresh"

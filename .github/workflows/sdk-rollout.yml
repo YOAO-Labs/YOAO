@@ -48,6 +48,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           ROOT: ${{ inputs.root }}
+          ENABLED: ${{ vars.SDK_GATE_ENABLED }}
           PLUGIN: ${{ inputs.plugin_sha }}
           PLUGINS: ${{ inputs.plugins_sha }}
           RELEASED_SDK: ${{ inputs.released_sdk_sha }}
@@ -58,7 +59,12 @@ jobs:
             [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full commit SHA'; exit 1; }
           done
           if [[ -n "$ROOT" ]]; then
-            [[ "$ROOT" =~ ^[1-9][0-9]*$ && "$MODE" != preview && -z "$RELEASED_SDK$RELEASED_PLUGIN" ]]
+            [[ "$ROOT" =~ ^[1-9][0-9]*$ && "$MODE" != preview && -z "$RELEASED_SDK$RELEASED_PLUGIN" ]] || {
+              echo 'Use a registered root only for production without SHA overrides'; exit 1;
+            }
+            [[ "$ENABLED" == true && "$GITHUB_REF_PROTECTED" == true ]] || {
+              echo 'Registered rollouts require the enabled gate on protected dev'; exit 1;
+            }
           fi
           if [[ "$MODE" != preview ]]; then
             [[ "$GITHUB_REF" == refs/heads/dev && "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO && -z "$PLUGIN$PLUGINS" ]] || {

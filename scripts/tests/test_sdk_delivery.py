@@ -306,6 +306,17 @@ def test_late_refresh_cannot_bind_the_wrong_generation_or_base(flow, monkeypatch
     proof = release.receive(state, run)
     assert proof["run"] == 91 and proof["hashes"] == flow.hashes
     assert release.latest({10: (55, {**state, "delivery": proof})}) == {}
+    previous = state["delivery"]["updates"]["YOAO"]
+    previous.update(
+        pr=99,
+        head_sha="8" * 40,
+        status="proposed",
+        url="https://github.com/YOAO-Labs/YOAO/pull/99",
+    )
+    with pytest.raises(ValueError, match="unmerged"):
+        release.receive(state, run)
+    flow.locks["YOAO"].update(pr=99, merge_sha="7" * 40)
+    assert release.receive(state, run)["updates"]["YOAO"]["pr"] == 99
     receipt["updates"]["YOAO"]["base_sha"] = "9" * 40
     with pytest.raises(ValueError, match="baseline"):
         release.receive(state, run)
