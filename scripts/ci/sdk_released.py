@@ -74,23 +74,33 @@ def uv_pins(path, expected):
 def locked_inputs(workspace, name):
     locks = {}
 
-    def read(path):
+    def committed(path):
         root = workspace / PLUGINS
         lock = root / path
         content = subprocess.check_output(["git", "show", f"HEAD:{path}"], cwd=root)
         if lock.is_symlink() or lock.read_bytes() != content:
             raise ValueError(f"Modified SDK lock: {PLUGINS}/{path}")
         locks[f"{PLUGINS}/{path}"] = hashlib.sha256(content).hexdigest()
-        if lock.name == "uv.lock":
-            return uv_pins(lock, expected)
-        return requirements(content.decode(), expected)
+        return content
 
     expected = {PLATFORM, PLUGIN}
-    pins = read(PUBLIC)
+    pins = requirements(committed(PUBLIC).decode(), expected)
     slug = "rapidocr" if name == "uv-source-contract" else name.rsplit("-python", 1)[0]
     project = f"plugins/inference/{slug}"
-    if read(f"{project}/uv.lock") != pins:
+    lockfile = f"{project}/uv.lock"
+    committed(lockfile)
+    if uv_pins(workspace / PLUGINS / lockfile, expected) != pins:
         raise ValueError(f"Committed SDK hashes disagree for {project}")
+    for filename in {
+        "libreyolo-python311": ("third-party-requirements.lock",),
+        "rapidocr-python310": ("requirements-cpu.txt",),
+        "onnxtools-python310": (
+            "requirements-build.txt",
+            "requirements-runtime.txt",
+            "requirements-vcs.txt",
+        ),
+    }.get(name, ()):
+        committed(f"{project}/{filename}")
     return locks, pins
 
 

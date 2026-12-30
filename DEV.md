@@ -99,6 +99,18 @@ uv run --locked python -m app.cli.build_point_cloud_lod /data/frame.pcd \
 
 测试隔离、模块定向用例及证据要求见[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
 
+## 本地 SDK 插件联测
+
+在主仓根目录用 Python 3.11 以上、`packaging` 和 uv 检查插件仓的正式 SDK 依赖。`--workspace` 指向包含 `YOAO-Plugins` 检出的父目录，默认为 `third-party`。只核对 Git 提交中的锁、版本、官方来源和 SHA-256，不安装、不联网：
+
+```bash
+apps/api/.venv/bin/python scripts/ci/sdk_released.py --suite libreyolo-python311 --check-locks
+```
+
+要执行完整套件，请使用带 `scripts/test-sdk-candidates.sh` 的独立插件检出，初始化所需子模块，去掉 `--check-locks`。可选套件见 `--help`。脚本创建临时环境，从正式源安装 SDK，不覆盖候选包，并在运行后复核各锁。输出分别报告安装、依赖检查、启动和契约测试；`not_run` 表示未执行。完整安装可能下载数 GB，SAM3 会给检出中的子模块应用补丁。
+
+插件脚本仅在本地共享按 SHA-256 校验的第三方 wheel，不共享 SDK、虚拟环境或正式轨道的 pip/uv 缓存。默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/yoao/sdk-wheels`，可用 `YOAO_SDK_WHEEL_CACHE` 指定。共用目录的重型安装串行执行。镜像缺包或连接失败时回退官方源，摘要不一致时停止。查看 `source`、`cache_hit` 和 `downloaded_bytes` 了解 wheel 的下载情况（不含索引、构建工具、SDK 和网络协议开销）。`YOAO_SDK_WHEEL_OFFLINE=1` 只禁止第三方 wheel 缓存未命中时下载，不是整套联测的断网开关。
+
 ## SDK 发布与依赖升级
 
 在 `YOAO` 仓的 Actions 中选择 **SDK rollout**。默认 `preview` 从当前提交和配套仓库构建 wheel，在临时工作区重算锁、检查插件目录并执行离线安装。不发布、不提交临时锁。跨仓联测可以指定配套 PR 的完整提交 SHA：

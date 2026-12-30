@@ -1,3 +1,6 @@
+import hashlib
+import subprocess
+
 import pytest
 
 import sdk_released as released
@@ -70,6 +73,66 @@ def test_project_pin_requires_the_locked_wheel_and_pypi_source(tmp_path):
         path.write_text(invalid)
         with pytest.raises(ValueError):
             released.uv_pins(path, {"yoao-sdk"})
+
+
+@pytest.mark.parametrize(
+    ("slug", "filename"),
+    [
+        ("libreyolo", "third-party-requirements.lock"),
+        ("rapidocr", "requirements-cpu.txt"),
+        ("onnxtools", "requirements-build.txt"),
+        ("onnxtools", "requirements-runtime.txt"),
+        ("onnxtools", "requirements-vcs.txt"),
+    ],
+)
+def test_released_rejects_modified_third_party_locks(tmp_path, slug, filename):
+    repo = tmp_path / "YOAO-Plugins"
+    plugin = repo / "plugins/inference" / slug
+    plugin.mkdir(parents=True)
+    public = repo / "scripts/first-party-requirements.lock"
+    public.parent.mkdir()
+    sdks = ["yoao-sdk", "yoao-plugin-sdk"]
+    public.write_text("".join(f"{s}==1.0.0 --hash=sha256:{'a' * 64}\n" for s in sdks))
+    (plugin / "uv.lock").write_text(
+        "".join(
+            f'[[package]]\nname="{s}"\nversion="1.0.0"\n'
+            'source={registry="https://pypi.org/simple"}\n'
+            f'wheels=[{{url="https://files.pythonhosted.org/packages/{s.replace("-", "_")}'
+            f'-1.0.0-py3-none-any.whl",hash="sha256:{"a" * 64}"}}]\n'
+            for s in sdks
+        )
+    )
+    for lock in (
+        ["requirements-build.txt", "requirements-runtime.txt", "requirements-vcs.txt"]
+        if slug == "onnxtools"
+        else [filename]
+    ):
+        (plugin / lock).write_text("committed\n")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-qm",
+            "locked inputs",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    suite = next(name for name in released.SUITES if name.startswith(f"{slug}-python"))
+    locks, _ = released.locked_inputs(tmp_path, suite)
+    key = f"YOAO-Plugins/plugins/inference/{slug}/{filename}"
+    assert locks[key] == hashlib.sha256(b"committed\n").hexdigest()
+    (plugin / filename).write_text("modified\n")
+    with pytest.raises(ValueError, match="Modified SDK lock"):
+        released.locked_inputs(tmp_path, suite)
 
 
 def test_released_environment_cannot_resolve_candidates(tmp_path, monkeypatch):
