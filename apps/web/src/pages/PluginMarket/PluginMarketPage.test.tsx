@@ -1245,24 +1245,12 @@ describe("PluginMarketPage", () => {
     expect(within(logList).getByText(/Digest: sha256:cccc/)).toBeInTheDocument();
   });
 
-  it("supports tag-to-sha256 resolution, occupied port avoidance, GPU auto-qualify, node check/onboard, retry prefill, and frontend image build handoff", async () => {
-    useAuthStore.setState({
-      user: {
-        id: "u-super-p012",
-        username: "admin",
-        display_name: "超管",
-        email: "admin@example.com",
-        role: "super_admin",
-        is_active: true,
-        permissions: [],
-      } as never,
-    });
+  const resolvedDigest = `172.26.1.23:5050/aap/rapidocr@sha256:${"d".repeat(64)}`;
+  const builtDigest = `127.0.0.1:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
 
-    const resolvedDigest = `172.26.1.23:5050/aap/rapidocr@sha256:${"d".repeat(64)}`;
-    const builtDigest = `127.0.0.1:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
-    const failedJobId = "job-failed-retry-1";
-
-    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+  function renderDeploymentMarket() {
+    useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+    vi.mocked(adminPluginDeploymentsApi.getStatus).mockResolvedValue({
       available: true,
       reason: null,
       deployment: "local-host",
@@ -1347,43 +1335,88 @@ describe("PluginMarketPage", () => {
           last_seen_at: "2026-12-14T10:00:00Z",
         },
       ],
-      jobs: [
+      jobs: [],
+    });
+    vi.mocked(adminPluginDeploymentsApi.listJobs).mockResolvedValue({
+      total: 1,
+      has_more: false,
+      next_cursor: null,
+      items: [
         {
-          id: failedJobId,
+          id: "job-failed-retry-1",
           action: "deploy_inference_container",
           status: "failed",
-          phase: "activating",
-          created_at: "2026-12-14T09:50:00Z",
-          updated_at: "2026-12-14T09:51:00Z",
+          phase: "pulling",
+          created_at: "2026-12-14T10:00:00Z",
+          updated_at: "2026-12-14T10:01:00Z",
           deployment: "gpu-node-17",
           endpoint_host: "172.26.1.17",
           request_summary: {
             catalog_id: "rapidocr",
             name: "rapidocr-prev",
             image: resolvedDigest,
-            host_port: 18106,
+            host_port: 18105,
             cpus: 4,
-            gpu_resource_id: "gpu-node-17/GPU-58863733-f399-e302-3980-de3a0ead6df1",
+            gpu_resource_id: "gpu-node-17/GPU-11111111",
+            physical_gpu_uuid: "GPU-11111111-2222-3333-4444-555555555555",
             prepare_assets: true,
-            run_qualify: true,
+            run_qualify: false,
             source_tier: "third_party",
           },
-          events: [
-            {
-              at: "2026-12-14T09:51:00Z",
-              phase: "activating",
-              message: "执行失败：端口冲突",
-              kind: "error",
-            },
-          ],
-          logs: [],
-          error: "执行失败：端口冲突",
-          result: null,
+          error: "timeout",
           requires_inspection: false,
+          inspection_kind: null,
+          can_acknowledge: false,
+          can_delete: true,
+          catalog_id: "rapidocr",
         },
       ],
     });
 
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+  }
+
+  async function openRetryDeployment() {
+    renderDeploymentMarket();
+    fireEvent.click(await screen.findByText("修改重试", { selector: "button" }));
+    return within(await screen.findByRole("dialog", { name: /部署推理服务/ }));
+  }
+
+  function mockImageBuild() {
+    const completed = buildJob({
+      id: "job-build-1",
+      action: "build_plugin_image",
+      status: "succeeded",
+      phase: "complete",
+      deployment: "local-host",
+      request_summary: { catalog_id: "rapidocr" },
+      result: { image: builtDigest, plugin_id: "rapidocr", repository: "aap/rapidocr" },
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue(completed);
+    return vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue(completed);
+  }
+
+  async function submitImageBuild() {
+    const dialog = within(await screen.findByRole("dialog", { name: /构建受管插件镜像/ }));
+    const submit = dialog.getByRole("button", { name: "开始构建并推送镜像" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    const progress = within(await screen.findByRole("dialog", { name: "容器镜像构建与推送进度" }));
+    return progress.findByRole("button", { name: "立即使用此镜像部署" });
+  }
+
+  it("restores the failed deployment draft but blocks its occupied port and missing GPU", async () => {
+    const dialog = await openRetryDeployment();
+    expect(await dialog.findByDisplayValue("rapidocr-prev")).toBeInTheDocument();
+    expect(dialog.getByLabelText("CPU 配额")).toHaveValue(4);
+    expect(dialog.getByRole("button", { name: /管理部署器/ })).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: /节点自检/ })).toBeNull();
+    expect(await dialog.findByText(/原选端口 18105/)).toBeInTheDocument();
+    expect(dialog.getByText(/所选 GPU 不可用/)).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "一键安装容器" })).toBeDisabled();
+  });
+
+  it("resolves a deployment tag on the selected GPU node and locks its digest", async () => {
     const resolveSpy = vi.spyOn(adminPluginDeploymentsApi, "resolveImage").mockResolvedValue({
       resolved_image: resolvedDigest,
       digest: `sha256:${"d".repeat(64)}`,
@@ -1402,159 +1435,60 @@ describe("PluginMarketPage", () => {
       has_qualification: true,
       asset_manifest_sha256: "a".repeat(64),
     });
+    const dialog = await openRetryDeployment();
+    const image = await dialog.findByLabelText("容器镜像");
+    const qualify = dialog.getByRole("checkbox", { name: /自动运行 GPU 生命周期资格测试/ });
+    expect(qualify).not.toBeChecked();
+    fireEvent.click(dialog.getByRole("combobox", { name: "运行设备" }));
+    fireEvent.click(screen.getByRole("option", { name: /RTX 4060/ }));
+    expect(qualify).toBeChecked();
+    const tag = "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1";
+    fireEvent.change(image, { target: { value: tag } });
+    const resolve = dialog.getByRole("button", { name: "解析 @sha256" });
+    await waitFor(() => expect(resolve).toBeEnabled());
+    fireEvent.click(resolve);
+    expect(await dialog.findByText("摘要已锁定")).toBeInTheDocument();
+    expect(resolveSpy).toHaveBeenCalledWith({
+      image_ref: tag,
+      deployment: "gpu-node-17",
+      target_device: "cuda",
+    });
+    expect(image).toHaveValue(resolvedDigest);
+    expect(dialog.getByText(/显存预算 3072 MB/)).toBeInTheDocument();
+  });
 
-    vi.spyOn(adminPluginDeploymentsApi, "listJobs").mockResolvedValue({
-      total: 1,
-      has_more: false,
-      next_cursor: null,
-      items: [
-        {
-          id: failedJobId,
-          action: "deploy_inference_container",
-          status: "failed",
-          phase: "pulling",
-          created_at: "2026-12-14T10:00:00Z",
-          updated_at: "2026-12-14T10:01:00Z",
-          deployment: "gpu-node-17",
-          endpoint_host: "172.26.1.17",
-          request_summary: {
-            catalog_id: "rapidocr",
-            name: "rapidocr-prev",
-            image: resolvedDigest,
-            host_port: 18105,
-            cpus: 4,
-            gpu_resource_id: "gpu-node-17/GPU-11111111",
-            physical_gpu_uuid: "GPU-11111111-2222-3333-4444-555555555555",
-            prepare_assets: true,
-            run_qualify: true,
-            source_tier: "third_party",
-          },
-          error: "timeout",
-          requires_inspection: false,
-          inspection_kind: null,
-          can_acknowledge: false,
-          can_delete: true,
+  it("submits a catalog image build to the build-capable node and offers its result", async () => {
+    const submit = mockImageBuild();
+    renderDeploymentMarket();
+    fireEvent.click(await screen.findByText("构建容器镜像", { selector: "button" }));
+    expect(await submitImageBuild()).toBeEnabled();
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "build_plugin_image",
+        expected_deployment: "local-host",
+        build_image: expect.objectContaining({
           catalog_id: "rapidocr",
-        },
-      ],
-    });
-
-    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
-      id: "job-build-1",
-      action: "build_plugin_image",
-      status: "succeeded",
-      phase: "complete",
-      created_at: "2026-12-14T10:05:00Z",
-      updated_at: "2026-12-14T10:06:00Z",
-      deployment: "local-host",
-      endpoint_host: "172.17.0.1",
-      request_summary: {
-        catalog_id: "rapidocr",
-        source_mode: "official_catalog",
-        target_registry: "127.0.0.1:5050",
-        image_repo: "aap/rapidocr",
-        image_tag: "plugin-cuda-v1",
-        device: "cuda",
-      },
-      events: [],
-      logs: [],
-      error: null,
-      result: {
-        image: builtDigest,
-        plugin_id: "rapidocr",
-        repository: "aap/rapidocr",
-      },
-      requires_inspection: false,
-    });
-
-    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
-      id: "job-build-1",
-      action: "build_plugin_image",
-      status: "succeeded",
-      phase: "complete",
-      created_at: "2026-12-14T10:05:00Z",
-      updated_at: "2026-12-14T10:06:00Z",
-      deployment: "local-host",
-      endpoint_host: "172.17.0.1",
-      request_summary: { catalog_id: "rapidocr" },
-      events: [
-        {
-          at: "2026-12-14T10:06:00Z",
-          phase: "complete",
-          message: "镜像构建并推送完成。",
-          kind: "success",
-        },
-      ],
-      logs: [
-        {
-          seq: 1,
-          at: "2026-12-14T10:05:30Z",
-          phase: "building",
-          stream: "stdout",
-          line: "#5 DONE 1.2s",
-        },
-      ],
-      error: null,
-      result: {
-        image: builtDigest,
-        plugin_id: "rapidocr",
-        repository: "aap/rapidocr",
-      },
-      requires_inspection: false,
-    });
-
-    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
-
-    fireEvent.click(await screen.findByRole("button", { name: /修改重试/ }));
-    expect(await screen.findByDisplayValue("rapidocr-prev")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("4")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /管理部署器/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /节点自检/ })).toBeNull();
-
-    fireEvent.change(screen.getByLabelText(/容器镜像/), {
-      target: { value: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1" },
-    });
-    await waitFor(() => expect(screen.getByRole("button", { name: /解析 @sha256/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: /解析 @sha256/ }));
-    await waitFor(() =>
-      expect(resolveSpy).toHaveBeenCalledWith({
-        image_ref: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1",
-        deployment: "gpu-node-17",
-        target_device: "cuda",
+          source_mode: "official_catalog",
+          target_registry: "127.0.0.1:5050",
+          image_repo: "yoao/rapidocr",
+          device: "cuda",
+        }),
       }),
     );
-    expect(await screen.findByText("摘要已锁定")).toBeInTheDocument();
-    expect(screen.getByText(/显存预算 3072 MB/)).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /现场构建新镜像/ }));
-    expect(await screen.findByText(/构建受管插件镜像/)).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /开始构建并推送镜像/ })).toBeEnabled(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /开始构建并推送镜像/ }));
-    await waitFor(() =>
-      expect(submitSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "build_plugin_image",
-          expected_deployment: "local-host",
-          build_image: expect.objectContaining({
-            catalog_id: "rapidocr",
-            source_mode: "official_catalog",
-            target_registry: "127.0.0.1:5050",
-            image_repo: "yoao/rapidocr",
-            device: "cuda",
-          }),
-        }),
-      ),
-    );
-
-    fireEvent.click(await screen.findByRole("button", { name: /立即使用此镜像部署/ }));
+  it("hands the newly built digest back to the remote deployment using its reachable registry", async () => {
+    mockImageBuild();
+    const retry = await openRetryDeployment();
+    fireEvent.click(await retry.findByRole("button", { name: "现场构建新镜像" }));
+    fireEvent.click(await submitImageBuild());
+    const dialog = within(await screen.findByRole("dialog", { name: /部署推理服务/ }));
     expect(
-      await screen.findByText(/已自动将本机镜像地址切换为当前节点可达的私有仓库地址/),
+      await dialog.findByText(/已自动将本机镜像地址切换为当前节点可达的私有仓库地址/),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /端口、镜像与高级设置/ }));
+    fireEvent.click(dialog.getByRole("button", { name: /端口、镜像与高级设置/ }));
     const rewrittenForRemote = `172.26.1.23:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
-    expect(await screen.findByText(rewrittenForRemote)).toBeInTheDocument();
+    expect(await dialog.findByText(rewrittenForRemote)).toBeInTheDocument();
   });
 
   it("offers the completed image in recent jobs without reopening the plugin", async () => {
