@@ -119,14 +119,15 @@ class Evidence:
             "base": {"ref": rev["base_ref"], "repo": {"full_name": full}},
         }
 
-    def workflow(self, repo, filename, names, run_id=41):
+    def workflow(self, repo, filename, names, run_id=41, *, baseline_event=None):
         full = f"YOAO-Labs/{repo}"
         rev = self.revisions[repo]
-        branch, sha, event = (
-            (rev["base_ref"], MERGE, "push")
-            if rev["merge_sha"]
-            else (BRANCH, HEAD, "pull_request")
-        )
+        if baseline_event:
+            branch, sha, event = rev["base_ref"], rev["base_sha"], baseline_event
+        elif rev["merge_sha"]:
+            branch, sha, event = rev["base_ref"], MERGE, "push"
+        else:
+            branch, sha, event = BRANCH, HEAD, "pull_request"
         self.run = {
             **GREEN,
             "repository": {"full_name": full},
@@ -436,6 +437,71 @@ def test_latest_pushes_required_even_for_unchanged_repositories(facts, monkeypat
     assert set(calls) == {
         (repo, branch, BASE) for repo, branch in native.BRANCHES.items()
     }
+
+
+@pytest.fixture
+def docs_sync(facts):
+    repo = "YOAO-Docs"
+    full = f"YOAO-Labs/{repo}"
+    facts.responses[f"{full}/commits/{BASE}"] = {
+        "sha": BASE,
+        "committer": {"id": 41898282},
+    }
+    facts.workflow(
+        repo, "docs-validate.yml", ["Docs site validation"], baseline_event="push"
+    )
+    facts.page.update(total_count=0, workflow_runs=[])
+    facts.workflow(
+        repo,
+        "docs-validate.yml",
+        ["Docs site validation"],
+        run_id=42,
+        baseline_event="repository_dispatch",
+    )
+    facts.run["actor"] = {"id": 41898282}
+    return facts
+
+
+def test_synchronized_docs_validate_the_exact_baseline_and_job(docs_sync):
+    rev = docs_sync.revisions["YOAO-Docs"]
+    assert native._workflows("YOAO-Docs", rev, "main", BASE) == []
+    docs_sync.jobs[0]["conclusion"] = "skipped"
+    assert native._workflows("YOAO-Docs", rev, "main", BASE)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"event": "workflow_dispatch"},
+        {"actor": {"id": 42}},
+        {"head_sha": HEAD},
+        {"path": ".github/workflows/docs-deploy.yml"},
+        {"conclusion": "cancelled"},
+    ],
+)
+def test_synchronized_docs_reject_untrusted_receipts(docs_sync, change):
+    docs_sync.run.update(change)
+    rev = docs_sync.revisions["YOAO-Docs"]
+    assert native._workflows("YOAO-Docs", rev, "main", BASE)
+
+
+def test_docs_dispatch_cannot_replace_a_merge_or_failed_push(docs_sync):
+    rev = docs_sync.revisions["YOAO-Docs"]
+    rev["merge_sha"] = BASE
+    assert native._workflows("YOAO-Docs", rev, "main", BASE)
+    rev["merge_sha"] = None
+    commit = docs_sync.responses[f"YOAO-Labs/YOAO-Docs/commits/{BASE}"]
+    commit["committer"] = None
+    assert native._workflows("YOAO-Docs", rev, "main", BASE)
+    commit["committer"] = {"id": 41898282}
+    docs_sync.workflow(
+        "YOAO-Docs",
+        "docs-validate.yml",
+        ["Docs site validation"],
+        baseline_event="push",
+    )
+    docs_sync.run["conclusion"] = "failure"
+    assert native._workflows("YOAO-Docs", rev, "main", BASE)
 
 
 def test_plugins_must_pass_python_trainer_and_format_adapter(facts):

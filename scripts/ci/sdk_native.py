@@ -11,6 +11,7 @@ from sdk_registry import github
 
 
 ACTIONS_APP = 15368
+ACTIONS_BOT = 41898282
 WORKFLOWS = {
     "YOAO": {"ci.yml": {"Plan", "Verdict"}},
     "Plugin-SDK": {
@@ -206,6 +207,19 @@ def _run(full, workflow, event, branch, sha, rev):
     )
     page = github(f"{full}/actions/workflows/{workflow}/runs?{query}")
     if not page["workflow_runs"]:
+        if (
+            event == "push"
+            and full == "YOAO-Labs/YOAO-Docs"
+            and sha != rev["merge_sha"]
+            and page["total_count"] == 0
+        ):
+            commit = github(f"{full}/commits/{sha}")
+            if (
+                commit["sha"] == sha
+                and commit["committer"]
+                and commit["committer"]["id"] == ACTIONS_BOT
+            ):
+                return _run(full, workflow, "repository_dispatch", branch, sha, rev)
         raise ValueError(f"Missing {event} run")
     (run,) = page["workflow_runs"]
     _id(page["total_count"])
@@ -214,6 +228,7 @@ def _run(full, workflow, event, branch, sha, rev):
         or run["head_repository"]["full_name"] != full
         or run["path"] != f".github/workflows/{workflow}"
         or run["event"] != event
+        or (event == "repository_dispatch" and run["actor"]["id"] != ACTIONS_BOT)
         or run["head_sha"] != sha
         or run["head_branch"] != branch
     ):
