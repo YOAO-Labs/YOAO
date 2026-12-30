@@ -1524,7 +1524,9 @@ class PluginCatalogCacheStore:
                     current = (
                         self.snapshot_path.lstat()
                         if dir_fd is None
-                        else os.stat(CACHE_FILENAME, dir_fd=dir_fd, follow_symlinks=False)
+                        else os.stat(
+                            CACHE_FILENAME, dir_fd=dir_fd, follow_symlinks=False
+                        )
                     )
                 except FileNotFoundError:
                     current = None

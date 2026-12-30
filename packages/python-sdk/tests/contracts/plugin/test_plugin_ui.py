@@ -240,7 +240,9 @@ def test_rpc_input_patterns_search_within_values() -> None:
     validate_rpc_input_against_schema(envelope["input"], method.input_schema)
     validate_rpc_input_against_schema({"label_filter": "draft-34"}, method.input_schema)
     with pytest.raises(ValueError, match=r"input\.label_filter does not match pattern"):
-        validate_rpc_input_against_schema({"label_filter": "draft"}, method.input_schema)
+        validate_rpc_input_against_schema(
+            {"label_filter": "draft"}, method.input_schema
+        )
 
 
 def test_rpc_pattern_rejects_pathological_trial_default_within_deadline() -> None:

@@ -491,7 +491,8 @@ export function useAnnotationHistory(
           const source = record[from];
           for (let i = source.lastIndexOf(cmd) - 1; i >= 0; i--) {
             const next = source[i];
-            if (next.kind !== "pluginAttributes" || next.annotationId !== cmd.annotationId) continue;
+            if (next.kind !== "pluginAttributes" || next.annotationId !== cmd.annotationId)
+              continue;
             if (next.expectedVersion === cmd.targetVersion) next.expectedVersion = confirmedVersion;
             break;
           }

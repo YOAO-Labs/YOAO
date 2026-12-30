@@ -27,7 +27,8 @@ if TYPE_CHECKING:
 
 _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
 _LOOP_TRANSPORTS: dict[
-    asyncio.AbstractEventLoop, tuple[dict[str, httpx.AsyncHTTPTransport], AsyncExitStack]
+    asyncio.AbstractEventLoop,
+    tuple[dict[str, httpx.AsyncHTTPTransport], AsyncExitStack],
 ] = {}
 
 

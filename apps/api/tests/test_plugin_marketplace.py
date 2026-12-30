@@ -1362,7 +1362,9 @@ def test_catalog_cache_holds_lock_for_snapshot_check_and_replace(
         assert not stat.S_IMODE(lock.stat().st_mode) & 0o077
 
 
-@pytest.mark.parametrize("filename", ["official-catalog.json", ".official-catalog.lock"])
+@pytest.mark.parametrize(
+    "filename", ["official-catalog.json", ".official-catalog.lock"]
+)
 def test_catalog_cache_rejects_symlinked_files(tmp_path, filename):
     from app.services.plugin_catalog_sync import (
         PluginCatalogCacheStore,

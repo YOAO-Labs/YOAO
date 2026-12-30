@@ -246,7 +246,10 @@ describe("PluginInspectorHostPanel", () => {
     rerender(view("video"));
     expect(screen.getByRole("slider")).toHaveValue("2");
     fireEvent.click(screen.getByRole("button", { name: "生成候选" }));
-    expect(requestProposal).toHaveBeenLastCalledWith("candidates", { count: 2, labels: ["person"] });
+    expect(requestProposal).toHaveBeenLastCalledWith("candidates", {
+      count: 2,
+      labels: ["person"],
+    });
   });
 
   it("renders host-owned proposal controls only when canPropose=true and confirms attribute diff or candidates", () => {
