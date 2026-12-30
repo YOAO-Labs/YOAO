@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import ssl
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 import weakref
 
@@ -20,9 +21,12 @@ from .backend_control import (
     decode_backend_control_request,
 )
 
+if TYPE_CHECKING:
+    import httpx
+
 _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
-_LOOP_CLIENTS: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, dict[tuple[str, float | None], object]
+_LOOP_TRANSPORTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[str, httpx.AsyncHTTPTransport]
 ] = weakref.WeakKeyDictionary()
 
 
@@ -97,19 +101,14 @@ class BackendControlHttpClient:
         except (ImportError, TypeError, ValueError):
             raise BackendControlUnavailable() from None
         try:
-            loop = asyncio.get_running_loop()
-            loop_cache = _LOOP_CLIENTS.setdefault(loop, {})
-            cache_key = (self._base_url, self._timeout_seconds)
-            client = loop_cache.get(cache_key)
-            if client is None or getattr(client, "is_closed", True):
-                client = httpx.AsyncClient(
-                    timeout=httpx.Timeout(self._timeout_seconds),
-                    follow_redirects=False,
-                    trust_env=False,
-                    verify=_DEFAULT_SSL_CONTEXT,
+            transports = _LOOP_TRANSPORTS.setdefault(asyncio.get_running_loop(), {})
+            transport = transports.get(self._base_url)
+            if transport is None:
+                transport = httpx.AsyncHTTPTransport(
+                    trust_env=False, verify=_DEFAULT_SSL_CONTEXT
                 )
-                loop_cache[cache_key] = client
-            async with client.stream(
+                transports[self._base_url] = transport
+            outbound = httpx.Request(
                 "POST",
                 f"{self._base_url}/v1/backends/control",
                 content=body,
@@ -120,7 +119,10 @@ class BackendControlHttpClient:
                     "Accept-Encoding": "identity",
                     "Connection": "keep-alive",
                 },
-            ) as response:
+                extensions={"timeout": httpx.Timeout(self._timeout_seconds).as_dict()},
+            )
+            response = await transport.handle_async_request(outbound)
+            try:
                 if response.status_code != 200:
                     raise BackendControlUnavailable()
                 if (
@@ -137,28 +139,22 @@ class BackendControlHttpClient:
                 ):
                     raise BackendControlUnavailable()
                 declared_length = response.headers.get("content-length")
-                declared_int: int | None = None
-                if declared_length is not None:
-                    if (
-                        not declared_length.isascii()
-                        or not declared_length.isdigit()
-                        or int(declared_length) > BACKEND_CONTROL_REPLY_MAX_BYTES
-                    ):
+                if declared_length is not None and (
+                    not declared_length.isascii()
+                    or not declared_length.isdigit()
+                    or int(declared_length) > BACKEND_CONTROL_REPLY_MAX_BYTES
+                ):
+                    raise BackendControlUnavailable()
+                chunks: list[bytes] = []
+                total_bytes = 0
+                async for chunk in response.aiter_raw():
+                    total_bytes += len(chunk)
+                    if total_bytes > BACKEND_CONTROL_REPLY_MAX_BYTES:
                         raise BackendControlUnavailable()
-                    declared_int = int(declared_length)
-                if declared_int is not None:
-                    raw_reply = await response.aread()
-                    if len(raw_reply) > BACKEND_CONTROL_REPLY_MAX_BYTES:
-                        raise BackendControlUnavailable()
-                else:
-                    chunks: list[bytes] = []
-                    total_bytes = 0
-                    async for chunk in response.aiter_bytes():
-                        total_bytes += len(chunk)
-                        if total_bytes > BACKEND_CONTROL_REPLY_MAX_BYTES:
-                            raise BackendControlUnavailable()
-                        chunks.append(chunk)
-                    raw_reply = b"".join(chunks)
+                    chunks.append(chunk)
+                raw_reply = b"".join(chunks)
+            finally:
+                await response.aclose()
         except BackendControlUnavailable:
             raise
         except (httpx.HTTPError, OSError, TimeoutError, ValueError, OverflowError):

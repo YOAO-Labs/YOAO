@@ -973,92 +973,44 @@ async def migrate_db_legacy_plugin_icons(
 
 
 async def migrate_official_catalog_snapshot_icons(
-    db: AsyncSession | AsyncConnection,
-    snapshot_path: Path,
-) -> tuple[int, int, tuple[str, ...]]:
-    """Migrate a cached official-catalog.json file from icon_data_url to published icon_url.
-
-    Publishes and verifies every migrated icon in PostgreSQL BEFORE atomically
-    replacing the snapshot file.
-    """
-    if not snapshot_path.is_file() or snapshot_path.is_symlink():
-        return 0, 0, ()
-    try:
-        raw_doc = json.loads(snapshot_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return 0, 0, ()
-    if not isinstance(raw_doc, dict) or not isinstance(raw_doc.get("items"), list):
-        return 0, 0, ()
-
-    items = raw_doc["items"]
-    needs_rewrite = any(
-        isinstance(item, dict) and "icon_data_url" in item for item in items
-    )
-    if not needs_rewrite:
-        return 0, 0, ()
-
-    migrated = 0
-    corrupt = 0
-    reasons: list[str] = []
-    updated_items: list[Any] = []
-    published_urls: list[str] = []
-
+    db: AsyncSession, items: list[Any]
+) -> bool:
+    """Replace legacy fields in place; the caller commits before writing the snapshot."""
+    changed = False
     for item in items:
-        if not isinstance(item, dict):
-            updated_items.append(item)
+        if not isinstance(item, dict) or "icon_data_url" not in item:
             continue
-        cloned = dict(item)
-        raw_data_url = cloned.pop("icon_data_url", None)
-        existing_url = cloned.get("icon_url")
+        changed = True
+        raw_data_url = item.pop("icon_data_url")
+        existing_url = item.get("icon_url")
         if (
-            existing_url is not None
-            and parse_hosted_plugin_icon_url(existing_url) is None
+            isinstance(existing_url, str)
+            and parse_hosted_plugin_icon_url(existing_url) is not None
         ):
-            existing_url = None
-        if (
-            existing_url is None
-            and isinstance(raw_data_url, str)
-            and raw_data_url.strip()
-        ):
-            cid = str(cloned.get("catalog_id") or "<unknown>")
-            try:
-                sanitized = sanitize_plugin_icon_from_data_url(raw_data_url)
-                published = await PluginIconStore.publish(db, sanitized)
-                published_urls.append(published.icon_url)
-                cloned["icon_url"] = published.icon_url
-                migrated += 1
-            except PluginIconError as exc:
-                corrupt += 1
-                msg = f"official_catalog:{cid}: {exc.code} ({exc.message})"
-                reasons.append(msg)
-                log.warning(
-                    "Legacy official catalog icon rejected during migration: %s", msg
-                )
-                cloned["icon_url"] = None
-        else:
-            cloned["icon_url"] = existing_url
-        updated_items.append(cloned)
-
-    for url in published_urls:
-        if not await PluginIconStore.exists_by_url(db, url):
-            raise PluginIconError(
-                "icon_publish_unreadable", f"迁移图标不可读，中止切换目录快照：{url}"
+            continue
+        item["icon_url"] = None
+        if raw_data_url is None or raw_data_url == "":
+            continue
+        try:
+            sanitized = sanitize_plugin_icon_from_data_url(
+                raw_data_url if isinstance(raw_data_url, str) else ""
             )
-
-    if isinstance(db, AsyncSession):
-        await db.commit()
-
-    new_doc = dict(raw_doc)
-    new_doc["items"] = updated_items
-    payload_text = json.dumps(new_doc, ensure_ascii=False, indent=2)
-    tmp_path = snapshot_path.with_name(f".{snapshot_path.name}.migrate.tmp")
-    tmp_path.write_text(payload_text, encoding="utf-8")
-    try:
-        tmp_path.chmod(0o600)
-    except OSError:
-        pass
-    tmp_path.replace(snapshot_path)
-    return migrated, corrupt, tuple(reasons)
+        except PluginIconError as exc:
+            log.warning(
+                "Legacy official catalog icon rejected during migration: %s: %s (%s)",
+                item.get("catalog_id", "<unknown>"),
+                exc.code,
+                exc.message,
+            )
+            continue
+        published = await PluginIconStore.publish(db, sanitized)
+        if not await PluginIconStore.exists_by_url(db, published.icon_url):
+            raise PluginIconError(
+                "icon_publish_unreadable",
+                f"迁移图标不可读，中止切换目录快照：{published.icon_url}",
+            )
+        item["icon_url"] = published.icon_url
+    return changed
 
 
 def resolve_verified_catalog_icon_for_artifact(

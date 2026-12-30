@@ -1388,6 +1388,7 @@ async def test_plugin_catalog_endpoints_rbac_audit_and_error_mapping(
     from app.services.audit import AuditAction, AuditService
     from app.services.identity_contracts import IdentityActorFacts
     from app.services.plugin_catalog_sync import (
+        PluginCatalogCacheStore,
         PluginCatalogSyncError,
         RemotePluginCatalogResponse,
         RemotePluginCatalogSyncResponse,
@@ -1403,6 +1404,9 @@ async def test_plugin_catalog_endpoints_rbac_audit_and_error_mapping(
     current_role = {"role": "employee"}
 
     class FakeDB:
+        async def execute(self, *_args, **_kwargs):
+            pytest.fail("A modern catalog GET must not issue SQL")
+
         async def commit(self):
             commit_calls["count"] += 1
 
@@ -1434,10 +1438,21 @@ async def test_plugin_catalog_endpoints_rbac_audit_and_error_mapping(
         warnings=[],
     )
 
+    store = PluginCatalogCacheStore(tmp_path)
+    store._write_atomic(cached_resp)
+    snapshot_text = store.snapshot_path.read_text(encoding="utf-8")
+    snapshot_stat = store.snapshot_path.stat()
+    loads = json.loads
+    snapshot_reads = 0
+
+    def count_snapshot_reads(value, *args, **kwargs):
+        nonlocal snapshot_reads
+        if value == snapshot_text:
+            snapshot_reads += 1
+        return loads(value, *args, **kwargs)
+
     monkeypatch.setattr(AuditService, "log", fake_audit_log)
-    monkeypatch.setattr(
-        plugins_api, "get_cached_official_plugin_catalog", lambda: cached_resp
-    )
+    monkeypatch.setattr(plugins_api, "plugin_catalog_cache_directory", lambda: tmp_path)
 
     async def fake_sync(*, ref=None):
         if ref == "bad-ref":
@@ -1464,10 +1479,17 @@ async def test_plugin_catalog_endpoints_rbac_audit_and_error_mapping(
         async with AsyncClient(
             transport=ASGITransport(app=test_app), base_url="http://test"
         ) as client:
-            r_get = await client.get("/api/v1/plugins/catalog")
+            with monkeypatch.context() as catalog_read:
+                catalog_read.setattr(json, "loads", count_snapshot_reads)
+                r_get = await client.get("/api/v1/plugins/catalog")
             assert r_get.status_code == 200
             assert r_get.json()["cached"] is True
             assert r_get.json()["commit_sha"] == "5" * 40
+            assert snapshot_reads == 1
+            current_stat = store.snapshot_path.stat()
+            assert current_stat.st_ino == snapshot_stat.st_ino
+            assert current_stat.st_mtime_ns == snapshot_stat.st_mtime_ns
+            assert commit_calls["count"] == 0
 
             for denied_role in ("employee", "viewer"):
                 current_role["role"] = denied_role

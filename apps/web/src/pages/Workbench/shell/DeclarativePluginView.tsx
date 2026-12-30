@@ -249,12 +249,14 @@ function TableView({
   );
 }
 
-function PluginFormView({
+export function PluginFormView({
   node,
+  proposal = false,
   disabled,
   onInvokeRpc,
 }: {
-  node: UiFormNodeV1;
+  node: Pick<UiFormNodeV1, "method" | "schema" | "submit_label" | "initial_values" | "title">;
+  proposal?: boolean;
   disabled?: boolean;
   onInvokeRpc: (method: string, input: Record<string, unknown>) => void;
 }) {
@@ -287,25 +289,36 @@ function PluginFormView({
       {node.title ? (
         <div className="text-xs font-semibold text-foreground">{node.title}</div>
       ) : null}
-      <SchemaForm
-        schema={schema}
-        value={formValue}
-        onChange={(next) => {
-          setValidationError(null);
-          setFormValue(next);
-        }}
-        disabled={disabled}
-        columns={1}
-        descriptionMode="inline"
-      />
+      {schema?.properties && Object.keys(schema.properties).length > 0 ? (
+        <SchemaForm
+          schema={schema}
+          value={formValue}
+          onChange={(next) => {
+            setValidationError(null);
+            setFormValue(next);
+          }}
+          disabled={disabled}
+          columns={1}
+          descriptionMode="inline"
+        />
+      ) : null}
       {validationError ? (
         <div role="alert" className="text-xs text-status-danger">
           {validationError}
         </div>
       ) : null}
       <div className="flex justify-end">
-        <Button type="submit" size="xs" variant="primary" disabled={disabled}>
-          {node.submit_label}
+        <Button
+          type="submit"
+          size="xs"
+          variant={proposal ? "default" : "primary"}
+          className={proposal ? "w-full min-w-0" : undefined}
+          data-testid={proposal ? `plugin-proposal-trigger-${node.method}` : undefined}
+          disabled={disabled}
+        >
+          <span className="truncate" title={node.submit_label}>
+            {node.submit_label}
+          </span>
         </Button>
       </div>
     </form>

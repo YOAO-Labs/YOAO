@@ -1,8 +1,22 @@
 # 插件机制全栈扩展与工作台 UI 升级实施计划
 
-> Status: completed（PR-U1、PR-U2a、PR-U2b、PR-U3、PR-U4、PR-U5、PR-U6a、PR-U6b 全部 8 个里程碑已完成并通过 Unit / Live / 对照验收，证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)；Track 3 仅保留评审入口，不排期、不授权实施；不分配发布版本）。主仓核对基线为 `dev@53096ac9c`（2026-12-29）。本计划承接已归档的[插件体系减法与市场体验统一实施计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。
+> Status: completed。复核基线 `dev@abe830f1c`。U1 至 U6b 的实施范围已验收。证据见[执行台账](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)。本计划承接已归档的[前置计划](archive/1797924354_plugin-simplification-and-marketplace-unification.md)（W1–W5）。Track 3 不排期、不授权实施；不分配发布版本。
 >
-> 当前状态：全部 8 个计划里程碑（PR-U1 至 PR-U6b）均已交付并验收闭环，可按计划管理流程归档。
+> 当前状态：R1–R11 已通过。三种来源均完成同项目七场景验收。只读 RPC 在共享主机未绑核时通过 15 ms 门槛，图片和视频的配对附加 P95 均低于 12 ms。SDK 按远端固定提交验证，未发版。环境条件、尾延迟和历次结果见台账。
+
+## 复核问题与拒收条件
+
+- [x] **R1 · U5 核准。** 官方 uv、缓存镜像、Git、离线和手动替换来源按实际提交的不可变摘要比较 UI。区分已证实无 UI 和无法验证；新增面板、提案、扩大权限或证据缺失均禁止自动更新。检查后换包不能沿用批准。
+- [x] **R2 · U5 隔离和恢复。** 个人版和团队版在候选试运行前后、切流提交前都不可发现或调用候选。对同一项目验证旧版、首次批准、兼容更新、扩权、非法视图、中断重启和恢复失败停流；按容器、uv、离线分别记录实际覆盖。
+- [x] **R3 · U5 在途复核。** 生产查询与测试共用授权路径。成员停派、解绑、账号或任务撤权、停用后丢弃迟到响应；去掉测试专用的旧查询分支。
+- [x] **R4 · U5 消费方。** 桌面和训练执行器从干净上下文安装含 `contracts/` 的 SDK；分发 CI 和独立远端使用兼容的真实制品，隔离导入通过。不得恢复顶层别名。同步钩子、格式过滤和技能引用。
+- [x] **R5 · U5/U6b 工具配置。** 用仅含 `tool_bindings` 的真实项目验证质检摘要、可编辑属性和允许几何；未知类别、禁用工具、越权属性在预览和确认时均拒绝，不再独立解析旧 `label_config`。
+- [x] **R6 · U6b 来源。** 视频按真实帧数和分段校验，插件不能将当前帧的候选写到别帧。请求返回和确认均核对授权、锁、安装、选中项及原始版本；切走再返回不得复用。
+- [x] **R7 · U6b 事务和历史。** 属性写、审计、操作回执同事务；响应丢失按原键恢复。撤销和重做逐次使用上一结果版本，第二会话更新后冲突不覆盖。批量在部分写入后注入失败，独立回读零残留；重复确认不重复写。
+- [x] **R8 · U6a/U6b 会话和布局。** 确认在途换面板、任务、账号或关闭后，旧成功和失败均不得改新会话。无插件项目调整布局并保存预设、刷新再返回，原项目面板位置和可见性保留。
+- [x] **R9 · U6b 原生 Mask。** 验证平台签发的有效候选预览、采纳、撤销和重做；拒绝伪造、过期、错帧和跨任务凭据，插件不提供像素或自签来源。
+- [x] **R10 · U2a 清理。** 旧图标快照能迁移，现代快照每次读取只解析一次；迁移不能覆盖并发同步的新内容。
+- [x] **R11 · 联合验收。** 真实图片与视频面板走通请求、预览、选择、确认、回读、撤销和重做，含换版与并发。分别记录 1 和 500 项网关、渲染、选择、写事务耗时和画布帧间隔；不将包含网络的总耗时当作渲染时间。
 
 ## 目标与边界
 
@@ -15,7 +29,7 @@
 
 ## 插件作者如何选择 UI
 
-借鉴 NSH 的[宿主扩展 API 和激活清理](https://nsh.dev/docs/extensions)、[独立交付](https://nsh.dev/docs/nshpkg)与[签名、撤销和防降级](https://nsh.dev/docs/signed-packages)。NSH 的普通扩展与宿主共享 VM 和访问权限。YOAO 保留 React 工作台和 Electron，不引入 NSH 运行时、`.nshpkg` 或同页面执行第三方脚本的入口。以下是待实施设计，已验收的参数和预设保持原行为。
+借鉴 NSH 的[宿主扩展 API 和激活清理](https://nsh.dev/docs/extensions)、[独立交付](https://nsh.dev/docs/nshpkg)与[签名、撤销和防降级](https://nsh.dev/docs/signed-packages)。NSH 的普通扩展与宿主共享 VM 和访问权限。YOAO 保留 React 工作台和 Electron，不引入 NSH 运行时、`.nshpkg` 或同页面执行第三方脚本的入口。
 
 | 插件要做什么                     | 作者交付什么                                     | 宿主负责什么                       | 实施阶段          |
 | -------------------------------- | ------------------------------------------------ | ---------------------------------- | ----------------- |
@@ -81,7 +95,7 @@ flowchart TD
 
 **依赖：** W2-D 单一清单。**交付结果：** 从清单、目录到已安装制品都能解析同一个已清洗图标。此步不删除静态资源。
 
-**修改范围：** `packages/python-sdk/src/yoao_inference_contract/plugin.py`、`yoao/_plugin_uv.py`；API 的 `plugin_url_inspector.py`、`plugin_catalog_sync.py`、`custom_plugin_catalog.py`、新增 `plugin_icon_store.py`、安装投影与 `api/v1/plugins.py`；格式包校验与暂存、训练器注册、个人主题偏好及相关迁移。同步 `Plugin-SDK` 的 JS/Python 校验和 `YOAO-Plugins` 的清单、构建、发布锁及离线交付流程。
+**修改范围：** `packages/python-sdk/contracts/inference/plugin.py`、`yoao/_plugin_uv.py`；API 的 `plugin_url_inspector.py`、`plugin_catalog_sync.py`、`custom_plugin_catalog.py`、新增 `plugin_icon_store.py`、安装投影与 `api/v1/plugins.py`；格式包校验与暂存、训练器注册、个人主题偏好及相关迁移。同步 `Plugin-SDK` 的 JS/Python 校验和 `YOAO-Plugins` 的清单、构建、发布锁及离线交付流程。
 
 - [x] **统一入口。** `yoao-extension-manifest/v1` 的 `inference`、`trainer`、`format_adapter`、`theme` 支持可选 `icon`。只允许包内规范相对路径及 `.png`、`.webp`、`.svg`；拒绝绝对路径、URL、路径穿越和符号链接越界。推理模型补齐 `InferenceExtensionManifestV1`、`_projected_fields()` 和 `PluginImageManifest` 到安装记录的投影。格式包预检与提交共用 `FormatAdapterManifestV1`。训练器的 `RegisterTrainerPluginRequest.manifest` 是字典，在 `services/trainer_plugins.py` 的注册校验处执行规则，不能只改外层 DTO。
 - [x] **制品随清单交付。** 为 13 个官方映射对应的插件补齐声明与资源（4 个主题、6 个推理插件、2 个训练器、1 个格式插件）。不能只靠目录中的 `icon.*` 文件名探测。检查 `scripts/build-uv-packages.py` 产出的 ZIP 确实包含声明路径；对适用的 OCI、离线包和纯包安装明确图标字节来源及其与已核验制品的绑定。没有包文件的直连实例使用分类图标，不向任意地址取图。
@@ -106,9 +120,9 @@ flowchart TD
 
 ## PR-U3：以实际执行能力约束 `ui_modes[]`
 
-**依赖：** U1、U2b（W5 联合验收门禁已按维护者批准放宽；W5 未完成状态不变）。**交付结果：** 工作台读取的 `/setup` 和能力快照返回相同的有效模式与诊断，不能执行的模式不进入选择器。
+**依赖：** U1、U2b。W5 已独立完成并归档。**交付结果：** 工作台读取的 `/setup` 和能力快照返回相同的有效模式与诊断，不能执行的模式不进入选择器。
 
-**修改范围：** `packages/python-sdk/src/yoao_inference_contract/`、`apps/inference/src/yoao_inference/` 的能力提取和指纹、API 的 `schemas/ml_backend.py`、`api/v1/ml_backends.py`、`services/ml_interaction_proxy.py`，Web 的 `api/ml-backends.ts`、`components/ui/WorkbenchToolIcon.tsx`，以及 `Plugin-SDK` 与 `YOAO-Plugins` 的 SAM3 示例。
+**修改范围：** `packages/python-sdk/contracts/inference/`、`apps/inference/src/yoao_inference/` 的能力提取和指纹、API 的 `schemas/ml_backend.py`、`api/v1/ml_backends.py`、`services/ml_interaction_proxy.py`，Web 的 `api/ml-backends.ts`、`components/ui/WorkbenchToolIcon.tsx`，以及 `Plugin-SDK` 与 `YOAO-Plugins` 的 SAM3 示例。
 
 `yoao-inference/v2` 的 `/setup` 新增可选 `ui_modes[]`。首个真实示例使用 `sam3-interactive-seg` 的框提示和多边形输出：
 
@@ -177,7 +191,7 @@ flowchart TD
 - [x] **返回。** 请求和响应各限 256 KiB，读取时执行限制。按 U6a 所列闭合节点契约校验 `yoao-ui-view/v1`，深度不超过 4、总节点不超过 200。递归验证表单、动作栏及嵌套节点的方法引用，禁止只读视图返回提案或写动作。不透传请求凭据、上游头或原始错误体。返回前重新检查账号、任务可见性、安装可用性和修订，撤权或停用后丢弃结果。审计记录操作者、项目、任务、安装修订、方法、耗时和结果，不记录敏感内容。
 - [x] **Unit。** 覆盖非成员、跨项目、同项目他人任务、失效分段、伪造身份、审核嵌套写动作、错误初始方法、未声明方法、无授权直连、在途撤权和停用。验证不可见任务返回 404、权限不足 403、过期修订 409、非法输入 422、超限请求 413、非法上游响应 502、超时 504，拒绝路径不泄漏上游凭据或写标注。
 - [x] **Live。** 从实际安装包启用只读 `inspect` 面板，经过真实 API 和独立 Inference 请求质检视图。对比获准任务与同项目不可见任务、另一项目、审核任务和停用中实例。核对插件只收到允许的上下文及本实例认证，没有用户 JWT；验证超时、迟到结果和卸载排空。
-- [x] **对照。** 用同一只读检查、载荷和连接状态采样 100 次，分开记录 API 授权、Inference 出站和插件处理耗时。以每次端到端耗时减当次插件处理耗时计算附加 P95，超过 15 ms 拒收。不得用不同推理工作的总耗时相减。
+- [x] **对照。** 客户端、API、Inference、插件和数据库均不绑核。图片和视频分别固定只读检查、载荷和连接状态，预热 10 次后各采样 100 次，分开记录 API 授权、Inference 出站和插件处理耗时。每次先从客户端端到端耗时减去当次插件处理耗时，再取附加 P95。任一组超过 15 ms 拒收，目标为两组均不超过 12 ms。不得用不同推理工作的总耗时相减，或用绑核结果代替验收。
 
 ## PR-U6a：布局协议升级与只读质检面板
 
@@ -199,7 +213,7 @@ flowchart TD
 
 **依赖：** U6a 的只读面板、布局迁移和任务级授权验收通过。**可见结果：** 标注员主动请求候选或属性差异，预览并确认后才提交。过期结果不能覆盖当前编辑，已接受的结果可撤销、重做。
 
-**修改范围：** 基于 `packages/python-sdk/contracts/plugin/ui/`（在 `proposals.py` 扩展 `ProposalBundleV1`）、SDK、网关与 Inference 操作；API `schemas/plugin_ui.py`、Labeling 的创建、属性更新、采纳与历史恢复入口；Web `useWorkbenchPluginBridge`、`DeclarativePluginView`、`state/useInteractiveAI.ts`、`state/shell/useWorkbenchHistoryAndAttributes.ts`、`state/useAnnotationHistory.ts`、图片和视频的候选接受路径、`hooks/useTasks.ts` 和 `api/tasks.ts`。同步真实插件示例。
+**修改范围：** 基于 `packages/python-sdk/contracts/plugin/ui/`（在 `proposals.py` 扩展 `ProposalBundleV1`）、SDK、网关与 Inference 操作；API `schemas/plugin_ui.py`、Labeling 的创建、属性更新、采纳与历史恢复入口；Web `useWorkbenchPluginBridge`、`DeclarativePluginView`、`PluginProposalOverlay`、`state/useInteractiveAI.ts`、`state/shell/useWorkbenchHistoryAndAttributes.ts`、`state/useAnnotationHistory.ts`、图片和视频的候选接受路径、`hooks/useTasks.ts` 和 `api/tasks.ts`。同步真实插件示例。
 
 - [x] **从只读升级到提案。** 在 Python 和 JS SDK 中分开提供视图、候选与属性差异构造器，禁止视图节点承载提交指令。将质检样例从只读升级到允许提案，按 U5 展示新增授权，验证未批准时旧安装继续只读。批准切换后，原会话的请求和未确认预览全部失效。确认按钮、差异内容、冲突处理和撤销入口由宿主绘制，插件无法伪造确认回执。
 - [x] **意图与授权。** 新增显式 `read_only: false`、`output_kind: proposal_bundle` 的提案方法。面板在冻结清单的 `proposal_methods` 中单独列出获准方法，不能与只读 `methods` 混用。宿主仅在有权标注时显示请求按钮，由用户主动触发，结果由宿主渲染为 `candidate_list` 或属性差异。初始方法仍只读，不能通过只读响应或嵌套动作发起提案。审核上下文从网关到界面都禁止提案和修改。复用当前任务的标注权限、可编辑状态、分配、锁、分段及项目交互开关。若需模型执行，走现有路由、输入授权、GPU 准入和结果来源校验，不用只读 RPC 承载推理。
@@ -240,3 +254,11 @@ flowchart TD
 ### Track 3c 远程 3D 原语
 
 遵循[3D AI 候选助手草案](backlog/2026-08-24-3d-ai-candidate-assistant-draft.md)。先验证本地候选状态机，再以至少 500 帧分层人工验证集对比纯人工、本地算法与远程模型。须有可运维后端、明确资产授权与坐标契约、稳定的接受率或耗时收益，以及超时或无 GPU 时的安全回退，才评审 `3d_lasso`、`3d_click_autofit`、`2d_to_3d_transfer`。
+
+## Outcome
+
+- 原交付：`01ebab7dd`（U5）、`856ff5254`（U6a）、`abe830f1c`（U6b）。复验逐项以 R1–R11 和执行台账为准。
+- 发布安排：未指定。复验改动尚未发布；主仓记录见 [CHANGELOG](../../CHANGELOG.md)。
+- 验收：R1–R11。R9 为签名候选与真实 Labeling 事务验收，不代表已连接 SAM 模型。真实换版、独立安装、RPC 控制条件及图片和视频对照见执行台账。
+- 用户和管理员文档：`YOAO-Labs/YOAO-Docs:user-guide/workbench/index.md`、`plugins/manage/inference-install.md`。
+- 开发和运维文档：`YOAO-Labs/YOAO-Docs:dev/troubleshooting/local-acceptance-runtime.md`、`ops/deploy/ml-backend-maintenance.md`。

@@ -566,6 +566,18 @@ export function buildWorkbenchLayoutProps(
           ? "3d-box-track"
           : "3d-box";
 
+  const proposal = pluginBridge.pendingProposal;
+  const maskProposal =
+    proposal?.bundle.kind === "propose_candidates"
+      ? proposal.bundle.candidates.find(
+          (candidate) => candidate.geometry.type === "native_mask_ref",
+        )
+      : undefined;
+  const samMaskRecords =
+    maskProposal && !proposal?.selectedCandidateIds.includes(maskProposal.id)
+      ? []
+      : interactiveAi.samMaskCandidates.records;
+
   return {
     workspace: {
       context: `${mode}:${stageKind}`,
@@ -835,6 +847,7 @@ export function buildWorkbenchLayoutProps(
     stageHost: {
       common: {
         stageKind,
+        pluginCandidates: pluginBridge.previewCandidates,
         maskCompareStore: maskQcReview.store,
         taskId: taskId ?? null,
         readOnly: isLockedForActions || (!!continuousCreation && !continuousCreation.className),
@@ -1061,10 +1074,8 @@ export function buildWorkbenchLayoutProps(
         isVideoToolEnabled,
         onVideoSamPrompt: interactiveAi.onVideoSamPrompt,
         samPolarity: s.samPolarity,
-        samCandidates: isVideoTask
-          ? [...interactiveAi.samDisplayCandidates, ...pluginBridge.previewCandidates]
-          : undefined,
-        samMaskRecords: isVideoTask ? interactiveAi.samMaskCandidates.records : undefined,
+        samCandidates: isVideoTask ? interactiveAi.samDisplayCandidates : undefined,
+        samMaskRecords: isVideoTask ? samMaskRecords : undefined,
         onSelectSamMaskCandidate: isVideoTask ? interactiveAi.selectSamMaskCandidate : undefined,
         samActiveIdx: isVideoTask ? interactiveAi.sam.activeIdx : undefined,
         samSessionPoints: isVideoTask
@@ -1199,8 +1210,8 @@ export function buildWorkbenchLayoutProps(
         onStageGeometry: setStageGeom,
       },
       ai: {
-        samCandidates: [...interactiveAi.samDisplayCandidates, ...pluginBridge.previewCandidates],
-        samMaskRecords: interactiveAi.samMaskCandidates.records,
+        samCandidates: interactiveAi.samDisplayCandidates,
+        samMaskRecords,
         onSelectSamMaskCandidate: interactiveAi.selectSamMaskCandidate,
         samActiveIdx: interactiveAi.sam.activeIdx,
         samSessionPoints: interactiveAi.sam.sessionPoints,

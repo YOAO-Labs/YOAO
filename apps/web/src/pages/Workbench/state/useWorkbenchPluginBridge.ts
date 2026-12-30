@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../../api/client";
 import {
   isPluginPanelSupportedByHost,
@@ -11,13 +11,18 @@ import {
   type PluginUiSupportedContext,
   type PluginUiViewV1,
   type ProposalBundleV1,
+  type ProposalCandidateItemV1,
 } from "../../../api/pluginUi";
+import { nativeMaskAcceptance } from "../../../hooks/useAcceptNativeMaskCandidate";
+import type { PendingMaskCandidate } from "./useInteractiveAI";
+import { useAuthStore } from "../../../stores/authStore";
 import type { AnnotationResponse } from "../../../types";
 import { randomId } from "../../../utils/id";
 import type { WorkspaceContext } from "../layout/workbenchLayoutSnapshot";
-import type { SamCandidateShape } from "../stage/image/imageStageTypes";
 
 const CONTEXT_REFRESH_DEBOUNCE_MS = 120;
+const NO_PANELS: readonly PluginUiPanelDiscoveryOut[] = [];
+const NO_ANNOTATIONS: readonly AnnotationResponse[] = [];
 
 export interface ProposalCapturedSnapshot {
   requestId: string;
@@ -46,6 +51,7 @@ export interface PendingPluginProposal {
   captured: ProposalCapturedSnapshot;
   selectedCandidateIds: readonly string[];
   commitIdempotencyKey: string;
+  selectionLocked?: boolean;
 }
 
 export interface WorkbenchPluginBridgeParams {
@@ -64,8 +70,11 @@ export interface WorkbenchPluginBridgeParams {
     frameIndex?: number | null,
   ) => Promise<boolean> | boolean;
   onSeekFrame: (frameIndex: number) => Promise<boolean> | boolean;
+  nativeMask?: PendingMaskCandidate;
+  onNativeMaskAccepted?: () => void;
   onProposalCommitted?: (result: PluginUiProposalCommitResponse) => void;
   onProposalConflict?: () => void;
+  onProposalReconcile?: () => void;
 }
 
 export interface WorkbenchPluginBridgeState {
@@ -89,7 +98,7 @@ export interface WorkbenchPluginBridgeState {
   proposalError: string | null;
   proposalNotice: string | null;
   pendingProposal: PendingPluginProposal | null;
-  previewCandidates: readonly SamCandidateShape[];
+  previewCandidates: readonly ProposalCandidateItemV1[];
   selectPanel: (key: string) => void;
   refreshDiscovery: () => Promise<void>;
   retryCurrentPanel: () => void;
@@ -176,7 +185,7 @@ function buildAnnotationsFingerprint(annotations: readonly AnnotationResponse[])
   return annotations
     .map(
       (a) =>
-        `${a.id}:${a.version ?? 0}:${a.is_locked ? 1 : 0}:${a.class_name}:${JSON.stringify(a.attributes ?? {})}`,
+        `${a.id}:${a.version ?? 0}:${a.is_locked ? 1 : 0}:${a.class_name}:${JSON.stringify(a.attributes ?? {})}:${JSON.stringify(a.geometry)}`,
     )
     .join("|");
 }
@@ -204,16 +213,29 @@ export function useWorkbenchPluginBridge(
     frameIndex,
     videoSegmentId,
     selectedAnnotationIds,
-    annotations = [],
+    annotations = NO_ANNOTATIONS,
     canEdit = false,
     panelVisible,
     onFocusAnnotation,
     onSeekFrame,
+    nativeMask,
+    onNativeMaskAccepted,
     onProposalCommitted,
     onProposalConflict,
+    onProposalReconcile,
   } = params;
 
-  const [allPanels, setAllPanels] = useState<PluginUiPanelDiscoveryOut[]>([]);
+  const authSession = useAuthStore((state) => state.sessionId);
+  const latestUser = useRef(userId);
+  useLayoutEffect(() => {
+    latestUser.current = userId;
+  }, [userId]);
+  const discoveryScope = JSON.stringify([authSession, userId, projectId, workspaceContext]);
+  const [discovered, setDiscovered] = useState<{
+    scope: string;
+    panels: PluginUiPanelDiscoveryOut[];
+  } | null>(null);
+  const allPanels = discovered?.scope === discoveryScope ? discovered.panels : NO_PANELS;
   const [panelsLoading, setPanelsLoading] = useState(false);
   const [panelsLoaded, setPanelsLoaded] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -248,23 +270,22 @@ export function useWorkbenchPluginBridge(
   const pendingProposalRef = useRef<PendingPluginProposal | null>(null);
   pendingProposalRef.current = pendingProposal;
   const proposalInFlightRef = useRef(false);
+  const committingProposalRef = useRef<PendingPluginProposal | null>(null);
 
-  const selectedIdsNormalized = useMemo(() => {
-    if (!selectedAnnotationIds.length) return [] as string[];
-    return [...new Set(selectedAnnotationIds)].sort();
-  }, [selectedAnnotationIds]);
-  const selectedIdsKey = selectedIdsNormalized.join(",");
+  const selectedIdsKey = useMemo(
+    () => [...new Set(selectedAnnotationIds)].sort().join(","),
+    [selectedAnnotationIds],
+  );
+  const selectedIdsNormalized = useMemo(
+    () => (selectedIdsKey ? selectedIdsKey.split(",") : []),
+    [selectedIdsKey],
+  );
+  const primarySelectedAnnotationId = selectedAnnotationIds[0];
 
   const primarySelectedAnnotation = useMemo(() => {
-    if (!selectedAnnotationIds.length) return null;
-    const firstId = selectedAnnotationIds[0];
-    return annotations.find((ann) => ann.id === firstId) ?? null;
-  }, [annotations, selectedAnnotationIds]);
-
-  const annotationsFingerprint = useMemo(
-    () => buildAnnotationsFingerprint(annotations),
-    [annotations],
-  );
+    if (!primarySelectedAnnotationId) return null;
+    return annotations.find((ann) => ann.id === primarySelectedAnnotationId) ?? null;
+  }, [annotations, primarySelectedAnnotationId]);
 
   const availablePanels = useMemo(() => {
     if (!isSupportedContext(workspaceContext)) return [] as PluginUiPanelDiscoveryOut[];
@@ -305,49 +326,55 @@ export function useWorkbenchPluginBridge(
     (activePanel.proposal_methods?.length ?? 0) > 0,
   );
 
+  const annotationsFingerprint = useMemo(
+    () => (canPropose ? buildAnnotationsFingerprint(annotations) : null),
+    [annotations, canPropose],
+  );
+
   const activePanelIdentityKey = useMemo(() => {
-    if (!userId || !projectId || !activePanel) return null;
+    if (!userId || !projectId || !taskId || !activePanel) return null;
     return [
-      userId,
-      projectId,
-      workspaceContext,
+      discoveryScope,
+      taskId,
       activePanel.installation_id,
       String(activePanel.installation_revision),
       activePanel.panel_id,
     ].join(":");
-  }, [activePanel, projectId, userId, workspaceContext]);
+  }, [activePanel, discoveryScope, projectId, taskId, userId]);
 
   const liveNavigationKey = useMemo(
     () =>
       [
-        userId ?? "",
-        projectId ?? "",
+        discoveryScope,
         taskId ?? "",
-        workspaceContext,
         videoSegmentId ?? "",
         frameIndex === null || frameIndex === undefined ? "" : String(frameIndex),
-        primarySelectedAnnotation?.id ?? "",
+        selectedIdsKey,
+        primarySelectedAnnotationId ?? "",
         primarySelectedAnnotation?.version != null ? String(primarySelectedAnnotation.version) : "",
         activePanelIdentityKey ?? "",
+        nativeMask?.idempotencyKey ?? "",
         panelVisible ? "1" : "0",
       ].join("|"),
     [
       activePanelIdentityKey,
+      discoveryScope,
+      nativeMask?.idempotencyKey,
       frameIndex,
       panelVisible,
-      primarySelectedAnnotation?.id,
+      primarySelectedAnnotationId,
       primarySelectedAnnotation?.version,
-      projectId,
+      selectedIdsKey,
       taskId,
-      userId,
       videoSegmentId,
-      workspaceContext,
     ],
   );
 
   const invalidateProposalState = useCallback((staleNotice: string | null) => {
     proposalReqGenRef.current += 1;
     proposalInFlightRef.current = false;
+    committingProposalRef.current = null;
+    pendingProposalRef.current = null;
     if (proposalAbortRef.current) {
       proposalAbortRef.current.abort();
       proposalAbortRef.current = null;
@@ -359,8 +386,16 @@ export function useWorkbenchPluginBridge(
     setProposalNotice(staleNotice);
   }, []);
 
-  useEffect(() => {
-    if (lastAnnotationsFpRef.current === null) {
+  useLayoutEffect(
+    () => () => {
+      proposalReqGenRef.current += 1;
+      proposalAbortRef.current?.abort();
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (annotationsFingerprint === null || lastAnnotationsFpRef.current === null) {
       lastAnnotationsFpRef.current = annotationsFingerprint;
       return;
     }
@@ -373,7 +408,7 @@ export function useWorkbenchPluginBridge(
     }
   }, [annotationsFingerprint, invalidateProposalState]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastNavigationKeyRef.current === null) {
       lastNavigationKeyRef.current = liveNavigationKey;
       return;
@@ -390,7 +425,7 @@ export function useWorkbenchPluginBridge(
     }
   }, [invalidateProposalState, liveNavigationKey, panelVisible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!canPropose && (pendingProposalRef.current || proposalInFlightRef.current)) {
       invalidateProposalState(null);
     }
@@ -421,6 +456,7 @@ export function useWorkbenchPluginBridge(
   );
 
   const refreshDiscovery = useCallback(async () => {
+    if (useAuthStore.getState().sessionId !== authSession) return;
     if (discoveryAbortRef.current) {
       discoveryAbortRef.current.abort();
       discoveryAbortRef.current = null;
@@ -429,7 +465,7 @@ export function useWorkbenchPluginBridge(
     const gen = discoveryGenRef.current;
 
     if (!userId || !projectId || !isSupportedContext(workspaceContext)) {
-      setAllPanels([]);
+      setDiscovered(null);
       setPanelsLoading(false);
       setPanelsLoaded(true);
       setDiscoveryError(null);
@@ -443,13 +479,18 @@ export function useWorkbenchPluginBridge(
 
     try {
       const response = await pluginUiApi.listPanels(projectId, { signal: controller.signal });
-      if (discoveryGenRef.current !== gen || controller.signal.aborted) return;
+      if (
+        discoveryGenRef.current !== gen ||
+        controller.signal.aborted ||
+        useAuthStore.getState().sessionId !== authSession
+      )
+        return;
       const items = Array.isArray(response?.panels) ? response.panels : [];
-      setAllPanels(items);
+      setDiscovered({ scope: discoveryScope, panels: items });
       setPanelsLoaded(true);
     } catch (err) {
-      if (isAbortError(err) || discoveryGenRef.current !== gen) return;
-      setAllPanels([]);
+      if (isAbortError(err) || controller.signal.aborted || discoveryGenRef.current !== gen) return;
+      setDiscovered(null);
       setPanelsLoaded(true);
       setDiscoveryError(err instanceof Error ? err.message : "获取可用插件面板失败");
     } finally {
@@ -460,11 +501,11 @@ export function useWorkbenchPluginBridge(
         setPanelsLoading(false);
       }
     }
-  }, [projectId, userId, workspaceContext]);
+  }, [authSession, discoveryScope, projectId, userId, workspaceContext]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     invalidateRpcSession(true);
-    setAllPanels([]);
+    setDiscovered(null);
     setPanelsLoaded(false);
     void refreshDiscovery();
     return () => {
@@ -498,7 +539,13 @@ export function useWorkbenchPluginBridge(
       input: Record<string, unknown>,
       gen: number,
     ) => {
-      if (!projectId || !taskId) return;
+      if (
+        !projectId ||
+        !taskId ||
+        sessionGenRef.current !== gen ||
+        useAuthStore.getState().sessionId !== authSession
+      )
+        return;
       if (rpcAbortRef.current) {
         rpcAbortRef.current.abort();
       }
@@ -526,7 +573,12 @@ export function useWorkbenchPluginBridge(
           },
           { signal: controller.signal },
         );
-        if (sessionGenRef.current !== gen || controller.signal.aborted) return;
+        if (
+          sessionGenRef.current !== gen ||
+          controller.signal.aborted ||
+          useAuthStore.getState().sessionId !== authSession
+        )
+          return;
 
         const checked = validatePluginUiView(res?.view, panel.methods ?? []);
         if (!checked.ok) {
@@ -537,7 +589,7 @@ export function useWorkbenchPluginBridge(
         setView(checked.view);
         setError(null);
       } catch (err) {
-        if (isAbortError(err) || sessionGenRef.current !== gen) return;
+        if (isAbortError(err) || controller.signal.aborted || sessionGenRef.current !== gen) return;
         const formatted = formatBridgeError(err);
         setError(formatted.message);
         if (formatted.isRevoked) {
@@ -562,6 +614,7 @@ export function useWorkbenchPluginBridge(
       }
     },
     [
+      authSession,
       frameIndex,
       invalidateProposalState,
       projectId,
@@ -573,7 +626,7 @@ export function useWorkbenchPluginBridge(
     ],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!panelVisible || !activePanel || !taskId || !projectId || !userId) {
       invalidateRpcSession(true);
       lastImmediateSessionRef.current = null;
@@ -629,7 +682,16 @@ export function useWorkbenchPluginBridge(
 
   const isSnapshotStillFresh = useCallback(
     (snap: ProposalCapturedSnapshot): boolean => {
-      if (!canPropose || !activePanel || !userId || !projectId || !taskId) return false;
+      if (
+        !canPropose ||
+        !activePanel ||
+        !userId ||
+        !projectId ||
+        !taskId ||
+        useAuthStore.getState().sessionId !== authSession
+      ) {
+        return false;
+      }
       if (
         snap.userId !== userId ||
         snap.projectId !== projectId ||
@@ -662,6 +724,7 @@ export function useWorkbenchPluginBridge(
     },
     [
       activePanel,
+      authSession,
       canPropose,
       frameIndex,
       primarySelectedAnnotation?.id,
@@ -676,6 +739,7 @@ export function useWorkbenchPluginBridge(
 
   const requestProposal = useCallback(
     async (method: string, input: Record<string, unknown> = {}) => {
+      if (useAuthStore.getState().sessionId !== authSession) return;
       if (!canPropose || !activePanel || !userId || !projectId || !taskId) {
         setProposalError("当前上下文不支持发起写提案。");
         return;
@@ -688,6 +752,7 @@ export function useWorkbenchPluginBridge(
         setProposalError(`提案方法 ${method} 未获当前面板授权。`);
         return;
       }
+      if (pendingProposalRef.current?.selectionLocked) return;
 
       if (proposalAbortRef.current) {
         proposalAbortRef.current.abort();
@@ -697,27 +762,14 @@ export function useWorkbenchPluginBridge(
       proposalReqGenRef.current += 1;
       const reqGen = proposalReqGenRef.current;
       proposalInFlightRef.current = true;
+      committingProposalRef.current = null;
+      pendingProposalRef.current = null;
+      setProposalCommitting(false);
 
       const isVideo = workspaceContext.endsWith(":video");
-      const requestId = randomId();
       const captured: ProposalCapturedSnapshot = {
-        requestId,
-        sourceRevision: [
-          userId,
-          projectId,
-          taskId,
-          workspaceContext,
-          isVideo ? (videoSegmentId ?? "-") : "-",
-          isVideo && typeof frameIndex === "number" ? String(frameIndex) : "-",
-          activePanel.installation_id,
-          String(activePanel.installation_revision),
-          primarySelectedAnnotation?.id ?? "-",
-          primarySelectedAnnotation?.version != null
-            ? String(primarySelectedAnnotation.version)
-            : "-",
-          String(editGenerationRef.current),
-          String(navigationEpochRef.current),
-        ].join(":"),
+        requestId: randomId(),
+        sourceRevision: randomId(),
         userId,
         projectId,
         taskId,
@@ -754,6 +806,7 @@ export function useWorkbenchPluginBridge(
             installation_revision: activePanel.installation_revision,
             request_id: captured.requestId,
             source_revision: captured.sourceRevision,
+            ...(nativeMask ? { native_mask_receipt: nativeMask.receipt } : {}),
             ...(isVideo && captured.videoSegmentId
               ? { video_segment_id: captured.videoSegmentId }
               : {}),
@@ -822,11 +875,13 @@ export function useWorkbenchPluginBridge(
     },
     [
       activePanel,
+      authSession,
       canPropose,
       frameIndex,
       invalidateRpcSession,
       isSnapshotStillFresh,
       onProposalConflict,
+      nativeMask,
       primarySelectedAnnotation,
       projectId,
       refreshDiscovery,
@@ -838,8 +893,9 @@ export function useWorkbenchPluginBridge(
   );
 
   const toggleProposalCandidate = useCallback((candidateId: string) => {
+    if (committingProposalRef.current) return;
     setPendingProposal((prev) => {
-      if (!prev || prev.bundle.kind !== "propose_candidates") return prev;
+      if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
       const set = new Set(prev.selectedCandidateIds);
       if (set.has(candidateId)) set.delete(candidateId);
       else set.add(candidateId);
@@ -848,15 +904,17 @@ export function useWorkbenchPluginBridge(
   }, []);
 
   const selectAllProposalCandidates = useCallback(() => {
+    if (committingProposalRef.current) return;
     setPendingProposal((prev) => {
-      if (!prev || prev.bundle.kind !== "propose_candidates") return prev;
+      if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
       return { ...prev, selectedCandidateIds: prev.bundle.candidates.map((c) => c.id) };
     });
   }, []);
 
   const clearProposalCandidateSelection = useCallback(() => {
+    if (committingProposalRef.current) return;
     setPendingProposal((prev) => {
-      if (!prev || prev.bundle.kind !== "propose_candidates") return prev;
+      if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
       return { ...prev, selectedCandidateIds: [] };
     });
   }, []);
@@ -867,7 +925,7 @@ export function useWorkbenchPluginBridge(
 
   const confirmProposal = useCallback(async () => {
     const current = pendingProposalRef.current;
-    if (!current || proposalCommitting) return;
+    if (!current || committingProposalRef.current) return;
     if (!isSnapshotStillFresh(current.captured)) {
       invalidateProposalState("画布已变更，请重新生成");
       return;
@@ -884,16 +942,37 @@ export function useWorkbenchPluginBridge(
       return;
     }
 
+    const gen = proposalReqGenRef.current;
+    committingProposalRef.current = current;
+    const sameAccount = () =>
+      latestUser.current === current.captured.userId &&
+      useAuthStore.getState().sessionId === authSession;
+    const ownsPreview = () =>
+      sameAccount() &&
+      proposalReqGenRef.current === gen &&
+      committingProposalRef.current === current &&
+      isSnapshotStillFresh(current.captured);
+    const reconcileRetired = () => {
+      if (sameAccount()) onProposalReconcile?.();
+    };
     setProposalCommitting(true);
     setProposalError(null);
     setProposalNotice(null);
 
+    const mask =
+      current.bundle.kind === "propose_candidates"
+        ? current.bundle.candidates.find(
+            (c) =>
+              c.geometry.type === "native_mask_ref" && current.selectedCandidateIds.includes(c.id),
+          )
+        : undefined;
+    let result: PluginUiProposalCommitResponse;
     try {
       const ifMatch =
         current.bundle.kind === "patch_selected_attributes"
           ? `W/"${current.captured.selectedAnnotationVersion}"`
           : undefined;
-      const result = await pluginUiApi.commitProposal(
+      result = await pluginUiApi.commitProposal(
         current.captured.taskId,
         {
           installation_id: current.captured.installationId,
@@ -902,6 +981,18 @@ export function useWorkbenchPluginBridge(
           method: current.captured.method,
           proposal_token: current.proposalToken,
           proposal: current.bundle,
+          ...(mask && nativeMask
+            ? {
+                native_mask: nativeMaskAcceptance(
+                  {
+                    candidate: nativeMask,
+                    className: mask.label,
+                    target: { mode: "create", frame_index: current.captured.frameIndex },
+                  },
+                  current.captured.videoSegmentId,
+                ),
+              }
+            : {}),
           ...(current.bundle.kind === "propose_candidates"
             ? { selected_candidate_ids: [...current.selectedCandidateIds] }
             : {}),
@@ -915,25 +1006,18 @@ export function useWorkbenchPluginBridge(
         },
         { ifMatch },
       );
-
-      setPendingProposal(null);
-      setProposalCommitting(false);
-      setProposalNotice(
-        result.kind === "patch_selected_attributes"
-          ? "已应用属性修改（支持撤销与重做）。"
-          : `已采纳 ${result.created_annotations?.length ?? 0} 条候选（支持撤销与重做）。`,
-      );
-      onProposalCommitted?.(result);
-
-      if (activePanel && panelVisible) {
-        const gen = sessionGenRef.current + 1;
-        sessionGenRef.current = gen;
-        void dispatchRpc(activePanel, activePanel.initial_method, {}, gen);
-      }
     } catch (err) {
-      setProposalCommitting(false);
       const reason = extractErrorReason(err);
-      if (err instanceof ApiError && err.status === 409 && reason === "version_mismatch") {
+      const versionConflict =
+        err instanceof ApiError && err.status === 409 && reason === "version_mismatch";
+      if (!ownsPreview()) {
+        if (versionConflict) reconcileRetired();
+        return;
+      }
+      committingProposalRef.current = null;
+      setProposalCommitting(false);
+      if (versionConflict) {
+        pendingProposalRef.current = null;
         setPendingProposal(null);
         setProposalError("标注已被其他会话修改（版本冲突），已保留当前编辑，请重新生成提案。");
         onProposalConflict?.();
@@ -946,57 +1030,68 @@ export function useWorkbenchPluginBridge(
           reason === "proposal_method_not_authorized" ||
           reason === "proposal_provenance_mismatch")
       ) {
+        pendingProposalRef.current = null;
         setPendingProposal(null);
         setProposalError(err.message || "插件已停用或撤权，提案无法提交。");
         void refreshDiscovery();
         return;
       }
+      const locked = { ...current, selectionLocked: true };
+      pendingProposalRef.current = locked;
+      setPendingProposal(locked);
       setProposalError(
         err instanceof Error
           ? `提交未确认：${err.message}（保留相同幂等键，可安全重试核对结果）`
           : "提交超时或网络异常，未记为成功；可重试核对原操作结果。",
       );
+      return;
+    }
+
+    if (!ownsPreview()) {
+      reconcileRetired();
+      return;
+    }
+    committingProposalRef.current = null;
+    pendingProposalRef.current = null;
+    setPendingProposal(null);
+    setProposalCommitting(false);
+    setProposalNotice(
+      result.kind === "patch_selected_attributes"
+        ? "已应用属性修改（支持撤销与重做）。"
+        : `已采纳 ${result.created_annotations?.length ?? 0} 条候选（支持撤销与重做）。`,
+    );
+    if (mask) onNativeMaskAccepted?.();
+    onProposalCommitted?.(result);
+
+    if (
+      activePanel &&
+      proposalReqGenRef.current === gen &&
+      isSnapshotStillFresh(current.captured)
+    ) {
+      invalidateRpcSession(false);
+      void dispatchRpc(activePanel, activePanel.initial_method, {}, sessionGenRef.current);
     }
   }, [
     activePanel,
+    authSession,
     dispatchRpc,
     invalidateProposalState,
+    invalidateRpcSession,
     isSnapshotStillFresh,
+    nativeMask,
+    onNativeMaskAccepted,
     onProposalCommitted,
     onProposalConflict,
-    panelVisible,
-    proposalCommitting,
+    onProposalReconcile,
     refreshDiscovery,
   ]);
 
-  const previewCandidates = useMemo<SamCandidateShape[]>(() => {
-    if (!pendingProposal || pendingProposal.bundle.kind !== "propose_candidates") {
-      return [];
-    }
-    const selectedSet = new Set(pendingProposal.selectedCandidateIds);
-    const out: SamCandidateShape[] = [];
-    for (const cand of pendingProposal.bundle.candidates) {
-      if (!selectedSet.has(cand.id)) continue;
-      if (cand.geometry.type === "bbox") {
-        out.push({
-          id: `plugin-proposal-${cand.id}`,
-          type: "rectanglelabels",
-          bbox: {
-            x: cand.geometry.x,
-            y: cand.geometry.y,
-            width: cand.geometry.w,
-            height: cand.geometry.h,
-          },
-        });
-      } else if (cand.geometry.type === "polygon") {
-        out.push({
-          id: `plugin-proposal-${cand.id}`,
-          type: "polygonlabels",
-          points: cand.geometry.points.map((p) => [p[0], p[1]] as [number, number]),
-        });
-      }
-    }
-    return out;
+  const previewCandidates = useMemo(() => {
+    if (pendingProposal?.bundle.kind !== "propose_candidates") return [];
+    const selected = new Set(pendingProposal.selectedCandidateIds);
+    return pendingProposal.bundle.candidates.filter(
+      (item) => item.geometry.type !== "native_mask_ref" && selected.has(item.id),
+    );
   }, [pendingProposal]);
 
   const selectPanel = useCallback(

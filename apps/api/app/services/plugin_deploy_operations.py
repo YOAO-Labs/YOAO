@@ -3103,16 +3103,31 @@ class PluginDeployJobStore(PrivateJobStore):
                 ):
                     raise DeployerValidationError("更新对账结果与原作业或实例不符")
                 if verified_clean:
+                    if not result or result.get("requires_inspection") is not False:
+                        raise DeployerValidationError("未确认更新结果，不能解除核查锁")
+                    outcome = result.get("outcome")
+                    active = result.get("active_installation_id")
                     if (
-                        not result
-                        or result.get("outcome") != "succeeded"
-                        or result.get("requires_inspection") is not False
-                        or not result.get("candidate_installation_id")
-                        or result.get("active_installation_id")
-                        != result["candidate_installation_id"]
+                        outcome == "succeeded"
+                        and result.get("candidate_installation_id")
+                        and active == result["candidate_installation_id"]
                     ):
-                        raise DeployerValidationError("未确认切流结果，不能解除核查锁")
-                    job.update(status="succeeded", phase="complete", error=None)
+                        job.update(status="succeeded", phase="complete", error=None)
+                    elif (
+                        outcome == "rolled_back"
+                        and active == job["payload"]["installation_id"]
+                        and result.get("rolled_back") is True
+                    ) or (
+                        outcome == "rollback_failed_halted"
+                        and active is None
+                        and result.get("traffic_halted") is True
+                        and result.get("alert_required") is True
+                    ):
+                        job.update(status="failed", phase="complete", error=message)
+                    else:
+                        raise DeployerValidationError(
+                            "未确认切流或回滚结果，不能解除核查锁"
+                        )
             now_iso = utc_now_iso()
             job["requires_inspection"] = not verified_clean
             job["updated_at"] = now_iso

@@ -1114,6 +1114,9 @@ class PreparePluginInstallation(BaseModel):
     auth_token: str = Field(min_length=32, repr=False)
     manifest: PluginManifest
     resource: PluginResourceBinding
+    update_job_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     icon_url: StrictStr | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -1521,10 +1524,18 @@ class DirectPluginProbeResponse(BaseModel):
     mismatch_reason: str | None = None
 
 
+def plugin_is_update_candidate(extra_params: object) -> bool:
+    return (
+        isinstance(extra_params, Mapping) and "plugin_update_candidate" in extra_params
+    )
+
+
 def has_reserved_plugin_metadata(extra_params: object) -> bool:
-    """Recognize either installation-owner key, including malformed values."""
+    """Recognize installation-owner keys, including malformed values."""
     return isinstance(extra_params, Mapping) and (
-        "plugin" in extra_params or "plugin_lifecycle" in extra_params
+        "plugin" in extra_params
+        or "plugin_lifecycle" in extra_params
+        or plugin_is_update_candidate(extra_params)
     )
 
 

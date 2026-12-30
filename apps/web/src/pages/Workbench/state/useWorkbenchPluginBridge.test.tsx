@@ -1,11 +1,13 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../../api/client";
 import {
   pluginUiApi,
   type PluginUiPanelDiscoveryOut,
+  type PluginUiProposalCommitResponse,
   type PluginUiViewV1,
 } from "../../../api/pluginUi";
+import { useAuthStore } from "../../../stores/authStore";
 import {
   useWorkbenchPluginBridge,
   type WorkbenchPluginBridgeParams,
@@ -76,8 +78,12 @@ function deferred<T>() {
 }
 
 describe("useWorkbenchPluginBridge", () => {
+  const originalAuthSession = useAuthStore.getState().sessionId;
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+  afterEach(async () => {
+    await act(async () => useAuthStore.setState({ sessionId: originalAuthSession }));
   });
 
   it("does not invoke RPC while closed, fetches on open, and isolates two installations sharing panel_id", async () => {
@@ -205,8 +211,10 @@ describe("useWorkbenchPluginBridge", () => {
     expect(result.current.view?.title).toBe("帧 10 结果");
 
     rerender({ ...baseProps, projectId: "proj-no-plugin" });
-    await waitFor(() => expect(result.current.hasAvailablePanels).toBe(false));
+    await waitFor(() => expect(result.current.panelsLoaded).toBe(true));
+    expect(result.current.hasAvailablePanels).toBe(false);
     expect(result.current.view).toBeNull();
+    expect(mockedApi.invokeRpc).toHaveBeenCalledTimes(2);
 
     rerender({ ...baseProps, projectId: "proj-with-plugin" });
     await waitFor(() => expect(result.current.hasAvailablePanels).toBe(true));
@@ -468,14 +476,211 @@ describe("useWorkbenchPluginBridge", () => {
     });
     expect(onProposalCommitted).not.toHaveBeenCalled();
     expect(result.current.pendingProposal).not.toBeNull();
-    const firstIdemKey = mockedApi.commitProposal.mock.calls[1][1].idempotency_key;
+    const originalCommit = mockedApi.commitProposal.mock.calls[1][1];
 
+    act(() => {
+      result.current.toggleProposalCandidate("c2");
+      result.current.selectAllProposalCandidates();
+      result.current.clearProposalCandidateSelection();
+    });
     await act(async () => {
       await result.current.confirmProposal();
     });
-    const retryIdemKey = mockedApi.commitProposal.mock.calls[2][1].idempotency_key;
-    expect(retryIdemKey).toBe(firstIdemKey);
+    expect(mockedApi.commitProposal.mock.calls[2][1]).toEqual(originalCommit);
     expect(onProposalCommitted).toHaveBeenCalledTimes(1);
     expect(result.current.pendingProposal).toBeNull();
   });
+
+  it.each([
+    ["frame round trip", "success", true],
+    ["segment", "success", true],
+    ["selection", "success", true],
+    ["geometry edit", "success", true],
+    ["project", "success", true],
+    ["task", "version conflict", true],
+    ["permission", "success", true],
+    ["close", "revoked", false],
+    ["installation", "revoked", false],
+    ["new preview", "success", true],
+    ["account", "success", false],
+    ["same-account login", "success", false],
+    ["unmount", "success", true],
+  ] as const)(
+    "retires a pending confirmation on %s (%s)",
+    async (transition, outcome, reconcile) => {
+      const panel = makePanel({ proposal_methods: ["suggest"] });
+      const secondPanel = makePanel({ installation_id: "inst-b", proposal_methods: ["suggest"] });
+      mockedApi.listPanels.mockResolvedValue({ panels: [panel, secondPanel] });
+      mockedApi.invokeRpc.mockImplementation(async (_project, installation) => ({
+        installation_id: installation,
+        installation_revision: 1,
+        panel_id: "inspect",
+        method: panel.initial_method,
+        context: "annotate:video",
+        view: makeView("检查结果"),
+        timing_ms: { total_ms: 1, api_auth_ms: 1, inference_ms: 1 },
+      }));
+      mockedApi.invokeProposal.mockImplementation(async (_project, installation, method, req) => ({
+        provenance: {
+          installation_id: installation,
+          installation_revision: 1,
+          plugin_id: panel.plugin_id,
+          plugin_version: panel.plugin_version,
+          artifact: "artifact",
+          panel_id: req.panel_id,
+          method,
+          request_id: req.request_id,
+          source_revision: req.source_revision,
+          context: "annotate:video",
+        },
+        proposal_token: "token",
+        timing_ms: { total_ms: 1, api_auth_ms: 1, inference_ms: 1 },
+        proposal: {
+          protocol: "yoao-ui-proposal/v1",
+          kind: "propose_candidates",
+          request_id: req.request_id,
+          source_revision: req.source_revision,
+          candidates: [
+            {
+              id: "candidate",
+              label: "person",
+              geometry: { type: "bbox", x: 0.1, y: 0.2, w: 0.3, h: 0.4 },
+            },
+          ],
+        },
+      }));
+
+      const geometry = { type: "bbox" as const, x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
+      const annotation = {
+        id: "primary",
+        version: 1,
+        geometry,
+      } as NonNullable<WorkbenchPluginBridgeParams["annotations"]>[number];
+      const baseProps: WorkbenchPluginBridgeParams = {
+        userId: "user-1",
+        projectId: "project-1",
+        taskId: "task-1",
+        workspaceContext: "annotate:video",
+        videoSegmentId: "segment-1",
+        frameIndex: 5,
+        selectedAnnotationIds: ["primary", "secondary"],
+        annotations: [annotation],
+        canEdit: true,
+        panelVisible: true,
+        onFocusAnnotation: vi.fn(),
+        onSeekFrame: vi.fn(),
+        onProposalCommitted: vi.fn(),
+        onProposalConflict: vi.fn(),
+        onProposalReconcile: vi.fn(),
+      };
+      const { result, rerender, unmount } = renderHook(useWorkbenchPluginBridge, {
+        initialProps: baseProps,
+      });
+      await waitFor(() => expect(result.current.view).not.toBeNull());
+      await act(() => result.current.requestProposal("suggest"));
+      const first = result.current.pendingProposal!;
+      const confirmation = deferred<PluginUiProposalCommitResponse>();
+      mockedApi.commitProposal.mockReturnValueOnce(confirmation.promise);
+      let commit: Promise<void>;
+      act(() => {
+        commit = result.current.confirmProposal();
+        void result.current.confirmProposal();
+      });
+      expect(mockedApi.commitProposal).toHaveBeenCalledTimes(1);
+
+      switch (transition) {
+        case "frame round trip":
+          rerender({ ...baseProps, frameIndex: 7 });
+          rerender(baseProps);
+          break;
+        case "segment":
+          rerender({ ...baseProps, videoSegmentId: "segment-2" });
+          break;
+        case "selection":
+          rerender({ ...baseProps, selectedAnnotationIds: ["primary", "another"] });
+          break;
+        case "geometry edit":
+          rerender({
+            ...baseProps,
+            annotations: [{ ...annotation, geometry: { ...geometry, x: 0.2 } }],
+          });
+          rerender(baseProps);
+          break;
+        case "project":
+          rerender({ ...baseProps, projectId: "project-2" });
+          break;
+        case "task":
+          rerender({ ...baseProps, taskId: "task-2" });
+          break;
+        case "permission":
+          rerender({ ...baseProps, canEdit: false });
+          break;
+        case "close":
+          rerender({ ...baseProps, panelVisible: false });
+          break;
+        case "installation":
+          act(() => result.current.selectPanel("inst-b:inspect"));
+          break;
+        case "account":
+          rerender({ ...baseProps, userId: "user-2" });
+          break;
+        case "same-account login":
+          await act(async () => useAuthStore.setState({ sessionId: "new-login" }));
+          break;
+        case "unmount":
+          unmount();
+          break;
+        case "new preview":
+          break;
+      }
+
+      if (transition !== "unmount") {
+        if (transition === "close" || transition === "permission") {
+          expect(result.current.pendingProposal).toBeNull();
+        } else {
+          await waitFor(() => expect(result.current.canPropose).toBe(true));
+          await act(() => result.current.requestProposal("suggest"));
+          expect(result.current.pendingProposal?.captured.sourceRevision).not.toBe(
+            first.captured.sourceRevision,
+          );
+        }
+      }
+
+      const rpcCount = mockedApi.invokeRpc.mock.calls.length;
+      const discoveryCount = mockedApi.listPanels.mock.calls.length;
+      const currentProposal = result.current.pendingProposal;
+      const nextConfirmation = deferred<PluginUiProposalCommitResponse>();
+      if (transition === "new preview") {
+        mockedApi.commitProposal.mockReturnValueOnce(nextConfirmation.promise);
+        act(() => {
+          void result.current.confirmProposal();
+        });
+      }
+      await act(async () => {
+        if (outcome === "success") {
+          confirmation.resolve({ kind: "propose_candidates", replayed: false });
+        } else if (outcome === "version conflict") {
+          confirmation.reject(new ApiError(409, "冲突", { reason: "version_mismatch" }));
+        } else {
+          confirmation.reject(new ApiError(403, "已撤权", { reason: "installation_unavailable" }));
+        }
+        await commit!;
+      });
+      expect(result.current.pendingProposal).toBe(currentProposal);
+      expect(result.current.proposalError).toBeNull();
+      expect(result.current.proposalNotice).toBeNull();
+      expect(mockedApi.invokeRpc).toHaveBeenCalledTimes(rpcCount);
+      expect(mockedApi.listPanels).toHaveBeenCalledTimes(discoveryCount);
+      expect(baseProps.onProposalCommitted).not.toHaveBeenCalled();
+      expect(baseProps.onProposalConflict).not.toHaveBeenCalled();
+      expect(baseProps.onProposalReconcile).toHaveBeenCalledTimes(reconcile ? 1 : 0);
+      if (transition === "new preview") {
+        expect(result.current.proposalCommitting).toBe(true);
+        await act(async () => {
+          nextConfirmation.resolve({ kind: "propose_candidates", replayed: false });
+        });
+        expect(baseProps.onProposalCommitted).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 });

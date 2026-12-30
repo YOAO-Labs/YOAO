@@ -12,6 +12,7 @@ from yoao.contracts.protocol_v2.model_metadata import (
     ModelMetadataResponse,
     classes_digest,
 )
+from yoao.contracts.inference.plugin import plugin_is_update_candidate
 from yoao.contracts.inference.topology import to_record
 from yoao.contracts.inference.plugin_assets import (
     plugin_asset_reason,
@@ -303,7 +304,8 @@ async def list_catalog(
     registries = {
         row.id: row
         for row in await topology.registry_catalog()
-        if not (
+        if not plugin_is_update_candidate(row.extra_params)
+        and not (
             isinstance(row.extra_params, Mapping)
             and isinstance(row.extra_params.get("plugin"), Mapping)
             and row.extra_params["plugin"].get("status") == "retired"

@@ -46,7 +46,7 @@ const CLASSIFICATION_LABEL: Record<
   metadata_only: "仅元数据变化",
   new_version: "发现新版本",
   tag_digest_drift: "同名标签摘要已变化",
-  incompatible: "发现不兼容主版本更新",
+  incompatible: "候选版本需人工核准",
 };
 
 const ACTIVE_JOB_STATUS_LABEL: Record<
@@ -151,6 +151,7 @@ function SourceUpdateDetails({ status }: { status: PluginInstallationUpdateStatu
 
 function UiApprovalDiffDetails({ diff }: { diff: PluginUiApprovalDiffOut }) {
   if (!diff.has_changes) return null;
+  const unverified = diff.missing_capabilities.includes("ui_manifest_unverified");
   return (
     <div
       data-testid="plugin-ui-approval-diff"
@@ -158,7 +159,9 @@ function UiApprovalDiffDetails({ diff }: { diff: PluginUiApprovalDiffOut }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-foreground">工作台面板与 RPC 授权差异</span>
-        {!diff.compatible ? (
+        {unverified ? (
+          <Badge variant="warning">候选 UI 声明尚未核实</Badge>
+        ) : !diff.compatible ? (
           <Badge variant="warning">存在不兼容声明</Badge>
         ) : diff.permissions_expanded ? (
           <Badge variant="warning">权限范围扩大，需重新核准</Badge>
@@ -167,7 +170,9 @@ function UiApprovalDiffDetails({ diff }: { diff: PluginUiApprovalDiffOut }) {
         )}
       </div>
 
-      {diff.missing_capabilities.length > 0 && (
+      {unverified ? (
+        <p className="m-0 text-status-caution">当前制品无法证明 UI 权限范围，已暂停自动升级。</p>
+      ) : diff.missing_capabilities.length > 0 ? (
         <div
           role="alert"
           className="rounded-lg bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-status-danger"
@@ -175,7 +180,7 @@ function UiApprovalDiffDetails({ diff }: { diff: PluginUiApprovalDiffOut }) {
           缺少宿主能力：
           <span className="font-mono">{diff.missing_capabilities.join(", ")}</span>
         </div>
-      )}
+      ) : null}
 
       {diff.panels_added.length > 0 && (
         <div className="flex flex-col gap-0.5">
@@ -393,8 +398,9 @@ function InstallationUpdates({
   const applying = action === "apply";
 
   const [confirmInterruption, setConfirmInterruption] = useState(false);
-  const [confirmReconfirm, setConfirmReconfirm] = useState(false);
-  const [allowIncompatible, setAllowIncompatible] = useState(false);
+  const [reconfirmed, setReconfirmed] = useState<PluginInstallationUpdateStatusOut | null>(null);
+  const [approvedIncompatible, setApprovedIncompatible] =
+    useState<PluginInstallationUpdateStatusOut | null>(null);
   const [confirmStrictApproval, setConfirmStrictApproval] = useState(false);
   const [approvedSource, setApprovedSource] = useState<PluginInstallationUpdateStatusOut | null>(
     null,
@@ -406,6 +412,8 @@ function InstallationUpdates({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const status = view.kind === "current" ? view.status : null;
+  const confirmReconfirm = status !== null && status === reconfirmed;
+  const allowIncompatible = status !== null && status === approvedIncompatible;
   const displayedTrackedRef = trackedRefDirty ? trackedRefDraft : (status?.tracked_image_ref ?? "");
   const uv = status?.execution_mode === "uv_venv";
   const sourceApprovalRequired = status && needsSourceApproval(status);
@@ -493,8 +501,8 @@ function InstallationUpdates({
     setAction("check");
     setApprovedSource(null);
     setConfirmInterruption(false);
-    setConfirmReconfirm(false);
-    setAllowIncompatible(false);
+    setReconfirmed(null);
+    setApprovedIncompatible(null);
     setConfirmStrictApproval(false);
     setErrorMsg(null);
     setNotice(null);
@@ -587,7 +595,7 @@ function InstallationUpdates({
     setNotice(null);
     try {
       const payload: PluginUpdateApplyIn = {
-        ...(uv ? { checked_at: status.last_checked_at } : {}),
+        ...(status.last_checked_at ? { checked_at: status.last_checked_at } : {}),
         ...(sourceApproved ? { approved_source_snapshot: sourceApproved } : {}),
         cutover_strategy: effectiveStrategy,
         confirm_interruption: needsInterruptionConfirm ? confirmInterruption : false,
@@ -1012,7 +1020,8 @@ function InstallationUpdates({
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
               <Checkbox
                 checked={confirmReconfirm}
-                onCheckedChange={(v) => setConfirmReconfirm(Boolean(v))}
+                disabled={!writable}
+                onCheckedChange={(checked) => setReconfirmed(checked === true ? status : null)}
               />
               <span>确认权限或来源范围变更（{status.reconfirmation_reasons.join("；")}）</span>
             </label>
@@ -1022,7 +1031,10 @@ function InstallationUpdates({
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
               <Checkbox
                 checked={allowIncompatible}
-                onCheckedChange={(v) => setAllowIncompatible(Boolean(v))}
+                disabled={!writable}
+                onCheckedChange={(checked) =>
+                  setApprovedIncompatible(checked === true ? status : null)
+                }
               />
               <span>{status.incompatibility_reason || "已知悉存在不兼容变更，仍允许继续升级"}</span>
             </label>

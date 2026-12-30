@@ -1388,7 +1388,7 @@ async def resolve_plugin_target(
     return ResolvePluginTargetOut.model_validate(resolved)
 
 
-@router.post("/inspect-source")
+@router.post("/inspect-source", response_model_exclude_unset=True)
 async def inspect_plugin_source(
     data: InspectPluginSourceIn,
     db: AsyncSession = Depends(get_db),
@@ -1449,7 +1449,33 @@ async def _inspect_source(
         raise HTTPException(504, "读取源码快照超时，请检查部署节点。") from None
     if job["status"] != "succeeded":
         raise HTTPException(422, job.get("error") or "无法校验插件源码。")
-    return InspectedPluginSourceOut.model_validate(job["result"])
+    snapshot = InspectedPluginSourceOut.model_validate(job["result"])
+    if data.git_source:
+        git = snapshot.git_source
+        if (
+            git is None
+            or snapshot.local_source is not None
+            or git.repo != data.git_source.repo
+            or git.ref != data.git_source.ref
+            or git.subdir != data.git_source.subdir
+            or (
+                data.git_source.commit_sha
+                and git.commit_sha != data.git_source.commit_sha
+            )
+        ):
+            raise HTTPException(422, "候选源码的提交或插件标识与请求不一致。")
+    else:
+        source = snapshot.local_source
+        assert data.local_source is not None
+        if (
+            source is None
+            or snapshot.git_source is not None
+            or source.path != data.local_source.path
+            or source.source_tree_sha256 != snapshot.source_tree_sha256
+            or bool(source.offline_bundle_sha256) != data.offline_bundle
+        ):
+            raise HTTPException(422, "候选源码路径或摘要与请求不一致。")
+    return snapshot
 
 
 @router.post("/nodes/{deployment}/check", response_model=NodeReadinessCheckOut)
@@ -2664,13 +2690,18 @@ _FIXED_SAMPLE_PNG_DATA_URI = (
 )
 async def run_runner_installation_fixed_sample_smoke(
     installation_id: uuid.UUID,
-    _data: RunnerCandidateSmokeIn,
+    data: RunnerCandidateSmokeIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_plugin_deployer_auth),
 ) -> RunnerCandidateSmokeOut:
     import base64
     from app.services.inference_backend_control import backend_control_service
-    from app.services.inference_model_execution import model_execution_port
+    from app.api.v1.admin_plugin_installations import _installation
+    from app.services.inference_model_execution import (
+        candidate_trial_model_execution_port,
+        model_execution_port,
+    )
     from app.services.inference_topology_data import InferenceTopologyData
     from app.services.prediction_shapes import to_internal_shape
     from yoao.contracts.inference.execution import (
@@ -2680,11 +2711,33 @@ async def run_runner_installation_fixed_sample_smoke(
     )
 
     topology = InferenceTopologyData(db)
-    inst = await topology.get_plugin_installation(installation_id)
-    if inst is None:
-        raise HTTPException(
-            status_code=404, detail={"error_code": "plugin_installation_not_found"}
-        )
+    inst = await _installation(db, installation_id, request)
+    registry = await topology.registry_facts(inst.registry_id)
+    params = (registry.extra_params or {}) if registry is not None else {}
+    candidate = None
+    if data.previous_installation_id is not None or "plugin_update_candidate" in params:
+        marker = params.get("plugin_update_candidate")
+        try:
+            candidate = plugin_cutover.CutoverIdentity(
+                job_id=marker["job_id"],
+                previous_installation_id=data.previous_installation_id,
+                candidate_installation_id=installation_id,
+            )
+        except (TypeError, KeyError, ValueError):
+            raise HTTPException(
+                409, detail={"error_code": "plugin_candidate_not_reserved"}
+            ) from None
+        job = candidate.original_job(get_plugin_deploy_store())
+        if (
+            not candidate.matches_reservation(marker)
+            or job is None
+            or job["status"] != "running"
+        ):
+            raise HTTPException(
+                409, detail={"error_code": "plugin_candidate_not_reserved"}
+            )
+        await _assert_runner_node_binding(request, db, job["deployment"])
+
     if inst.installation.status != "active":
         raise HTTPException(
             status_code=409,
@@ -2760,7 +2813,12 @@ async def run_runner_installation_fixed_sample_smoke(
             route_owner=f"plugin-update-smoke:{installation_id}",
             route_operation="backend_http",
         )
-        execution = await model_execution_port(db).execute(smoke_request)
+        execution_port = (
+            candidate_trial_model_execution_port(db, inst.registry_id)
+            if candidate is not None
+            else model_execution_port(db)
+        )
+        execution = await execution_port.execute(smoke_request)
     except HTTPException:
         raise
     except ModelExecutionError as exc:
@@ -2860,6 +2918,18 @@ async def run_runner_installation_fixed_sample_smoke(
                 "ui_trial": ui_trial,
             },
         )
+    if candidate is not None:
+        if (
+            not await plugin_cutover.lock_identity(db, candidate)
+            or await plugin_cutover.decision(db, candidate) is not None
+            or not await candidate.change_candidate(
+                db, "record_smoke", inst.installation.revision
+            )
+        ):
+            raise HTTPException(
+                409, detail={"error_code": "plugin_candidate_changed_during_smoke"}
+            )
+        await db.commit()
     return RunnerCandidateSmokeOut(
         ok=True,
         installation_id=str(installation_id),
@@ -2921,8 +2991,11 @@ async def _cutover_evidence(
     if targets is None:
         return pending
     prev, cand, old_pool, new_pool = targets
-    if cand.installation.status != "active":
-        return pending
+    from app.services.inference_topology_data import InferenceTopologyData
+
+    registry = await InferenceTopologyData(db).registry_facts(cand.registry_id)
+    params = (registry.extra_params or {}) if registry is not None else {}
+    reserved = identity.matches_reservation(params.get("plugin_update_candidate"))
     if old_pool is not None:
         previous_pool_id = old_pool.id
     elif decision is not None:
@@ -2946,16 +3019,24 @@ async def _cutover_evidence(
     )
 
     if decision is None:
+        store = get_plugin_deploy_store()
+        job = identity.original_job(store)
         if (
             abandon is None
+            or not reserved
             or old_pool is None
             or pending.candidate_referenced_project_ids
-            or not identity.pending_job(
-                get_plugin_deploy_store(), candidate_revision=cand.installation.revision
+            or job is None
+            or not (
+                job.get("requires_inspection")
+                or identity.pending_job(
+                    store, candidate_revision=cand.installation.revision
+                )
             )
         ):
             return pending
         request, actor = abandon
+        await _assert_runner_node_binding(request, db, job["deployment"])
         detail = {
             **identity.model_dump(mode="json"),
             "previous_pool_id": str(old_pool.id),
@@ -2983,13 +3064,16 @@ async def _cutover_evidence(
     ):
         return pending
     if action == plugin_cutover.ABANDONED:
-        if old_pool is None or pending.candidate_referenced_project_ids:
+        if not reserved or old_pool is None or pending.candidate_referenced_project_ids:
             return pending
         pending.abandoned = True
         pending.message = "平台已终止该作业的切流，候选实例未被项目引用。"
     else:
         if (
-            pending.previous_referenced_project_ids
+            cand.installation.status != "active"
+            or "plugin_update_candidate" in params
+            or not new_pool.enabled
+            or pending.previous_referenced_project_ids
             or detail.get("candidate_bindings") != candidate_bindings
             or not await plugin_cutover.previous_matches_commit(db, targets, detail)
         ):
@@ -3114,12 +3198,15 @@ async def cutover_runner_plugin_installation(
         )
     topology = InferenceTopologyData(db)
     prev, cand, old_pool, new_pool = targets
-    if not data.pending_job(
-        get_plugin_deploy_store(), candidate_revision=cand.installation.revision
+    store = get_plugin_deploy_store()
+    job = data.original_job(store)
+    if job is None or not data.pending_job(
+        store, candidate_revision=cand.installation.revision
     ):
         raise HTTPException(
             status_code=409, detail={"error_code": "plugin_cutover_job_id_conflict"}
         )
+    await _assert_runner_node_binding(request, db, job["deployment"])
     if cand.installation.status != "active":
         raise HTTPException(
             status_code=409,
@@ -3174,19 +3261,37 @@ async def cutover_runner_plugin_installation(
         ) from None
 
     cand_members = await topology.pool_members(new_pool.id)
-    cand_member = next(
-        (m for m in cand_members if m.registry_id == cand.registry_id), None
-    )
-    if cand_member is not None and cand_member.traffic_state != "active":
-        await topology.resume_member(new_pool.id, cand.registry_id)
     if (
-        new_pool.legacy_instance_id == cand.registry_id
-        and new_pool.capability_fingerprint is not None
-        and not new_pool.enabled
+        new_pool.legacy_instance_id != cand.registry_id
+        or new_pool.capability_fingerprint is None
+        or len(cand_members) != 1
+        or cand_members[0].registry_id != cand.registry_id
+        or any((await plugin_cutover.project_bindings(db, new_pool.id)).values())
     ):
-        await topology.patch_pool(new_pool.id, {"enabled": True})
+        raise HTTPException(
+            status_code=409, detail={"error_code": "plugin_candidate_topology_changed"}
+        )
 
     try:
+        await topology.lock_plugin_registry(prev.registry_id)
+        cur_prev = await topology.get_plugin_installation(data.previous_installation_id)
+        if (
+            cur_prev is None
+            or cur_prev.installation.revision != prev.installation.revision
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "plugin_cutover_revision_conflict"},
+            )
+        if not await data.change_candidate(db, "publish", cand.installation.revision):
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "plugin_candidate_smoke_not_verified"},
+            )
+        if cand_members[0].traffic_state != "active":
+            await topology.resume_member(new_pool.id, cand.registry_id)
+        if not new_pool.enabled:
+            await topology.patch_pool(new_pool.id, {"enabled": True})
         mig_raw = await db.scalar(
             text(
                 "SELECT yoao_inference_topology_v1.migrate_plugin_project_pool_bindings("
@@ -3211,8 +3316,6 @@ async def cutover_runner_plugin_installation(
         if not data.retire_previous_when_quiescent:
             should_disable_prev = prev_inflight.idle
 
-        cur_prev = await topology.get_plugin_installation(data.previous_installation_id)
-        assert cur_prev is not None
         if should_disable_prev and cur_prev.installation.status == "active":
             cur_prev = await topology.command_plugin_installation(
                 data.previous_installation_id, cur_prev.installation.revision, "disable"
@@ -3454,8 +3557,12 @@ async def _check_tracked_source(
         upstream_models=snapshot.models,
         upstream_device=device,
         upstream_asset_manifest_sha256=snapshot.asset_manifest_sha256,
-        upstream_ui=snapshot.ui,
     )
+    if "ui" in snapshot.model_fields_set:
+        fields.update(
+            upstream_ui=snapshot.ui,
+            upstream_ui_digest=snapshot.source_tree_sha256,
+        )
     return fields
 
 
@@ -3648,6 +3755,16 @@ async def _build_installation_update_evaluations(
                 f"该实例已有正在执行或待核查的更新任务（{active_job_out['id'][:8]}）"
             )
 
+        candidate_digest = (
+            saved.get("upstream_source_tree_sha256")
+            if inst.execution_mode == "uv_venv"
+            else (saved.get("upstream_artifact") or "").partition("@")[2]
+        )
+        ui_verified = bool(
+            candidate_digest
+            and saved.get("upstream_ui_digest") == candidate_digest
+            and "upstream_ui" in saved
+        )
         evaluated = evaluate_installation_update_status(
             installation_id=inst_id_str,
             plugin_id=plugin_id,
@@ -3680,8 +3797,8 @@ async def _build_installation_update_evaluations(
             ),
             upstream_asset_manifest_sha256=saved.get("upstream_asset_manifest_sha256"),
             installed_ui=inst.manifest.ui,
-            upstream_ui=saved.get("upstream_ui"),
-            upstream_ui_unverified=bool(saved.get("upstream_ui_unverified", False)),
+            upstream_ui=saved.get("upstream_ui") if ui_verified else None,
+            upstream_ui_unverified=bool(candidate_digest and not ui_verified),
             security_profile=security_profile,
             is_ssh_managed=is_ssh_managed,
             has_remote_ssh_auth=False,
@@ -3894,6 +4011,47 @@ async def update_plugin_installation_update_policy(
     return items[0]
 
 
+def _require_candidate_approval(
+    apply_in: PluginUpdateApplyIn,
+    *,
+    compatible: bool,
+    incompatibility_reason: str | None,
+    reconfirmation_reasons: list[str] | tuple[str, ...],
+    ui_diff: PluginUiApprovalDiffOut | dict[str, Any] | None,
+    checked_candidate: bool,
+) -> None:
+    detail: dict[str, Any]
+    if not compatible and not apply_in.allow_incompatible:
+        detail = {
+            "error_code": "plugin_update_incompatible",
+            "message": incompatibility_reason
+            or "候选版本存在不兼容变更，需显式确认后方可升级。",
+        }
+    elif reconfirmation_reasons and not apply_in.confirm_permission_expansion:
+        detail = {
+            "error_code": "plugin_update_permission_reconfirm_required",
+            "message": "候选版本扩大了权限或来源范围，请确认后再升级："
+            + "；".join(reconfirmation_reasons),
+        }
+    else:
+        if (
+            checked_candidate
+            and isinstance(ui_diff, PluginUiApprovalDiffOut)
+            and ui_diff.permissions_expanded
+            and not apply_in.checked_at
+        ):
+            raise HTTPException(409, "请重新检查并确认该候选制品的 UI 权限。")
+        return
+
+    if ui_diff is not None:
+        detail["ui_approval_diff"] = (
+            ui_diff.model_dump(mode="json")
+            if isinstance(ui_diff, PluginUiApprovalDiffOut)
+            else ui_diff
+        )
+    raise HTTPException(422, detail)
+
+
 async def enqueue_plugin_installation_update_job(
     db: AsyncSession,
     *,
@@ -3910,6 +4068,7 @@ async def enqueue_plugin_installation_update_job(
     )
     from app.services.plugin_update_service import (
         PluginUpdateStateStore,
+        evaluate_installation_update_status,
         find_installation_update_jobs,
     )
 
@@ -3968,7 +4127,9 @@ async def enqueue_plugin_installation_update_job(
             },
         )
     if trigger == "scheduled" and (
-        not ev.can_auto_execute or ev.last_checked_at != expected_check_at
+        has_manual_uv_source
+        or not ev.can_auto_execute
+        or ev.last_checked_at != expected_check_at
     ):
         raise HTTPException(
             status_code=422,
@@ -3978,23 +4139,14 @@ async def enqueue_plugin_installation_update_job(
             },
         )
 
-    if not ev.compatible and not apply_in.allow_incompatible:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_incompatible",
-                "message": ev.incompatibility_reason
-                or "候选版本存在不兼容变更，需显式确认后方可升级。",
-            },
-        )
-    if ev.requires_reconfirmation and not apply_in.confirm_permission_expansion:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error_code": "plugin_update_permission_reconfirm_required",
-                "message": "候选版本扩大了权限或来源范围，请确认后再升级："
-                + "；".join(ev.reconfirmation_reasons),
-            },
+    if not has_manual_uv_source:
+        _require_candidate_approval(
+            apply_in,
+            compatible=ev.compatible,
+            incompatibility_reason=ev.incompatibility_reason,
+            reconfirmation_reasons=ev.reconfirmation_reasons,
+            ui_diff=ev.ui_approval_diff,
+            checked_candidate=True,
         )
     security_profile = get_inference_security_profile()
     if security_profile == "strict" and not apply_in.confirm_strict_approval:
@@ -4237,29 +4389,69 @@ async def enqueue_plugin_installation_update_job(
         if ssh_target is not None:
             payload["runtime_mode"] = ssh_target.get("runtime_mode")
 
-    if apply_in.candidate_git_source:
-        pinned = apply_in.candidate_git_source
+    if has_manual_uv_source:
         snapshot = await _inspect_source(
             InspectPluginSourceIn(
                 expected_deployment=owner_node["deployment"],
                 expected_runner_id=owner_node["runner_id"],
                 remote_node_id=payload.get("remote_node_id"),
                 device=inst.manifest.resource.device,
-                git_source=InspectGitSourceIn(**pinned.model_dump()),
+                git_source=InspectGitSourceIn(**candidate_git.model_dump())
+                if candidate_git
+                else None,
+                local_source=LocalPluginLocationIn(path=candidate_local.path)
+                if candidate_local
+                else None,
+                offline_bundle=bool(
+                    candidate_local and candidate_local.offline_bundle_sha256
+                ),
             ),
             db,
             requested_by_id=str(actor.id),
             role=actor.role,
         )
         if (
-            snapshot.git_source != pinned
+            snapshot.git_source != candidate_git
+            or snapshot.local_source != candidate_local
             or snapshot.plugin_id != inst.manifest.plugin_id
         ):
             raise HTTPException(422, "候选源码的提交或插件标识与请求不一致。")
-        cand_expected_identity["expected_source_tree_sha256"] = (
-            snapshot.source_tree_sha256
+        approval = evaluate_installation_update_status(
+            installation_id=inst_id_str,
+            plugin_id=inst.manifest.plugin_id,
+            execution_mode=inst.execution_mode,
+            policy=ev.policy,
+            installed_version=inst.manifest.version,
+            installed_artifact=inst.manifest.artifact,
+            installed_source_tree_sha256=ev.installed_source_tree_sha256,
+            installed_permissions=inst.manifest.capabilities,
+            installed_source_tier=inst.source_tier,
+            installed_models=[model.id for model in inst.manifest.models],
+            installed_asset_manifest_sha256=inst.manifest.asset_manifest_sha256,
+            installed_ui=inst.manifest.ui,
+            upstream_version=snapshot.version,
+            upstream_source_tree_sha256=snapshot.source_tree_sha256,
+            upstream_permissions=snapshot.permissions,
+            upstream_source_tier="third_party",
+            upstream_models=snapshot.models,
+            upstream_asset_manifest_sha256=snapshot.asset_manifest_sha256,
+            upstream_ui=snapshot.ui,
+            upstream_ui_unverified="ui" not in snapshot.model_fields_set,
+            security_profile=security_profile,
         )
-        cand_expected_identity["expected_lockfile_sha256"] = snapshot.lockfile_sha256
+        _require_candidate_approval(
+            apply_in,
+            compatible=approval.compatible,
+            incompatibility_reason=approval.incompatibility_reason,
+            reconfirmation_reasons=approval.reconfirmation_reasons,
+            ui_diff=approval.ui_approval_diff,
+            checked_candidate=False,
+        )
+        cand_expected_identity.update(
+            expected_source_tree_sha256=snapshot.source_tree_sha256,
+            expected_lockfile_sha256=snapshot.lockfile_sha256,
+        )
+        payload["candidate_version"] = snapshot.version
 
     try:
         job = store.reserve(

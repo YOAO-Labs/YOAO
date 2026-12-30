@@ -391,7 +391,7 @@ class _AnnotationMutationSqlAdapter(AnnotationMutationPort):
                     status_code=200,
                     items=change_items,
                 )
-        await self._db.commit()
+        await self._db.flush()
         self._db.expire(annotation)
         await get_core_row(self._db, annotation_row, command.annotation_id)
         return await self._annotations.serialize_annotation_out(annotation)

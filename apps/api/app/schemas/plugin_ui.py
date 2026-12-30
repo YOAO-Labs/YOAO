@@ -19,6 +19,7 @@ from yoao.contracts.plugin.ui import (
     ProposalBundleV1,
     validate_plugin_ui_identifier,
 )
+from app.schemas.ai_mask import AiMaskAcceptRequest
 from app.schemas.annotation import AnnotationOut
 
 
@@ -105,6 +106,9 @@ class PluginUiProposalInvokeRequest(BaseModel):
     source_revision: StrictStr = Field(min_length=1, max_length=256)
     video_segment_id: UUID | None = None
     frame_index: StrictInt | None = Field(default=None, ge=0)
+    native_mask_receipt: StrictStr | None = Field(
+        default=None, min_length=16, max_length=4096
+    )
     selected_annotation_id: UUID | None = None
     selected_annotation_version: StrictInt | None = Field(default=None, ge=1)
     input: dict[str, Any] = Field(default_factory=dict)
@@ -148,6 +152,7 @@ class PluginUiProposalCommitRequest(BaseModel):
     )
     proposal_token: StrictStr = Field(min_length=16, max_length=4096)
     proposal: ProposalBundleV1
+    native_mask: AiMaskAcceptRequest | None = None
     selected_candidate_ids: list[StrictStr] | None = Field(
         default=None, min_length=1, max_length=PLUGIN_UI_PROPOSAL_MAX_CANDIDATES
     )

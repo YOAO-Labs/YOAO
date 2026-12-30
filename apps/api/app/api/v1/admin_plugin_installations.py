@@ -38,6 +38,7 @@ from yoao.contracts.inference.plugin import (
     PluginQuiesceResponse,
     PreparePluginInstallation,
     RegisterDirectPluginRequest,
+    plugin_is_update_candidate,
 )
 from yoao.contracts.inference.plugin_assets import (
     PluginAssetApprovalState,
@@ -53,6 +54,7 @@ from app.deps import (
     require_plugin_deployer_auth,
     require_roles,
 )
+from app.services import plugin_cutover
 from app.services.plugin_deploy_operations import (
     PluginDeployJobStore,
     launch_identity_snapshot,
@@ -524,8 +526,34 @@ async def prepare(
             db, matched_icon_url
         ):
             data = data.model_copy(update={"icon_url": matched_icon_url})
+    candidate = None
+    if data.update_job_id is not None:
+        from app.api.v1.admin_plugin_deployments import _assert_runner_node_binding
+
+        store = PluginDeployJobStore(plugin_deploy_operations_directory())
+        job = plugin_cutover.update_job(store, data.update_job_id)
+        if job is None or job["status"] != "running":
+            raise _conflict()
+        await _assert_runner_node_binding(request, db, job["deployment"])
+        previous = await _installation(
+            db, UUID(job["payload"]["installation_id"]), request
+        )
+        if previous.installation.status not in {"active", "disabled"}:
+            raise _conflict()
+        candidate = plugin_cutover.CutoverIdentity(
+            job_id=data.update_job_id,
+            previous_installation_id=previous.installation.installation_id,
+            candidate_installation_id=data.installation_id,
+        )
+        if not await plugin_cutover.lock_identity(db, candidate):
+            raise _conflict()
+
     try:
         result = await InferenceTopologyData(db).prepare_plugin_installation(data)
+        if candidate is not None and not await candidate.change_candidate(
+            db, "reserve", result.installation.revision
+        ):
+            raise _conflict()
     except ValueError:
         raise _conflict() from None
     await _audit(db, admin, request, "prepared", result)
@@ -1184,12 +1212,18 @@ async def activate(
             )
     except ValueError:
         raise _conflict() from None
-    if data.recovery_mode:
-        await _restore_pool_snapshot_after_recovery(
-            topology, result.registry_id, recovery_pool_snapshot
-        )
-    else:
-        await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
+    registry = await topology.registry_facts(result.registry_id)
+    if registry is None:
+        raise _conflict()
+    if not plugin_is_update_candidate(registry.extra_params):
+        if data.recovery_mode:
+            await _restore_pool_snapshot_after_recovery(
+                topology, result.registry_id, recovery_pool_snapshot
+            )
+        else:
+            await _enable_singleton_pool_for_active_plugin(
+                db, topology, result.registry_id
+            )
     await _audit(
         db,
         admin,

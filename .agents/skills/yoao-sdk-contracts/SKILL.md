@@ -5,7 +5,7 @@ description: Change or verify the YOAO Python SDK, CLI, TUI, portable Python con
 
 # Python SDK contracts
 
-Work in `packages/python-sdk/` using its local test environment. The `yoao-sdk` distribution ships the client and five importable contracts under `src/` (`yoao_task_contract`, `yoao_lifecycle_contract`, `yoao_inference_contract`, `yoao_protocol_v2`, `yoao_training_contract` with the `training_contract` compatibility alias). For wire changes, check the corresponding `tests/contracts/` suite and the API, inference or training process using it. The external `yoao-plugin-sdk` wheel is a separate pinned test dependency.
+Work in `packages/python-sdk/` using its local test environment. The `yoao-sdk` distribution ships the client and the contracts in `contracts/`, imported as `yoao.contracts.{task,lifecycle,inference,protocol_v2,training,plugin}`. For wire changes, check the corresponding `tests/contracts/` suite and the API, inference or training process using it. The external `yoao-plugin-sdk` wheel is a separate pinned test dependency.
 
 ## REST and discovery
 

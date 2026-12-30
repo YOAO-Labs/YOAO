@@ -171,7 +171,7 @@ def _schema_scope_expanded(
 
 def compute_plugin_ui_approval_diff(
     installed_ui: PluginUiManifestV1 | Mapping[str, Any] | None,
-    candidate_ui: PluginUiManifestV1 | Mapping[str, Any] | None,
+    candidate_ui: Any,
     *,
     installed_artifact_digest: str | None = None,
     candidate_artifact_digest: str | None = None,
@@ -227,7 +227,7 @@ def compute_plugin_ui_approval_diff(
             + ", ".join(compat.missing_capabilities or compat.errors)
         )
 
-    if cand_model is not None or candidate_ui is None:
+    if compat.compatible:
         for pid in sorted(set(cand_panels) - set(inst_panels)):
             p = cand_panels[pid]
             panels_added.append(

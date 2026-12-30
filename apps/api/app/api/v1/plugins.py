@@ -49,7 +49,6 @@ from app.services.plugin_catalog_sync import (
     PluginCatalogSyncError,
     RemotePluginCatalogResponse,
     RemotePluginCatalogSyncResponse,
-    get_cached_official_plugin_catalog,
     plugin_catalog_cache_directory,
     sync_official_plugin_catalog,
 )
@@ -58,7 +57,6 @@ from app.services.plugin_icon_store import (
     PLUGIN_ICON_CSP,
     PLUGIN_ICON_NOSNIFF,
     PluginIconStore,
-    migrate_official_catalog_snapshot_icons,
 )
 from app.services.plugin_egress_settings import (
     get_inference_security_profile,
@@ -1210,10 +1208,9 @@ async def get_official_plugin_catalog(
     _user: IdentityActorFacts = Depends(get_current_user),
 ) -> RemotePluginCatalogResponse:
     """Return cached official remote plugin catalog snapshot."""
-    if hasattr(db, "execute"):
-        store = PluginCatalogCacheStore(plugin_catalog_cache_directory())
-        await migrate_official_catalog_snapshot_icons(db, store.snapshot_path)
-    return get_cached_official_plugin_catalog()
+    return await PluginCatalogCacheStore(
+        plugin_catalog_cache_directory()
+    ).read_with_icon_migration(db)
 
 
 @router.get(

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import uuid
 
+import httpx
 import pytest
+
+from yoao.contracts.inference import backend_control_client
 
 from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
@@ -15,6 +18,10 @@ from yoao.contracts.inference.backend_control import (
     backend_control_request_bytes,
     decode_backend_control_reply,
     decode_backend_control_request,
+)
+from yoao.contracts.inference.backend_control_client import (
+    BackendControlHttpClient,
+    BackendControlUnavailable,
 )
 
 
@@ -62,3 +69,62 @@ def test_control_request_rejects_duplicate_or_nonfinite_json(defect):
         raw = raw.replace(b'"timeout_seconds":2', b'"timeout_seconds":NaN')
     with pytest.raises(ValueError):
         decode_backend_control_request(raw)
+
+
+@pytest.mark.asyncio
+async def test_control_pool_never_replays_owner_cookies_or_previous_credentials(
+    monkeypatch,
+):
+    received = []
+
+    async def handle(request):
+        received.append(
+            (request.headers["authorization"], request.headers.get("cookie"))
+        )
+        typed = decode_backend_control_request(await request.aread())
+        reply = BackendControlReply(
+            schema=BACKEND_CONTROL_PROTOCOL,
+            request_id=typed.request_id,
+            result={"ok": True},
+        )
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json", "set-cookie": "session=old"},
+            stream=httpx.ByteStream(backend_control_reply_bytes(reply)),
+        )
+
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(handle)
+    )
+    for token in ("first", "second"):
+        client = BackendControlHttpClient("https://inference.example", token)
+        assert (await client.execute(_request())).result == {"ok": True}
+    assert received == [("Bearer first", None), ("Bearer second", None)]
+
+
+@pytest.mark.asyncio
+async def test_control_rejects_oversized_stream_before_reading_the_rest(monkeypatch):
+    class OversizedBody(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            yield b"1234"
+            yield b"5"
+            pytest.fail("continued reading past the reply limit")
+
+        async def aclose(self):
+            self.closed = True
+
+    body = OversizedBody()
+    response = httpx.Response(
+        200, headers={"content-type": "application/json"}, stream=body
+    )
+    monkeypatch.setattr(backend_control_client, "BACKEND_CONTROL_REPLY_MAX_BYTES", 4)
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(lambda _: response)
+    )
+    with pytest.raises(BackendControlUnavailable):
+        await BackendControlHttpClient("https://inference.example", "token").execute(
+            _request()
+        )
+    assert body.closed

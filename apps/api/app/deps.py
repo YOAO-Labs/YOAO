@@ -148,11 +148,15 @@ def get_video_tracker_job_dispatcher() -> VideoTrackerJobDispatcher:
     return CeleryVideoTrackerJobDispatcher()
 
 
+async def request_identity_gateway() -> IdentityGateway:
+    return get_identity_gateway()
+
+
 async def get_current_principal(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
-    identity: IdentityGateway = Depends(get_identity_gateway),
+    identity: IdentityGateway = Depends(request_identity_gateway),
 ) -> Principal:
     assert_local_request_origin_and_host(request)
     exc = HTTPException(
@@ -184,7 +188,7 @@ async def get_current_user(
     request: Request,
     principal: Principal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
-    identity: IdentityGateway = Depends(get_identity_gateway),
+    identity: IdentityGateway = Depends(request_identity_gateway),
 ) -> IdentityActorFacts:
     try:
         actor = await identity.actor_context(principal, db=db)
@@ -235,7 +239,7 @@ async def require_plugin_deployer_auth(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme_optional),
     db: AsyncSession = Depends(get_db),
-    identity: IdentityGateway = Depends(get_identity_gateway),
+    identity: IdentityGateway = Depends(request_identity_gateway),
 ) -> IdentityActorFacts:
     token = credentials.credentials if credentials is not None else ""
     if token.startswith("yoao_cap_"):

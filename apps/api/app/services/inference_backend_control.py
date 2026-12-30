@@ -694,15 +694,17 @@ class BackendControlService:
         )
 
 
+class _RequestOnlyClient:
+    async def execute(self, request):
+        from app.services.inference_control_context import backend_control_http_client
+
+        return await backend_control_http_client().execute(request)
+
+
 def backend_control_service(db: AsyncSession) -> BackendControlService:
     from app.services.inference_control_context import (
-        backend_control_http_client,
         backend_control_operation_context_factory,
     )
-
-    class _RequestOnlyClient:
-        async def execute(self, request):
-            return await backend_control_http_client().execute(request)
 
     return BackendControlService(
         db,

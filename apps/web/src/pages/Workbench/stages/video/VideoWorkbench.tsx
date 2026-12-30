@@ -1,3 +1,4 @@
+import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import type { VideoTrackContextBarProps } from "../../stage/VideoTrackContextBar";
 import {
@@ -120,6 +121,7 @@ export interface VideoWorkbenchProps {
     points: [number, number][],
   ) => void;
   onSamPrompt?: (prompt: VideoSamPrompt) => void;
+  pluginCandidates?: readonly ProposalCandidateItemV1[];
   samCandidates?: VideoSamCandidateShape[];
   samMaskRecords?: readonly RasterMaskRenderRecord<"interactive">[];
   onSelectSamMaskCandidate?: (candidateId: string) => void;
@@ -220,6 +222,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       onCreatePoints,
       onCreateKeypoints,
       onSamPrompt,
+      pluginCandidates,
       samCandidates,
       samMaskRecords,
       onSelectSamMaskCandidate,
@@ -375,6 +378,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           onCreate={onCreate}
           onCreatePointsTrack={onCreatePointsTrack}
           onSamPrompt={onSamPrompt}
+          pluginCandidates={pluginCandidates}
           samCandidates={samCandidates}
           samMaskRecords={samMaskRecords}
           onSelectSamMaskCandidate={onSelectSamMaskCandidate}

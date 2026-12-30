@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from functools import lru_cache
 import hashlib
 import json
 import math
@@ -209,12 +208,15 @@ class BackendControlManager:
         self.unregistered_smoke_dispatch = unregistered_smoke_dispatch
         self.stats_data = stats_data
         self.error_factory = error_factory
-        self._plugin_rpc_clients: dict[
+        self._plugin_rpc_transports: dict[
             tuple[asyncio.AbstractEventLoop, str, tuple[str, ...], bool],
-            httpx.AsyncClient,
+            httpx.AsyncBaseTransport,
         ] = {}
+        self._plugin_ui_manifests: dict[str, PluginUiManifestV1] = {}
 
-    def _plugin_rpc_http_client(self, *, is_managed_local: bool) -> httpx.AsyncClient:
+    def _plugin_rpc_transport(
+        self, *, is_managed_local: bool
+    ) -> httpx.AsyncBaseTransport:
         profile = resolve_inference_security_profile(
             getattr(self.options, "plugin_security_profile", None)
         )
@@ -226,34 +228,24 @@ class BackendControlManager:
         )
         loop = asyncio.get_running_loop()
         key = (loop, profile, trusted, is_managed_local)
-        client = self._plugin_rpc_clients.get(key)
-        if client is None or client.is_closed:
-            for stale_key in [k for k in self._plugin_rpc_clients if k[0].is_closed()]:
-                self._plugin_rpc_clients.pop(stale_key, None)
+        transport = self._plugin_rpc_transports.get(key)
+        if transport is None:
             transport = build_pinned_http_transport(
                 security_profile=profile,
                 trusted_internal_networks=trusted,
                 is_managed_local=is_managed_local,
             )
-            client = httpx.AsyncClient(
-                transport=transport,
-                follow_redirects=False,
-                trust_env=False,
-            )
-            self._plugin_rpc_clients[key] = client
-        return client
+            self._plugin_rpc_transports[key] = transport
+        return transport
 
     async def close(self) -> None:
-        clients = list(self._plugin_rpc_clients.values())
-        self._plugin_rpc_clients.clear()
-        for client in clients:
+        transports = list(self._plugin_rpc_transports.values())
+        self._plugin_rpc_transports.clear()
+        for transport in transports:
             try:
-                await client.aclose()
+                await transport.aclose()
             except Exception:
                 pass
-        await self.stats_data.close()
-        for opener in self.endpoint_openers.values():
-            await opener.close()
 
     async def readiness(self) -> bool:
         try:
@@ -339,7 +331,7 @@ class BackendControlManager:
             plugin_ui_installation: _ValidatedPluginUiInstallation | None = None
             if request.operation == "plugin_ui_rpc":
                 plugin_ui_installation = _validate_plugin_ui_rpc_installation(
-                    request, endpoint
+                    request, endpoint, self._plugin_ui_manifests
                 )
             configuration = (
                 _NoAuthConfiguration(endpoint)
@@ -465,7 +457,7 @@ class BackendControlManager:
         transport: BackendTransport,
         installation: _ValidatedPluginUiInstallation | None,
     ) -> dict[str, Any]:
-        if installation is None or installation.ui is None:
+        if installation is None:
             raise BackendTransportError(
                 status_code=403,
                 detail={"reason": "plugin_ui_not_authorized"},
@@ -524,25 +516,24 @@ class BackendControlManager:
                     detail={"reason": "plugin_proposal_missing_revision"},
                 )
         effective_timeout_s = min(timeout_ms, method_spec.timeout_ms) / 1000.0
-        method_schemas = {
-            item.name: item.input_schema for item in installation.ui.rpc_methods
-        }
-        shared_client = self._plugin_rpc_http_client(
-            is_managed_local=installation.execution_mode in {"container", "uv"}
-        )
         raw_bytes, plugin_duration_ms = await transport.plugin_ui_rpc(
             method_name,
             rpc_payload,
             timeout_seconds=effective_timeout_s,
             max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
-            shared_client=shared_client,
+            pinned_transport=self._plugin_rpc_transport(
+                is_managed_local=installation.execution_mode in {"container", "uv"}
+            ),
         )
         if is_read_only_method:
             try:
                 view = parse_plugin_ui_view_bytes(
                     raw_bytes,
                     allowed_methods=panel.methods,
-                    method_schemas=method_schemas,
+                    method_schemas={
+                        item.name: item.input_schema
+                        for item in installation.ui.rpc_methods
+                    },
                     max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
                 )
             except ValueError as exc:
@@ -1081,36 +1072,20 @@ def _require_object(value: object) -> dict[str, Any]:
     return value
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _ValidatedPluginUiInstallation:
-    installation_id: UUID
     execution_mode: str
-    status: str
     revision: int
     ui: PluginUiManifestV1
-
-
-@lru_cache(maxsize=64)
-def _parse_plugin_ui_manifest_cached(ui_json: str) -> PluginUiManifestV1:
-    return PluginUiManifestV1.model_validate_json(ui_json)
-
-
-_VALIDATED_PLUGIN_UI_BY_SHA: dict[
-    tuple[str, UUID, int], _ValidatedPluginUiInstallation
-] = {}
 
 
 def _validate_plugin_ui_rpc_installation(
     request: BackendControlRequest,
     endpoint: BackendEndpointSnapshot,
+    manifests: dict[str, PluginUiManifestV1],
 ) -> _ValidatedPluginUiInstallation:
     body = _require_object(request.body)
     expected_revision = body.get("expected_revision")
-    if type(expected_revision) is int:
-        cache_key = (endpoint.endpoint_sha256, request.registry_id, expected_revision)
-        cached = _VALIDATED_PLUGIN_UI_BY_SHA.get(cache_key)
-        if cached is not None:
-            return cached
     extra = endpoint.extra_params
     plugin = extra.get("plugin") if isinstance(extra, Mapping) else None
     if not isinstance(plugin, Mapping):
@@ -1162,33 +1137,26 @@ def _validate_plugin_ui_rpc_installation(
             status_code=403,
             detail={"reason": "plugin_ui_not_declared"},
         )
-    try:
-        ui_json = json.dumps(
-            raw_ui,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=lambda o: dict(o) if isinstance(o, Mapping) else o,
-        )
-        ui = _parse_plugin_ui_manifest_cached(ui_json)
-    except (TypeError, ValueError) as exc:
-        raise BackendTransportError(
-            status_code=403,
-            detail={"reason": "plugin_ui_not_authorized"},
-        ) from exc
-    validated = _ValidatedPluginUiInstallation(
-        installation_id=inst_id,
-        execution_mode=execution_mode,
-        status=status,
-        revision=revision,
-        ui=ui,
-    )
-    if len(_VALIDATED_PLUGIN_UI_BY_SHA) >= 128:
-        _VALIDATED_PLUGIN_UI_BY_SHA.clear()
-    _VALIDATED_PLUGIN_UI_BY_SHA[(endpoint.endpoint_sha256, inst_id, revision)] = (
-        validated
-    )
-    return validated
+    ui = manifests.get(endpoint.endpoint_sha256)
+    if ui is None:
+        try:
+            ui = PluginUiManifestV1.model_validate_json(
+                json.dumps(
+                    raw_ui,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    default=lambda o: dict(o) if isinstance(o, Mapping) else o,
+                )
+            )
+        except (TypeError, ValueError) as exc:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_ui_not_authorized"},
+            ) from exc
+        if len(manifests) >= 128:
+            del manifests[next(iter(manifests))]
+        manifests[endpoint.endpoint_sha256] = ui
+    return _ValidatedPluginUiInstallation(execution_mode, revision, ui)
 
 
 def _safe_probe_error(error: Exception) -> str:

@@ -14,6 +14,11 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.db.models.user import User
 from app.services.identity_contracts import IdentityGatewayUnavailable
 
+_READ_JWT_PRINCIPAL = text(
+    "SELECT yoao_identity_v1.read_jwt_principal("
+    ":actor_id, :jti, :generation, :expires_at, :for_refresh)"
+)
+
 
 def _json_value(value):
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -69,10 +74,7 @@ class IdentitySessionData:
     ):
         await self.db.flush()
         value = await self._scalar(
-            text(
-                "SELECT yoao_identity_v1.read_jwt_principal("
-                ":actor_id, :jti, :generation, :expires_at, :for_refresh)"
-            ),
+            _READ_JWT_PRINCIPAL,
             {
                 "actor_id": actor_id,
                 "jti": jti,

@@ -41,7 +41,7 @@ infra/grafana/dashboards/
 /apps/api/data/
 
 apps/api/alembic/sql/*.contracts.json
-packages/python-sdk/src/yoao_inference_contract/backend_probe.schema.json
+packages/python-sdk/contracts/inference/backend_probe.schema.json
 docs/adr/archive/
 docs/changelogs/
 docs/plans/archive/

@@ -197,6 +197,7 @@ describe("InferenceUpdateSection", () => {
     fireEvent.click(applyBtn);
     await waitFor(() => {
       expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledWith("inst-1111", {
+        checked_at: "2026-12-18T10:00:00Z",
         cutover_strategy: "drain_and_replace",
         confirm_interruption: true,
         confirm_permission_expansion: true,
@@ -205,6 +206,46 @@ describe("InferenceUpdateSection", () => {
         defer_when_busy: true,
       });
     });
+  });
+
+  it("requires fresh confirmation after checking a different tracked image", async () => {
+    const user = userEvent.setup();
+    const status = buildStatus({
+      requires_reconfirmation: true,
+      reconfirmation_reasons: ["新增面板 inspect"],
+    });
+    const checked = {
+      ...status,
+      last_checked_at: "2026-12-18T11:00:00Z",
+      candidate_artifact: `ghcr.io/yoao-labs/rapidocr@sha256:${"d".repeat(64)}`,
+      reconfirmation_reasons: ["新增面板 proposals"],
+    };
+    vi.mocked(adminPluginDeploymentsApi.getUpdateStatuses).mockResolvedValueOnce({
+      items: [status],
+    });
+    vi.mocked(adminPluginDeploymentsApi.setUpdatePolicy).mockResolvedValueOnce(checked);
+    vi.mocked(adminPluginDeploymentsApi.checkUpstreamUpdates).mockResolvedValueOnce({
+      items: [checked],
+    });
+    vi.mocked(adminPluginDeploymentsApi.applyUpdate).mockResolvedValueOnce(buildJob());
+
+    render(<InferenceUpdateSection installationId="inst-1111" isGpuInstance={false} />);
+    await user.click(await screen.findByRole("checkbox", { name: /新增面板 inspect/ }));
+    expect(screen.getByRole("button", { name: "一键更新" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "保存并检查" }));
+
+    const confirm = await screen.findByRole("checkbox", { name: /新增面板 proposals/ });
+    expect(confirm).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "一键更新" })).toBeDisabled();
+    await user.click(confirm);
+    await user.click(screen.getByRole("button", { name: "一键更新" }));
+    expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledWith(
+      "inst-1111",
+      expect.objectContaining({
+        checked_at: checked.last_checked_at,
+        confirm_permission_expansion: true,
+      }),
+    );
   });
 
   it("updates ssh-managed installations directly without requesting SSH credentials", async () => {
@@ -236,6 +277,7 @@ describe("InferenceUpdateSection", () => {
 
     await waitFor(() => {
       expect(adminPluginDeploymentsApi.applyUpdate).toHaveBeenCalledWith("inst-1111", {
+        checked_at: "2026-12-18T10:00:00Z",
         cutover_strategy: "blue_green",
         confirm_interruption: false,
         confirm_permission_expansion: false,

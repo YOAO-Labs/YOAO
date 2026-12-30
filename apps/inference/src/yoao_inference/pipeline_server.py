@@ -360,9 +360,8 @@ class PipelineHttpServer:
                 if not first_request:
                     self._idle_writers.add(writer)
                     try:
-                        next_line = await asyncio.wait_for(
-                            reader.readline(), timeout=5.0
-                        )
+                        async with asyncio.timeout(5.0):
+                            next_line = await reader.readline()
                     except (asyncio.TimeoutError, ConnectionError, OSError):
                         break
                     finally:
@@ -579,10 +578,11 @@ class PipelineHttpServer:
             if content_type != "application/json":
                 raise _BadRequest()
             try:
-                body = await asyncio.wait_for(
-                    reader.readexactly(content_length),
-                    timeout=None if model_execution else self.read_timeout_seconds,
-                )
+                if model_execution:
+                    body = await reader.readexactly(content_length)
+                else:
+                    async with asyncio.timeout(self.read_timeout_seconds):
+                        body = await reader.readexactly(content_length)
             except (asyncio.TimeoutError, asyncio.IncompleteReadError):
                 raise _BadRequest() from None
         else:

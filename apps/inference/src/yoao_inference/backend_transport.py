@@ -849,9 +849,9 @@ class BackendTransport:
         *,
         timeout_seconds: float,
         max_bytes: int = PLUGIN_UI_MAX_PAYLOAD_BYTES,
-        shared_client: httpx.AsyncClient | None = None,
+        pinned_transport: httpx.AsyncBaseTransport,
     ) -> tuple[bytes, float]:
-        """Execute a bounded read-only POST /plugin-rpc/{method} call with instance auth."""
+        """Send a bounded, authenticated RPC without storing plugin cookies."""
         clean_method = validate_plugin_ui_identifier(method, label="method")
         try:
             encoded = json.dumps(
@@ -871,110 +871,33 @@ class BackendTransport:
                 detail={"reason": "plugin_rpc_payload_too_large"},
             )
         headers = self._headers()
-        headers["Content-Type"] = "application/json"
         headers["Accept"] = "application/json"
         headers["Accept-Encoding"] = "identity"
-        target_url = f"{self.base_url}/plugin-rpc/{clean_method}"
         t0 = time.perf_counter()
-        reported_plugin_ms: float | None = None
         try:
-            if shared_client is not None:
-                req = shared_client.build_request(
-                    "POST",
-                    target_url,
-                    content=encoded,
-                    headers=headers,
-                    timeout=httpx.Timeout(timeout_seconds),
+            request = httpx.Request(
+                "POST",
+                f"{self.base_url}/plugin-rpc/{clean_method}",
+                content=encoded,
+                headers=headers,
+            )
+            if self._request_context is None:
+                raise self.error_factory(
+                    status_code=502, detail={"reason": "plugin_rpc_upstream_error"}
                 )
-                if self._request_context is not None:
-                    async with self._request_context(req) as grant:
-                        if grant.headers:
-                            req.headers.update(grant.headers)
-                        resp = await shared_client.send(req, stream=True)
-                else:
-                    resp = await shared_client.send(req, stream=True)
-                try:
-                    if resp.status_code == 413:
-                        raise self.error_factory(
-                            status_code=413,
-                            detail={"reason": "plugin_rpc_payload_too_large"},
+            async with self._request_context(request) as grant:
+                if grant.headers:
+                    request.headers.update(grant.headers)
+                async with asyncio.timeout(timeout_seconds):
+                    response = await pinned_transport.handle_async_request(request)
+                    try:
+                        raw = await self._read_plugin_rpc_body(response, max_bytes)
+                        duration_header = response.headers.get(
+                            "X-YOAO-Plugin-Duration-Ms"
                         )
-                    if resp.status_code != 200:
-                        raise self.error_factory(
-                            status_code=502,
-                            detail={
-                                "reason": "plugin_rpc_upstream_error",
-                                "upstream_status_code": resp.status_code,
-                            },
-                        )
-                    raw_hdr = resp.headers.get("X-YOAO-Plugin-Duration-Ms")
-                    if raw_hdr is not None:
-                        try:
-                            val = float(raw_hdr)
-                            if 0.0 <= val < 60_000.0:
-                                reported_plugin_ms = val
-                        except ValueError:
-                            reported_plugin_ms = None
-                    cl_hdr = resp.headers.get("content-length")
-                    if cl_hdr is not None and cl_hdr.isascii() and cl_hdr.isdigit():
-                        if int(cl_hdr) > max_bytes:
-                            raise self.error_factory(
-                                status_code=502,
-                                detail={"reason": "plugin_rpc_response_too_large"},
-                            )
-                        raw = await resp.aread()
-                        if len(raw) > max_bytes:
-                            raise self.error_factory(
-                                status_code=502,
-                                detail={"reason": "plugin_rpc_response_too_large"},
-                            )
-                    else:
-                        bounded = await bounded_stream_response(
-                            resp,
-                            max_bytes=max_bytes,
-                            reason="plugin_rpc_response_too_large",
-                            error_factory=self.error_factory,
-                        )
-                        raw = bounded.content
-                finally:
-                    await resp.aclose()
-            else:
-                async with self._http_client(timeout=timeout_seconds) as client:
-                    async with client.stream(
-                        "POST",
-                        target_url,
-                        content=encoded,
-                        headers=headers,
-                    ) as resp:
-                        if resp.status_code == 413:
-                            raise self.error_factory(
-                                status_code=413,
-                                detail={"reason": "plugin_rpc_payload_too_large"},
-                            )
-                        if resp.status_code != 200:
-                            raise self.error_factory(
-                                status_code=502,
-                                detail={
-                                    "reason": "plugin_rpc_upstream_error",
-                                    "upstream_status_code": resp.status_code,
-                                },
-                            )
-                        raw_hdr = resp.headers.get("X-YOAO-Plugin-Duration-Ms")
-                        if raw_hdr is not None:
-                            try:
-                                val = float(raw_hdr)
-                                if 0.0 <= val < 60_000.0:
-                                    reported_plugin_ms = val
-                            except ValueError:
-                                reported_plugin_ms = None
-                        bounded = await bounded_stream_response(
-                            resp,
-                            max_bytes=max_bytes,
-                            reason="plugin_rpc_response_too_large",
-                            error_factory=self.error_factory,
-                        )
-                        raw = bounded.content
-        except httpx.TimeoutException as exc:
+                    finally:
+                        await response.aclose()
+        except (TimeoutError, httpx.TimeoutException) as exc:
             raise self.error_factory(
                 status_code=504,
                 detail={"reason": "plugin_rpc_timeout"},
@@ -985,12 +908,6 @@ class BackendTransport:
                 detail={"reason": "plugin_host_denied"},
             ) from exc
         except BackendTransportError as exc:
-            reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
-            if reason == "plugin_rpc_response_too_large":
-                raise self.error_factory(
-                    status_code=502,
-                    detail={"reason": "plugin_rpc_response_too_large"},
-                ) from exc
             if exc.status_code in {413, 502, 504}:
                 raise
             raise self.error_factory(
@@ -1008,12 +925,50 @@ class BackendTransport:
                 detail={"reason": "plugin_rpc_response_too_large"},
             ) from exc
         wall_ms = (time.perf_counter() - t0) * 1000.0
-        duration_ms = (
-            min(reported_plugin_ms, wall_ms)
-            if reported_plugin_ms is not None
-            else wall_ms
-        )
-        return raw, duration_ms
+        if duration_header is not None:
+            try:
+                reported_ms = float(duration_header)
+                if 0.0 <= reported_ms < 60_000.0:
+                    return raw, min(reported_ms, wall_ms)
+            except ValueError:
+                pass
+        return raw, wall_ms
+
+    async def _read_plugin_rpc_body(
+        self, response: httpx.Response, max_bytes: int
+    ) -> bytes:
+        if response.status_code == 413:
+            raise self.error_factory(
+                status_code=413, detail={"reason": "plugin_rpc_payload_too_large"}
+            )
+        if response.status_code != 200:
+            raise self.error_factory(
+                status_code=502,
+                detail={
+                    "reason": "plugin_rpc_upstream_error",
+                    "upstream_status_code": response.status_code,
+                },
+            )
+        declared = response.headers.get("content-length")
+        if declared is not None and declared.isascii() and declared.isdigit():
+            if int(declared) > max_bytes:
+                raise self.error_factory(
+                    status_code=502, detail={"reason": "plugin_rpc_response_too_large"}
+                )
+        if response.headers.get("content-encoding", "identity").lower() != "identity":
+            raise self.error_factory(
+                status_code=502, detail={"reason": "plugin_rpc_upstream_error"}
+            )
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in response.stream:
+            size += len(chunk)
+            if size > max_bytes:
+                raise self.error_factory(
+                    status_code=502, detail={"reason": "plugin_rpc_response_too_large"}
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
 
     async def model_metadata(self) -> dict | None:
         """Read bounded, cached observations without changing backend health."""

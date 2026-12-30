@@ -60,9 +60,26 @@ def matches_sdk_collection(collection: Path, observed: Counter) -> bool:
     return False
 
 
-def main(reports: Path) -> int:
+def main(reports: Path, plugin_sdk_wheel: Path | None) -> int:
     reports = reports.resolve()
     reports.mkdir(parents=True, exist_ok=False)
+    plugin_requirement = "yoao-plugin-sdk[inference-runtime]"
+    omitted = ()
+    if plugin_sdk_wheel is not None:
+        plugin_sdk_wheel = plugin_sdk_wheel.resolve(strict=True)
+        if (
+            not plugin_sdk_wheel.is_file()
+            or not plugin_sdk_wheel.name.startswith("yoao_plugin_sdk-")
+            or plugin_sdk_wheel.suffix != ".whl"
+        ):
+            raise ValueError("Expected a yoao_plugin_sdk wheel")
+        plugin_requirement = f"{plugin_sdk_wheel}[inference-runtime]"
+        omitted = ("--no-emit-package", "yoao-plugin-sdk")
+        with plugin_sdk_wheel.open("rb") as blob:
+            digest = hashlib.file_digest(blob, "sha256").hexdigest()
+        (reports / "plugin-sdk.sha256").write_text(
+            f"{digest}  {plugin_sdk_wheel.name}\n", encoding="utf-8"
+        )
     with tempfile.TemporaryDirectory(prefix="yoao-sdk-tests-") as temporary:
         work = Path(temporary).resolve()
         if work.is_relative_to(ROOT):
@@ -75,7 +92,16 @@ def main(reports: Path) -> int:
         def run(*args, cwd=work):
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
-        run("uv", "build", "--python", sys.executable, "--out-dir", dist, SDK)
+        run(
+            "uv",
+            "build",
+            "--no-sources",
+            "--python",
+            sys.executable,
+            "--out-dir",
+            dist,
+            SDK,
+        )
         with (reports / "distributions.sha256").open("w") as sums:
             for artifact in sorted((*dist.glob("*.whl"), *dist.glob("*.tar.gz"))):
                 with artifact.open("rb") as blob:
@@ -93,6 +119,7 @@ def main(reports: Path) -> int:
             "--all-extras",
             "--group",
             "plugin-tests",
+            *omitted,
             "--no-emit-local",
             "--no-hashes",
             "--output-file",
@@ -119,7 +146,8 @@ import json, subprocess, sys
 from importlib.resources import files
 from pathlib import Path
 from yoao import describe_operation
-import yoao.contracts.task, yoao.contracts.lifecycle, yoao.contracts.plugin, yoao.contracts.training, yoao.contracts.training.assets, yoao.contracts.inference, yoao.contracts.protocol_v2
+import yoao.contracts.task, yoao.contracts.lifecycle, yoao.contracts.plugin, yoao.contracts.training, yoao.contracts.training.assets, yoao.contracts.inference
+assert files('yoao.contracts').joinpath('protocol_v2', '__init__.py').is_file()
 assert yoao.contracts.plugin.PluginUiViewV1 is not None
 assert describe_operation('training_runs.create')['name'] == 'POST /api/v1/projects/{project_id}/training-runs'
 assert files('yoao').joinpath('AGENT_GUIDE.md').is_file()
@@ -133,16 +161,14 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             "--reinstall-package",
             "yoao-sdk",
             f"{sdk_wheel}[test,plugins,protocol]",
-        )
-        run(
-            *install,
-            "yoao-plugin-sdk[inference-runtime]",
+            plugin_requirement,
         )
         run("uv", "pip", "check", "--python", python)
         run(
             python,
             "-I",
             "-c",
+            "import yoao.contracts.protocol_v2; "
             "from yoao_plugin_sdk.inference.runtime.plugin_service import install_plugin_boundary; "
             "from yoao.contracts.inference.plugin import parse_inference_manifest",
         )
@@ -201,4 +227,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "reports", type=Path, help="new directory for per-suite JUnit reports"
     )
-    raise SystemExit(main(parser.parse_args().reports))
+    parser.add_argument(
+        "--plugin-sdk-wheel",
+        type=Path,
+        help="matched Plugin-SDK candidate wheel instead of the published plugin-tests pin",
+    )
+    args = parser.parse_args()
+    raise SystemExit(main(args.reports, args.plugin_sdk_wheel))

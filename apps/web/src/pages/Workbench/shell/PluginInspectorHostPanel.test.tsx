@@ -187,6 +187,52 @@ describe("PluginInspectorHostPanel", () => {
     expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("submits the chosen proposal count and resets defaults on a new session", () => {
+    const requestProposal = vi.fn();
+    const panel = makePanel("install", "inspect", "Inspector", {
+      proposal_methods: ["candidates"],
+      rpc_methods: [
+        {
+          name: "candidates",
+          description: "生成候选",
+          read_only: false,
+          output_kind: "proposal_bundle",
+          timeout_ms: 5000,
+          view_protocol: "yoao-ui-view/v1",
+          input_schema: {
+            type: "object",
+            properties: {
+              count: {
+                title: "候选数量",
+                type: "integer",
+                minimum: 1,
+                maximum: 500,
+                default: 2,
+              },
+            },
+          },
+        },
+      ],
+    });
+    const view = (sessionKey: string) => (
+      <PluginInspectorHostPanel
+        bridge={makeBridge({
+          sessionKey,
+          availablePanels: [panel],
+          activePanel: panel,
+          canPropose: true,
+          requestProposal,
+        })}
+      />
+    );
+    const { rerender } = render(view("image"));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "生成候选" }));
+    expect(requestProposal).toHaveBeenCalledWith("candidates", { count: 500 });
+    rerender(view("video"));
+    expect(screen.getByRole("slider")).toHaveValue("2");
+  });
+
   it("renders host-owned proposal controls only when canPropose=true and confirms attribute diff or candidates", () => {
     const requestProposal = vi.fn().mockResolvedValue(undefined);
     const confirmProposal = vi.fn().mockResolvedValue(undefined);

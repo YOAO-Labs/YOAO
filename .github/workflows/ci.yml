@@ -694,14 +694,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        id: plugin-sdk-candidate
+        with:
+          repository: YOAO-Labs/Plugin-SDK
+          ref: 94f83c8f0c2294b38ec0badcfc849b3d598e769b
+          path: third-party/Plugin-SDK
+          persist-credentials: false
+      - name: Explain unavailable Plugin-SDK candidate
+        if: ${{ failure() && steps.plugin-sdk-candidate.outcome == 'failure' }}
+        run: |
+          echo "::error::The pinned Plugin-SDK candidate could not be checked out. Make that exact commit available in YOAO-Labs/Plugin-SDK for CI, or build its wheel locally and pass --plugin-sdk-wheel to scripts/ci/test-sdk-distributions.py."
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install uv
-        run: pip install uv
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - name: Build pinned Plugin-SDK candidate
+        run: uv build --no-sources --wheel --out-dir "$RUNNER_TEMP/plugin-sdk-wheel" third-party/Plugin-SDK/packages/python
       - name: Test repository contracts and installed SDK distributions
         id: sdk-tests
-        run: python scripts/ci/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports"
+        run: |
+          wheels=("$RUNNER_TEMP"/plugin-sdk-wheel/yoao_plugin_sdk-*.whl)
+          test "${#wheels[@]}" -eq 1
+          test -f "${wheels[0]}"
+          python scripts/ci/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports" --plugin-sdk-wheel "${wheels[0]}"
       - name: Upload SDK results
         if: ${{ !cancelled() && steps.sdk-tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4

@@ -338,6 +338,7 @@ async def accept_ai_mask_candidate(
     request,
     expected_version: int | None,
     access: Any = None,
+    proposal_attributes: dict[str, Any] | None = None,
 ) -> AiMaskAcceptResponse:
     request_digest = ai_mask_accept_request_digest(data)
     candidate = data.candidate.candidate
@@ -654,6 +655,7 @@ async def accept_ai_mask_candidate(
             tool_unit_id="region",
             class_name=data.class_name,
             geometry=annotation_geometry,
+            attributes=proposal_attributes,
             confidence=score,
             parent_prediction_id=prediction.id,
             video_segment_id=data.video_segment_id,
@@ -751,18 +753,19 @@ async def accept_ai_mask_candidate(
     )
     from app.services import acceptance_history
 
-    await acceptance_history.record(
-        db,
-        task,
-        current_user.id,
-        key=data.idempotency_key,
-        request_digest=request_digest,
-        prediction_id=prediction.id,
-        annotations=[annotation],
-        video_segment_id=data.video_segment_id,
-        response={},
-        before=before_history,
-    )
+    if proposal_attributes is None:
+        await acceptance_history.record(
+            db,
+            task,
+            current_user.id,
+            key=data.idempotency_key,
+            request_digest=request_digest,
+            prediction_id=prediction.id,
+            annotations=[annotation],
+            video_segment_id=data.video_segment_id,
+            response={},
+            before=before_history,
+        )
     try:
         await ai_mask_accept_command(
             db,

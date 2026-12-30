@@ -8,6 +8,8 @@
 !packages/python-sdk/MANIFEST.in
 !packages/python-sdk/src/
 !packages/python-sdk/src/**
+!packages/python-sdk/contracts/
+!packages/python-sdk/contracts/**
 !apps/training-executor/
 !apps/training-executor/requirements.lock
 !apps/training-executor/training_executor/

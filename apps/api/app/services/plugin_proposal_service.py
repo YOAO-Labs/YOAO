@@ -13,7 +13,7 @@ from typing import Any
 import uuid
 
 from fastapi import HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.annotation_mutation import (
@@ -23,7 +23,6 @@ from app.application.annotation_mutation import (
 from app.config import settings
 from app.core.edition_guard import parse_optional_task_lock_token
 from app.db.models.annotation import Annotation
-from app.db.models.prediction import Prediction
 from app.db.models.project import Project
 from app.db.models.task import Task
 from app.schemas.annotation import AnnotationOut, AnnotationUpdate
@@ -51,12 +50,19 @@ from yoao.contracts.inference.backend_control_client import BackendControlUnavai
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.labeling_core_read_relations import (
     annotation_row,
+    lock_annotation_rows_for_core_read,
     lock_task_for_core_read,
 )
+from app.services.plugin_annotation_schema import ProposalTools, plugin_label_schema
+from app.services.project_access import lock_current_project_access
+from app.services.dataset_source_access import key_authority
+from app.services.video_tracks import resolve_track_at_frame
+from app.services.ai_mask_receipt import AiMaskReceiptError, verify_ai_mask_receipt
+from app.services.annotation_evidence import record_annotation_actor
+from app.services.labeling_annotation_statistics import update_annotation_statistics
 from app.services.plugin_rpc_proxy import (
     _annotation_frame_index_from_geom,
     _derive_task_context,
-    _extract_label_schema_from_config,
     _load_rpc_installation_state,
     _map_inference_rpc_error,
     _validate_video_scope,
@@ -68,7 +74,6 @@ from app.services.task_lock import (
 )
 from app.services.video_collaboration import assert_video_annotation_write_scope
 from yoao.contracts.plugin.ui import (
-    FORBIDDEN_ATTRIBUTE_PATCH_KEYS,
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
     PLUGIN_UI_PROPOSAL_PROTOCOL,
     ProposalBundlePatchSelectedAttributesV1,
@@ -83,7 +88,6 @@ from yoao.contracts.plugin.ui import (
 )
 
 PROPOSAL_TOKEN_TTL_SECONDS = 900
-PLUGIN_PROPOSAL_PREDICTION_SOURCE = "plugin_proposal"
 
 
 def _canonical_digest(value: Any) -> str:
@@ -121,7 +125,7 @@ def sign_proposal_token(claims: Mapping[str, Any]) -> str:
 
 def verify_proposal_token(token: str) -> dict[str, Any]:
     parts = token.split(".")
-    if len(parts) != 3 or parts[0] != "v1":
+    if not token.isascii() or len(parts) != 3 or parts[0] != "v1":
         raise HTTPException(
             status_code=403,
             detail={
@@ -162,7 +166,7 @@ def verify_proposal_token(token: str) -> dict[str, Any]:
             },
         )
     exp = claims.get("exp")
-    if type(exp) is not int or exp < int(time.time()):
+    if type(exp) is not int or exp <= int(time.time()):
         raise HTTPException(
             status_code=409,
             detail={
@@ -173,136 +177,16 @@ def verify_proposal_token(token: str) -> dict[str, Any]:
     return claims
 
 
-def _label_attribute_specs(label_config: Any) -> dict[str, dict[str, dict[str, Any]]]:
-    labels_by_name: dict[str, dict[str, dict[str, Any]]] = {}
-    if not isinstance(label_config, Mapping):
-        return labels_by_name
-    raw_labels = label_config.get("labels")
-    if not isinstance(raw_labels, list):
-        return labels_by_name
-    for item in raw_labels:
-        if not isinstance(item, Mapping):
-            continue
-        name = str(item.get("name") or "").strip()
-        if not name:
-            continue
-        attrs_map: dict[str, dict[str, Any]] = {}
-        raw_attrs = item.get("attributes")
-        if isinstance(raw_attrs, list):
-            for attr in raw_attrs:
-                if not isinstance(attr, Mapping):
-                    continue
-                aname = str(attr.get("name") or "").strip()
-                if aname:
-                    attrs_map[aname] = dict(attr)
-        labels_by_name[name] = attrs_map
-    return labels_by_name
-
-
-def _validate_editable_attributes_for_label(
-    label_config: Any,
-    *,
-    class_name: str,
-    attributes: Mapping[str, Any],
-    require_declared_label: bool = True,
-) -> dict[str, Any]:
-    label_specs = _label_attribute_specs(label_config)
-    if require_declared_label and label_specs and class_name not in label_specs:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "reason": "proposal_unknown_label",
-                "message": f"类别 {class_name!r} 未在项目标签配置中声明。",
-            },
-        )
-    attr_specs = label_specs.get(class_name, {})
-    cleaned: dict[str, Any] = {}
-    for key, value in attributes.items():
-        if key in FORBIDDEN_ATTRIBUTE_PATCH_KEYS or key.startswith("_"):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "reason": "proposal_forbidden_attribute",
-                    "message": f"属性 {key!r} 属于受保护字段，不允许通过提案修改。",
-                },
-            )
-        spec = attr_specs.get(key)
-        if spec is None:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "reason": "proposal_undeclared_attribute",
-                    "message": f"属性 {key!r} 未在类别 {class_name!r} 的可编辑属性配置中声明。",
-                },
-            )
-        if spec.get("read_only") is True or spec.get("readOnly") is True:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "reason": "proposal_readonly_attribute",
-                    "message": f"属性 {key!r} 为只读字段，不允许修改。",
-                },
-            )
-        attr_type = str(spec.get("type") or "text")
-        options = spec.get("options") if isinstance(spec.get("options"), list) else []
-        if attr_type in {"select", "radio"} and options:
-            if not isinstance(value, str) or value not in options:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_invalid_attribute_value",
-                        "message": f"属性 {key!r} 的取值不在允许选项内。",
-                    },
-                )
-        elif attr_type == "multiselect" and options:
-            if not isinstance(value, list) or any(
-                not isinstance(v, str) or v not in options for v in value
-            ):
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_invalid_attribute_value",
-                        "message": f"多选属性 {key!r} 包含非法选项。",
-                    },
-                )
-        elif attr_type == "boolean":
-            if type(value) is not bool:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_invalid_attribute_value",
-                        "message": f"属性 {key!r} 必须为布尔值。",
-                    },
-                )
-        elif attr_type == "number":
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_invalid_attribute_value",
-                        "message": f"属性 {key!r} 必须为数值。",
-                    },
-                )
-        elif attr_type == "text":
-            if not isinstance(value, str):
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_invalid_attribute_value",
-                        "message": f"属性 {key!r} 必须为文本。",
-                    },
-                )
-        cleaned[key] = value
-    return cleaned
-
-
 def _validate_proposal_bundle_against_task(
     bundle: ProposalBundleV1,
     *,
     project: Project,
     task: Task,
     selected_annotation: Annotation | None,
+    frame_index: int | None = None,
+    native_ref: ProposalCandidateNativeMaskRefV1 | None = None,
 ) -> None:
+    tools = ProposalTools(project)
     if isinstance(bundle, ProposalBundlePatchSelectedAttributesV1):
         if selected_annotation is None:
             raise HTTPException(
@@ -333,48 +217,180 @@ def _validate_proposal_bundle_against_task(
                 status_code=409,
                 detail={"reason": "annotation_locked", "message": "目标标注已锁定。"},
             )
-        _validate_editable_attributes_for_label(
-            project.label_config,
-            class_name=selected_annotation.class_name,
-            attributes=bundle.patch.attributes,
-            require_declared_label=True,
+        tools.validate(
+            selected_annotation.tool_unit_id,
+            selected_annotation.class_name,
+            bundle.patch.attributes,
+            existing=selected_annotation.attributes,
         )
         return
 
-    for cand in bundle.candidates:
-        if isinstance(cand.geometry, ProposalCandidateNativeMaskRefV1):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "reason": "proposal_unverified_mask_receipt",
-                    "message": "原生 Mask 候选必须使用平台签发的有效采纳凭据，拒绝未核验来源。",
-                },
-            )
-        if cand.attributes:
-            _validate_editable_attributes_for_label(
-                project.label_config,
-                class_name=cand.label,
-                attributes=cand.attributes,
-                require_declared_label=True,
-            )
-        else:
-            label_specs = _label_attribute_specs(project.label_config)
-            if label_specs and cand.label not in label_specs:
+    for candidate in bundle.candidates:
+        if candidate.frame_index is not None and candidate.frame_index != frame_index:
+            raise HTTPException(422, detail={"reason": "proposal_invalid_frame_index"})
+        native_mask = isinstance(candidate.geometry, ProposalCandidateNativeMaskRefV1)
+        if native_mask:
+            if candidate.geometry != native_ref:
                 raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_unknown_label",
-                        "message": f"候选类别 {cand.label!r} 未在项目标签配置中声明。",
-                    },
+                    422, detail={"reason": "proposal_unverified_mask_receipt"}
                 )
-        if task.file_type == "image" and cand.frame_index is not None:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "reason": "proposal_invalid_frame_index",
-                    "message": "图像任务候选不得携带视频帧索引。",
-                },
-            )
+            native_ref = None
+        unit = (
+            "bbox"
+            if isinstance(candidate.geometry, ProposalCandidateBboxV1)
+            else "region"
+        )
+        tools.validate(
+            unit,
+            candidate.label,
+            candidate.attributes,
+            video_mode=("track" if native_mask else "box")
+            if task.file_type == "video"
+            else None,
+        )
+
+
+def _native_reference(
+    receipt, *, task_id, frame_index, segment_id, actor_id, installation_id, request_id
+):
+    if receipt is None:
+        return None
+    try:
+        claims = verify_ai_mask_receipt(receipt)
+    except AiMaskReceiptError as exc:
+        raise HTTPException(422, detail={"reason": exc.reason}) from exc
+    if (
+        claims.get("task_id") != str(task_id)
+        or claims.get("frame_index") != frame_index
+        or (claims.get("accept_target") or {}).get("mode") != "create"
+        or claims.get("prompt_source")
+    ):
+        raise HTTPException(422, detail={"reason": "proposal_unverified_mask_receipt"})
+    digest = _canonical_digest(
+        [receipt, str(actor_id), str(installation_id), str(segment_id), request_id]
+    )
+    return ProposalCandidateNativeMaskRefV1(
+        type="native_mask_ref",
+        candidate_id=claims["candidate_id"],
+        acceptance_receipt=hmac.new(
+            _proposal_hmac_key(), digest.encode(), hashlib.sha256
+        ).hexdigest(),
+    )
+
+
+async def _proposal_scope(
+    db, *, project_id, task_id, actor, request, payload, write=False
+):
+    actor, project, access = await lock_current_project_access(
+        db, actor_id=actor.id, project_id=project_id
+    )
+    key_id = getattr(request.state, "api_key_id", None)
+    revisions = [
+        await key_authority(db, actor, key_id, scope)
+        for scope in ("tasks:write", "annotations:write")
+    ]
+    task = await lock_task_for_core_read(
+        db,
+        task_id,
+        project_id=project_id,
+        lock_mode="update" if write else "share",
+        populate_existing=True,
+    )
+    if task is None:
+        raise HTTPException(404, detail="Task not found")
+    await task_access.assert_task_visible(
+        db, task, actor.id, access=access, project=project
+    )
+    task_access.assert_annotation_write_allowed(task, access)
+    task_access.assert_task_editable(task, actor.id, access=access)
+    if not project.ai_interactive_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "interactive_ai_disabled",
+                "message": "当前项目已关闭交互式智能建议。",
+            },
+        )
+    await _assert_lock_owned(db, task.id, actor.id, request)
+
+    context = _derive_task_context(task)
+    if not context.startswith("annotate:"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "proposal_review_forbidden",
+                "message": "审核上下文禁止请求或提交插件提案。",
+            },
+        )
+    await _validate_video_scope(
+        db,
+        task,
+        video_segment_id=payload.video_segment_id,
+        frame_index=payload.frame_index,
+    )
+    if task.file_type == "video":
+        if payload.frame_index is None:
+            raise HTTPException(422, detail={"reason": "video_frame_required"})
+        await assert_video_annotation_write_scope(
+            db,
+            task=task,
+            user=actor,
+            segment_id=payload.video_segment_id,
+            geometry=None,
+        )
+    fingerprint = _canonical_digest(
+        [
+            str(task.id),
+            str(task.batch_id),
+            str(task.assignee_id),
+            str(task.assigned_at),
+            task.status,
+            task.file_type,
+            str(task.dataset_item_id),
+            task.media_source_generation,
+            task.media_source_drifted,
+            project.tool_bindings,
+            str(key_id),
+            revisions,
+            access.project_role,
+        ]
+    )
+    return project, task, access, context, fingerprint
+
+
+async def _selected_annotation(db, task, payload, annotation_id, version):
+    if annotation_id is None and version is None:
+        return None
+    if annotation_id is None or version is None:
+        raise HTTPException(
+            422, detail={"reason": "proposal_selection_version_required"}
+        )
+    rows = await lock_annotation_rows_for_core_read(
+        db,
+        [uuid.UUID(str(annotation_id))],
+        task_id=task.id,
+        lock_mode="share",
+        populate_existing=True,
+    )
+    if not rows or not rows[0].is_active or rows[0].was_cancelled:
+        raise HTTPException(404, detail={"reason": "annotation_not_found"})
+    row = rows[0]
+    if row.video_segment_id != payload.video_segment_id:
+        raise HTTPException(404, detail={"reason": "annotation_not_in_segment"})
+    if row.version != version:
+        raise HTTPException(
+            409, detail={"reason": "version_mismatch", "current_version": row.version}
+        )
+    if task.file_type == "video":
+        geometry = row.geometry
+        visible = (
+            resolve_track_at_frame(geometry, payload.frame_index) is not None
+            if "keyframes" in geometry
+            else _annotation_frame_index_from_geom(geometry) == payload.frame_index
+        )
+        if not visible:
+            raise HTTPException(409, detail={"reason": "annotation_not_in_frame"})
+    return row
 
 
 async def _assert_lock_owned(
@@ -428,50 +444,14 @@ async def invoke_project_plugin_ui_proposal(
 
     assert_request_scopes(request, "tasks:write", "annotations:write")
 
-    project = await db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    task = (
-        await db.execute(
-            select(Task).where(
-                Task.id == payload.task_id, Task.project_id == project_id
-            )
-        )
-    ).scalar_one_or_none()
-    if task is None:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    access = await task_access.resolve_task_access(db, task, actor.id)
-    await task_access.assert_task_visible(
-        db, task, actor.id, access=access, project=project
+    scope_args = dict(
+        project_id=project_id,
+        task_id=payload.task_id,
+        actor=actor,
+        request=request,
+        payload=payload,
     )
-    task_access.assert_annotation_write_allowed(task, access)
-    task_access.assert_task_editable(task, actor.id, access=access)
-    if not project.ai_interactive_enabled:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error_code": "interactive_ai_disabled",
-                "message": "当前项目已关闭交互式智能建议。",
-            },
-        )
-    await _assert_lock_owned(db, task.id, actor.id, request)
-
-    context = _derive_task_context(task)
-    if not context.startswith("annotate:"):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error_code": "proposal_review_forbidden",
-                "message": "审核上下文禁止请求或提交插件提案。",
-            },
-        )
-    await _validate_video_scope(
-        db,
-        task,
-        video_segment_id=payload.video_segment_id,
-        frame_index=payload.frame_index,
-    )
+    project, task, _, context, scope = await _proposal_scope(db, **scope_args)
 
     inst = await _load_rpc_installation_state(
         db,
@@ -480,7 +460,12 @@ async def invoke_project_plugin_ui_proposal(
         installation_id=installation_id,
         parse_ui=True,
     )
-    if inst is None or inst.status != "active" or not inst.enabled_for_project:
+    if (
+        inst is None
+        or inst.execution_mode == "direct"
+        or inst.status != "active"
+        or not inst.enabled_for_project
+    ):
         raise HTTPException(
             status_code=409,
             detail={
@@ -494,12 +479,12 @@ async def invoke_project_plugin_ui_proposal(
     topo_manifest = (
         topo_inst_resp.installation.manifest if topo_inst_resp is not None else None
     )
-    inst_plugin_id = topo_manifest.plugin_id if topo_manifest is not None else "plugin"
-    inst_plugin_version = topo_manifest.version if topo_manifest is not None else "0"
-    inst_artifact = (
-        str(topo_manifest.artifact)
-        if topo_manifest is not None and topo_manifest.artifact
-        else f"{inst_plugin_id}@{inst_plugin_version}"
+    if topo_manifest is None:
+        raise HTTPException(409, detail={"reason": "installation_unavailable"})
+    inst_plugin_id = topo_manifest.plugin_id
+    inst_plugin_version = topo_manifest.version
+    inst_artifact = str(
+        topo_manifest.artifact or f"{inst_plugin_id}@{inst_plugin_version}"
     )
     if inst.revision != payload.installation_revision:
         raise HTTPException(
@@ -556,69 +541,35 @@ async def invoke_project_plugin_ui_proposal(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    selected_ann: Annotation | None = None
-    if payload.selected_annotation_id is not None:
-        selected_ann = (
-            await db.execute(
-                select(Annotation).where(
-                    Annotation.id == payload.selected_annotation_id,
-                    Annotation.task_id == task.id,
-                    Annotation.is_active.is_(True),
-                    Annotation.was_cancelled.is_(False),
-                )
-            )
-        ).scalar_one_or_none()
-        if selected_ann is None:
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "reason": "annotation_not_found",
-                    "message": "选中的标注不存在。",
-                },
-            )
-        if (
-            payload.video_segment_id is not None
-            and selected_ann.video_segment_id != payload.video_segment_id
-        ):
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "reason": "annotation_not_in_segment",
-                    "message": "选中标注不属于当前分段。",
-                },
-            )
-        if (
-            payload.selected_annotation_version is not None
-            and selected_ann.version != payload.selected_annotation_version
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "reason": "version_mismatch",
-                    "current_version": selected_ann.version,
-                    "message": "选中标注版本已变化，请刷新后重试。",
-                },
-            )
-
-    ann_rows = list(
-        (
-            await db.execute(
-                select(Annotation)
-                .where(
-                    Annotation.task_id == task.id,
-                    Annotation.is_active.is_(True),
-                    Annotation.was_cancelled.is_(False),
-                )
-                .order_by(Annotation.created_at.asc())
-            )
-        )
-        .scalars()
-        .all()
+    selected_ann = await _selected_annotation(
+        db,
+        task,
+        payload,
+        payload.selected_annotation_id,
+        payload.selected_annotation_version,
     )
-    if payload.video_segment_id is not None:
-        ann_rows = [
-            row for row in ann_rows if row.video_segment_id == payload.video_segment_id
-        ]
+    native_args = dict(
+        task_id=task.id,
+        frame_index=payload.frame_index,
+        segment_id=payload.video_segment_id,
+        actor_id=actor.id,
+        installation_id=installation_id,
+        request_id=payload.request_id,
+    )
+    native_ref = _native_reference(payload.native_mask_receipt, **native_args)
+    rows = (
+        await db.execute(
+            select(annotation_row, func.count().over())
+            .where(
+                annotation_row.task_id == task.id,
+                annotation_row.is_active.is_(True),
+                annotation_row.was_cancelled.is_(False),
+                annotation_row.video_segment_id == payload.video_segment_id,
+            )
+            .order_by(annotation_row.created_at, annotation_row.id)
+            .limit(200)
+        )
+    ).all()
 
     envelope = {
         "protocol": PLUGIN_UI_PROPOSAL_PROTOCOL,
@@ -637,9 +588,12 @@ async def invoke_project_plugin_ui_proposal(
             "video_segment_id": (
                 str(payload.video_segment_id) if payload.video_segment_id else None
             ),
-            "label_schema": _extract_label_schema_from_config(project.label_config),
+            "label_schema": plugin_label_schema(
+                project, unit=selected_ann.tool_unit_id if selected_ann else None
+            ),
         },
         "selection": {
+            **({"native_mask": native_ref.model_dump()} if native_ref else {}),
             "selected_annotation": (
                 {
                     "id": str(selected_ann.id),
@@ -665,9 +619,9 @@ async def invoke_project_plugin_ui_proposal(
                     "is_locked": bool(row.is_locked),
                     "attributes": dict(row.attributes or {}),
                 }
-                for row in ann_rows[:200]
+                for row, _ in rows
             ],
-            "total_task_annotations": len(ann_rows),
+            "total_task_annotations": rows[0][1] if rows else 0,
         },
         "input": payload.input,
     }
@@ -683,6 +637,7 @@ async def invoke_project_plugin_ui_proposal(
             },
         )
 
+    await db.commit()
     t_auth_done = time.perf_counter()
     try:
         rpc_result = await backend_control_service(db).plugin_ui_rpc(
@@ -721,11 +676,23 @@ async def invoke_project_plugin_ui_proposal(
             },
         ) from exc
 
+    project, task, _, context, fresh_scope = await _proposal_scope(db, **scope_args)
+    if fresh_scope != scope:
+        raise HTTPException(409, detail={"reason": "proposal_scope_changed"})
+    selected_ann = await _selected_annotation(
+        db,
+        task,
+        payload,
+        payload.selected_annotation_id,
+        payload.selected_annotation_version,
+    )
     _validate_proposal_bundle_against_task(
         proposal,
         project=project,
         task=task,
         selected_annotation=selected_ann,
+        frame_index=payload.frame_index,
+        native_ref=_native_reference(payload.native_mask_receipt, **native_args),
     )
 
     post_inst = await _load_rpc_installation_state(
@@ -737,6 +704,7 @@ async def invoke_project_plugin_ui_proposal(
     )
     if (
         post_inst is None
+        or post_inst.execution_mode == "direct"
         or post_inst.status != "active"
         or not post_inst.enabled_for_project
         or post_inst.revision != inst.revision
@@ -756,6 +724,14 @@ async def invoke_project_plugin_ui_proposal(
     proposal_token = sign_proposal_token(
         {
             "actor_id": str(actor.id),
+            "scope": scope,
+            "frame_index": payload.frame_index,
+            "segment_id": str(payload.video_segment_id),
+            "selection_id": str(payload.selected_annotation_id)
+            if payload.selected_annotation_id
+            else None,
+            "selection_version": payload.selected_annotation_version,
+            "native_ref": native_ref.model_dump() if native_ref else None,
             "project_id": str(project_id),
             "task_id": str(task.id),
             "installation_id": str(installation_id),
@@ -895,6 +871,68 @@ def _candidate_to_annotation_geometry(
     )
 
 
+async def _accept_native(db, task, actor, access, request, payload, candidate):
+    from app.services.ai_mask_accept import AiMaskAcceptError, accept_ai_mask_candidate
+    from app.services.content_snapshot import ContentError
+    from app.services.dataset_content import content_http_error
+    from app.services.labeling_prediction_contract import ApplyPredictionResultError
+    from app.services.managed_image_inference import managed_inference_http_error
+    from app.services.raster_mask_storage import RasterMaskContractError
+
+    data = payload.native_mask
+    ref = _native_reference(
+        data.candidate.receipt,
+        task_id=task.id,
+        frame_index=payload.frame_index,
+        segment_id=payload.video_segment_id,
+        actor_id=actor.id,
+        installation_id=payload.installation_id,
+        request_id=payload.proposal.request_id,
+    )
+    if (
+        candidate.geometry != ref
+        or data.class_name != candidate.label
+        or data.target.mode != "create"
+        or data.target.frame_index != payload.frame_index
+        or data.video_segment_id != payload.video_segment_id
+        or data.candidate.candidate.candidate_id != ref.candidate_id
+    ):
+        raise HTTPException(422, detail={"reason": "proposal_unverified_mask_receipt"})
+    original = getattr(request.state, "original_native_acceptance", None)
+    try:
+        result = await accept_ai_mask_candidate(
+            db,
+            task_id=task.id,
+            data=data,
+            current_user=actor,
+            request=request,
+            expected_version=None,
+            access=access,
+            proposal_attributes=candidate.attributes,
+        )
+        if result.replayed:
+            raise HTTPException(409, detail={"reason": "native_mask_already_accepted"})
+        if original is not None:
+            from app.services.managed_native_inference import validate_native_receipt
+
+            await validate_native_receipt(
+                db, task.id, task.project_id, original, actor_id=actor.id, data=data
+            )
+        return result
+    except ContentError as exc:
+        raise (
+            managed_inference_http_error(exc)
+            if original is not None
+            else content_http_error(exc)
+        ) from exc
+    except (
+        AiMaskAcceptError,
+        ApplyPredictionResultError,
+        RasterMaskContractError,
+    ) as exc:
+        raise HTTPException(exc.status_code, detail=exc.detail) from exc
+
+
 async def commit_task_plugin_proposal(
     db: AsyncSession,
     *,
@@ -923,6 +961,8 @@ async def commit_task_plugin_proposal(
         or claims.get("request_id") != payload.proposal.request_id
         or claims.get("source_revision") != payload.proposal.source_revision
         or claims.get("bundle_sha256") != bundle_sha256
+        or claims.get("frame_index") != payload.frame_index
+        or claims.get("segment_id") != str(payload.video_segment_id)
     ):
         raise HTTPException(
             status_code=403,
@@ -932,44 +972,14 @@ async def commit_task_plugin_proposal(
             },
         )
 
-    task = await lock_task_for_core_read(db, task_id, populate_existing=True)
-    if task is None or str(task.project_id) != claims.get("project_id"):
-        raise HTTPException(status_code=404, detail="Task not found")
-    project = await db.get(Project, task.project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    access = await task_access.resolve_task_access(
-        db, task, actor.id, lock_membership=True
-    )
-    await task_access.assert_task_visible(
-        db, task, actor.id, access=access, project=project
-    )
-    task_access.assert_annotation_write_allowed(task, access)
-    task_access.assert_task_editable(task, actor.id, access=access)
-    if not project.ai_interactive_enabled:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "reason": "interactive_ai_disabled",
-                "message": "当前项目已关闭交互式智能建议。",
-            },
-        )
-    context = _derive_task_context(task)
-    if not context.startswith("annotate:"):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "reason": "proposal_review_forbidden",
-                "message": "审核上下文禁止写入。",
-            },
-        )
-    await _assert_lock_owned(db, task.id, actor.id, request)
-    await _validate_video_scope(
+    project, task, access, context, scope = await _proposal_scope(
         db,
-        task,
-        video_segment_id=payload.video_segment_id,
-        frame_index=payload.frame_index,
+        project_id=uuid.UUID(claims["project_id"]),
+        task_id=task_id,
+        actor=actor,
+        request=request,
+        payload=payload,
+        write=True,
     )
 
     inst = await _load_rpc_installation_state(
@@ -981,6 +991,7 @@ async def commit_task_plugin_proposal(
     )
     if (
         inst is None
+        or inst.execution_mode == "direct"
         or inst.status != "active"
         or not inst.enabled_for_project
         or inst.revision != payload.installation_revision
@@ -1007,73 +1018,62 @@ async def commit_task_plugin_proposal(
             },
         )
 
+    request_digest = acceptance_history.digest(
+        {
+            "proposal_token": payload.proposal_token,
+            "selected_candidate_ids": payload.selected_candidate_ids,
+            "if_match": if_match,
+            "native_mask": payload.native_mask.model_dump(mode="json")
+            if payload.native_mask
+            else None,
+        }
+    )
+    replayed = await acceptance_history.replay(
+        db, task.id, actor.id, payload.idempotency_key, request_digest
+    )
+    if replayed is not None:
+        return PluginUiProposalCommitResponse.model_validate(replayed).model_copy(
+            update={"replayed": True}
+        )
+    if claims.get("scope") != scope:
+        raise HTTPException(409, detail={"reason": "proposal_scope_changed"})
+    existing = await _selected_annotation(
+        db, task, payload, claims["selection_id"], claims["selection_version"]
+    )
+    native_ref = (
+        ProposalCandidateNativeMaskRefV1.model_validate(claims["native_ref"])
+        if claims["native_ref"]
+        else None
+    )
+    _validate_proposal_bundle_against_task(
+        payload.proposal,
+        project=project,
+        task=task,
+        selected_annotation=existing,
+        frame_index=payload.frame_index,
+        native_ref=native_ref,
+    )
     if isinstance(payload.proposal, ProposalBundlePatchSelectedAttributesV1):
+        if (
+            payload.selected_candidate_ids is not None
+            or payload.native_mask is not None
+        ):
+            raise HTTPException(
+                422, detail={"reason": "unexpected_candidate_selection"}
+            )
+        assert existing is not None
         patch = payload.proposal.patch
-        header = if_match.strip() if if_match is not None else ""
+        header = if_match.strip() if if_match else ""
         if not header:
-            raise HTTPException(
-                status_code=428,
-                detail={
-                    "reason": "if_match_required",
-                    "message": "属性提案提交必须携带原始版本 If-Match 请求头。",
-                },
-            )
-        try:
-            header_ver = int(header.removeprefix('W/"').removesuffix('"'))
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail="Invalid If-Match format"
-            ) from exc
-        if header_ver != patch.expected_version:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "reason": "version_mismatch",
-                    "message": "If-Match 版本与提案原始版本不一致。",
-                },
-            )
-        try:
-            target_id = uuid.UUID(patch.annotation_id)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422, detail="Invalid annotation_id"
-            ) from exc
-        existing = (
-            await db.execute(
-                select(annotation_row)
-                .where(annotation_row.id == target_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
+            raise HTTPException(428, detail={"reason": "if_match_required"})
         validate_annotation_update_preconditions(
             existing,
             task_id=task.id,
             fields={"attributes": patch.attributes},
             if_match=header,
         )
-        assert existing is not None
-        if existing.is_locked:
-            raise HTTPException(
-                status_code=409,
-                detail={"reason": "annotation_locked", "message": "目标标注已锁定。"},
-            )
-        if (
-            payload.video_segment_id is not None
-            and existing.video_segment_id != payload.video_segment_id
-        ):
-            raise HTTPException(
-                status_code=404, detail="Annotation does not belong to this segment"
-            )
-
-        cleaned_patch = _validate_editable_attributes_for_label(
-            project.label_config,
-            class_name=existing.class_name,
-            attributes=patch.attributes,
-            require_declared_label=True,
-        )
         before_attributes = dict(existing.attributes or {})
-        after_attributes = {**before_attributes, **cleaned_patch}
+        after_attributes = {**before_attributes, **patch.attributes}
         previous_version = existing.version
 
         try:
@@ -1100,6 +1100,30 @@ async def commit_task_plugin_proposal(
                 headers=exc.headers,
             ) from exc
 
+        response = PluginUiProposalCommitResponse(
+            kind="patch_selected_attributes",
+            updated_annotation=updated,
+            before_attributes=before_attributes,
+            after_attributes=updated.attributes,
+            previous_version=previous_version,
+            result_version=updated.version,
+        )
+        stored = await db.scalar(
+            text(
+                "SELECT yoao_labeling_v1.record_plugin_attribute_receipt("
+                ":task, :actor, :annotation, :key, :digest, CAST(:response AS jsonb))"
+            ),
+            {
+                "task": task.id,
+                "actor": actor.id,
+                "annotation": updated.id,
+                "key": acceptance_history.ledger_key(payload.idempotency_key),
+                "digest": request_digest,
+                "response": response.model_dump_json(),
+            },
+        )
+        if not stored:
+            raise HTTPException(409, detail={"reason": "idempotency_conflict"})
         await AuditService.log(
             db,
             actor=actor,
@@ -1123,15 +1147,7 @@ async def commit_task_plugin_proposal(
         )
         request.state.audit_recorded = True
         await db.commit()
-        return PluginUiProposalCommitResponse(
-            kind="patch_selected_attributes",
-            replayed=False,
-            updated_annotation=AnnotationOut.model_validate(updated),
-            before_attributes=before_attributes,
-            after_attributes=after_attributes,
-            previous_version=previous_version,
-            result_version=updated.version,
-        )
+        return response
 
     assert isinstance(payload.proposal, ProposalBundleProposeCandidatesV1)
     by_id = {cand.id: cand for cand in payload.proposal.candidates}
@@ -1161,129 +1177,73 @@ async def commit_task_plugin_proposal(
             )
         selected_candidates.append(cand)
 
-    request_digest = acceptance_history.digest(
-        {
-            "task_id": str(task.id),
-            "installation_id": str(payload.installation_id),
-            "installation_revision": payload.installation_revision,
-            "request_id": payload.proposal.request_id,
-            "bundle_sha256": bundle_sha256,
-            "selected_candidate_ids": selected_ids,
-            "video_segment_id": (
-                str(payload.video_segment_id) if payload.video_segment_id else None
-            ),
-            "frame_index": payload.frame_index,
-        }
+    mask = next(
+        (
+            c
+            for c in selected_candidates
+            if isinstance(c.geometry, ProposalCandidateNativeMaskRefV1)
+        ),
+        None,
     )
-    replayed = await acceptance_history.replay(
-        db, task.id, actor.id, payload.idempotency_key, request_digest
-    )
-    if replayed is not None:
-        resp = PluginUiProposalCommitResponse.model_validate(replayed)
-        resp.replayed = True
-        return resp
-
-    prepared_rows: list[
-        tuple[str, str, str, dict[str, Any], float | None, dict[str, Any]]
-    ] = []
-    for cand in selected_candidates:
-        if isinstance(cand.geometry, ProposalCandidateNativeMaskRefV1):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "reason": "proposal_unverified_mask_receipt",
-                    "message": "原生 Mask 候选缺少平台签发凭据，已整体回滚。",
-                },
+    if (mask is None) != (payload.native_mask is None):
+        raise HTTPException(422, detail={"reason": "proposal_unverified_mask_receipt"})
+    prediction_id = None
+    ids = []
+    shapes = []
+    for candidate in selected_candidates:
+        if isinstance(candidate.geometry, ProposalCandidateNativeMaskRefV1):
+            accepted = await _accept_native(
+                db, task, actor, access, request, payload, candidate
             )
-        cleaned_attrs = (
-            _validate_editable_attributes_for_label(
-                project.label_config,
-                class_name=cand.label,
-                attributes=cand.attributes,
-                require_declared_label=True,
-            )
-            if cand.attributes
-            else {}
+            ids.append(accepted.annotation.id)
+            prediction_id = accepted.prediction.id
+            continue
+        _, unit, geometry = _candidate_to_annotation_geometry(
+            candidate.geometry, task=task, frame_index=payload.frame_index
         )
-        if not cand.attributes:
-            label_specs = _label_attribute_specs(project.label_config)
-            if label_specs and cand.label not in label_specs:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason": "proposal_unknown_label",
-                        "message": f"候选类别 {cand.label!r} 未在项目标签配置中声明。",
-                    },
-                )
-        eff_frame = (
-            cand.frame_index if cand.frame_index is not None else payload.frame_index
+        annotation_id = uuid.uuid4()
+        ids.append(annotation_id)
+        shapes.append(
+            {
+                "id": str(annotation_id),
+                "unit": unit,
+                "label": candidate.label,
+                "geometry": geometry,
+                "score": candidate.score,
+                "attributes": candidate.attributes,
+            }
         )
-        ann_type, tool_unit_id, geom_dict = _candidate_to_annotation_geometry(
-            cand.geometry, task=task, frame_index=eff_frame
-        )
-        if task.file_type == "video":
-            await assert_video_annotation_write_scope(
-                db,
-                task=task,
-                user=actor,
-                segment_id=payload.video_segment_id,
-                geometry=geom_dict,
-            )
-        prepared_rows.append(
-            (
-                cand.label,
-                ann_type,
-                tool_unit_id,
-                geom_dict,
-                float(cand.score) if cand.score is not None else None,
-                cleaned_attrs,
-            )
-        )
-
-    prediction = Prediction(
-        id=uuid.uuid4(),
-        task_id=task.id,
-        project_id=project.id,
-        ml_backend_id=payload.installation_id,
-        model_version=f"{claims.get('plugin_id', 'plugin')}@{claims.get('plugin_version', '0')}"[
-            :100
-        ],
-        tool_unit_id=prepared_rows[0][2],
-        source=PLUGIN_PROPOSAL_PREDICTION_SOURCE,
-        result={
+    if shapes:
+        provenance = {
             "request_id": payload.proposal.request_id,
             "source_revision": payload.proposal.source_revision,
             "method": payload.method,
             "installation_revision": payload.installation_revision,
             "candidate_ids": selected_ids,
-        },
-        created_at=datetime.now(timezone.utc),
-    )
-    db.add(prediction)
-    await db.flush()
-
-    created_annotations: list[Annotation] = []
-    for class_name, ann_type, tool_unit_id, geom_dict, score, attrs in prepared_rows:
-        ann = Annotation(
-            id=uuid.uuid4(),
-            task_id=task.id,
-            project_id=project.id,
-            video_segment_id=payload.video_segment_id,
-            user_id=actor.id,
-            source="ai",
-            annotation_type=ann_type,
-            tool_unit_id=tool_unit_id,
-            class_name=class_name,
-            geometry=geom_dict,
-            confidence=score,
-            parent_prediction_id=prediction.id,
-            attributes=attrs,
-            is_active=True,
-            was_cancelled=False,
+        }
+        prediction_id = await db.scalar(
+            text(
+                "SELECT yoao_labeling_v1.accept_plugin_vectors("
+                ":task, :project, :actor, :segment, :backend, :model, CAST(:provenance AS jsonb), CAST(:shapes AS jsonb), :native)"
+            ),
+            {
+                "task": task.id,
+                "project": project.id,
+                "actor": actor.id,
+                "segment": payload.video_segment_id,
+                "backend": payload.installation_id,
+                "model": f"{claims['plugin_id']}@{claims['plugin_version']}"[:100],
+                "provenance": json.dumps(provenance),
+                "shapes": json.dumps(shapes, allow_nan=False),
+                "native": prediction_id,
+            },
         )
-        db.add(ann)
-        created_annotations.append(ann)
-    await db.flush()
+        await record_annotation_actor(db, task, actor.id, lock=False)
+        await update_annotation_statistics(db, task.id)
+        await TaskLockService(db).heartbeat(task.id, actor.id)
+    rows = await db.scalars(select(annotation_row).where(annotation_row.id.in_(ids)))
+    by_annotation_id = {row.id: row for row in rows}
+    created_annotations = [by_annotation_id[annotation_id] for annotation_id in ids]
 
     result_versions = {str(ann.id): ann.version for ann in created_annotations}
     restore_expires_at = (
@@ -1305,7 +1265,7 @@ async def commit_task_plugin_proposal(
         actor.id,
         key=payload.idempotency_key,
         request_digest=request_digest,
-        prediction_id=prediction.id,
+        prediction_id=prediction_id,
         annotations=created_annotations,
         video_segment_id=payload.video_segment_id,
         response=response_obj.model_dump(mode="json"),

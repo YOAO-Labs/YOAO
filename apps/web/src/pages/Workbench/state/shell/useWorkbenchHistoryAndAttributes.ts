@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useToastStore } from "@/components/ui/Toast";
 import { acceptanceHistoryApi } from "@/api/acceptanceHistory";
 import { annotationSlicesApi } from "@/api/annotationSlices";
+import type { PluginUiProposalCommitResponse } from "@/api/pluginUi";
 import type {
   AttributeField,
   AttributeSchema,
@@ -53,7 +54,7 @@ export function useWorkbenchAnnotationHistory({
   const pushToast = useToastStore((state) => state.push);
   const queryClient = useQueryClient();
 
-  return useAnnotationHistory(
+  const history = useAnnotationHistory(
     taskId,
     {
       restoreSlice: async (ownerTaskId, operationId, payload) => {
@@ -100,6 +101,15 @@ export function useWorkbenchAnnotationHistory({
           .catch((error) => {
             if (!isOfflineMutationQueued(error)) throw error;
           });
+      },
+      updatePluginAttributes: async (annotationId, attributes, expectedVersion) => {
+        const result = await updateAnnotationMut.mutateAsync({
+          annotationId,
+          payload: { attributes },
+          expectedVersion,
+        });
+        if (result.version == null) throw new Error("属性恢复响应缺少标注版本");
+        return result.version;
       },
       updateVideoKeyframe: async (id, frameIndex, keyframe) => {
         const cached = queryClient.getQueryData<AnnotationResponse[]>(annotationQueryKey);
@@ -217,6 +227,33 @@ export function useWorkbenchAnnotationHistory({
     meUserId ?? "",
     annotationSegmentId,
   );
+
+  const { push } = history;
+  const recordPluginAttributeCommit = useCallback(
+    (result: PluginUiProposalCommitResponse) => {
+      if (!taskId) return;
+      const {
+        updated_annotation: updated,
+        before_attributes: before,
+        after_attributes: after,
+        result_version: commitVersion,
+      } = result;
+      if (updated && before && after && commitVersion != null) {
+        push({
+          kind: "pluginAttributes",
+          annotationId: updated.id,
+          before,
+          after,
+          commitVersion,
+          expectedVersion: commitVersion,
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+    },
+    [push, queryClient, taskId],
+  );
+
+  return { ...history, recordPluginAttributeCommit };
 }
 
 export interface UseWorkbenchProjectAttributesParams {

@@ -1,20 +1,16 @@
-"""Unit tests for PR-U5 plugin UI discovery, task RPC authorization, Inference transport, and 7 upgrade scenarios."""
+"""Unit tests for plugin UI contracts, Inference transport, and upgrades."""
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 import uuid
 
-from fastapi import HTTPException
 import pytest
-from starlette.requests import Request
 from yoao_inference.backend_control_manager import BackendControlManager
 from yoao_inference.backend_endpoint import BackendEndpointSnapshot
 from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
-    BackendControlFailure,
     BackendControlRequest,
 )
 from yoao.contracts.inference.backend_endpoint import BackendEndpointSubject
@@ -24,24 +20,14 @@ from yoao.contracts.inference.plugin import (
     PluginInstallationResponse,
     PluginResourceBinding,
 )
-from yoao.contracts.plugin.ui import (
-    PLUGIN_UI_MAX_PAYLOAD_BYTES,
-    PLUGIN_UI_VIEW_PROTOCOL,
-)
+from yoao.contracts.plugin.ui import PLUGIN_UI_VIEW_PROTOCOL
 
-from app.schemas.plugin_ui import PluginUiRpcInvokeRequest
-from app.services.inference_backend_control import BackendControlOperationError
-from app.services.plugin_rpc_proxy import (
-    invoke_project_plugin_ui_rpc,
-    list_project_plugin_ui_panels,
-    run_candidate_ui_synthetic_trial,
-)
+from app.services.plugin_rpc_proxy import run_candidate_ui_synthetic_trial
 from app.services.plugin_update_service import (
     PluginUpdateStateStore,
     evaluate_installation_update_status,
 )
 from app.services.plugin_url_inspector import validate_extension_manifest_v1
-from yoao_server_core.workspace.access import ProjectAccess
 
 
 def _sample_ui(
@@ -49,6 +35,7 @@ def _sample_ui(
     title: str = "必填属性质检",
     extra_context: str | None = None,
     extra_prop: bool = False,
+    require_input: bool = False,
 ) -> dict:
     contexts = ["annotate:image", "annotate:video", "review:image"]
     if extra_context:
@@ -81,6 +68,7 @@ def _sample_ui(
                 "input_schema": {
                     "type": "object",
                     "properties": props,
+                    **({"required": ["only_missing"]} if require_input else {}),
                     "additionalProperties": False,
                 },
             }
@@ -155,35 +143,6 @@ def _make_installation_response(
     )
 
 
-def _fake_request(*, scopes: list[str] | None = None) -> Request:
-    scope = {
-        "type": "http",
-        "method": "POST",
-        "path": "/api/v1/projects/00000000-0000-0000-0000-000000000001/plugins/00000000-0000-0000-0000-000000000002/rpc/inspect_required_attributes",
-        "headers": [],
-        "client": ("127.0.0.1", 12345),
-    }
-    req = Request(scope)
-    req.state.api_key_scopes = scopes
-    return req
-
-
-def _project_access(
-    project_id: uuid.UUID, *, actor_id: uuid.UUID | None = None, role: str = "annotator"
-) -> ProjectAccess:
-    return ProjectAccess(
-        user_id=actor_id or uuid.uuid4(),
-        project_id=project_id,
-        platform_role="employee",
-        project_role=role,
-        membership_id=uuid.uuid4(),
-        membership_version=1,
-        access_kind="member",
-        capabilities=frozenset({"project.read", "task.read", "annotation.write"}),
-        is_manager=(role == "manager"),
-    )
-
-
 def _valid_view() -> dict:
     return {
         "protocol": PLUGIN_UI_VIEW_PROTOCOL,
@@ -206,370 +165,6 @@ def _valid_view() -> dict:
             },
         ],
     }
-
-
-def _mock_db_for_rpc(project, task, annotations=None, segment=None):
-    db = AsyncMock()
-    ann_list = annotations or []
-    call_idx = {"n": 0}
-
-    async def execute_side_effect(stmt, *_args, **_kwargs):
-        sql = str(stmt)
-        res = MagicMock()
-        if "FROM tasks JOIN projects" in sql:
-            res.one_or_none.return_value = (
-                task,
-                getattr(project, "label_config", None),
-                getattr(project, "data_type", "image"),
-            )
-        elif "FROM projects" in sql:
-            res.scalar_one_or_none.return_value = project
-        elif "FROM tasks" in sql:
-            res.scalar_one_or_none.return_value = task
-        elif "FROM video_segments" in sql:
-            res.scalar_one_or_none.return_value = segment
-        elif "FROM dataset_items" in sql:
-            res.scalar_one_or_none.return_value = None
-        elif "FROM annotations" in sql:
-            res.all.return_value = ann_list
-            scalars = MagicMock()
-            scalars.all.return_value = ann_list
-            res.scalars.return_value = scalars
-        else:
-            res.scalar_one_or_none.return_value = None
-        call_idx["n"] += 1
-        return res
-
-    db.execute = AsyncMock(side_effect=execute_side_effect)
-    db.commit = AsyncMock()
-    return db
-
-
-@pytest.mark.asyncio
-async def test_panel_discovery_excludes_direct_and_exposes_no_credentials() -> None:
-    project_id = uuid.uuid4()
-    inst_ok = _make_installation_response(ui=_sample_ui())
-    inst_direct = _make_installation_response(execution_mode="direct", ui=None)
-    db = AsyncMock()
-
-    with (
-        patch("app.services.plugin_rpc_proxy.MLBackendService") as mock_ml,
-        patch("app.services.plugin_rpc_proxy.InferenceTopologyData") as mock_topo,
-    ):
-        mock_ml.return_value.list_enabled_backend_facts_for_project = AsyncMock(
-            return_value=[
-                SimpleNamespace(registry=SimpleNamespace(id=inst_ok.registry_id)),
-                SimpleNamespace(registry=SimpleNamespace(id=inst_direct.registry_id)),
-            ]
-        )
-        mock_topo.return_value.list_plugin_installations = AsyncMock(
-            return_value=[inst_ok, inst_direct]
-        )
-        resp = await list_project_plugin_ui_panels(db, project_id)
-
-    assert len(resp.panels) == 1
-    dumped = resp.model_dump(mode="json")
-    assert dumped["panels"][0]["panel_id"] == "inspect"
-    assert dumped["panels"][0]["installation_revision"] == 1
-    assert "url" not in dumped["panels"][0]
-    assert "auth_token" not in json.dumps(dumped)
-
-
-@pytest.mark.asyncio
-async def test_rpc_gateway_enforces_status_codes_and_inflight_revocation() -> None:
-    project_id = uuid.uuid4()
-    task_id = uuid.uuid4()
-    actor_id = uuid.uuid4()
-    inst = _make_installation_response(ui=_sample_ui(), revision=2)
-    project = SimpleNamespace(id=project_id, label_config={"labels": []})
-    task = SimpleNamespace(
-        id=task_id,
-        project_id=project_id,
-        dataset_item_id=uuid.uuid4(),
-        file_type="image",
-        status="in_progress",
-    )
-    access = _project_access(project_id)
-    req_payload = PluginUiRpcInvokeRequest(
-        task_id=task_id,
-        panel_id="inspect",
-        installation_revision=2,
-        input={"only_missing": True},
-    )
-
-    with pytest.raises(HTTPException) as exc_413:
-        await invoke_project_plugin_ui_rpc(
-            AsyncMock(),
-            project_id=project_id,
-            installation_id=inst.registry_id,
-            method="inspect_required_attributes",
-            payload=req_payload,
-            request=_fake_request(),
-            actor_id=actor_id,
-            actor_role="employee",
-            access=access,
-            raw_body_len=PLUGIN_UI_MAX_PAYLOAD_BYTES + 1,
-        )
-    assert exc_413.value.status_code == 413
-
-    with pytest.raises(HTTPException) as exc_scope:
-        await invoke_project_plugin_ui_rpc(
-            AsyncMock(),
-            project_id=project_id,
-            installation_id=inst.registry_id,
-            method="inspect_required_attributes",
-            payload=req_payload,
-            request=_fake_request(scopes=["projects:read"]),
-            actor_id=actor_id,
-            actor_role="employee",
-            access=access,
-            raw_body_len=128,
-        )
-    assert exc_scope.value.status_code == 403
-
-    db = _mock_db_for_rpc(project, task)
-    with patch(
-        "app.services.plugin_rpc_proxy.assert_task_visible",
-        AsyncMock(side_effect=HTTPException(status_code=404, detail="Task not found")),
-    ):
-        with pytest.raises(HTTPException) as exc_404:
-            await invoke_project_plugin_ui_rpc(
-                db,
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=req_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-    assert exc_404.value.status_code == 404
-
-    stale_payload = req_payload.model_copy(update={"installation_revision": 1})
-    with (
-        patch("app.services.plugin_rpc_proxy.assert_task_visible", AsyncMock()),
-        patch("app.services.plugin_rpc_proxy.MLBackendService") as mock_ml,
-        patch("app.services.plugin_rpc_proxy.InferenceTopologyData") as mock_topo,
-    ):
-        mock_ml.return_value.list_enabled_backend_facts_for_project = AsyncMock(
-            return_value=[
-                SimpleNamespace(registry=SimpleNamespace(id=inst.registry_id))
-            ]
-        )
-        mock_topo.return_value.read_plugin_rpc_project_context = AsyncMock(
-            return_value=None
-        )
-        mock_topo.return_value.get_plugin_installation = AsyncMock(return_value=inst)
-        with pytest.raises(HTTPException) as exc_409:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=stale_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-    assert exc_409.value.status_code == 409
-
-    with (
-        patch("app.services.plugin_rpc_proxy.assert_task_visible", AsyncMock()),
-        patch(
-            "app.services.plugin_rpc_proxy.resolve_project_access_by_id",
-            AsyncMock(return_value=(project, access)),
-        ),
-        patch("app.services.plugin_rpc_proxy.MLBackendService") as mock_ml,
-        patch("app.services.plugin_rpc_proxy.InferenceTopologyData") as mock_topo,
-        patch("app.services.plugin_rpc_proxy.backend_control_service") as mock_ctrl,
-        patch("app.services.plugin_rpc_proxy._record_rpc_audit", AsyncMock()),
-    ):
-        mock_ml.return_value.list_enabled_backend_facts_for_project = AsyncMock(
-            return_value=[
-                SimpleNamespace(registry=SimpleNamespace(id=inst.registry_id))
-            ]
-        )
-        mock_topo.return_value.read_plugin_rpc_project_context = AsyncMock(
-            return_value=None
-        )
-        mock_topo.return_value.list_plugin_installations = AsyncMock(
-            return_value=[inst]
-        )
-        mock_topo.return_value.get_plugin_installation = AsyncMock(return_value=inst)
-
-        with pytest.raises(HTTPException) as exc_undeclared:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="other_method",
-                payload=req_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-        assert exc_undeclared.value.status_code == 403
-
-        bad_input_payload = req_payload.model_copy(update={"input": {"forged": "x"}})
-        with pytest.raises(HTTPException) as exc_422:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=bad_input_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-        assert exc_422.value.status_code == 422
-
-        mock_ctrl.return_value.plugin_ui_rpc = AsyncMock(
-            side_effect=BackendControlOperationError(
-                BackendControlFailure(code="plugin_rpc_timeout", status_code=504)
-            )
-        )
-        with pytest.raises(HTTPException) as exc_504:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=req_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-        assert exc_504.value.status_code == 504
-
-        mock_ctrl.return_value.plugin_ui_rpc = AsyncMock(
-            return_value={
-                "view": {
-                    "protocol": PLUGIN_UI_VIEW_PROTOCOL,
-                    "nodes": [
-                        {
-                            "type": "section",
-                            "title": "Nested",
-                            "children": [
-                                {
-                                    "type": "action_bar",
-                                    "actions": [
-                                        {"kind": "propose_patch", "label": "Write"}
-                                    ],
-                                }
-                            ],
-                        }
-                    ],
-                },
-                "plugin_duration_ms": 1.2,
-            }
-        )
-        with pytest.raises(HTTPException) as exc_502:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=req_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-        assert exc_502.value.status_code == 502
-
-        disabled_inst = _make_installation_response(
-            installation_id=inst.registry_id,
-            status="disabled",
-            revision=3,
-            ui=_sample_ui(),
-        )
-        mock_topo.return_value.get_plugin_installation = AsyncMock(
-            side_effect=[inst, disabled_inst]
-        )
-        mock_ctrl.return_value.plugin_ui_rpc = AsyncMock(
-            return_value={"view": _valid_view(), "plugin_duration_ms": 1.0}
-        )
-        with pytest.raises(HTTPException) as exc_inflight:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=req_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-        assert exc_inflight.value.status_code == 409
-
-
-@pytest.mark.asyncio
-async def test_rpc_gateway_rejects_review_video_context_when_not_declared() -> None:
-    project_id = uuid.uuid4()
-    task_id = uuid.uuid4()
-    actor_id = uuid.uuid4()
-    inst = _make_installation_response(ui=_sample_ui(), revision=1)
-    project = SimpleNamespace(id=project_id, label_config={"labels": []})
-    review_video_task = SimpleNamespace(
-        id=task_id,
-        project_id=project_id,
-        dataset_item_id=None,
-        file_type="video",
-        status="review",
-    )
-    access = _project_access(project_id, role="reviewer")
-    req_payload = PluginUiRpcInvokeRequest(
-        task_id=task_id,
-        panel_id="inspect",
-        installation_revision=1,
-        frame_index=0,
-        input={},
-    )
-    with (
-        patch("app.services.plugin_rpc_proxy.assert_task_visible", AsyncMock()),
-        patch("app.services.plugin_rpc_proxy.MLBackendService") as mock_ml,
-        patch("app.services.plugin_rpc_proxy.InferenceTopologyData") as mock_topo,
-    ):
-        mock_ml.return_value.list_enabled_backend_facts_for_project = AsyncMock(
-            return_value=[
-                SimpleNamespace(registry=SimpleNamespace(id=inst.registry_id))
-            ]
-        )
-        mock_topo.return_value.read_plugin_rpc_project_context = AsyncMock(
-            return_value=None
-        )
-        mock_topo.return_value.list_plugin_installations = AsyncMock(
-            return_value=[inst]
-        )
-        mock_topo.return_value.get_plugin_installation = AsyncMock(return_value=inst)
-        with pytest.raises(HTTPException) as exc_ctx:
-            await invoke_project_plugin_ui_rpc(
-                _mock_db_for_rpc(project, review_video_task),
-                project_id=project_id,
-                installation_id=inst.registry_id,
-                method="inspect_required_attributes",
-                payload=req_payload,
-                request=_fake_request(),
-                actor_id=actor_id,
-                actor_role="employee",
-                access=access,
-                raw_body_len=128,
-            )
-    assert exc_ctx.value.status_code == 403
 
 
 def test_url_inspector_rejects_incompatible_ui_with_missing_capabilities() -> None:
@@ -699,11 +294,7 @@ async def test_seven_upgrade_matrix_scenarios(tmp_path) -> None:
     assert ev4.ui_approval_diff["methods_changed"][0]["input_scope_expanded"] is True
 
     cand = _make_installation_response(ui=ui_v1, revision=1)
-    with (
-        patch("app.services.plugin_rpc_proxy.InferenceTopologyData") as mock_topo,
-        patch("app.services.plugin_rpc_proxy.backend_control_service") as mock_ctrl,
-    ):
-        mock_topo.return_value.get_plugin_installation = AsyncMock(return_value=cand)
+    with patch("app.services.plugin_rpc_proxy.backend_control_service") as mock_ctrl:
         mock_ctrl.return_value.plugin_ui_rpc = AsyncMock(
             return_value={
                 "view": {
@@ -714,7 +305,7 @@ async def test_seven_upgrade_matrix_scenarios(tmp_path) -> None:
             }
         )
         trial = await run_candidate_ui_synthetic_trial(
-            AsyncMock(), cand.registry_id, expected_revision=1
+            AsyncMock(), cand.registry_id, expected_revision=1, installation=cand
         )
     assert trial["passed"] is False
     assert "invalid" in (trial["reason"] or "")

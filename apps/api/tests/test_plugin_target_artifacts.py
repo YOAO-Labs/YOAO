@@ -380,6 +380,7 @@ async def test_official_proofs_bind_one_release_to_exact_remote_machine(tmp_path
         "source_repo": catalog.source_repo,
         "commit_sha": "1" * 40,
         "content_hash": entry.content_hash,
+        "ui": None,
     }
     candidates = await resolve_ssh_install_candidates(
         catalog=catalog,

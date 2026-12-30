@@ -363,6 +363,7 @@ class LocalPluginDeployment:
             auth_token=receipt["token"],
             manifest=config.manifest,
             resource=self._binding(config),
+            update_job_id=receipt.get("update_job_id"),
         )
 
     @staticmethod
@@ -451,7 +452,9 @@ class LocalPluginDeployment:
                 self.store.save(candidate)
             return result
 
-    def prepare(self, config: LocalPluginConfig) -> PluginInstallationResponse:
+    def prepare(
+        self, config: LocalPluginConfig, *, update_job_id: str | None = None
+    ) -> PluginInstallationResponse:
         with self.store.locked(create=True):
             receipt = self.store.load()
             body = config.model_dump(mode="json")
@@ -464,9 +467,12 @@ class LocalPluginDeployment:
                     "owner": secrets.token_hex(32),
                     "config": body,
                 }
+                if update_job_id is not None:
+                    receipt["update_job_id"] = update_job_id
                 self.store.save(receipt)
             elif (
                 receipt.get("api_origin") != self.api_origin
+                or receipt.get("update_job_id") != update_job_id
                 or LocalPluginConfig.model_validate(receipt.get("config")).model_dump(
                     mode="json"
                 )

@@ -1,3 +1,5 @@
+import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
+import { PluginProposalOverlay } from "../PluginProposalOverlay";
 import { useEffect, useRef, useState, type MouseEventHandler, type RefObject } from "react";
 import {
   Circle,
@@ -180,6 +182,7 @@ export interface ImageStageOverlayLayerProps {
   drag: Drag | null;
   maskCompareActive: boolean;
   maskEditor?: UseMaskEditorReturn;
+  pluginCandidates?: readonly ProposalCandidateItemV1[];
   samCandidates?: SamCandidateShape[];
   samActiveIdx: number;
   displayedSamMaskRecords: readonly RasterMaskRenderRecord<"interactive">[];
@@ -217,6 +220,7 @@ export function ImageStageOverlayLayer({
   drag,
   maskCompareActive,
   maskEditor,
+  pluginCandidates,
   samCandidates,
   samActiveIdx,
   displayedSamMaskRecords,
@@ -496,6 +500,14 @@ export function ImageStageOverlayLayer({
             listening={false}
           />
         )}
+      {pluginCandidates && pluginCandidates.length > 0 && (
+        <PluginProposalOverlay
+          candidates={pluginCandidates}
+          width={imgW}
+          height={imgH}
+          scale={scale}
+        />
+      )}
       {samCandidates && samCandidates.length > 0 && (
         <SamCandidateOverlay
           candidates={samCandidates}

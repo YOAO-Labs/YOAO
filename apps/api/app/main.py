@@ -92,6 +92,7 @@ async def lifespan(app: FastAPI):
     from app.core.master_key import verify_or_initialize_master_key_in_db
     from app.db.base import AsyncSessionLocal
     from app.services.plugin_control_access import initialize_control_capabilities
+    from app.services.plugin_rpc_proxy import rpc_audits, warm_plugin_rpc_pool
 
     async with AsyncSessionLocal() as master_key_session:
         fingerprint = await verify_or_initialize_master_key_in_db(master_key_session)
@@ -102,6 +103,7 @@ async def lifespan(app: FastAPI):
             await ensure_personal_local_user(personal_session)
             await personal_session.commit()
     initialize_control_capabilities(fingerprint=fingerprint)
+    await warm_plugin_rpc_pool(AsyncSessionLocal)
     storage_service.ensure_all_buckets()
     from app.services.original_playback_registry import PlaybackRegistry
     from app.services.ondemand_worker_wake import (
@@ -125,6 +127,7 @@ async def lifespan(app: FastAPI):
             ondemand_reconciler.stop()
         reset_publisher_wake_dispatcher()
         try:
+            await rpc_audits.drain()
             await playback_registry.shutdown()
             remaining = playback_registry.diagnostics()
             if remaining["stages"]:
@@ -286,7 +289,15 @@ async def _request_validation_error_handler(
 
 app.add_exception_handler(RequestValidationError, _request_validation_error_handler)
 
-app.add_middleware(SlowAPIASGIMiddleware)
+if any(
+    limiter.get_app_config(key)
+    for key in (
+        "RATELIMIT_DEFAULT",
+        "RATELIMIT_APPLICATION",
+        "RATELIMIT_IN_MEMORY_FALLBACK",
+    )
+):
+    app.add_middleware(SlowAPIASGIMiddleware)
 app.add_middleware(AuditMiddleware)
 app.add_middleware(RequestIDMiddleware)
 if settings.environment == "production":

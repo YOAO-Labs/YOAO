@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 import json
+import math
 import time
 from types import SimpleNamespace
 import uuid
@@ -13,13 +16,16 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from yoao.contracts.inference.backend_control_client import BackendControlUnavailable
 from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointSubject,
     make_backend_endpoint_subject,
 )
-from yoao.contracts.inference.plugin import PluginInstallationResponse
+from yoao.contracts.inference.plugin import (
+    PluginInstallation,
+    PluginInstallationResponse,
+)
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
     PLUGIN_UI_VIEW_PROTOCOL,
@@ -39,9 +45,9 @@ from yoao_server_core.workspace.access import (
     project_member_access,
 )
 
-from app.db.models.annotation import Annotation
-from app.db.models.dataset import DatasetItem, VideoSegment
-from app.db.models.project import Project
+from app.config import settings
+from app.db.models.audit_log import AuditLog
+from app.db.models.dataset import VideoSegment
 from app.db.models.task import Task
 from app.deps import assert_request_scopes
 from app.schemas.plugin_ui import (
@@ -52,85 +58,31 @@ from app.schemas.plugin_ui import (
     PluginUiRpcInvokeResponse,
     PluginUiRpcTimingOut,
 )
+from app.services.assets_media_summary import AssetsTaskMediaSummaryReader
 from app.services.audit import AuditAction, AuditService, audit_origin_from_request
 from app.services.inference_backend_control import (
     BackendControlOperationError,
     backend_control_service,
 )
-from app.services.inference_topology_data import InferenceTopologyData
+from app.services.inference_project_availability import (
+    ACTIVE_REMOVAL_JOB_STATUSES,
+    is_registry_available_for_project,
+)
+from app.services.inference_topology_data import (
+    PLUGIN_RPC_ROUTE,
+    InferenceTopologyData,
+)
 from app.services.ml_backend import MLBackendService
-from app.services.project_access import resolve_project_access_by_id
+from app.services.plugin_annotation_schema import plugin_label_schema
 from app.services.task_access import assert_task_visible
 
-_COMBINED_RPC_PRE_SQL = text(
-    """
-    SELECT
-      p.id AS project_id,
-      p.owner_id AS project_owner_id,
-      p.label_config AS project_label_config,
-      p.data_type AS project_data_type,
-      p.video_collaboration AS project_video_collaboration,
-      pm.id AS member_id,
-      pm.role AS member_role,
-      pm.version AS member_version,
-      t.id AS task_id,
-      t.project_id AS task_project_id,
-      t.dataset_item_id AS task_dataset_item_id,
-      t.file_type AS task_file_type,
-      t.status AS task_status,
-      t.assignee_id AS task_assignee_id,
-      t.reviewer_id AS task_reviewer_id,
-      t.batch_id AS task_batch_id,
-      yoao_inference_topology_v1.pool_for_registry(CAST(:installation_id AS uuid)) AS pool_json,
-      yoao_inference_topology_v1.project_backend_catalog(CAST(:project_id AS uuid)) AS catalog_json,
-      yoao_inference_topology_v1.list_plugin_removal_jobs(CAST(:installation_id AS uuid)) AS removals_json,
-      yoao_inference_backend_endpoint_v1.capture_backend_endpoint_subject(
-        CAST(:installation_id AS uuid),
-        CAST(:request_id AS uuid),
-        'backend_read',
-        NULL
-      ) AS endpoint_subject_json,
-      COALESCE(
-        (
-          SELECT json_agg(
-            json_build_object(
-              'id', a.id::text,
-              'class_name', a.class_name,
-              'annotation_type', a.annotation_type,
-              'geometry', a.geometry,
-              'track_id', a.track_id,
-              'is_locked', a.is_locked,
-              'attributes', a.attributes
-            )
-            ORDER BY a.created_at ASC
-          )
-          FROM public.annotations a
-          WHERE a.task_id = t.id
-            AND a.is_active IS TRUE
-            AND a.was_cancelled IS FALSE
-            AND (CAST(:video_segment_id AS uuid) IS NULL OR a.video_segment_id = CAST(:video_segment_id AS uuid))
-        ),
-        '[]'::json
-      ) AS annotations_json
-    FROM (SELECT 1) AS _anchor
-    LEFT JOIN public.projects p ON p.id = CAST(:project_id AS uuid)
-    LEFT JOIN public.project_members pm
-      ON pm.project_id = p.id AND pm.user_id = CAST(:actor_id AS uuid)
-    LEFT JOIN public.tasks t
-      ON t.id = CAST(:task_id AS uuid) AND t.project_id = p.id
-    """
-)
-
-_COMBINED_RPC_AUTH_AND_CONTEXT_SQL = text(
-    """
-    SELECT
+_RPC_ACCESS_COLUMNS = """
       af.actor_id AS actor_id,
       af.platform_role AS platform_role,
       af.is_active AS actor_is_active,
       p.id AS project_id,
-      p.owner_id AS project_owner_id,
-      p.label_config AS project_label_config,
       p.data_type AS project_data_type,
+      p.owner_id AS project_owner_id,
       p.video_collaboration AS project_video_collaboration,
       pm.id AS member_id,
       pm.role AS member_role,
@@ -143,239 +95,147 @@ _COMBINED_RPC_AUTH_AND_CONTEXT_SQL = text(
       t.assignee_id AS task_assignee_id,
       t.reviewer_id AS task_reviewer_id,
       t.batch_id AS task_batch_id,
-      yoao_inference_topology_v1.registry_facts(CAST(:installation_id AS uuid)) AS registry_json,
-      yoao_inference_topology_v1.pool_for_registry(CAST(:installation_id AS uuid)) AS pool_json,
-      yoao_inference_topology_v1.project_assoc_for_registry(CAST(:project_id AS uuid), CAST(:installation_id AS uuid)) AS assoc_json,
-      yoao_inference_topology_v1.list_plugin_removal_jobs(CAST(:installation_id AS uuid)) AS removals_json
-    FROM (SELECT 1) AS _anchor
+      b.status AS batch_status,
+      b.annotator_id AS batch_annotator_id,
+      route.*
+"""
+_RPC_ACCESS_FROM = f"""
+    FROM {PLUGIN_RPC_ROUTE} AS route
     LEFT JOIN yoao_identity_v1.read_actor_facts(CAST(:actor_id AS uuid)) af ON TRUE
     LEFT JOIN public.projects p ON p.id = CAST(:project_id AS uuid)
     LEFT JOIN public.project_members pm
       ON pm.project_id = p.id AND pm.user_id = CAST(:actor_id AS uuid)
     LEFT JOIN public.tasks t
       ON t.id = CAST(:task_id AS uuid) AND t.project_id = p.id
+    LEFT JOIN yoao_labeling_v1.batch_rows b ON b.id = t.batch_id
+"""
+_RPC_VIDEO_SCOPE_FROM = """
+    LEFT JOIN yoao_labeling_v1.video_segment_rows segment
+      ON segment.id = CAST(:video_segment_id AS uuid)
+     AND segment.dataset_item_id = t.dataset_item_id
+     AND t.file_type = 'video'
+"""
+_RPC_ANNOTATION_SCOPE = """
+    a.task_id = t.id
+    AND a.is_active IS TRUE
+    AND a.was_cancelled IS FALSE
+    AND (CAST(:video_segment_id AS uuid) IS NULL OR a.video_segment_id = CAST(:video_segment_id AS uuid))
+"""
+_RPC_PRE_COLUMNS = """
+      p.tool_bindings AS project_tool_bindings,
+      segment.start_frame AS segment_start_frame,
+      segment.end_frame AS segment_end_frame,
+      CASE WHEN :include_video_summary AND t.file_type = 'video'
+                     AND t.dataset_item_id IS NOT NULL
+           THEN yoao_assets_v1.read_media_summaries(ARRAY[t.dataset_item_id])
+      END AS video_summary,
+      CASE WHEN af.is_active IS TRUE
+                AND t.id IS NOT NULL
+                AND route.pool_enabled IS TRUE
+                AND route.association_enabled IS DISTINCT FROM FALSE
+                AND route.traffic_state = 'active'
+                AND route.installation_active
+           THEN yoao_inference_backend_endpoint_v1.capture_backend_endpoint_subject(
+               CAST(:installation_id AS uuid), CAST(:request_id AS uuid), 'backend_read', NULL
+           )
+      END AS endpoint_subject_json
+"""
+_COMBINED_RPC_PRE_SQL = text(
+    f"""
+    SELECT {_RPC_ACCESS_COLUMNS}, {_RPC_PRE_COLUMNS},
+        (SELECT count(*) FROM public.annotations a WHERE {_RPC_ANNOTATION_SCOPE}) AS annotation_count,
+        COALESCE(
+            (
+                SELECT json_agg(annotation ORDER BY annotation.created_at, annotation.id)
+                FROM (
+                    SELECT a.id, a.class_name, a.annotation_type, a.geometry, a.track_id,
+                           a.is_locked, a.attributes, a.tool_unit_id, a.created_at
+                    FROM public.annotations a
+                    WHERE {_RPC_ANNOTATION_SCOPE}
+                      AND (NOT :has_selection OR a.id = ANY(CAST(:selected_annotation_ids AS uuid[])))
+                    ORDER BY a.created_at, a.id
+                    LIMIT 200
+                ) AS annotation
+            ), '[]'::json
+        ) AS annotations_json
+    {_RPC_ACCESS_FROM}
+    {_RPC_VIDEO_SCOPE_FROM}
     """
-)
+).execution_options(autoflush=False)
+_COMBINED_RPC_POST_SQL = text(
+    f"SELECT {_RPC_ACCESS_COLUMNS} {_RPC_ACCESS_FROM}"
+).execution_options(autoflush=False)
 
 
-def _decode_json_field(raw: Any) -> Any:
-    if isinstance(raw, (bytes, bytearray, memoryview)):
-        raw = bytes(raw).decode("utf-8")
-    if isinstance(raw, str):
-        return json.loads(raw)
-    return raw
+async def warm_plugin_rpc_pool(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Prepare both live reads on the two leases shared by an RPC and its audit."""
+    access = dict(actor_id=None, project_id=None, task_id=None, installation_id=None)
+    preflight = dict(
+        access,
+        video_segment_id=None,
+        request_id=None,
+        include_video_summary=False,
+        has_selection=False,
+        selected_annotation_ids=[],
+    )
+    async with sessions() as first, sessions() as second:
+        for db in (first, second):
+            await db.execute(_COMBINED_RPC_PRE_SQL, preflight)
+            await db.execute(_COMBINED_RPC_POST_SQL, access)
 
 
-def _build_rpc_inst_state_from_point_lookups(
-    *,
-    installation_id: uuid.UUID,
-    project_data_type: str | None,
-    registry_raw: Any,
-    pool_raw: Any,
-    assoc_raw: Any,
-    removals_raw: Any,
-) -> _RpcInstallationState | None:
-    from app.services.inference_project_availability import (
-        ACTIVE_REMOVAL_JOB_STATUSES,
-        is_personal_edition,
-        is_registry_available_for_project,
-    )
-
-    registry = _decode_json_field(registry_raw)
-    if not isinstance(registry, dict):
-        return None
-    extra = registry.get("extra_params")
-    plugin_dict = extra.get("plugin") if isinstance(extra, dict) else None
-    if not isinstance(plugin_dict, dict):
-        return None
-    status = str(plugin_dict.get("status") or "")
-    revision = plugin_dict.get("revision")
-    if type(revision) is not int:
-        return None
-    manifest_dict = plugin_dict.get("manifest")
-    execution_mode = str(
-        plugin_dict.get("execution_mode")
-        or (
-            manifest_dict.get("execution_mode")
-            if isinstance(manifest_dict, dict)
-            else None
-        )
-        or "container"
-    )
-    inst_str = str(installation_id)
-    removals_list = [
-        dict(item)
-        for item in (_decode_json_field(removals_raw) or [])
-        if isinstance(item, dict)
-    ]
-    has_active_removal = any(
-        job.get("status") in ACTIVE_REMOVAL_JOB_STATUSES
-        and str(job.get("installation_id") or "") == inst_str
-        for job in removals_list
-    )
-    pool_obj = _decode_json_field(pool_raw)
-    pool_enabled = (
-        bool(pool_obj.get("enabled", True)) if isinstance(pool_obj, dict) else True
-    )
-    assoc_obj = _decode_json_field(assoc_raw)
-    assoc_enabled = (
-        bool(assoc_obj.get("enabled")) if isinstance(assoc_obj, dict) else None
-    )
-    edition = "personal" if is_personal_edition() else "team"
-    if edition == "team" and not assoc_enabled:
-        enabled = False
-    else:
-        enabled = is_registry_available_for_project(
-            edition=edition,
-            association_enabled=assoc_enabled,
-            pool_enabled=pool_enabled,
-            traffic_state="active",
-            project_data_type=project_data_type,
-            health_meta=registry.get("health_meta"),
-            extra_params=extra,
-            error_message=registry.get("error_message"),
-            has_active_removal=has_active_removal,
-        )
-    return _RpcInstallationState(
-        installation_id=installation_id,
-        status=status,
-        revision=revision,
-        execution_mode=execution_mode,
-        ui=None,
-        enabled_for_project=enabled,
-    )
-
-
-def _build_rpc_inst_state_from_catalog(
-    *,
-    installation_id: uuid.UUID,
-    project_data_type: str | None,
-    pool_raw: Any,
-    catalog_raw: Any,
-    removals_raw: Any,
-    parse_ui: bool,
-) -> _RpcInstallationState | None:
-    pool_obj = _decode_json_field(pool_raw)
-    pools_list = [dict(pool_obj)] if isinstance(pool_obj, dict) else []
-    catalog_list = [
-        dict(item)
-        for item in (_decode_json_field(catalog_raw) or [])
-        if isinstance(item, dict)
-    ]
-    removals_list = [
-        dict(item)
-        for item in (_decode_json_field(removals_raw) or [])
-        if isinstance(item, dict)
-    ]
-    inst_str = str(installation_id)
-    plugin_dict: dict[str, Any] | None = None
-    for entry in catalog_list:
-        registry = entry.get("registry")
-        if isinstance(registry, dict) and str(registry.get("id") or "") == inst_str:
-            extra = registry.get("extra_params")
-            if isinstance(extra, dict) and isinstance(extra.get("plugin"), dict):
-                plugin_dict = extra["plugin"]
-            break
-    if plugin_dict is None:
-        return None
-    status = str(plugin_dict.get("status") or "")
-    revision = plugin_dict.get("revision")
-    if type(revision) is not int:
-        return None
-    manifest_dict = plugin_dict.get("manifest")
-    execution_mode = str(
-        plugin_dict.get("execution_mode")
-        or (
-            manifest_dict.get("execution_mode")
-            if isinstance(manifest_dict, dict)
-            else None
-        )
-        or "container"
-    )
-    ui_obj: PluginUiManifestV1 | None = None
-    if parse_ui:
-        raw_ui = manifest_dict.get("ui") if isinstance(manifest_dict, dict) else None
-        if isinstance(raw_ui, dict):
-            ui_json = json.dumps(
-                raw_ui, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            )
-            ui_obj = _parse_plugin_ui_manifest_cached(ui_json)
-    enabled = _evaluate_project_availability_from_raw(
-        installation_id=installation_id,
-        project_data_type=project_data_type,
-        pools_raw=pools_list,
-        catalog_raw=catalog_list,
-        removals_raw=removals_list,
-    )
-    return _RpcInstallationState(
-        installation_id=installation_id,
-        status=status,
-        revision=revision,
-        execution_mode=execution_mode,
-        ui=ui_obj,
-        enabled_for_project=enabled,
-    )
+@dataclass(frozen=True)
+class _RpcRequestSnapshot:
+    project: SimpleNamespace
+    access: ProjectAccess
+    task: SimpleNamespace
+    installation: _RpcInstallationState | None
+    annotations: list[dict[str, Any]]
+    annotation_count: int
+    endpoint_subject: BackendEndpointSubject | None
+    segment_bounds: tuple[int, int] | None
+    video_summary: dict[str, Any] | None
 
 
 async def _read_live_rpc_access_and_context(
     db: AsyncSession,
     *,
     actor_id: uuid.UUID,
-    actor_role: str | None = None,
     project_id: uuid.UUID,
-    task_id: uuid.UUID,
     installation_id: uuid.UUID,
-    parse_ui: bool,
-    include_annotations: bool = False,
-    video_segment_id: uuid.UUID | None = None,
-    capture_request_id: uuid.UUID | None = None,
-) -> tuple[
-    Any,
-    ProjectAccess,
-    Any,
-    _RpcInstallationState | None,
-    list[dict[str, Any]] | None,
-    BackendEndpointSubject | None,
-]:
-    """Read live actor, project access, task, and installation state in one DB round-trip."""
-    if db.autoflush:
-        await db.flush()
-    sql = (
-        _COMBINED_RPC_PRE_SQL
-        if include_annotations
-        else _COMBINED_RPC_AUTH_AND_CONTEXT_SQL
-    )
+    payload: PluginUiRpcInvokeRequest,
+    request_id: uuid.UUID | None = None,
+) -> _RpcRequestSnapshot:
+    pre_dispatch = request_id is not None
+    sql = _COMBINED_RPC_PRE_SQL if pre_dispatch else _COMBINED_RPC_POST_SQL
     params: dict[str, Any] = {
         "actor_id": actor_id,
         "project_id": project_id,
-        "task_id": task_id,
+        "task_id": payload.task_id,
         "installation_id": installation_id,
     }
-    if include_annotations:
-        params["video_segment_id"] = video_segment_id
-        params["request_id"] = capture_request_id or uuid.uuid4()
-    row = (
-        (
-            await db.execute(
-                sql.execution_options(autoflush=False),
-                params,
-            )
+    if pre_dispatch:
+        params.update(
+            video_segment_id=payload.video_segment_id,
+            request_id=request_id,
+            include_video_summary=payload.frame_index is not None
+            and not settings.assets_media_url,
+            has_selection=bool(payload.selected_annotation_ids),
+            selected_annotation_ids=payload.selected_annotation_ids,
         )
-        .mappings()
-        .one()
-    )
-    if include_annotations:
-        platform_role = str(actor_role or "")
-    else:
-        if row["actor_id"] != actor_id or row["actor_is_active"] is not True:
-            raise HTTPException(
-                status_code=401,
-                detail="账号已停用或不存在",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        platform_role = str(row["platform_role"] or "")
+    if db.autoflush:
+        await db.flush()
+    result = await db.execute(sql, params)
+    row = result.mappings().one()
+    if row["actor_id"] != actor_id or row["actor_is_active"] is not True:
+        raise HTTPException(
+            status_code=401,
+            detail="账号已停用或不存在",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if row["project_id"] is None:
         raise HTTPException(status_code=404, detail="项目不存在")
+    platform_role = str(row["platform_role"] or "")
     try:
         access = project_manager_access(
             actor_id=actor_id,
@@ -398,14 +258,12 @@ async def _read_live_rpc_access_and_context(
         ) from failure
     if row["task_id"] is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    project_snap = SimpleNamespace(
+
+    project = SimpleNamespace(
         id=row["project_id"],
-        owner_id=row["project_owner_id"],
-        label_config=row["project_label_config"],
-        data_type=row["project_data_type"],
         video_collaboration=row["project_video_collaboration"],
     )
-    task_snap = SimpleNamespace(
+    task = SimpleNamespace(
         id=row["task_id"],
         project_id=row["task_project_id"],
         dataset_item_id=row["task_dataset_item_id"],
@@ -415,99 +273,50 @@ async def _read_live_rpc_access_and_context(
         reviewer_id=row["task_reviewer_id"],
         batch_id=row["task_batch_id"],
     )
-    if include_annotations:
-        inst_state = _build_rpc_inst_state_from_catalog(
-            installation_id=installation_id,
-            project_data_type=row["project_data_type"],
-            pool_raw=row["pool_json"],
-            catalog_raw=row["catalog_json"],
-            removals_raw=row["removals_json"],
-            parse_ui=parse_ui,
-        )
-    else:
-        inst_state = _build_rpc_inst_state_from_point_lookups(
-            installation_id=installation_id,
-            project_data_type=row["project_data_type"],
-            registry_raw=row["registry_json"],
-            pool_raw=row["pool_json"],
-            assoc_raw=row["assoc_json"],
-            removals_raw=row["removals_json"],
-        )
-    if inst_state is None:
-        inst_resp = await InferenceTopologyData(db).get_plugin_installation(
-            installation_id
-        )
-        if inst_resp is not None:
-            inst_obj = inst_resp.installation
-            inst_state = _RpcInstallationState(
-                installation_id=inst_obj.installation_id,
-                status=inst_obj.status,
-                revision=inst_obj.revision,
-                execution_mode=inst_obj.execution_mode,
-                ui=inst_obj.manifest.ui if parse_ui else None,
-                enabled_for_project=False,
-            )
-    prefetched_anns: list[dict[str, Any]] | None = None
-    captured_subject: BackendEndpointSubject | None = None
-    if include_annotations:
-        decoded_anns = _decode_json_field(row["annotations_json"])
-        prefetched_anns = decoded_anns if isinstance(decoded_anns, list) else []
-        subj_payload = _decode_json_field(row["endpoint_subject_json"])
-        if (
-            isinstance(subj_payload, dict)
-            and subj_payload.get("status") == "ok"
-            and isinstance(subj_payload.get("subject"), str)
-        ):
-            captured_subject = make_backend_endpoint_subject(
-                installation_id,
-                request_id=params["request_id"],
-                purpose="backend_read",
-                binding=None,
-                subject=subj_payload["subject"],
-            )
-    return (
-        project_snap,
-        access,
-        task_snap,
-        inst_state,
-        prefetched_anns,
-        captured_subject,
+    await assert_task_visible(
+        db,
+        task,
+        actor_id,
+        access=access,
+        project=project,
+        batch_facts=(row["batch_status"], row["batch_annotator_id"]),
     )
 
-
-def _extract_label_schema_from_config(config: Any) -> list[dict[str, Any]]:
-    config = config if isinstance(config, dict) else {}
-    raw_labels = config.get("labels")
-    if not isinstance(raw_labels, list):
-        return []
-    schema: list[dict[str, Any]] = []
-    for item in raw_labels:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        if not isinstance(name, str) or not name.strip():
-            continue
-        raw_attrs = item.get("attributes")
-        attrs: list[dict[str, Any]] = []
-        if isinstance(raw_attrs, list):
-            for attr in raw_attrs:
-                if not isinstance(attr, dict):
-                    continue
-                attr_name = attr.get("name")
-                if not isinstance(attr_name, str) or not attr_name.strip():
-                    continue
-                attrs.append(
-                    {
-                        "name": attr_name,
-                        "type": str(attr.get("type") or "text"),
-                        "required": bool(attr.get("required", False)),
-                        "options": list(attr.get("options") or [])
-                        if isinstance(attr.get("options"), list)
-                        else [],
-                    }
-                )
-        schema.append({"name": name, "attributes": attrs})
-    return schema
+    annotations = []
+    annotation_count = 0
+    endpoint_subject = None
+    segment_bounds = None
+    if pre_dispatch:
+        if row["segment_start_frame"] is not None:
+            segment_bounds = (row["segment_start_frame"], row["segment_end_frame"])
+        project.tool_bindings = row["project_tool_bindings"]
+        annotations = row["annotations_json"]
+        annotation_count = row["annotation_count"]
+        subject = row["endpoint_subject_json"]
+        if subject is not None and subject.get("status") == "ok":
+            endpoint_subject = make_backend_endpoint_subject(
+                installation_id,
+                request_id=request_id,
+                purpose="backend_read",
+                binding=None,
+                subject=subject["subject"],
+            )
+    return _RpcRequestSnapshot(
+        project=project,
+        access=access,
+        task=task,
+        installation=_build_rpc_installation_state(
+            row,
+            installation_id=installation_id,
+            project_data_type=row["project_data_type"],
+            parse_ui=pre_dispatch,
+        ),
+        annotations=annotations,
+        annotation_count=annotation_count,
+        endpoint_subject=endpoint_subject,
+        segment_bounds=segment_bounds,
+        video_summary=row["video_summary"] if pre_dispatch else None,
+    )
 
 
 def _annotation_frame_index_from_geom(geom: Any) -> int | None:
@@ -553,65 +362,72 @@ class _RpcInstallationState:
 
 
 @lru_cache(maxsize=64)
-def _parse_plugin_ui_manifest_cached(ui_json: str) -> PluginUiManifestV1:
-    return PluginUiManifestV1.model_validate_json(ui_json)
+def _parse_rpc_installation(
+    plugin_json: str,
+) -> tuple[dict[str, Any] | None, PluginInstallation | None]:
+    raw = json.loads(plugin_json)
+    if not isinstance(raw, dict) or type(raw.get("revision")) is not int:
+        return None, None
+    try:
+        return raw, PluginInstallation.model_validate(raw)
+    except (TypeError, ValueError):
+        return raw, None
 
 
-def _evaluate_project_availability_from_raw(
+def _build_rpc_installation_state(
+    route: Mapping[str, Any],
     *,
     installation_id: uuid.UUID,
     project_data_type: str | None,
-    pools_raw: list[dict[str, Any]],
-    catalog_raw: list[dict[str, Any]],
-    removals_raw: list[dict[str, Any]],
-) -> bool:
-    from app.services.inference_project_availability import (
-        ACTIVE_REMOVAL_JOB_STATUSES,
-        is_personal_edition,
-        is_registry_available_for_project,
-    )
-
-    inst_str = str(installation_id)
-    has_active_removal = any(
-        job.get("status") in ACTIVE_REMOVAL_JOB_STATUSES
-        and str(job.get("installation_id") or "") == inst_str
-        for job in removals_raw
-    )
-    if has_active_removal:
-        return False
-    edition = "personal" if is_personal_edition() else "team"
-    pools_enabled = {
-        str(p.get("id")): bool(p.get("enabled", True))
-        for p in pools_raw
-        if p.get("id") is not None
-    }
-    for entry in catalog_raw:
-        registry = entry.get("registry")
-        if not isinstance(registry, dict) or str(registry.get("id") or "") != inst_str:
-            continue
-        association = entry.get("association")
-        assoc_enabled = (
-            bool(association.get("enabled")) if isinstance(association, dict) else None
-        )
-        if edition == "team" and not assoc_enabled:
-            continue
-        pool_id = entry.get("pool_id")
-        pool_enabled = (
-            pools_enabled.get(str(pool_id), True) if pool_id is not None else True
-        )
-        if is_registry_available_for_project(
-            edition=edition,
-            association_enabled=assoc_enabled,
-            pool_enabled=pool_enabled,
-            traffic_state=entry.get("traffic_state"),
+    parse_ui: bool,
+) -> _RpcInstallationState | None:
+    plugin_json = route["plugin_json"]
+    if plugin_json is None:
+        return None
+    plugin, parsed = _parse_rpc_installation(plugin_json)
+    if plugin is None:
+        return None
+    manifest = plugin.get("manifest") or {}
+    ui = None
+    if parse_ui:
+        if parsed is not None:
+            ui = parsed.manifest.ui
+        elif (raw_ui := manifest.get("ui")) is not None:
+            ui = PluginUiManifestV1.model_validate_json(json.dumps(raw_ui))
+    extra_params: dict[str, Any] = {"plugin": plugin}
+    if route["update_candidate"]:
+        extra_params["plugin_update_candidate"] = None
+    traffic_state = route["traffic_state"]
+    enabled = (
+        parsed is not None
+        and traffic_state is not None
+        and is_registry_available_for_project(
+            association_enabled=route["association_enabled"],
+            pool_enabled=route["pool_enabled"] is True,
+            traffic_state=traffic_state,
             project_data_type=project_data_type,
-            health_meta=registry.get("health_meta"),
-            extra_params=registry.get("extra_params"),
-            error_message=registry.get("error_message"),
-            has_active_removal=False,
-        ):
-            return True
-    return False
+            health_meta={"capabilities": route["capabilities"]},
+            extra_params=extra_params,
+            error_message=route["error_message"],
+            has_active_removal=any(
+                status in ACTIVE_REMOVAL_JOB_STATUSES
+                for status in route["removal_statuses"]
+            ),
+            parsed_installation=parsed,
+        )
+    )
+    return _RpcInstallationState(
+        installation_id=installation_id,
+        status=plugin["status"],
+        revision=plugin["revision"],
+        execution_mode=(
+            plugin.get("execution_mode")
+            or manifest.get("execution_mode")
+            or "container"
+        ),
+        ui=ui,
+        enabled_for_project=enabled,
+    )
 
 
 async def _load_rpc_installation_state(
@@ -622,82 +438,15 @@ async def _load_rpc_installation_state(
     installation_id: uuid.UUID,
     parse_ui: bool,
 ) -> _RpcInstallationState | None:
-    topology = InferenceTopologyData(db)
-    raw_ctx = await topology.read_plugin_rpc_project_context(
+    route = await InferenceTopologyData(db).read_plugin_rpc_project_context(
         project_id, installation_id
     )
-    if isinstance(raw_ctx, tuple) and len(raw_ctx) == 4:
-        inst_raw, pools_raw, catalog_raw, removals_raw = raw_ctx
-        if inst_raw is None:
-            return None
-        inst_dict = inst_raw.get("installation")
-        if not isinstance(inst_dict, dict):
-            return None
-        status = str(inst_dict.get("status") or "")
-        revision = inst_dict.get("revision")
-        if type(revision) is not int:
-            return None
-        manifest_dict = inst_dict.get("manifest")
-        execution_mode = str(
-            inst_dict.get("execution_mode")
-            or (
-                manifest_dict.get("execution_mode")
-                if isinstance(manifest_dict, dict)
-                else None
-            )
-            or "container"
-        )
-        ui_obj: PluginUiManifestV1 | None = None
-        if parse_ui:
-            raw_ui = (
-                manifest_dict.get("ui") if isinstance(manifest_dict, dict) else None
-            )
-            if isinstance(raw_ui, dict):
-                ui_json = json.dumps(
-                    raw_ui, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-                )
-                ui_obj = _parse_plugin_ui_manifest_cached(ui_json)
-        enabled = _evaluate_project_availability_from_raw(
-            installation_id=installation_id,
-            project_data_type=project_data_type,
-            pools_raw=pools_raw,
-            catalog_raw=catalog_raw,
-            removals_raw=removals_raw,
-        )
-        return _RpcInstallationState(
-            installation_id=installation_id,
-            status=status,
-            revision=revision,
-            execution_mode=execution_mode,
-            ui=ui_obj,
-            enabled_for_project=enabled,
-        )
-
-    inst_resp = await topology.get_plugin_installation(installation_id)
-    if inst_resp is None:
-        return None
-    inst = inst_resp.installation
-    enabled = await _is_installation_enabled_for_project(
-        db, project_id, installation_id
+    return _build_rpc_installation_state(
+        route,
+        installation_id=installation_id,
+        project_data_type=project_data_type,
+        parse_ui=parse_ui,
     )
-    return _RpcInstallationState(
-        installation_id=inst.installation_id,
-        status=inst.status,
-        revision=inst.revision,
-        execution_mode=inst.execution_mode,
-        ui=inst.manifest.ui if parse_ui else None,
-        enabled_for_project=enabled,
-    )
-
-
-async def _is_installation_enabled_for_project(
-    db: AsyncSession,
-    project_id: uuid.UUID,
-    installation_id: uuid.UUID,
-) -> bool:
-    ml_service = MLBackendService(db)
-    enabled_facts = await ml_service.list_enabled_backend_facts_for_project(project_id)
-    return any(fact.registry.id == installation_id for fact in enabled_facts)
 
 
 async def _load_authorized_installations_for_project(
@@ -706,7 +455,9 @@ async def _load_authorized_installations_for_project(
 ) -> dict[uuid.UUID, PluginInstallationResponse]:
     ml_service = MLBackendService(db)
     enabled_facts = await ml_service.list_enabled_backend_facts_for_project(project_id)
-    enabled_ids = {fact.registry.id for fact in enabled_facts}
+    enabled_ids = {
+        fact.registry.id for fact in enabled_facts if fact.pool_id is not None
+    }
     if not enabled_ids:
         return {}
     topology = InferenceTopologyData(db)
@@ -799,127 +550,74 @@ async def _validate_video_scope(
             raise HTTPException(status_code=404, detail="Video segment not found")
         seg = (
             await db.execute(
-                select(VideoSegment).where(
+                select(VideoSegment.start_frame, VideoSegment.end_frame).where(
                     VideoSegment.id == video_segment_id,
                     VideoSegment.dataset_item_id == task.dataset_item_id,
                 )
             )
-        ).scalar_one_or_none()
-        if seg is None:
-            raise HTTPException(status_code=404, detail="Video segment not found")
-        if frame_index is not None and not (
-            seg.start_frame <= frame_index <= seg.end_frame
-        ):
+        ).one_or_none()
+        _assert_video_segment(
+            (seg.start_frame, seg.end_frame) if seg is not None else None,
+            frame_index,
+        )
+
+    await _validate_video_frame_index(db, task.dataset_item_id, frame_index)
+
+
+def _assert_video_segment(
+    bounds: tuple[int, int] | None, frame_index: int | None
+) -> None:
+    if bounds is None:
+        raise HTTPException(status_code=404, detail="Video segment not found")
+    if frame_index is not None and not bounds[0] <= frame_index <= bounds[1]:
+        raise HTTPException(
+            status_code=422,
+            detail="frame_index is outside the requested video segment",
+        )
+
+
+async def _validate_video_frame_index(
+    db: AsyncSession,
+    dataset_item_id: uuid.UUID | None,
+    frame_index: int | None,
+    *,
+    video_summary: dict[str, Any] | None = None,
+) -> None:
+    if frame_index is not None:
+        summary = (
+            await AssetsTaskMediaSummaryReader(db).current_video_summary(
+                dataset_item_id, native_response=video_summary
+            )
+            if dataset_item_id is not None
+            else None
+        )
+        frame_count = summary[2].get("frame_count") if summary is not None else None
+        if type(frame_count) is not int or frame_count <= 0:
+            raise HTTPException(
+                status_code=503,
+                detail={"reason": "video_metadata_not_ready"},
+                headers={"Retry-After": "3"},
+            )
+        if frame_index >= frame_count:
             raise HTTPException(
                 status_code=422,
-                detail="frame_index is outside the requested video segment",
+                detail="frame_index exceeds video frame count",
             )
 
-    if frame_index is not None and task.dataset_item_id is not None:
-        item = (
-            await db.execute(
-                select(DatasetItem).where(DatasetItem.id == task.dataset_item_id)
-            )
-        ).scalar_one_or_none()
-        if item is not None:
-            media_meta = (
-                item.media_metadata
-                if isinstance(getattr(item, "media_metadata", None), dict)
-                else {}
-            )
-            frame_count = media_meta.get("frame_count") or media_meta.get(
-                "total_frames"
-            )
-            if (
-                type(frame_count) is int
-                and frame_count > 0
-                and frame_index >= frame_count
-            ):
-                raise HTTPException(
-                    status_code=422,
-                    detail="frame_index exceeds video frame count",
-                )
 
-
-async def _build_authorized_task_envelope(
-    db: AsyncSession,
-    label_config: Any,
-    task: Task,
+def _build_authorized_task_envelope(
+    snapshot: _RpcRequestSnapshot,
     *,
     panel_id: str,
     method: str,
     context: PluginUiContext,
     video_segment_id: uuid.UUID | None,
     frame_index: int | None,
-    selected_annotation_ids: list[uuid.UUID],
     rpc_input: dict[str, Any],
-    prefetched_annotations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    if prefetched_annotations is not None:
-        total_count = len(prefetched_annotations)
-        if selected_annotation_ids:
-            selected_set = {str(item) for item in selected_annotation_ids}
-            scoped_dicts = [
-                row
-                for row in prefetched_annotations
-                if str(row.get("id")) in selected_set
-            ]
-        else:
-            scoped_dicts = prefetched_annotations[:200]
-        annotation_summaries = [
-            {
-                "id": str(row.get("id")),
-                "label": row.get("class_name"),
-                "type": row.get("annotation_type"),
-                "frame_index": _annotation_frame_index_from_geom(row.get("geometry")),
-                "track_id": row.get("track_id"),
-                "is_locked": bool(row.get("is_locked")),
-                "attributes": dict(row.get("attributes") or {}),
-            }
-            for row in scoped_dicts
-        ]
-        selected_ids_out = [str(row.get("id")) for row in scoped_dicts]
-    else:
-        stmt = select(
-            Annotation.id,
-            Annotation.class_name,
-            Annotation.annotation_type,
-            Annotation.geometry,
-            Annotation.track_id,
-            Annotation.is_locked,
-            Annotation.attributes,
-        ).where(
-            Annotation.task_id == task.id,
-            Annotation.is_active.is_(True),
-            Annotation.was_cancelled.is_(False),
-        )
-        if video_segment_id is not None:
-            stmt = stmt.where(Annotation.video_segment_id == video_segment_id)
-        rows = list(
-            (await db.execute(stmt.order_by(Annotation.created_at.asc()))).all()
-        )
-        total_count = len(rows)
-
-        if selected_annotation_ids:
-            selected_set_uuids = set(selected_annotation_ids)
-            scoped_rows = [row for row in rows if row.id in selected_set_uuids]
-        else:
-            scoped_rows = rows[:200]
-
-        annotation_summaries = [
-            {
-                "id": str(row.id),
-                "label": row.class_name,
-                "type": row.annotation_type,
-                "frame_index": _annotation_frame_index_from_geom(row.geometry),
-                "track_id": row.track_id,
-                "is_locked": bool(row.is_locked),
-                "attributes": dict(row.attributes or {}),
-            }
-            for row in scoped_rows
-        ]
-        selected_ids_out = [str(row.id) for row in scoped_rows]
-
+    task = snapshot.task
+    units = {row["tool_unit_id"] for row in snapshot.annotations}
+    unit = units.pop() if len(units) == 1 else None
     mode = context.split(":", 1)[0]
     return {
         "protocol": PLUGIN_UI_VIEW_PROTOCOL,
@@ -934,12 +632,23 @@ async def _build_authorized_task_envelope(
             "status": task.status,
             "frame_index": frame_index,
             "video_segment_id": str(video_segment_id) if video_segment_id else None,
-            "label_schema": _extract_label_schema_from_config(label_config),
+            "label_schema": plugin_label_schema(snapshot.project, unit=unit),
         },
         "selection": {
-            "annotations": annotation_summaries,
-            "selected_ids": selected_ids_out,
-            "total_task_annotations": total_count,
+            "annotations": [
+                {
+                    "id": row["id"],
+                    "label": row["class_name"],
+                    "type": row["annotation_type"],
+                    "frame_index": _annotation_frame_index_from_geom(row["geometry"]),
+                    "track_id": row["track_id"],
+                    "is_locked": row["is_locked"],
+                    "attributes": row["attributes"] or {},
+                }
+                for row in snapshot.annotations
+            ],
+            "selected_ids": [row["id"] for row in snapshot.annotations],
+            "total_task_annotations": snapshot.annotation_count,
         },
         "input": rpc_input,
     }
@@ -998,10 +707,7 @@ async def invoke_project_plugin_ui_rpc(
     payload: PluginUiRpcInvokeRequest,
     request: Request,
     actor_id: uuid.UUID,
-    actor_role: str | None,
-    access: ProjectAccess | None,
     raw_body_len: int,
-    project: Project | None = None,
 ) -> PluginUiRpcInvokeResponse:
     """Authorize, dispatch via Inference, re-verify, audit, and return a read-only UI view."""
     t_total_start = time.perf_counter()
@@ -1020,77 +726,19 @@ async def invoke_project_plugin_ui_rpc(
 
     assert_request_scopes(request, "tasks:read", "annotations:read")
 
-    use_combined = access is None
-    prefetched_anns: list[dict[str, Any]] | None = None
-    pre_captured_subject: tuple[uuid.UUID, BackendEndpointSubject] | None = None
-    if use_combined:
-        capture_req_id = uuid.uuid4()
-        (
-            project_obj,
-            access,
-            task,
-            inst,
-            prefetched_anns,
-            captured_subj,
-        ) = await _read_live_rpc_access_and_context(
-            db,
-            actor_id=actor_id,
-            actor_role=actor_role,
-            project_id=project_id,
-            task_id=payload.task_id,
-            installation_id=installation_id,
-            parse_ui=True,
-            include_annotations=True,
-            video_segment_id=payload.video_segment_id,
-            capture_request_id=capture_req_id,
-        )
-        if captured_subj is not None:
-            pre_captured_subject = (capture_req_id, captured_subj)
-        label_config = project_obj.label_config
-        project_data_type = project_obj.data_type
-        await assert_task_visible(
-            db, task, actor_id, access=access, project=project_obj
-        )
-    else:
-        if project is not None:
-            task = (
-                await db.execute(
-                    select(Task).where(
-                        Task.id == payload.task_id, Task.project_id == project_id
-                    )
-                )
-            ).scalar_one_or_none()
-            if task is None:
-                raise HTTPException(status_code=404, detail="Task not found")
-            label_config = project.label_config
-            project_data_type = project.data_type
-        else:
-            task_row = (
-                await db.execute(
-                    select(Task, Project.label_config, Project.data_type)
-                    .join(Project, Project.id == Task.project_id)
-                    .where(Task.id == payload.task_id, Task.project_id == project_id)
-                )
-            ).one_or_none()
-            if task_row is None:
-                raise HTTPException(status_code=404, detail="Task not found")
-            task, label_config, project_data_type = task_row
-        await assert_task_visible(db, task, actor_id, access=access, project=project)
-        inst = await _load_rpc_installation_state(
-            db,
-            project_id=project_id,
-            project_data_type=project_data_type,
-            installation_id=installation_id,
-            parse_ui=True,
-        )
-
-    context = _derive_task_context(task)
-    await _validate_video_scope(
+    capture_request_id = uuid.uuid4()
+    pre = await _read_live_rpc_access_and_context(
         db,
-        task,
-        video_segment_id=payload.video_segment_id,
-        frame_index=payload.frame_index,
+        actor_id=actor_id,
+        project_id=project_id,
+        installation_id=installation_id,
+        payload=payload,
+        request_id=capture_request_id,
     )
+    actor_role = pre.access.platform_role
+    task = pre.task
+    inst = pre.installation
+    context = _derive_task_context(task)
 
     if inst is None:
         raise HTTPException(status_code=404, detail="Plugin installation not found")
@@ -1154,25 +802,38 @@ async def invoke_project_plugin_ui_rpc(
             detail=f"Method {clean_method!r} is not authorized on panel {panel.id!r}",
         )
 
+    rpc_input = payload.input
+    if not rpc_input and clean_method == panel.initial_method:
+        rpc_input = _initial_rpc_input(method_spec)
     try:
         validate_rpc_input_against_schema(
-            payload.input, method_spec.input_schema, label="input"
+            rpc_input, method_spec.input_schema, label="input"
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    envelope = await _build_authorized_task_envelope(
-        db,
-        label_config,
-        task,
+    if task.file_type == "video":
+        if payload.video_segment_id is not None:
+            _assert_video_segment(pre.segment_bounds, payload.frame_index)
+        await _validate_video_frame_index(
+            db,
+            task.dataset_item_id,
+            payload.frame_index,
+            video_summary=pre.video_summary,
+        )
+    elif payload.video_segment_id is not None or payload.frame_index is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="video_segment_id and frame_index are only valid for video tasks",
+        )
+    envelope = _build_authorized_task_envelope(
+        pre,
         panel_id=panel.id,
         method=clean_method,
         context=context,
         video_segment_id=payload.video_segment_id,
         frame_index=payload.frame_index,
-        selected_annotation_ids=payload.selected_annotation_ids,
-        rpc_input=payload.input,
-        prefetched_annotations=prefetched_anns,
+        rpc_input=rpc_input,
     )
     encoded_envelope = json.dumps(
         envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -1188,24 +849,22 @@ async def invoke_project_plugin_ui_rpc(
 
     api_auth_ms = (time.perf_counter() - t_total_start) * 1000.0
     origin = audit_origin_from_request(request)
-    outcome = "ok"
     t_inf_start = time.perf_counter()
     try:
-        bc_kwargs: dict[str, Any] = {
-            "panel_id": panel.id,
-            "method": clean_method,
-            "expected_revision": inst.revision,
-            "timeout_ms": method_spec.timeout_ms,
-            "payload": envelope,
-        }
-        if pre_captured_subject is not None:
-            bc_kwargs["pre_captured_subject"] = pre_captured_subject
         rpc_result = await backend_control_service(db).plugin_ui_rpc(
             installation_id,
-            **bc_kwargs,
+            panel_id=panel.id,
+            method=clean_method,
+            expected_revision=inst.revision,
+            timeout_ms=method_spec.timeout_ms,
+            payload=envelope,
+            pre_captured_subject=(
+                (capture_request_id, pre.endpoint_subject)
+                if pre.endpoint_subject is not None
+                else None
+            ),
         )
     except BackendControlOperationError as exc:
-        outcome = exc.failure.code
         await _record_rpc_audit(
             db,
             actor_id=actor_id,
@@ -1217,12 +876,11 @@ async def invoke_project_plugin_ui_rpc(
             panel_id=panel.id,
             method=clean_method,
             duration_ms=(time.perf_counter() - t_total_start) * 1000.0,
-            outcome=outcome,
+            outcome=exc.failure.code,
             origin=origin,
         )
         raise _map_inference_rpc_error(exc) from None
     except BackendControlUnavailable:
-        outcome = "inference_unavailable"
         await _record_rpc_audit(
             db,
             actor_id=actor_id,
@@ -1234,7 +892,7 @@ async def invoke_project_plugin_ui_rpc(
             panel_id=panel.id,
             method=clean_method,
             duration_ms=(time.perf_counter() - t_total_start) * 1000.0,
-            outcome=outcome,
+            outcome="inference_unavailable",
             origin=origin,
         )
         raise HTTPException(
@@ -1255,58 +913,19 @@ async def invoke_project_plugin_ui_rpc(
             },
         )
 
-    if use_combined:
-        (
-            post_project,
-            post_access,
-            post_task,
-            post_inst,
-            _,
-            _,
-        ) = await _read_live_rpc_access_and_context(
-            db,
-            actor_id=actor_id,
-            project_id=project_id,
-            task_id=payload.task_id,
-            installation_id=installation_id,
-            parse_ui=False,
+    post = await _read_live_rpc_access_and_context(
+        db,
+        actor_id=actor_id,
+        project_id=project_id,
+        installation_id=installation_id,
+        payload=payload,
+    )
+    if _derive_task_context(post.task) != context:
+        raise HTTPException(
+            status_code=403,
+            detail="Task context changed in flight",
         )
-        await assert_task_visible(
-            db, post_task, actor_id, access=post_access, project=post_project
-        )
-        if _derive_task_context(post_task) not in panel.contexts:
-            raise HTTPException(
-                status_code=403,
-                detail="Task context changed and panel is no longer permitted",
-            )
-    else:
-        post_project, post_access = await resolve_project_access_by_id(
-            db, actor_id=actor_id, project_id=project_id
-        )
-        post_task = (
-            await db.execute(
-                select(Task).where(
-                    Task.id == payload.task_id, Task.project_id == project_id
-                )
-            )
-        ).scalar_one_or_none()
-        if post_task is None:
-            raise HTTPException(status_code=404, detail="Task not found")
-        await assert_task_visible(
-            db, post_task, actor_id, access=post_access, project=post_project
-        )
-        if _derive_task_context(post_task) not in panel.contexts:
-            raise HTTPException(
-                status_code=403,
-                detail="Task context changed and panel is no longer permitted",
-            )
-        post_inst = await _load_rpc_installation_state(
-            db,
-            project_id=project_id,
-            project_data_type=project_data_type,
-            installation_id=installation_id,
-            parse_ui=False,
-        )
+    post_inst = post.installation
     if (
         post_inst is None
         or post_inst.status != "active"
@@ -1360,33 +979,10 @@ async def invoke_project_plugin_ui_rpc(
         "origin": origin,
         "request_id": request_id_var.get() or None,
     }
-    if use_combined:
-        request.state.audit_recorded = True
-        _enqueue_rpc_audit_batch(audit_payload)
-        return {
-            "installation_id": str(installation_id),
-            "installation_revision": inst.revision,
-            "panel_id": panel.id,
-            "method": clean_method,
-            "context": context,
-            "view": validated_view.model_dump(
-                mode="json", by_alias=True, exclude_none=True
-            ),
-            "timing_ms": {
-                "total_ms": round(total_ms, 3),
-                "api_auth_ms": round(api_auth_ms, 3),
-                "inference_ms": round(inference_ms, 3),
-                **({"plugin_ms": round(plugin_ms, 3)} if plugin_ms is not None else {}),
-            },
-        }  # type: ignore[return-value]
-
-    await _record_rpc_audit(
-        db,
-        request=request,
-        **{k: v for k, v in audit_payload.items() if k != "request_id"},
-    )
-    await db.commit()
-
+    request.state.audit_recorded = True
+    rpc_audits.enqueue(audit_payload)
+    if plugin_ms is not None and not math.isfinite(plugin_ms):
+        raise ValueError("Plugin duration must be finite")
     return PluginUiRpcInvokeResponse(
         installation_id=installation_id,
         installation_revision=inst.revision,
@@ -1403,59 +999,73 @@ async def invoke_project_plugin_ui_rpc(
     )
 
 
-_AUDIT_BATCH_BUFFER: list[dict[str, Any]] = []
-_AUDIT_FLUSH_HANDLE: asyncio.TimerHandle | None = None
-_AUDIT_FLUSH_TASKS: set[asyncio.Task[None]] = set()
 _AUDIT_BATCH_MAX = 128
 _AUDIT_FLUSH_DELAY_S = 0.05
+_RPC_AUDIT_INSERT = AuditLog.__table__.insert().inline()
 
 
-def _enqueue_rpc_audit_batch(audit_payload: dict[str, Any]) -> None:
-    """Buffer 200 OK audit rows and persist them in batches off the hot request path."""
-    global _AUDIT_FLUSH_HANDLE
-    _AUDIT_BATCH_BUFFER.append(audit_payload)
-    if len(_AUDIT_BATCH_BUFFER) >= _AUDIT_BATCH_MAX:
-        _trigger_audit_batch_flush()
-        return
-    if _AUDIT_FLUSH_HANDLE is None:
-        loop = asyncio.get_running_loop()
-        _AUDIT_FLUSH_HANDLE = loop.call_later(
-            _AUDIT_FLUSH_DELAY_S, _trigger_audit_batch_flush
-        )
+class _RpcAuditBuffer:
+    """A slow audit commit must not borrow a new connection every flush interval."""
+
+    def __init__(self) -> None:
+        self._batch: list[dict[str, Any]] = []
+        self._pending: deque[list[dict[str, Any]]] = deque()
+        self._timer: asyncio.TimerHandle | None = None
+        self._writer: asyncio.Task[None] | None = None
+
+    def enqueue(self, row: dict[str, Any]) -> None:
+        self._batch.append(row)
+        if len(self._batch) >= _AUDIT_BATCH_MAX:
+            self._submit()
+        elif self._timer is None:
+            self._timer = asyncio.get_running_loop().call_later(
+                _AUDIT_FLUSH_DELAY_S, self._submit
+            )
+
+    def _submit(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if not self._batch:
+            return
+        self._pending.append(self._batch)
+        self._batch = []
+        if self._writer is None:
+            self._writer = asyncio.create_task(self._write_pending())
+
+    async def _write_pending(self) -> None:
+        try:
+            while self._pending:
+                await _flush_rpc_audit_batch(self._pending.popleft())
+        finally:
+            self._writer = None
+
+    async def drain(self) -> None:
+        self._submit()
+        if self._writer is not None:
+            await self._writer
 
 
-def _trigger_audit_batch_flush() -> None:
-    global _AUDIT_FLUSH_HANDLE
-    if _AUDIT_FLUSH_HANDLE is not None:
-        _AUDIT_FLUSH_HANDLE.cancel()
-        _AUDIT_FLUSH_HANDLE = None
-    if not _AUDIT_BATCH_BUFFER:
-        return
-    batch = _AUDIT_BATCH_BUFFER[:]
-    _AUDIT_BATCH_BUFFER.clear()
-    task = asyncio.create_task(_flush_rpc_audit_batch(batch))
-    _AUDIT_FLUSH_TASKS.add(task)
-    task.add_done_callback(_AUDIT_FLUSH_TASKS.discard)
+rpc_audits = _RpcAuditBuffer()
 
 
 async def _flush_rpc_audit_batch(batch: list[dict[str, Any]]) -> None:
     from app.db.base import async_session
-    from app.db.models.audit_log import AuditLog
 
     try:
         rows = [
-            AuditLog(
-                actor_id=item["actor_id"],
-                actor_email=None,
-                actor_role=item["actor_role"],
-                action=AuditAction.PLUGIN_UI_RPC_INVOKE.value,
-                target_type="plugin_installation",
-                target_id=str(item["installation_id"]),
-                method=getattr(item.get("origin"), "method", "POST"),
-                path=getattr(item.get("origin"), "path", None),
-                status_code=200 if item["outcome"] == "ok" else 500,
-                ip=getattr(item.get("origin"), "ip", None),
-                detail_json={
+            {
+                "actor_id": item["actor_id"],
+                "actor_email": None,
+                "actor_role": item["actor_role"],
+                "action": AuditAction.PLUGIN_UI_RPC_INVOKE.value,
+                "target_type": "plugin_installation",
+                "target_id": str(item["installation_id"]),
+                "method": getattr(item.get("origin"), "method", "POST"),
+                "path": getattr(item.get("origin"), "path", None),
+                "status_code": 200 if item["outcome"] == "ok" else 500,
+                "ip": getattr(item.get("origin"), "ip", None),
+                "detail_json": {
                     "project_id": str(item["project_id"]),
                     "task_id": str(item["task_id"]),
                     "installation_id": str(item["installation_id"]),
@@ -1465,15 +1075,23 @@ async def _flush_rpc_audit_batch(batch: list[dict[str, Any]]) -> None:
                     "duration_ms": round(float(item["duration_ms"]), 3),
                     "outcome": item["outcome"],
                 },
-                request_id=item.get("request_id"),
-            )
+                "request_id": item.get("request_id"),
+            }
             for item in batch
         ]
         async with async_session() as audit_db:
-            audit_db.add_all(rows)
+            await audit_db.execute(_RPC_AUDIT_INSERT, rows)
             await audit_db.commit()
     except Exception:
         pass
+
+
+def _initial_rpc_input(method: PluginUiRpcMethodV1) -> dict[str, Any]:
+    return {
+        name: field["default"]
+        for name, field in (method.input_schema.get("properties") or {}).items()
+        if "default" in field
+    }
 
 
 async def run_candidate_ui_synthetic_trial(
@@ -1530,6 +1148,17 @@ async def run_candidate_ui_synthetic_trial(
                 "panels": panel_results,
             }
         envelope = build_synthetic_ui_trial_envelope(panel, method_spec)
+        try:
+            validate_rpc_input_against_schema(
+                envelope["input"], method_spec.input_schema, label="input"
+            )
+        except ValueError as exc:
+            return {
+                "passed": False,
+                "skipped": False,
+                "reason": f"panel {panel.id!r} initial_method {method_spec.name!r} input invalid: {exc}",
+                "panels": panel_results,
+            }
         try:
             rpc_result = await backend_control_service(db).plugin_ui_rpc(
                 installation_id,
@@ -1607,11 +1236,8 @@ async def _record_rpc_audit(
     duration_ms: float,
     outcome: str,
     origin: Any,
-    request: Request | None = None,
 ) -> None:
     try:
-        from types import SimpleNamespace
-
         await AuditService.log(
             db,
             actor=SimpleNamespace(id=actor_id, role=actor_role),  # type: ignore[arg-type]
@@ -1619,7 +1245,7 @@ async def _record_rpc_audit(
             target_type="plugin_installation",
             target_id=str(installation_id),
             origin=origin,
-            status_code=200 if outcome == "ok" else 500,
+            status_code=500,
             detail={
                 "project_id": str(project_id),
                 "task_id": str(task_id),
@@ -1631,7 +1257,5 @@ async def _record_rpc_audit(
                 "outcome": outcome,
             },
         )
-        if request is not None:
-            request.state.audit_recorded = True
     except Exception:
         pass

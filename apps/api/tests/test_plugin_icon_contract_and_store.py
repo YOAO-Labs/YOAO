@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -9,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import uuid
+from unittest.mock import AsyncMock
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -41,6 +43,7 @@ from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStorePostgresData,
 )
 from app.schemas.trainer_plugin import RegisterTrainerPluginRequest
+from app.services import plugin_catalog_sync
 from app.services.custom_plugin_catalog import CustomPluginCatalogStorePostgresData
 from app.services.format_adapter_artifacts import (
     FormatAdapterArtifactError,
@@ -58,7 +61,6 @@ from app.services.plugin_icon_store import (
     PluginIconError,
     PluginIconStore,
     migrate_db_legacy_plugin_icons,
-    migrate_official_catalog_snapshot_icons,
     sanitize_plugin_icon,
 )
 from app.services.plugin_url_inspector import (
@@ -650,6 +652,96 @@ def test_custom_theme_preference_validates_hosted_icon_url():
             CustomThemePluginPreference.model_validate({**base, "icon_url": bad})
 
 
+def _write_legacy_catalog(store: PluginCatalogCacheStore, **icons: str) -> None:
+    store.cache_dir.mkdir(parents=True, exist_ok=True)
+    store.snapshot_path.write_text(
+        json.dumps(
+            {
+                "_target_artifacts_source": "layered-v1",
+                "source_repo": "YOAO-Labs/YOAO-Plugins",
+                "ref": "main",
+                "commit_sha": "1" * 40,
+                "synced_at": "2026-12-24T00:00:00Z",
+                "items": [
+                    {
+                        "catalog_id": catalog_id,
+                        "category": "ui_theme",
+                        "extension_point": "theme",
+                        "scope_tier": "personal",
+                        "display_name": "GitHub",
+                        "version": "1.0.0",
+                        "publisher": "YOAO",
+                        "license": "MIT",
+                        "summary": "Theme",
+                        "capabilities": ["dark"],
+                        "homepage": "https://example.com",
+                        "source_url": "https://example.com",
+                        "repo_path": "plugins/theme/github",
+                        "commit_sha": "1" * 40,
+                        "content_hash": "a" * 64,
+                        "icon_data_url": data_url,
+                    }
+                    for catalog_id, data_url in icons.items()
+                ],
+                "warnings": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.asyncio
+async def test_legacy_catalog_readers_do_not_replace_competing_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    store = PluginCatalogCacheStore(tmp_path)
+    png = _make_png()
+    _write_legacy_catalog(
+        store, legacy=f"data:image/png;base64,{base64.b64encode(png).decode()}"
+    )
+
+    ready = asyncio.Barrier(3)
+    synced = asyncio.Event()
+
+    async def commit():
+        await ready.wait()
+        await synced.wait()
+
+    monkeypatch.setattr(
+        PluginIconStore,
+        "publish",
+        AsyncMock(return_value=sanitize_plugin_icon(png, "icon.png")),
+    )
+    monkeypatch.setattr(PluginIconStore, "exists_by_url", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        plugin_catalog_sync,
+        "_fetch_remote_catalog",
+        AsyncMock(return_value=([], [], "2" * 40, {})),
+    )
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as readers:
+        pending = [
+            readers.create_task(
+                PluginCatalogCacheStore(tmp_path).read_with_icon_migration(
+                    AsyncMock(spec=AsyncSession, commit=AsyncMock(side_effect=commit))
+                )
+            )
+            for _ in range(2)
+        ]
+        await ready.wait()
+        fresh = await sync_official_plugin_catalog(
+            repo="YOAO-Labs/YOAO-Plugins", ref="main", cache_dir=tmp_path
+        )
+        refreshed_inode = store.snapshot_path.stat().st_ino
+        synced.set()
+
+    for task in pending:
+        assert task.result().commit_sha == fresh.commit_sha
+        assert task.result().items == []
+    assert store.read().commit_sha == fresh.commit_sha
+    assert store.snapshot_path.stat().st_ino == refreshed_inode
+
+
 def _test_db_url() -> str | None:
     return os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
 
@@ -851,57 +943,31 @@ async def test_icon_store_http_headers_migration_identity_and_gc(tmp_path: Path)
             assert parsed_good.icon_url == san_v2.icon_url
             assert parsed_bad.icon_url is None
 
-        snap_dir = tmp_path / "snap-migrate"
-        snap_dir.mkdir()
-        snap_file = snap_dir / "official-catalog.json"
-        snap_file.write_text(
-            json.dumps(
-                {
-                    "_target_artifacts_source": "layered-v1",
-                    "source_repo": "YOAO-Labs/YOAO-Plugins",
-                    "ref": "main",
-                    "commit_sha": "1" * 40,
-                    "synced_at": "2026-12-24T00:00:00Z",
-                    "cached": True,
-                    "items": [
-                        {
-                            "catalog_id": "yoao.theme.github",
-                            "category": "ui_theme",
-                            "extension_point": "theme",
-                            "scope_tier": "personal",
-                            "display_name": "GitHub",
-                            "version": "1.0.0",
-                            "publisher": "YOAO",
-                            "license": "MIT",
-                            "source_tier": "official",
-                            "summary": "Theme",
-                            "capabilities": ["dark"],
-                            "homepage": "https://example.com",
-                            "source_url": "https://example.com",
-                            "repo_path": "plugins/theme/github",
-                            "commit_sha": "1" * 40,
-                            "content_hash": "a" * 64,
-                            "icon_data_url": spoofed_data_url,
-                        }
-                    ],
-                    "warnings": [],
-                }
-            ),
-            encoding="utf-8",
+        store = PluginCatalogCacheStore(tmp_path / "snap-migrate")
+        snapshot_png = _make_png((7, 9, 11))
+        expected_icon = sanitize_plugin_icon(snapshot_png, "icon.png")
+        _write_legacy_catalog(
+            store,
+            github=f"data:image/webp;base64,{base64.b64encode(snapshot_png).decode()}",
+            corrupt=corrupt_svg_data_url,
         )
         async with maker() as db:
-            m_ok, m_bad, _ = await migrate_official_catalog_snapshot_icons(
-                db, snap_file
+            migrated = await store.read_with_icon_migration(db)
+        assert {item.catalog_id: item.icon_url for item in migrated.items} == {
+            "github": expected_icon.icon_url,
+            "corrupt": None,
+        }
+        document = json.loads(store.snapshot_path.read_text(encoding="utf-8"))
+        assert document["_target_artifacts_source"] == "layered-v1"
+        assert all("icon_data_url" not in item for item in document["items"])
+        migrated_inode = store.snapshot_path.stat().st_ino
+        async with maker() as db:
+            stored = await PluginIconStore.get(
+                db, expected_icon.sha256, expected_icon.ext
             )
-            assert (m_ok, m_bad) == (1, 0)
-            assert await migrate_official_catalog_snapshot_icons(db, snap_file) == (
-                0,
-                0,
-                (),
-            )
-        migrated_snap = PluginCatalogCacheStore(snap_dir).read()
-        assert migrated_snap.items[0].icon_url == san_v2.icon_url
-        assert "icon_data_url" not in snap_file.read_text(encoding="utf-8")
+            assert stored is not None and stored.content == expected_icon.content
+            assert await store.read_with_icon_migration(db) == migrated
+        assert store.snapshot_path.stat().st_ino == migrated_inode
 
         inst1_id = uuid.uuid4()
         inst2_id = uuid.uuid4()
@@ -921,8 +987,8 @@ async def test_icon_store_http_headers_migration_identity_and_gc(tmp_path: Path)
             p1 = await topo.prepare_plugin_installation(
                 PreparePluginInstallation(
                     installation_id=inst1_id,
-                    name="same-v1",
-                    url="http://127.0.0.1:18101",
+                    name=f"same-v1-{inst1_id.hex}",
+                    url=f"http://{inst1_id.hex}.example.test:18101",
                     auth_token="a" * 32,
                     manifest=m_v1,
                     resource=PluginResourceBinding(logical_device="cpu"),
@@ -932,8 +998,8 @@ async def test_icon_store_http_headers_migration_identity_and_gc(tmp_path: Path)
             p2 = await topo.prepare_plugin_installation(
                 PreparePluginInstallation(
                     installation_id=inst2_id,
-                    name="same-v2",
-                    url="http://127.0.0.1:18102",
+                    name=f"same-v2-{inst2_id.hex}",
+                    url=f"http://{inst2_id.hex}.example.test:18102",
                     auth_token="b" * 32,
                     manifest=m_v2,
                     resource=PluginResourceBinding(logical_device="cpu"),

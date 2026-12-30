@@ -358,17 +358,16 @@ async def run() -> None:
                 if execution_token is not None
                 else ()
             )
-            openers = {
-                purpose: BackendEndpointManager(
-                    BackendEndpointPostgresData(
-                        _required_value(
-                            f"INFERENCE_BACKEND_ENDPOINT_{purpose.upper()}_DATABASE_URL"
-                        ),
-                        purpose,
-                    )
+            openers = {}
+            for purpose in purposes:
+                endpoint_data = BackendEndpointPostgresData(
+                    _required_value(
+                        f"INFERENCE_BACKEND_ENDPOINT_{purpose.upper()}_DATABASE_URL"
+                    ),
+                    purpose,
                 )
-                for purpose in purposes
-            }
+                stack.push_async_callback(endpoint_data.close)
+                openers[purpose] = BackendEndpointManager(endpoint_data)
             if execution_token is not None:
                 from .model_execution import BackendTransportModelExecutionProvider
 
@@ -396,6 +395,7 @@ async def run() -> None:
                         _required_value("INFERENCE_BACKEND_STATS_DATABASE_URL")
                     ),
                 )
+                stack.push_async_callback(backend_control.close)
         server = PipelineHttpServer(
             manager,
             data,

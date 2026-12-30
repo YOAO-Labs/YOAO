@@ -29,6 +29,15 @@ export interface AcceptanceCommand {
   pendingRestore?: AcceptanceHistoryRestoreRequest;
 }
 
+interface PluginAttributesCommand {
+  kind: "pluginAttributes";
+  annotationId: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  commitVersion: number;
+  expectedVersion: number;
+}
+
 export interface VideoMaskFrameState {
   keyframe: VideoTrackMaskKeyframe | null;
   manualOutside: boolean;
@@ -37,6 +46,7 @@ export interface VideoMaskFrameState {
 export type Command =
   | SliceCommand
   | AcceptanceCommand
+  | PluginAttributesCommand
   | { kind: "create"; annotationId: string; payload: AnnotationPayload }
   | { kind: "delete"; annotation: AnnotationResponse; restoreRequestId?: string }
   | {
@@ -62,7 +72,10 @@ export type Command =
   | { kind: "acceptPrediction"; predictionId: string; createdAnnotationIds: string[] }
   | { kind: "batch"; commands: LeafCommand[]; batchId?: string };
 
-export type LeafCommand = Exclude<Command, { kind: "batch" | "slice" | "acceptance" }>;
+export type LeafCommand = Exclude<
+  Command,
+  { kind: "batch" | "slice" | "acceptance" | "pluginAttributes" }
+>;
 
 function annotationId(command: LeafCommand): string | undefined {
   if (command.kind === "delete") return command.annotation.id;
@@ -85,7 +98,11 @@ function remapHistory(record: TaskHistory, previous: string, next: string) {
     for (const command of stack) {
       if (command.kind === "batch") {
         for (const leaf of command.commands) remapLeaf(leaf, previous, next);
-      } else if (command.kind !== "slice" && command.kind !== "acceptance") {
+      } else if (
+        command.kind !== "slice" &&
+        command.kind !== "acceptance" &&
+        command.kind !== "pluginAttributes"
+      ) {
         remapLeaf(command, previous, next);
       }
     }
@@ -161,6 +178,11 @@ export interface HistoryHandlers {
   createAnnotation: (payload: AnnotationPayload) => Promise<AnnotationResponse>;
   deleteAnnotation: (annotationId: string) => Promise<unknown>;
   updateAnnotation: (annotationId: string, payload: AnnotationUpdatePayload) => Promise<unknown>;
+  updatePluginAttributes?: (
+    annotationId: string,
+    attributes: Record<string, unknown>,
+    expectedVersion: number,
+  ) => Promise<number>;
   updateVideoKeyframe?: (
     annotationId: string,
     frameIndex: number,
@@ -321,13 +343,15 @@ export function useAnnotationHistory(
   const push = useCallback(
     (cmd: Command, owner = taskId) => {
       const record = getHistory(owner);
-      if (
-        cmd.kind === "slice" &&
-        [...record.undo, ...record.redo].some(
-          (item) => item.kind === "slice" && item.operationId === cmd.operationId,
-        )
-      )
-        return;
+      if (cmd.kind === "slice" || cmd.kind === "pluginAttributes") {
+        const sameOperation = (item: Command) =>
+          cmd.kind === "slice"
+            ? item.kind === "slice" && item.operationId === cmd.operationId
+            : item.kind === "pluginAttributes" &&
+              item.annotationId === cmd.annotationId &&
+              item.commitVersion === cmd.commitVersion;
+        if (record.undo.some(sameOperation) || record.redo.some(sameOperation)) return;
+      }
       record.undo = [...record.undo, cmd];
       record.redo = [];
       record.revision += 1;
@@ -455,6 +479,14 @@ export function useAnnotationHistory(
           cmd.restoreExpiresAt = result.restore_expires_at;
           delete cmd.pendingRestore;
           record[from] = record[from].filter((item) => item !== cmd);
+        } else if (cmd.kind === "pluginAttributes") {
+          if (!h.updatePluginAttributes) throw new Error("插件属性恢复接口不可用");
+          cmd.expectedVersion = await h.updatePluginAttributes(
+            cmd.annotationId,
+            direction === "undo" ? cmd.before : cmd.after,
+            cmd.expectedVersion,
+          );
+          record[from] = record[from].filter((item) => item !== cmd);
         } else if (cmd.kind === "batch") {
           if (cmd.commands.some((sub) => sub.kind === "acceptPrediction"))
             throw new Error("旧的采纳历史缺少恢复凭据，无法安全撤销或重做");
@@ -497,7 +529,12 @@ export function useAnnotationHistory(
           else {
             const label = direction === "undo" ? "撤销" : "重做";
             const progress = cmd.kind === "batch" ? `（本次已完成 ${completed}/${total} 项）` : "";
-            h.onReplayError?.(`${label}未完成${progress}，可重试剩余操作`, error);
+            h.onReplayError?.(
+              cmd.kind === "pluginAttributes"
+                ? `${label}未完成，当前编辑和历史记录已保留`
+                : `${label}未完成${progress}，可重试剩余操作`,
+              error,
+            );
           }
         }
       } finally {

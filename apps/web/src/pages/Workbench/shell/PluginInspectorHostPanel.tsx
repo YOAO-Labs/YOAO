@@ -1,12 +1,16 @@
-import { useContext, useEffect, useId } from "react";
-import { RefreshCw, Sparkles } from "lucide-react";
+import { useContext, useId, useLayoutEffect } from "react";
+import { RefreshCw } from "lucide-react";
 import { pluginPanelKey } from "../../../api/pluginUi";
 import { ScrollArea } from "../../../components/shadcn/ui/scroll-area";
 import { Spinner } from "../../../components/shadcn/ui/spinner";
 import { Button } from "../../../components/ui/Button";
 import { WorkbenchPanelVisibleContext } from "../layout/workbenchPanelRegistry";
 import type { WorkbenchPluginBridgeState } from "../state/useWorkbenchPluginBridge";
-import { DeclarativePluginView, PluginViewErrorBoundary } from "./DeclarativePluginView";
+import {
+  DeclarativePluginView,
+  PluginFormView,
+  PluginViewErrorBoundary,
+} from "./DeclarativePluginView";
 
 export interface PluginInspectorHostPanelProps {
   bridge: WorkbenchPluginBridgeState;
@@ -28,7 +32,7 @@ export function PluginInspectorHostPanel({
   const selectId = useId();
   const hintId = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onVisibilityChange?.(visible);
     return () => onVisibilityChange?.(false);
   }, [onVisibilityChange, visible]);
@@ -65,12 +69,17 @@ export function PluginInspectorHostPanel({
     discardProposal,
   } = bridge;
 
+  const checkedIds =
+    pendingProposal?.bundle.kind === "propose_candidates"
+      ? new Set(pendingProposal.selectedCandidateIds)
+      : null;
   const proposalMethodSummaries = activePanel
     ? (activePanel.proposal_methods ?? []).map((name) => {
         const meta = activePanel.rpc_methods.find((m) => m.name === name);
         return {
           name,
           label: meta?.description || name,
+          schema: meta?.input_schema ?? {},
         };
       })
     : [];
@@ -229,22 +238,17 @@ export function PluginInspectorHostPanel({
                   </span>
                   {proposalLoading ? <Spinner className="size-3.5" /> : null}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {proposalMethodSummaries.map((pm) => (
-                    <Button
-                      key={pm.name}
-                      type="button"
-                      size="xs"
-                      variant="default"
-                      data-testid={`plugin-proposal-trigger-${pm.name}`}
-                      disabled={proposalLoading || proposalCommitting}
-                      onClick={() => void requestProposal(pm.name, {})}
-                    >
-                      <Sparkles size={12} aria-hidden />
-                      <span>{pm.label}</span>
-                    </Button>
-                  ))}
-                </div>
+                {proposalMethodSummaries.map((pm) => (
+                  <PluginFormView
+                    key={`${sessionKey}:${pm.name}`}
+                    node={{ method: pm.name, schema: pm.schema, submit_label: pm.label }}
+                    proposal
+                    disabled={
+                      proposalLoading || proposalCommitting || pendingProposal?.selectionLocked
+                    }
+                    onInvokeRpc={requestProposal}
+                  />
+                ))}
 
                 {proposalError ? (
                   <div
@@ -273,7 +277,7 @@ export function PluginInspectorHostPanel({
                   >
                     {pendingProposal.bundle.kind === "propose_candidates" ? (
                       <>
-                        <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-medium text-foreground">
                             {pendingProposal.bundle.title ?? "候选几何预览"}（
                             <span className="font-sans tabular-nums">
@@ -286,6 +290,7 @@ export function PluginInspectorHostPanel({
                             <button
                               type="button"
                               className="text-xs text-muted-foreground hover:text-foreground"
+                              disabled={proposalCommitting || pendingProposal.selectionLocked}
                               onClick={selectAllProposalCandidates}
                             >
                               全选
@@ -293,6 +298,7 @@ export function PluginInspectorHostPanel({
                             <button
                               type="button"
                               className="text-xs text-muted-foreground hover:text-foreground"
+                              disabled={proposalCommitting || pendingProposal.selectionLocked}
                               onClick={clearProposalCandidateSelection}
                             >
                               清空
@@ -301,7 +307,7 @@ export function PluginInspectorHostPanel({
                         </div>
                         <ul className="m-0 flex max-h-48 list-none flex-col divide-y divide-border overflow-y-auto p-0 text-xs">
                           {pendingProposal.bundle.candidates.map((cand) => {
-                            const checked = pendingProposal.selectedCandidateIds.includes(cand.id);
+                            const checked = checkedIds?.has(cand.id);
                             return (
                               <li
                                 key={cand.id}
@@ -311,14 +317,16 @@ export function PluginInspectorHostPanel({
                                   <input
                                     type="checkbox"
                                     checked={checked}
-                                    disabled={proposalCommitting}
+                                    disabled={proposalCommitting || pendingProposal.selectionLocked}
                                     onChange={() => toggleProposalCandidate(cand.id)}
                                   />
                                   <span className="truncate font-medium text-foreground">
                                     {cand.label}
                                   </span>
-                                  <span className="font-mono text-muted-foreground">
-                                    {cand.geometry.type}
+                                  <span className="shrink-0 text-muted-foreground">
+                                    {cand.geometry.type === "native_mask_ref"
+                                      ? "当前 Mask"
+                                      : cand.geometry.type}
                                   </span>
                                 </label>
                                 {typeof cand.score === "number" ? (

@@ -4,7 +4,11 @@ from collections.abc import Mapping
 from typing import Any, Literal
 import uuid
 
-from yoao.contracts.inference.plugin import plugin_is_active
+from yoao.contracts.inference.plugin import (
+    PluginInstallation,
+    plugin_is_active,
+    plugin_is_update_candidate,
+)
 
 from app.config import settings
 
@@ -75,9 +79,14 @@ def is_plugin_service_approved(
     extra_params: Mapping[str, Any] | None,
     *,
     error_message: str | None = None,
+    parsed_installation: PluginInstallation | None = None,
 ) -> bool:
     if (error_message or "").strip() == "w2_cutover_needs_reauth":
         return False
+    if plugin_is_update_candidate(extra_params):
+        return False
+    if parsed_installation is not None:
+        return parsed_installation.status == "active"
     return plugin_is_active(extra_params)
 
 
@@ -217,12 +226,17 @@ def is_registry_available_for_project(
     extra_params: Mapping[str, Any] | None = None,
     error_message: str | None = None,
     has_active_removal: bool = False,
+    parsed_installation: PluginInstallation | None = None,
 ) -> bool:
     if has_active_removal:
         return False
     if association_enabled is False:
         return False
-    if not is_plugin_service_approved(extra_params, error_message=error_message):
+    if not is_plugin_service_approved(
+        extra_params,
+        error_message=error_message,
+        parsed_installation=parsed_installation,
+    ):
         return False
     if not pool_enabled:
         return False

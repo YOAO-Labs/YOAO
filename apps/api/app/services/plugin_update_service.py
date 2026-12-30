@@ -221,7 +221,7 @@ def evaluate_installation_update_status(
     installed_asset_manifest_sha256: str | None = None,
     upstream_asset_manifest_sha256: str | None = None,
     installed_ui: PluginUiManifestV1 | Mapping[str, Any] | None = None,
-    upstream_ui: PluginUiManifestV1 | Mapping[str, Any] | None = None,
+    upstream_ui: Any = None,
     upstream_ui_unverified: bool = False,
     security_profile: str = "default",
     has_remote_ssh_auth: bool = False,
@@ -324,7 +324,15 @@ def evaluate_installation_update_status(
         )
 
     ui_approval_diff: dict[str, Any] | None = None
-    if installed_ui is not None or upstream_ui is not None or upstream_ui_unverified:
+    if (
+        upstream_digest
+        and not (upstream_ui_unverified and upstream_digest == installed_digest)
+        and (
+            installed_ui is not None
+            or upstream_ui is not None
+            or upstream_ui_unverified
+        )
+    ):
         ui_approval_diff = compute_plugin_ui_approval_diff(
             installed_ui,
             upstream_ui,
@@ -561,8 +569,6 @@ class PluginUpdateStateStore:
             "upstream_permissions": [],
             "upstream_models": [],
             "upstream_source_tier": None,
-            "upstream_ui": None,
-            "upstream_ui_unverified": False,
             "traffic_halted": False,
             "last_result": None,
             "superseded_by_installation_id": None,

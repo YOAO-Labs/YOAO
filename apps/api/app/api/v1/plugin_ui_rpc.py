@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import (
+    bearer_scheme,
     get_current_principal,
     get_current_user,
     get_db,
     project_access_for_path,
+    request_identity_gateway,
 )
-from app.modules.identity.contract import Principal
 from app.schemas.plugin_ui import (
     PluginUiPanelsResponse,
     PluginUiProposalInvokeRequest,
@@ -24,6 +25,7 @@ from app.schemas.plugin_ui import (
     PluginUiRpcInvokeResponse,
 )
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.identity_gateway import IdentityGateway
 from app.services.plugin_proposal_service import invoke_project_plugin_ui_proposal
 from app.services.plugin_rpc_proxy import (
     invoke_project_plugin_ui_rpc,
@@ -47,6 +49,18 @@ async def get_project_plugin_ui_panels(
     return await list_project_plugin_ui_panels(db, project_id)
 
 
+async def _rpc_caller(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    identity: IdentityGateway = Depends(request_identity_gateway),
+) -> tuple[AsyncSession, uuid.UUID]:
+    principal = await get_current_principal(
+        request=request, credentials=credentials, db=db, identity=identity
+    )
+    return db, principal.actor_id
+
+
 @router.post(
     "/projects/{project_id}/plugins/{installation_id}/rpc/{method}",
     response_model=PluginUiRpcInvokeResponse,
@@ -58,14 +72,9 @@ async def post_project_plugin_ui_rpc(
     method: str,
     payload: PluginUiRpcInvokeRequest,
     request: Request,
-    principal: Principal = Depends(get_current_principal),
-    db: AsyncSession = Depends(get_db),
+    caller: tuple[AsyncSession, uuid.UUID] = Depends(_rpc_caller),
 ) -> Response:
-    raw_len_hdr = request.headers.get("content-length")
-    try:
-        raw_body_len = int(raw_len_hdr) if raw_len_hdr else 0
-    except ValueError:
-        raw_body_len = 0
+    db, actor_id = caller
     result = await invoke_project_plugin_ui_rpc(
         db,
         project_id=project_id,
@@ -73,24 +82,11 @@ async def post_project_plugin_ui_rpc(
         method=method,
         payload=payload,
         request=request,
-        actor_id=principal.actor_id,
-        actor_role=principal.role,
-        access=None,
-        raw_body_len=raw_body_len,
+        actor_id=actor_id,
+        raw_body_len=len(await request.body()),
     )
-    body_obj = (
-        result
-        if isinstance(result, dict)
-        else result.model_dump(mode="json", by_alias=True, exclude_none=True)
-    )
-    body_bytes = json.dumps(
-        body_obj,
-        ensure_ascii=False,
-        allow_nan=False,
-        separators=(",", ":"),
-    ).encode("utf-8")
     return Response(
-        content=body_bytes,
+        content=result.model_dump_json(by_alias=True, exclude_none=True),
         status_code=200,
         media_type="application/json",
     )
@@ -110,11 +106,7 @@ async def post_project_plugin_ui_proposal(
     current_user: IdentityActorFacts = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PluginUiProposalInvokeResponse:
-    raw_len_hdr = request.headers.get("content-length")
-    try:
-        raw_body_len = int(raw_len_hdr) if raw_len_hdr else 0
-    except ValueError:
-        raw_body_len = 0
+    raw_body_len = len(await request.body())
     return await invoke_project_plugin_ui_proposal(
         db,
         project_id=project_id,

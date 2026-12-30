@@ -341,8 +341,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const userId = user?.id;
   const legacyAccount = useRef(userId);
   const compact = useMediaQuery("(max-width: 1024px)");
-  const pluginPanelAvailable = Boolean(props.pluginPanelAvailable);
-  const pluginPanelAvailabilityReady = props.pluginPanelAvailabilityReady !== false;
+  const pluginPanelAvailable = Boolean(
+    props.pluginPanelAvailabilityReady !== false &&
+    props.pluginPanelAvailable &&
+    panelSupportsContext("plugin-panel", context),
+  );
   const supportsPanel = useCallback(
     (id: PanelId) =>
       (id !== "track-workbench" || props.trackWorkbenchAvailable) &&
@@ -409,6 +412,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     return acquireShared3dOverlayHost(document.documentElement);
   }, [isShared3D]);
   const owner = useWorkbenchWorkspaceLayout(context, fallback, standard, compact);
+  const { initialized: layoutInitialized, failRestore: failLayoutRestore } = owner;
   const [api, setApi] = useState<DockviewApi | null>(null);
   const dropOverlays = useMemo(
     () => ({
@@ -448,7 +452,6 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const pendingFrame = useRef<number | null>(null);
   const undo = useRef<string | number | null>(null);
   const hydration = useRef<{ api: DockviewApi; session: string; revision: number } | null>(null);
-  const autoHiddenPluginPanel = useRef(false);
 
   const publish = useCallback(() => {
     const engine = executor.current;
@@ -695,12 +698,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         parking.api.setVisible(false);
       }
       for (const id of PERIPHERAL_PANELS) {
-        if (id === "plugin-panel" && !pluginPanelAvailabilityReady) continue;
-        if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking") {
+        if (id === "plugin-panel") continue;
+        if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking")
           engine.hide(id);
-          if (id === "plugin-panel") autoHiddenPluginPanel.current = true;
-        }
       }
+      engine.setPluginPanelAvailable(pluginPanelAvailable);
       if (maximizeAfterHydration) {
         engine.syncConstraints();
         engine.toggleCanvasMaximized();
@@ -721,44 +723,24 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     context,
     dismissUndo,
     owner,
-    pluginPanelAvailabilityReady,
+    pluginPanelAvailable,
     publish,
     userId,
   ]);
 
   useLayoutEffect(() => {
     const engine = executor.current;
-    if (!api || !engine || !owner.initialized || !pluginPanelAvailabilityReady) return;
-    const panel = api.getPanel("plugin-panel");
-    if (!panel) return;
-    const supported = pluginPanelAvailable && panelSupportsContext("plugin-panel", context);
-    if (!supported && panel.group.id !== "parking") {
-      restoring.current = true;
-      try {
-        engine.hide("plugin-panel");
-        autoHiddenPluginPanel.current = true;
-        publish();
-      } finally {
-        restoring.current = false;
-      }
-    } else if (supported && autoHiddenPluginPanel.current && panel.group.id === "parking") {
-      restoring.current = true;
-      try {
-        engine.show("plugin-panel");
-        autoHiddenPluginPanel.current = false;
-        publish();
-      } finally {
-        restoring.current = false;
-      }
+    if (!api || !engine || !layoutInitialized) return;
+    restoring.current = true;
+    try {
+      engine.setPluginPanelAvailable(pluginPanelAvailable);
+      publish();
+    } catch {
+      failLayoutRestore();
+    } finally {
+      restoring.current = false;
     }
-  }, [
-    api,
-    context,
-    owner.initialized,
-    pluginPanelAvailabilityReady,
-    pluginPanelAvailable,
-    publish,
-  ]);
+  }, [api, layoutInitialized, failLayoutRestore, pluginPanelAvailable, publish]);
 
   useLayoutEffect(() => {
     const engine = executor.current;

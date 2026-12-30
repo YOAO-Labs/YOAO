@@ -3,7 +3,10 @@ from __future__ import annotations
 from typing import Any
 import uuid
 
-from yoao.contracts.inference.plugin import has_reserved_plugin_metadata
+from yoao.contracts.inference.plugin import (
+    has_reserved_plugin_metadata,
+    plugin_is_update_candidate,
+)
 from yoao.contracts.inference.topology import RegistryPublicFacts
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -436,7 +439,8 @@ class MLBackendService:
         facts = await topology.project_backend_catalog(project_id)
         items = []
         for fact in facts:
-            if plugin_status(fact.registry.extra_params) is None:
+            params = fact.registry.extra_params
+            if plugin_is_update_candidate(params) or plugin_status(params) is None:
                 continue
             pool = pools_by_id.get(fact.pool_id) if fact.pool_id else None
             assoc = fact.association
@@ -519,6 +523,7 @@ class MLBackendService:
         for bf in backend_facts:
             if (
                 bf.pool_id is not None
+                and not plugin_is_update_candidate(bf.registry.extra_params)
                 and plugin_status(bf.registry.extra_params) is not None
             ):
                 by_pool.setdefault(bf.pool_id, []).append(bf)

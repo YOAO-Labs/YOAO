@@ -9,9 +9,11 @@ import uuid
 from fastapi import HTTPException
 import pytest
 
+from app.services.plugin_annotation_schema import ProposalTools
+from app.services.ai_mask_receipt import issue_ai_mask_receipt
 from app.services.plugin_proposal_service import (
     _candidate_to_annotation_geometry,
-    _validate_editable_attributes_for_label,
+    _native_reference,
     _validate_proposal_bundle_against_task,
     sign_proposal_token,
     verify_proposal_token,
@@ -26,27 +28,36 @@ from yoao.contracts.plugin.ui import (
 )
 
 
-def _sample_label_config() -> dict:
-    return {
-        "labels": [
-            {
-                "name": "person",
-                "attributes": [
-                    {
-                        "name": "occluded",
-                        "type": "select",
-                        "required": True,
-                        "options": ["none", "partial", "heavy"],
-                    },
-                    {
-                        "name": "score_tag",
-                        "type": "text",
-                        "read_only": True,
-                    },
-                ],
-            }
-        ]
-    }
+def _sample_project():
+    return SimpleNamespace(
+        tool_bindings={
+            "bbox": {
+                "enabled": True,
+                "classes": [{"name": "person"}],
+                "attribute_schema": {
+                    "fields": [
+                        {
+                            "key": "occluded",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                {"value": opt, "label": opt}
+                                for opt in ("none", "partial", "heavy")
+                            ],
+                        },
+                        {"key": "score_tag", "type": "text", "mutable": False},
+                        {
+                            "key": "depth",
+                            "type": "number",
+                            "max": 10,
+                            "visible_if": {"key": "occluded", "equals": "partial"},
+                        },
+                    ]
+                },
+            },
+            "region": {"enabled": False, "classes": [{"name": "person"}]},
+        }
+    )
 
 
 def test_proposal_token_sign_verify_tamper_and_expiry() -> None:
@@ -78,35 +89,40 @@ def test_proposal_token_sign_verify_tamper_and_expiry() -> None:
 
 
 def test_editable_attribute_validation_enforces_project_schema_and_readonly() -> None:
-    cfg = _sample_label_config()
-    ok = _validate_editable_attributes_for_label(
-        cfg, class_name="person", attributes={"occluded": "partial"}
-    )
-    assert ok == {"occluded": "partial"}
+    tools = ProposalTools(_sample_project())
+    tools.validate("bbox", "person", {"occluded": "partial", "depth": 7})
+    with pytest.raises(HTTPException):
+        tools.validate("region", "person", {})
 
     for bad_class, bad_attrs in (
         ("unknown_class", {"occluded": "none"}),
         ("person", {"occluded": "invalid_opt"}),
         ("person", {"score_tag": "hacked"}),
         ("person", {"undeclared": "x"}),
+        ("person", {"depth": 1}),
+        ("person", {"occluded": "partial", "depth": True}),
+        ("person", {"occluded": "partial", "depth": 11}),
         ("person", {"geometry": {"x": 0}}),
         ("person", {"is_locked": False}),
     ):
         with pytest.raises(HTTPException) as exc:
-            _validate_editable_attributes_for_label(
-                cfg, class_name=bad_class, attributes=bad_attrs
-            )
+            tools.validate("bbox", bad_class, bad_attrs)
         assert exc.value.status_code == 422
 
 
 def test_bundle_validation_rejects_target_mismatch_version_spoof_locked_and_forged_mask() -> (
     None
 ):
-    project = SimpleNamespace(label_config=_sample_label_config())
+    project = _sample_project()
     image_task = SimpleNamespace(file_type="image")
     ann_id = uuid.uuid4()
     selected = SimpleNamespace(
-        id=ann_id, class_name="person", version=4, is_locked=False
+        id=ann_id,
+        class_name="person",
+        version=4,
+        is_locked=False,
+        tool_unit_id="bbox",
+        attributes={},
     )
 
     valid_patch = ProposalBundlePatchSelectedAttributesV1.model_validate(
@@ -194,6 +210,37 @@ def test_bundle_validation_rejects_target_mismatch_version_spoof_locked_and_forg
             forged_mask, project=project, task=image_task, selected_annotation=None
         )
     assert exc_mask.value.status_code == 422
+
+
+def test_native_reference_is_opaque_scoped_and_expires():
+    args = dict(
+        task_id=uuid.uuid4(),
+        frame_index=12,
+        segment_id=uuid.uuid4(),
+        actor_id=uuid.uuid4(),
+        installation_id=uuid.uuid4(),
+        request_id="request",
+    )
+    claims = {
+        "task_id": str(args["task_id"]),
+        "frame_index": 12,
+        "candidate_id": "candidate",
+        "accept_target": {"mode": "create"},
+    }
+    receipt = issue_ai_mask_receipt(claims)
+    ref = _native_reference(receipt, **args)
+    assert ref.candidate_id == "candidate" and receipt not in ref.acceptance_receipt
+    for key in ("actor_id", "segment_id", "installation_id"):
+        assert ref != _native_reference(receipt, **{**args, key: uuid.uuid4()})
+    for token, overrides in (
+        (receipt, {"task_id": uuid.uuid4()}),
+        (receipt, {"frame_index": 11}),
+        (receipt + "A", {}),
+        (issue_ai_mask_receipt(claims, now=1), {}),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _native_reference(token, **{**args, **overrides})
+        assert exc.value.status_code == 422
 
 
 def test_candidate_geometry_conversion_for_image_and_video() -> None:

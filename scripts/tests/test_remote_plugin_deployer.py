@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,19 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OPS_DIR = REPO_ROOT / "scripts/ops"
-SDK_SRC_DIR = REPO_ROOT / "packages/python-sdk/src"
+SDK_DIR = REPO_ROOT / "packages/python-sdk"
+REMOTE_RUNNER_FILES = (
+    "plugin-deployer-runner.py",
+    "yoao_runtime_config.py",
+    "yoao_credentials.py",
+    "yoao_host.py",
+    "plugin_image_recipes.py",
+    "plugin_ssh_deployer.py",
+    "plugin_source_inspection.py",
+    "plugin_data_channel.py",
+    "training_data_channel.py",
+    "plugin_bundle_exporter.py",
+)
 
 
 def _load_runner_module():
@@ -107,17 +120,7 @@ def test_cold_heartbeat_reports_only_local_container_reboot_evidence(
 def test_poll_once_skips_bundle_export_when_app_package_absent(tmp_path: Path) -> None:
     install_dir = tmp_path / "standalone"
     install_dir.mkdir()
-    for name in (
-        "plugin-deployer-runner.py",
-        "yoao_runtime_config.py",
-        "yoao_credentials.py",
-        "yoao_host.py",
-        "plugin_image_recipes.py",
-        "plugin_ssh_deployer.py",
-        "plugin_data_channel.py",
-        "training_data_channel.py",
-        "plugin_bundle_exporter.py",
-    ):
+    for name in REMOTE_RUNNER_FILES:
         shutil.copy2(OPS_DIR / name, install_dir / name)
 
     probe = f"""
@@ -137,7 +140,7 @@ class _HideApp(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path[:] = [_HideApp(list(sys.meta_path))]
-sys.path = [str(pathlib.Path({str(install_dir)!r})), str(pathlib.Path({str(SDK_SRC_DIR)!r}))] + [
+sys.path = [str(pathlib.Path({str(install_dir)!r})), str(pathlib.Path({str(SDK_DIR / "src")!r}))] + [
     p for p in sys.path if p != str(pathlib.Path({str(REPO_ROOT / "apps/api")!r})) and p != str(pathlib.Path({str(OPS_DIR)!r}))
 ]
 spec = importlib.util.spec_from_file_location(
@@ -226,10 +229,19 @@ def test_poll_once_propagates_unrelated_module_not_found(
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux systemd bootstrap")
 def test_bootstrapped_runner_preflight_without_api_package(tmp_path: Path) -> None:
+    source = tmp_path / "standalone" / "ops"
+    manifest = "app/assembly/runtime_manifest.py"
+    (source / manifest).parent.mkdir(parents=True)
+    shutil.copy2(REPO_ROOT / "apps/api" / manifest, source / manifest)
+    for name in (*REMOTE_RUNNER_FILES, "bootstrap-remote-deployer.sh"):
+        shutil.copy2(OPS_DIR / name, source / name)
+
     install_dir = tmp_path / "install"
     bin_dir = install_dir / "venv/bin"
     bin_dir.mkdir(parents=True)
-    (bin_dir / "python").symlink_to(sys.executable)
+    python = bin_dir / "python"
+    python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    python.chmod(0o755)
     for tool in ("uv", "docker", "systemctl", "loginctl", "nvidia-smi"):
         (bin_dir / tool).symlink_to("/bin/true")
     token = tmp_path / "token"
@@ -251,22 +263,30 @@ def test_bootstrapped_runner_preflight_without_api_package(tmp_path: Path) -> No
         "--allowed-image-hosts",
         "ghcr.io",
     ]
-    subprocess.run(
-        [
-            "bash",
-            str(OPS_DIR / "bootstrap-remote-deployer.sh"),
-            "--install-dir",
-            str(install_dir),
-            *args,
-        ],
+    command = [
+        "bash",
+        str(source / "bootstrap-remote-deployer.sh"),
+        "--install-dir",
+        str(install_dir),
+        *args,
+    ]
+    missing = subprocess.run(
+        command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+    assert missing.returncode != 0
+    assert "requires --sdk-wheel-or-dir" in missing.stderr
+    assert not (install_dir / "plugin-deployer-runner.py").exists()
+    assert not (tmp_path / ".config/systemd/user/yoao-plugin-deployer.service").exists()
+
+    bootstrap = subprocess.run(
+        [*command, "--sdk-wheel-or-dir", str(SDK_DIR)],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
         timeout=10,
-        check=True,
     )
-
+    assert bootstrap.returncode == 0, bootstrap.stderr
     assert token.stat().st_mode & 0o777 == 0o600
 
     probe = f"""
@@ -280,7 +300,7 @@ class InstalledAppOnly:
             return spec
 
 sys.meta_path.insert(0, InstalledAppOnly())
-sys.path[:0] = [{str(install_dir)!r}, {str(SDK_SRC_DIR)!r}]
+sys.path.insert(0, {str(install_dir)!r})
 import plugin_image_recipes, plugin_source_inspection, plugin_ssh_deployer, training_data_channel
 assert importlib.machinery.PathFinder.find_spec("plugin_bundle_exporter", [{str(install_dir)!r}])
 sys.argv.pop(0)
@@ -324,7 +344,6 @@ def _make_subprocess_ssh_client(
     recorded_cmds: list[str] | None = None,
 ):
     import io
-    import shlex
 
     class _FakeChannel:
         def __init__(self, proc: subprocess.Popen[bytes]) -> None:

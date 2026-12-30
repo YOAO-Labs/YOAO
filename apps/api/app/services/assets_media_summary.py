@@ -9,8 +9,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_media.contract import MediaFailure, MediaSummary, SummaryRequest
+from yoao_media_runtime.database import validate_native_result
 
-from app.services.assets_media import media_gateway, media_http_error
+from app.services.assets_media import media_http_error, read_media_summaries
 from app.services.assets_media_summary_contract import (
     TaskMediaSummary,
     TaskMediaSummaryReader,
@@ -70,26 +71,33 @@ class AssetsTaskMediaSummaryReader(TaskMediaSummaryReader):
         self._db = db
 
     async def _read(
-        self, item_ids: tuple[uuid.UUID, ...]
+        self,
+        item_ids: tuple[uuid.UUID, ...],
+        *,
+        native_response: dict[str, Any] | None = None,
     ) -> dict[uuid.UUID, MediaSummary]:
         if not item_ids:
             return {}
         found: dict[uuid.UUID, MediaSummary] = {}
         try:
-            async with media_gateway(self._db) as gateway:
-                for offset in range(0, len(item_ids), SUMMARY_BATCH_SIZE):
-                    batch = item_ids[offset : offset + SUMMARY_BATCH_SIZE]
-                    result = await gateway.call(
-                        "read_media_summaries", SummaryRequest(item_ids=list(batch))
+            for offset in range(0, len(item_ids), SUMMARY_BATCH_SIZE):
+                batch = item_ids[offset : offset + SUMMARY_BATCH_SIZE]
+                request = SummaryRequest(item_ids=list(batch))
+                result = (
+                    await read_media_summaries(self._db, request)
+                    if native_response is None
+                    else validate_native_result(
+                        "read_media_summaries", request, native_response
                     )
-                    requested = set(batch)
-                    for row in result.items:
-                        if (
-                            row.dataset_item_id not in requested
-                            or row.dataset_item_id in found
-                        ):
-                            raise MediaFailure("invalid_response")
-                        found[row.dataset_item_id] = row
+                )
+                requested = set(batch)
+                for row in result.items:
+                    if (
+                        row.dataset_item_id not in requested
+                        or row.dataset_item_id in found
+                    ):
+                        raise MediaFailure("invalid_response")
+                    found[row.dataset_item_id] = row
         except MediaFailure as exc:
             raise media_http_error(exc) from None
         return found
@@ -146,9 +154,10 @@ class AssetsTaskMediaSummaryReader(TaskMediaSummaryReader):
         return row.width, row.height
 
     async def current_video_summary(
-        self, item_id: uuid.UUID
+        self, item_id: uuid.UUID, *, native_response: dict[str, Any] | None = None
     ) -> tuple[int | None, int | None, dict[str, Any]] | None:
-        row = (await self._read((item_id,))).get(item_id)
+        rows = await self._read((item_id,), native_response=native_response)
+        row = rows.get(item_id)
         if row is None or row.file_type != "video" or row.source_drifted:
             return None
         video = _current_video_document(row)

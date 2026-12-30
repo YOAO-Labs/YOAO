@@ -49106,6 +49106,16 @@
             "title": "Method",
             "type": "string"
           },
+          "native_mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiMaskAcceptRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "panel_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -49316,6 +49326,19 @@
             "minimum": 1.0,
             "title": "Installation Revision",
             "type": "integer"
+          },
+          "native_mask_receipt": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Native Mask Receipt"
           },
           "panel_id": {
             "maxLength": 64,
@@ -53510,6 +53533,18 @@
           },
           "resource": {
             "$ref": "#/components/schemas/PluginResourceBinding"
+          },
+          "update_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Job Id"
           },
           "url": {
             "minLength": 1,

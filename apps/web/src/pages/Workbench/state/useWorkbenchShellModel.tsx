@@ -3135,32 +3135,11 @@ export function useWorkbenchShellModel({
           restoreExpiresAt: result.restore_expires_at ?? undefined,
         });
         void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
-      } else if (result.kind === "patch_selected_attributes" && result.updated_annotation) {
-        const updated = result.updated_annotation as unknown as AnnotationResponse;
-        history.push({
-          kind: "update",
-          annotationId: updated.id,
-          before: {
-            attributes: (result.before_attributes ?? {}) as AnnotationResponse["attributes"],
-          },
-          after: {
-            attributes: (result.after_attributes ?? {}) as AnnotationResponse["attributes"],
-          },
-        });
-        queryClient.setQueryData<AnnotationResponse[]>(annotationQueryKey, (prev) =>
-          prev?.map((item) => (item.id === updated.id ? updated : item)),
-        );
-        void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
+      } else if (result.kind === "patch_selected_attributes") {
+        history.recordPluginAttributeCommit(result);
       }
     },
-    [
-      annotationQueryKey,
-      history,
-      isVideoTask,
-      queryClient,
-      taskId,
-      videoDomain.activeVideoSegmentId,
-    ],
+    [history, isVideoTask, queryClient, taskId, videoDomain.activeVideoSegmentId],
   );
 
   const handlePluginProposalConflict = useCallback(() => {
@@ -3179,7 +3158,16 @@ export function useWorkbenchShellModel({
     [s.selectedId, s.selectedIds],
   );
 
+  const activeMask = sam.candidates[sam.activeIdx];
   const pluginBridge = useWorkbenchPluginBridge({
+    nativeMask:
+      activeMask?.type === "mask" &&
+      !activeMask.refineSource &&
+      activeMask.frameIndex === (isVideoTask ? s.videoFrameIndex : null) &&
+      interactiveAi.samMaskCandidates.records.some((record) => record.id === activeMask.id)
+        ? activeMask
+        : undefined,
+    onNativeMaskAccepted: sam.cancel,
     userId: meUserId,
     projectId,
     taskId,
@@ -3194,6 +3182,7 @@ export function useWorkbenchShellModel({
     onSeekFrame: handlePluginSeekFrame,
     onProposalCommitted: handlePluginProposalCommitted,
     onProposalConflict: handlePluginProposalConflict,
+    onProposalReconcile: handlePluginProposalConflict,
   });
 
   if (
