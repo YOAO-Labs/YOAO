@@ -3,6 +3,7 @@ from collections import Counter
 import hashlib
 from io import BytesIO
 import json
+import os
 import subprocess
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler
@@ -179,6 +180,134 @@ def services(tmp_path, monkeypatch):
     return services
 
 
+@pytest.fixture
+def grouped(services, monkeypatch):
+    for name, value in {
+        "GH_READ_TOKEN": "read-only",
+        "MODE": "publish",
+        "GITHUB_SHA": SDK_SHA,
+        "PLUGIN_SHA": PLUGIN_SHA,
+        "SDK_VERSION": "1.2.3",
+        "PLUGIN_VERSION": "4.5.6",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    def verify(command, **options):
+        if command[0] == "gh":
+            return services.gh(command, **options)
+        assert command[1].endswith("sdk_handoff.py")
+        assert command[2:] == ["verify", "--input", "handoff.json"]
+        assert options["env"]["GH_TOKEN"] == "read-only"
+        assert "test-only" not in options["env"].values()
+        services.writes.append(("verify",))
+        if services.fail_verification == services.writes.count(("verify",)):
+            raise subprocess.CalledProcessError(2, command)
+        return subprocess.CompletedProcess(command, 0)
+
+    services.fail_verification = None
+    monkeypatch.setattr(subprocess, "run", verify)
+    return services
+
+
+@pytest.mark.parametrize("failed", [None, 1, 2])
+def test_rechecks_before_each_dispatch_and_discards_partial_receipt(
+    grouped, tmp_path, failed
+):
+    grouped.fail_verification = failed
+    grouped.missing.update(
+        [SDK_RELEASE, SDK_REF, SDK_PYPI, PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM]
+    )
+    receipt = tmp_path / "official.json"
+    assert grouped.run(
+        "--publish", "--handoff", "handoff.json", "--receipt", str(receipt)
+    ) == int(bool(failed))
+    expected = ["verify", "dispatch", "watch"] * 2
+    assert [item[0] for item in grouped.writes] == (
+        expected[: 3 * failed - 2] if failed else expected
+    )
+    assert os.environ["GH_TOKEN"] == "test-only"
+    if failed:
+        assert not receipt.exists() and not list(grouped.wheels.iterdir())
+    else:
+        assert json.loads(receipt.read_text()) == {
+            name: hashlib.sha256(data).hexdigest()
+            for name, data in [
+                ("yoao-sdk", b"sdk"),
+                ("yoao-plugin-sdk", b"plugin"),
+                ("@yoao/plugin-sdk", b"npm"),
+            ]
+        }
+
+
+def test_refresh_requires_current_approval_even_for_existing_releases(
+    grouped, monkeypatch
+):
+    monkeypatch.setenv("MODE", "refresh")
+    grouped.fail_verification = 1
+    assert grouped.run("--handoff", "handoff.json") == 1
+    assert grouped.writes == [("verify",)] and not list(grouped.wheels.iterdir())
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        ("--sdk-sha", "d" * 40),
+        ("--plugin-sha", "e" * 40),
+        ("--sdk-version", "2.0.0"),
+        ("--plugin-version", "4.5.7"),
+    ],
+)
+def test_grouped_overrides_are_never_used_for_registry_requests(grouped, override):
+    with pytest.raises(SystemExit):
+        grouped.run("--publish", "--handoff", "handoff.json", *override)
+    assert not grouped.reads and not grouped.writes
+
+
+def test_grouped_default_moving_to_an_unchanged_descendant_still_blocks(grouped):
+    advanced = "e" * 40
+    grouped.data[f"{SDK}/git/ref/heads/dev"]["object"]["sha"] = advanced
+    grouped.data[f"{SDK}/compare/{SDK_SHA}...{advanced}?per_page=1"] = {
+        "merge_base_commit": {"sha": SDK_SHA}
+    }
+    for sha in (SDK_SHA, advanced):
+        grouped.data[f"{SDK}/contents/packages?ref={sha}"] = [
+            {"name": "python-sdk", "type": "dir", "sha": "f" * 40}
+        ]
+    assert grouped.run("--publish", "--handoff", "handoff.json") == 1
+    assert grouped.writes == [("verify",)]
+    assert SDK_PYPI not in grouped.reads
+
+
+def test_never_substitutes_publisher_for_missing_read_token(grouped, monkeypatch):
+    monkeypatch.delenv("GH_READ_TOKEN")
+    assert grouped.run("--publish", "--handoff", "handoff.json") == 1
+    assert not grouped.writes
+
+
+def test_verification_proofs_bind_tag_commit_and_registry_bytes(services):
+    sdk, plugin = sdk_registry.releases(
+        {"yoao-sdk": "1.2.3", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
+        {"YOAO": SDK_SHA, "Plugin-SDK": PLUGIN_SHA},
+    )
+    sdk_wheel, sdk_proof = sdk_registry.verified_release(sdk)
+    plugin_wheel, plugin_proof = sdk_registry.verified_release(plugin)
+    assert sdk_wheel == b"sdk" and plugin_wheel == b"plugin"
+    assert sdk_proof["yoao-sdk"]["sha"] == SDK_SHA
+    assert (
+        plugin_proof["yoao-plugin-sdk"]["sha256"]
+        == hashlib.sha256(b"plugin").hexdigest()
+    )
+    assert plugin_proof["@yoao/plugin-sdk"] == {
+        "version": "4.5.6",
+        "tag": "v4.5.6",
+        "sha": PLUGIN_SHA,
+        "filename": "yoao-plugin-sdk-4.5.6.tgz",
+        "sha256": hashlib.sha256(b"npm").hexdigest(),
+        "integrity": services.data[NPM]["dist"]["integrity"],
+    }
+    assert not services.writes
+
+
 @pytest.mark.parametrize("flags", [(), ("--publish",)])
 def test_existing_releases_supply_verified_registry_bytes_without_dispatch(
     services, flags
@@ -336,6 +465,74 @@ def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, c
         ]
     assert services.run("--publish") == (0 if change == "none" else 1)
     assert not services.writes
+
+
+@pytest.mark.parametrize(
+    "change", ["lock", "src", "contracts", "project", "symlink", "partial", "arbitrary"]
+)
+@pytest.mark.parametrize("explicit_tag", [True, False])
+def test_platform_reuse_allows_only_lock_pin_drift_on_tag_descendants(
+    services, change, explicit_tag
+):
+    tagged = "d" * 40
+    services.data[SDK_COMMIT] = tagged.encode()
+    services.data[f"{SDK}/compare/{tagged}...{SDK_SHA}?per_page=1"] = {
+        "merge_base_commit": {"sha": tagged}
+    }
+    for sha, tree, pin in [(tagged, "5" * 40, "4.5.5"), (SDK_SHA, "6" * 40, "4.5.6")]:
+        services.data[f"{SDK}/contents/packages?ref={sha}"] = [
+            {"name": "python-sdk", "type": "dir", "sha": tree}
+        ]
+        entries = [
+            {
+                "path": name,
+                "mode": "040000" if name in {"src", "contracts"} else "100644",
+                "sha": sha
+                if name in {"uv.lock", "pyproject.toml", change}
+                else "c" * 40,
+            }
+            for name in ["src", "contracts", "pyproject.toml", "uv.lock"]
+        ]
+        if change == "symlink" and sha == SDK_SHA:
+            entries[-1]["mode"] = "120000"
+        services.data[f"{SDK}/git/trees/{tree}"] = {
+            "sha": tree,
+            "truncated": change == "partial",
+            "tree": entries,
+        }
+        requirement = "unsafe" if change == "project" and sha == SDK_SHA else "httpx"
+        services.data[
+            f"{SDK}/contents/packages/python-sdk/pyproject.toml?ref={sha}"
+        ] = (
+            f'[project]\ndependencies = ["{requirement}"]\n[dependency-groups]\n'
+            f'plugin-tests = ["yoao-plugin-sdk[inference-runtime]=={pin}"]\n'
+        ).encode()
+    requested = tagged if explicit_tag else SDK_SHA
+    if change == "arbitrary":
+        requested = "f" * 40
+    assert services.run("--publish", "--sdk-sha", requested) == int(change != "lock")
+    assert not services.writes
+
+
+@pytest.mark.parametrize("change", ["missing", "conflict", "yanked"])
+def test_incomplete_sdist_requires_owner_recovery_without_redispatch(services, change):
+    name = "yoao_sdk-1.2.3.tar.gz"
+    services.data[SDK_SUMS] += checksum(b"sdist", name)
+    if change != "missing":
+        services.data[SDK_PYPI]["urls"].append(
+            {
+                "filename": name,
+                "packagetype": "sdist",
+                "yanked": change == "yanked",
+                "digests": {
+                    "sha256": hashlib.sha256(
+                        b"sdist" if change == "yanked" else b"different"
+                    ).hexdigest()
+                },
+            }
+        )
+    assert services.run("--publish") == 1
+    assert not services.writes and PLUGIN not in services.reads
 
 
 @pytest.mark.parametrize(

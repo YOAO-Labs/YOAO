@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -38,6 +39,40 @@ class Release:
         if self.target == "pypi-and-npm":
             return f"https://registry.npmjs.org/@yoao%2fplugin-sdk/{self.version}"
         return None
+
+
+def releases(versions: dict, baselines: dict) -> tuple[Release, Release]:
+    sdk, plugin = versions["yoao-sdk"], versions["yoao-plugin-sdk"]
+    if versions["@yoao/plugin-sdk"] != plugin or not all(
+        re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version)
+        for version in (sdk, plugin)
+    ):
+        raise ValueError("SDK versions must be matching stable X.Y.Z releases")
+    for repo in ("YOAO", "Plugin-SDK"):
+        if not re.fullmatch(r"[a-f0-9]{40}", baselines[repo]):
+            raise ValueError("Expected a full lowercase commit SHA")
+    return (
+        Release(
+            repo="YOAO-Labs/YOAO",
+            package="yoao-sdk",
+            version=sdk,
+            sha=baselines["YOAO"],
+            tag=f"sdk-v{sdk}",
+            sources=("python-sdk",),
+            target="pypi",
+            release_input="create_github_release",
+        ),
+        Release(
+            repo="YOAO-Labs/Plugin-SDK",
+            package="yoao-plugin-sdk",
+            version=plugin,
+            sha=baselines["Plugin-SDK"],
+            tag=f"v{plugin}",
+            sources=("python", "js"),
+            target="pypi-and-npm",
+            release_input="publish_github_release",
+        ),
+    )
 
 
 class Missing(RuntimeError):
@@ -103,7 +138,55 @@ def package_trees(release: Release, sha: str) -> dict[str, str]:
     return trees
 
 
-def check_source(release: Release, *, reuse: bool) -> None:
+def _platform_sources(repo: str, tree: str, sha: str) -> tuple[dict, dict]:
+    response = github(f"{repo}/git/trees/{tree}")
+    entries = {item["path"]: (item["mode"], item["sha"]) for item in response["tree"]}
+    if (
+        response["truncated"] is not False
+        or response["sha"] != tree
+        or len(entries) != len(response["tree"])
+        or entries["src"][0] != "040000"
+        or entries["contracts"][0] != "040000"
+        or entries.pop("uv.lock")[0] != "100644"
+        or entries.pop("pyproject.toml")[0] != "100644"
+    ):
+        raise ValueError(f"Invalid platform package tree at {sha}")
+    content = github(
+        f"{repo}/contents/packages/python-sdk/pyproject.toml?ref={sha}",
+        accept="application/vnd.github.raw+json",
+    )
+    project = tomllib.loads(content.decode())
+    pins = project["dependency-groups"]["plugin-tests"]
+    if (
+        not isinstance(pins, list)
+        or len(pins) != 1
+        or not re.fullmatch(
+            r"yoao-plugin-sdk\[inference-runtime\]==\d+\.\d+\.\d+", pins[0]
+        )
+    ):
+        raise ValueError(f"Unexpected platform plugin test dependency at {sha}")
+    del project["dependency-groups"]["plugin-tests"]
+    return entries, project
+
+
+def _same_sources(release: Release, tagged: str, head: str) -> bool:
+    original = package_trees(release, tagged)
+    current = package_trees(release, head)
+    if original == current:
+        return True
+    return release.package == "yoao-sdk" and _platform_sources(
+        release.repo, original["python-sdk"], tagged
+    ) == _platform_sources(release.repo, current["python-sdk"], head)
+
+
+def _head(release: Release, branch: str) -> str:
+    head = github(f"{release.repo}/git/ref/heads/{branch}")["object"]
+    if head["type"] != "commit" or not re.fullmatch("[a-f0-9]{40}", head["sha"]):
+        raise ValueError(f"Invalid default branch for {release.repo}")
+    return head["sha"]
+
+
+def check_source(release: Release, *, reuse_head: str | None) -> str:
     tagged = (
         github(
             f"{release.repo}/commits/refs/tags/{release.tag}",
@@ -112,19 +195,21 @@ def check_source(release: Release, *, reuse: bool) -> None:
         .decode("ascii")
         .strip()
     )
-    if tagged == release.sha:
-        return
-    if reuse and re.fullmatch(r"[0-9a-f]{40}", tagged):
-        comparison = github(
-            f"{release.repo}/compare/{tagged}...{release.sha}?per_page=1"
+    head = reuse_head or release.sha
+    if release.sha not in (tagged, head):
+        raise RuntimeError(
+            f"Expected the current default head or original {release.tag} commit"
         )
-        if comparison["merge_base_commit"]["sha"] == tagged and package_trees(
-            release, tagged
-        ) == package_trees(release, release.sha):
-            return
+    if tagged == head:
+        return tagged
+    if reuse_head and re.fullmatch(r"[0-9a-f]{40}", tagged):
+        comparison = github(f"{release.repo}/compare/{tagged}...{head}?per_page=1")
+        if comparison["merge_base_commit"]["sha"] == tagged and _same_sources(
+            release, tagged, head
+        ):
+            return tagged
     raise RuntimeError(
-        f"{release.tag} resolves to {tagged}, not {release.sha}. "
-        "Use the published commit for a refresh or bump the SDK version."
+        f"{release.tag} at {tagged} does not match {head}; bump the SDK version."
     )
 
 
@@ -153,6 +238,18 @@ def pypi_wheel(release: Release, sums: dict[str, str]) -> bytes:
     metadata = json.loads(download(release.pypi))
     info = metadata["info"]
     wheels = [item for item in metadata["urls"] if item["filename"] == release.wheel]
+    expected_files = {
+        name: checksum
+        for name, checksum in sums.items()
+        if name.endswith((".whl", ".tar.gz"))
+    }
+    published = {
+        item["filename"]: item["digests"]["sha256"]
+        for item in metadata["urls"]
+        if item["yanked"] is False
+    }
+    if published != expected_files or len(published) != len(metadata["urls"]):
+        raise RuntimeError(f"Incomplete or conflicting PyPI release: {release.tag}")
     if (
         info["name"] != release.package
         or info["version"] != release.version
@@ -168,16 +265,14 @@ def pypi_wheel(release: Release, sums: dict[str, str]) -> bytes:
         url,
     ):
         raise RuntimeError(f"Untrusted PyPI URL for {release.wheel}")
-    expected = sums.get(release.wheel)
-    if expected != wheels[0]["digests"]["sha256"]:
-        raise RuntimeError(f"PyPI digest disagrees with SHA256SUMS for {release.wheel}")
+    expected = sums[release.wheel]
     content = download(url)
     if hashlib.sha256(content).hexdigest() != expected:
         raise RuntimeError(f"Wheel failed SHA256SUMS verification: {release.wheel}")
     return content
 
 
-def check_npm(release: Release, url: str, sums: dict[str, str]) -> None:
+def check_npm(release: Release, url: str, sums: dict[str, str]) -> str:
     metadata = json.loads(download(url))
     tarball = f"https://registry.npmjs.org/@yoao/plugin-sdk/-/plugin-sdk-{release.version}.tgz"
     if (
@@ -195,9 +290,12 @@ def check_npm(release: Release, url: str, sums: dict[str, str]) -> None:
         != hashlib.sha256(content).hexdigest()
     ):
         raise RuntimeError(f"npm integrity or SHA256SUMS mismatch for {release.tag}")
+    return integrity
 
 
-def verify(release: Release, metadata: dict, *, reuse: bool) -> bytes:
+def verify(
+    release: Release, metadata: dict, *, reuse_head: str | None = None
+) -> tuple[bytes, dict]:
     if (
         metadata["tag_name"] != release.tag
         or metadata["draft"] is not False
@@ -205,12 +303,44 @@ def verify(release: Release, metadata: dict, *, reuse: bool) -> bytes:
         or not metadata["published_at"]
     ):
         raise RuntimeError(f"Expected a public stable release for {release.tag}")
-    check_source(release, reuse=reuse)
+    tagged = check_source(release, reuse_head=reuse_head)
     sums = release_checksums(release, metadata)
     wheel = pypi_wheel(release, sums)
+    source = {"version": release.version, "tag": release.tag, "sha": tagged}
+    proofs = {
+        release.package: {
+            **source,
+            "filename": release.wheel,
+            "sha256": sums[release.wheel],
+        }
+    }
     if npm_url := release.npm:
-        check_npm(release, npm_url, sums)
-    return wheel
+        integrity = check_npm(release, npm_url, sums)
+        name = f"yoao-plugin-sdk-{release.version}.tgz"
+        proofs["@yoao/plugin-sdk"] = {
+            **source,
+            "filename": name,
+            "sha256": sums[name],
+            "integrity": integrity,
+        }
+    return wheel, proofs
+
+
+def _verify_handoff(path: Path) -> None:
+    token = os.environ.get("GH_READ_TOKEN")
+    if not token:
+        raise RuntimeError("Set GH_READ_TOKEN for read-only SDK gate verification")
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("sdk_handoff.py")),
+            "verify",
+            "--input",
+            str(path),
+        ],
+        env={**os.environ, "GH_TOKEN": token},
+        check=True,
+    )
 
 
 def dispatch(release: Release, branch: str) -> None:
@@ -231,8 +361,7 @@ def dispatch(release: Release, branch: str) -> None:
             f"{location} already exists without a GitHub release. "
             "Reconcile the partial publication before retrying."
         )
-    head = github(f"{release.repo}/git/ref/heads/{branch}")["object"]
-    if head["type"] != "commit" or head["sha"] != release.sha:
+    if _head(release, branch) != release.sha:
         raise RuntimeError(
             f"{release.sha} is not the current head of {release.repo}:{branch}"
         )
@@ -269,10 +398,17 @@ def dispatch(release: Release, branch: str) -> None:
     )
 
 
-def verified_wheel(release: Release, *, publish: bool) -> bytes:
+def verified_release(
+    release: Release, *, publish: bool = False, handoff: Path | None = None
+) -> tuple[bytes, dict]:
+    if handoff:
+        _verify_handoff(handoff)
     repository = github(release.repo)
-    if repository["visibility"] != "public":
-        raise RuntimeError(f"Expected a public repository: {release.repo}")
+    branch = "dev" if release.package == "yoao-sdk" else "main"
+    if repository["visibility"] != "public" or repository["default_branch"] != branch:
+        raise RuntimeError(
+            f"Unexpected repository visibility or default: {release.repo}"
+        )
     endpoint = f"{release.repo}/releases/tags/{release.tag}"
     try:
         metadata = github(endpoint)
@@ -280,16 +416,19 @@ def verified_wheel(release: Release, *, publish: bool) -> bytes:
         if not publish:
             raise
     else:
-        return verify(release, metadata, reuse=True)
+        head = _head(release, branch)
+        if handoff and head != release.sha:
+            raise RuntimeError(f"{release.repo}: default head moved after approval")
+        return verify(release, metadata, reuse_head=head)
 
-    dispatch(release, repository["default_branch"])
+    dispatch(release, branch)
     for delay in (5, 15, 30, 60):
         try:
-            return verify(release, github(endpoint), reuse=False)
+            return verify(release, github(endpoint))
         except Missing as exc:
             print(f"{exc}; waiting {delay}s for publication to propagate", flush=True)
             time.sleep(delay)
-    return verify(release, github(endpoint), reuse=False)
+    return verify(release, github(endpoint))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -299,40 +438,38 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument(f"--{sdk}-sha", required=True)
     parser.add_argument("--wheels", type=Path, required=True)
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--handoff", type=Path)
+    parser.add_argument("--receipt", type=Path)
     args = parser.parse_args(argv)
-    for version in (args.sdk_version, args.plugin_version):
-        if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
-            parser.error("SDK versions must be stable X.Y.Z releases")
-    for sha in (args.sdk_sha, args.plugin_sha):
-        if not re.fullmatch(r"[a-f0-9]{40}", sha):
-            parser.error("Expected a full lowercase commit SHA")
-    releases = (
-        Release(
-            repo="YOAO-Labs/YOAO",
-            package="yoao-sdk",
-            version=args.sdk_version,
-            sha=args.sdk_sha,
-            tag=f"sdk-v{args.sdk_version}",
-            sources=("python-sdk",),
-            target="pypi",
-            release_input="create_github_release",
-        ),
-        Release(
-            repo="YOAO-Labs/Plugin-SDK",
-            package="yoao-plugin-sdk",
-            version=args.plugin_version,
-            sha=args.plugin_sha,
-            tag=f"v{args.plugin_version}",
-            sources=("python", "js"),
-            target="pypi-and-npm",
-            release_input="publish_github_release",
-        ),
-    )
+    if args.handoff and (
+        os.environ.get("MODE") != ("publish" if args.publish else "refresh")
+        or args.sdk_sha != os.environ.get("GITHUB_SHA")
+        or args.plugin_sha != os.environ.get("PLUGIN_SHA")
+        or args.sdk_version != os.environ.get("SDK_VERSION")
+        or args.plugin_version != os.environ.get("PLUGIN_VERSION")
+    ):
+        parser.error(
+            "Grouped releases must use the approved versions and default heads"
+        )
+    try:
+        pair = releases(
+            {
+                "yoao-sdk": args.sdk_version,
+                "yoao-plugin-sdk": args.plugin_version,
+                "@yoao/plugin-sdk": args.plugin_version,
+            },
+            {"YOAO": args.sdk_sha, "Plugin-SDK": args.plugin_sha},
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     args.wheels.mkdir(parents=True, exist_ok=True)
+    checksums = {}
     with tempfile.TemporaryDirectory(dir=args.wheels) as staging:
-        for release in releases:
+        for release in pair:
             try:
-                wheel = verified_wheel(release, publish=args.publish)
+                wheel, evidence = verified_release(
+                    release, publish=args.publish, handoff=args.handoff
+                )
             except (
                 RuntimeError,
                 OSError,
@@ -343,10 +480,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{release.repo} {release.tag}: {exc}", file=sys.stderr)
                 return 1
             (Path(staging) / release.wheel).write_bytes(wheel)
+            checksums.update({pkg: row["sha256"] for pkg, row in evidence.items()})
             print(
                 f"Verified {release.repo} {release.tag} for {release.sha}", flush=True
             )
-        for release in releases:
+        if args.receipt:
+            with args.receipt.open("x", encoding="utf-8") as receipt:
+                print(json.dumps(checksums, sort_keys=True), file=receipt)
+        for release in pair:
             (Path(staging) / release.wheel).replace(args.wheels / release.wheel)
     return 0
 
