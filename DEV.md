@@ -161,10 +161,11 @@ uv run --script scripts/ci/sdk_gate.py --root "$ROOT" --run "$RUN"
 
 - 开放成员至少需要一位有写权限的非作者在当前 head 批准，且无未解决讨论和阻塞审阅。合成提交必须对应当前 head 和基线。原生检查读不到、CI 失败或仅候选通过时均不放行。新提供方须能搭配已发布的外部 SDK 工作；两个提供方都有新版本时先合平台，再重验插件 SDK。需要新包的消费者等正式锁和功能回归，不兼容的混合 PR 先拆分。
 - 自动协调默认关闭。经授权后，先保护四仓默认分支、工作流和环境的部署来源，限制 `sdk-gate` 仅限主仓 `dev`，`sdk-notify` 仅限各配套仓 `main`。生产环境仍须独立审批。以下是 GitHub Actions 配置，不写入开发机 `.env`。
-- 主仓 `sdk-gate` 使用专用 App 变量 `SDK_GATE_APP_ID`、环境密钥 `SDK_GATE_PRIVATE_KEY` 和独立随机签名密钥 `SDK_GATE_STATE_KEY`。App 安装在四仓，短期令牌只读源码、Actions、PR、Issues、规则并写 Checks；单独为主仓签发 Issues 写令牌。主仓工作流临时令牌调度或取消指定的联测，不操作生产任务。
+- 主仓 `sdk-gate` 使用专用 App 变量 `SDK_GATE_APP_ID`、环境密钥 `SDK_GATE_PRIVATE_KEY` 和独立随机签名密钥 `SDK_GATE_STATE_KEY`。App 安装在四仓，短期令牌只读源码、Actions、PR、Issues、规则并写 Checks；单独为主仓签发 Issues 写令牌。首次登记主仓 PR 时，App 自动创建并复用 **SDK PR registrations** 索引 issue，按原 PR 编号保存签名评论，不要求 PR 写权限。跟踪 issue 仍在原处登记。复核与发布始终用原 PR 或跟踪 issue 的 `root`，不要用索引编号。
+- 在主仓 `sdk-gate` 另设 `SDK_NOTIFY_APP_ID` 和 `SDK_NOTIFY_PRIVATE_KEY`，使用下述通知 App 单独生成的私钥。调度和取消仅针对主仓联测与正式回归，完成事件触发 `SDK gate` 重新读取结果。不要换成 `GITHUB_TOKEN`，否则可能收不到后续事件。先配置凭据再启用或升级控制器。
 - 下游 `sdk-notify` 使用独立 App 变量 `SDK_NOTIFY_APP_ID` 和环境密钥 `SDK_NOTIFY_PRIVATE_KEY`，只给主仓 Actions 写权限。此权限不能限定到单一工作流，因此不要复用发布、文档同步或协调 App。通知不检出源码，只发送仓名和事件 SHA，不能指定目标分支或证据。
 - 四仓的 `SDK review` 记录 PR 和审阅变化，不授予令牌权限，不使用密钥。受保护默认分支通过 `workflow_run` 接收同仓唤醒，重新查询 GitHub，不读取信号作业的输出或制品。无需开放 `pull_request_target`。有冲突的 PR 可能不触发 `pull_request`，可手动唤醒主仓对账。
-- 配置完成后再逐仓设置仓库变量 `SDK_GATE_ENABLED=true`。由主仓成员或协作者创建根记录。主仓按事件或每半小时串行对账，也可在 **SDK gate** 留空 `root` 和 `run` 手动唤醒。读回 App 在主仓根记录维护的签名索引，合入后仍保留。成员或基线变化先撤销整组旧结果，再调度；审阅或原生 CI 变化只复核。证据过期自动按同一登记重建，失败时完整重跑，不能改签名记录、删声明或用 `new` 绕过。
+- 配置完成后再逐仓设置仓库变量 `SDK_GATE_ENABLED=true`。由主仓成员或协作者创建根记录。主仓按事件或每半小时串行对账，也可在 **SDK gate** 留空 `root` 和 `run` 手动唤醒。App 的签名索引在合入后仍保留。成员或基线变化先撤销整组旧结果，再调度；审阅或原生 CI 变化只复核。证据过期自动按同一登记重建，失败时完整重跑，不能改签名记录、删声明或用 `new` 绕过。
 - 先以非必需检查观察。用真实测试组验证失效、拒绝、恢复及无关 PR 的不适用结果，再由维护者单独授权绑定 `SDK integration` 和来源 App。发生故障时暂停调度、停止合并，按保留的快照和运行编号只读排查。获准合并时仍须即时复核并绑定目标 head，逐仓合入，不自动合并或发版。
 
 ## SDK 发布与依赖升级

@@ -195,6 +195,7 @@ def test_registration_needs_a_trusted_author_and_revokes_initial_heads(
     assert controller.events == [("failure", "YOAO", "a" * 40)]
     controller.events.clear()
     monkeypatch.setattr(gate, "github", lambda path: {"author_association": "MEMBER"})
+    monkeypatch.setattr(store, "pr_index_issue", lambda: 41)
     gate.reconcile(10, None, set())
     assert controller.record[1]["generation"] == 1
     assert [event[0] for event in controller.events] == ["in_progress"] * 4 + ["start"]
@@ -304,6 +305,106 @@ def test_only_signed_app_state_on_the_registered_root_is_authoritative(
         store.records()
 
 
+def test_pr_index_uses_an_app_issue_and_stays_bound_across_generations(
+    group, monkeypatch
+):
+    monkeypatch.setenv("SDK_GATE_APP_ID", "123")
+    monkeypatch.setenv("SDK_GATE_STATE_KEY", "unit-test-record-key")
+    monkeypatch.setenv("SDK_GATE_APP_SLUG", "gate")
+    bot = {"type": "Bot", "login": "gate[bot]"}
+    issues = [
+        {"user": bot, "number": 12, "body": store.PR_INDEX, "pull_request": {}},
+        {"user": {"type": "User"}, "number": 13, "body": store.PR_INDEX},
+    ]
+    comments = []
+
+    def pages(endpoint):
+        if endpoint == f"{store.ROOT}/issues?state=open&creator=gate%5Bbot%5D":
+            return issues
+        assert endpoint in {
+            f"{store.ROOT}/issues/41/comments",
+            f"{store.ROOT}/issues/comments",
+        }
+        return comments
+
+    def write(token, endpoint, payload, method="POST"):
+        assert token == "SDK_INDEX_TOKEN"
+        if endpoint == f"{store.ROOT}/issues":
+            issues.append({"user": bot, **payload, "number": 41})
+            return issues[-1]
+        if method == "POST":
+            assert endpoint == f"{store.ROOT}/issues/41/comments"
+            comments.append(
+                {
+                    "user": bot,
+                    "performed_via_github_app": {"id": 123},
+                    **payload,
+                    "id": 51,
+                    "issue_url": f"https://api.github.com/repos/{store.ROOT}/issues/41",
+                }
+            )
+        else:
+            assert endpoint == f"{store.ROOT}/issues/comments/51"
+            comments[0].update(payload)
+        return comments[0]
+
+    monkeypatch.setattr(store, "pages", pages)
+    monkeypatch.setattr(store, "write", write)
+    monkeypatch.setattr(store, "dispatch", lambda inputs: 100)
+    gate.refresh(None, None, gate.registration(None, group, {}), set())
+    comment, state = store.records()[10]
+    assert store.current(state) == (51, state)
+    assert state["index_issue"] == store.pr_index_issue() == 41
+    assert state["run"] == 100
+    issues.append({**issues[-1], "number": 42})
+    with pytest.raises(ValueError, match="Multiple"):
+        store.pr_index_issue()
+    group["repositories"]["Plugin-SDK"]["head_sha"] = "e" * 40
+    next_state = gate.registration(state, group, {})
+    store.save(comment, next_state)
+    assert store.current(next_state) == (51, next_state)
+    assert next_state["generation"] == 2
+    comments[0]["issue_url"] = f"https://api.github.com/repos/{store.ROOT}/issues/10"
+    with pytest.raises(ValueError, match="misplaced"):
+        store.records()
+
+
+def test_tracking_issue_registration_stays_on_the_original_issue(group, monkeypatch):
+    group["origin"] = "issue"
+    group["repositories"]["YOAO"]["pr"] = None
+    writes = []
+
+    def write(token, endpoint, payload, method="POST"):
+        writes.append((method, endpoint))
+        return {"id": 51}
+
+    monkeypatch.setenv("SDK_GATE_STATE_KEY", "unit-test-record-key")
+    monkeypatch.setattr(store, "write", write)
+    monkeypatch.setattr(store, "dispatch", lambda inputs: 100)
+    gate.refresh(None, None, gate.registration(None, group, {}), set())
+    assert writes == [
+        ("POST", f"{store.ROOT}/issues/10/comments"),
+        ("PATCH", f"{store.ROOT}/issues/comments/51"),
+    ]
+
+
+def test_index_write_failure_does_not_leave_checks_pending(
+    controller, group, monkeypatch
+):
+    def denied():
+        raise RuntimeError("HTTP 403")
+
+    monkeypatch.setattr(store, "pr_index_issue", denied)
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        gate.refresh(
+            None, None, gate.registration(None, group, {}), {("YOAO", "a" * 40)}
+        )
+    assert controller.events == [
+        ("in_progress", "YOAO", "a" * 40),
+        ("failure", "YOAO", "a" * 40),
+    ]
+
+
 def test_disappearing_index_cannot_replace_a_previous_group_check_with_na(monkeypatch):
     monkeypatch.setenv("SDK_GATE_APP_ID", "123")
     previous = {
@@ -348,6 +449,7 @@ def test_controller_rejects_missing_credentials_and_unprotected_branches(monkeyp
     for key in (
         "SDK_GATE_STATE_KEY",
         "SDK_GATE_APP_ID",
+        "SDK_GATE_APP_SLUG",
         "SDK_INDEX_TOKEN",
         "SDK_DISPATCH_TOKEN",
         "GH_TOKEN",

@@ -148,6 +148,25 @@ def test_freeze_binds_approved_defaults_separately_from_open_consumers(
     handoff.main(["verify", "--input", str(output)])
 
 
+def test_shared_pr_issue_selects_original_root_and_rejects_relocation(
+    group, monkeypatch
+):
+    group.register(index_issue=41)
+    url = f"https://api.github.com/repos/{store.ROOT}/issues/41"
+    group.records[0]["issue_url"] = url
+    other = deepcopy(store.records()[10][1])
+    other["inputs"]["root"] = 12
+    group.records.insert(0, {**group.records[0], "id": 34, "body": store.encode(other)})
+    frozen = handoff.freeze(10)
+    assert frozen["root"] == 10
+    assert frozen["record"]["id"] == 33
+    monkeypatch.delenv("SDK_GATE_STATE_KEY")
+    handoff.verify(frozen)
+    group.records[1]["issue_url"] = url + "9"
+    with pytest.raises(ValueError, match="misplaced"):
+        handoff.verify(frozen)
+
+
 def test_issue_root_and_unchanged_providers_use_only_default_sources(group):
     group.repos.root = {"state": "open", "body": block()}
     group.register()

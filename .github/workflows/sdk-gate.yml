@@ -69,7 +69,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
-      actions: write
       contents: read
     steps:
       - name: Validate wake-up identifiers
@@ -109,11 +108,21 @@ jobs:
           owner: YOAO-Labs
           repositories: YOAO
           permission-issues: write
+      - name: Mint SDK dispatch token
+        uses: actions/create-github-app-token@v2
+        id: dispatch
+        with:
+          app-id: ${{ vars.SDK_NOTIFY_APP_ID }}
+          private-key: ${{ secrets.SDK_NOTIFY_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO
+          permission-actions: write
       - name: Reconcile live membership, attempts and approvals
         env:
           GH_TOKEN: ${{ steps.checks.outputs.token }}
           SDK_GATE_APP_ID: ${{ vars.SDK_GATE_APP_ID }}
+          SDK_GATE_APP_SLUG: ${{ steps.index.outputs.app-slug }}
           SDK_GATE_STATE_KEY: ${{ secrets.SDK_GATE_STATE_KEY }}
           SDK_INDEX_TOKEN: ${{ steps.index.outputs.token }}
-          SDK_DISPATCH_TOKEN: ${{ github.token }}
+          SDK_DISPATCH_TOKEN: ${{ steps.dispatch.outputs.token }}
         run: uv run --script scripts/ci/sdk_gate.py --reconcile
