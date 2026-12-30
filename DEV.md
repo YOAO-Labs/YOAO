@@ -147,7 +147,24 @@ uv run --script scripts/ci/sdk_integration.py --root "$ROOT" \
 - `Candidate`：验证同一次构建的配套源码。临时锁和仓外离线安装仅用于预览，不写入正式依赖更新。
 - `Released`：从原始检出和独立缓存验证已提交的 `uv.lock`、哈希锁与正式源，不下载候选制品。提供方可构建自身包，外部 SDK 必须来自正式锁。`public-python` 用插件仓两份正式 SDK，`public-javascript` 按同一插件版本从 npm 安装。`attribute-qc` 单独按正式锁安装示例，不与 RapidOCR 启动合并判定。
 
-检查 `sdk-released-<attempt>-<suite>` 中的锁摘要、版本、来源及 `install`、`dependencies`、`startup`、`contract` 四个阶段。`not_run` 表示前置条件未满足，不能视为通过。`Compare SDK tracks` 只接受同一 attempt 两轨均通过；若仅候选通过，保留失败回执，先处理依赖缺口，不替换正式锁或覆盖安装。普通 PR 和默认分支的原生 CI 只使用已提交的正式外部依赖。联测需要显式运行；`SDK rollout` 不再随 PR 自动预览。
+检查 `sdk-released-<attempt>-<suite>` 中的锁摘要、版本、来源及 `install`、`dependencies`、`startup`、`contract` 四个阶段。`not_run` 表示前置条件未满足，不能视为通过。`Compare SDK tracks` 只接受同一 attempt 两轨均通过；若仅候选通过，保留失败回执，先处理依赖缺口，不替换正式锁或覆盖安装。普通 PR 和默认分支的原生 CI 只使用已提交的正式外部依赖。`SDK rollout` 不再随 PR 自动预览。
+
+## SDK 合并前复核
+
+只读复核：在主仓 **SDK gate** 同时填写 `root`、`run`，或用有四仓读取权限的 GitHub CLI 在主仓运行以下命令。`RUN` 是 **SDK integration** 从 `dev` 调度返回的运行编号，不是某个 job 或最近一次成功的编号。
+
+```bash
+uv run --script scripts/ci/sdk_gate.py --root "$ROOT" --run "$RUN"
+```
+
+核对四仓当前提交、最新完整 attempt 的制品与正式锁、原生检查和审阅。`native` 为各仓原生阻断原因，`released` 为逐套件验证的正式版本，`blockers` 只列仍开放的成员。非零退出表示阻断或无法核实。未参与仓只核对冻结基线；已合并仓核对实际合入提交的 push CI。没有开放成员不等于已完成发布。
+
+- 开放成员至少需要一位有写权限的非作者在当前 head 批准，且无未解决讨论和阻塞审阅。合成提交必须对应当前 head 和基线。原生检查读不到、CI 失败或仅候选通过时均不放行。新提供方须能搭配已发布的外部 SDK 工作；两个提供方都有新版本时先合平台，再重验插件 SDK。需要新包的消费者等正式锁和功能回归，不兼容的混合 PR 先拆分。
+- 自动协调默认关闭。经授权后，先保护四仓默认分支、工作流和环境的部署来源，限制 `sdk-gate` 仅限主仓 `dev`，`sdk-notify` 仅限各配套仓 `main`。生产环境仍须独立审批。以下是 GitHub Actions 配置，不写入开发机 `.env`。
+- 主仓 `sdk-gate` 使用专用 App 变量 `SDK_GATE_APP_ID`、环境密钥 `SDK_GATE_PRIVATE_KEY` 和独立随机签名密钥 `SDK_GATE_STATE_KEY`。App 安装在四仓，短期令牌只读源码、Actions、PR、Issues、规则并写 Checks；单独为主仓签发 Issues 写令牌。主仓工作流临时令牌调度或取消指定的联测，不操作生产任务。
+- 下游 `sdk-notify` 使用独立 App 变量 `SDK_NOTIFY_APP_ID` 和环境密钥 `SDK_NOTIFY_PRIVATE_KEY`，只给主仓 Actions 写权限。此权限不能限定到单一工作流，因此不要复用发布、文档同步或协调 App。通知不检出源码，只发送仓名和事件 SHA，不能指定目标分支或证据。审阅事件的 PR 作业无令牌权限、无密钥。
+- 配置完成后再逐仓设置仓库变量 `SDK_GATE_ENABLED=true`。由主仓成员或协作者创建根记录。主仓按事件或每半小时串行对账，也可在 **SDK gate** 留空 `root` 和 `run` 手动唤醒。读回 App 在主仓根记录维护的签名索引，合入后仍保留。成员或基线变化先撤销整组旧结果，再调度；审阅或原生 CI 变化只复核。证据过期自动按同一登记重建，失败时完整重跑，不能改签名记录、删声明或用 `new` 绕过。
+- 先以非必需检查观察。用真实测试组验证失效、拒绝、恢复及无关 PR 的不适用结果，再由维护者单独授权绑定 `SDK integration` 和来源 App。发生故障时暂停调度、停止合并，按保留的快照和运行编号只读排查。获准合并时仍须即时复核并绑定目标 head，逐仓合入，不自动合并或发版。
 
 ## SDK 发布与依赖升级
 
@@ -159,6 +176,15 @@ gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode=preview \
 ```
 
 `publish` 和 `refresh` 只能从 `dev` 手动运行，使用配套仓库的 `main`。前者依次调用两个仓库现有的 OIDC 发布流程，后者只接收已经发布的制品。两个模式都会校验正式制品并为有变化的下游仓库开 PR，不自动合并。应用候选验证要求 `packages/python-sdk/uv.lock` 已切换到 PyPI 正式 wheel。
+
+### 关联发布与正式回归
+
+启用自动协调后，提供方合入并通过推送检查，等门禁按新基线完成双轨联测。经批准在 `dev` 手动运行 `publish` 或 `refresh`，`root` 填签名登记所在的主仓 PR 或跟踪 issue 编号，不传 SHA。独立发布留空 `root`，不能据此结束关联组。
+
+- 在 `sdk-rollout` 环境配置四仓只读 App：`SDK_ROLLOUT_READER_APP_ID` 与密钥 `SDK_ROLLOUT_READER_PRIVATE_KEY`，只读 Contents、Actions、Checks、Issues、Pull requests 和 Administration。它在生产审批后核验四仓事实，不写检查、不签登记、不发包。不要把门禁签名密钥交给发布作业。
+- 核对 `sdk-handoff-<attempt>` 的代次、运行、候选摘要、生产分支与开放消费者。两次生产审批后均重验；只有生产分支可用于发布。正式包已齐全、锁更新失败时只用同一 `root` 执行 `refresh`。部分发布先恢复原发布任务，不重复发布或改标签。
+- 从根记录查看 `sdk-delivery-<attempt>` 对应的三仓文件摘要、更新 PR 或 `already_current`。更新 PR 归原组，不写第二份声明。先合入经过审阅和原生检查的依赖 PR，再用正式锁回归仍开放的消费者。关闭未合并、摘要不同或分支推进都会阻断旧结论。
+- **SDK regression** 独立验证 PyPI、npm 正式制品与锁。失败时重跑该运行的所有作业，不发包。没有文件变化也要验证四仓最新默认分支。全部适用的 PR 已合入、各仓推送检查和最终回归通过后，根记录才显示 `completed`。此后只保留证据，不调度候选；下次升级另行登记。
 
 使用前配置受保护的 `sdk-rollout` 环境、GitHub App 和各发布环境。权限、重跑及只更新依赖的操作见[发布指南](https://yoao-labs.github.io/YOAO-Docs/dev/release#sdk-rollout)。
 

@@ -6,6 +6,7 @@ import os
 from collections import Counter
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -88,15 +89,19 @@ def phase(name: str) -> None:
             print(name, file=log)
 
 
-def main(reports: Path, candidates: Path | None) -> int:
+def main(reports: Path, candidates: Path | None, official=None) -> int:
     reports = reports.resolve()
     reports.mkdir(parents=True, exist_ok=False)
+    source = (
+        official[1].resolve(strict=True) / "packages/python-sdk" if official else SDK
+    )
+    supplied = official[0] if official else candidates
     omitted = ()
-    if candidates is None:
+    if supplied is None:
         plugin_requirement = released_plugin_requirement()
     else:
-        candidates = candidates.resolve(strict=True)
-        (plugin_sdk_wheel,) = candidates.glob("yoao_plugin_sdk-*.whl")
+        supplied = supplied.resolve(strict=True)
+        (plugin_sdk_wheel,) = supplied.glob("yoao_plugin_sdk-*.whl")
         plugin_requirement = f"{plugin_sdk_wheel}[inference-runtime]"
         omitted = ("--no-emit-package", "yoao-plugin-sdk")
         with plugin_sdk_wheel.open("rb") as blob:
@@ -106,9 +111,9 @@ def main(reports: Path, candidates: Path | None) -> int:
         )
     with tempfile.TemporaryDirectory(prefix="yoao-sdk-tests-") as temporary:
         work = Path(temporary).resolve()
-        if work.is_relative_to(ROOT):
+        if work.is_relative_to(source.parents[1]):
             raise ValueError("TMPDIR must be outside the checkout for artifact tests")
-        dist = candidates or work / "dist"
+        dist = supplied or work / "dist"
         python = work / "venv/bin/python"
         env = {**os.environ, "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}"}
         env.pop("PYTHONPATH", None)
@@ -116,7 +121,7 @@ def main(reports: Path, candidates: Path | None) -> int:
         def run(*args, cwd=work):
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
-        if candidates is None:
+        if supplied is None:
             run(
                 "uv",
                 "build",
@@ -125,12 +130,15 @@ def main(reports: Path, candidates: Path | None) -> int:
                 sys.executable,
                 "--out-dir",
                 dist,
-                SDK,
+                source,
             )
-        (sdk_sdist,) = dist.glob("yoao_sdk-*.tar.gz")
         (sdk_wheel,) = dist.glob("yoao_sdk-*.whl")
+        artifacts = [sdk_wheel]
+        if not official:
+            (sdk_sdist,) = dist.glob("yoao_sdk-*.tar.gz")
+            artifacts.insert(0, sdk_sdist)
         with (reports / "distributions.sha256").open("w") as sums:
-            for artifact in (sdk_sdist, sdk_wheel):
+            for artifact in artifacts:
                 with artifact.open("rb") as blob:
                     digest = hashlib.file_digest(blob, "sha256").hexdigest()
                 print(f"{digest}  {artifact.name}", file=sums)
@@ -141,7 +149,7 @@ def main(reports: Path, candidates: Path | None) -> int:
             "export",
             "--quiet",
             "--project",
-            SDK,
+            source,
             "--locked",
             "--all-extras",
             "--group",
@@ -161,7 +169,7 @@ def main(reports: Path, candidates: Path | None) -> int:
             "--constraints",
             constraints,
         )
-        run(*install, sdk_sdist)
+        run(*install, artifacts[0])
         run(
             python,
             "-I",
@@ -181,10 +189,18 @@ result = subprocess.run([cli, '--error-format', 'json', '--version'], capture_ou
 assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependency_error', result
 """,
         )
+        if official:
+            run(
+                "uv",
+                "venv",
+                "--clear",
+                "--python",
+                sys.executable,
+                python.parent.parent,
+            )
         run(
             *install,
-            "--reinstall-package",
-            "yoao-sdk",
+            *(() if official else ("--reinstall-package", "yoao-sdk")),
             f"{sdk_wheel}[test,plugins,protocol]",
             plugin_requirement,
         )
@@ -202,14 +218,24 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
         run(python.parent / "yoao", "--version")
         phase("contract")
 
-        sdk = unpack_tests(dist, "yoao_sdk", work)
-        expected = test_files(SDK) - set(REPOSITORY_ONLY)
+        if official:
+            sdk = work / "installed"
+            shutil.copytree(
+                source / "tests",
+                sdk / "tests",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+            for path in REPOSITORY_ONLY:
+                (sdk / path).unlink()
+        else:
+            sdk = unpack_tests(dist, "yoao_sdk", work)
+        expected = test_files(source) - set(REPOSITORY_ONLY)
         if difference := expected ^ test_files(sdk):
             raise ValueError(
                 f"SDK source and archive test inventory differ: {sorted(difference)}"
             )
         suites = [
-            ("sdk-repository", SDK, REPOSITORY_ONLY),
+            ("sdk-repository", source, REPOSITORY_ONLY),
             ("sdk-installed", sdk, ("tests",)),
         ]
 
@@ -217,7 +243,7 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
         with collection.open("w") as output:
             collected = subprocess.run(
                 [python, "-I", "-m", "pytest", "--collect-only", "-q", "tests"],
-                cwd=SDK,
+                cwd=source,
                 env=env,
                 stdout=output,
                 stderr=subprocess.STDOUT,
@@ -255,10 +281,18 @@ if __name__ == "__main__":
     parser.add_argument(
         "reports", type=Path, help="new directory for per-suite JUnit reports"
     )
-    parser.add_argument(
+    supplied = parser.add_mutually_exclusive_group()
+    supplied.add_argument(
         "--candidates",
         type=Path,
         help="Preverified platform sdist, wheel and Plugin-SDK wheel directory",
     )
+    supplied.add_argument(
+        "--official",
+        type=Path,
+        nargs=2,
+        metavar=("WHEELS", "CHECKOUT"),
+        help="Test verified PyPI wheels against a frozen YOAO checkout without building",
+    )
     args = parser.parse_args()
-    raise SystemExit(main(args.reports, args.candidates))
+    raise SystemExit(main(args.reports, args.candidates, args.official))

@@ -1,0 +1,123 @@
+name: SDK gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      root:
+        description: Observe only (YOAO PR or tracking issue number; also supply run)
+        type: string
+      run:
+        description: Exact dev SDK integration run ID for observation
+        type: string
+      source:
+        description: Repository sending a wake-up, not a checkout target
+        type: choice
+        options: [YOAO, Plugin-SDK, YOAO-Plugins, YOAO-Docs]
+        default: YOAO
+      revision:
+        description: Optional event commit for audit only
+        type: string
+  schedule:
+    - cron: "13,43 * * * *"
+  push:
+    branches: [dev]
+  issues:
+    types: [opened, edited, closed, reopened]
+  pull_request_target:
+    branches: [dev]
+    types: [opened, synchronize, edited, closed, reopened, ready_for_review, converted_to_draft]
+  workflow_run:
+    workflows: [CI, SDK integration, SDK review, SDK rollout, SDK regression]
+    types: [in_progress, completed]
+
+permissions: {}
+
+jobs:
+  observe:
+    name: Observe SDK evidence
+    if: github.repository == 'YOAO-Labs/YOAO' && github.ref == 'refs/heads/dev' && (inputs.root != '' || inputs.run != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      checks: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - name: Verify exact dispatch without writing checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOT: ${{ inputs.root }}
+          RUN: ${{ inputs.run }}
+        run: uv run --script scripts/ci/sdk_gate.py --root "$ROOT" --run "$RUN"
+
+  reconcile:
+    name: Reconcile SDK groups
+    if: >-
+      vars.SDK_GATE_ENABLED == 'true' && github.repository == 'YOAO-Labs/YOAO' &&
+      github.ref == 'refs/heads/dev' && github.ref_protected && inputs.root == '' && inputs.run == '' &&
+      (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    concurrency:
+      group: sdk-gate-index
+      cancel-in-progress: false
+    environment: sdk-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Validate wake-up identifiers
+        env:
+          SOURCE: ${{ inputs.source }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          [[ -z "$SOURCE" || "$SOURCE" =~ ^(YOAO|Plugin-SDK|YOAO-Plugins|YOAO-Docs)$ ]]
+          [[ -z "$REVISION" || "$REVISION" =~ ^[a-f0-9]{40}$ ]]
+          printf 'Reconcile all groups (wake-up: %s %s)\n' "$SOURCE" "$REVISION" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/dev
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - uses: actions/create-github-app-token@v2
+        id: checks
+        with:
+          app-id: ${{ vars.SDK_GATE_APP_ID }}
+          private-key: ${{ secrets.SDK_GATE_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          permission-contents: read
+          permission-actions: read
+          permission-checks: write
+          permission-issues: read
+          permission-pull-requests: read
+          permission-administration: read
+      - uses: actions/create-github-app-token@v2
+        id: index
+        with:
+          app-id: ${{ vars.SDK_GATE_APP_ID }}
+          private-key: ${{ secrets.SDK_GATE_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO
+          permission-issues: write
+      - name: Reconcile live membership, attempts and approvals
+        env:
+          GH_TOKEN: ${{ steps.checks.outputs.token }}
+          SDK_GATE_APP_ID: ${{ vars.SDK_GATE_APP_ID }}
+          SDK_GATE_STATE_KEY: ${{ secrets.SDK_GATE_STATE_KEY }}
+          SDK_INDEX_TOKEN: ${{ steps.index.outputs.token }}
+          SDK_DISPATCH_TOKEN: ${{ github.token }}
+        run: uv run --script scripts/ci/sdk_gate.py --reconcile

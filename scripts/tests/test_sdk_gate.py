@@ -1,0 +1,360 @@
+from copy import deepcopy
+
+import pytest
+
+import sdk_gate as gate
+import sdk_gate_state as store
+from test_sdk_integration import Repositories, block
+
+
+@pytest.fixture
+def group(monkeypatch):
+    import sdk_integration
+
+    data = Repositories()
+    monkeypatch.setattr(sdk_integration, "github", data.api)
+    return sdk_integration.resolve(10, "1" * 40)["inputs"]
+
+
+def locks():
+    return {
+        "distributions": {"yoao-plugin-sdk": "1.1.0"},
+        "protocol-310": {"yoao-sdk": "1.1.0"},
+        "public-python": {"yoao-sdk": "1.1.0", "yoao-plugin-sdk": "1.1.0"},
+        "public-javascript": {"@yoao/plugin-sdk": "1.1.0"},
+    }
+
+
+@pytest.fixture
+def controller(group, monkeypatch):
+    class Controller:
+        record = (
+            11,
+            {**gate.registration(None, deepcopy(group), {}), "run": 100, "attempt": 1},
+        )
+        events = []
+        native = {repo: [] for repo in gate.BRANCHES}
+        run = {"status": "completed", "conclusion": "success", "run_attempt": 1}
+
+        def save(self, comment, state):
+            self.record = (comment, state)
+            return comment
+
+        def dispatch(self, inputs):
+            self.events.append(("start", inputs["root"]))
+            return 100 + self.record[1]["generation"]
+
+        def sync(self):
+            old = self.record[1]["inputs"]
+            targets = {(r, sha) for (r, _), sha in gate.members(old).items()}
+            gate.reconcile(10, self.record, targets)
+
+    c = Controller()
+    monkeypatch.setattr(gate, "live", lambda *a: (deepcopy(group), {}))
+    monkeypatch.setattr(store, "save", c.save)
+    monkeypatch.setattr(store, "records", lambda root: {root: c.record})
+    monkeypatch.setattr(store, "dispatch", c.dispatch)
+    monkeypatch.setattr(store, "cancel", lambda run: c.events.append(("stop", run)))
+    monkeypatch.setattr(
+        store,
+        "check",
+        lambda repo, sha, key, status, text: c.events.append((status, repo, sha)),
+    )
+    monkeypatch.setattr(
+        store, "run_info", lambda run, workflow=store.WORKFLOW: c.run.copy()
+    )
+    monkeypatch.setattr(gate, "inspect_run", lambda inputs, run, attempt: locks())
+    monkeypatch.setattr(gate, "verify_public_sources", lambda *a: None)
+    monkeypatch.setattr(gate, "assess", lambda inputs: c.native)
+    return c
+
+
+def test_single_push_revokes_siblings_before_dispatch_and_aba_cannot_reuse_a(
+    group, controller
+):
+    rev = group["repositories"]["Plugin-SDK"]
+    rev.update(head_sha="e" * 40, checkout_sha="e" * 40)
+    controller.sync()
+    assert set(controller.events[:-2]) == {
+        ("in_progress", repo, ch * 40)
+        for repo, ch in [
+            ("YOAO", "a"),
+            ("Plugin-SDK", "b"),
+            ("Plugin-SDK", "e"),
+            ("YOAO-Plugins", "c"),
+            ("YOAO-Docs", "d"),
+        ]
+    }
+    assert controller.events[-2:] == [("stop", 100), ("start", 10)]
+    rev.update(head_sha="b" * 40, checkout_sha="b" * 40)
+    controller.sync()
+    assert controller.events[-2:] == [("stop", 102), ("start", 10)]
+    assert controller.record[1]["run"] == 103
+    assert controller.record[1]["generation"] == 3
+    controller.events.clear()
+    controller.sync()
+    assert [e[0] for e in controller.events] == ["success"] * 4
+
+
+def test_missed_force_push_and_base_movement_revoke_a_matching_digest(group):
+    old = gate.registration(None, deepcopy(group), {})
+    assert (
+        gate.registration(old, group, {"Plugin-SDK": ["forced-back"]})["generation"]
+        == 2
+    )
+    group["repositories"]["YOAO-Docs"]["base_sha"] = "9" * 40
+    assert gate.registration(old, group, {})["generation"] == 2
+
+
+def test_review_revocation_and_recovery_reuse_exact_artifacts(controller):
+    controller.native["YOAO-Plugins"] = ["Approval dismissed"]
+    controller.sync()
+    assert [e[0] for e in controller.events] == ["failure"] * 4
+    controller.events.clear()
+    controller.native["YOAO-Plugins"] = []
+    controller.sync()
+    assert [e[0] for e in controller.events] == ["success"] * 4
+    assert controller.record[1]["run"] == 100
+
+
+@pytest.mark.parametrize("change", ["attempt", "state", "head"])
+def test_late_receipt_cannot_approve_a_new_attempt_or_generation(
+    controller, group, monkeypatch, change
+):
+    def changed(inputs):
+        if change == "attempt":
+            controller.run["run_attempt"] = 2
+        elif change == "state":
+            controller.record = (
+                11,
+                {**controller.record[1], "run": 105, "generation": 2},
+            )
+        else:
+            group["repositories"]["YOAO-Docs"]["head_sha"] = "f" * 40
+        return controller.native
+
+    monkeypatch.setattr(gate, "assess", changed)
+    with pytest.raises(ValueError, match="changed|Superseded"):
+        controller.sync()
+    assert not any(row[0] == "success" for row in controller.events)
+    if change == "state":
+        assert not controller.events
+
+
+def test_expiration_refreshes_the_registered_members_not_a_new_group(
+    controller, monkeypatch
+):
+    def expired(*args):
+        raise gate.MissingEvidence("expired")
+
+    before = controller.record[1]["inputs"]
+    monkeypatch.setattr(gate, "inspect_run", expired)
+    controller.sync()
+    assert controller.record[1]["run"] == 102
+    assert controller.record[1]["inputs"] == before
+    assert controller.events[-1] == ("start", 10)
+
+
+def test_closed_or_removed_registration_does_not_become_unrelated(
+    controller, monkeypatch
+):
+    def closed(*args):
+        raise ValueError("closed")
+
+    monkeypatch.setattr(gate, "live", closed)
+    with pytest.raises(ValueError, match="closed"):
+        controller.sync()
+    assert controller.record[1]["invalid"]
+    assert [e[0] for e in controller.events] == ["failure"] * 4 + ["stop"]
+    monkeypatch.setattr(gate, "open_records", lambda repo: [(10, None)])
+    monkeypatch.setattr(
+        store,
+        "pages",
+        lambda url: [pull(20, "Plugin-SDK", "f")] if "/Plugin-SDK/" in url else [],
+    )
+    groups, conflicts, ordinary, orphan = gate.discover({10: controller.record})
+    assert ("Plugin-SDK", "f" * 40) in groups[10]
+    assert not conflicts and not ordinary and not orphan
+
+
+def pull(number, repo, sha, body=None):
+    return {
+        "number": number,
+        "body": body,
+        "base": {"ref": gate.BRANCHES[repo]},
+        "head": {"sha": sha * 40, "repo": {"full_name": f"YOAO-Labs/{repo}"}},
+    }
+
+
+def test_registration_needs_a_trusted_author_and_revokes_initial_heads(
+    controller, monkeypatch
+):
+    monkeypatch.setattr(gate, "github", lambda path: {"author_association": "NONE"})
+    with pytest.raises(ValueError, match="maintainer"):
+        gate.reconcile(10, None, {("YOAO", "a" * 40)})
+    assert controller.events == [("failure", "YOAO", "a" * 40)]
+    controller.events.clear()
+    monkeypatch.setattr(gate, "github", lambda path: {"author_association": "MEMBER"})
+    gate.reconcile(10, None, set())
+    assert controller.record[1]["generation"] == 1
+    assert [event[0] for event in controller.events] == ["in_progress"] * 4 + ["start"]
+
+
+def test_lock_marker_is_not_a_second_group_or_an_ordinary_pr(monkeypatch):
+    monkeypatch.setattr(gate, "open_records", lambda repo: [])
+    rows = [pull(88, "Plugin-SDK", "a", "<!-- sdk-rollout-root:10 -->")]
+    monkeypatch.setattr(
+        store, "pages", lambda endpoint: rows if "Plugin-SDK" in endpoint else []
+    )
+    assert gate.discover({}) == ({}, set(), set(), {("Plugin-SDK", "a" * 40)})
+
+
+def test_ordinary_pr_never_triggers_candidates_and_malformed_or_fork_is_not_success(
+    monkeypatch,
+):
+    fork = pull(4, "YOAO-Docs", "d")
+    fork["head"]["repo"]["full_name"] = "elsewhere/YOAO-Docs"
+    rows = [
+        pull(1, "YOAO-Docs", "a"),
+        pull(2, "YOAO-Docs", "b", "```yaml\nsdk-integration: INVALID\n```"),
+        pull(3, "YOAO-Docs", "c", block()),
+        fork,
+    ]
+    monkeypatch.setattr(gate, "open_records", lambda repo: [])
+    monkeypatch.setattr(store, "pages", lambda url: rows if "YOAO-Docs" in url else [])
+    groups, conflicts, ordinary, orphan = gate.discover({})
+    assert not groups and not conflicts
+    assert ordinary == {("YOAO-Docs", "a" * 40)}
+    assert orphan == {("YOAO-Docs", "b" * 40), ("YOAO-Docs", "c" * 40)}
+
+
+def test_two_independent_groups_cannot_claim_each_others_heads(monkeypatch):
+    monkeypatch.setattr(
+        gate, "open_records", lambda repo: [(10, block("one")), (11, block("two"))]
+    )
+    rows = [
+        pull(2, "YOAO-Docs", "b", block("one")),
+        pull(3, "YOAO-Docs", "c", block("two")),
+    ]
+    monkeypatch.setattr(store, "pages", lambda url: rows if "YOAO-Docs" in url else [])
+    groups, conflicts, _, _ = gate.discover({})
+    assert groups == {10: {("YOAO-Docs", "b" * 40)}, 11: {("YOAO-Docs", "c" * 40)}}
+    assert not conflicts
+    rows[1]["head"]["sha"] = "b" * 40
+    assert gate.discover({})[1] == {10, 11}
+
+
+def test_providers_land_in_order_but_red_consumer_and_old_public_pins_block(group):
+    native = {repo: [] for repo in gate.BRANCHES}
+    native["YOAO-Plugins"] = ["Required check failed"]
+    group["versions"] = {name: "1.2.0" for name in group["versions"]}
+    assert all(gate.verdicts(group, locks(), native).values())
+    native["YOAO-Plugins"] = []
+    assert [
+        r for r, errors in gate.verdicts(group, locks(), native).items() if not errors
+    ] == ["YOAO"]
+    group["repositories"]["YOAO"]["merge_sha"] = "8" * 40
+    assert [
+        r for r, errors in gate.verdicts(group, locks(), native).items() if not errors
+    ] == ["Plugin-SDK"]
+    fresh = {suite: dict.fromkeys(row, "1.2.0") for suite, row in locks().items()}
+    assert not any(gate.verdicts(group, fresh, native).values())
+    fresh["trainer-libreyolo-python312"] = {"yoao-plugin-sdk": "1.1.0"}
+    assert gate.verdicts(group, fresh, native)["YOAO-Plugins"]
+
+
+def test_same_version_cannot_hide_different_contract_sources(group, monkeypatch):
+    def trees(endpoint):
+        return [
+            {
+                "name": key,
+                "type": "dir",
+                "sha": ("b" if "refs/tags" in endpoint else "c") * 40,
+            }
+            for key in ("src", "contracts")
+        ]
+
+    monkeypatch.setattr(gate, "github", trees)
+    with pytest.raises(ValueError, match="published version"):
+        gate.verify_public_sources(group, locks())
+
+
+def test_only_signed_app_state_on_the_registered_root_is_authoritative(
+    group, monkeypatch
+):
+    monkeypatch.setenv("SDK_GATE_APP_ID", "123")
+    monkeypatch.setenv("SDK_GATE_STATE_KEY", "unit-test-record-key")
+    state = gate.registration(None, group, {})
+    row = {
+        "id": 15,
+        "issue_url": "https://api.github.com/repos/YOAO-Labs/YOAO/issues/10",
+        "body": store.encode(state),
+        "user": {"type": "Bot"},
+        "performed_via_github_app": {"id": 99},
+    }
+    monkeypatch.setattr(store, "pages", lambda url: [row])
+    assert store.records() == {}
+    row["performed_via_github_app"]["id"] = 123
+    assert store.records() == {10: (15, state)}
+    row["issue_url"] += "9"
+    with pytest.raises(ValueError, match="misplaced"):
+        store.records()
+    row["body"] = row["body"][:-8] + "AAAA -->"
+    with pytest.raises(ValueError, match="Untrusted"):
+        store.records()
+
+
+def test_disappearing_index_cannot_replace_a_previous_group_check_with_na(monkeypatch):
+    monkeypatch.setenv("SDK_GATE_APP_ID", "123")
+    previous = {
+        "app": {"id": 123},
+        "id": 1,
+        "name": "SDK integration",
+        "external_id": "10:1:100:1",
+        "status": "completed",
+        "conclusion": "success",
+    }
+    monkeypatch.setattr(store, "github", lambda url: {"check_runs": [previous]})
+    writes = []
+    monkeypatch.setattr(
+        store, "write", lambda token, url, payload: writes.append(payload)
+    )
+    store.check("YOAO", "a" * 40, "unrelated", "success", "Not applicable")
+    assert writes[0]["conclusion"] == "failure"
+    assert writes[0]["external_id"] == previous["external_id"]
+
+
+def test_never_cancel_a_production_workflow(monkeypatch):
+    repo = {"full_name": store.ROOT}
+    monkeypatch.setattr(
+        store,
+        "github",
+        lambda endpoint: {
+            "id": 91,
+            "head_repository": repo,
+            "repository": repo,
+            "path": ".github/workflows/sdk-rollout.yml",
+        },
+    )
+    monkeypatch.setattr(store, "write", lambda *a: pytest.fail("production write"))
+    with pytest.raises(ValueError, match="integration run"):
+        store.cancel(91)
+
+
+def test_controller_rejects_missing_credentials_and_unprotected_branches(monkeypatch):
+    monkeypatch.delenv("SDK_GATE_STATE_KEY", raising=False)
+    with pytest.raises(ValueError, match="credentials"):
+        gate.reconcile_all()
+    for key in (
+        "SDK_GATE_STATE_KEY",
+        "SDK_GATE_APP_ID",
+        "SDK_INDEX_TOKEN",
+        "SDK_DISPATCH_TOKEN",
+        "GH_TOKEN",
+    ):
+        monkeypatch.setenv(key, "test")
+    monkeypatch.setenv("GITHUB_REPOSITORY", store.ROOT)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/dev")
+    monkeypatch.setenv("GITHUB_REF_PROTECTED", "false")
+    with pytest.raises(ValueError, match="protected"):
+        gate.reconcile_all()
