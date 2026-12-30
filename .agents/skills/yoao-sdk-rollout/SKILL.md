@@ -17,6 +17,12 @@ For a declared integration, follow [SDK snapshots](../../../DEV.md#sdk-联测快
 
 Compare `Candidate` and `Released` separately. The latter reads committed locks in fresh jobs, tests each provider against its released external dependencies and checks a fully public Python pair and npm package. Inspect `sdk-released-<attempt>-<suite>` for package provenance and the first failing phase. An installed package is not evidence of startup or contract compatibility. Native CI uses committed public dependency locks. Never overlay candidates or change registries to hide a failure. Use the integration workflow for coordinated checks and manual rollout preview for diagnostics only. Production remediation still needs explicit authorization.
 
+## Observe the merge gate
+
+Use [SDK gate](../../../.github/workflows/sdk-gate.yml) with both `root` and `run`, or `uv run --script scripts/ci/sdk_gate.py --root <YOAO-number> --run <dev-integration-run-id>` for a read-only assessment. A missing approval, stale synthetic merge, failed native job, incomplete attempt or stale public dependency is not a pass. Check the live head again before each authorized merge and verify the resulting push. A merged group is not a completed rollout.
+
+Automatic coordination is opt-in. Leaving both inputs blank on an enabled protected controller reconciles all active groups and may write checks and dispatch builds. Follow [gate setup](../../../DEV.md#sdk-合并前复核); never configure Apps, environments or branch rules without separate permission. The dispatch App is not the check writer or publisher. Never edit a signed registration or replace it with `new` after an expiry. Distinguish offline tests, read-only observation, live App checks and enforced rules in the report.
+
 ## Prepare the source PRs
 
 - Platform SDK: update `__version__` in `YOAO/packages/python-sdk/src/yoao/_version.py`. Follow [SDK contracts](../yoao-sdk-contracts/SKILL.md) for affected contracts, CLI and distribution checks.

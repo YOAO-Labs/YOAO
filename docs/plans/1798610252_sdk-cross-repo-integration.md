@@ -1,12 +1,12 @@
 # SDK 跨仓联测、合并门禁与发布收口实施计划
 
-> Status: in progress。P0.3 正式轨道在 GitHub Actions 通过，原生 CI 切换见 [YOAO#292](https://github.com/YOAO-Labs/YOAO/pull/292) 及其配套 PR。[执行台账](evidence/1798610252_sdk-cross-repo-integration/sdk-integration-run-ledger.md)区分本地、托管演练与默认分支结果。未指定应用发布版本和日期。
+> Status: in progress。P0 已合入四仓，`dev` 的[正式登记](https://github.com/YOAO-Labs/YOAO/actions/runs/52735175980)通过。P1 处于观察阶段，未启用强制检查。[执行台账](evidence/1798610252_sdk-cross-repo-integration/sdk-integration-run-ledger.md)区分本地、托管演练与默认分支结果。未指定应用发布版本和日期。
 
 ## 当前状态与交付边界
 
-- 接入顺序：先合入各仓验证入口，再将主仓协调器接入 `dev`。合入前用独立只读分支演练同一组 PR；合入后从 `dev` 手动登记并确认权限。分支演练不作为 `dev` 的可信登记。P1 四仓门禁和 P2 发布收口尚未实施。
+- 四仓原生 CI 已切换，独立分支演练不作为 `dev` 的可信登记。P1 [门禁入口](../../.github/workflows/sdk-gate.yml)默认只允许指定运行的只读观察。自动回写需[单独配置](../../DEV.md#sdk-合并前复核)并验证真实事件链；P2 发布收口尚未实施。
 - 第一条验收路径：以已合入的 [YOAO#288](https://github.com/YOAO-Labs/YOAO/pull/288) 为迁移样本，分别回答「配套源码是否兼容」和「按已提交的锁安装后能否运行」。历史[独立安装记录](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)说明，同名同版本的已发布包可能缺少候选契约。历史结果不能代替当前提交的验证。
-- 当前只读入口由调用者提供上次快照或运行 ID，不替代 P1 的可信活跃组索引和授权管理。快照通过不代表候选兼容、正式依赖可用或允许合并。
+- 只读入口由调用者提供快照或运行 ID；自动模式使用协调 App 在根记录维护的签名索引。快照通过不代表候选兼容、正式依赖可用或允许合并。
 - 本计划不分配 SDK 版本，不改应用版本或平台目标版本，不引入合并队列，不自动批准、合并或发布。配置 GitHub App、仓库规则、生产发布、创建依赖 PR 和合并分别需要维护者授权。离线演练不能代替远端验收。
 
 ## 迁移前基线与改动归属
@@ -64,6 +64,8 @@
 ## P1 · 自动失效与合并门禁
 
 ### P1.1 · 事件、权限和状态归属
+
+[组协调](../../scripts/ci/sdk_gate.py)、[登记及检查回写](../../scripts/ci/sdk_gate_state.py)、[原生资格](../../scripts/ci/sdk_native.py)和[双轨取证](../../scripts/ci/sdk_evidence.py)按同一快照工作。以下勾选以四仓真实 App 验收为准，不以代码存在或离线用例代替。
 
 - [ ] 主仓 `sdk-gate.yml` 在受保护的默认分支运行。主仓根记录保留活跃组索引、最后一次成员集合、当前代次和运行链接，合并后仍可查询。由协调 App 维护标记和摘要记录，只有可信写入可作为索引；正文、评论和 artifact 不是审批凭据。每次从 GitHub 重新读取事实，证据过期或缺失时补跑，不能因 artifact 到期自动退出候选模式。
 - [ ] 四仓监听 PR 打开、同步、编辑、关闭、重开、草稿转换、审阅变化、目标分支推送与相关原生 CI 完成。下游由可信默认分支的轻量通知工作流仅传仓库和 PR/提交标识，唤醒主仓 `workflow_dispatch`。不接收命令、任意仓库、任意 ref 或外部报告地址。过滤协调器自己的事件避免递归。定时对账活跃组和手动重算补偿漏报、乱序及无凭据事件。

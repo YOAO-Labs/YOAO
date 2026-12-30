@@ -1,0 +1,435 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["PyYAML==6.0.3", "packaging==25.0"]
+# ///
+"""Observe an exact integration, or reconcile all groups from the protected controller."""
+
+import argparse
+from collections import defaultdict
+import json
+import os
+import re
+import subprocess
+import sys
+
+import yaml
+
+import sdk_gate_state as store
+from sdk_evidence import MissingEvidence, inspect_run
+from sdk_integration import (
+    BRANCHES,
+    commit_sha,
+    declaration,
+    digest,
+    open_records,
+    resolve,
+)
+from sdk_native import assess
+from sdk_registry import Missing, github
+
+FAILURES = (
+    KeyError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+    OSError,
+    subprocess.CalledProcessError,
+    yaml.YAMLError,
+)
+
+
+def live(root, previous=None):
+    coordinator = github(f"{store.ROOT}/git/ref/heads/dev")["object"]["sha"]
+    inputs = resolve(root, coordinator, previous=previous)["inputs"]
+    if inputs["repositories"]["YOAO"]["base_sha"] != coordinator:
+        raise ValueError("dev moved during resolution")
+    return inputs, store.history(inputs)
+
+
+def verify_public_sources(inputs, pins):
+    for repo, package, tag, paths in (
+        ("YOAO", "yoao-sdk", "sdk-v", {"python-sdk": {"src", "contracts"}}),
+        ("Plugin-SDK", "yoao-plugin-sdk", "v", {"python": {"src"}, "js": {"src"}}),
+    ):
+        version = inputs["versions"][package]
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError(f"{repo}: expected a stable SDK version")
+        if version != pins["public-python"][package]:
+            continue
+        for directory, expected in paths.items():
+
+            def tree(ref):
+                files = github(
+                    f"YOAO-Labs/{repo}/contents/packages/{directory}?ref={ref}"
+                )
+                sources = {
+                    item["name"]: commit_sha(item["sha"])
+                    for item in files
+                    if item["name"] in expected and item["type"] == "dir"
+                }
+                if sources.keys() != expected:
+                    raise ValueError(f"{repo}: incomplete SDK sources")
+                return sources
+
+            if tree(inputs["repositories"][repo]["checkout_sha"]) != tree(
+                f"refs/tags/{tag}{version}"
+            ):
+                raise ValueError(
+                    f"{repo}: SDK sources differ from the published version; bump it before merging"
+                )
+
+
+def verdicts(inputs, pins, native):
+    """Never waive a native, review or track failure to let a provider land first."""
+    shared = [f"{repo}: {reason}" for repo in BRANCHES for reason in native[repo]]
+    versions = inputs["versions"]
+    public = {**pins["public-python"], **pins["public-javascript"]}
+    pending = {name for name in versions if public[name] != versions[name]}
+    results = {}
+    for repo, rev in inputs["repositories"].items():
+        if not rev["pr"] or rev["merge_sha"]:
+            continue
+        required = set(pending)
+        if repo == "YOAO":
+            required.clear()
+            if (
+                "yoao-sdk" not in pending
+                and pins["distributions"]["yoao-plugin-sdk"]
+                != versions["yoao-plugin-sdk"]
+            ):
+                required.add("yoao-plugin-sdk")
+        elif repo == "Plugin-SDK":
+            required.clear()
+            if "yoao-plugin-sdk" not in pending and any(
+                row["yoao-sdk"] != versions["yoao-sdk"]
+                for name, row in pins.items()
+                if name.startswith("protocol-")
+            ):
+                required.add("yoao-sdk")
+            elif "yoao-sdk" in pending and ("YOAO", inputs["root"]) in members(inputs):
+                required.add("yoao-sdk")
+        elif repo == "YOAO-Plugins":
+            for name, row in pins.items():
+                if name != "distributions" and not name.startswith("protocol-"):
+                    required.update(
+                        pkg for pkg, version in row.items() if versions[pkg] != version
+                    )
+        results[repo] = [
+            *shared,
+            *(f"Waiting for public locks: {name}" for name in sorted(required)),
+        ]
+    return results
+
+
+def evaluate(inputs, history, run_id, attempt):
+    pins = inspect_run(inputs, run_id, attempt)
+    verify_public_sources(inputs, pins)
+    native = assess(inputs)
+    decisions = verdicts(inputs, pins, native)
+    current = live(inputs["root"], inputs)
+    if current != (inputs, history):
+        raise ValueError("Integration changed while verifying evidence")
+    latest = store.run_info(run_id)
+    if (
+        latest["run_attempt"] != attempt
+        or latest["status"] != "completed"
+        or latest["conclusion"] != "success"
+    ):
+        raise ValueError("Attempt changed while verifying evidence")
+    return {"native": native, "blockers": decisions, "released": pins}
+
+
+def members(inputs):
+    return {
+        (repo, rev["pr"]): rev["head_sha"]
+        for repo, rev in inputs["repositories"].items()
+        if rev["pr"] and not rev["merge_sha"]
+    }
+
+
+def registration(old, inputs, history, *, renew=False):
+    if (
+        old
+        and not renew
+        and not old["invalid"]
+        and (old["inputs"], old["history"]) == (inputs, history)
+    ):
+        return old
+    return {
+        "inputs": inputs,
+        "history": history,
+        "generation": old["generation"] + 1 if old else 1,
+        "run": None,
+        "attempt": None,
+        "invalid": False,
+    }
+
+
+def publish(targets, key, status, detail):
+    errors = []
+    for repo, sha in sorted(targets):
+        try:
+            store.check(repo, sha, key, status, detail)
+        except FAILURES as exc:
+            errors.append(f"{repo}: {exc}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+def refresh(comment, old, state, targets):
+    root = state["inputs"]["root"]
+    key = f"{root}:{state['generation']}"
+    publish(
+        targets,
+        key,
+        "in_progress",
+        f"YOAO#{root}: waiting for the current four-repository integration.",
+    )
+    comment = store.save(comment, state)
+    if old:
+        store.cancel(old["run"])
+    run = store.dispatch(state["inputs"])
+    store.save(comment, {**state, "run": run, "attempt": 1})
+
+
+def reconcile(root, record, targets, conflict=False):
+    comment, old = record or (None, None)
+    try:
+        if conflict:
+            raise ValueError("Conflicting SDK group membership")
+        if not old:
+            issue = github(f"{store.ROOT}/issues/{root}")
+            if issue["author_association"] not in {"OWNER", "MEMBER", "COLLABORATOR"}:
+                raise ValueError("A maintainer must register this group")
+        inputs, history = live(root, old["inputs"] if old else None)
+        actual = members(inputs)
+        targets.update((repo, sha) for (repo, _), sha in actual.items())
+        state = registration(old, inputs, history)
+    except FAILURES:
+        publish(
+            targets,
+            f"{root}:invalid",
+            "failure",
+            f"YOAO#{root}: cannot verify registered membership or live inputs.",
+        )
+        if old and not old["invalid"]:
+            store.save(comment, {**old, "invalid": True})
+            store.cancel(old["run"])
+        raise
+
+    run_id = state["run"]
+    if not run_id:
+        refresh(comment, old, state, targets)
+        return
+    key = f"{root}:{state['generation']}:{run_id}"
+    try:
+        try:
+            run = store.run_info(run_id)
+        except Missing as exc:
+            raise MissingEvidence("Integration run no longer available") from exc
+        attempt = run["run_attempt"]
+        key += f":{attempt}"
+        link = f"[YOAO#{root} · run {run_id}/{attempt}](https://github.com/{store.ROOT}/actions/runs/{run_id}/attempts/{attempt})"
+        if attempt != state["attempt"]:
+            publish(targets, key, "in_progress", f"{link}: rechecking the new attempt.")
+            state = {**state, "attempt": attempt}
+            store.save(comment, state)
+        if run["status"] != "completed":
+            publish(targets, key, "in_progress", f"{link}: waiting for both tracks.")
+            return
+        if run["conclusion"] != "success":
+            publish(
+                targets,
+                key,
+                "failure",
+                f"{link}: integration did not pass. Rerun the entire workflow.",
+            )
+            return
+        report = evaluate(inputs, history, run_id, attempt)
+    except MissingEvidence:
+        if store.records(root).get(root) == (comment, state):
+            refresh(
+                comment, None, registration(old, inputs, history, renew=True), targets
+            )
+        return
+    except FAILURES:
+        publish(
+            targets,
+            key,
+            "failure",
+            f"YOAO#{root}: current evidence could not be verified.",
+        )
+        raise
+    if store.records(root).get(root) != (comment, state):
+        raise ValueError("Superseded gate generation")
+    for (repo, _), sha in actual.items():
+        blockers = report["blockers"][repo]
+        message = (
+            "; ".join(blockers)
+            if blockers
+            else "Native checks, reviews and both SDK tracks passed for this stage."
+        )
+        store.check(
+            repo, sha, key, "failure" if blockers else "success", f"{link}: {message}"
+        )
+
+
+def discover(index):
+    roots = set(index)
+    claims = defaultdict(set)
+    names = defaultdict(set)
+    heads = {}
+    declared = set()
+    for root, (_, old) in index.items():
+        names[old["inputs"]["declaration"]["id"]].add(root)
+        for member in members(old["inputs"]):
+            claims[member].add(root)
+    for repo in BRANCHES:
+        pulls = list(
+            store.pages(f"YOAO-Labs/{repo}/pulls?state=open&sort=created&direction=asc")
+        )
+        for row in pulls:
+            if (
+                row["base"]["ref"] == BRANCHES[repo]
+                and (row["head"]["repo"] or {}).get("full_name") == f"YOAO-Labs/{repo}"
+            ):
+                heads[repo, row["number"]] = commit_sha(row["head"]["sha"])
+        listings = (
+            open_records(repo)
+            if repo == "YOAO"
+            else ((r["number"], r["body"]) for r in pulls)
+        )
+        for number, body in listings:
+            member = (repo, number)
+            try:
+                marker = declaration(body)
+                if marker is None and not re.search(
+                    r"^sdk-integration\s*:",
+                    re.sub(r"<!--.*?-->", "", body or "", flags=re.S),
+                    re.M,
+                ):
+                    continue
+            except (ValueError, yaml.YAMLError):
+                marker = None
+            declared.add(member)
+            if repo == "YOAO":
+                roots.add(number)
+                claims[member].add(number)
+                if marker:
+                    names[marker.id].add(number)
+                    for downstream, pr in marker.repositories.items():
+                        claims[downstream, pr].add(number)
+            elif marker:
+                claims[member].update(names[marker.id])
+    targets = {root: set() for root in roots}
+    conflicts = set()
+    by_sha = defaultdict(set)
+    for member, owners in claims.items():
+        if len(owners) > 1:
+            conflicts.update(owners)
+        if member in heads:
+            target = member[0], heads[member]
+            by_sha[target].update(owners)
+            for root in owners:
+                targets[root].add(target)
+    for root, (_, old) in index.items():
+        for (repo, _), sha in members(old["inputs"]).items():
+            targets[root].add((repo, sha))
+            by_sha[repo, sha].add(root)
+    for owners in by_sha.values():
+        if len(owners) > 1:
+            conflicts.update(owners)
+    ordinary = set()
+    orphan = set()
+    for member, sha in heads.items():
+        target = member[0], sha
+        if not by_sha[target]:
+            (orphan if member in declared else ordinary).add(target)
+    return targets, conflicts, ordinary - orphan, orphan
+
+
+def reconcile_all():
+    if not all(
+        os.environ.get(key)
+        for key in (
+            "GH_TOKEN",
+            "SDK_INDEX_TOKEN",
+            "SDK_DISPATCH_TOKEN",
+            "SDK_GATE_APP_ID",
+            "SDK_GATE_STATE_KEY",
+        )
+    ):
+        raise ValueError("Missing SDK gate credentials")
+    if (
+        os.environ.get("GITHUB_REPOSITORY") != store.ROOT
+        or os.environ.get("GITHUB_REF") != "refs/heads/dev"
+        or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+    ):
+        raise ValueError("Only protected YOAO/dev can reconcile SDK groups")
+    index = store.records()
+    try:
+        groups, conflicts, ordinary, orphan = discover(index)
+    except FAILURES:
+        for root, (_, state) in index.items():
+            publish(
+                {(repo, sha) for (repo, _), sha in members(state["inputs"]).items()},
+                f"{root}:unknown",
+                "failure",
+                "SDK group discovery incomplete.",
+            )
+        raise
+    errors = []
+    for root, targets in sorted(groups.items()):
+        try:
+            reconcile(root, index.get(root), targets, root in conflicts)
+        except FAILURES as exc:
+            errors.append(f"YOAO#{root}: {exc}")
+    publish(
+        orphan,
+        "unpaired",
+        "failure",
+        "Missing, malformed or ambiguous SDK registration.",
+    )
+    publish(
+        ordinary,
+        "unrelated",
+        "success",
+        "Not applicable: no registered SDK integration.",
+    )
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--root", type=int)
+    parser.add_argument("--run", type=int)
+    parser.add_argument("--reconcile", action="store_true")
+    args = parser.parse_args()
+    if args.reconcile:
+        if args.root is not None or args.run is not None:
+            parser.error("The controller always reconciles all groups")
+        reconcile_all()
+        return 0
+    if not args.root or args.root < 1 or not args.run or args.run < 1:
+        parser.error("Observation requires positive --root and --run IDs")
+    inputs, history = live(args.root)
+    attempt = store.run_info(args.run)["run_attempt"]
+    report = evaluate(inputs, history, args.run, attempt)
+    print(
+        json.dumps(
+            {
+                "root": args.root,
+                "run": args.run,
+                "attempt": attempt,
+                "integration_digest": digest(inputs),
+                **report,
+            },
+            indent=2,
+        )
+    )
+    return int(any(report["native"].values()) or any(report["blockers"].values()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

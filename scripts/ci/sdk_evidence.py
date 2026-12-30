@@ -40,7 +40,6 @@ def _suite(name, repo, python, node="", sources=None):
     return dict(id=name, repo=repo, python=python, node=node, sources=sources or [repo])
 
 
-# Gate policy, not a test matrix supplied by a PR or discovered from receipts.
 CANDIDATE = [
     _suite("distributions", "YOAO", "3.11"),
     _suite("locks", "YOAO", "3.12", sources=CODE),
@@ -306,7 +305,6 @@ def _lock_paths(name):
 def _committed(inputs, key, expected):
     repo, path = key.split("/", 1)
     sha = commit_sha(inputs["repositories"][repo]["checkout_sha"])
-    # The JSON contents API omits the payload for files larger than 1 MiB.
     blob = github(f"YOAO-Labs/{repo}/contents/{path}?ref={sha}")
     _require(blob, path=path, type="file", encoding="base64")
     if _id(blob["size"]) > 1024 * 1024:
@@ -315,8 +313,6 @@ def _committed(inputs, key, expected):
     _require(blob, size=len(content))
     pins = None
     if path.endswith("/uv.lock"):
-        # Reuse the exact public wheel checks. Only this fixed filename is written,
-        # never an archive entry, a project checkout or an executable.
         with TemporaryDirectory() as directory:
             lock = Path(directory) / "uv.lock"
             lock.write_bytes(content)
@@ -422,7 +418,6 @@ def inspect_run(inputs, run_id, attempt) -> dict[str, dict[str, str]]:
         versions = _released(
             inputs, {**binding, "track": "released"}, artifacts, packages
         )
-        # A rerun or base advance during downloads invalidates this observation.
         _require(github(url), **expected)
         _require(github(f"{REPO}/git/ref/heads/dev")["object"], type="commit", sha=sha)
         return versions

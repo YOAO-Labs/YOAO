@@ -54,3 +54,9 @@
 - 跨仓组：[YOAO#292](https://github.com/YOAO-Labs/YOAO/pull/292)、[Plugin-SDK#20](https://github.com/YOAO-Labs/Plugin-SDK/pull/20)、[YOAO-Plugins#21](https://github.com/YOAO-Labs/YOAO-Plugins/pull/21)、[YOAO-Docs#25](https://github.com/YOAO-Labs/YOAO-Docs/pull/25)。保留 [YOAO#290](https://github.com/YOAO-Labs/YOAO/pull/290) 和 [YOAO-Plugins#19](https://github.com/YOAO-Labs/YOAO-Plugins/pull/19) 的本地串行安装、缓存和锁复核。
 - [首次远端演练](https://github.com/YOAO-Labs/YOAO/actions/runs/52728043374)：独立分支只读触发，非 `dev` 手动调度。输入摘要 `97a11226044a3e3f41dfea887137510cca38bb7ccd98a8062625a5f38233be04`。正式轨道 16 份回执的 64 个阶段均成功，核对了提交、Python wheel 摘要、npm 来源及完整性。候选 15 项通过，[文档失败](https://github.com/YOAO-Labs/YOAO/actions/runs/52728043374/job/163191195876)：pnpm 安装了外层工作区，文档缺少 TypeScript。候选汇总跳过，总判定失败，不能将单轨成功视为整组成功。
 - 切换后文档安装忽略外层工作区，仍使用文档仓冻结锁。沿用首次登记重算四仓，完整结果以根 PR 对应的最新运行、快照与回执为准，不沿用首轮成功项。没有执行合并、发布或部署操作的联测权限。
+
+## 2026-12-30 · P0 默认分支验收与 P1 观察边界
+
+- [分支联测](https://github.com/YOAO-Labs/YOAO/actions/runs/52729960790)通过后，四个 PR 均按已核验的 head 合入。实际推送：[Plugin-SDK `af6086c`](https://github.com/YOAO-Labs/Plugin-SDK/actions/runs/52734920281)、YOAO-Plugins `352d96b`（[推理](https://github.com/YOAO-Labs/YOAO-Plugins/actions/runs/52734981768)、[训练器](https://github.com/YOAO-Labs/YOAO-Plugins/actions/runs/52734981762)、[格式适配器](https://github.com/YOAO-Labs/YOAO-Plugins/actions/runs/52734981708)）、[YOAO-Docs `a6303be`](https://github.com/YOAO-Labs/YOAO-Docs/actions/runs/52735046332)、[YOAO `15bb204`](https://github.com/YOAO-Labs/YOAO/actions/runs/52735103671) 全部通过。
+- [主仓 `dev` 手动登记 #292](https://github.com/YOAO-Labs/YOAO/actions/runs/52735175980)：首次尝试 36 项通过，候选、正式各 16 项，输入摘要 `6bb810b0bf1efa922aa16aeeb1faeaa73c8f2d2bcecae626864cfc62768779ed`。这是已合并组的双轨证据，不是开放 PR 的审阅或回写验收。
+- P1 观察前核对四仓默认分支：均未启用保护，未配置独立的门禁和通知环境。未改 App、密钥、规则或生产入口。真实跨仓回写、来源绑定和阻断恢复尚未验收。
