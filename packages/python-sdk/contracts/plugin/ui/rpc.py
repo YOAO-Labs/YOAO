@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import lru_cache
 import json
 import math
 import re
 from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic_core import (
+    CoreConfig,
+    SchemaError,
+    SchemaValidator,
+    ValidationError,
+    core_schema,
+)
 
 from ..manifest import has_control_chars
 
@@ -202,6 +211,25 @@ def validate_json_value_bounds(
     raise ValueError(f"{label} contains non-JSON value of type {type(value).__name__}")
 
 
+@lru_cache(maxsize=16)
+def _compile_input_pattern(pattern: str) -> SchemaValidator:
+    return SchemaValidator(
+        core_schema.str_schema(pattern=pattern, strict=True),
+        config=CoreConfig(regex_engine="rust-regex"),
+    )
+
+
+def _input_pattern_validator(pattern: Any, *, label: str) -> SchemaValidator:
+    if type(pattern) is not str or len(pattern) > 128 or has_control_chars(pattern):
+        raise ValueError(f"{label}.pattern must be a valid regex <= 128 chars")
+    try:
+        return _compile_input_pattern(pattern)
+    except SchemaError as exc:
+        raise ValueError(
+            f"{label}.pattern is invalid or unsupported by rust-regex: {exc}"
+        ) from exc
+
+
 def _validate_schema_node(
     schema: Any,
     *,
@@ -270,13 +298,7 @@ def _validate_schema_node(
                 raise ValueError(f"{label}.{int_key} must be a non-negative integer")
 
     if "pattern" in out:
-        pat = out["pattern"]
-        if type(pat) is not str or len(pat) > 128 or has_control_chars(pat):
-            raise ValueError(f"{label}.pattern must be a valid regex <= 128 chars")
-        try:
-            re.compile(pat)
-        except re.error as exc:
-            raise ValueError(f"{label}.pattern is not a valid regex") from exc
+        _input_pattern_validator(out["pattern"], label=label)
 
     if "default" in out:
         validate_json_value_bounds(
@@ -426,9 +448,12 @@ def validate_rpc_input_against_schema(
             raise ValueError(f"{label} length must be >= {min_length}")
         if type(max_length) is int and len(value) > max_length:
             raise ValueError(f"{label} length must be <= {max_length}")
-        pattern = schema.get("pattern")
-        if type(pattern) is str and re.search(pattern, value) is None:
-            raise ValueError(f"{label} does not match pattern")
+        if "pattern" in schema:
+            validator = _input_pattern_validator(schema["pattern"], label=label)
+            try:
+                validator.validate_python(value)
+            except ValidationError:
+                raise ValueError(f"{label} does not match pattern") from None
     else:
         raise ValueError(f"{label} has unsupported schema type {schema_type!r}")
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import uuid
 
 import pytest
@@ -206,6 +208,75 @@ def test_manifest_ui_bounds_and_invalid_declarations() -> None:
         }
         with pytest.raises(ValidationError):
             PluginUiManifestV1.model_validate(mutated)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "error"),
+    [(r"(?=a)a", "look-around"), (r"(a)\1", "backreferences"), ("[", "unclosed")],
+)
+def test_manifest_rejects_invalid_or_unsupported_patterns(
+    pattern: str, error: str
+) -> None:
+    ui = _sample_ui_dict()
+    label_filter = ui["rpc_methods"][0]["input_schema"]["properties"]["label_filter"]
+    label_filter["pattern"] = pattern
+
+    with pytest.raises(
+        ValidationError, match=r"label_filter\.pattern.*rust-regex"
+    ) as exc:
+        PluginUiManifestV1.model_validate(ui)
+    assert error in str(exc.value)
+
+
+def test_rpc_input_patterns_search_within_values() -> None:
+    ui_dict = _sample_ui_dict()
+    ui_dict["rpc_methods"][0]["input_schema"]["properties"]["label_filter"].update(
+        pattern=r"[0-9]+", default="label-12-draft"
+    )
+    ui = PluginUiManifestV1.model_validate(ui_dict)
+    method = ui.rpc_methods[0]
+    envelope = build_synthetic_ui_trial_envelope(ui.panels[0], method)
+
+    validate_rpc_input_against_schema(envelope["input"], method.input_schema)
+    validate_rpc_input_against_schema({"label_filter": "draft-34"}, method.input_schema)
+    with pytest.raises(ValueError, match=r"input\.label_filter does not match pattern"):
+        validate_rpc_input_against_schema({"label_filter": "draft"}, method.input_schema)
+
+
+def test_rpc_pattern_rejects_pathological_trial_default_within_deadline() -> None:
+    ui = _sample_ui_dict()
+    ui["rpc_methods"][0]["input_schema"]["properties"]["label_filter"].update(
+        pattern=r"^(a+)+$", default="a" * 63 + "!"
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import json
+import sys
+
+from yoao.contracts.plugin.ui import (
+    PluginUiManifestV1,
+    build_synthetic_ui_trial_envelope,
+    validate_rpc_input_against_schema,
+)
+
+ui = PluginUiManifestV1.model_validate(json.loads(sys.argv[1]))
+method = ui.rpc_methods[0]
+envelope = build_synthetic_ui_trial_envelope(ui.panels[0], method)
+try:
+    validate_rpc_input_against_schema(envelope["input"], method.input_schema)
+except ValueError as exc:
+    assert str(exc) == "input.label_filter does not match pattern"
+else:
+    raise AssertionError("expected the trial default to fail pattern validation")
+""",
+            json.dumps(ui),
+        ],
+        check=True,
+        timeout=5,
+    )
 
 
 def test_compatibility_report_lists_exact_missing_capabilities() -> None:
