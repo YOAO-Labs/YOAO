@@ -158,6 +158,79 @@ describe("DeclarativePluginView & client view validator", () => {
     expect(links.some((a) => a.getAttribute("href") === "https://yoao.example/docs")).toBe(true);
   });
 
+  it("submits structured RPC values and blocks malformed, wrong-shaped, and incomplete edits", () => {
+    const onInvokeRpc = vi.fn();
+    render(
+      <DeclarativePluginView
+        view={{
+          protocol: "yoao-ui-view/v1",
+          nodes: [
+            {
+              type: "form",
+              method: "inspect",
+              submit_label: "检查",
+              schema: {
+                type: "object",
+                properties: {
+                  frames: { type: "array", items: { type: "integer" }, title: "帧号" },
+                  filter: {
+                    type: "object",
+                    title: "筛选",
+                    properties: {
+                      labels: { type: "array", items: { type: "string" } },
+                    },
+                    required: ["labels"],
+                    default: { labels: ["person"] },
+                  },
+                },
+                required: ["frames"],
+              },
+            },
+          ],
+        }}
+        sessionKey="image"
+        onExecuteAction={vi.fn()}
+        onInvokeRpc={onInvokeRpc}
+      />,
+    );
+    const frames = screen.getByRole("textbox", { name: "帧号" });
+    const filter = screen.getByRole("textbox", { name: "筛选" });
+    const submit = screen.getByRole("button", { name: "检查" });
+
+    expect(frames).toHaveValue("");
+    expect(JSON.parse((filter as HTMLTextAreaElement).value)).toEqual({ labels: ["person"] });
+    fireEvent.click(submit);
+    expect(screen.getByRole("alert")).toHaveTextContent("frames");
+    expect(onInvokeRpc).not.toHaveBeenCalled();
+
+    fireEvent.change(frames, { target: { value: "[0, 12]" } });
+    fireEvent.click(submit);
+    expect(onInvokeRpc).toHaveBeenLastCalledWith("inspect", {
+      frames: [0, 12],
+      filter: { labels: ["person"] },
+    });
+
+    for (const value of ["{", "[]", "{}", '{"labels":[12]}']) {
+      fireEvent.change(filter, { target: { value } });
+      fireEvent.click(submit);
+      expect(filter).toHaveValue(value);
+      expect(filter).toHaveAttribute("aria-invalid", "true");
+      expect(filter).toHaveFocus();
+      expect(onInvokeRpc).toHaveBeenCalledTimes(1);
+    }
+
+    fireEvent.change(filter, { target: { value: '{"labels":["car"]}' } });
+    fireEvent.click(submit);
+    expect(onInvokeRpc).toHaveBeenLastCalledWith("inspect", {
+      frames: [0, 12],
+      filter: { labels: ["car"] },
+    });
+
+    fireEvent.change(filter, { target: { value: "" } });
+    fireEvent.click(submit);
+    expect(onInvokeRpc).toHaveBeenLastCalledWith("inspect", { frames: [0, 12] });
+  });
+
   it("rejects depth > 4, > 200 nodes, unknown node types, proposal/write actions, and undeclared methods", () => {
     expect(validatePluginUiView(FULL_VIEW, ["inspect_required_attributes"]).ok).toBe(true);
 

@@ -270,6 +270,14 @@ export function PluginFormView({
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (disabled) return;
+    const invalid = event.currentTarget.querySelector<HTMLTextAreaElement>(
+      'textarea:enabled[aria-invalid="true"]',
+    );
+    if (invalid) {
+      setValidationError(null);
+      invalid.focus();
+      return;
+    }
     const missing = missingRequiredFields(schema, formValue);
     if (missing.length > 0) {
       setValidationError(`请先填写必填项：${missing.join("、")}`);

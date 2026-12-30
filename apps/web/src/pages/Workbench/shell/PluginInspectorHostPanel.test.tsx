@@ -187,7 +187,7 @@ describe("PluginInspectorHostPanel", () => {
     expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("submits the chosen proposal count and resets defaults on a new session", () => {
+  it("submits typed proposal fields and resets invalid drafts to defaults on a new session", () => {
     const requestProposal = vi.fn();
     const panel = makePanel("install", "inspect", "Inspector", {
       proposal_methods: ["candidates"],
@@ -209,6 +209,12 @@ describe("PluginInspectorHostPanel", () => {
                 maximum: 500,
                 default: 2,
               },
+              labels: {
+                title: "候选类别",
+                type: "array",
+                items: { type: "string" },
+                default: ["person"],
+              },
             },
           },
         },
@@ -226,11 +232,21 @@ describe("PluginInspectorHostPanel", () => {
       />
     );
     const { rerender } = render(view("image"));
+    const labels = screen.getByRole("textbox", { name: "候选类别" });
+    const submit = screen.getByRole("button", { name: "生成候选" });
     fireEvent.change(screen.getByRole("slider"), { target: { value: "500" } });
-    fireEvent.click(screen.getByRole("button", { name: "生成候选" }));
-    expect(requestProposal).toHaveBeenCalledWith("candidates", { count: 500 });
+    fireEvent.change(labels, { target: { value: '["car"]' } });
+    fireEvent.click(submit);
+    expect(requestProposal).toHaveBeenCalledWith("candidates", { count: 500, labels: ["car"] });
+
+    fireEvent.change(labels, { target: { value: '{"id":"car"}' } });
+    fireEvent.click(submit);
+    expect(requestProposal).toHaveBeenCalledTimes(1);
+
     rerender(view("video"));
     expect(screen.getByRole("slider")).toHaveValue("2");
+    fireEvent.click(screen.getByRole("button", { name: "生成候选" }));
+    expect(requestProposal).toHaveBeenLastCalledWith("candidates", { count: 2, labels: ["person"] });
   });
 
   it("renders host-owned proposal controls only when canPropose=true and confirms attribute diff or candidates", () => {
