@@ -45,6 +45,13 @@ runs:
       with:
         version: "0.11.29"
         enable-cache: false
+    - name: Install packaging tools
+      shell: bash
+      run: python -m pip install packaging
+    - name: Build candidate distributions
+      if: inputs.preview == 'true'
+      shell: bash
+      run: python YOAO/scripts/ci/sdk_stage.py --build --workspace . --wheels "$RUNNER_TEMP/sdk-wheels"
     - name: Verify dependencies and refresh locks
       id: stage
       shell: bash
@@ -52,7 +59,6 @@ runs:
         PREVIEW: ${{ inputs.preview }}
       run: |
         set -euo pipefail
-        python -m pip install packaging
         args=()
         if [[ "$PREVIEW" == true ]]; then
           args+=(--preview)

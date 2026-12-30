@@ -11,6 +11,12 @@ Start in `YOAO-Labs/YOAO`. Record the requested versions, repositories and stopp
 
 Use [SDK rollout](../../../.github/workflows/sdk-rollout.yml), not a manual tag push. The [release guide](https://yoao-labs.github.io/YOAO-Docs/dev/release#sdk-rollout) covers one-time setup. Do not change the application version or `__platform_target_version__` for an SDK-only release.
 
+## Freeze related sources
+
+For a declared integration, follow [SDK snapshots](../../../DEV.md#sdk-联测快照). Run `uv run --script scripts/ci/sdk_integration.py --root <YOAO-number> --output <new-file>` and supply `--previous <registered-snapshot>` on subsequent resolutions. Preserve the snapshot outside the checkout. The manual `sdk-integration.yml` workflow builds one candidate bundle for the four frozen repositories, including YOAO-Docs. Check the snapshot, manifest, suite receipts and final revalidation for the same run and attempt. Restart the whole integration rather than mixing artifacts from different attempts. Success does not prove released dependencies work, approve a merge, or replace `sdk-rollout.yml`. Treat missing or changed members as a coordination problem, not a reason to start a new registration.
+
+Compare `Candidate` and `Released` separately. The latter reads committed locks in fresh jobs, tests each provider against its released external dependencies and checks a fully public Python pair and npm package. Inspect `sdk-released-<attempt>-<suite>` for package provenance and the first failing phase. An installed package is not evidence of startup or contract compatibility. Keep the existing native CI pins until the released track passes; never fix an observation by overlaying candidates or changing the registry. Production remediation still needs explicit authorization.
+
 ## Prepare the source PRs
 
 - Platform SDK: update `__version__` in `YOAO/packages/python-sdk/src/yoao/_version.py`. Follow [SDK contracts](../yoao-sdk-contracts/SKILL.md) for affected contracts, CLI and distribution checks.

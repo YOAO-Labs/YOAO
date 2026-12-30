@@ -82,6 +82,7 @@ def test_project_pin_requires_the_locked_wheel_and_pypi_source(tmp_path):
         ("rapidocr", "requirements-cpu.txt"),
         ("onnxtools", "requirements-build.txt"),
         ("onnxtools", "requirements-runtime.txt"),
+        ("onnxtools", "requirements-supervision.txt"),
         ("onnxtools", "requirements-vcs.txt"),
     ],
 )
@@ -103,7 +104,12 @@ def test_released_rejects_modified_third_party_locks(tmp_path, slug, filename):
         )
     )
     for lock in (
-        ["requirements-build.txt", "requirements-runtime.txt", "requirements-vcs.txt"]
+        [
+            "requirements-build.txt",
+            "requirements-runtime.txt",
+            "requirements-supervision.txt",
+            "requirements-vcs.txt",
+        ]
         if slug == "onnxtools"
         else [filename]
     ):
@@ -152,5 +158,5 @@ def test_released_environment_cannot_resolve_candidates(tmp_path, monkeypatch):
     env = released.isolated_env(tmp_path)
     assert "/candidates" not in env.values()
     assert env["PIP_INDEX_URL"] == "https://pypi.org/simple"
-    for key in ("PIP_CACHE_DIR", "UV_CACHE_DIR"):
+    for key in ("PIP_CACHE_DIR", "UV_CACHE_DIR", "npm_config_cache"):
         assert env[key].startswith(str(tmp_path) + "/")
