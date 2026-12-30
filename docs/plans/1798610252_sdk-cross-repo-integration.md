@@ -1,10 +1,10 @@
 # SDK 跨仓联测、合并门禁与发布收口实施计划
 
-> Status: in progress。P0 已合入四仓，`dev` 的[正式登记](https://github.com/YOAO-Labs/YOAO/actions/runs/52735175980)通过。P1 处于观察阶段，未启用强制检查。[执行台账](evidence/1798610252_sdk-cross-repo-integration/sdk-integration-run-ledger.md)区分本地、托管演练与默认分支结果。未指定应用发布版本和日期。
+> Status: in progress。P0 已合入四仓，`dev` 的[正式登记](https://github.com/YOAO-Labs/YOAO/actions/runs/52735175980)通过。P1、P2 在[同一组草稿](https://github.com/YOAO-Labs/YOAO/pull/294)交付，自动协调默认关闭。[执行台账](evidence/1798610252_sdk-cross-repo-integration/sdk-integration-run-ledger.md)区分本地、托管演练与默认分支结果。未指定应用发布版本和日期。
 
 ## 当前状态与交付边界
 
-- 四仓原生 CI 已切换，独立分支演练不作为 `dev` 的可信登记。P1 [门禁入口](../../.github/workflows/sdk-gate.yml)默认只允许指定运行的只读观察。自动回写需[单独配置](../../DEV.md#sdk-合并前复核)并验证真实事件链；P2 发布收口尚未实施。
+- 四仓原生 CI 已切换，独立分支演练不作为 `dev` 的可信登记。P1 [门禁入口](../../.github/workflows/sdk-gate.yml)默认只允许指定运行的只读观察。自动回写需[单独配置](../../DEV.md#sdk-合并前复核)并验证真实事件链。P2 使用同一根记录，未获授权的规则启用和生产验收不作为已完成项。
 - 第一条验收路径：以已合入的 [YOAO#288](https://github.com/YOAO-Labs/YOAO/pull/288) 为迁移样本，分别回答「配套源码是否兼容」和「按已提交的锁安装后能否运行」。历史[独立安装记录](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)说明，同名同版本的已发布包可能缺少候选契约。历史结果不能代替当前提交的验证。
 - 只读入口由调用者提供快照或运行 ID；自动模式使用协调 App 在根记录维护的签名索引。快照通过不代表候选兼容、正式依赖可用或允许合并。
 - 本计划不分配 SDK 版本，不改应用版本或平台目标版本，不引入合并队列，不自动批准、合并或发布。配置 GitHub App、仓库规则、生产发布、创建依赖 PR 和合并分别需要维护者授权。离线演练不能代替远端验收。
@@ -85,17 +85,20 @@
 
 ## P2 · 正式发布、更新依赖与自动收口
 
+[审批交接](../../scripts/ci/sdk_handoff.py)冻结生产输入；[正式锁证明](../../scripts/ci/sdk_lock_proof.py)回读实际合入内容；[交付协调](../../scripts/ci/sdk_delivery.py)只接受与登记相符的批准结果，再调度[独立正式回归](../../.github/workflows/sdk-regression.yml)。下列勾选表示代码与对应边界用例，真实生产退出条件单独验收。
+
 ### P2.1 · 将验证结果交给现有 rollout（YOAO）
 
-- [ ] 以已合入的提供方提交和生产默认分支重新验证。分别记录仍开放的消费者 PR 与生产输入，禁止把 PR head 或预览 SHA 传给 `publish` / `refresh`。发包前及审批等待后再次核对批准的版本、包目录、默认分支和联测身份；发现漂移返回联测。未关联的正常 SDK 发布仍保留既有保护。
-- [ ] 复用 [sdk_registry.py](../../scripts/ci/sdk_registry.py)：按 `yoao-sdk` → `yoao-plugin-sdk` 与 `@yoao/plugin-sdk` 顺序处理，核验标签、GitHub Release、`SHA256SUMS`、PyPI 文件和 npm integrity。复用正式版本须证明来源一致；候选和正式构建分别留摘要，不要求两次构建字节相等，也不允许同版本替换已发布内容。
-- [ ] 审批后用正式源生成锁，扩展 [sdk_pr.py](../../scripts/ci/sdk_pr.py) 输出结构化结果：每仓基线、目标版本、更新文件摘要、PR URL/head 或有证据的 `already_current`。沿用文件白名单、可信基线生成训练器 Dockerfile 标签、基线前进拒写和分支幂等保护。关联到原组，更新 PR 不再创建新的联测组。
+- [x] 以已合入的提供方提交和生产默认分支重新验证。分别记录仍开放的消费者 PR 与生产输入，禁止把 PR head 或预览 SHA 传给 `publish` / `refresh`。发包前及审批等待后再次核对批准的版本、包目录、默认分支和联测身份；发现漂移返回联测。未关联的正常 SDK 发布仍保留既有保护。
+- [x] 复用 [sdk_registry.py](../../scripts/ci/sdk_registry.py)：按 `yoao-sdk` → `yoao-plugin-sdk` 与 `@yoao/plugin-sdk` 顺序处理，核验标签、GitHub Release、`SHA256SUMS`、PyPI 文件和 npm integrity。复用正式版本须证明来源一致；候选和正式构建分别留摘要，不要求两次构建字节相等，也不允许同版本替换已发布内容。
+- [x] 审批后用正式源生成锁，扩展 [sdk_pr.py](../../scripts/ci/sdk_pr.py) 输出结构化结果：每仓基线、目标版本、更新文件摘要、PR URL/head 或有证据的 `already_current`。沿用文件白名单、可信基线生成训练器 Dockerfile 标签、基线前进拒写和分支幂等保护。关联到原组，更新 PR 不再创建新的联测组。
 
 ### P2.2 · 以正式回归而非发包成功结束联测（四仓）
 
-- [ ] 跟踪 YOAO 的 `plugin-tests` 和 SDK/API/Inference/训练执行器锁、Plugin-SDK 协议锁、YOAO-Plugins 项目锁、哈希清单、目录、训练器清单与镜像标签。无差异也从当前目标分支核实；有差异的 PR 必须通过各仓 CI、审阅并实际合入。关闭未合并、仅创建 PR 或只完成发包都不能收口。
-- [ ] 每个消费者用正式制品验证其待合入提交；合入后冻结四仓最新默认分支，独立从 PyPI/npm 按正式版本和摘要安装，重跑 P0 的契约、插件启动、目录及文档检查。验证安装来源和锁内容不含候选路径、临时 Git 引用或覆盖安装。回归期间任一输入变化，旧结果不得结束当前组。
-- [ ] 全部适用的源码与依赖 PR 已合入、未改仓确认一致、默认分支 CI 和正式回归通过后，协调器标记 `completed`，关闭活跃索引，停止候选调度并保留可追踪回执。重复通知不得重开或重复发包；下一次普通 CI 无候选下载，下一组变更必须重新登记。
+- [x] 跟踪 YOAO 的 `plugin-tests` 和 SDK/API/Inference/训练执行器锁、Plugin-SDK 协议锁、YOAO-Plugins 项目锁、哈希清单、目录、训练器清单与镜像标签。无差异也从当前目标分支核实；有差异的 PR 必须通过各仓 CI、审阅并实际合入。关闭未合并、仅创建 PR 或只完成发包都不能收口。
+- [x] 每个消费者用正式制品验证其待合入提交；合入后冻结四仓最新默认分支，独立从 PyPI/npm 按正式版本和摘要安装，重跑 P0 的契约、插件启动、目录及文档检查。验证安装来源和锁内容不含候选路径、临时 Git 引用或覆盖安装。回归期间任一输入变化，旧结果不得结束当前组。
+- [x] 全部适用的源码与依赖 PR 已合入、未改仓确认一致、默认分支 CI 和正式回归通过后，协调器标记 `completed`，关闭活跃索引，停止候选调度并保留可追踪回执。重复通知不得重开或重复发包；下一次普通 CI 无候选下载，下一组变更必须重新登记。
+- [ ] 经授权后在真实发布窗口复核两次审批、三仓实际依赖结果、四仓最新推送与正式回归、签名索引结束和重复唤醒不再调度。
 
 **P2 退出条件**：演练无差异、仅一仓更新、多仓更新、审批期间漂移、部分发布、锁 PR 被关闭、正式回归失败与重试。正式包齐全但刷新失败只用 `refresh`；部分发布先核对原发布任务，仅恢复缺失制品，禁止移动标签或覆盖已发布字节。真实生产闭环仅在获授权的发布窗口留证，未获授权标明未验收。
 

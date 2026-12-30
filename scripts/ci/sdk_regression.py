@@ -366,9 +366,7 @@ def _wheels(work, record):
     for release in sdk_registry.releases(
         inputs["versions"], _baselines(inputs["repositories"])
     ):
-        wheel = sdk_registry.pypi_wheel(
-            release, {release.wheel: record["hashes"][release.package]}
-        )
+        wheel = sdk_registry.pinned_wheel(release, record["hashes"][release.package])
         (directory / release.wheel).write_bytes(wheel)
     pins = sdk_pins.read_pins(directory, preview=False)
     sdk_bundle.check_protocol(pins[PLUGIN], pins[PLATFORM].version)

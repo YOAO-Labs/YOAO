@@ -409,6 +409,35 @@ def test_merged_pr_checks_destination_push_not_head_or_advanced_baseline(facts):
         assert facts.assess()["YOAO"]
 
 
+def test_merged_lock_requires_premerge_approval_and_actual_destination_push(facts):
+    facts.open("YOAO")
+    facts.merged("YOAO")
+    facts.revisions["YOAO"]["checkout_sha"] = BASE
+    facts.pr.update(state="MERGED", mergedAt="2026-01-01T01:00:02Z")
+    facts.workflow("YOAO", "ci.yml", ["Plan", "Verdict"])
+    assert native.verify_updates(facts.revisions) == []
+    facts.run["head_sha"] = BASE
+    assert native.verify_updates(facts.revisions)
+    facts.pr["reviews"] = connection(review(index=3))
+    with pytest.raises(ValueError, match="approval"):
+        native.verify_updates(facts.revisions)
+
+
+def test_latest_pushes_required_even_for_unchanged_repositories(facts, monkeypatch):
+    calls = []
+
+    def workflows(repo, rev, branch, sha):
+        calls.append((repo, branch, sha))
+        return ["CI cancelled"] if repo == "YOAO-Docs" else []
+
+    monkeypatch.setattr(native, "_workflows", workflows)
+    with pytest.raises(ValueError, match="YOAO-Docs/main: CI cancelled"):
+        native.verify_defaults({"repositories": facts.revisions})
+    assert set(calls) == {
+        (repo, branch, BASE) for repo, branch in native.BRANCHES.items()
+    }
+
+
 def test_plugins_must_pass_python_trainer_and_format_adapter(facts):
     repo = "YOAO-Plugins"
     facts.merged(repo)

@@ -60,7 +60,9 @@ def controller(group, monkeypatch):
         "check",
         lambda repo, sha, key, status, text: c.events.append((status, repo, sha)),
     )
-    monkeypatch.setattr(store, "run_info", lambda run: c.run.copy())
+    monkeypatch.setattr(
+        store, "run_info", lambda run, workflow=store.WORKFLOW: c.run.copy()
+    )
     monkeypatch.setattr(gate, "inspect_run", lambda inputs, run, attempt: locks())
     monkeypatch.setattr(gate, "verify_public_sources", lambda *a: None)
     monkeypatch.setattr(gate, "assess", lambda inputs: c.native)
@@ -182,6 +184,29 @@ def pull(number, repo, sha, body=None):
         "base": {"ref": gate.BRANCHES[repo]},
         "head": {"sha": sha * 40, "repo": {"full_name": f"YOAO-Labs/{repo}"}},
     }
+
+
+def test_registration_needs_a_trusted_author_and_revokes_initial_heads(
+    controller, monkeypatch
+):
+    monkeypatch.setattr(gate, "github", lambda path: {"author_association": "NONE"})
+    with pytest.raises(ValueError, match="maintainer"):
+        gate.reconcile(10, None, {("YOAO", "a" * 40)})
+    assert controller.events == [("failure", "YOAO", "a" * 40)]
+    controller.events.clear()
+    monkeypatch.setattr(gate, "github", lambda path: {"author_association": "MEMBER"})
+    gate.reconcile(10, None, set())
+    assert controller.record[1]["generation"] == 1
+    assert [event[0] for event in controller.events] == ["in_progress"] * 4 + ["start"]
+
+
+def test_lock_marker_is_not_a_second_group_or_an_ordinary_pr(monkeypatch):
+    monkeypatch.setattr(gate, "open_records", lambda repo: [])
+    rows = [pull(88, "Plugin-SDK", "a", "<!-- sdk-rollout-root:10 -->")]
+    monkeypatch.setattr(
+        store, "pages", lambda endpoint: rows if "Plugin-SDK" in endpoint else []
+    )
+    assert gate.discover({}) == ({}, set(), set(), {("Plugin-SDK", "a" * 40)})
 
 
 def test_ordinary_pr_never_triggers_candidates_and_malformed_or_fork_is_not_success(

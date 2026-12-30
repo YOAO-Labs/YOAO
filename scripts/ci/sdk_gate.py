@@ -11,9 +11,12 @@ import os
 import re
 import subprocess
 import sys
+from zipfile import BadZipFile
+import zlib
 
 import yaml
 
+import sdk_delivery as delivery
 import sdk_gate_state as store
 from sdk_evidence import MissingEvidence, inspect_run
 from sdk_integration import (
@@ -28,6 +31,11 @@ from sdk_native import assess
 from sdk_registry import Missing, github
 
 FAILURES = (
+    AttributeError,
+    BadZipFile,
+    EOFError,
+    IndexError,
+    zlib.error,
     KeyError,
     TypeError,
     ValueError,
@@ -162,6 +170,7 @@ def registration(old, inputs, history, *, renew=False):
         "run": None,
         "attempt": None,
         "invalid": False,
+        **({"delivery": old["delivery"]} if old and old.get("delivery") else {}),
     }
 
 
@@ -188,12 +197,88 @@ def refresh(comment, old, state, targets):
     comment = store.save(comment, state)
     if old:
         store.cancel(old["run"])
+        delivery.stop(old)
     run = store.dispatch(state["inputs"])
     store.save(comment, {**state, "run": run, "attempt": 1})
 
 
+def public_checks(comment, state, targets, key, report):
+    inputs = state["inputs"]
+    root = inputs["root"]
+    current = delivery.plan(state)
+    targets.update(current["opened"].items())
+    previous = state.get("regression")
+    verified = None
+    binding = digest(current)
+    if previous and previous["binding"] == binding:
+        try:
+            run = store.run_info(previous["run"], store.REGRESSION)
+            if run["run_attempt"] != previous["attempt"]:
+                publish(
+                    targets,
+                    key,
+                    "in_progress",
+                    "Rechecking the registered public regression.",
+                )
+            verified = delivery.regression(state, current, run)
+        except (Missing, MissingEvidence):
+            pass
+    if not verified:
+        publish(
+            targets,
+            key,
+            "in_progress",
+            "Waiting for a fresh regression with published SDKs.",
+        )
+        delivery.stop(state)
+        run = store.dispatch_regression(current["request"])
+        record = {"binding": binding, "run": run, "attempt": 1}
+        store.save(comment, {**state, "regression": record})
+        return
+    record, status = verified
+    link = f"[Official SDK regression](https://github.com/{store.ROOT}/actions/runs/{record['run']}/attempts/{record['attempt']})"
+    key = f"{key}:public:{record['run']}:{record['attempt']}"
+    if status != "success":
+        publish(
+            targets,
+            key,
+            status,
+            f"{link}: both the public regression and native checks are required.",
+        )
+        if record != state["regression"]:
+            store.save(comment, {**state, "regression": record})
+        return
+    decisions = delivery.verdicts(state, current, report)
+    updated = {**state, "regression": record}
+    delivery.require_fresh(updated, current)
+    if live(root, inputs) != (inputs, state["history"]):
+        raise ValueError("Source group moved during public regression")
+    if store.records(root).get(root) != (comment, state):
+        raise ValueError("Superseded public regression")
+    if not decisions:
+        updated["completed"] = {
+            "inputs": digest(inputs),
+            "baselines": delivery.baselines(inputs),
+            "request": digest(current["request"]),
+            "evidence": digest(record["evidence"]),
+        }
+    if updated != state:
+        store.save(comment, updated)
+    for (repo, sha), blockers in decisions.items():
+        message = (
+            "; ".join(blockers)
+            if blockers
+            else "Published SDKs, native checks and reviews passed."
+        )
+        store.check(
+            repo, sha, key, "failure" if blockers else "success", f"{link}: {message}"
+        )
+
+
 def reconcile(root, record, targets, conflict=False):
     comment, old = record or (None, None)
+    if old and old.get("completed"):
+        return
     try:
         if conflict:
             raise ValueError("Conflicting SDK group membership")
@@ -215,6 +300,7 @@ def reconcile(root, record, targets, conflict=False):
         if old and not old["invalid"]:
             store.save(comment, {**old, "invalid": True})
             store.cancel(old["run"])
+            delivery.stop(old)
         raise
 
     run_id = state["run"]
@@ -248,8 +334,9 @@ def reconcile(root, record, targets, conflict=False):
         report = evaluate(inputs, history, run_id, attempt)
     except MissingEvidence:
         if store.records(root).get(root) == (comment, state):
+            delivery.stop(state)
             refresh(
-                comment, None, registration(old, inputs, history, renew=True), targets
+                comment, None, registration(state, inputs, history, renew=True), targets
             )
         return
     except FAILURES:
@@ -262,6 +349,18 @@ def reconcile(root, record, targets, conflict=False):
         raise
     if store.records(root).get(root) != (comment, state):
         raise ValueError("Superseded gate generation")
+    if state.get("delivery"):
+        try:
+            public_checks(comment, state, targets, key, report)
+        except FAILURES:
+            publish(
+                targets,
+                key,
+                "failure",
+                f"YOAO#{root}: public lock or regression evidence is no longer valid.",
+            )
+            raise
+        return
     for (repo, _), sha in actual.items():
         blockers = report["blockers"][repo]
         message = (
@@ -275,14 +374,16 @@ def reconcile(root, record, targets, conflict=False):
 
 
 def discover(index):
-    roots = set(index)
+    retired = {root for root, (_, state) in index.items() if state.get("completed")}
+    roots = index.keys() - retired
     claims = defaultdict(set)
     names = defaultdict(set)
     heads = {}
     declared = set()
-    for root, (_, old) in index.items():
+    for root in roots:
+        old = index[root][1]
         names[old["inputs"]["declaration"]["id"]].add(root)
-        for member in members(old["inputs"]):
+        for member in members(old["inputs"]) | delivery.registered_updates(old):
             claims[member].add(root)
     for repo in BRANCHES:
         pulls = list(
@@ -301,6 +402,10 @@ def discover(index):
         )
         for number, body in listings:
             member = (repo, number)
+            if repo == "YOAO" and number in retired:
+                continue
+            if "<!-- sdk-rollout-root:" in (body or ""):
+                declared.add(member)
             try:
                 marker = declaration(body)
                 if marker is None and not re.search(
@@ -332,7 +437,8 @@ def discover(index):
             by_sha[target].update(owners)
             for root in owners:
                 targets[root].add(target)
-    for root, (_, old) in index.items():
+    for root in index.keys() - retired:
+        old = index[root][1]
         for (repo, _), sha in members(old["inputs"]).items():
             targets[root].add((repo, sha))
             by_sha[repo, sha].add(root)
@@ -346,6 +452,28 @@ def discover(index):
         if not by_sha[target]:
             (orphan if member in declared else ordinary).add(target)
     return targets, conflicts, ordinary - orphan, orphan
+
+
+def accept_rollout(record, run):
+    comment, old = record
+    proof = delivery.receive(old, run)
+    if not proof:
+        return record
+    current = {**old, "delivery": proof}
+    current.pop("regression", None)
+    root = old["inputs"]["root"]
+    affected = members(old["inputs"]) | delivery.registered_updates(current)
+    publish(
+        {(repo, sha) for (repo, _), sha in affected.items()},
+        f"{root}:rollout:{proof['run']}",
+        "in_progress",
+        f"YOAO#{root}: verifying approved dependency updates.",
+    )
+    if store.records(root).get(root) != record:
+        raise ValueError("Superseded rollout approval")
+    delivery.stop(old)
+    store.save(comment, current)
+    return comment, current
 
 
 def reconcile_all():
@@ -367,12 +495,21 @@ def reconcile_all():
     ):
         raise ValueError("Only protected YOAO/dev can reconcile SDK groups")
     index = store.records()
+    rejected = {}
     try:
+        for root, run in delivery.latest(index).items():
+            try:
+                index[root] = accept_rollout(index[root], run)
+            except FAILURES as exc:
+                rejected[root] = exc
         groups, conflicts, ordinary, orphan = discover(index)
     except FAILURES:
         for root, (_, state) in index.items():
+            if state.get("completed"):
+                continue
+            affected = members(state["inputs"]) | delivery.registered_updates(state)
             publish(
-                {(repo, sha) for (repo, _), sha in members(state["inputs"]).items()},
+                {(repo, sha) for (repo, _), sha in affected.items()},
                 f"{root}:unknown",
                 "failure",
                 "SDK group discovery incomplete.",
@@ -381,6 +518,14 @@ def reconcile_all():
     errors = []
     for root, targets in sorted(groups.items()):
         try:
+            if root in rejected:
+                publish(
+                    targets,
+                    f"{root}:rollout",
+                    "failure",
+                    "Cannot verify approved rollout receipt.",
+                )
+                raise rejected[root]
             reconcile(root, index.get(root), targets, root in conflicts)
         except FAILURES as exc:
             errors.append(f"YOAO#{root}: {exc}")

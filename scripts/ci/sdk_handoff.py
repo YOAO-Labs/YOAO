@@ -9,6 +9,7 @@ import re
 import sdk_gate as gate
 import sdk_gate_state as store
 from sdk_integration import BRANCHES, commit_sha, digest
+from sdk_native import verify_merged_reviews
 from sdk_registry import github, package_trees, releases
 
 
@@ -139,6 +140,7 @@ def _snapshot(root, state, app):
     production = _production(root, state)
     if gate.live(root, inputs) != (inputs, history):
         raise ValueError("SDK registration no longer matches live sources")
+    verify_merged_reviews(inputs["repositories"])
     report = gate.evaluate(inputs, history, run, attempt)
     waiting = {f"Waiting for public locks: {name}" for name in inputs["versions"]}
     if (

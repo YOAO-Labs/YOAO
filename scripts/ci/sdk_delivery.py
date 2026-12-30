@@ -1,0 +1,253 @@
+"""Connect approved rollout attempts to the registered group and official-only regression."""
+
+import re
+
+from sdk_evidence import _artifacts, _id, _read, _require, _verify_actions
+import sdk_gate_state as store
+import sdk_lock_proof
+import sdk_native
+from sdk_registry import github
+from sdk_regression import inspect_regression
+
+ROLLOUT = ".github/workflows/sdk-rollout.yml"
+STEPS = {
+    "Check SDK pair": {"Validate requested snapshots"},
+    "Freeze SDK handoff": {"Bind approved sources to production defaults"},
+    "Verify SDK releases": {"Resolve public distributions in dependency order"},
+    "Resolve public locks": {"Collect approved lock changes"},
+    "Propose updates": {
+        "Revalidate after approval",
+        "Propose verified updates without merging",
+        "Seal rollout receipt",
+    },
+}
+
+
+def latest(index):
+    roots = {
+        root
+        for root, (_, state) in index.items()
+        if state["run"] and not state["invalid"] and not state.get("completed")
+    }
+    found = {}
+    if not roots:
+        return found
+    path = f"{store.ROOT}/actions/workflows/sdk-rollout.yml/runs?event=workflow_dispatch&branch=dev&status=success&per_page=100"
+    page = 1
+    while True:
+        response = github(f"{path}&page={page}")
+        runs = response["workflow_runs"]
+        for run in runs:
+            match = re.fullmatch(
+                r"SDK (publish|refresh) for ([1-9][0-9]*)", run["display_title"]
+            )
+            if not match or (root := int(match[2])) not in roots:
+                continue
+            previous = index[root][1].get("delivery")
+            if not previous or (_id(run["id"]), _id(run["run_attempt"])) > (
+                previous["run"],
+                previous["attempt"],
+            ):
+                found[root] = run
+            roots.remove(root)
+        if not roots or len(runs) < 100:
+            return found
+        page += 1
+
+
+def receive(state, run):
+    inputs = state["inputs"]
+    root = inputs["root"]
+    attempt = _id(run["run_attempt"])
+    _require(
+        run,
+        id=_id(run["id"]),
+        path=ROLLOUT,
+        event="workflow_dispatch",
+        head_branch="dev",
+        status="completed",
+        conclusion="success",
+    )
+    for key in ("repository", "head_repository"):
+        _require(run[key], full_name=store.ROOT, id=_id(run["repository"]["id"]))
+    if run["head_sha"] != inputs["coordinator_sha"]:
+        return None
+    _verify_actions(
+        run, attempt, inputs["coordinator_sha"], workflow_path=ROLLOUT, required=STEPS
+    )
+    name = f"sdk-delivery-{attempt}"
+    artifact = _artifacts(run, attempt, wanted={name})[name]
+    receipt = _read(artifact, "sdk-delivery.json")
+    handoff = receipt["handoff"]
+    if any(
+        handoff[field] != state[field] for field in ("generation", "run", "attempt")
+    ):
+        return None
+    if run["display_title"] != f"SDK {handoff['mode']} for {root}" or handoff[
+        "mode"
+    ] not in {"refresh", "publish"}:
+        raise ValueError("Rollout identity does not match the approved group")
+    candidate = handoff["candidate"]
+    _id(candidate["id"])
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", candidate["digest"]):
+        raise ValueError("Invalid original SDK bundle digest")
+    versions = inputs["versions"]
+    _require(
+        handoff,
+        root=root,
+        inputs=inputs,
+        versions=versions,
+        baselines=baselines(inputs),
+    )
+    hashes = receipt["hashes"]
+    if hashes.keys() != versions.keys() or any(
+        not re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()
+    ):
+        raise ValueError("Invalid official distribution digests")
+    updates = receipt["updates"]
+    next_prs = sdk_lock_proof.members(updates, versions)
+    if old := state.get("delivery"):
+        if hashes != old["hashes"]:
+            raise ValueError(
+                "A refresh cannot replace the approved distribution hashes"
+            )
+        for repo, number in sdk_lock_proof.members(
+            old["updates"], old["versions"]
+        ).items():
+            if next_prs.get(repo) != number:
+                raise ValueError(
+                    f"{repo}: a refresh cannot discard a registered dependency PR"
+                )
+    for repo, update in updates.items():
+        if update["base_sha"] != handoff["baselines"][repo]:
+            raise ValueError(
+                f"{repo}: update was generated against a different baseline"
+            )
+    _require(
+        github(f"{store.ROOT}/actions/runs/{run['id']}"),
+        id=run["id"],
+        run_attempt=attempt,
+        status="completed",
+        conclusion="success",
+    )
+    return {
+        "run": run["id"],
+        "attempt": attempt,
+        "receipt": artifact["digest"],
+        "candidate": handoff["candidate"],
+        "generation": state["generation"],
+        "versions": versions,
+        "hashes": hashes,
+        "updates": updates,
+    }
+
+
+def baselines(inputs):
+    return {repo: rev["base_sha"] for repo, rev in inputs["repositories"].items()}
+
+
+def registered_updates(state):
+    delivery = state.get("delivery")
+    if not delivery:
+        return {}
+    return {
+        (repo, pr): delivery["updates"][repo]["head_sha"]
+        for repo, pr in sdk_lock_proof.members(
+            delivery["updates"], delivery["versions"]
+        ).items()
+    }
+
+
+def plan(state):
+    inputs = state["inputs"]
+    delivery = state["delivery"]
+    if inputs["versions"] != delivery["versions"]:
+        raise ValueError(
+            "SDK version changed after rollout; a new approved handoff is required"
+        )
+    bases = baselines(inputs)
+    locks = sdk_lock_proof.verify(
+        delivery["updates"], inputs["versions"], bases, root=inputs["root"]
+    )
+    opened = {
+        repo: rev["head_sha"]
+        for repo, rev in locks.items()
+        if rev["pr"] and not rev["merge_sha"]
+    }
+    checkouts = {
+        repo: rev["checkout_sha"] for repo, rev in inputs["repositories"].items()
+    }
+    request = {
+        "root": inputs["root"],
+        "generation": state["generation"],
+        "versions": inputs["versions"],
+        "checkouts": {**bases, **opened} if opened else checkouts,
+    }
+    return {
+        "request": request,
+        "locks": locks,
+        "opened": opened,
+        "history": store.history({"repositories": locks}),
+    }
+
+
+def stop(state):
+    if regression := state.get("regression"):
+        store.cancel(regression["run"], store.REGRESSION)
+
+
+def regression(state, current, run):
+    previous = state["regression"]
+    attempt = _id(run["run_attempt"])
+    record = {
+        "run": previous["run"],
+        "attempt": attempt,
+        "binding": previous["binding"],
+    }
+    if run["status"] != "completed":
+        return record, "in_progress"
+    if run["conclusion"] != "success":
+        return record, "failure"
+    evidence = inspect_regression(current["request"], previous["run"], attempt)
+    if evidence["hashes"] != state["delivery"]["hashes"]:
+        raise ValueError("Official distribution hashes changed after rollout")
+    return {**record, "evidence": evidence}, "success"
+
+
+def require_fresh(state, current):
+    if current != plan(state):
+        raise ValueError("Lock revision changed while verifying public dependencies")
+    for proof, workflow in (
+        (state["regression"], store.REGRESSION),
+        (state, store.WORKFLOW),
+    ):
+        _require(
+            store.run_info(proof["run"], workflow),
+            status="completed",
+            conclusion="success",
+            run_attempt=proof["attempt"],
+        )
+
+
+def verdicts(state, current, report):
+    native = [
+        f"{repo}: {reason}"
+        for repo, reasons in report["native"].items()
+        for reason in reasons
+    ]
+    sdk_native.verify_merged_reviews(state["inputs"]["repositories"])
+    native.extend(sdk_native.verify_updates(current["locks"]))
+    waiting = current["opened"]
+    results = {(repo, sha): native for repo, sha in waiting.items()}
+    for repo, reasons in report["blockers"].items():
+        sha = state["inputs"]["repositories"][repo]["head_sha"]
+        results[repo, sha] = (
+            [*native, "Waiting for the approved lock PRs to merge"]
+            if waiting
+            else [*native, *reasons]
+        )
+    if not results:
+        if native:
+            raise ValueError("; ".join(native))
+        sdk_native.verify_defaults(state["inputs"])
+    return results

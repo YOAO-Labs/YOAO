@@ -236,8 +236,6 @@ def release_checksums(release: Release, metadata: dict) -> dict[str, str]:
 
 def pypi_wheel(release: Release, sums: dict[str, str]) -> bytes:
     metadata = json.loads(download(release.pypi))
-    info = metadata["info"]
-    wheels = [item for item in metadata["urls"] if item["filename"] == release.wheel]
     expected_files = {
         name: checksum
         for name, checksum in sums.items()
@@ -250,6 +248,16 @@ def pypi_wheel(release: Release, sums: dict[str, str]) -> bytes:
     }
     if published != expected_files or len(published) != len(metadata["urls"]):
         raise RuntimeError(f"Incomplete or conflicting PyPI release: {release.tag}")
+    return pinned_wheel(release, sums[release.wheel], metadata)
+
+
+def pinned_wheel(
+    release: Release, expected: str, metadata: dict | None = None
+) -> bytes:
+    if metadata is None:
+        metadata = json.loads(download(release.pypi))
+    info = metadata["info"]
+    wheels = [item for item in metadata["urls"] if item["filename"] == release.wheel]
     if (
         info["name"] != release.package
         or info["version"] != release.version
@@ -257,6 +265,7 @@ def pypi_wheel(release: Release, sums: dict[str, str]) -> bytes:
         or len(wheels) != 1
         or wheels[0]["packagetype"] != "bdist_wheel"
         or wheels[0]["yanked"] is not False
+        or wheels[0]["digests"]["sha256"] != expected
     ):
         raise RuntimeError(f"Missing, mismatched or yanked PyPI wheel: {release.wheel}")
     url = wheels[0]["url"]
@@ -265,7 +274,6 @@ def pypi_wheel(release: Release, sums: dict[str, str]) -> bytes:
         url,
     ):
         raise RuntimeError(f"Untrusted PyPI URL for {release.wheel}")
-    expected = sums[release.wheel]
     content = download(url)
     if hashlib.sha256(content).hexdigest() != expected:
         raise RuntimeError(f"Wheel failed SHA256SUMS verification: {release.wheel}")

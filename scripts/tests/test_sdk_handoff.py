@@ -110,6 +110,7 @@ def group(monkeypatch):
     monkeypatch.setattr(store, "run_info", lambda run: group.latest)
     monkeypatch.setattr(gate, "inspect_run", group.evidence)
     monkeypatch.setattr(gate, "assess", lambda inputs: group.native)
+    monkeypatch.setattr(handoff, "verify_merged_reviews", lambda revisions: None)
     group.register()
     return group
 
@@ -171,7 +172,7 @@ def test_provider_must_land_even_if_its_head_matches_the_baseline(group, repo):
     [
         {"invalid": True},
         {"completed": {"run": 900}},
-        {"delivery": {"run": 900}},
+        {"delivery": {"run": 900, "attempt": 1, "updates": {}}},
         {"attempt": None},
         {"run": None},
         {"generation": 0},
@@ -184,7 +185,7 @@ def test_refuses_inactive_unregistered_or_already_delivered_publish(group, field
 
 
 def test_refresh_can_recover_delivered_but_incomplete_group(group, monkeypatch):
-    group.register(delivery={"run": 900})
+    group.register(delivery={"run": 900, "attempt": 1, "updates": {}})
     monkeypatch.setenv("MODE", "refresh")
     frozen = handoff.freeze(10)
     assert frozen["mode"] == "refresh"

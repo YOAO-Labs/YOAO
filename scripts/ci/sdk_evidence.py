@@ -65,9 +65,9 @@ def _require(record, **expected):
             raise ValueError(f"Unexpected SDK evidence {key}")
 
 
-def _verify_actions(run, attempt, sha):
-    workflow = github(f"{REPO}/actions/workflows/sdk-integration.yml")
-    _require(workflow, id=_id(run["workflow_id"]), path=WORKFLOW, state="active")
+def _verify_actions(run, attempt, sha, *, workflow_path=WORKFLOW, required=None):
+    workflow = github(f"{REPO}/actions/workflows/{Path(workflow_path).name}")
+    _require(workflow, id=_id(run["workflow_id"]), path=workflow_path, state="active")
     suite_id = _id(run["check_suite_id"])
     suite = github(f"{REPO}/check-suites/{suite_id}")
     _require(suite["app"], id=15368, slug="github-actions")
@@ -77,22 +77,30 @@ def _verify_actions(run, attempt, sha):
     )
     _require(suite, id=suite_id, **success)
 
-    required = {
-        "Verify SDK snapshot": {
-            "Validate registration",
-            "Check frozen heads and revalidate inputs",
-        },
-        "Build SDK bundle": {"Build and seal distributions"},
-        "Verify SDK receipts": {
-            "Require all matching candidate receipts",
-            "Reject stale results",
-        },
-        "Compare SDK tracks": {"Require both tracks on the same attempt"},
-        **{f"Candidate {s['id']}": {"Check installed candidates"} for s in CANDIDATE},
-        **{
-            f"Released {s['id']}": {"Test committed SDK dependencies"} for s in RELEASED
-        },
-    }
+    required = (
+        {name: set(steps) for name, steps in required.items()}
+        if required is not None
+        else {
+            "Verify SDK snapshot": {
+                "Validate registration",
+                "Check frozen heads and revalidate inputs",
+            },
+            "Build SDK bundle": {"Build and seal distributions"},
+            "Verify SDK receipts": {
+                "Require all matching candidate receipts",
+                "Reject stale results",
+            },
+            "Compare SDK tracks": {"Require both tracks on the same attempt"},
+            **{
+                f"Candidate {s['id']}": {"Check installed candidates"}
+                for s in CANDIDATE
+            },
+            **{
+                f"Released {s['id']}": {"Test committed SDK dependencies"}
+                for s in RELEASED
+            },
+        }
+    )
     jobs = github(
         f"{REPO}/actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100"
     )
@@ -115,13 +123,15 @@ def _verify_actions(run, attempt, sha):
         raise ValueError("Incomplete SDK jobs")
 
 
-def _artifacts(run, attempt):
-    wanted = {
-        f"sdk-integration-{attempt}",
-        f"sdk-bundle-{attempt}",
-        f"sdk-results-{attempt}",
-        *(f"sdk-released-{attempt}-{s['id']}" for s in RELEASED),
-    }
+def _artifacts(run, attempt, *, wanted=None):
+    integration = wanted is None
+    if integration:
+        wanted = {
+            f"sdk-integration-{attempt}",
+            f"sdk-bundle-{attempt}",
+            f"sdk-results-{attempt}",
+            *(f"sdk-released-{attempt}-{s['id']}" for s in RELEASED),
+        }
     found = {}
     ids = set()
     url = f"{REPO}/actions/runs/{run['id']}/artifacts?per_page=100"
@@ -143,7 +153,7 @@ def _artifacts(run, attempt):
                 raise ValueError("Duplicate SDK artifact")
             ids.add(artifact["id"])
             if name not in wanted:
-                if name.startswith(f"sdk-released-{attempt}-"):
+                if integration and name.startswith(f"sdk-released-{attempt}-"):
                     raise ValueError("Unexpected Released SDK suite")
                 continue
             _require(

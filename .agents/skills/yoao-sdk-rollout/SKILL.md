@@ -44,7 +44,9 @@ Both modes read versions from the current sources, require `dev`, and can open P
 - `publish`: publish missing releases in dependency order, first `yoao-sdk` on PyPI, then `yoao-plugin-sdk` on PyPI and `@yoao/plugin-sdk` on npm. **Both** missing releases can be dispatched. For a one-SDK upgrade, verify the other release already exists before proceeding.
 - `refresh`: verify existing releases and regenerate downstream updates without publishing. Use this after a successful release if only the consumer updates need work.
 
-For a reused version, [the registry check](../../../scripts/ci/sdk_registry.py) accepts the tagged commit or a descendant with unchanged package trees. A downstream lock change under `packages/python-sdk` counts as a tree change. In that case, supply the original tag's full commit SHA in `released_sdk_sha` or `released_plugin_sha` for the reused package only. Resolve `sdk-vX.Y.Z` in YOAO or `vX.Y.Z` in Plugin-SDK to a commit, not a tag object. Never mask unreleased SDK changes with an old SHA. A new release must use the current default-branch head.
+For an active signed group, wait for reviewed provider merges, their push checks and a new successful default-branch integration. Supply `-f root="$ROOT"` with the approved mode on `dev` and **no SHA inputs**. Compare `sdk-handoff-<attempt>` with the registration: exact generation, attempt, candidate digest, production defaults, package trees and open consumers. Consumer heads are not publication inputs. Verify the [read-only App configuration](../../../DEV.md#关联发布与正式回归) before approval. Never transfer the gate signing key to production. Revalidate after each approval; return to integration on drift.
+
+For reused versions, [the registry check](../../../scripts/ci/sdk_registry.py) requires the original tag or a descendant with identical sources. Only the platform's plugin test pin and corresponding lock can differ inside the package. Only standalone releases may specify the original tag commit in `released_sdk_sha` or `released_plugin_sha`; never use an old SHA to hide a source change. Standalone example:
 
 ```sh
 gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode="${MODE:?choose publish or refresh}" \
@@ -68,8 +70,14 @@ Watch each PR's current head with `gh pr checks --watch`. Inspect failed steps w
 
 When authorized, merge prerequisite fixes first, then YOAO, Plugin-SDK and YOAO-Plugins, skipping unchanged repositories. Recheck the destination, current head, reviews and CI before each squash. Use `gh pr merge` with `--match-head-commit` and confirm `MERGED` and the merge commit on the intended branch before advancing. Wait for same-branch push CI before the next merge to avoid cancellation. Verify final push checks and installed pins. Report release links, reused versions, PRs, merge SHAs and any unverified steps.
 
+## Complete a registered group
+
+Follow the original signed registration through `sdk-delivery-<attempt>` and [SDK regression](../../../.github/workflows/sdk-regression.yml). Check the three official digests, update PR identities and file hashes. An `already_current` result still needs live verification. Do not give lock PRs another integration declaration. Check their reviews, native CI and regression together before authorized merges. Then check the remaining consumer heads with the released dependencies. A closed, unmerged PR is a blocker.
+
+After all merges, require fresh push checks and a separate public-only regression of all four current defaults. Only `completed` in the signed index stops candidate scheduling. Keep the root, exact attempts and evidence links. Do not reopen a completed group for a new upgrade.
+
 ## Resume safely
 
-- If PyPI release metadata is visible before `uv` sees the wheels, let the bounded index check finish. Retry only failed jobs for the same inputs. If a default branch advanced, use `refresh` against the new heads once both releases exist.
+- If PyPI metadata is visible before `uv` sees the wheels, let the bounded index check finish. For a failed integration or regression, rerun all jobs of that validation only. When the distributions are complete but lock preparation failed, use `refresh` against the verified heads with the original root. Never use partial attempts as evidence.
 - If a tag, release asset or registry file conflicts or only part of a release exists, stop. Compare the original publisher run, commit and hashes. Recover only missing artifacts through the owning publisher before `refresh`. Never move a tag, replace published bytes or republish an existing version.
 - If the generated branch differs, inspect its PR before proceeding. Identical updates can reuse the branch. Never force-push over a different tree or base.

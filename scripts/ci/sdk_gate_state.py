@@ -8,11 +8,12 @@ import re
 import subprocess
 
 from sdk_integration import BRANCHES, commit_sha, digest
-from sdk_registry import github
+from sdk_registry import Missing, github
 
 ROOT = "YOAO-Labs/YOAO"
 CHECK = "SDK integration"
 WORKFLOW = "sdk-integration.yml"
+REGRESSION = "sdk-regression.yml"
 MARKER = "<!-- sdk-gate:v1:"
 
 
@@ -76,8 +77,26 @@ def encode(state):
         for repo, rev in state["inputs"]["repositories"].items()
         if rev["pr"]
     )
+    if delivery := state.get("delivery"):
+        refs += "".join(
+            f" · [{repo}#{update['pr']}]({update['url']})"
+            for repo, update in delivery["updates"].items()
+            if update["pr"]
+        )
+    for name in ("delivery", "regression"):
+        if record := state.get(name):
+            number = record["run"]
+            link += f" · [{name} {number}/{record['attempt']}](https://github.com/{ROOT}/actions/runs/{number})"
+    if state.get("completed"):
+        status = "completed"
+    elif state["invalid"]:
+        status = "blocked"
+    elif state.get("delivery"):
+        status = "verifying public dependencies"
+    else:
+        status = "active"
     return (
-        f"**{CHECK}** · generation {state['generation']} · {link}\n\n"
+        f"**{CHECK}** · {status} · generation {state['generation']} · {link}\n\n"
         f"{refs} · `{digest(state['inputs'])}`\n\n{MARKER}{sign(data)}:{data.decode()} -->"
     )
 
@@ -149,17 +168,26 @@ def history(inputs):
 
 def dispatch(inputs):
     frozen = {"inputs": inputs, "integration_digest": digest(inputs)}
+    return _dispatch(
+        WORKFLOW,
+        {
+            "root": str(inputs["root"]),
+            "registration": "gate:" + json.dumps(frozen, separators=(",", ":")),
+        },
+    )
+
+
+def dispatch_regression(request):
+    return _dispatch(
+        REGRESSION, {"request": json.dumps(request, separators=(",", ":"))}
+    )
+
+
+def _dispatch(workflow, inputs):
     response = write(
         "SDK_DISPATCH_TOKEN",
-        f"{ROOT}/actions/workflows/{WORKFLOW}/dispatches",
-        {
-            "ref": "dev",
-            "return_run_details": True,
-            "inputs": {
-                "root": str(inputs["root"]),
-                "registration": "gate:" + json.dumps(frozen, separators=(",", ":")),
-            },
-        },
+        f"{ROOT}/actions/workflows/{workflow}/dispatches",
+        {"ref": "dev", "return_run_details": True, "inputs": inputs},
     )
     run_id = response["workflow_run_id"]
     if type(run_id) is not int or run_id < 1:
@@ -167,13 +195,15 @@ def dispatch(inputs):
     return run_id
 
 
-def run_info(run_id):
+def run_info(run_id, workflow=WORKFLOW):
+    if workflow not in (WORKFLOW, REGRESSION):
+        raise ValueError("Only SDK validation workflows can be tracked")
     run = github(f"{ROOT}/actions/runs/{run_id}")
     if (
         run["id"] != run_id
         or run["repository"]["full_name"] != ROOT
         or run["head_repository"]["full_name"] != ROOT
-        or run["path"] != f".github/workflows/{WORKFLOW}"
+        or run["path"] != f".github/workflows/{workflow}"
         or run["head_branch"] != "dev"
         or run["event"] != "workflow_dispatch"
     ):
@@ -181,8 +211,14 @@ def run_info(run_id):
     return run
 
 
-def cancel(run_id):
-    if run_id and run_info(run_id)["status"] != "completed":
+def cancel(run_id, workflow=WORKFLOW):
+    if not run_id:
+        return
+    try:
+        current = run_info(run_id, workflow)
+    except Missing:
+        return
+    if current["status"] != "completed":
         write("SDK_DISPATCH_TOKEN", f"{ROOT}/actions/runs/{run_id}/cancel", {})
 
 

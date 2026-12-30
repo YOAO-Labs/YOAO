@@ -514,6 +514,26 @@ def test_platform_reuse_allows_only_lock_pin_drift_on_tag_descendants(
     assert not services.writes
 
 
+def test_public_worker_fetches_only_the_pinned_wheel_of_a_complete_release(services):
+    release, _ = sdk_registry.releases(
+        {"yoao-sdk": "1.2.3", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
+        {"YOAO": SDK_SHA, "Plugin-SDK": PLUGIN_SHA},
+    )
+    name = "yoao_sdk-1.2.3.tar.gz"
+    services.data[SDK_PYPI]["urls"].append(
+        {
+            "filename": name,
+            "packagetype": "sdist",
+            "yanked": False,
+            "digests": {"sha256": hashlib.sha256(b"sdist").hexdigest()},
+        }
+    )
+    expected = hashlib.sha256(b"sdk").hexdigest()
+    assert sdk_registry.pinned_wheel(release, expected) == b"sdk"
+    with pytest.raises(RuntimeError, match="mismatched"):
+        sdk_registry.pinned_wheel(release, "0" * 64)
+
+
 @pytest.mark.parametrize("change", ["missing", "conflict", "yanked"])
 def test_incomplete_sdist_requires_owner_recovery_without_redispatch(services, change):
     name = "yoao_sdk-1.2.3.tar.gz"

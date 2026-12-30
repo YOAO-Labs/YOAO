@@ -49,7 +49,7 @@ query($repo: String!, $number: Int!) {
   repository(owner: "YOAO-Labs", name: $repo) {
     nameWithOwner
     pullRequest(number: $number) {
-      number state isDraft mergeable reviewDecision author { login }
+      number state isDraft mergeable reviewDecision mergedAt author { login }
       headRefName headRefOid headRepository { nameWithOwner } baseRefName baseRefOid
       baseRef {
         target { oid }
@@ -169,6 +169,8 @@ def _reviews(repo, pr):
     for review in sorted(
         _nodes(pr, "reviews"), key=lambda r: (r["submittedAt"], r["databaseId"])
     ):
+        if pr.get("mergedAt") and review["submittedAt"] > pr["mergedAt"]:
+            continue
         if review["state"] not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
             raise ValueError("Unknown review state")
         latest[review["author"]["login"].casefold()] = review
@@ -391,15 +393,60 @@ def _member(repo, rev):
             _reviews(repo, pr)
         except ValueError as exc:
             blockers.append(str(exc))
+    return blockers + _workflows(
+        repo, rev, branch, sha, merge["oid"] if event == "pull_request" else None
+    )
+
+
+def _workflows(repo, rev, branch, sha, merge=None):
+    full = f"YOAO-Labs/{repo}"
+    event = "pull_request" if merge else "push"
+    blockers = []
     for workflow, jobs in WORKFLOWS[repo].items():
         try:
             run = _run(full, workflow, event, branch, sha, rev)
             _jobs(full, run, jobs)
             if event == "pull_request":
-                _proof(full, run, jobs, number, merge["oid"])
+                _proof(full, run, jobs, rev["pr"], merge)
         except ValueError as exc:
             blockers.append(f"{workflow}: {exc}")
     return blockers
+
+
+def verify_merged_reviews(revisions):
+    for repo, rev in revisions.items():
+        if not rev["merge_sha"]:
+            continue
+        pr = _pull_request(repo, rev["pr"])
+        if (
+            pr["number"] != rev["pr"]
+            or pr["state"] != "MERGED"
+            or not pr["mergedAt"]
+            or pr["headRefOid"] != rev["head_sha"]
+            or pr["baseRefName"] != rev["base_ref"]
+        ):
+            raise ValueError(f"{repo}: merged review identity changed")
+        _reviews(repo, pr)
+
+
+def verify_updates(revisions):
+    verify_merged_reviews(revisions)
+    return [
+        f"{repo}: {reason}"
+        for repo, rev in revisions.items()
+        if rev["pr"]
+        for reason in _member(repo, rev)
+    ]
+
+
+def verify_defaults(inputs):
+    for repo, branch in BRANCHES.items():
+        rev = inputs["repositories"][repo]
+        if rev["pr"] and not rev["merge_sha"]:
+            raise ValueError(f"{repo}: source PR is still open")
+        blockers = _workflows(repo, rev, branch, rev["base_sha"])
+        if blockers:
+            raise ValueError(f"{repo}/{branch}: " + "; ".join(blockers))
 
 
 def assess(inputs) -> dict[str, list[str]]:

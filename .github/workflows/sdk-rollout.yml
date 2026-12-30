@@ -1,4 +1,5 @@
 name: SDK rollout
+run-name: SDK ${{ inputs.mode }} for ${{ inputs.root || 'standalone' }}
 
 on:
   workflow_dispatch:
@@ -9,6 +10,9 @@ on:
         options: [preview, publish, refresh]
         default: preview
         required: true
+      root:
+        description: Registered YOAO group number for an approved publish or refresh
+        type: string
       plugin_sha:
         description: Preview only, paired Plugin-SDK commit (default main)
         type: string
@@ -43,6 +47,7 @@ jobs:
       - name: Validate requested snapshots
         env:
           MODE: ${{ inputs.mode }}
+          ROOT: ${{ inputs.root }}
           PLUGIN: ${{ inputs.plugin_sha }}
           PLUGINS: ${{ inputs.plugins_sha }}
           RELEASED_SDK: ${{ inputs.released_sdk_sha }}
@@ -52,6 +57,9 @@ jobs:
           for sha in "$PLUGIN" "$PLUGINS" "$RELEASED_SDK" "$RELEASED_PLUGIN"; do
             [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full commit SHA'; exit 1; }
           done
+          if [[ -n "$ROOT" ]]; then
+            [[ "$ROOT" =~ ^[1-9][0-9]*$ && "$MODE" != preview && -z "$RELEASED_SDK$RELEASED_PLUGIN" ]]
+          fi
           if [[ "$MODE" != preview ]]; then
             [[ "$GITHUB_REF" == refs/heads/dev && "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO && -z "$PLUGIN$PLUGINS" ]] || {
               echo 'Publish and refresh require YOAO dev and default downstream branches'; exit 1;
@@ -75,10 +83,76 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  freeze:
+    name: Freeze SDK handoff
+    needs: preview
+    if: >-
+      inputs.root != '' && vars.SDK_GATE_ENABLED == 'true' &&
+      github.repository == 'YOAO-Labs/YOAO' && github.ref == 'refs/heads/dev' && github.ref_protected
+    runs-on: ubuntu-latest
+    environment: sdk-gate
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.frozen.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - uses: actions/create-github-app-token@v2
+        id: facts
+        with:
+          app-id: ${{ vars.SDK_GATE_APP_ID }}
+          private-key: ${{ secrets.SDK_GATE_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          permission-contents: read
+          permission-actions: read
+          permission-checks: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-administration: read
+      - name: Bind approved sources to production defaults
+        env:
+          GH_TOKEN: ${{ steps.facts.outputs.token }}
+          SDK_GATE_APP_ID: ${{ vars.SDK_GATE_APP_ID }}
+          SDK_GATE_STATE_KEY: ${{ secrets.SDK_GATE_STATE_KEY }}
+          ROOT: ${{ inputs.root }}
+          MODE: ${{ inputs.mode }}
+          SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
+          PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
+          PLUGIN_SHA: ${{ needs.preview.outputs.plugin-sha }}
+          PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
+        run: |
+          uv run --no-project --with PyYAML==6.0.3 --with packaging==25.0 python scripts/ci/sdk_handoff.py \
+            freeze --root "$ROOT" --output "$RUNNER_TEMP/handoff.json"
+      - uses: actions/upload-artifact@v4
+        id: frozen
+        with:
+          name: sdk-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/handoff.json
+          if-no-files-found: error
+
   registry:
     name: Verify SDK releases
-    needs: preview
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'YOAO-Labs/YOAO' && github.ref == 'refs/heads/dev' && (inputs.mode == 'publish' || inputs.mode == 'refresh')
+    needs: [preview, freeze]
+    if: >-
+      !cancelled() && needs.preview.result == 'success' &&
+      (inputs.root == '' || needs.freeze.result == 'success') &&
+      github.event_name == 'workflow_dispatch' && github.repository == 'YOAO-Labs/YOAO' &&
+      github.ref == 'refs/heads/dev' && (inputs.mode == 'publish' || inputs.mode == 'refresh')
+    permissions:
+      actions: read
+      contents: read
+      checks: read
+      issues: read
+      pull-requests: read
+    outputs:
+      wheels: ${{ steps.wheels.outputs.artifact-id }}
+      hashes: ${{ steps.hashes.outputs.artifact-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     environment: sdk-rollout
@@ -89,6 +163,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+        if: inputs.root != ''
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        if: inputs.root != ''
+        with:
+          artifact-ids: ${{ needs.freeze.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved
+      - uses: actions/create-github-app-token@v2
+        id: review
+        if: inputs.root != ''
+        with:
+          app-id: ${{ vars.SDK_ROLLOUT_READER_APP_ID }}
+          private-key: ${{ secrets.SDK_ROLLOUT_READER_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          permission-contents: read
+          permission-actions: read
+          permission-checks: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-administration: read
       - uses: actions/create-github-app-token@v2
         id: dispatch
         with:
@@ -102,6 +201,9 @@ jobs:
       - name: Resolve public distributions in dependency order
         env:
           GH_TOKEN: ${{ steps.dispatch.outputs.token }}
+          GH_READ_TOKEN: ${{ steps.review.outputs.token }}
+          ROOT: ${{ inputs.root }}
+          PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
           MODE: ${{ inputs.mode }}
           SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
           PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
@@ -113,11 +215,24 @@ jobs:
           if [[ "$MODE" == publish ]]; then
             args+=(--publish)
           fi
-          python scripts/ci/sdk_registry.py --sdk-version "$SDK_VERSION" --plugin-version "$PLUGIN_VERSION" \
+          runner=(python)
+          if [[ -n "$ROOT" ]]; then
+            runner=(uv run --no-project --with PyYAML==6.0.3 --with packaging==25.0 python)
+            args+=(--handoff "$RUNNER_TEMP/approved/handoff.json" --receipt "$RUNNER_TEMP/public.json")
+          fi
+          "${runner[@]}" scripts/ci/sdk_registry.py --sdk-version "$SDK_VERSION" --plugin-version "$PLUGIN_VERSION" \
             --sdk-sha "$SDK_SHA" --plugin-sha "$PLUGIN_SHA" --wheels "$RUNNER_TEMP/sdk-wheels" "${args[@]}"
       - uses: actions/upload-artifact@v4
+        if: inputs.root != ''
+        id: hashes
         with:
-          name: sdk-published
+          name: sdk-public-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        id: wheels
+        with:
+          name: sdk-published-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sdk-wheels/*.whl
           if-no-files-found: error
           retention-days: 7
@@ -125,6 +240,9 @@ jobs:
   prepare:
     name: Resolve public locks
     needs: [preview, registry]
+    if: ${{ !cancelled() && needs.registry.result == 'success' }}
+    outputs:
+      updates: ${{ steps.updates.outputs.artifact-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -134,26 +252,44 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: sdk-published
+          artifact-ids: ${{ needs.registry.outputs.wheels }}
+          merge-multiple: true
           path: ${{ runner.temp }}/sdk-wheels
       - uses: ./YOAO/.github/actions/stage-sdk
         with:
           preview: "false"
           plugin-sha: ${{ needs.preview.outputs.plugin-sha }}
           plugins-sha: ${{ needs.preview.outputs.plugins-sha }}
-      - run: python YOAO/scripts/ci/sdk_pr.py --collect . --updates "$RUNNER_TEMP/updates"
+      - name: Collect approved lock changes
+        run: python YOAO/scripts/ci/sdk_pr.py --collect . --updates "$RUNNER_TEMP/updates"
       - uses: actions/upload-artifact@v4
+        id: updates
         with:
-          name: sdk-updates
+          name: sdk-updates-${{ github.run_attempt }}
           path: ${{ runner.temp }}/updates/
           if-no-files-found: error
           retention-days: 7
 
   propose:
     name: Propose updates
-    needs: [preview, prepare]
+    needs: [preview, freeze, registry, prepare]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.registry.result == 'success' }}
+    permissions:
+      actions: read
+      contents: read
+      checks: read
+      issues: read
+      pull-requests: read
+    env:
+      ROOT: ${{ inputs.root }}
+      MODE: ${{ inputs.mode }}
+      SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
+      PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
+      SDK_SHA: ${{ github.sha }}
+      PLUGIN_SHA: ${{ needs.preview.outputs.plugin-sha }}
+      PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment: sdk-rollout
     steps:
       - uses: actions/checkout@v4
@@ -161,8 +297,41 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: sdk-updates
+          artifact-ids: ${{ needs.prepare.outputs.updates }}
+          merge-multiple: true
           path: ${{ runner.temp }}/updates
+      - uses: astral-sh/setup-uv@v6
+        if: inputs.root != ''
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        if: inputs.root != ''
+        with:
+          artifact-ids: ${{ needs.freeze.outputs.artifact }},${{ needs.registry.outputs.hashes }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved
+      - uses: actions/create-github-app-token@v2
+        id: review
+        if: inputs.root != ''
+        with:
+          app-id: ${{ vars.SDK_ROLLOUT_READER_APP_ID }}
+          private-key: ${{ secrets.SDK_ROLLOUT_READER_PRIVATE_KEY }}
+          owner: YOAO-Labs
+          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          permission-contents: read
+          permission-actions: read
+          permission-checks: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-administration: read
+      - name: Revalidate after approval
+        if: inputs.root != ''
+        env:
+          GH_TOKEN: ${{ steps.review.outputs.token }}
+        run: |
+          uv run --no-project --with PyYAML==6.0.3 --with packaging==25.0 python scripts/ci/sdk_handoff.py \
+            verify --input "$RUNNER_TEMP/approved/handoff.json"
       - uses: actions/create-github-app-token@v2
         id: writer
         with:
@@ -175,10 +344,24 @@ jobs:
       - name: Propose verified updates without merging
         env:
           GH_TOKEN: ${{ steps.writer.outputs.token }}
-          SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
-          PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
-          SDK_SHA: ${{ github.sha }}
-          PLUGIN_SHA: ${{ needs.preview.outputs.plugin-sha }}
-          PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
         shell: bash
-        run: python3 scripts/ci/sdk_pr.py --updates "$RUNNER_TEMP/updates" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          args=()
+          if [[ -n "$ROOT" ]]; then args+=(--root "$ROOT"); fi
+          python3 scripts/ci/sdk_pr.py --updates "$RUNNER_TEMP/updates" --receipt "$RUNNER_TEMP/proposals.json" \
+            "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Seal rollout receipt
+        run: |
+          if [[ -z "$ROOT" ]]; then
+            cp "$RUNNER_TEMP/proposals.json" sdk-delivery.json
+          else
+            jq -n --slurpfile handoff "$RUNNER_TEMP/approved/handoff.json" \
+              --slurpfile hashes "$RUNNER_TEMP/approved/public.json" \
+              --slurpfile updates "$RUNNER_TEMP/proposals.json" \
+              '{handoff: $handoff[0], hashes: $hashes[0], updates: $updates[0]}' > sdk-delivery.json
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-delivery-${{ github.run_attempt }}
+          path: sdk-delivery.json
+          if-no-files-found: error
