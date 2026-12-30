@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
+### Added
+
+- 插件开发者可通过 `yoao.contracts.plugin` 校验工作台面板声明、视图和 RPC 输入，并检查插件升级需要重新授权的内容。
+
+### Changed
+
+- 共享契约统一从 `yoao.contracts` 导入。请将 `yoao_inference_contract`、`yoao_protocol_v2` 和 `training_contract` 分别改为 `yoao.contracts.inference`、`yoao.contracts.protocol_v2` 和 `yoao.contracts.training`。
+- 使用推理插件时，请将 `yoao-plugin-sdk` 同步升级到 `0.3.0`。旧版插件 SDK 仍依赖原来的契约导入路径。
+
 ## [0.21.0] - 2026-12-28
 
 ### Added
