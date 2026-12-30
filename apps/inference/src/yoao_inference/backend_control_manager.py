@@ -522,7 +522,7 @@ class BackendControlManager:
             timeout_seconds=effective_timeout_s,
             max_bytes=PLUGIN_UI_MAX_PAYLOAD_BYTES,
             pinned_transport=self._plugin_rpc_transport(
-                is_managed_local=installation.execution_mode in {"container", "uv"}
+                is_managed_local=installation.execution_mode in {"container", "uv_venv"}
             ),
         )
         if is_read_only_method:

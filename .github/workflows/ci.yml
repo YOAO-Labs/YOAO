@@ -694,11 +694,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read SDK test revisions
+        id: candidates
+        run: cat .github/actions/stage-sdk/test-revisions >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         id: plugin-sdk-candidate
         with:
           repository: YOAO-Labs/Plugin-SDK
-          ref: 94f83c8f0c2294b38ec0badcfc849b3d598e769b
+          ref: ${{ steps.candidates.outputs.plugin_sha }}
           path: third-party/Plugin-SDK
           persist-credentials: false
       - name: Explain unavailable Plugin-SDK candidate

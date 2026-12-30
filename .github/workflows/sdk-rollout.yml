@@ -67,12 +67,16 @@ jobs:
         with:
           path: YOAO
           persist-credentials: false
+      - name: Read SDK test revisions
+        id: candidates
+        if: github.event_name == 'pull_request'
+        run: cat YOAO/.github/actions/stage-sdk/test-revisions >> "$GITHUB_OUTPUT"
       - id: check
         uses: ./YOAO/.github/actions/stage-sdk
         with:
           preview: "true"
-          plugin-sha: ${{ inputs.plugin_sha }}
-          plugins-sha: ${{ inputs.plugins_sha }}
+          plugin-sha: ${{ steps.candidates.outputs.plugin_sha || inputs.plugin_sha }}
+          plugins-sha: ${{ steps.candidates.outputs.plugins_sha || inputs.plugins_sha }}
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'preview'
         with:

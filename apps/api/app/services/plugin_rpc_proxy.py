@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 import json
+import logging
 import math
 import time
 from types import SimpleNamespace
@@ -50,6 +51,7 @@ from app.db.models.audit_log import AuditLog
 from app.db.models.dataset import VideoSegment
 from app.db.models.task import Task
 from app.deps import assert_request_scopes
+from app.middleware.request_id import request_id_var
 from app.schemas.plugin_ui import (
     PluginUiMethodSummaryOut,
     PluginUiPanelDiscoveryOut,
@@ -59,7 +61,7 @@ from app.schemas.plugin_ui import (
     PluginUiRpcTimingOut,
 )
 from app.services.assets_media_summary import AssetsTaskMediaSummaryReader
-from app.services.audit import AuditAction, AuditService, audit_origin_from_request
+from app.services.audit import AuditAction, audit_origin_from_request
 from app.services.inference_backend_control import (
     BackendControlOperationError,
     backend_control_service,
@@ -848,7 +850,30 @@ async def invoke_project_plugin_ui_rpc(
         )
 
     api_auth_ms = (time.perf_counter() - t_total_start) * 1000.0
-    origin = audit_origin_from_request(request)
+
+    def record_audit(outcome: str, status_code: int, duration_ms: float) -> None:
+        request_id = request_id_var.get()
+        rpc_audits.enqueue(
+            {
+                "actor_id": actor_id,
+                "actor_role": actor_role,
+                "project_id": project_id,
+                "task_id": task.id,
+                "installation_id": installation_id,
+                "installation_revision": inst.revision,
+                "panel_id": panel.id,
+                "method": clean_method,
+                "duration_ms": duration_ms,
+                "outcome": outcome,
+                "status_code": status_code,
+                "origin": audit_origin_from_request(request),
+                "request_id": request_id
+                if request_id and len(request_id) <= 36
+                else None,
+            }
+        )
+        request.state.audit_recorded = True
+
     t_inf_start = time.perf_counter()
     try:
         rpc_result = await backend_control_service(db).plugin_ui_rpc(
@@ -865,35 +890,16 @@ async def invoke_project_plugin_ui_rpc(
             ),
         )
     except BackendControlOperationError as exc:
-        await _record_rpc_audit(
-            db,
-            actor_id=actor_id,
-            actor_role=actor_role,
-            project_id=project_id,
-            task_id=task.id,
-            installation_id=installation_id,
-            installation_revision=inst.revision,
-            panel_id=panel.id,
-            method=clean_method,
-            duration_ms=(time.perf_counter() - t_total_start) * 1000.0,
-            outcome=exc.failure.code,
-            origin=origin,
+        error = _map_inference_rpc_error(exc)
+        record_audit(
+            exc.failure.code,
+            error.status_code,
+            (time.perf_counter() - t_total_start) * 1000,
         )
-        raise _map_inference_rpc_error(exc) from None
+        raise error from None
     except BackendControlUnavailable:
-        await _record_rpc_audit(
-            db,
-            actor_id=actor_id,
-            actor_role=actor_role,
-            project_id=project_id,
-            task_id=task.id,
-            installation_id=installation_id,
-            installation_revision=inst.revision,
-            panel_id=panel.id,
-            method=clean_method,
-            duration_ms=(time.perf_counter() - t_total_start) * 1000.0,
-            outcome="inference_unavailable",
-            origin=origin,
+        record_audit(
+            "inference_unavailable", 502, (time.perf_counter() - t_total_start) * 1000
         )
         raise HTTPException(
             status_code=502,
@@ -963,26 +969,9 @@ async def invoke_project_plugin_ui_rpc(
     total_ms = (time.perf_counter() - t_total_start) * 1000.0
     plugin_ms_raw = rpc_result.get("plugin_duration_ms")
     plugin_ms = float(plugin_ms_raw) if type(plugin_ms_raw) in (int, float) else None
-    from app.middleware.request_id import request_id_var
-
-    audit_payload = {
-        "actor_id": actor_id,
-        "actor_role": actor_role,
-        "project_id": project_id,
-        "task_id": task.id,
-        "installation_id": installation_id,
-        "installation_revision": inst.revision,
-        "panel_id": panel.id,
-        "method": clean_method,
-        "duration_ms": total_ms,
-        "outcome": "ok",
-        "origin": origin,
-        "request_id": request_id_var.get() or None,
-    }
-    request.state.audit_recorded = True
-    rpc_audits.enqueue(audit_payload)
     if plugin_ms is not None and not math.isfinite(plugin_ms):
         raise ValueError("Plugin duration must be finite")
+    record_audit("ok", 200, total_ms)
     return PluginUiRpcInvokeResponse(
         installation_id=installation_id,
         installation_revision=inst.revision,
@@ -1063,7 +1052,7 @@ async def _flush_rpc_audit_batch(batch: list[dict[str, Any]]) -> None:
                 "target_id": str(item["installation_id"]),
                 "method": getattr(item.get("origin"), "method", "POST"),
                 "path": getattr(item.get("origin"), "path", None),
-                "status_code": 200 if item["outcome"] == "ok" else 500,
+                "status_code": item["status_code"],
                 "ip": getattr(item.get("origin"), "ip", None),
                 "detail_json": {
                     "project_id": str(item["project_id"]),
@@ -1083,7 +1072,9 @@ async def _flush_rpc_audit_batch(batch: list[dict[str, Any]]) -> None:
             await audit_db.execute(_RPC_AUDIT_INSERT, rows)
             await audit_db.commit()
     except Exception:
-        pass
+        logging.getLogger(__name__).warning(
+            "Failed to persist %d plugin RPC audits", len(batch)
+        )
 
 
 def _initial_rpc_input(method: PluginUiRpcMethodV1) -> dict[str, Any]:
@@ -1220,42 +1211,3 @@ async def run_candidate_ui_synthetic_trial(
         "installation_revision": inst.revision,
         "panels": panel_results,
     }
-
-
-async def _record_rpc_audit(
-    db: AsyncSession,
-    *,
-    actor_id: uuid.UUID,
-    actor_role: str | None,
-    project_id: uuid.UUID,
-    task_id: uuid.UUID,
-    installation_id: uuid.UUID,
-    installation_revision: int,
-    panel_id: str,
-    method: str,
-    duration_ms: float,
-    outcome: str,
-    origin: Any,
-) -> None:
-    try:
-        await AuditService.log(
-            db,
-            actor=SimpleNamespace(id=actor_id, role=actor_role),  # type: ignore[arg-type]
-            action=AuditAction.PLUGIN_UI_RPC_INVOKE,
-            target_type="plugin_installation",
-            target_id=str(installation_id),
-            origin=origin,
-            status_code=500,
-            detail={
-                "project_id": str(project_id),
-                "task_id": str(task_id),
-                "installation_id": str(installation_id),
-                "installation_revision": installation_revision,
-                "panel_id": panel_id,
-                "method": method,
-                "duration_ms": round(duration_ms, 3),
-                "outcome": outcome,
-            },
-        )
-    except Exception:
-        pass

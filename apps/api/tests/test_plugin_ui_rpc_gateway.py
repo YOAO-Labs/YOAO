@@ -10,14 +10,15 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
     BackendControlFailure,
     BackendControlReply,
     BackendControlRequest,
 )
+from yoao.contracts.inference.backend_control_client import BackendControlUnavailable
 from yoao.contracts.inference.plugin import PluginInstallationResponse
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
@@ -26,6 +27,7 @@ from yoao.contracts.plugin.ui import (
 
 from app.config import settings
 from app.db.models.annotation import Annotation
+from app.db.models.audit_log import AuditLog
 from app.db.models.dataset import Dataset, DatasetItem, VideoSegment
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
@@ -33,6 +35,7 @@ from app.db.models.task import Task
 from app.db.models.user import User
 from app.deps import get_db
 from app.services import inference_control_context, plugin_rpc_proxy
+from app.services.audit import AuditAction
 from app.services.inference_topology_data import InferenceTopologyData
 from tests.factory import (
     create_api_key,
@@ -532,6 +535,54 @@ async def test_rpc_validates_video_frames_using_current_assets_summary(gateway):
     response = await gateway.invoke()
     assert response.status_code == 403, response.text
     assert len(gateway.transport.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status"),
+    [("plugin_rpc_timeout", 504), ("inference_unavailable", 502), ("ok", 200)],
+)
+async def test_rpc_audit_survives_request_session_close(
+    gateway, app_module, monkeypatch, outcome, status
+):
+    sessions = async_sessionmaker(
+        await gateway.db.connection(), join_transaction_mode="create_savepoint"
+    )
+
+    async def request_db():
+        async with sessions() as db:
+            yield db
+
+    async def unavailable():
+        raise BackendControlUnavailable()
+
+    if outcome == "plugin_rpc_timeout":
+        gateway.transport.failure = BackendControlFailure(code=outcome, status_code=504)
+    elif outcome == "inference_unavailable":
+        gateway.transport.on_call = unavailable
+
+    audits = plugin_rpc_proxy._RpcAuditBuffer()
+    monkeypatch.setattr(plugin_rpc_proxy, "rpc_audits", audits)
+    monkeypatch.setattr("app.db.base.async_session", sessions)
+    monkeypatch.setitem(app_module.dependency_overrides, get_db, request_db)
+    response = await gateway.invoke()
+    await audits.drain()
+    assert response.status_code == status, response.text
+    async with sessions() as reader:
+        row = (
+            await reader.scalars(
+                select(AuditLog).where(
+                    AuditLog.request_id == response.headers["x-request-id"]
+                )
+            )
+        ).one()
+        assert row.action == AuditAction.PLUGIN_UI_RPC_INVOKE.value
+        assert row.status_code == status
+        assert row.actor_id == gateway.user.id
+        assert row.target_id == str(gateway.installation.registry_id)
+        assert row.detail_json["outcome"] == outcome
+        assert row.detail_json["task_id"] == str(gateway.task.id)
+        assert row.detail_json["panel_id"] == "inspect"
+        assert row.detail_json["method"] == _METHOD
 
 
 async def test_rpc_never_returns_timeout_details_or_nested_write_actions(gateway):

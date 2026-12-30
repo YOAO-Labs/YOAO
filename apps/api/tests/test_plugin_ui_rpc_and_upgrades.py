@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import uuid
@@ -9,6 +11,7 @@ import uuid
 import pytest
 from yoao_inference.backend_control_manager import BackendControlManager
 from yoao_inference.backend_endpoint import BackendEndpointSnapshot
+from yoao_inference.owner_transport import RoutingBackendControlRequestContextFactory
 from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
     BackendControlRequest,
@@ -342,9 +345,42 @@ async def test_seven_upgrade_matrix_scenarios(tmp_path) -> None:
     assert any("rollback_failed_halted" in reason for reason in ev7.blocked_reasons)
 
 
+@pytest.fixture
+async def plugin_rpc_url():
+    async def serve(reader, writer):
+        try:
+            headers = await reader.readuntil(b"\r\n\r\n")
+            for line in headers.splitlines():
+                if line.lower().startswith(b"content-length:"):
+                    await reader.readexactly(int(line.split(b":", 1)[1]))
+            view = json.dumps(_valid_view()).encode()
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                + f"Content-Length: {len(view)}\r\nConnection: close\r\n\r\n".encode()
+                + view
+            )
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+
 @pytest.mark.asyncio
-async def test_inference_backend_control_manager_plugin_ui_rpc_bounds() -> None:
+@pytest.mark.parametrize("execution_mode", ["container", "uv_venv"])
+async def test_inference_backend_control_manager_plugin_ui_rpc_bounds(
+    plugin_rpc_url, execution_mode
+) -> None:
     inst_ok = _make_installation_response(ui=_sample_ui(), revision=3)
+    plugin = inst_ok.installation.model_dump(mode="json")
+    if execution_mode == "uv_venv":
+        plugin["execution_mode"] = execution_mode
+        plugin["manifest"].update(
+            execution_mode=execution_mode, artifact=None, lockfile_sha256="a" * 64
+        )
+        plugin = PluginInstallation.model_validate(plugin).model_dump(mode="json")
     req_id = uuid.uuid4()
     subject = BackendEndpointSubject(
         schema="aap-inference-backend-endpoint/v1",
@@ -368,13 +404,13 @@ async def test_inference_backend_control_manager_plugin_ui_rpc_bounds() -> None:
         purpose="backend_read",
         authority=None,
         endpoint_sha256="c" * 64,
-        url="http://127.0.0.1:8091",
+        url=plugin_rpc_url,
         auth_method="none",
         auth_token=None,
         gpu_resource_id=None,
         vram_budget_mb=0,
         eviction_priority=0,
-        extra_params={"plugin": inst_ok.installation.model_dump(mode="json")},
+        extra_params={"plugin": plugin},
         plugin_asset_approval=None,
     )
     openers = {
@@ -394,10 +430,10 @@ async def test_inference_backend_control_manager_plugin_ui_rpc_bounds() -> None:
         SimpleNamespace(
             ml_health_timeout=10,
             ml_predict_timeout=30,
-            plugin_security_profile="default",
-            trusted_internal_networks=None,
+            plugin_security_profile="strict",
+            trusted_internal_networks=(),
         ),  # type: ignore[arg-type]
-        request_context_factory=lambda *_a: lambda _req: AsyncMock(),  # type: ignore[arg-type]
+        request_context_factory=RoutingBackendControlRequestContextFactory(AsyncMock()),
         dispatch_context_factory=lambda *_a: lambda *_b: AsyncMock(),  # type: ignore[arg-type]
         unregistered_smoke_dispatch=lambda *_a: AsyncMock(),  # type: ignore[arg-type]
         stats_data=AsyncMock(),  # type: ignore[arg-type]
@@ -423,3 +459,13 @@ async def test_inference_backend_control_manager_plugin_ui_rpc_bounds() -> None:
     assert reply_stale.error is not None
     assert reply_stale.error.status_code == 409
     assert reply_stale.error.code == "installation_revision_mismatch"
+
+    request = stale_req.model_copy(
+        update={"body": {**stale_req.body, "expected_revision": 3}}
+    )
+    try:
+        reply = await manager.execute(request)
+        assert reply.error is None
+        assert reply.result["view"]["title"] == "质检结果"
+    finally:
+        await manager.close()

@@ -83,6 +83,11 @@ export const taskContextAborts: readonly AbortAllowRule[] = [
     path: new RegExp(`^/api/v1/projects/${UUID}/access$`),
     reason: "leaving or reloading the workbench retires the project access query",
   },
+  {
+    method: "GET",
+    path: new RegExp(`^/api/v1/projects/${UUID}/plugin-ui/panels$`),
+    reason: "retiring the workbench context cancels its read-only plugin panel discovery",
+  },
 ];
 
 export const videoTaskContextAborts: readonly AbortAllowRule[] = [

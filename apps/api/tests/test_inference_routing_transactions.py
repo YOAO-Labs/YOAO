@@ -45,12 +45,12 @@ class _DropOneAck(PipelineHttpServer):
         self.requests.append((method, path))
         return await super()._dispatch(method, path, headers, body)
 
-    async def _write_bytes(self, writer, status, body):
+    async def _write_bytes(self, writer, status, body, *, keep_alive=False):
         if self.drop_next and status == 200:
             self.drop_next = False
             writer.close()
             return
-        await super()._write_bytes(writer, status, body)
+        await super()._write_bytes(writer, status, body, keep_alive=keep_alive)
 
 
 @pytest.fixture

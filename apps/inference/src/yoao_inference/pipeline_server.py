@@ -443,13 +443,10 @@ class PipelineHttpServer:
                                 {"detail": "Inference pipeline owner unavailable"}
                             ),
                         )
-                    if keep_alive and status == 200 and not self._draining:
-                        await self._write_bytes_keep_alive(
-                            writer, status, response_body
-                        )
-                    else:
-                        keep_alive = False
-                        await self._write_bytes(writer, status, response_body)
+                    keep_alive = keep_alive and status == 200 and not self._draining
+                    await self._write_bytes(
+                        writer, status, response_body, keep_alive=keep_alive
+                    )
                 finally:
                     self._active -= 1
                 if not keep_alive or writer.is_closing():
@@ -1230,31 +1227,21 @@ class PipelineHttpServer:
     ) -> None:
         await self._write_bytes(writer, status, _json_bytes(payload))
 
-    async def _write_bytes_keep_alive(
-        self, writer: asyncio.StreamWriter, status: int, body: bytes
-    ) -> None:
-        reason = _STATUS_TEXT.get(status, "Internal Server Error")
-        header = (
-            f"HTTP/1.1 {status} {reason}\r\n"
-            "Content-Type: application/json\r\n"
-            f"Content-Length: {len(body)}\r\n"
-            "Connection: keep-alive\r\n\r\n"
-        ).encode("ascii")
-        try:
-            writer.write(header + body)
-            await writer.drain()
-        except (ConnectionError, OSError):
-            pass
-
     async def _write_bytes(
-        self, writer: asyncio.StreamWriter, status: int, body: bytes
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        body: bytes,
+        *,
+        keep_alive: bool = False,
     ) -> None:
         reason = _STATUS_TEXT.get(status, "Internal Server Error")
+        connection = "keep-alive" if keep_alive else "close"
         header = (
             f"HTTP/1.1 {status} {reason}\r\n"
             "Content-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\n"
-            "Connection: close\r\n\r\n"
+            f"Connection: {connection}\r\n\r\n"
         ).encode("ascii")
         try:
             writer.write(header + body)
