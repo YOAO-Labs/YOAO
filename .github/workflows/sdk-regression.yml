@@ -1,0 +1,115 @@
+name: SDK regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Frozen SDK consumer or default branch regression request
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  freeze:
+    name: Freeze SDK regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.snapshot.outputs.artifact-id }}
+      matrix: ${{ steps.freeze.outputs.matrix }}
+      digest: ${{ steps.freeze.outputs.digest }}
+    steps:
+      - name: Require the protected default branch
+        run: |
+          [[ "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO && "$GITHUB_REF" == refs/heads/dev ]]
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - name: Verify checkouts and official releases
+        id: freeze
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_REQUEST: ${{ inputs.request }}
+        run: |
+          uv run --no-project --python 3.12 --with PyYAML==6.0.3 --with packaging \
+            python scripts/ci/sdk_regression.py freeze
+      - name: Preserve verified release identities
+        id: snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-regression-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-integration.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    name: Official ${{ matrix.id }}
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.freeze.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sdk-sources
+        with:
+          snapshot-id: ${{ needs.freeze.outputs.artifact }}
+          sources: ${{ toJSON(matrix.sources) }}
+          submodules: ${{ matrix.submodules }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        if: matrix.node != ''
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+        if: matrix.repo == 'YOAO-Docs'
+        with:
+          package_json_file: frozen/YOAO-Docs/package.json
+      - name: Test only published SDKs
+        env:
+          SDK_DIGEST: ${{ needs.freeze.outputs.digest }}
+          SDK_SUITE: ${{ matrix.id }}
+        run: '"$SDK_COORDINATOR" scripts/ci/sdk_regression.py test'
+
+  revalidate:
+    name: Revalidate ${{ matrix.digest }}
+    needs: [freeze, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      matrix:
+        digest: ["${{ needs.freeze.outputs.digest }}"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - name: Reject changed heads or releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_REQUEST: ${{ inputs.request }}
+          SDK_DIGEST: ${{ matrix.digest }}
+        run: |
+          uv run --no-project --python 3.12 --with PyYAML==6.0.3 --with packaging \
+            python scripts/ci/sdk_regression.py revalidate
