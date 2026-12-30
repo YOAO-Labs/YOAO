@@ -43,7 +43,7 @@ const changes = {
   metadata_only: "仅元数据",
   new_version: "新版本",
   tag_digest_drift: "同标签摘要漂移",
-  incompatible: "不兼容",
+  incompatible: "需人工核准",
 };
 const outcome = {
   succeeded: "成功",
@@ -193,14 +193,18 @@ function updateFields(item: PluginInstallationUpdateStatusOut) {
     );
   const diff = item.ui_approval_diff;
   if (diff) {
+    const missingCaps = diff.missing_capabilities ?? [];
+    const uiUnverified = missingCaps.includes("ui_manifest_unverified");
+    const realMissingCaps = missingCaps.filter((cap) => cap !== "ui_manifest_unverified");
     fields.push(
       ...facts("界面权限变化", {
+        UI声明核验: uiUnverified ? "候选 UI 声明尚未核实，已暂停自动升级" : undefined,
         兼容: flag(diff.compatible),
         有变化: flag(diff.has_changes),
         权限扩大: flag(diff.permissions_expanded),
         已安装摘要: digest(diff.installed_artifact_digest),
         候选摘要: digest(diff.candidate_artifact_digest),
-        缺失能力: codes(diff.missing_capabilities),
+        缺失能力: codes(realMissingCaps),
         不支持的功能: codes(diff.unsupported_features),
         新增面板: codes(diff.panels_added?.map((p) => p.id)),
         删除面板: codes(diff.panels_removed?.map((p) => p.id)),
@@ -208,6 +212,10 @@ function updateFields(item: PluginInstallationUpdateStatusOut) {
         删除方法: codes(diff.methods_removed?.map((m) => m.name)),
       }),
     );
+    for (const reason of diff.expansion_reasons ?? [])
+      fields.push(...facts("界面权限变化", { 权限扩大原因: businessReason(reason) }));
+    for (const err of diff.compatibility_errors ?? [])
+      fields.push(...facts("界面权限变化", { 兼容异常: businessReason(err) }));
     for (const panel of diff.panels_changed ?? [])
       fields.push(
         ...facts("面板变化", {

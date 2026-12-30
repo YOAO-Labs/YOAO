@@ -379,6 +379,9 @@ test("更新记录、停流与兼容性、项目启用及主池绑定分别呈�
     last_check_error: command,
     ui_approval_diff: {
       permissions_expanded: true,
+      missing_capabilities: ["ui_manifest_unverified", "proposal_v2"],
+      expansion_reasons: ["新增工作台写入提案方法", command],
+      compatibility_errors: ["目标宿主不支持该协议版本", command],
       panels_added: [{ id: "preview", title: secret }],
     },
     last_result: {
@@ -392,8 +395,17 @@ test("更新记录、停流与兼容性、项目启用及主池绑定分别呈�
   const response = { [`${base}/updates/status`]: { items: [update], checked_at: at } };
   const index = await open(route, response);
   const halted = await open(choice(index, "已停流"), response);
-  assert.equal(halted.items[0].values.change, "不兼容");
+  assert.equal(halted.items[0].values.change, "需人工核准");
   const page = await open(halted.items[0].link, response);
+  const pageFields = page.items.flatMap((row) => row.facts);
+  assert.equal(detail(page).UI声明核验, "候选 UI 声明尚未核实，已暂停自动升级");
+  assert.equal(detail(page).缺失能力, "proposal_v2");
+  assert.ok(
+    pageFields.some((f) => f.label === "权限扩大原因" && f.value === "新增工作台写入提案方法"),
+  );
+  assert.ok(
+    pageFields.some((f) => f.label === "兼容异常" && f.value === "目标宿主不支持该协议版本"),
+  );
   assert.equal(detail(page).新增面板, "preview");
   assert.equal(detail(page).结果, "回滚失败，已停流");
   assert.equal(detail(page).运行中, "1.1.0");
