@@ -1,6 +1,6 @@
 # 部署器、部署任务与远端节点验收台账
 
-[执行计划](../../1798514208_plugin-deployers-management.md)
+[执行计划](../../archive/1798514208_plugin-deployers-management.md)
 
 ## 2026-12-29：隔离工作树验收
 

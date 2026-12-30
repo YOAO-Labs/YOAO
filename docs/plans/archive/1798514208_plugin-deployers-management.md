@@ -1,6 +1,6 @@
 # 插件部署器、部署任务与 SSH 远端节点管理
 
-> Status: M5 本地验收完成。权限与深链、任务异常分流、实例治理和运行中训练及推理的桌面影响提示均已实测。环境范围与限制见[验收台账](evidence/1798514208_plugin-deployers-management/acceptance-run-ledger.md)。
+> Status: M5 本地验收完成，已归档。权限与深链、任务异常分流、实例治理和运行中训练及推理的桌面影响提示均已实测。环境范围与限制见[验收台账](../evidence/1798514208_plugin-deployers-management/acceptance-run-ledger.md)。
 > Release milestone: Not yet determined
 
 ## 目标与范围
@@ -47,7 +47,7 @@
 
 ### A.2 节点身份和可用性
 
-在 [adminPluginDeployments.ts](../../apps/web/src/api/adminPluginDeployments.ts) 接入 `GET /nodes`、`POST /nodes/pair`、`POST /nodes/{node_id}/revoke`。本节和 B 的相对 API 均以 `/api/v1/admin/plugin-deployments` 为前缀。
+在 [adminPluginDeployments.ts](../../../apps/web/src/api/adminPluginDeployments.ts) 接入 `GET /nodes`、`POST /nodes/pair`、`POST /nodes/{node_id}/revoke`。本节和 B 的相对 API 均以 `/api/v1/admin/plugin-deployments` 为前缀。
 
 `mergeDeployerNodes(status, records)` 合并 `/status` 心跳与 `/nodes` 台账。`node_id` 相同才确认同一身份；只有缺少 ID 且 `deployment` 唯一匹配时才按名称关联展示。不同 ID 即使同名也不得合并、继承凭据操作或自动选中。台账加载失败不等于未配对。
 
@@ -63,7 +63,7 @@
 ### A.3 配对、轮换与吊销
 
 1. **新增。** `DeployerNodePairModal` 先填部署器标识 `deployment`，按需填 `endpoint_host`、`hostname`。同名时直接定位已有节点，提供「查看节点」或「轮换凭据」，不重复发证。已有共享凭据的 HTTP 部署器改用独立凭据前，说明原接入方式将失效。
-2. **防止误轮换。** 现有 [同名配对行为](../../apps/api/tests/test_plugin_runner_identity.py) 会保留 `node_id` 并立即使旧 Token 失效。扩展 `/nodes/pair`，让管理页明确提交「仅新增」或「为指定节点换发」意图。服务端在同一事务中按标识原子校验并发证，换发校验目标 `node_id`；新增撞名、目标变化时返回 409 并刷新台账。保留既有调用的契约，不能只靠前端查重。
+2. **防止误轮换。** 现有 [同名配对行为](../../../apps/api/tests/test_plugin_runner_identity.py) 会保留 `node_id` 并立即使旧 Token 失效。扩展 `/nodes/pair`，让管理页明确提交「仅新增」或「为指定节点换发」意图。服务端在同一事务中按标识原子校验并发证，换发校验目标 `node_id`；新增撞名、目标变化时返回 409 并刷新台账。保留既有调用的契约，不能只靠前端查重。
 3. **接入。** 仅在发证结果中展示一次性 Token，说明如何保存到受限凭据文件。沿用引导脚本和手动 Runner 命令，默认折叠高级参数。命令绑定本次标识，只引用凭据文件，不内嵌密钥。再次复制接入命令不重新发证。遗失 Token 时明确引导轮换。
 4. **验证。** 自动检测匹配身份且晚于本次发证的 HTTP 心跳，等待时可手动刷新。旧心跳、同名遗留心跳或单纯台账更新时间均不算新接入成功。首次上线后提供自检与返回原流程的入口。
 5. **吊销。** 确认时列出受影响实例数或「未知」。吊销使该独立凭据不能再通过 HTTP 认证，不删除运行中的容器，也不等于停止宿主机进程。使用本地文件队列的 Runner 仍可直接写心跳和领取任务，需在宿主机停用。未配对节点不显示吊销操作。
@@ -72,9 +72,9 @@
 
 ### B.1 服务端查询与统计
 
-现有 [PluginDeployJobStore.status()](../../apps/api/app/services/plugin_deploy_operations.py) 只附带最近 30 条任务及更早的待核查任务。保留该兼容视图，不能用它做全量筛选、总数统计或清理范围判断。
+现有 [PluginDeployJobStore.status()](../../../apps/api/app/services/plugin_deploy_operations.py) 只附带最近 30 条任务及更早的待核查任务。保留该兼容视图，不能用它做全量筛选、总数统计或清理范围判断。
 
-在 [admin_plugin_deployments.py](../../apps/api/app/api/v1/admin_plugin_deployments.py) 新增仅 `super_admin` 可用的 `GET /jobs`。复用现有私有队列和 [游标工具](../../apps/api/app/core/cursor.py)，不新增第二份任务台账。
+在 [admin_plugin_deployments.py](../../../apps/api/app/api/v1/admin_plugin_deployments.py) 新增仅 `super_admin` 可用的 `GET /jobs`。复用现有私有队列和 [游标工具](../../../apps/api/app/core/cursor.py)，不新增第二份任务台账。
 
 - **查询。** 对所有保留记录先按 `deployment`、`status`、`requires_inspection`、`catalog_id` 筛选，再按 `created_at DESC, id DESC` 分页。支持 `limit`（默认 50，范围 1 至 200）、`cursor`、`include_total`。无效游标返回 422。相同创建时间按 ID 稳定排序，新任务插入不挤乱已翻过的页面。
 - **返回。** `items`、`next_cursor`、`has_more`、`total`。首页默认返回筛选后的全量总数，后续按需返回。列表只提供任务 ID、摘要、归属、状态、阶段、时间、待核查原因及允许的处理动作，不携带原始载荷、密钥或整段日志。展开时按 ID 调用已有 `GET /jobs/{job_id}`。保留项目管理员仅能读取本人发起的容器启动任务脱敏进度的限制。
@@ -108,7 +108,7 @@
 
 ### C.2 配对与异常恢复
 
-[RemoteNodePairModal](../../apps/web/src/pages/RemoteNodes/RemoteNodePairModal.tsx) 通过 [adminRemoteNodesApi](../../apps/web/src/api/adminRemoteNodes.ts) 完成配对，只显示当前步骤所需字段。[RemoteNodeDetailModal](../../apps/web/src/pages/RemoteNodes/RemoteNodeDetailModal.tsx) 提供完整目标、已信任及新观测指纹、校验时间和当前可执行的操作。
+[RemoteNodePairModal](../../../apps/web/src/pages/RemoteNodes/RemoteNodePairModal.tsx) 通过 [adminRemoteNodesApi](../../../apps/web/src/api/adminRemoteNodes.ts) 完成配对，只显示当前步骤所需字段。[RemoteNodeDetailModal](../../../apps/web/src/pages/RemoteNodes/RemoteNodeDetailModal.tsx) 提供完整目标、已信任及新观测指纹、校验时间和当前可执行的操作。
 
 - **首次配对。** 输入主机和用户名，端口默认 22。探测后展示完整指纹和核对方法；确认后选择一次性密码、一次性私钥或免提交凭据的单行命令。切换主机或端口即清除旧核对结果，忽略迟到的探测响应。切换凭据方式、提交或关闭时清除临时凭据。
 - **待确认 `pending_pair`。** 直接显示「复制配对命令」和「已执行，验证连接」。刷新或跨页面回来时，扩展已有 `GET /admin/remote-nodes/{node_id}`，仅为待确认状态复用服务端命令生成器返回当前公钥代次的 `pairing_command`，不返回私钥、不重新发证。复用 `confirmPair` 实际验证登录后才可选用。命令不可恢复时说明原因，提供显式重新配对入口。
@@ -139,7 +139,7 @@
 3. **M2：部署器和任务页。** 完成 A、B 的导航、深链、配对自检、轮换吊销、全局任务浏览、核查分流与清理，覆盖组件交互。
 4. **M3：远端节点页。** 完成 C 的权限、导航、配对恢复、解绑清理与桌面连续性提示，验证刷新和中断后的状态。
 5. **M4：业务入口收敛。** 迁移 D 的所有调用方和返回流程，移除不再使用的 `DeployerStatusBanner`、内嵌配对向导、重复任务筛选及桌面长区块。保留仍被业务使用的能力和权限边界。
-6. **M5：集成验收与文档。** 按下列场景验证后，同步 `README.md`、`CHANGELOG.md` 的 Unreleased、`YOAO-Labs/YOAO-Docs` 的 `api/` 和 `user-guide/`。按[计划规范](README.md)记录验证证据，实际完成后再补 `## Outcome`。
+6. **M5：集成验收与文档。** 按下列场景验证后，同步 `README.md`、`CHANGELOG.md` 的 Unreleased、`YOAO-Labs/YOAO-Docs` 的 `api/` 和 `user-guide/`。按[计划规范](../README.md)记录验证证据，实际完成后再补 `## Outcome`。
 
 ## 验收标准
 
