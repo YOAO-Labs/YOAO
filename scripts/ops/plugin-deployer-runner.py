@@ -395,7 +395,7 @@ def probe_docker_insecure_registries() -> list[str]:
             timeout=8,
             check=False,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return []
     if proc.returncode != 0 or not proc.stdout.strip():
         return []
@@ -2754,7 +2754,7 @@ class PluginDeployerRunner:
                         check=False,
                     )
                     docker_ok = proc.returncode == 0 and bool(proc.stdout.strip())
-                except OSError:
+                except (OSError, subprocess.TimeoutExpired):
                     docker_ok = False
         if self._uv_prober is not None:
             uv_ok = bool(self._uv_prober())
@@ -2879,7 +2879,7 @@ class PluginDeployerRunner:
             parts = proc.stdout.strip().split()
             if len(parts) < 2 or parts[0].lower() == "true" or int(parts[1]) > 0:
                 return True
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             return True
         for pattern in (
             f"/sys/fs/cgroup/**/docker-{container_id}.scope/cgroup.procs",

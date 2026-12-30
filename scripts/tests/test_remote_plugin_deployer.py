@@ -44,22 +44,25 @@ def _load_runner_module():
 def test_cold_heartbeat_reports_only_local_container_reboot_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from types import SimpleNamespace
     from uuid import uuid4
 
     import httpx
 
     mod = _load_runner_module()
-    from yoao.container_runtime import LocalDockerRuntime
+    from yoao.container_runtime import ContainerStateInfo, LocalDockerRuntime
     from yoao.errors import SDKError
 
     previous_boot = str(uuid4())
     current_boot = str(uuid4())
     node_id = str(uuid4())
     local_id = str(uuid4())
+    stopped_id = str(uuid4())
     for inst_id, cid, mode in (
         (local_id, "a" * 64, "local"),
         (str(uuid4()), "b" * 64, "ssh"),
         (str(uuid4()), "c" * 64, "local"),
+        (stopped_id, "d" * 64, "local"),
     ):
         state = tmp_path / inst_id
         state.mkdir(mode=0o700)
@@ -77,9 +80,27 @@ def test_cold_heartbeat_reports_only_local_container_reboot_evidence(
     def inspect_container(self, *, container_id):
         if container_id == "c" * 64:
             raise SDKError("Docker inspection failed")
+        if container_id == "d" * 64:
+            return SimpleNamespace(
+                container_id=container_id,
+                image_id=None,
+                state=ContainerStateInfo(
+                    running=False,
+                    restarting=False,
+                    paused=False,
+                    dead=False,
+                    started_at="2026-12-21T10:00:00Z",
+                    finished_at="2026-12-21T10:01:00Z",
+                ),
+            )
         return None
 
+    def inspect_pids(cmd, *, timeout, **kwargs):
+        assert cmd[:4] == ["docker", "--context", "default", "inspect"]
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
     monkeypatch.setattr(LocalDockerRuntime, "inspect_container", inspect_container)
+    monkeypatch.setattr(subprocess, "run", inspect_pids)
     requests: list[httpx.Request] = []
 
     def accept(request: httpx.Request) -> httpx.Response:
@@ -109,8 +130,11 @@ def test_cold_heartbeat_reports_only_local_container_reboot_evidence(
     assert body["node_id"] == node_id
     assert body["runner_session_id"] == body["runner_id"]
     assert body["recover"] is True
-    (observation,) = body["observed_containers"]
-    assert observation["installation_id"] == local_id
+    observed = {item["installation_id"]: item for item in body["observed_containers"]}
+    assert observed.keys() == {local_id, stopped_id}
+    assert observed[stopped_id]["status"] == "exited"
+    assert observed[stopped_id]["has_live_pids"] is True
+    observation = observed[local_id]
     assert observation["status"] == "missing"
     assert observation["recorded_host_boot_id"] == previous_boot
     assert observation["current_host_boot_id"] == current_boot
@@ -167,6 +191,9 @@ runner = mod.PluginDeployerRunner(
     docker_network="yoao-plugins",
     allowed_ports=[18100],
     transport=FakeHttpTransport(),
+    docker_prober=lambda: False,
+    uv_prober=lambda: True,
+    port_prober=lambda _: [],
 )
 first = runner.poll_once()
 second = runner.poll_once()
@@ -211,6 +238,9 @@ def test_poll_once_propagates_unrelated_module_not_found(
         docker_network="yoao-plugins",
         allowed_ports=[18100],
         transport=FakeHttpTransport(),
+        docker_prober=lambda: False,
+        uv_prober=lambda: True,
+        port_prober=lambda _: [],
     )
 
     real_import = __import__
@@ -873,6 +903,9 @@ def test_host_key_mismatch_exposes_observed_fingerprint_and_runner_reports(
         docker_network="yoao-plugins",
         allowed_ports=[18100],
         transport=_FakeTransport(),
+        docker_prober=lambda: False,
+        uv_prober=lambda: True,
+        port_prober=lambda _: [],
         ssh_client_factory=_raise_mismatch,
     )
 
@@ -1013,6 +1046,9 @@ def test_runner_open_data_channel_direct_presigned_and_ephemeral_port(
         docker_network="yoao-plugins",
         allowed_ports=[18100],
         transport=_FakeTransport(),
+        docker_prober=lambda: False,
+        uv_prober=lambda: True,
+        port_prober=lambda _: [],
         ssh_client_factory=_fake_ssh_factory,
     )
 
