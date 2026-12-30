@@ -71,6 +71,9 @@ if settings.sentry_dsn:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from yoao.contracts.inference.backend_control_client import (
+        backend_control_transport_pool,
+    )
     from yoao_media_runtime.additional_original import (
         load_additional_original_config,
     )
@@ -103,41 +106,42 @@ async def lifespan(app: FastAPI):
             await ensure_personal_local_user(personal_session)
             await personal_session.commit()
     initialize_control_capabilities(fingerprint=fingerprint)
-    await warm_plugin_rpc_pool(AsyncSessionLocal)
-    storage_service.ensure_all_buckets()
-    from app.services.original_playback_registry import PlaybackRegistry
-    from app.services.ondemand_worker_wake import (
-        OnDemandQueueReconciler,
-        reset_publisher_wake_dispatcher,
-    )
+    async with backend_control_transport_pool():
+        await warm_plugin_rpc_pool(AsyncSessionLocal)
+        storage_service.ensure_all_buckets()
+        from app.services.original_playback_registry import PlaybackRegistry
+        from app.services.ondemand_worker_wake import (
+            OnDemandQueueReconciler,
+            reset_publisher_wake_dispatcher,
+        )
 
-    playback_registry = PlaybackRegistry()
-    app.state.original_playback_registry = playback_registry
-    playback_registry.start_reaper()
-    ondemand_reconciler = OnDemandQueueReconciler.from_env(
-        broker_url=settings.effective_celery_broker,
-    )
-    if ondemand_reconciler is not None:
-        ondemand_reconciler.start()
-    app.state.ondemand_reconciler = ondemand_reconciler
-    try:
-        yield
-    finally:
+        playback_registry = PlaybackRegistry()
+        app.state.original_playback_registry = playback_registry
+        playback_registry.start_reaper()
+        ondemand_reconciler = OnDemandQueueReconciler.from_env(
+            broker_url=settings.effective_celery_broker,
+        )
         if ondemand_reconciler is not None:
-            ondemand_reconciler.stop()
-        reset_publisher_wake_dispatcher()
+            ondemand_reconciler.start()
+        app.state.ondemand_reconciler = ondemand_reconciler
         try:
-            await rpc_audits.drain()
-            await playback_registry.shutdown()
-            remaining = playback_registry.diagnostics()
-            if remaining["stages"]:
-                raise RuntimeError(f"Original playback did not drain: {remaining}")
+            yield
         finally:
+            if ondemand_reconciler is not None:
+                ondemand_reconciler.stop()
+            reset_publisher_wake_dispatcher()
             try:
-                await _close_ws_redis_pool()
-                await close_bug_reopen_redis_pool()
-            except Exception:
-                pass
+                await rpc_audits.drain()
+                await playback_registry.shutdown()
+                remaining = playback_registry.diagnostics()
+                if remaining["stages"]:
+                    raise RuntimeError(f"Original playback did not drain: {remaining}")
+            finally:
+                try:
+                    await _close_ws_redis_pool()
+                    await close_bug_reopen_redis_pool()
+                except Exception:
+                    pass
 
 
 app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)

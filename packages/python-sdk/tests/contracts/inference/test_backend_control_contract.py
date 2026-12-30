@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 
 from yoao.contracts.inference import backend_control_client
-
 from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
     BackendControlReply,
@@ -22,6 +23,7 @@ from yoao.contracts.inference.backend_control import (
 from yoao.contracts.inference.backend_control_client import (
     BackendControlHttpClient,
     BackendControlUnavailable,
+    backend_control_transport_pool,
 )
 
 
@@ -71,35 +73,120 @@ def test_control_request_rejects_duplicate_or_nonfinite_json(defect):
         decode_backend_control_request(raw)
 
 
+@asynccontextmanager
+async def _control_owner(*, stall=False):
+    requests = asyncio.Queue()
+    connections = {}
+
+    async def handle(reader, writer):
+        disconnected = asyncio.Event()
+        try:
+            while await reader.readline():
+                raw_headers = await reader.readuntil(b"\r\n\r\n")
+                headers = httpx.Headers(
+                    tuple(line.split(b": ", 1))
+                    for line in raw_headers[:-4].split(b"\r\n")
+                )
+                typed = decode_backend_control_request(
+                    await reader.readexactly(int(headers["content-length"]))
+                )
+                requests.put_nowait((headers, disconnected))
+                if stall:
+                    await reader.read()
+                    return
+                reply = backend_control_reply_bytes(
+                    BackendControlReply(
+                        schema=BACKEND_CONTROL_PROTOCOL,
+                        request_id=typed.request_id,
+                        result={"ok": True},
+                    )
+                )
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    b"Set-Cookie: session=old; Path=/\r\n"
+                    + f"Content-Length: {len(reply)}\r\n\r\n".encode()
+                    + reply
+                )
+                await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            disconnected.set()
+
+    def accept(reader, writer):
+        connections[writer] = asyncio.create_task(handle(reader, writer))
+
+    async with await asyncio.start_server(accept, "127.0.0.1", 0) as server:
+        try:
+            port = server.sockets[0].getsockname()[1]
+            yield f"http://127.0.0.1:{port}", requests
+        finally:
+            for writer in connections:
+                writer.close()
+            await asyncio.gather(*connections.values())
+
+
 @pytest.mark.asyncio
-async def test_control_pool_never_replays_owner_cookies_or_previous_credentials(
-    monkeypatch,
-):
-    received = []
+async def test_control_pool_reuses_connection_without_replaying_credentials():
+    async with _control_owner() as (url, requests):
+        started = asyncio.Event()
 
-    async def handle(request):
-        received.append(
-            (request.headers["authorization"], request.headers.get("cookie"))
-        )
-        typed = decode_backend_control_request(await request.aread())
-        reply = BackendControlReply(
-            schema=BACKEND_CONTROL_PROTOCOL,
-            request_id=typed.request_id,
-            result={"ok": True},
-        )
-        return httpx.Response(
-            200,
-            headers={"content-type": "application/json", "set-cookie": "session=old"},
-            stream=httpx.ByteStream(backend_control_reply_bytes(reply)),
-        )
+        async def execute_requests():
+            await started.wait()
+            for token in ("first", "second"):
+                client = BackendControlHttpClient(url, token)
+                assert (await client.execute(_request())).result == {"ok": True}
 
-    monkeypatch.setattr(
-        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(handle)
-    )
-    for token in ("first", "second"):
-        client = BackendControlHttpClient("https://inference.example", token)
-        assert (await client.execute(_request())).result == {"ok": True}
-    assert received == [("Bearer first", None), ("Bearer second", None)]
+        background = asyncio.create_task(execute_requests())
+        async with backend_control_transport_pool():
+            started.set()
+            await asyncio.wait_for(background, 2)
+            first, first_disconnected = requests.get_nowait()
+            second, second_disconnected = requests.get_nowait()
+            assert first_disconnected is second_disconnected
+            assert not first_disconnected.is_set()
+            assert [first["authorization"], second["authorization"]] == [
+                "Bearer first",
+                "Bearer second",
+            ]
+            assert "cookie" not in first
+            assert "cookie" not in second
+        await asyncio.wait_for(first_disconnected.wait(), 2)
+
+
+def test_control_closes_unmanaged_connections_before_disposable_loops_exit():
+    async def run_requests():
+        async with _control_owner() as (url, requests):
+            client = BackendControlHttpClient(url, "token")
+            for _ in range(2):
+                assert (await client.execute(_request())).result == {"ok": True}
+                _, disconnected = requests.get_nowait()
+                await asyncio.wait_for(disconnected.wait(), 2)
+
+    for _ in range(2):
+        asyncio.run(run_requests())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_seconds", [None, 0.25], ids=["cancel", "timeout"])
+async def test_control_closes_unmanaged_connections_on_interruption(timeout_seconds):
+    async with _control_owner(stall=True) as (url, requests):
+        client = BackendControlHttpClient(url, "token", timeout_seconds=timeout_seconds)
+        call = asyncio.create_task(client.execute(_request()))
+        try:
+            _, disconnected = await asyncio.wait_for(requests.get(), 2)
+            if timeout_seconds is None:
+                call.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await call
+            else:
+                with pytest.raises(BackendControlUnavailable):
+                    await asyncio.wait_for(call, 2)
+            await asyncio.wait_for(disconnected.wait(), 2)
+        finally:
+            if not call.done():
+                call.cancel()
+                await asyncio.gather(call, return_exceptions=True)
 
 
 @pytest.mark.asyncio
