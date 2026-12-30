@@ -236,6 +236,7 @@ export function useWorkbenchAnnotationHistory({
         updated_annotation: updated,
         before_attributes: before,
         after_attributes: after,
+        previous_version: targetVersion,
         result_version: commitVersion,
       } = result;
       if (updated && before && after && commitVersion != null) {
@@ -246,6 +247,7 @@ export function useWorkbenchAnnotationHistory({
           after,
           commitVersion,
           expectedVersion: commitVersion,
+          targetVersion: targetVersion ?? undefined,
         });
       }
       void queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });

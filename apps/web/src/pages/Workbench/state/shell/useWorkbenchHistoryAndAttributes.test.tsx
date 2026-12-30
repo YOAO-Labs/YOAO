@@ -18,9 +18,13 @@ const initialAuth = useAuthStore.getState();
 const before = { reviewer: "unassigned" };
 const after = { reviewer: "unassigned", status: "checked" };
 
-function annotation(version: number | undefined, attributes: Record<string, string>) {
+function annotation(
+  version: number | undefined,
+  attributes: Record<string, string>,
+  id = annotationId,
+) {
   return {
-    id: annotationId,
+    id,
     task_id: taskId,
     user_id: userId,
     project_id: null,
@@ -47,6 +51,7 @@ const replayedReceipt: PluginUiProposalCommitResponse = {
   updated_annotation: annotation(11, after),
   before_attributes: before,
   after_attributes: after,
+  previous_version: 10,
   result_version: 11,
 };
 
@@ -126,6 +131,112 @@ it("uses the proposal receipt and successive PATCH receipts for undo, redo, and 
     { path: annotationPath, method: "PATCH", version: 'W/"17"', payload: { attributes: after } },
     { path: annotationPath, method: "PATCH", version: 'W/"29"', payload: { attributes: before } },
   ]);
+});
+
+it.each([false, true])(
+  "undoes and redoes consecutive proposals on one annotation with interleaved history: %s",
+  async (interleaved) => {
+    const { result } = setup();
+    const otherId = "annotation-2";
+    const otherPath = `/api/v1/tasks/${taskId}/annotations/${otherId}`;
+    const latest = { ...after, reviewer: "assigned" };
+    const first = {
+      ...replayedReceipt,
+      updated_annotation: annotation(2, after),
+      previous_version: 1,
+      result_version: 2,
+    };
+    const second = {
+      ...first,
+      updated_annotation: annotation(3, latest),
+      before_attributes: after,
+      after_attributes: latest,
+      previous_version: 2,
+      result_version: 3,
+    };
+
+    act(() => {
+      result.current.recordPluginAttributeCommit(first);
+      if (interleaved) {
+        result.current.recordPluginAttributeCommit({
+          ...first,
+          updated_annotation: annotation(2, after, otherId),
+        });
+      }
+      result.current.recordPluginAttributeCommit(second);
+    });
+
+    fetchMock.mockResolvedValueOnce(Response.json(annotation(4, after)));
+    if (interleaved) fetchMock.mockResolvedValueOnce(Response.json(annotation(3, before, otherId)));
+    fetchMock
+      .mockResolvedValueOnce(Response.json(annotation(5, before)))
+      .mockResolvedValueOnce(Response.json(annotation(6, after)));
+    if (interleaved) fetchMock.mockResolvedValueOnce(Response.json(annotation(4, after, otherId)));
+    fetchMock.mockResolvedValueOnce(Response.json(annotation(7, latest)));
+
+    await act(() => result.current.undo());
+    if (interleaved) await act(() => result.current.undo());
+    await act(() => result.current.undo());
+    expect(result.current.canUndo).toBe(false);
+    await act(() => result.current.redo());
+    if (interleaved) await act(() => result.current.redo());
+    await act(() => result.current.redo());
+    expect(result.current.canRedo).toBe(false);
+
+    expect(
+      sentPatches().map(({ path, version, payload }) => [path, version, payload.attributes]),
+    ).toEqual([
+      [annotationPath, 'W/"3"', after],
+      ...(interleaved ? [[otherPath, 'W/"2"', before]] : []),
+      [annotationPath, 'W/"4"', before],
+      [annotationPath, 'W/"5"', after],
+      ...(interleaved ? [[otherPath, 'W/"3"', after]] : []),
+      [annotationPath, 'W/"6"', latest],
+    ]);
+  },
+);
+
+it("does not rebase across an external edit between proposals on the same annotation", async () => {
+  const { result } = setup();
+  const intervening = { ...after, reviewer: "different user" };
+  const latest = { ...intervening, status: "approved" };
+  act(() => {
+    result.current.recordPluginAttributeCommit({
+      ...replayedReceipt,
+      updated_annotation: annotation(2, after),
+      previous_version: 1,
+      result_version: 2,
+    });
+    result.current.recordPluginAttributeCommit({
+      ...replayedReceipt,
+      updated_annotation: annotation(4, latest),
+      before_attributes: intervening,
+      after_attributes: latest,
+      previous_version: 3,
+      result_version: 4,
+    });
+  });
+  let currentVersion = 4;
+  let currentAttributes = latest;
+  fetchMock.mockImplementation(async (_path, init) => {
+    if (new Headers(init?.headers).get("If-Match") !== `W/"${currentVersion}"`) {
+      return Response.json(
+        { detail: { reason: "version_mismatch", current_version: currentVersion } },
+        { status: 409 },
+      );
+    }
+    currentVersion += 1;
+    currentAttributes = JSON.parse(String(init?.body)).attributes;
+    return Response.json(annotation(currentVersion, currentAttributes));
+  });
+
+  await act(() => result.current.undo());
+  await act(() => result.current.undo());
+
+  expect(sentPatches().map((request) => request.version)).toEqual(['W/"4"', 'W/"2"']);
+  expect(currentAttributes).toEqual(intervening);
+  expect(result.current.canUndo).toBe(true);
+  expect(result.current.canRedo).toBe(true);
 });
 
 it.each(["undo", "redo"] as const)(

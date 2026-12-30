@@ -36,6 +36,7 @@ interface PluginAttributesCommand {
   after: Record<string, unknown>;
   commitVersion: number;
   expectedVersion: number;
+  targetVersion?: number;
 }
 
 export interface VideoMaskFrameState {
@@ -481,12 +482,22 @@ export function useAnnotationHistory(
           record[from] = record[from].filter((item) => item !== cmd);
         } else if (cmd.kind === "pluginAttributes") {
           if (!h.updatePluginAttributes) throw new Error("插件属性恢复接口不可用");
-          cmd.expectedVersion = await h.updatePluginAttributes(
+          const expectedVersion = cmd.expectedVersion;
+          const confirmedVersion = await h.updatePluginAttributes(
             cmd.annotationId,
             direction === "undo" ? cmd.before : cmd.after,
-            cmd.expectedVersion,
+            expectedVersion,
           );
-          record[from] = record[from].filter((item) => item !== cmd);
+          const source = record[from];
+          for (let i = source.lastIndexOf(cmd) - 1; i >= 0; i--) {
+            const next = source[i];
+            if (next.kind !== "pluginAttributes" || next.annotationId !== cmd.annotationId) continue;
+            if (next.expectedVersion === cmd.targetVersion) next.expectedVersion = confirmedVersion;
+            break;
+          }
+          cmd.expectedVersion = confirmedVersion;
+          cmd.targetVersion = expectedVersion;
+          record[from] = source.filter((item) => item !== cmd);
         } else if (cmd.kind === "batch") {
           if (cmd.commands.some((sub) => sub.kind === "acceptPrediction"))
             throw new Error("旧的采纳历史缺少恢复凭据，无法安全撤销或重做");
