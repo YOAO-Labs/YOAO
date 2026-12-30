@@ -54,8 +54,6 @@ def suites(workspace):
     add("javascript", "Plugin-SDK", "3.12", node="20")
     for workflow in ("plugin-python.yml", "plugin-trainer.yml"):
         for name, job in jobs("YOAO-Plugins", workflow).items():
-            if name == "sdk-candidates":
-                continue
             (python,) = [
                 step["with"]["python-version"]
                 for step in job["steps"]

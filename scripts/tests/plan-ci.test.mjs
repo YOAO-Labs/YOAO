@@ -159,6 +159,11 @@ test("unknown paths, empty diff, unresolvable base, and CI rules fall back to br
     ["unresolvable push base", { eventName: "push", paths: [], baseResolved: false }],
     ["CI workflow edit", { eventName: "pull_request", paths: [".github/workflows/ci.yml"] }],
     [
+      "SDK integration",
+      { eventName: "pull_request", paths: [".github/workflows/sdk-integration.yml"] },
+    ],
+    ["SDK distribution", { eventName: "push", paths: ["scripts/ci/test-sdk-distributions.py"] }],
+    [
       "shard plan edit",
       { eventName: "pull_request", paths: ["apps/api/tests/ci-shard-plan.json"] },
     ],
@@ -172,6 +177,7 @@ test("unknown paths, empty diff, unresolvable base, and CI rules fall back to br
     assert.equal(plan.jobs.vitest, true, label);
     assert.equal(plan.jobs.pytest, true, label);
     assert.equal(plan.jobs.pytest_shard_count, 3, label);
+    assert.equal(plan.jobs.python_sdk_pytest, true, label);
     assert.equal(plan.jobs.owner_contract_tests, true, label);
     assert.equal(plan.jobs.ml_cpu, true, label);
     assert.equal(plan.jobs.e2e_suites, true, label);

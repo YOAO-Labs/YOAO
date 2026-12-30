@@ -47,3 +47,10 @@
 - 重启后：独立运行 `p03-hfLqcFYO`，候选清单 SHA-256 为 `570f6354c385640eff69360046ffa7babe26b2c1fb0d4643417df8926299ab56`。已保留的候选分发、三版 Python 协议、JS、插件目录、两项轻量推理、两个训练器和文档结果仅作分项证据。未完成全部矩阵，不出具整轨通过结论。
 - 正式缺口：`yoao-sdk` 正式锁为 `0.21.0`，`yoao-plugin-sdk` 正式锁为 `0.2.0`。属性质检示例要求后者至少为 `0.2.1`，安装冲突。两个公开 Python 包可以一起启动，但不提供当前契约所需的 `yoao.contracts`。相同插件版本的 npm 包可安装、可加载，但不导出 `bboxCandidate`。
 - 验证：制品、正式轨道、依赖锁与分发门禁相关测试共 67 项通过。验证了单轨失败、跳过以及跨 attempt 不放行；工作流命名、actionlint、Shell 语法、Ruff 和文档构建通过。已停止其余本地重型作业，清理临时检出及运行环境。后续重型矩阵留给隔离的 CI Runner，不在工作机上并行安装或编译。
+
+## 2026-12-30 · P0.3 · 正式锁回归与原生 CI 切换
+
+- [SDK rollout](https://github.com/YOAO-Labs/YOAO/actions/runs/52719152442/attempts/2) 发布平台 SDK `0.22.0` 和插件 SDK `0.3.0`。正式锁已合入 [YOAO#291](https://github.com/YOAO-Labs/YOAO/pull/291)、[Plugin-SDK#19](https://github.com/YOAO-Labs/Plugin-SDK/pull/19)、[YOAO-Plugins#20](https://github.com/YOAO-Labs/YOAO-Plugins/pull/20)。三仓 27 个文件与审查过的更新一致。主仓推送由 [#290 后的 CI](https://github.com/YOAO-Labs/YOAO/actions/runs/52727049087) 取代并通过。
+- 跨仓组：[YOAO#292](https://github.com/YOAO-Labs/YOAO/pull/292)、[Plugin-SDK#20](https://github.com/YOAO-Labs/Plugin-SDK/pull/20)、[YOAO-Plugins#21](https://github.com/YOAO-Labs/YOAO-Plugins/pull/21)、[YOAO-Docs#25](https://github.com/YOAO-Labs/YOAO-Docs/pull/25)。保留 [YOAO#290](https://github.com/YOAO-Labs/YOAO/pull/290) 和 [YOAO-Plugins#19](https://github.com/YOAO-Labs/YOAO-Plugins/pull/19) 的本地串行安装、缓存和锁复核。
+- [首次远端演练](https://github.com/YOAO-Labs/YOAO/actions/runs/52728043374)：独立分支只读触发，非 `dev` 手动调度。输入摘要 `97a11226044a3e3f41dfea887137510cca38bb7ccd98a8062625a5f38233be04`。正式轨道 16 份回执的 64 个阶段均成功，核对了提交、Python wheel 摘要、npm 来源及完整性。候选 15 项通过，[文档失败](https://github.com/YOAO-Labs/YOAO/actions/runs/52728043374/job/163191195876)：pnpm 安装了外层工作区，文档缺少 TypeScript。候选汇总跳过，总判定失败，不能将单轨成功视为整组成功。
+- 切换后文档安装忽略外层工作区，仍使用文档仓冻结锁。沿用首次登记重算四仓，完整结果以根 PR 对应的最新运行、快照与回执为准，不沿用首轮成功项。没有执行合并、发布或部署操作的联测权限。

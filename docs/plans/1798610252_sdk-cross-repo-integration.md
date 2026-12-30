@@ -1,15 +1,15 @@
 # SDK 跨仓联测、合并门禁与发布收口实施计划
 
-> Status: in progress。P0.3 停在双轨并行观察：已提交的正式依赖无法满足当前启动和契约要求，暂不移除原生 CI 固定提交。本地结果见[执行台账](evidence/1798610252_sdk-cross-repo-integration/sdk-integration-run-ledger.md)。手动工作流尚未在 GitHub Actions 运行。未指定发布版本和日期。
+> Status: in progress。P0.3 正式轨道在 GitHub Actions 通过，原生 CI 切换见 [YOAO#292](https://github.com/YOAO-Labs/YOAO/pull/292) 及其配套 PR。[执行台账](evidence/1798610252_sdk-cross-repo-integration/sdk-integration-run-ledger.md)区分本地、托管演练与默认分支结果。未指定应用发布版本和日期。
 
 ## 当前状态与交付边界
 
-- 接入顺序：各仓先提供验证脚本，再将主仓协调器接入 `dev`。待验证：用带声明的根记录在 Actions 演练首次登记、按上传 ID 分发、双轨独立失败、跨 attempt 拒收和按运行 ID 重算。下一步是解决正式依赖缺口后再做 P0.3 切换；P1 四仓门禁和 P2 发布收口尚未实施。
+- 接入顺序：先合入各仓验证入口，再将主仓协调器接入 `dev`。合入前用独立只读分支演练同一组 PR；合入后从 `dev` 手动登记并确认权限。分支演练不作为 `dev` 的可信登记。P1 四仓门禁和 P2 发布收口尚未实施。
 - 第一条验收路径：以已合入的 [YOAO#288](https://github.com/YOAO-Labs/YOAO/pull/288) 为迁移样本，分别回答「配套源码是否兼容」和「按已提交的锁安装后能否运行」。历史[独立安装记录](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)说明，同名同版本的已发布包可能缺少候选契约。历史结果不能代替当前提交的验证。
-- 当前只读入口由调用者提供上次快照或运行 ID，不替代 P1 的可信活跃组索引和授权管理。当前 CI 仍使用既有固定提交，不把快照通过当作兼容性结论。
+- 当前只读入口由调用者提供上次快照或运行 ID，不替代 P1 的可信活跃组索引和授权管理。快照通过不代表候选兼容、正式依赖可用或允许合并。
 - 本计划不分配 SDK 版本，不改应用版本或平台目标版本，不引入合并队列，不自动批准、合并或发布。配置 GitHub App、仓库规则、生产发布、创建依赖 PR 和合并分别需要维护者授权。离线演练不能代替远端验收。
 
-## 现状与改动归属
+## 迁移前基线与改动归属
 
 1. **YOAO**：[CI 的 Python SDK 作业](../../.github/workflows/ci.yml)与 [SDK rollout](../../.github/workflows/sdk-rollout.yml) 的 PR 路径读取 `.github/actions/stage-sdk/test-revisions`。前者总是传入候选 wheel；后者只监听少数工作流和脚本路径，并非通用联测入口。
 2. **Plugin-SDK**：`.github/workflows/sdk-verify.yml` 固定平台提交。正式协议锁只做安装，推理契约测试使用源码对。需要分别证明安装成功和运行时兼容。
@@ -53,11 +53,11 @@
 
 ### P0.3 · 拆开正式轨道并移除固定 SHA（三个代码仓）
 
-- [x] **候选兼容性**：联测的 `Candidate` 作业和显式 `preview` 在一次性检出中用 [sdk_pins.py](../../scripts/ci/sdk_pins.py) 解析临时锁，完成依赖一致性、空缓存离线安装、契约与插件运行验证。临时锁、Git 源和本地路径不提交，不进入正式更新 artifact。原生 CI 的旧候选入口在最后一步切换。
+- [x] **候选兼容性**：联测的 `Candidate` 作业和显式 `preview` 在一次性检出中用 [sdk_pins.py](../../scripts/ci/sdk_pins.py) 解析临时锁，完成依赖一致性、空缓存离线安装、契约与插件运行验证。临时锁、Git 源和本地路径不提交，不进入正式更新 artifact。原生 CI 不使用联测制品。
 - [x] **正式依赖可用性**：[Released 作业](../../.github/workflows/sdk-integration.yml)独立检出原始提交，[核对已提交的锁](../../scripts/ci/sdk_released.py)，在独立缓存中[验证正式依赖](../../scripts/ci/run-sdk-released.sh)。不重写锁、不覆盖 SDK、不下载候选制品。记录版本、来源和摘要，分别报告安装、依赖检查、启动与契约结果。提供方允许构建自身待测包，外部依赖必须来自正式锁；另用全公开组合验证 Python 和 npm 基线。
 - [x] 并行展示两条结论，逐仓定位正式锁缺口。`Compare SDK tracks` 只接受同次尝试两轨均通过。某个阶段失败后，未执行的后续阶段记为 `not_run`。
-- [ ] 解决已定位的缺口。先走兼容性修复，或在维护者授权后用现有 rollout 发布并更新正式锁；不可吞掉失败、放宽断言或自动换源。迁移不以 P2 自动化上线为前提。
-- [ ] 正式路径实测通过后，在同一迁移批次移除 `test-revisions`、两处读取、两仓固定 checkout 和重复构建。普通 PR、默认分支、定时和锁更新 CI 默认只用正式依赖；联测入口显式注入已校验的制品。保留手动 `preview` 诊断能力，其单独成功不满足合并门禁。同步 [CI 选测](../../scripts/ci/plan-ci.mjs)及 [Verdict](../../scripts/ci/verify-ci-verdict.py) 的受影响调用与断言。
+- [x] 经授权发布并更新三仓正式锁。RapidOCR 镜像与 CPU 验收使用仓内无权重版本；ONNXTools 从固定摘要的 Supervision 源码构建无界面依赖版本。保留完整依赖检查。
+- [x] 正式路径实测通过后，同一批次移除 `test-revisions`、两处读取、两仓固定检出和重复构建。原生 CI 只用正式外部依赖；候选只用于显式联测和手动 `preview`。保留原生 `python-sdk-pytest` 的 [CI 选测](../../scripts/ci/plan-ci.mjs)和 [Verdict](../../scripts/ci/verify-ci-verdict.py) 身份，覆盖工作流变更及原生失败、取消和跳过时不放行的场景。
 
 **P0 退出条件**：无关联 PR 不访问候选制品；故意构造“候选通过、正式安装失败”和“正式能安装、启动失败”时保留独立红灯；反向构造候选契约失败也不能放行。三个代码仓不再保存配套提交常量。未解决既有正式依赖缺口时停在并行观察，不能宣布迁移完成。
 
@@ -100,6 +100,6 @@
 ## 实施顺序、验证与回退
 
 - **首个 PR 只做 P0.1**：声明格式、只读解析、输入摘要、离线边界测试和样本快照。先审查该快照能否唯一还原四仓输入，不改当前必需检查。随后 P0.2 先交付各仓验证入口，再接主仓调度；P0.3 按正式轨道实测切换。P1.1 事件观察稳定后才启用 P1.2 规则。P2.1 的结构化输出稳定后接 P2.2，不将生产发布作为开发测试手段。
-- **本地检查**：在 `apps/api` 用 `uv run pytest -q ../../scripts/tests/test_sdk_{integration,bundle}.py` 验证解析、制品和回执，后续门禁状态与竞态用例放在 `test_sdk_gate.py`。按切片运行现有 `test_sdk_pins.py`、`test_sdk_registry.py`、`test_sdk_pr.py`、`test_verify_ci_verdict.py`；选测变化在根目录运行 `node --test scripts/tests/plan-ci.test.mjs`。工作流改动运行 `node scripts/checks/check-workflow-names.mjs --strict`、YAML 校验和对应 Actions 演练。真实安装及跨仓回写分别留证，不能用单元测试代替。
+- **本地检查**：在 `apps/api` 用 `uv run pytest -q ../../scripts/tests/test_sdk_{integration,bundle,released,tracks}.py` 验证解析、制品和回执，后续门禁状态与竞态用例放在 `test_sdk_gate.py`。按切片运行现有 `test_sdk_pins.py`、`test_sdk_registry.py`、`test_sdk_pr.py`、`test_verify_ci_verdict.py`；选测变化在根目录运行 `node --test scripts/tests/plan-ci.test.mjs`。工作流改动运行 `node scripts/checks/check-workflow-names.mjs --strict`、YAML 校验和对应 Actions 演练。真实安装及跨仓回写分别留证，不能用单元测试代替。
 - **回退**：切换前保留当前可复现基线；切换后发生故障，暂停新调度、保持受影响组阻塞，按最后可信输入手动 `preview` 定位。门禁故障由维护者授权回退规则与工作流，保留各仓原生 CI 和正式锁验证；不得以候选绿灯替代正式验收。已发布制品不回写，恢复采用修正版本或经验证的正式锁回退。
 - **交付文档**：实施时同步 `YOAO-Labs/YOAO-Docs:dev/release.md`、相关仓库的开发说明、主仓 `DEV.md` 和 SDK rollout 技能，记录声明、审批、检查含义与故障恢复。按实际影响补充架构决策和 `CHANGELOG.md`。全部验收后按[计划约定](README.md)追加 `## Outcome`，列明合入提交、文档、证据和剩余限制。

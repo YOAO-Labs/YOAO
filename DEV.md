@@ -147,7 +147,7 @@ uv run --script scripts/ci/sdk_integration.py --root "$ROOT" \
 - `Candidate`：验证同一次构建的配套源码。临时锁和仓外离线安装仅用于预览，不写入正式依赖更新。
 - `Released`：从原始检出和独立缓存验证已提交的 `uv.lock`、哈希锁与正式源，不下载候选制品。提供方可构建自身包，外部 SDK 必须来自正式锁。`public-python` 用插件仓两份正式 SDK，`public-javascript` 按同一插件版本从 npm 安装。`attribute-qc` 单独按正式锁安装示例，不与 RapidOCR 启动合并判定。
 
-检查 `sdk-released-<attempt>-<suite>` 中的锁摘要、版本、来源及 `install`、`dependencies`、`startup`、`contract` 四个阶段。`not_run` 表示前置条件未满足，不能视为通过。`Compare SDK tracks` 只接受同一 attempt 两轨均通过；若仅候选通过，保留失败回执，先处理依赖缺口，不替换正式锁或覆盖安装。正式轨道通过前，各仓原生 CI 保留既有配套提交。
+检查 `sdk-released-<attempt>-<suite>` 中的锁摘要、版本、来源及 `install`、`dependencies`、`startup`、`contract` 四个阶段。`not_run` 表示前置条件未满足，不能视为通过。`Compare SDK tracks` 只接受同一 attempt 两轨均通过；若仅候选通过，保留失败回执，先处理依赖缺口，不替换正式锁或覆盖安装。普通 PR 和默认分支的原生 CI 只使用已提交的正式外部依赖。联测需要显式运行；`SDK rollout` 不再随 PR 自动预览。
 
 ## SDK 发布与依赖升级
 

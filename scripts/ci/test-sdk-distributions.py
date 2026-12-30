@@ -88,23 +88,15 @@ def phase(name: str) -> None:
             print(name, file=log)
 
 
-def main(reports: Path, plugin_sdk_wheel: Path | None, candidates: Path | None) -> int:
+def main(reports: Path, candidates: Path | None) -> int:
     reports = reports.resolve()
     reports.mkdir(parents=True, exist_ok=False)
-    if candidates is not None:
-        candidates = candidates.resolve(strict=True)
-        (plugin_sdk_wheel,) = candidates.glob("yoao_plugin_sdk-*.whl")
     omitted = ()
-    if plugin_sdk_wheel is None:
+    if candidates is None:
         plugin_requirement = released_plugin_requirement()
     else:
-        plugin_sdk_wheel = plugin_sdk_wheel.resolve(strict=True)
-        if (
-            not plugin_sdk_wheel.is_file()
-            or not plugin_sdk_wheel.name.startswith("yoao_plugin_sdk-")
-            or plugin_sdk_wheel.suffix != ".whl"
-        ):
-            raise ValueError("Expected a yoao_plugin_sdk wheel")
+        candidates = candidates.resolve(strict=True)
+        (plugin_sdk_wheel,) = candidates.glob("yoao_plugin_sdk-*.whl")
         plugin_requirement = f"{plugin_sdk_wheel}[inference-runtime]"
         omitted = ("--no-emit-package", "yoao-plugin-sdk")
         with plugin_sdk_wheel.open("rb") as blob:
@@ -263,16 +255,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "reports", type=Path, help="new directory for per-suite JUnit reports"
     )
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument(
+    parser.add_argument(
         "--candidates",
         type=Path,
         help="Preverified platform sdist, wheel and Plugin-SDK wheel directory",
     )
-    source.add_argument(
-        "--plugin-sdk-wheel",
-        type=Path,
-        help="matched Plugin-SDK candidate wheel instead of the published plugin-tests pin",
-    )
     args = parser.parse_args()
-    raise SystemExit(main(args.reports, args.plugin_sdk_wheel, args.candidates))
+    raise SystemExit(main(args.reports, args.candidates))

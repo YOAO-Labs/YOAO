@@ -25,7 +25,7 @@ case "$suite" in
     export YOAO_REPO_PATH="$PWD/YOAO" YOAO_PLUGINS_REPO_PATH="$PWD/YOAO-Plugins"
     export YOAO_PLUGIN_SDK_REPO_PATH="$PWD/Plugin-SDK" DOCS_BASE=/YOAO-Docs/
     cd YOAO-Docs
-    pnpm install --frozen-lockfile
+    pnpm --ignore-workspace install --frozen-lockfile
     python -m pip install 'pydantic>=2.5'
     bash scripts/validate-sources.sh
     ;;
