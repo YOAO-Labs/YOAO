@@ -169,14 +169,53 @@ def _platform_sources(repo: str, tree: str, sha: str) -> tuple[dict, dict]:
     return entries, project
 
 
+def _npm_sources(repo: str, tree: str):
+    response = github(f"{repo}/git/trees/{tree}")
+    entries = {item["path"]: (item["mode"], item["sha"]) for item in response["tree"]}
+    if (
+        response["truncated"] is not False
+        or response["sha"] != tree
+        or len(entries) != len(response["tree"])
+        or entries["src"][0] != "040000"
+        or entries["package.json"][0] != "100644"
+        or entries.pop("test")[0] != "040000"
+    ):
+        raise ValueError("Invalid npm package tree")
+    return entries
+
+
 def _same_sources(release: Release, tagged: str, head: str) -> bool:
     original = package_trees(release, tagged)
     current = package_trees(release, head)
     if original == current:
         return True
-    return release.package == "yoao-sdk" and _platform_sources(
-        release.repo, original["python-sdk"], tagged
-    ) == _platform_sources(release.repo, current["python-sdk"], head)
+    if release.package == "yoao-sdk":
+        return _platform_sources(
+            release.repo, original["python-sdk"], tagged
+        ) == _platform_sources(release.repo, current["python-sdk"], head)
+    if original["python"] != current["python"] or _npm_sources(
+        release.repo, original["js"]
+    ) != _npm_sources(release.repo, current["js"]):
+        return False
+    manifest = json.loads(
+        github(
+            f"{release.repo}/contents/packages/js/package.json?ref={tagged}",
+            accept="application/vnd.github.raw+json",
+        )
+    )
+    return (
+        manifest["name"] == "@yoao/plugin-sdk"
+        and manifest["version"] == release.version
+        and set(manifest["files"]) == {"src", "README.md", "README.zh-CN.md", "LICENSE"}
+        and "main" not in manifest
+        and all(
+            path.startswith("src/") and ".." not in path
+            for path in manifest["bin"].values()
+        )
+        and not {"prepack", "prepare", "prepublishOnly"}.intersection(
+            manifest["scripts"]
+        )
+    )
 
 
 def _head(release: Release, branch: str) -> str:

@@ -46,7 +46,7 @@ Both modes read versions from the current sources, require `dev`, and can open P
 
 For an active signed group, wait for reviewed provider merges, their push checks and a new successful default-branch integration. Supply `-f root="$ROOT"` with the approved mode on `dev` and **no SHA inputs**. Compare `sdk-handoff-<attempt>` with the registration: exact generation, attempt, candidate digest, production defaults, package trees and open consumers. Consumer heads are not publication inputs. Verify the [read-only App configuration](../../../DEV.md#关联发布与正式回归) before approval. Never transfer the gate signing key to production. Revalidate after each approval; return to integration on drift.
 
-For reused versions, [the registry check](../../../scripts/ci/sdk_registry.py) requires the original tag or a descendant with identical sources. Only the platform's plugin test pin and corresponding lock can differ inside the package. Only standalone releases may specify the original tag commit in `released_sdk_sha` or `released_plugin_sha`; never use an old SHA to hide a source change. Standalone example:
+For reused versions, [the registry check](../../../scripts/ci/sdk_registry.py) requires the original tag or a descendant with identical published sources. It tolerates platform plugin-test pin and lock changes and changes isolated to tests excluded from the npm package. Only standalone releases may specify the original tag commit in `released_sdk_sha` or `released_plugin_sha`; never use an old SHA to hide a source change. Standalone example:
 
 ```sh
 gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode="${MODE:?choose publish or refresh}" \

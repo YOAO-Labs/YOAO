@@ -446,7 +446,20 @@ def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
         assert not services.writes
 
 
-@pytest.mark.parametrize("change", ["none", "diverged", "python", "js", "missing"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "diverged",
+        "python",
+        "js",
+        "missing",
+        "test",
+        "bundled-test",
+        "manifest",
+        "prepare",
+    ],
+)
 def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, change):
     tagged = "d" * 40
     services.data[PLUGIN_COMMIT] = tagged.encode()
@@ -458,12 +471,58 @@ def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, c
             {
                 "name": name,
                 "type": "dir",
-                "sha": "e" * 40 if sha == tagged and change == name else "f" * 40,
+                "sha": "e" * 40
+                if sha == tagged
+                and (
+                    change == name
+                    or (
+                        name == "js"
+                        and change in {"test", "bundled-test", "manifest", "prepare"}
+                    )
+                )
+                else "f" * 40,
             }
             for name in ("python", "js")
             if change != "missing" or name != "js"
         ]
-    assert services.run("--publish") == (0 if change == "none" else 1)
+    for tree in ("e" * 40, "f" * 40):
+        services.data[f"{PLUGIN}/git/trees/{tree}"] = {
+            "sha": tree,
+            "truncated": False,
+            "tree": [
+                {
+                    "path": "src",
+                    "mode": "040000",
+                    "sha": tree if change == "js" else "1" * 40,
+                },
+                {"path": "test", "mode": "040000", "sha": tree},
+                {
+                    "path": "package.json",
+                    "mode": "100644",
+                    "sha": tree if change == "manifest" else "2" * 40,
+                },
+            ],
+        }
+    services.data[f"{PLUGIN}/contents/packages/js/package.json?ref={tagged}"] = (
+        json.dumps(
+            {
+                "name": "@yoao/plugin-sdk",
+                "version": "4.5.6",
+                "bin": {"cli": "src/cli.mjs"},
+                "files": [
+                    "src",
+                    "README.md",
+                    "README.zh-CN.md",
+                    "LICENSE",
+                    *(["test"] if change == "bundled-test" else []),
+                ],
+                "scripts": {"prepare": "node test/bundle.mjs"}
+                if change == "prepare"
+                else {"test": "node --test"},
+            }
+        ).encode()
+    )
+    assert services.run("--publish") == (0 if change in {"none", "test"} else 1)
     assert not services.writes
 
 
