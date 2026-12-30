@@ -1,7 +1,7 @@
 import { apiClient } from "./client";
 import type { MLBackendResponse } from "@/types";
 import type { OutputAttributeSchemaItem } from "./mlCapabilities";
-import type { MLBackendUnloadResponse } from "./generated/types.gen";
+import type { MLBackendUnloadResponse } from "@yoao/api-types";
 import type { WorkbenchToolIconId } from "@/components/ui/WorkbenchToolIcon";
 
 export interface ProjectMLBackendItem {

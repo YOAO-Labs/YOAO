@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import * as THREE from "three";
 import { alignPsrToFrame, frameRelMatrix } from "./egoAlign";
-import type { FramePose } from "@/api/generated/types.gen";
+import type { FramePose } from "@yoao/api-types";
 
 function pose(fi: number, x: number, yaw = 0): FramePose {
   return {

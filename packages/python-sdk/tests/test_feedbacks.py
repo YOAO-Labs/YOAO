@@ -263,7 +263,7 @@ import importlib.abc
 import sys
 class BlockExtras(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'typer', 'rich', 'textual', 'websockets'}:
+        if fullname.split('.')[0] in {'typer', 'rich', 'websockets'}:
             raise ImportError('optional dependency is unavailable: ' + fullname)
 sys.meta_path.insert(0, BlockExtras())
 from yoao import Client, FeedbackVideoContext, FeedbackPage

@@ -8,7 +8,7 @@ import type {
   SensorCalibrationHistoryOut,
   SensorCalibrationRevisionOut,
   TaskPointCloudManifestResponse,
-} from "@/api/generated";
+} from "@yoao/api-types";
 import { tasksApi } from "@/api/tasks";
 import { pointCloudManifestQueryKey } from "@/api/pointCloudOriginals";
 import { useAuthStore } from "@/stores/authStore";

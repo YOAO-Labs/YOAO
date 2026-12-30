@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { TrajectoryResponse } from "@/api/generated/types.gen";
+import type { TrajectoryResponse } from "@yoao/api-types";
 
 export const scenesApi = {
   getTrajectory: (sceneId: string, init?: RequestInit) =>

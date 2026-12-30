@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { PluginRuntimeReadinessOut, PluginSettingsOut } from "./generated/types.gen";
+import type { PluginRuntimeReadinessOut, PluginSettingsOut } from "@yoao/api-types";
 
 export type PluginSecurityProfile = "default" | "strict";
 export type PluginRuntimeReadiness = PluginRuntimeReadinessOut;

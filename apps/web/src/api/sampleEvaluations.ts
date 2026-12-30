@@ -8,7 +8,7 @@ import type {
   EvaluationSourceOut,
   SampleEvaluationCreate,
   SampleEvaluationOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   EvaluationReport,
@@ -19,7 +19,7 @@ export type {
   MaskPrediction,
   MaskTruth,
   MaskEvaluationAggregate,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type EvaluationAggregate = DetectionEvaluationAggregate | MaskEvaluationAggregate;
 

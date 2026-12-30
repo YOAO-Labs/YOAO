@@ -13,7 +13,7 @@ import type {
   PluginDeployJobOut,
   RunnerObservedContainerOut,
 } from "@/api/adminPluginDeployments";
-import type { BuiltinFormatVariant } from "@/api/generated/types.gen";
+import type { BuiltinFormatVariant } from "@yoao/api-types";
 import type {
   CustomThemePluginPreference,
   ShortcutOverrideBucket,

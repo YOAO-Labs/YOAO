@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { ManagedOriginalReclamationPreview } from "./generated/types.gen";
+import type { ManagedOriginalReclamationPreview } from "@yoao/api-types";
 
 export const storageReclamationApi = {
   preview: (limit: number, cursor?: string, signal?: AbortSignal) => {

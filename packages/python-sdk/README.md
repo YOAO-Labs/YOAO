@@ -2,11 +2,11 @@
 
 YOAO 官方 Python SDK（beta）提供同步客户端，覆盖项目、数据集、任务、标注、反馈、预测、作业、
 导出、模型服务、批次、成员、看板和 API key 等自动化工作流，也支持全局模型服务实例与资源池运维。
-可选依赖提供 `yoao` CLI 与终端监控面板。
+可选依赖提供 `yoao` CLI 自动化与事件流监听；交互式终端管理请使用独立的 `yoao-tui` 制品（参见仓库根目录 `DEV.md#独立管理终端`，无需安装 Python 或 `yoao-sdk`）。
 
-在线学习命名空间覆盖冻结训练数据、训练实验与观测、配方和增强预览、逐样本评估、受控模型回流与发布、学习策略、有预算的参数搜索和人工主动学习；CLI 使用 `yoao learning`，TUI 提供按需加载的训练监控。
+在线学习命名空间覆盖冻结训练数据、训练实验与观测、配方和增强预览、逐样本评估、受控模型回流与发布、学习策略、有预算的参数搜索和人工主动学习；CLI 使用 `yoao learning`。
 
-SDK、CLI 与 TUI 使用独立于平台的 SemVer。platform target 表示该 SDK release 最近一次完成测试与
+SDK 与 CLI 使用独立于平台的 SemVer。platform target 表示该 SDK release 最近一次完成测试与
 OpenAPI 对账的平台基线，不代表未经验证的完整兼容范围。主仓库发布新版本时无需同步更新该字段，
 也不会仅因 target 落后于当前主仓库版本而让契约测试失败；定期优化 SDK 时再更新它：
 
@@ -28,14 +28,14 @@ yoao --version  # yoao <sdk-version>@platform<platform-target-version>
 ```bash
 python -m pip install yoao-sdk
 python -m pip install 'yoao-sdk[cli]'
-python -m pip install 'yoao-sdk[tui]'
+python -m pip install 'yoao-sdk[streams]'
 python -m pip install 'yoao-sdk[plugins]'
 python -m pip install 'yoao-sdk[protocol]'
 ```
 
 离线或自建场景也可改为指向本地构建并校验后的 wheel 路径安装。
 
-核心支持 Python `>=3.10`，内置平台客户端与统一命名空间 `yoao.contracts.*` 下的六组便携协议契约（`yoao.contracts.task`、`yoao.contracts.lifecycle`、`yoao.contracts.plugin`、`yoao.contracts.inference`、`yoao.contracts.protocol_v2`、`yoao.contracts.training`），仅依赖 httpx 与 pydantic（Python 3.10 额外引入纯 Python 的 `tomli`）。CLI、TUI、本机插件部署与协议运行时（`[protocol]`：FastAPI / cryptography / PyJWT）按需选装，不再要求单独安装多个独立的 `yoao-*-contract` 发行包。
+核心支持 Python `>=3.10`，内置平台客户端与统一命名空间 `yoao.contracts.*` 下的六组便携协议契约（`yoao.contracts.task`、`yoao.contracts.lifecycle`、`yoao.contracts.plugin`、`yoao.contracts.inference`、`yoao.contracts.protocol_v2`、`yoao.contracts.training`），仅依赖 httpx 与 pydantic（Python 3.10 额外引入纯 Python 的 `tomli`）。CLI、事件流监听（`[streams]`）、本机插件部署与协议运行时（`[protocol]`：FastAPI / cryptography / PyJWT）按需选装，不再要求单独安装多个独立的 `yoao-*-contract` 发行包。
 
 旧客户端升级时显式运行 `yoao migrate-config`（支持 `--json`）：它把
 `~/.config/ai-annotation/config.toml` 复制到 `~/.config/yoao/config.toml`，保留原文件，
@@ -43,8 +43,7 @@ python -m pip install 'yoao-sdk[protocol]'
 配置按字段依次使用显式参数、`YOAO_BASE_URL`／`YOAO_API_KEY`、新配置文件；
 旧环境变量不会自动读取，需由调用方自行改名。
 
-TUI 支持 Textual 8.x，启动时只加载项目、作业与当前主体；数据集、模型服务、看板和绩效按首次访问加载。
-列表提供筛选与分页，详情可查看数据集条目、批次、项目资源池，并可确认后重试失败作业。
+> 交互式终端管理面板已迁移至独立的 `yoao-tui` 二进制分发（无需安装 Python 或 `yoao-sdk`），`yoao-sdk` 不再提供 `yoao tui` 命令、`yoao.tui` 包或 `[tui]` extra。脚本化与 CI 自动化继续使用 `yoao` CLI。
 
 ## 本机推理插件安装
 
@@ -351,8 +350,6 @@ yoao ml-backends available --project <project-id>   # 列全局模型服务实�
 yoao ml-registry list                               # 超管：全局模型服务实例
 yoao service-pools list                             # 超管：模型服务资源池
 yoao service-pools topology --json                  # 路由拓扑的机器可读快照
-
-yoao tui        # 按需加载的终端监控与轻运维台；需要 [tui] extras
 ```
 
 ZIP 上传和存储扫描均为同步操作。调用前生成并保存一个 UUID；响应不确定时继续传入相同的
@@ -394,7 +391,7 @@ yoao describe learning.runs.create --json
 yoao --error-format json learning runs create --project "$PROJECT_ID" --body - --json < run-request.json
 ```
 
-核心 Python 包提供 `list_capabilities()` 和 `describe_operation()`，无需连接 API 或安装 CLI/TUI extras。目录随 wheel 分发，全量记录 API 的已覆盖、主动排除和尚未接入状态；描述包含参数、请求 schema 与操作级要求。覆盖路由不等于每个业务分支都完整实现，具体限制和服务器资格仍需核对。
+核心 Python 包提供 `list_capabilities()` 和 `describe_operation()`，无需连接 API 或安装 CLI extras。目录随 wheel 分发，全量记录 API 的已覆盖、主动排除和尚未接入状态；描述包含参数、请求 schema 与操作级要求。覆盖路由不等于每个业务分支都完整实现，具体限制和服务器资格仍需核对。
 
 项目与批次异步导出使用 `body=ExportRequestBody(...)` 传视频范围和点云选项，不能将 `scope` / `lidar` 塞入 query kwargs。同步 VOC 使用 `exports.download_voc()` / `batches.download_voc()` 或对应 CLI 下载命令，没有异步 Job ID。完整操作说明见 `docs-site/dev/sdk/agents.md`；安装包还附带英文 `yoao/AGENT_GUIDE.md`。
 

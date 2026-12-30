@@ -3,9 +3,9 @@ import type {
   ReferenceReplicaCandidateList,
   ReferenceReplicaList,
   ReferenceReplicaOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
-export type { ReferenceReplicaCandidate, ReferenceReplicaOut } from "./generated/types.gen";
+export type { ReferenceReplicaCandidate, ReferenceReplicaOut } from "@yoao/api-types";
 
 type CursorParams = { limit: number; cursor?: string; include_total?: boolean };
 const base = (itemId: string) => `/dataset-items/${encodeURIComponent(itemId)}`;

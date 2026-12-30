@@ -18,7 +18,7 @@ import type {
   RuntimeSnapshotResponse,
   TopologyPoolEntry,
   TopologyResponse,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 
 function makePool(overrides: Partial<TopologyPoolEntry> = {}): TopologyPoolEntry {
   return {

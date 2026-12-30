@@ -2,7 +2,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import { TrainingConfigurationEditor } from "./TrainingConfigurationEditor";
 import type { ParameterDrafts } from "./trainingConfiguration";
 

@@ -7,7 +7,7 @@ import type {
   TopologyMemberInstance,
   TopologyPoolEntry,
   TopologyResponse,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 
 export type HealthAxis = "healthy" | "degraded" | "offline" | "unknown";
 export type RoutingAxis = "routable" | "draining" | "bypassed" | "blocked" | "unknown";

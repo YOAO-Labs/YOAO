@@ -45,6 +45,7 @@
 
 ### 待决（Proposed / Draft）
 
+- [0223](0223-standalone-nsh-management-client.md) — 以 NSH 构建独立的 YOAO 终端管理客户端
 - [0222](0222-personal-runtime-dependencies.md) — 个人桌面版运行依赖与数据库权限
 - [0221](0221-plugin-only-inference-registration.md) — 个人版与团队版统一通过插件接入推理服务
 - [0220](0220-multimodal-dataset-source-intake-and-execution-ownership.md) — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权（Accepted；切片 1–7 全部完成）

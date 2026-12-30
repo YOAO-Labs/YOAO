@@ -1,6 +1,6 @@
 ---
 name: yoao-sdk-contracts
-description: Change or verify the YOAO Python SDK, CLI, TUI, portable Python contracts, API coverage, offline operation catalog, or SDK packaging. Use for REST changes that affect SDK classification.
+description: Change or verify the YOAO Python SDK, CLI, portable Python contracts, API coverage, offline operation catalog, or SDK packaging. Use for REST changes that affect SDK classification.
 ---
 
 # Python SDK contracts
@@ -16,8 +16,7 @@ Work in `packages/python-sdk/` using its local test environment. The `yoao-sdk` 
 ## Consumer behavior
 
 - Check parent/child authorization, error mapping and job receipts. For cursor lists, forward the opaque `next_cursor` with the same filters and order, honor `has_more` and reset cursor history on scope changes. Preserve unpaginated arrays where specified.
-- Keep CLI preview, confirmation and automation behavior distinct. Rejection must send no mutation. Preserve JSON output, exit codes and optional dependency errors.
-- For job and training refreshes in `src/yoao/tui/app.py`, preserve `RefreshSlot`'s single running request and one coalesced rerun. An old worker finishing or a stale response must not clear the new request or repaint a different selection. Exercise `tests/test_tui_states.py`.
+- Keep CLI preview, confirmation and automation behavior distinct. Rejection must send no mutation. Preserve JSON output, exit codes and optional dependency errors. Interactive terminal management lives in standalone `apps/tui` (`yoao-tui`), not `packages/python-sdk`.
 
 ## Packaging and versions
 

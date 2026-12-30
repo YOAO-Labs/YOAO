@@ -176,7 +176,6 @@ jobs:
         run: pnpm format:check
       - name: codegen (read snapshot for typecheck)
         if: needs.plan.outputs.lint-scope != 'docs'
-        working-directory: apps/web
         env:
           OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
         run: pnpm codegen
@@ -277,7 +276,6 @@ jobs:
         working-directory: apps/web
         run: pnpm install --frozen-lockfile
       - name: Generate API types from the checked-in snapshot
-        working-directory: apps/web
         env:
           OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
         run: pnpm codegen
@@ -990,7 +988,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate API types for Mask suites
         if: matrix.built != true
-        working-directory: apps/web
         env:
           OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
         run: pnpm codegen

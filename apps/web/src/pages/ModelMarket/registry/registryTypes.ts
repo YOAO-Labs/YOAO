@@ -3,7 +3,7 @@ import type {
   GlobalBackendItem,
   MLIntegrationsOverview,
 } from "@/api/adminMlIntegrations";
-import type { ServicePoolAdminItem, TopologyResponse } from "@/api/generated/types.gen";
+import type { ServicePoolAdminItem, TopologyResponse } from "@yoao/api-types";
 import type { UrlStateIssue } from "@/hooks/useUrlFilterState";
 import type { Diagnostic, RuntimeTopologyViewModel } from "../runtimeTopology";
 import type { RegistryUrlState } from "../marketUrlState";

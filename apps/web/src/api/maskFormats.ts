@@ -3,7 +3,7 @@ import type {
   FormatDescriptorOut,
   FormatExportCapability,
   FormatImportCapability,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 import type { ExportOptions, ExportTarget } from "./projects";
 
 export type FormatDescriptor = FormatDescriptorOut;

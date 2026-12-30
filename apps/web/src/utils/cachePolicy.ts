@@ -1,4 +1,4 @@
-import type { DatasetSourceOut } from "@/api/generated/types.gen";
+import type { DatasetSourceOut } from "@yoao/api-types";
 
 export type CachePolicy = DatasetSourceOut["cache_policy"];
 export const cachePolicyLabels: Record<CachePolicy, string> = {

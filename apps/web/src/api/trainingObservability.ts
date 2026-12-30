@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { LogPage, TelemetryPage, TrainingRecovery } from "./generated/types.gen";
+import type { LogPage, TelemetryPage, TrainingRecovery } from "@yoao/api-types";
 
 export type {
   LogPage,
@@ -7,7 +7,7 @@ export type {
   TrainingRecovery,
   TelemetryOut,
   TrainingFailure,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 const base = (project: string, run: string) => `/projects/${project}/training-runs/${run}`;
 export const trainingObservabilityApi = {

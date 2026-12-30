@@ -1,7 +1,7 @@
 import { useRef, useState, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { datasetSourcesApi } from "@/api/datasetSources";
-import type { StorageLocationOut } from "@/api/generated/types.gen";
+import type { StorageLocationOut } from "@yoao/api-types";
 import { storageConnectionsApi, type StorageConnection } from "@/api/storageConnections";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { Button } from "@/components/ui/Button";

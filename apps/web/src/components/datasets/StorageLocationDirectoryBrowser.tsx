@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronRight, Folder, FolderOpen, RefreshCw } from "lucide-react";
 import { datasetSourcesApi } from "@/api/datasetSources";
-import type { DirectoryEntry } from "@/api/generated/types.gen";
+import type { DirectoryEntry } from "@yoao/api-types";
 import { Button } from "@/components/ui/Button";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";

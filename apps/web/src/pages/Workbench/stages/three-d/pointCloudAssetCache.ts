@@ -1,4 +1,4 @@
-import type { TaskPointCloudManifestResponse } from "@/api/generated";
+import type { TaskPointCloudManifestResponse } from "@yoao/api-types";
 import {
   buildAuthorizedCacheKey,
   executeAssetRead,

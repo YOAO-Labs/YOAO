@@ -72,6 +72,17 @@ test("web change runs Web, Vitest 3 shards, and bounded E2E smoke plus targeted 
   assert.deepEqual(plan.expected_receipts.e2e_suites.toSorted(), ["operational-lists", "smoke"]);
 });
 
+test("shared API type generator changes run Web and Vitest without API tests", () => {
+  const plan = planCi({
+    eventName: "pull_request",
+    paths: ["packages/api-types/openapi-ts.config.ts"],
+  });
+  assert.equal(plan.jobs.web, true);
+  assert.equal(plan.jobs.vitest, true);
+  assert.equal(plan.jobs.pytest, false);
+  assert.deepEqual(plan.expected_receipts.e2e_suites, ["smoke"]);
+});
+
 test("isolated unit and API test changes skip browser E2E with test-only manifest", () => {
   const webUnit = planCi({
     eventName: "pull_request",

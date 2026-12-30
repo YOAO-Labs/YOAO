@@ -1,0 +1,47 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  createReadStream,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+
+const version = "0.11.1";
+const args = process.argv.slice(2);
+const installed = execFileSync("nsh", ["--version"], {
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "inherit"],
+});
+const root = dirname(
+  dirname(realpathSync(execFileSync("which", ["nsh"], { encoding: "utf8" }).trim())),
+);
+const runtime = JSON.parse(readFileSync(join(root, "components/tui.json"), "utf8"));
+if (
+  installed.trim() !== `nsh ${version} (9b9260c)` ||
+  runtime.version !== version ||
+  runtime.commit !== "9b9260c"
+)
+  throw new Error(`需要 NSH ${version}（含匹配的 TUI 运行时）`);
+
+function run(tool, options) {
+  const result = spawnSync(tool, options, { stdio: "inherit" });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+run("pnpm", ["--filter", "@yoao/api-types", "codegen"]);
+if (args[0] === "package") run("nsh", ["check"]);
+run("nsh", args);
+if (args[0] === "package") {
+  renameSync("dist/yoao-tui/yoaotui", "dist/yoao-tui/yoao-tui");
+  copyFileSync("../../LICENSE", "dist/yoao-tui/LICENSE");
+  copyFileSync(join(root, "LICENSE-APACHE"), "dist/yoao-tui/LICENSE-NSH");
+  run("tar", ["-czf", "dist/yoao-tui.tar.gz", "-C", "dist", "yoao-tui"]);
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream("dist/yoao-tui.tar.gz")) hash.update(chunk);
+  writeFileSync("dist/yoao-tui.tar.gz.sha256", `${hash.digest("hex")}  yoao-tui.tar.gz\n`);
+}

@@ -5,7 +5,7 @@ import type {
   OriginalCacheCleanupResult,
   OriginalCacheUsage,
   StorageLocationOut,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { apiClient } from "@/api/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { useAuthStore } from "@/stores/authStore";

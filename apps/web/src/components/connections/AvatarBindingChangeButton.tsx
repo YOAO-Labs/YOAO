@@ -1,4 +1,4 @@
-import type { StorageBindingOut } from "@/api/generated/types.gen";
+import type { StorageBindingOut } from "@yoao/api-types";
 import { StorageBindingChangeButton } from "./StorageBindingChangeButton";
 
 export function AvatarBindingChangeButton(props: {

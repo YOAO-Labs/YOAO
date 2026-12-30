@@ -19,7 +19,7 @@ import { LazyMediaGpuUnderlay } from "@/pages/Workbench/engine-gpu/LazyMediaGpuU
 import { getSharedCameraThumbnailProjector } from "@/pages/Workbench/engine-gpu/sharedCameraThumbnailProjector";
 import type { SharedPointPositionSnapshot } from "@/pages/Workbench/engine-gpu/sharedPointPositionBuffer";
 import { useUnifiedWebGpuExperiment } from "@/pages/Workbench/engine-gpu/unifiedGpuExperiment";
-import type { NormalizedCameraBbox } from "@/api/generated";
+import type { NormalizedCameraBbox } from "@yoao/api-types";
 import type { AnnotationResponse, SensorCalibration } from "@/types";
 
 import { CAMERA_PREVIEW_MAX_WIDTH } from "./pointCloudAssetCache";

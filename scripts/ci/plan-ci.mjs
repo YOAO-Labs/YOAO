@@ -432,7 +432,13 @@ export function planCi({
       continue;
     }
 
-    if (path.startsWith("apps/web/") || WEB_ROOT_FILES.has(path) || path.startsWith("patches/")) {
+    if (
+      path.startsWith("apps/web/") ||
+      path.startsWith("packages/api-types/") ||
+      path.startsWith("packages/plugin-catalog/") ||
+      WEB_ROOT_FILES.has(path) ||
+      path.startsWith("patches/")
+    ) {
       needsLint = true;
       needsFullLint = true;
       needsWeb = true;
@@ -445,7 +451,8 @@ export function planCi({
         if (
           path === "pnpm-lock.yaml" ||
           path === "package.json" ||
-          path === "apps/web/package.json"
+          path === "apps/web/package.json" ||
+          path === "packages/api-types/package.json"
         ) {
           highRiskWarnings.add(`Frontend dependency manifest changed (${path}).`);
         }

@@ -2,7 +2,7 @@ import { storageAccessDenied } from "./storageQueryState";
 import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import type { StorageLocationOut, StorageSourceSummary } from "@/api/generated/types.gen";
+import type { StorageLocationOut, StorageSourceSummary } from "@yoao/api-types";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";

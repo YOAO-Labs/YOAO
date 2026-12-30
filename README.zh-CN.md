@@ -47,7 +47,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 - **数据 → 训练 → 模型回流闭环**：支持按筛选条件冻结不可变训练数据版本，接入受控 GPU/CPU 训练执行器（Ultralytics YOLO、LibreYOLO）完成实验对比、逐样本评估、自动训练与主动学习选样，并将训练模型回流发布为项目预标模型。
 - **生产级数据集与灵活存储**：提供统一全模态新建向导、独立数据集工作台与质量复核（异常图与重复检测）、大文件分片断点续传，支持本地受控目录、S3、只读 SFTP 原地引用或托管导入、周期增量同步，以及跨网络只读站点 Agent 接入远端存储。
 - **协作审核与开放交付**：内置 Data Manager 多维视图、角色与项目权限隔离、批次分派、审阅工作台与讨论线程；内置 11 个格式家族（覆盖 COCO、YOLO、DAVIS、MOT、KITTI、NuScenes 等），支持按模态多目标导出。详见[导入与导出格式](https://yoao-labs.github.io/YOAO-Docs/user-guide/reference/export-formats)。
-- **插件化生态与开放接口**：推理、训练器、格式适配器与主题插件与核心平台解耦，可通过插件市场从 [YOAO-Plugins](https://github.com/YOAO-Labs/YOAO-Plugins) 或自定义仓库按需安装；支持团队版（Team）与个人版（Personal）运行模式，提供完整 OpenAPI 契约与 `yoao-sdk`（Python SDK / CLI / TUI）。
+- **插件化生态与开放接口**：推理、训练器、格式适配器与主题插件与核心平台解耦，可通过插件市场从 [YOAO-Plugins](https://github.com/YOAO-Labs/YOAO-Plugins) 或自定义仓库按需安装；支持团队版（Team）与个人版（Personal）运行模式，提供完整 OpenAPI 契约、`yoao-sdk`（Python SDK / CLI）与独立 `yoao-tui`。
 
 个人版和团队版都通过插件市场接入推理服务。可以安装插件，也可以直连提供有效插件清单的服务。已有插件继续可用，旧的非插件服务需通过插件市场重新接入。
 
@@ -75,7 +75,7 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 | 前端       | React 19 · TypeScript · Vite · Konva · Three.js · WebGPU                                 |
 | 后端       | FastAPI · SQLAlchemy 2 · Celery · PostgreSQL 16 · Redis 7 · S3（RustFS / MinIO）· DuckDB |
 | AI 与训练  | Grounded-SAM-2 · SAM 3 · Ultralytics YOLO · LibreYOLO · ONNX Runtime · RapidOCR          |
-| 文档与集成 | VitePress · OpenAPI · `yoao-sdk`（Python SDK / CLI / TUI）                               |
+| 文档与集成 | VitePress · OpenAPI · `yoao-sdk`（Python SDK / CLI）· 独立 `yoao-tui`                    |
 
 ## 发布产物在哪里
 
@@ -83,15 +83,17 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 
 个人桌面版首次启动时，点击「下载并安装 RustFS」，或选择与提示版本和系统架构一致的官方可执行文件。YOAO 校验后自动管理启停。已安装的组件可离线复用。
 
-| 找什么               | 官方入口                                                                                                                                                     | 如何选择                                                                                                                                                    |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 平台源码、发布说明   | [YOAO 标签](https://github.com/YOAO-Labs/YOAO/tags) · [Releases](https://github.com/YOAO-Labs/YOAO/releases)                                                 | 按正式标签检出源码并初始化子模块，生产 Compose 从源码构建 API 和 Web。源码归档不是桌面安装包。                                                              |
-| Python SDK、CLI、TUI | [PyPI `yoao-sdk`](https://pypi.org/project/yoao-sdk/) · [YOAO Releases](https://github.com/YOAO-Labs/YOAO/releases)                                          | 直接 `pip install yoao-sdk`（按需选装 `[cli]`、`[tui]`、`[protocol]`）。`yoao-sdk` 沿 `sdk-vX.Y.Z` 独立版本化。                                             |
-| 插件开发 SDK         | [PyPI `yoao-plugin-sdk`](https://pypi.org/project/yoao-plugin-sdk/) · [npm `@yoao/plugin-sdk`](https://www.npmjs.com/package/@yoao/plugin-sdk)               | Python 插件运行时 `pip install yoao-plugin-sdk`，JS/TS CLI `npm install @yoao/plugin-sdk`；源码位于 [Plugin-SDK](https://github.com/YOAO-Labs/Plugin-SDK)。 |
-| 官方插件、模型权重   | [YOAO-Plugins 目录](https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/catalog-index.json) · [Releases](https://github.com/YOAO-Labs/YOAO-Plugins/releases) | 按目录中目标系统、架构和设备选择包或镜像。权重另按清单、摘要和许可获取。                                                                                    |
-| 文档与 OpenAPI       | [YOAO-Docs](https://yoao-labs.github.io/YOAO-Docs/) · [在线 OpenAPI](https://yoao-labs.github.io/YOAO-Docs/openapi.json)                                     | 在线文档随源仓更新。对账某次发布时取该标签的 `apps/api/openapi.snapshot.json`。                                                                             |
+| 找什么             | 官方入口                                                                                                                                                     | 如何选择                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 平台源码、发布说明 | [YOAO 标签](https://github.com/YOAO-Labs/YOAO/tags) · [Releases](https://github.com/YOAO-Labs/YOAO/releases)                                                 | 按正式标签检出源码并初始化子模块，生产 Compose 从源码构建 API 和 Web。源码归档不是桌面安装包。                                                              |
+| Python SDK 与 CLI  | [PyPI `yoao-sdk`](https://pypi.org/project/yoao-sdk/) · [YOAO Releases](https://github.com/YOAO-Labs/YOAO/releases)                                          | 直接 `pip install yoao-sdk`（按需选装 `[cli]`、`[streams]`、`[plugins]`、`[protocol]`）。`yoao-sdk` 沿 `sdk-vX.Y.Z` 独立版本化；交互终端见独立 `yoao-tui`。 |
+| 插件开发 SDK       | [PyPI `yoao-plugin-sdk`](https://pypi.org/project/yoao-plugin-sdk/) · [npm `@yoao/plugin-sdk`](https://www.npmjs.com/package/@yoao/plugin-sdk)               | Python 插件运行时 `pip install yoao-plugin-sdk`，JS/TS CLI `npm install @yoao/plugin-sdk`；源码位于 [Plugin-SDK](https://github.com/YOAO-Labs/Plugin-SDK)。 |
+| 官方插件、模型权重 | [YOAO-Plugins 目录](https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/catalog-index.json) · [Releases](https://github.com/YOAO-Labs/YOAO-Plugins/releases) | 按目录中目标系统、架构和设备选择包或镜像。权重另按清单、摘要和许可获取。                                                                                    |
+| 文档与 OpenAPI     | [YOAO-Docs](https://yoao-labs.github.io/YOAO-Docs/) · [在线 OpenAPI](https://yoao-labs.github.io/YOAO-Docs/openapi.json)                                     | 在线文档随源仓更新。对账某次发布时取该标签的 `apps/api/openapi.snapshot.json`。                                                                             |
 
 [候选验证](https://github.com/YOAO-Labs/YOAO/actions/workflows/release-verify.yml)中的镜像归档、构建报告与验收回执只供 CI 验证，正式交付以对应仓库实际发布的附件和清单为准。安装后查找文件见[宿主机与 SSH 端点](./DEV.md#宿主机与-ssh-端点)。
+
+**无头管理**：[构建或解压独立的 `yoao-tui`](./DEV.md#独立管理终端)，无需 Python 或 `yoao-sdk` 即可通过 SSH 管理项目、Data Manager、私有视图、数据集、通知、预标注/训练与平台治理，并在授权下执行预览或二次确认后的管理写操作。`yoao-tui` 已替代旧版 Python `yoao tui` 成为唯一交互式终端客户端，`yoao-sdk` 保留 `yoao` CLI 用于脚本与自动化。
 
 ## 快速开始
 

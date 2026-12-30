@@ -7,7 +7,7 @@ import type {
   AvatarBindingHistory,
   BugAttachmentBindingHistory,
   StorageBindingOut,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import { renderWithProviders } from "@/test/renderWithProviders";

@@ -1,3 +1,4 @@
+import { mergeCatalog } from "../../../../../packages/plugin-catalog/official.ts";
 import type {
   CustomCatalogExtensionPoint,
   CustomPluginCatalogEntryOut,
@@ -314,50 +315,12 @@ export function mergeRemoteAndStaticCatalog(
   remoteCatalog: RemotePluginCatalogResponse | null | undefined,
   staticItems: readonly StaticCatalogPluginManifest[],
 ): StaticCatalogPluginManifest[] {
-  if (!remoteCatalog || remoteCatalog.items.length === 0) {
-    return [...staticItems];
-  }
-
-  const remoteById = new Map<string, RemoteCatalogPluginItemOut>();
-  for (const item of remoteCatalog.items) {
-    remoteById.set(item.catalog_id, item);
-  }
-
-  const consumedRemoteIds = new Set<string>();
-  const merged: StaticCatalogPluginManifest[] = [];
-
-  for (const staticItem of staticItems) {
-    let matched = remoteById.get(staticItem.catalogId);
-    if (
-      !matched &&
-      staticItem.category !== "ui_theme" &&
-      staticItem.category !== "workbench_preset" &&
-      staticItem.category !== "notification_channel"
-    ) {
-      matched = remoteCatalog.items.find(
-        (candidate) =>
-          !consumedRemoteIds.has(candidate.catalog_id) &&
-          candidate.category === staticItem.category &&
-          (staticItem.backendBinding.matchPluginIds.includes(candidate.catalog_id) ||
-            candidate.match_plugin_ids.includes(staticItem.catalogId)),
-      );
-    }
-
-    if (matched) {
-      consumedRemoteIds.add(matched.catalog_id);
-      merged.push(remoteItemToCatalogManifest(matched, staticItem, remoteCatalog.synced_at));
-    } else {
-      merged.push(staticItem);
-    }
-  }
-
-  for (const remoteItem of remoteCatalog.items) {
-    if (!consumedRemoteIds.has(remoteItem.catalog_id)) {
-      merged.push(remoteItemToCatalogManifest(remoteItem, undefined, remoteCatalog.synced_at));
-    }
-  }
-
-  return merged;
+  return mergeCatalog(
+    staticItems,
+    remoteCatalog?.items ?? [],
+    (item) => item,
+    (item, baseline) => remoteItemToCatalogManifest(item, baseline, remoteCatalog?.synced_at),
+  );
 }
 
 export function customCatalogEntryToManifest(

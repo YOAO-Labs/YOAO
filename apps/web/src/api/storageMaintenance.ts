@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { StorageMaintenancePreview, StorageMaintenanceStatus } from "./generated/types.gen";
+import type { StorageMaintenancePreview, StorageMaintenanceStatus } from "@yoao/api-types";
 
 export type StorageMaintenanceOperation = StorageMaintenancePreview["operation"];
 

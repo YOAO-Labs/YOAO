@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import type { StorageUsageBreakdown as Breakdown } from "@/api/generated/types.gen";
+import type { StorageUsageBreakdown as Breakdown } from "@yoao/api-types";
 import { StorageUsageBreakdown } from "./StorageUsageBreakdown";
 
 export const breakdown: Breakdown = {

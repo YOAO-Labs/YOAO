@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { tasksApi } from "@/api/tasks";
 import { useFrameNeighbors } from "@/hooks/useFrameNeighbors";
-import type { PointCloudCameraOut } from "@/api/generated/types.gen";
+import type { PointCloudCameraOut } from "@yoao/api-types";
 import { cameraAnchor } from "./geometry/cameraAnchor";
 
 export interface FrameThumb {

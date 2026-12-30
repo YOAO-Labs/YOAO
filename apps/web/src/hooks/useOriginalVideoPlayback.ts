@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/client";
-import type { VideoPlaybackIdentity } from "@/api/generated";
+import type { VideoPlaybackIdentity } from "@yoao/api-types";
 import {
   captureOriginalOwner,
   describeOriginal,

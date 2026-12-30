@@ -7,7 +7,7 @@ name = "yoao-sdk"
 dynamic = ["version"]
 readme = "README.md"
 license = { file = "LICENSE" }
-description = "YOAO 官方 Python SDK 与便携协议契约: 同步 Client、CLI / TUI 及 task / lifecycle / plugin / inference / protocol-v2 / training 共享契约"
+description = "YOAO 官方 Python SDK 与便携协议契约: 同步 Client、CLI 及 task / lifecycle / plugin / inference / protocol-v2 / training 共享契约"
 requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -33,7 +33,6 @@ protocol = [
 cli = ["typer>=0.12", "rich>=13.0"]
 plugins = ["typer>=0.12", "rich>=13.0"]
 streams = ["websockets>=12"]
-tui = ["textual>=8.2,<9", "typer>=0.12", "rich>=13.0", "websockets>=12"]
 test = [
     "cryptography>=43.0.0",
     "fastapi>=0.110",
@@ -43,7 +42,6 @@ test = [
     "respx>=0.21",
     "typer>=0.12",
     "rich>=13.0",
-    "textual>=8.2,<9",
     "websockets>=12",
     "pytest-asyncio>=0.24",
 ]
@@ -56,7 +54,6 @@ packages = [
     "yoao",
     "yoao.cli",
     "yoao.cli.learning",
-    "yoao.tui",
     "yoao.contracts",
     "yoao.contracts.task",
     "yoao.contracts.lifecycle",

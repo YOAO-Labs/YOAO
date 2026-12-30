@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { DatasetSourceOut, SourceLifecycleImpact } from "@/api/generated/types.gen";
+import type { DatasetSourceOut, SourceLifecycleImpact } from "@yoao/api-types";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

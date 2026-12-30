@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { FramePose } from "@/api/generated/types.gen";
+import type { FramePose } from "@yoao/api-types";
 
 export interface AlignablePsr {
   center: [number, number, number];

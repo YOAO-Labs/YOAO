@@ -26,7 +26,7 @@ import {
   type ReusableSnapshot,
   type TrainingReuseCandidate,
 } from "@/api/trainingRecipes";
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import { useProject } from "@/hooks/useProjects";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { getAuthSessionRevision } from "@/stores/authSession";

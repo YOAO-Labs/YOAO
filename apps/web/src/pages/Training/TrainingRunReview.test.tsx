@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import { TrainingRunReview } from "./TrainingRunReview";
 
 afterEach(cleanup);

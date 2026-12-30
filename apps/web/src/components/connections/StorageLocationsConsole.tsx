@@ -6,11 +6,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { datasetSourcesApi } from "@/api/datasetSources";
 import { storageApi } from "@/api/storage";
-import type {
-  StorageLocationList,
-  StorageLocationOut,
-  StorageProbeOut,
-} from "@/api/generated/types.gen";
+import type { StorageLocationList, StorageLocationOut, StorageProbeOut } from "@yoao/api-types";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";

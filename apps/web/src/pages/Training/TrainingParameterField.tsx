@@ -1,5 +1,5 @@
 import { RotateCcw } from "lucide-react";
-import type { TrainingParameterField as Field } from "@/api/generated/types.gen";
+import type { TrainingParameterField as Field } from "@yoao/api-types";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import {

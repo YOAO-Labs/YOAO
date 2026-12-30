@@ -1,4 +1,4 @@
-import type { BuiltinFormatVariant } from "@/api/generated/types.gen";
+import type { BuiltinFormatVariant } from "@yoao/api-types";
 import { Badge } from "@/components/ui/Badge";
 
 import { BUILTIN_CAPABILITY_LABELS, BUILTIN_MEDIA_TYPE_LABELS } from "./pluginMarketTypes";

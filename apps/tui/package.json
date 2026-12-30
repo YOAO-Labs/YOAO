@@ -1,0 +1,14 @@
+{
+  "name": "@yoao/tui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/nsh.mjs run --target tui",
+    "typecheck": "node scripts/nsh.mjs check",
+    "build": "node scripts/nsh.mjs package --target tui --out dist",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@yoao/api-types": "workspace:*"
+  }
+}

@@ -11,7 +11,7 @@ import type {
   UserNotificationChannelListOut,
   UserNotificationChannelOut,
   VerifyChannelAddressOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   DeleteChannelBindingOut,

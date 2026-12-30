@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
-import type { VideoCollaborationConfig } from "@/api/generated/types.gen";
+import type { VideoCollaborationConfig } from "@yoao/api-types";
 import type { ProjectResponse, VideoSamplingConfig } from "@/api/projects";
 import { PageSection } from "@/components/layout/PageSection";
 import { Input } from "@/components/shadcn/ui/input";

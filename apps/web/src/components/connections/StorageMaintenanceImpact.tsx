@@ -1,8 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type {
-  StorageLocationOut,
-  StorageMaintenanceImpact as Impact,
-} from "@/api/generated/types.gen";
+import type { StorageLocationOut, StorageMaintenanceImpact as Impact } from "@yoao/api-types";
 import { apiClient } from "@/api/client";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionRevision } from "@/hooks/useSessionGuard";

@@ -9,7 +9,7 @@ import type {
   SensorCalibrationHistoryOut,
   SensorCalibrationUpdate,
   TaskPointCloudManifestResponse,
-} from "@/api/generated";
+} from "@yoao/api-types";
 import { POINT_CLOUD_QUALITY_QUERY_KEY } from "@/hooks/usePointCloudQuality";
 
 export function sensorCalibrationKey(taskId: string | null, cameraRole: string | null) {

@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { TrainingStudyCreate } from "./generated/types.gen";
+import type { TrainingStudyCreate } from "@yoao/api-types";
 
 export type { TrainingStudyCreate };
 export type StudyTrialPlan = {

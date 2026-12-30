@@ -5,7 +5,7 @@ import { asyncJobsApi } from "@/api/asyncJobs";
 import type {
   ManagedOriginalVerificationHistory,
   ManagedOriginalVerificationItem,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { managedOriginalVerificationsApi } from "@/api/managedOriginalVerifications";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";

@@ -388,6 +388,8 @@ test("test support, build setup, shared auth, and unknown runtime paths still se
     "apps/web/vitest.setup.ts",
     "apps/web/vite.config.ts",
     "apps/web/playwright.config.ts",
+    "packages/api-types/openapi-ts.config.ts",
+    "packages/plugin-catalog/official.ts",
     "apps/web/e2e/fixtures/video-playback-overlay.tsx",
     "apps/web/e2e/helpers/video-timeline-seek.ts",
     "apps/web/src/stores/authStore.ts",

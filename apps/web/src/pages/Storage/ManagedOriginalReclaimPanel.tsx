@@ -8,7 +8,7 @@ import type {
   ManagedOriginalReclaimItem,
   ManagedOriginalReclaimPreview,
   ManagedOriginalReclaimReview,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { managedOriginalReclaimsApi } from "@/api/managedOriginalReclaims";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";

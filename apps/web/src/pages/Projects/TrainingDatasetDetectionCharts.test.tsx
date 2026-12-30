@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { TrainingDatasetDetectionCharts } from "./TrainingDatasetDetectionCharts";
-import type { TrainingDatasetDetectionStatistics } from "@/api/generated/types.gen";
+import type { TrainingDatasetDetectionStatistics } from "@yoao/api-types";
 
 afterEach(cleanup);
 

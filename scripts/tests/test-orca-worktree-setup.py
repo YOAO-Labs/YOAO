@@ -101,28 +101,18 @@ def test_setup(launcher):
             directory.mkdir()
         for repo in THIRD_PARTY_REPOS:
             create_bare_remote(remotes, staging, repo)
-        dependencies = (
+        local_node_paths = (
             "node_modules",
             "apps/web/node_modules",
-        )
-        manifests = (
-            "pnpm-lock.yaml",
-            "pnpm-workspace.yaml",
-            "package.json",
-            "apps/web/package.json",
+            "packages/api-types/node_modules",
+            "packages/api-types/src/generated",
         )
         for directory in (root, worktree):
-            for name in manifests:
-                path = directory / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("same\n")
-            (directory / "apps/api").mkdir()
+            (directory / "apps/api").mkdir(parents=True)
             (directory / "packages/python-sdk").mkdir(parents=True)
-        for name in dependencies:
-            (root / name).mkdir(exist_ok=True)
-        (root / "node_modules/.pnpm").mkdir()
-        installed_lock = root / "node_modules/.pnpm/lock.yaml"
-        installed_lock.write_text("same\n")
+        for name in local_node_paths:
+            (root / name).mkdir(parents=True, exist_ok=True)
+            (worktree / name).parent.mkdir(parents=True, exist_ok=True)
         (root / "apps/api/.venv").mkdir()
         run_git(worktree, "init", "-b", "main")
         commit_file(worktree, ".env.example", "EXAMPLE=preserve\n", "worktree root")
@@ -166,10 +156,10 @@ def test_setup(launcher):
 
         result = run()
         assert result.returncode == 0, result.stderr
-        for name in (".env", *dependencies):
-            assert (worktree / name).is_symlink()
-            assert (worktree / name).resolve() == (root / name).resolve()
+        assert (worktree / ".env").resolve() == (root / ".env").resolve()
+        assert all(not (worktree / name).is_symlink() for name in local_node_paths)
         assert calls.read_text().splitlines() == [
+            "pnpm install --frozen-lockfile",
             "uv sync --project apps/api --locked --extra test",
             "uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol --group plugin-tests",
             "pnpm codegen",
@@ -197,30 +187,15 @@ def test_setup(launcher):
         assert run().returncode == 0
         assert (worktree / ".env").read_text() == "WORKTREE_VALUE=preserve\n"
 
-        installed_lock.write_text("stale installation\n")
-        previous_calls = calls.read_text()
-        assert run().returncode != 0, (
-            "Do not share an installation from a different lockfile"
-        )
-        assert calls.read_text() == previous_calls
-        for name in dependencies:
-            (worktree / name).unlink()
-        assert run().returncode == 0
-        assert "pnpm install --frozen-lockfile" in calls.read_text()
-        assert all(not (worktree / name).is_symlink() for name in dependencies)
-        installed_lock.write_text("same\n")
-        assert run().returncode == 0
-
-        (worktree / "pnpm-lock.yaml").write_text("different\n")
-        previous_calls = calls.read_text()
-        assert run().returncode != 0
-        assert calls.read_text() == previous_calls
-        for name in dependencies:
-            (worktree / name).unlink()
-        assert run().returncode == 0
-        assert "pnpm install --frozen-lockfile" in calls.read_text()
-
-        (worktree / "pnpm-lock.yaml").write_text("same\n")
+        for name in local_node_paths:
+            path = worktree / name
+            path.symlink_to(root / name, target_is_directory=True)
+            previous_calls = calls.read_text()
+            result = run()
+            assert result.returncode != 0
+            assert f"{name} must be local to this worktree" in result.stderr
+            assert calls.read_text() == previous_calls
+            path.unlink()
         (worktree / "apps/api/.venv").symlink_to(root / "apps/api/.venv")
         previous_calls = calls.read_text()
         assert run().returncode != 0

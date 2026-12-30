@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { TrainerPluginRecord, TransitionTrainerPluginRequest } from "./generated/types.gen";
+import type { TrainerPluginRecord, TransitionTrainerPluginRequest } from "@yoao/api-types";
 
 export type { TrainerPluginRecord, TransitionTrainerPluginRequest };
 

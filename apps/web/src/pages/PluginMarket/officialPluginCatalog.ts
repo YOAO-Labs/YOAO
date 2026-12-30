@@ -6,6 +6,8 @@ import webhookIconUrl from "@/assets/plugin-icons/webhook.svg";
 import wechatPushIconUrl from "@/assets/plugin-icons/wechat-push.svg";
 import wecomIconUrl from "@/assets/plugin-icons/wecom-dm.svg";
 
+import { official } from "../../../../../packages/plugin-catalog/official.ts";
+
 import type { StaticCatalogPluginManifest } from "./pluginMarketTypes";
 
 const BUILTIN_NOTIFICATION_ICON_MAP: Readonly<Record<string, string>> = {
@@ -35,17 +37,7 @@ export function resolveBuiltinNotificationIconSrc(
 
 export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
   {
-    catalogId: "yoao.theme.github",
-    category: "ui_theme",
-    scopeTier: "personal",
-    displayName: "GitHub",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "托管于 YOAO-Plugins 的 GitHub Primer 明暗双色官方主题，自动跟随平台明暗切换，保留高清晰度界面层次与零画布色干扰。",
-    capabilities: ["明暗双色自适应", "GitHub Primer", "WCAG 2.2 AA"],
+    ...official.themeGithub,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github",
     themePayload: {
       baseAppearance: "light",
@@ -106,17 +98,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao.theme.gruvbox",
-    category: "ui_theme",
-    scopeTier: "personal",
-    displayName: "Gruvbox",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "托管于 YOAO-Plugins 的经典 Gruvbox 暖复古双模主题，日间暖羊皮纸抗眩光、夜间暖炭黑低蓝光，自动跟随明暗切换。",
-    capabilities: ["明暗双色自适应", "Gruvbox 暖复古", "WCAG 2.2 AA"],
+    ...official.themeGruvbox,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/gruvbox",
     themePayload: {
       baseAppearance: "dark",
@@ -177,17 +159,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao.theme.catppuccin",
-    category: "ui_theme",
-    scopeTier: "personal",
-    displayName: "Catppuccin",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "托管于 YOAO-Plugins 的 Catppuccin Latte（亮色）与 Mocha（暗色）双模柔和粉彩主题，兼顾现代质感与柔和视觉节奏。",
-    capabilities: ["明暗双色自适应", "Latte / Mocha", "WCAG 2.2 AA"],
+    ...official.themeCatppuccin,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/catppuccin",
     themePayload: {
       baseAppearance: "dark",
@@ -248,17 +220,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao.theme.nord",
-    category: "ui_theme",
-    scopeTier: "personal",
-    displayName: "Nord",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "托管于 YOAO-Plugins 的极地蓝灰 Nord Snow Storm（亮色）与 Polar Night（暗色）双模主题，适合高密度点云与视频质检。",
-    capabilities: ["明暗双色自适应", "Nord 极地蓝灰", "WCAG 2.2 AA"],
+    ...official.themeNord,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/nord",
     themePayload: {
       baseAppearance: "dark",
@@ -319,17 +281,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao.preset.shortcuts-cvat",
-    category: "workbench_preset",
-    scopeTier: "personal",
-    displayName: "CVAT 快捷键",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "一键将标注工作台的前后帧步进与隐藏标注层快捷键映射为传统 CVAT 标注员肌肉记忆键位，仅修改本人偏好且随时可一键还原。",
-    capabilities: ["个人快捷键映射", "跨设备偏好同步", "支持一键还原默认"],
+    ...official.presetShortcutsCvat,
     presetPayload: {
       highlights: [
         "D / F 切换上一帧与下一帧，快速巡检视频与序列任务",
@@ -344,17 +296,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao-feishu-dm",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "飞书私信",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "平台内置飞书企业自建应用私信驱动，无需部署独立容器；超级管理员填写 App ID 与 App Secret 并启用后，成员绑定个人 open_id 即可接收任务与作业卡片消息。",
-    capabilities: ["组织内置驱动", "无需容器部署", "测试消息核验", "按事件独立开关"],
+    ...official.feishuDm,
     brandIconSrc: feishuIconUrl,
     customReadmeLocales: {
       zhCn: "# 飞书私信（组织内置）\n\n平台内置的飞书企业自建应用私信通知渠道，无需部署独立容器或外部网关。\n\n## 核心能力\n\n- 平台直接调用飞书开放平台官方接口向成员发送脱敏任务与作业卡片消息。\n- 超级管理员只需填写并保存一次企业自建应用的 `App ID` 与 `App Secret`。\n- 开通后，全体成员在「我的接收与订阅」绑定个人 `open_id`、发送测试验证并按事件独立开关提醒。",
@@ -365,24 +307,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Configuration & Activation\n\n1. Create an internal Feishu app with bot messaging permissions and copy `App ID` and `App Secret`.\n2. Super admins enter `App ID` and `App Secret` in the Org Credentials tab, save, verify connectivity, and enable the channel.\n3. Members enter their personal `open_id` in My Subscription and verify delivery.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["feishu_dm", "yoao-feishu-dm"],
+      ...official.feishuDm.backendBinding,
       supportsWebDirectRegistration: false,
       builtinOrgChannel: true,
     },
   },
   {
-    catalogId: "yoao-dingtalk-dm",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "钉钉企业通知",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "平台内置钉钉企业内部应用机器人驱动，无需部署独立容器；超级管理员填写 AppKey、AppSecret 与 RobotCode 后，成员绑定钉钉员工 UserId 即可接收任务与评审卡片私信。",
-    capabilities: ["组织内置驱动", "无需容器部署", "测试消息核验", "按事件独立开关"],
+    ...official.dingtalkDm,
     brandIconSrc: dingtalkIconUrl,
     customReadmeLocales: {
       zhCn: "# 钉钉企业通知（组织内置）\n\n平台内置的钉钉企业内部应用机器人通知渠道，无需运行独立容器或维护外部网关。\n\n## 核心能力\n\n- 直接通过钉钉官方企业机器人单聊 API 向成员发送带任务跳转按钮的 ActionCard。\n- 支持 `verify-address` 个人账号可达性验证与按事件精细开关。\n- 超级管理员配置一次组织应用凭据后，全体成员即可自主绑定钉钉员工 `user_id`。",
@@ -393,24 +324,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Configuration & Activation\n\n1. Create a DingTalk internal enterprise app with bot capability and collect `AppKey`, `AppSecret`, and `RobotCode`.\n2. Super admins enter the credentials in the Org Credentials tab, save, verify connectivity, and enable the channel.\n3. Once enabled, members enter their DingTalk `user_id` in My Subscription and verify delivery.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["dingtalk_dm", "yoao-dingtalk-dm"],
+      ...official.dingtalkDm.backendBinding,
       supportsWebDirectRegistration: false,
       builtinOrgChannel: true,
     },
   },
   {
-    catalogId: "yoao-wecom-dm",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "企业微信应用通知（支持个人微信）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "平台内置企业微信自建应用通知驱动，无需部署独立容器；填写 CorpID、AgentId 与 Secret 后即可发送卡片消息，开启企业微信「微信插件」后成员可直接在个人微信查收。",
-    capabilities: ["组织内置驱动", "支持个人微信接收", "测试消息核验", "按事件独立开关"],
+    ...official.wecomDm,
     brandIconSrc: wecomIconUrl,
     customReadmeLocales: {
       zhCn: "# 企业微信应用通知（组织内置 · 支持个人微信）\n\n平台内置的企业微信自建应用通知渠道，兼顾企业微信与个人微信合规接收，无需部署独立容器。\n\n## 核心能力\n\n- 直接调用企业微信官方 `message/send` 推送标准 `textcard` 卡片消息并启用官方防重。\n- 成员在企业微信开启「微信插件」并扫码关注后，所有提醒将合规直达个人微信消息列表。\n- 超级管理员配置一次组织凭据后，全体成员在「我的接收与订阅」绑定个人 `userid` 即可接收。",
@@ -421,24 +341,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Configuration & Activation\n\n1. Create a WeCom custom application and collect `CorpID`, `AgentId`, and `Secret`.\n2. Super admins enter the credentials in the Org Credentials tab, save, verify connectivity, and enable the channel.\n3. Members bind their WeCom `userid` in My Subscription and optionally subscribe to WeCom's WeChat Plugin for personal WeChat delivery.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["wecom_dm", "yoao-wecom-dm"],
+      ...official.wecomDm.backendBinding,
       supportsWebDirectRegistration: false,
       builtinOrgChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-feishu-webhook",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "飞书机器人 Webhook（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "纯个人零部署通道：粘贴你自己的飞书群自定义机器人 Webhook 地址与签名密钥即可接收提醒，无需运行任何独立容器。",
-    capabilities: ["个人免部署", "仅公网 HTTPS", "支持签名校验", "即填即用"],
+    ...official.personalFeishuWebhook,
     brandIconSrc: feishuIconUrl,
     customReadmeLocales: {
       zhCn: "# 飞书机器人 Webhook（个人免部署）\n\n平台内置的个人免部署通知通道，无需搭建企业自建应用或运行独立容器。\n\n## 安全与能力\n\n- 仅允许填写 `https://open.feishu.cn/open-apis/bot/v2/hook/...` 官方地址。\n- 支持飞书自定义机器人 HMAC-SHA256 签名校验。\n- 个人凭据经后端加密保存，按个人账号隔离投递与限流。",
@@ -449,24 +358,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables the Feishu bot channel on this page.\n2. Add a custom bot in your Feishu chat and copy its Webhook URL. If you enable signature verification, copy the signing secret too.\n3. Enter the URL and optional signing secret in My Subscription, save, and send a test message.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_feishu_webhook"],
+      ...official.personalFeishuWebhook.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-dingtalk-webhook",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "钉钉机器人 Webhook（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "纯个人零部署通道：粘贴个人钉钉群自定义机器人 Webhook 与 SEC 加签密钥即可接收通知卡片，无需企业开发者权限。",
-    capabilities: ["个人免部署", "仅公网 HTTPS", "支持 SEC 加签", "即填即用"],
+    ...official.personalDingtalkWebhook,
     brandIconSrc: dingtalkIconUrl,
     customReadmeLocales: {
       zhCn: "# 钉钉机器人 Webhook（个人免部署）\n\n平台内置的个人免部署钉钉群机器人通道，适合个人快速接收任务与评审提醒。\n\n## 安全与能力\n\n- 仅允许 `https://oapi.dingtalk.com/robot/send?access_token=...` 官方地址。\n- 原生支持钉钉机器人「加签（SEC）」安全校验与 ActionCard 跳转卡片。\n- 个人凭据加密存储，仅本人可见、仅推送本人有权限查看的事件。",
@@ -477,24 +375,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Create a custom bot in DingTalk with signing enabled and copy the Webhook URL and `SEC...` secret.\n3. Paste them in My Subscription and verify delivery.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_dingtalk_webhook"],
+      ...official.personalDingtalkWebhook.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-wecom-webhook",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "企业微信群机器人（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "纯个人零部署通道：粘贴企业微信群机器人 Webhook 地址即可推送 Markdown 提醒，无需企业微信后台或独立容器。",
-    capabilities: ["个人免部署", "仅公网 HTTPS", "Markdown 提醒", "即填即用"],
+    ...official.personalWecomWebhook,
     brandIconSrc: wecomIconUrl,
     customReadmeLocales: {
       zhCn: "# 企业微信群机器人（个人免部署）\n\n平台内置的个人免部署企业微信群机器人通道，零部署开箱即用。\n\n## 安全与能力\n\n- 仅允许 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...` 官方地址。\n- 自动将 YOAO 任务、评审与导出事件排版为清晰 Markdown 消息。\n- 个人 Webhook 密钥加密存储，不向管理员或其他成员暴露。",
@@ -505,24 +392,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Add a group bot in WeCom and copy its Webhook URL.\n3. Paste the URL in My Subscription and run a test verification.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_wecom_webhook"],
+      ...official.personalWecomWebhook.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-wxpusher",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "微信推送 · WxPusher（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "纯个人微信合规接收通道：通过 WxPusher 微信服务号将提醒直达个人微信，无需企业微信、无需部署任何容器。",
-    capabilities: ["个人免部署", "直达个人微信", "仅公网 HTTPS", "合规服务号"],
+    ...official.personalWxpusher,
     brandIconSrc: wechatPushIconUrl,
     customReadmeLocales: {
       zhCn: "# 微信推送 · WxPusher（个人免部署）\n\n无需企业微信即可在个人微信接收 YOAO 通知的合规零部署通道。\n\n## 安全与能力\n\n- 通过官方 `https://wxpusher.zjiecode.com/api/send/message` 服务号推送 Markdown 消息。\n- 不涉及任何非官方个人微信逆向协议，稳定且无封号风险。\n- 个人 `AppToken` 加密保存，仅推送本人授权的业务提醒。",
@@ -533,24 +409,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Create an app in WxPusher to obtain your `AppToken`, then scan with WeChat to get your `UID`.\n3. Enter `UID` and `AppToken` in My Subscription and send a test message.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_wxpusher"],
+      ...official.personalWxpusher.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-serverchan",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "微信推送 · Server酱（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "纯个人微信零部署通道：仅需填写一个 Server酱 SendKey 即可把 YOAO 提醒推送到个人微信，最快 30 秒完成配置。",
-    capabilities: ["个人免部署", "直达个人微信", "仅需 SendKey", "即填即用"],
+    ...official.personalServerchan,
     brandIconSrc: wechatPushIconUrl,
     customReadmeLocales: {
       zhCn: "# 微信推送 · Server酱（个人免部署）\n\n极简的个人微信推送通道，只需一个 SendKey 即可接收 YOAO 业务提醒。\n\n## 安全与能力\n\n- 仅向官方 `https://sctapi.ftqq.com/{SendKey}.send` 发送加密 HTTPS 请求。\n- SendKey 全程密文落库，前端界面仅展示脱敏尾号。\n- 每次投递前均执行权限与订阅二次校验，防止越权泄漏。",
@@ -561,24 +426,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Copy your `SendKey` from the ServerChan console.\n3. Paste it in My Subscription, save, and verify delivery.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_serverchan"],
+      ...official.personalServerchan.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-bark",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "Bark iOS 推送（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "面向 iPhone / iPad 的原生 APNs 推送通道：默认直连官方 api.day.app，也支持个人自建公网 HTTPS Bark 服务。",
-    capabilities: ["个人免部署", "iOS 原生推送", "仅公网 HTTPS", "支持自建公网服务"],
+    ...official.personalBark,
     brandIconSrc: barkIconUrl,
     customReadmeLocales: {
       zhCn: "# Bark iOS 推送（个人免部署）\n\n将 YOAO 任务与导出提醒直接推送至 iPhone / iPad 通知中心。\n\n## 安全与能力\n\n- 默认使用官方 `https://api.day.app/push`，只需填写 Bark App 首页的 Device Key。\n- 也支持填写个人自建的公网 HTTPS Bark 根地址。\n- 底层强制连接时公网 IP 校验，严禁私网、回环地址与非 HTTPS 请求。",
@@ -589,24 +443,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Copy your Device Key from the Bark iOS app (and optionally enter a self-hosted public HTTPS Bark URL).\n3. Paste it in My Subscription, save, and run a test verification.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_bark"],
+      ...official.personalBark.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-slack-webhook",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "Slack Incoming Webhook（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "纯个人零部署通道：绑定你的 Slack Incoming Webhook URL 即可向指定 Slack 频道或个人频道发送 Block Kit 提醒。",
-    capabilities: ["个人免部署", "仅公网 HTTPS", "Block Kit 卡片", "即填即用"],
+    ...official.personalSlackWebhook,
     brandIconSrc: slackIconUrl,
     customReadmeLocales: {
       zhCn: "# Slack Incoming Webhook（个人免部署）\n\n平台内置的 Slack Incoming Webhook 个人通知通道，无需部署独立服务。\n\n## 安全与能力\n\n- 仅允许 `https://hooks.slack.com/services/...` 官方地址。\n- 自动发送带任务跳转按钮的 Slack Block Kit 结构化卡片。\n- 个人 Webhook 地址加密存储，按账号隔离限流。",
@@ -617,24 +460,13 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Generate an Incoming Webhook URL in Slack for your channel.\n3. Paste it in My Subscription, save, and verify delivery.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_slack_webhook"],
+      ...official.personalSlackWebhook.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao-personal-generic-webhook",
-    category: "notification_channel",
-    scopeTier: "personal",
-    displayName: "自定义 HTTPS Webhook（个人免部署）",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "向任意公网 HTTPS 端点发送带 HMAC-SHA256 签名的标准 JSON 通知，兼容 ntfy、Gotify 及个人中继服务。",
-    capabilities: ["个人免部署", "HMAC-SHA256 验签", "仅公网 HTTPS", "零容器"],
+    ...official.personalGenericWebhook,
     brandIconSrc: webhookIconUrl,
     customReadmeLocales: {
       zhCn: "# 自定义 HTTPS Webhook（个人免部署）\n\n面向进阶用户的通用公网 HTTPS 个人通知通道。\n\n## 安全与能力\n\n- 目标地址必须为公网 HTTPS 端点，无需提前配置外部容器。\n- 底层强制连接时 IP 绑定，严禁私网 IP、回环地址、云元数据地址与 HTTP 重定向。\n- 支持可选 HMAC-SHA256 签名头 `X-YOAO-Timestamp` 与 `X-YOAO-Signature`。",
@@ -645,50 +477,27 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
       en: "# Setup & Usage\n\n1. A super admin enables this built-in channel with one click.\n2. Members enter their public HTTPS Webhook URL and optional HMAC signing secret in My Subscription.\n3. Save and send a verification request.",
     },
     backendBinding: {
-      extensionPoint: "notification_channel",
-      matchPluginIds: ["personal_generic_webhook"],
+      ...official.personalGenericWebhook.backendBinding,
       supportsWebDirectRegistration: false,
       builtinPersonalChannel: true,
     },
   },
   {
-    catalogId: "yoao.format.labelme-json",
-    category: "format_adapter",
-    scopeTier: "project",
-    displayName: "LabelMe JSON",
-    version: "3.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "官方 LabelMe JSON 格式插件（yoao-format-adapter/stdio-v1），零 Docker 一键启用，支持超过 32 MiB 归档流式导入导出、矩形框与多边形离线预检，以及导出时按需内嵌原图。",
-    capabilities: ["图像矩形与多边形", "流式导入导出 (>32 MiB)", "零 Docker 一键启用"],
+    ...official.formatLabelmeJson,
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/format-adapter/labelme-json",
     backendBinding: {
-      extensionPoint: "format_adapter",
-      matchPluginIds: ["labelme-json", "yoao.format.labelme-json"],
+      ...official.formatLabelmeJson.backendBinding,
       supportsWebDirectRegistration: true,
       projectActionLabel: "前往数据集中心",
       projectActionHref: "/datasets",
     },
   },
   {
-    catalogId: "libreyolo",
-    category: "inference",
-    scopeTier: "project",
-    displayName: "LibreYOLO",
-    version: "1.6.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "基于原生 LibreYOLO（YOLOv9 t/s/m/c）的目标检测推理插件，不依赖 Ultralytics，支持受控训练权重回流与 GPU 生命周期仲裁。",
-    capabilities: ["图像目标检测", "受控模型回流", "受控样本评估", "MIT 许可"],
+    ...official.libreyolo,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/libreyolo",
     backendBinding: {
-      extensionPoint: "inference",
-      matchPluginIds: ["libreyolo", "yoao.libreyolo"],
+      ...official.libreyolo.backendBinding,
       supportsWebDirectRegistration: true,
       cliInstallCommand: [
         "# 1) 预留安装位（镜像须锁定 @sha256 摘要，并替换为实际网络、端口与 GPU 参数）",
@@ -704,30 +513,11 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "ultralytics-yolo",
-    category: "inference",
-    scopeTier: "project",
-    displayName: "Ultralytics YOLO",
-    version: "2.1.0",
-    publisher: "YOAO Official",
-    license: "AGPL-3.0-only",
-    sourceTier: "official",
-    summary:
-      "基于 Ultralytics YOLO 的多任务推理插件，覆盖目标检测、实例分割、姿态估计、旋转框（OBB）、开放词汇检测分割、视觉示例交互与视频跟踪。",
-    capabilities: ["检测 / 分割 / 姿态 / OBB", "开放词汇与视觉示例", "受控模型回流"],
+    ...official.ultralyticsYolo,
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/ultralytics-yolo",
     backendBinding: {
-      extensionPoint: "inference",
-      matchPluginIds: [
-        "ultralytics-yolo",
-        "yoao.ultralytics-yolo",
-        "yoao-ultralytics-yolo-plugin",
-        "yolo",
-        "yolo-backend",
-        "ultralytics-inference",
-        "yoao-yolo-plugin",
-      ],
+      ...official.ultralyticsYolo.backendBinding,
       supportsWebDirectRegistration: true,
       cliInstallCommand: [
         "yoao plugins prepare --image 127.0.0.1:5050/yoao/ultralytics-yolo@sha256:<64位hex> \\",
@@ -740,21 +530,10 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "rapidocr",
-    category: "inference",
-    scopeTier: "project",
-    displayName: "RapidOCR",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "Apache-2.0",
-    sourceTier: "official",
-    summary:
-      "基于 RapidOCR（ONNX）的轻量 OCR 推理插件，支持票据与场景图像的文本检测、文本识别与端到端识别。",
-    capabilities: ["文本检测", "文本识别", "端到端 OCR", "CPU / ONNX 轻量运行"],
+    ...official.rapidocr,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/rapidocr",
     backendBinding: {
-      extensionPoint: "inference",
-      matchPluginIds: ["rapidocr", "yoao.rapidocr"],
+      ...official.rapidocr.backendBinding,
       supportsWebDirectRegistration: true,
       cliInstallCommand: [
         "yoao plugins prepare --image 127.0.0.1:5050/yoao/rapidocr@sha256:<64位hex> \\",
@@ -767,21 +546,10 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "onnxtools",
-    category: "inference",
-    scopeTier: "project",
-    displayName: "ONNX Tools",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "基于 ONNX Tools 的两阶段车辆属性推理插件，支持道路场景车辆检测与车型、车身颜色属性联合分类。",
-    capabilities: ["两阶段车辆检测", "车型与颜色属性分类", "ONNX Runtime 加速"],
+    ...official.onnxtools,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/onnxtools",
     backendBinding: {
-      extensionPoint: "inference",
-      matchPluginIds: ["onnxtools", "yoao.onnxtools"],
+      ...official.onnxtools.backendBinding,
       supportsWebDirectRegistration: true,
       cliInstallCommand: [
         "yoao plugins prepare --image 127.0.0.1:5050/yoao/onnxtools@sha256:<64位hex> \\",
@@ -794,21 +562,10 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "grounded-sam2",
-    category: "inference",
-    scopeTier: "project",
-    displayName: "Grounded-SAM2",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "Apache-2.0",
-    sourceTier: "official",
-    summary:
-      "结合 GroundingDINO 与 SAM 2.1 的开放词汇目标检测、点/框交互式图像分割与长视频掩码跟踪推理插件。",
-    capabilities: ["开放词汇检测", "交互式掩码分割", "视频目标跟踪"],
+    ...official.groundedSam2,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/grounded-sam2",
     backendBinding: {
-      extensionPoint: "inference",
-      matchPluginIds: ["grounded-sam2", "yoao.grounded-sam2"],
+      ...official.groundedSam2.backendBinding,
       supportsWebDirectRegistration: true,
       cliInstallCommand: [
         "yoao plugins prepare --image 127.0.0.1:5050/yoao/grounded-sam2@sha256:<64位hex> \\",
@@ -821,20 +578,10 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "sam3",
-    category: "inference",
-    scopeTier: "project",
-    displayName: "SAM 3",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary: "基于 SAM 3 与 SAM 3.1 的文本提示检测分割、交互式掩码精修及视频时序跟踪推理插件。",
-    capabilities: ["文本提示分割", "交互式分割", "视频时序跟踪"],
+    ...official.sam3,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/sam3",
     backendBinding: {
-      extensionPoint: "inference",
-      matchPluginIds: ["sam3", "yoao.sam3"],
+      ...official.sam3.backendBinding,
       supportsWebDirectRegistration: true,
       cliInstallCommand: [
         "yoao plugins prepare --image 127.0.0.1:5050/yoao/sam3-plugin@sha256:<64位hex> \\",
@@ -847,26 +594,11 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao.trainer.ultralytics-yolo",
-    category: "trainer",
-    scopeTier: "project",
-    displayName: "Ultralytics YOLO 训练器",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "AGPL-3.0-only",
-    sourceTier: "official",
-    summary:
-      "基于 yoao-trainer/v1 协议的断网沙箱训练器，支持 YOLOv8 / YOLO11 / YOLO26 检测与实例分割训练及离线 CPU 增强预览。",
-    capabilities: ["断网容器隔离训练", "CPU 增强预览", "受控权重导出"],
+    ...official.trainerUltralyticsYolo,
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/trainer/ultralytics-yolo",
     backendBinding: {
-      extensionPoint: "trainer",
-      matchPluginIds: [
-        "yoao.trainer.ultralytics-yolo",
-        "yoao.trainer.ultralytics",
-        "ultralytics-trainer",
-      ],
+      ...official.trainerUltralyticsYolo.backendBinding,
       supportsWebDirectRegistration: false,
       cliInstallCommand: [
         "# 1) 由在线训练执行器自动执行 describe、validate-config 与固定样本试训核验（容器模式须绑定 @sha256 摘要）",
@@ -888,21 +620,10 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     },
   },
   {
-    catalogId: "yoao.trainer.libreyolo",
-    category: "trainer",
-    scopeTier: "project",
-    displayName: "LibreYOLO 训练器",
-    version: "1.0.0",
-    publisher: "YOAO Official",
-    license: "MIT",
-    sourceTier: "official",
-    summary:
-      "MIT 许可、无 Ultralytics 依赖的 LibreYOLO9 目标检测训练器插件，训练权重经试跑核验后可直接回流至 LibreYOLO 推理插件。",
-    capabilities: ["MIT 许可无传染", "容器 / 本地隔离进程", "训练到推理闭环"],
+    ...official.trainerLibreyolo,
     homepage: "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/trainer/libreyolo",
     backendBinding: {
-      extensionPoint: "trainer",
-      matchPluginIds: ["yoao.trainer.libreyolo", "libreyolo-trainer"],
+      ...official.trainerLibreyolo.backendBinding,
       supportsWebDirectRegistration: false,
       cliInstallCommand: [
         "# 1) 由在线训练执行器自动执行 describe、validate-config 与固定样本试训核验（容器模式须绑定 @sha256 摘要）",

@@ -11,7 +11,7 @@ import type {
   SiteOut,
   StorageLocationList,
   StorageLocationOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type { AgentLimits };
 

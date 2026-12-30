@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { AuditLogOut, AuditLogList as AuditLogListGen } from "./generated/types.gen";
+import type { AuditLogOut, AuditLogList as AuditLogListGen } from "@yoao/api-types";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 
 export type AuditLogResponse = AuditLogOut;

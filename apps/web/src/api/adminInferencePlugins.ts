@@ -20,7 +20,7 @@ import type {
   PluginResourceBinding,
   PluginSchedulingUpdate,
   RegisterDirectPluginRequest,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   DirectPluginCredentialsUpdate,

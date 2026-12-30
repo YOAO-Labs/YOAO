@@ -1,4 +1,4 @@
-import type { SceneTimelineFrameSummary, SceneTimelineTrackSummary } from "@/api/generated";
+import type { SceneTimelineFrameSummary, SceneTimelineTrackSummary } from "@yoao/api-types";
 
 export interface SceneTimelineSnapshot {
   sceneId: string;

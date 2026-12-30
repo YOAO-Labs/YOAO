@@ -6,7 +6,7 @@ import type {
   CanvasDrawing,
   AnnotationCommentOut,
   AnnotationCommentCreate,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type CommentMention = Mention;
 export type CommentAttachment = Attachment;

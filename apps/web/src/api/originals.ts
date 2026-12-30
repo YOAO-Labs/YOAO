@@ -22,11 +22,11 @@ import {
   type AssetAuthorizationPrincipal,
 } from "./assetTransport";
 import { apiClient, ApiError } from "./client";
-import type { OriginalIdentity } from "./generated";
+import type { OriginalIdentity } from "@yoao/api-types";
 import { hasLocalSessionBootstrapProvider } from "./localSession";
 import { useAuthStore } from "@/stores/authStore";
 
-export type { OriginalIdentity } from "./generated";
+export type { OriginalIdentity } from "@yoao/api-types";
 export type OriginalResource =
   | { kind: "task"; taskId: string }
   | { kind: "item"; datasetId: string; itemId: string }

@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { AgentSourceStatus } from "./AgentSourceStatus";
-import type { AgentSourceStatus as Status } from "@/api/generated/types.gen";
+import type { AgentSourceStatus as Status } from "@yoao/api-types";
 
 afterEach(cleanup);
 const offline: Status = {

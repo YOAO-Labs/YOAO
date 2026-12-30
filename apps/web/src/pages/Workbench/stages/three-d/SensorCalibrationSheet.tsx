@@ -2,7 +2,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HistoryIcon, PencilIcon, RotateCcwIcon, SaveIcon, TriangleAlertIcon } from "lucide-react";
 
-import type { SensorCalibrationRevisionOut } from "@/api/generated";
+import type { SensorCalibrationRevisionOut } from "@yoao/api-types";
 import { ApiError } from "@/api/client";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";

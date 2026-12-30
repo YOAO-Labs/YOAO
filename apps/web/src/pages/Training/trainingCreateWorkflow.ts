@@ -1,4 +1,4 @@
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import type { TrainingDatasetOut } from "@/api/trainingDatasets";
 import type { ReusableSnapshot, TrainingReuseCandidate } from "@/api/trainingRecipes";
 import type { TrainingRunCreate } from "@/api/trainingRuns";

@@ -5,10 +5,13 @@ RUN corepack enable
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY patches ./patches
 COPY apps/web/package.json apps/web/
+COPY packages/api-types/package.json packages/api-types/
 COPY scripts/ops/install-git-hooks.sh scripts/ops/
 RUN CI=1 pnpm install --frozen-lockfile
 COPY apps/api/openapi.snapshot.json apps/api/capability-registry.snapshot.json apps/api/
 COPY apps/web apps/web
+COPY packages/api-types packages/api-types
+COPY packages/plugin-catalog packages/plugin-catalog
 COPY CHANGELOG.md ./
 ARG VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU=true
 ENV VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU=${VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU}

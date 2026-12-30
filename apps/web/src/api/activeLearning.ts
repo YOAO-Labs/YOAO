@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { CocoRleContent } from "./generated/types.gen";
+import type { CocoRleContent } from "@yoao/api-types";
 
 export type SelectionTask = "detect" | "segment";
 export type DetectionPrediction = { class_index: number; score: number; xyxy: number[] };

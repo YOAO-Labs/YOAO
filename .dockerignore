@@ -3,6 +3,8 @@
 **/*.pyi
 apps/api/.venv/
 apps/web/node_modules/
+apps/web/src/api/generated/
+packages/api-types/src/generated/
 **/.pytest_cache/
 **/.mypy_cache/
 **/.ruff_cache/

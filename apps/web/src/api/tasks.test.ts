@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SensorCalibrationUpdate } from "./generated";
+import type { SensorCalibrationUpdate } from "@yoao/api-types";
 
 const { patch } = vi.hoisted(() => ({ patch: vi.fn() }));
 

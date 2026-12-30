@@ -14,7 +14,7 @@ import type {
   ServicePoolCreateRequest,
   ServicePoolPatchRequest,
   ServicePoolMemberPutRequest,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 import type { MLBackendCompute } from "@/utils/mlBackendCompute";
 
 export type {
@@ -39,7 +39,7 @@ export type {
   ServicePoolCreateRequest,
   ServicePoolPatchRequest,
   ServicePoolMemberPutRequest,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type { BucketSummary } from "./storage";
 export type StorageOverview = Pick<

@@ -55,7 +55,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { segmentationTask, trainingTaskLabel } from "../Training/trainingPresentation";
 import { newTrainingVersionName } from "../Training/trainingNames";
 import { TASKS } from "@/api/generated/capabilityVocab.gen";
-import type { ProjectTaskDatasetOut } from "@/api/generated/types.gen";
+import type { ProjectTaskDatasetOut } from "@yoao/api-types";
 import { datasetParentReason } from "./datasetCompatibility";
 import {
   CHECKING_DRAFT_STATE,

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { DatasetSourceOut, SourceRulesImpact } from "@/api/generated/types.gen";
+import type { DatasetSourceOut, SourceRulesImpact } from "@yoao/api-types";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Button } from "@/components/ui/Button";
 import { InfoHint } from "@/components/ui/InfoHint";

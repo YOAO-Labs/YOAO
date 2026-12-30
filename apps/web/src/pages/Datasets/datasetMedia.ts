@@ -1,5 +1,5 @@
 import type { DatasetItemResponse } from "@/api/datasets";
-import type { DatasetImageBackfillResponse } from "@/api/generated";
+import type { DatasetImageBackfillResponse } from "@yoao/api-types";
 import type { VideoMetadata } from "@/types";
 
 export function mediaBackfillPending(status: DatasetImageBackfillResponse["status"] | undefined) {

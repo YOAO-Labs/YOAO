@@ -1,4 +1,4 @@
-import type { CacheStats, ComputeInfo, GpuInfo, HostInfo } from "@/api/generated/types.gen";
+import type { CacheStats, ComputeInfo, GpuInfo, HostInfo } from "@yoao/api-types";
 
 interface Binding {
   backend_id: string;

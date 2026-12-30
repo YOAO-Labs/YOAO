@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { ManagedOriginalReclamationPreview } from "@/api/generated/types.gen";
+import type { ManagedOriginalReclamationPreview } from "@yoao/api-types";
 import { storageReclamationApi } from "@/api/storageReclamation";
 import { useAuthStore } from "@/stores/authStore";
 import { useSessionRevision } from "@/hooks/useSessionGuard";

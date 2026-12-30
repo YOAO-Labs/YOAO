@@ -16,7 +16,7 @@ import type {
   StorageProbeOut,
   StorageUsageBreakdown,
   StorageFaultList,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type StorageFaultFilter = "active" | "recovered" | "all";
 
