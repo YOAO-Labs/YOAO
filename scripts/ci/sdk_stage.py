@@ -77,16 +77,42 @@ def smoke(wheels: Path, work: Path) -> Path:
     return python
 
 
+def build_candidates(workspace: Path, wheels: Path) -> None:
+    wheels.mkdir(parents=True, exist_ok=False)
+    build = (
+        "uv",
+        "build",
+        "--no-sources",
+        "--no-create-gitignore",
+        "--out-dir",
+        wheels,
+    )
+    run(*build, workspace / "YOAO/packages/python-sdk")
+    run(*build, "--wheel", workspace / "Plugin-SDK/packages/python")
+    run(
+        "npm",
+        "pack",
+        "--ignore-scripts",
+        "--pack-destination",
+        wheels,
+        cwd=workspace / "Plugin-SDK/packages/js",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Stage SDK updates in three disposable Git checkouts."
     )
     parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--wheels", required=True, type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--build", action="store_true", help="Only build the candidate distributions."
+    )
+    mode.add_argument(
         "--preview",
         action="store_true",
-        help="Build the checked-out SDKs instead of using verified registry wheels.",
+        help="Validate prebuilt candidates using disposable path pins.",
     )
     args = parser.parse_args()
     workspace = args.workspace.resolve()
@@ -101,18 +127,9 @@ def main() -> None:
         outputs[key + "_sha"] = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=root, text=True
         ).strip()
-    if args.preview:
-        wheels.mkdir(parents=True, exist_ok=False)
-        for project in (platform / "packages/python-sdk", sdk / "packages/python"):
-            run("uv", "build", "--no-sources", "--wheel", "--out-dir", wheels, project)
-        run(
-            "npm",
-            "pack",
-            "--ignore-scripts",
-            "--pack-destination",
-            wheels,
-            cwd=sdk / "packages/js",
-        )
+    if args.build:
+        build_candidates(workspace, wheels)
+        return
     sdk_version, plugin_version = wheel_versions(wheels)
     js = json.loads((sdk / "packages/js/package.json").read_text())
     if (

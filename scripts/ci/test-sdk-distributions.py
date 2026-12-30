@@ -5,10 +5,13 @@ import hashlib
 import os
 from collections import Counter
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,19 +63,40 @@ def matches_sdk_collection(collection: Path, observed: Counter) -> bool:
     return False
 
 
-def main(reports: Path, plugin_sdk_wheel: Path | None) -> int:
+def released_plugin_requirement() -> str:
+    with (SDK / "uv.lock").open("rb") as stream:
+        packages = tomllib.load(stream)["package"]
+    (plugin,) = [item for item in packages if item["name"] == "yoao-plugin-sdk"]
+    (wheel,) = plugin["wheels"]
+    url = urlsplit(wheel["url"])
+    expected = f"yoao_plugin_sdk-{plugin['version']}-py3-none-any.whl"
+    if (
+        plugin["source"] != {"registry": "https://pypi.org/simple"}
+        or url.scheme != "https"
+        or url.netloc != "files.pythonhosted.org"
+        or not url.path.endswith("/" + expected)
+        or url.fragment
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}", wheel["hash"])
+    ):
+        raise ValueError("Expected a hash-locked Plugin-SDK wheel from PyPI")
+    return f"yoao-plugin-sdk[inference-runtime] @ {wheel['url']}#{wheel['hash'].replace(':', '=')}"
+
+
+def phase(name: str) -> None:
+    if path := os.getenv("SDK_PHASE_LOG"):
+        with open(path, "a") as log:
+            print(name, file=log)
+
+
+def main(reports: Path, candidates: Path | None) -> int:
     reports = reports.resolve()
     reports.mkdir(parents=True, exist_ok=False)
-    plugin_requirement = "yoao-plugin-sdk[inference-runtime]"
     omitted = ()
-    if plugin_sdk_wheel is not None:
-        plugin_sdk_wheel = plugin_sdk_wheel.resolve(strict=True)
-        if (
-            not plugin_sdk_wheel.is_file()
-            or not plugin_sdk_wheel.name.startswith("yoao_plugin_sdk-")
-            or plugin_sdk_wheel.suffix != ".whl"
-        ):
-            raise ValueError("Expected a yoao_plugin_sdk wheel")
+    if candidates is None:
+        plugin_requirement = released_plugin_requirement()
+    else:
+        candidates = candidates.resolve(strict=True)
+        (plugin_sdk_wheel,) = candidates.glob("yoao_plugin_sdk-*.whl")
         plugin_requirement = f"{plugin_sdk_wheel}[inference-runtime]"
         omitted = ("--no-emit-package", "yoao-plugin-sdk")
         with plugin_sdk_wheel.open("rb") as blob:
@@ -84,7 +108,7 @@ def main(reports: Path, plugin_sdk_wheel: Path | None) -> int:
         work = Path(temporary).resolve()
         if work.is_relative_to(ROOT):
             raise ValueError("TMPDIR must be outside the checkout for artifact tests")
-        dist = work / "dist"
+        dist = candidates or work / "dist"
         python = work / "venv/bin/python"
         env = {**os.environ, "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}"}
         env.pop("PYTHONPATH", None)
@@ -92,18 +116,21 @@ def main(reports: Path, plugin_sdk_wheel: Path | None) -> int:
         def run(*args, cwd=work):
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
-        run(
-            "uv",
-            "build",
-            "--no-sources",
-            "--python",
-            sys.executable,
-            "--out-dir",
-            dist,
-            SDK,
-        )
+        if candidates is None:
+            run(
+                "uv",
+                "build",
+                "--no-sources",
+                "--python",
+                sys.executable,
+                "--out-dir",
+                dist,
+                SDK,
+            )
+        (sdk_sdist,) = dist.glob("yoao_sdk-*.tar.gz")
+        (sdk_wheel,) = dist.glob("yoao_sdk-*.whl")
         with (reports / "distributions.sha256").open("w") as sums:
-            for artifact in sorted((*dist.glob("*.whl"), *dist.glob("*.tar.gz"))):
+            for artifact in (sdk_sdist, sdk_wheel):
                 with artifact.open("rb") as blob:
                     digest = hashlib.file_digest(blob, "sha256").hexdigest()
                 print(f"{digest}  {artifact.name}", file=sums)
@@ -134,8 +161,6 @@ def main(reports: Path, plugin_sdk_wheel: Path | None) -> int:
             "--constraints",
             constraints,
         )
-        (sdk_sdist,) = dist.glob("yoao_sdk-*.tar.gz")
-        (sdk_wheel,) = dist.glob("yoao_sdk-*.whl")
         run(*install, sdk_sdist)
         run(
             python,
@@ -163,7 +188,9 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             f"{sdk_wheel}[test,plugins,protocol]",
             plugin_requirement,
         )
+        phase("dependencies")
         run("uv", "pip", "check", "--python", python)
+        phase("startup")
         run(
             python,
             "-I",
@@ -173,6 +200,7 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             "from yoao.contracts.inference.plugin import parse_inference_manifest",
         )
         run(python.parent / "yoao", "--version")
+        phase("contract")
 
         sdk = unpack_tests(dist, "yoao_sdk", work)
         expected = test_files(SDK) - set(REPOSITORY_ONLY)
@@ -228,9 +256,9 @@ if __name__ == "__main__":
         "reports", type=Path, help="new directory for per-suite JUnit reports"
     )
     parser.add_argument(
-        "--plugin-sdk-wheel",
+        "--candidates",
         type=Path,
-        help="matched Plugin-SDK candidate wheel instead of the published plugin-tests pin",
+        help="Preverified platform sdist, wheel and Plugin-SDK wheel directory",
     )
     args = parser.parse_args()
-    raise SystemExit(main(args.reports, args.plugin_sdk_wheel))
+    raise SystemExit(main(args.reports, args.candidates))

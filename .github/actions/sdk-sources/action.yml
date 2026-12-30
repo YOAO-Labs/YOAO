@@ -1,0 +1,71 @@
+name: Frozen SDK sources
+description: Fetch the selected frozen checkouts and the exact run artifacts.
+inputs:
+  snapshot-id:
+    description: Immutable snapshot artifact ID
+    required: true
+  bundle-id:
+    description: Immutable candidate bundle artifact ID
+    default: ""
+  sources:
+    description: JSON array of repositories required for the job
+    default: "[]"
+  submodules:
+    description: Initialize plugin submodules for catalog or vendor checks
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        version: "0.11.29"
+        enable-cache: false
+    - uses: actions/download-artifact@v4
+      with:
+        artifact-ids: ${{ inputs.snapshot-id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/snapshot
+    - name: Resolve pinned revisions
+      id: refs
+      shell: bash
+      run: |
+        set -euo pipefail
+        uv venv --python 3.12 "$RUNNER_TEMP/sdk-coordinator"
+        runner="$RUNNER_TEMP/sdk-coordinator/bin/python"
+        uv pip install --python "$runner" 'PyYAML==6.0.3' packaging
+        echo "SDK_COORDINATOR=$runner" >> "$GITHUB_ENV"
+        jq -er '.inputs.repositories | to_entries[] | "\(.key)=\(.value.checkout_sha)"' "$RUNNER_TEMP/snapshot/sdk-integration.json" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      if: contains(fromJSON(inputs.sources), 'YOAO')
+      with:
+        ref: ${{ steps.refs.outputs.YOAO }}
+        path: frozen/YOAO
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      if: contains(fromJSON(inputs.sources), 'Plugin-SDK')
+      with:
+        repository: YOAO-Labs/Plugin-SDK
+        ref: ${{ steps.refs.outputs.Plugin-SDK }}
+        path: frozen/Plugin-SDK
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      if: contains(fromJSON(inputs.sources), 'YOAO-Plugins')
+      with:
+        repository: YOAO-Labs/YOAO-Plugins
+        ref: ${{ steps.refs.outputs.YOAO-Plugins }}
+        path: frozen/YOAO-Plugins
+        submodules: ${{ inputs.submodules }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      if: contains(fromJSON(inputs.sources), 'YOAO-Docs')
+      with:
+        repository: YOAO-Labs/YOAO-Docs
+        ref: ${{ steps.refs.outputs.YOAO-Docs }}
+        path: frozen/YOAO-Docs
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      if: inputs.bundle-id != ''
+      with:
+        artifact-ids: ${{ inputs.bundle-id }}
+        merge-multiple: true
+        path: sdk-bundle

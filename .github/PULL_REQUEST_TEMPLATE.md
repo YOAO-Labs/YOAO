@@ -5,6 +5,7 @@
 ## 关联
 
 <!-- Issue / Bug ID / Plan 文件路径，例如：B-12、docs/plans/archive/2026-05-08-xxx.md -->
+<!-- SDK 跨仓联测（可选）：按 DEV.md「SDK 联测快照」添加唯一的 yaml 围栏，填写 sdk-integration.id 和可选的 repositories。只填配套 PR 号，不填 SHA。 -->
 
 ## 文档影响清单（CLAUDE.md §5）
 

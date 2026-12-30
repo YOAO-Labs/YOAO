@@ -1,12 +1,6 @@
 name: SDK rollout
 
 on:
-  pull_request:
-    branches: [dev]
-    paths:
-      - .github/workflows/sdk-rollout.yml
-      - .github/actions/stage-sdk/**
-      - scripts/ci/sdk_*.py
   workflow_dispatch:
     inputs:
       mode:
@@ -32,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sdk-rollout-${{ (github.event_name == 'pull_request' || inputs.mode == 'preview') && github.run_id || 'production' }}
+  group: sdk-rollout-${{ inputs.mode == 'preview' && github.run_id || 'production' }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +42,7 @@ jobs:
     steps:
       - name: Validate requested snapshots
         env:
-          MODE: ${{ inputs.mode || 'preview' }}
+          MODE: ${{ inputs.mode }}
           PLUGIN: ${{ inputs.plugin_sha }}
           PLUGINS: ${{ inputs.plugins_sha }}
           RELEASED_SDK: ${{ inputs.released_sdk_sha }}
@@ -67,16 +61,12 @@ jobs:
         with:
           path: YOAO
           persist-credentials: false
-      - name: Read SDK test revisions
-        id: candidates
-        if: github.event_name == 'pull_request'
-        run: cat YOAO/.github/actions/stage-sdk/test-revisions >> "$GITHUB_OUTPUT"
       - id: check
         uses: ./YOAO/.github/actions/stage-sdk
         with:
           preview: "true"
-          plugin-sha: ${{ steps.candidates.outputs.plugin_sha || inputs.plugin_sha }}
-          plugins-sha: ${{ steps.candidates.outputs.plugins_sha || inputs.plugins_sha }}
+          plugin-sha: ${{ inputs.plugin_sha }}
+          plugins-sha: ${{ inputs.plugins_sha }}
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'preview'
         with:

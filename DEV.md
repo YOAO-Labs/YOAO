@@ -111,6 +111,44 @@ apps/api/.venv/bin/python scripts/ci/sdk_released.py --suite libreyolo-python311
 
 插件脚本仅在本地共享按 SHA-256 校验的第三方 wheel，不共享 SDK、虚拟环境或正式轨道的 pip/uv 缓存。默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/yoao/sdk-wheels`，可用 `YOAO_SDK_WHEEL_CACHE` 指定。共用目录的重型安装串行执行。镜像缺包或连接失败时回退官方源，摘要不一致时停止。查看 `source`、`cache_hit` 和 `downloaded_bytes` 了解 wheel 的下载情况（不含索引、构建工具、SDK 和网络协议开销）。`YOAO_SDK_WHEEL_OFFLINE=1` 只禁止第三方 wheel 缓存未命中时下载，不是整套联测的断网开关。
 
+## SDK 联测快照
+
+跨仓改动在 YOAO PR 正文中加入一个独立的 `yaml` 代码块。只有下游改动时，改用开放的 YOAO 跟踪 issue。下例中的数字是各仓的 PR 号，不是提交 SHA：
+
+```yaml
+sdk-integration:
+  id: plugin-ui-proposals
+  repositories:
+    Plugin-SDK: 17
+    YOAO-Plugins: 18
+    YOAO-Docs: 24
+```
+
+`id` 用小写字母、数字和连字符。`repositories` 可省略；对未点名的仓库，协调器查找正文中以同样格式声明相同 `id` 的开放 PR。匹配多个时须指定编号，无匹配时冻结该仓的默认分支。普通链接、同名分支和 HTML 注释不参与配对。目标仅限 `YOAO/dev` 和三个配套仓的 `main`。开放 PR 使用实际 head，已合入 PR 使用包含合并提交的当前目标分支。
+
+在主仓根目录使用已登录的 GitHub CLI 和 uv 读取快照。`ROOT` 为主仓 PR 或 issue 号。首次登记保存到新文件；重算时必须提供上次快照，防止成员关闭或退出后被默认分支替代：
+
+```bash
+snapshot_dir=$(mktemp -d)
+uv run --script scripts/ci/sdk_integration.py --root "$ROOT" \
+  --output "$snapshot_dir/sdk-integration.json"
+uv run --script scripts/ci/sdk_integration.py --root "$ROOT" \
+  --previous "$snapshot_dir/sdk-integration.json" --output "$snapshot_dir/next.json"
+```
+
+快照记录四仓 `checkout_sha`、目标分支、PR head、合并提交、源码版本和 `integration_digest`。按 `checkout_sha` 检出到同一目录下的 `YOAO`、`Plugin-SDK`、`YOAO-Plugins` 和 `YOAO-Docs` 后，使用 `--previous <快照> --verify-workspace <目录>` 复查四个 HEAD 和远端输入。历史 PR 没有声明时，仅在四个 PR 均已合入的情况下可传 `--migration <上述 YAML 文件>`，不自动推断旧链接。
+
+在 `dev` 手动运行 **SDK integration**：`root` 填主仓编号，`registration` 首次填 `new`，之后填上次成功上传快照的运行 ID，即使后续验证失败也沿用该登记。工作流冻结四仓，构建一套平台 sdist、两份 Python wheel 和插件 npm 包。候选分发、临时锁、Plugin-SDK 协议矩阵、JS 包入口、插件 CPU 与训练器检查使用同一次构建；文档按四仓冻结源码校验并构建，不部署。关联分支需包含各仓的联测脚本。
+
+按本次 attempt 查看 `sdk-integration-<attempt>` 快照、`sdk-bundle-<attempt>` 制品与清单、`sdk-receipt-<attempt>-<suite>` 单项回执和 `sdk-results-<attempt>` 汇总。消费者只按本次上传 ID 下载，校验摘要和实际检出；汇总前再核对远端输入。跨 attempt 的回执和制品不能混用，请完整重跑。快照过期时用留存快照在本地重算，不用 `new` 绕过成员检查。不要提交快照或临时锁。
+
+**SDK integration** 并行显示两个独立结果，不替代原生 CI、审阅或发布批准，不发包、不改仓库规则，也不创建或合并 PR。
+
+- `Candidate`：验证同一次构建的配套源码。临时锁和仓外离线安装仅用于预览，不写入正式依赖更新。
+- `Released`：从原始检出和独立缓存验证已提交的 `uv.lock`、哈希锁与正式源，不下载候选制品。提供方可构建自身包，外部 SDK 必须来自正式锁。`public-python` 用插件仓两份正式 SDK，`public-javascript` 按同一插件版本从 npm 安装。`attribute-qc` 单独按正式锁安装示例，不与 RapidOCR 启动合并判定。
+
+检查 `sdk-released-<attempt>-<suite>` 中的锁摘要、版本、来源及 `install`、`dependencies`、`startup`、`contract` 四个阶段。`not_run` 表示前置条件未满足，不能视为通过。`Compare SDK tracks` 只接受同一 attempt 两轨均通过；若仅候选通过，保留失败回执，先处理依赖缺口，不替换正式锁或覆盖安装。普通 PR 和默认分支的原生 CI 只使用已提交的正式外部依赖。联测需要显式运行；`SDK rollout` 不再随 PR 自动预览。
+
 ## SDK 发布与依赖升级
 
 在 `YOAO` 仓的 Actions 中选择 **SDK rollout**。默认 `preview` 从当前提交和配套仓库构建 wheel，在临时工作区重算锁、检查插件目录并执行离线安装。不发布、不提交临时锁。跨仓联测可以指定配套 PR 的完整提交 SHA：

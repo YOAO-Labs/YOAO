@@ -299,6 +299,22 @@ def test_injected_regressions_fail_closed(tmp_path: Path):
     assert "0 unexpected failures" in joined
 
 
+def test_candidate_success_cannot_substitute_for_native_sdk_distribution():
+    plan = _make_plan(enabled={"python_sdk_pytest"})
+    for result in ("skipped", "cancelled", "failure"):
+        jobs = _make_jobs(
+            plan, {"python-sdk-pytest": result, "sdk-integration": "success"}
+        )
+        decision = verdict.evaluate_verdict(
+            plan=plan, jobs=jobs, expected_receipt=RECEIPT, plan_receipt=RECEIPT
+        )
+        assert decision["ok"] is False
+        assert (
+            f"job python-sdk-pytest expected success, got {result}"
+            in decision["problems"]
+        )
+
+
 def test_duplicate_shard_modules_omitted_changed_test_and_stale_receipt_fail(
     tmp_path: Path,
 ):

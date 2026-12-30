@@ -1,0 +1,334 @@
+name: SDK integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      root:
+        description: YOAO pull request or tracking issue number
+        type: string
+        required: true
+      registration:
+        description: Previous snapshot run ID, or new for initial registration
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  snapshot:
+    name: Verify SDK snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.snapshot.outputs.artifact-id }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      released: ${{ steps.plan.outputs.released }}
+      attempt: ${{ steps.plan.outputs.attempt }}
+    steps:
+      - name: Validate registration
+        env:
+          ROOT: ${{ inputs.root }}
+          REGISTRATION: ${{ inputs.registration }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/dev && "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO ]]
+          [[ "$ROOT" =~ ^[1-9][0-9]*$ && "$REGISTRATION" =~ ^(new|[1-9][0-9]*)$ ]]
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - name: Locate previous registration
+        id: previous
+        if: inputs.registration != 'new'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRATION: ${{ inputs.registration }}
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$REGISTRATION"
+          attempt=$(gh api "$run" | jq -er 'select(.path == ".github/workflows/sdk-integration.yml" and .head_branch == "dev" and .event == "workflow_dispatch") | .run_attempt')
+          id=$(gh api "$run/artifacts?name=sdk-integration-$attempt" | jq -er 'select(.total_count == 1 and (.artifacts[0].expired | not)) | .artifacts[0].id')
+          echo "artifact=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: inputs.registration != 'new'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.registration }}
+          artifact-ids: ${{ steps.previous.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/registration
+      - name: Freeze repository revisions
+        id: freeze
+        env:
+          ROOT: ${{ inputs.root }}
+          REGISTRATION: ${{ inputs.registration }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$REGISTRATION" != new ]]; then
+            args+=(--previous "$RUNNER_TEMP/registration/sdk-integration.json")
+          fi
+          snapshot="$RUNNER_TEMP/sdk-integration.json"
+          uv run --script scripts/ci/sdk_integration.py --root "$ROOT" "${args[@]}" --output "$snapshot"
+          jq -r '.inputs.repositories | to_entries[] | "\(.key)=\(.value.checkout_sha)"' "$snapshot" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.freeze.outputs.YOAO }}
+          path: frozen/YOAO
+          sparse-checkout: packages/python-sdk/src/yoao
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: YOAO-Labs/Plugin-SDK
+          ref: ${{ steps.freeze.outputs.Plugin-SDK }}
+          path: frozen/Plugin-SDK
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: YOAO-Labs/YOAO-Plugins
+          ref: ${{ steps.freeze.outputs.YOAO-Plugins }}
+          path: frozen/YOAO-Plugins
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: YOAO-Labs/YOAO-Docs
+          ref: ${{ steps.freeze.outputs.YOAO-Docs }}
+          path: frozen/YOAO-Docs
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Check frozen heads and revalidate inputs
+        env:
+          ROOT: ${{ inputs.root }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --script scripts/ci/sdk_integration.py --root "$ROOT" \
+            --previous "$RUNNER_TEMP/sdk-integration.json" --verify-workspace frozen
+      - name: Read frozen test matrices
+        id: plan
+        run: |
+          matrix=$(uv run --no-project --python 3.12 --with PyYAML==6.0.3 --with packaging \
+            python scripts/ci/sdk_bundle.py plan --snapshot "$RUNNER_TEMP/sdk-integration.json")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          released=$(uv run --no-project --python 3.12 --with PyYAML==6.0.3 --with packaging \
+            python scripts/ci/sdk_tracks.py plan <<<"$matrix")
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: snapshot
+        with:
+          name: sdk-integration-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-integration.json
+          if-no-files-found: error
+          retention-days: 30
+
+  released:
+    name: Released ${{ matrix.id }}
+    needs: snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.snapshot.outputs.released) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sdk-sources
+        with:
+          snapshot-id: ${{ needs.snapshot.outputs.artifact }}
+          sources: ${{ toJSON(matrix.sources) }}
+          submodules: ${{ matrix.submodules }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        if: matrix.node != ''
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Test committed SDK dependencies
+        id: test
+        env:
+          SDK_SUITE: ${{ toJSON(matrix) }}
+        run: |
+          "$SDK_COORDINATOR" scripts/ci/sdk_tracks.py test --snapshot "$RUNNER_TEMP/snapshot/sdk-integration.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        with:
+          name: sdk-released-${{ github.run_attempt }}-${{ matrix.id }}
+          path: |
+            sdk-released/${{ matrix.id }}.json
+            ${{ runner.temp }}/sdk-reports/
+          if-no-files-found: error
+          retention-days: 30
+
+  build:
+    name: Build SDK bundle
+    needs: snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      manifest: ${{ steps.seal.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sdk-sources
+        with:
+          snapshot-id: ${{ needs.snapshot.outputs.artifact }}
+          sources: '["YOAO","Plugin-SDK"]'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build and seal distributions
+        id: seal
+        run: |
+          "$SDK_COORDINATOR" scripts/ci/sdk_bundle.py build --snapshot "$RUNNER_TEMP/snapshot/sdk-integration.json"
+          echo "digest=$(sha256sum sdk-bundle/sdk-manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: sdk-bundle-${{ github.run_attempt }}
+          path: sdk-bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Candidate ${{ matrix.id }}
+    needs: [snapshot, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.snapshot.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sdk-sources
+        with:
+          snapshot-id: ${{ needs.snapshot.outputs.artifact }}
+          bundle-id: ${{ needs.build.outputs.artifact }}
+          sources: ${{ toJSON(matrix.sources) }}
+          submodules: ${{ matrix.submodules }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        if: matrix.node != ''
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+        if: matrix.repo == 'YOAO-Docs'
+        with:
+          package_json_file: frozen/YOAO-Docs/package.json
+      - name: Check installed candidates
+        id: test
+        env:
+          SDK_SUITE: ${{ toJSON(matrix) }}
+          SDK_MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
+        run: |
+          "$SDK_COORDINATOR" scripts/ci/sdk_bundle.py test --snapshot "$RUNNER_TEMP/snapshot/sdk-integration.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        with:
+          name: sdk-receipt-${{ github.run_attempt }}-${{ matrix.id }}
+          path: sdk-receipts/${{ matrix.id }}.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.id == 'distributions' }}
+        with:
+          name: sdk-distributions-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-reports/
+          if-no-files-found: error
+
+  collect:
+    name: Verify SDK receipts
+    needs: [snapshot, build, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sdk-sources
+        with:
+          snapshot-id: ${{ needs.snapshot.outputs.artifact }}
+          bundle-id: ${{ needs.build.outputs.artifact }}
+      - name: Locate exact suite receipts
+        id: results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_MATRIX: ${{ needs.snapshot.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          prefix="sdk-receipt-$GITHUB_RUN_ATTEMPT-"
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            | jq -esr --arg prefix "$prefix" --argjson matrix "$SDK_MATRIX" '
+              [.[].artifacts[] | select(.name | startswith($prefix))] |
+              select((map(.name) | sort) == ($matrix | map($prefix + .id) | sort)) |
+              map(.id | tostring) | join(",")')
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.results.outputs.ids }}
+          merge-multiple: true
+          path: sdk-receipts
+      - name: Require all matching candidate receipts
+        env:
+          SDK_MATRIX: ${{ needs.snapshot.outputs.matrix }}
+          SDK_MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
+        run: |
+          "$SDK_COORDINATOR" scripts/ci/sdk_bundle.py collect --snapshot "$RUNNER_TEMP/snapshot/sdk-integration.json" > sdk-results.json
+      - name: Reject stale results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOT: ${{ inputs.root }}
+        run: |
+          snapshot="$RUNNER_TEMP/snapshot/sdk-integration.json"
+          "$SDK_COORDINATOR" scripts/ci/sdk_integration.py \
+            --root "$ROOT" --previous "$snapshot" --output "$RUNNER_TEMP/current.json"
+          cmp "$snapshot" "$RUNNER_TEMP/current.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-results-${{ github.run_attempt }}
+          path: sdk-results.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verdict:
+    name: Compare SDK tracks
+    if: ${{ !cancelled() }}
+    needs: [snapshot, collect, released]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require both tracks on the same attempt
+        env:
+          CANDIDATE: ${{ needs.collect.result }}
+          RELEASED: ${{ needs.released.result }}
+          SNAPSHOT_ATTEMPT: ${{ needs.snapshot.outputs.attempt }}
+        run: python3 scripts/ci/sdk_tracks.py verdict

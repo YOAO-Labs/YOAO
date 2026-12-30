@@ -74,19 +74,35 @@ def uv_pins(path, expected):
 def locked_inputs(workspace, name):
     locks = {}
 
-    def committed(path):
-        root = workspace / PLUGINS
+    def committed(path, repo=PLUGINS):
+        root = workspace / repo
         lock = root / path
         content = subprocess.check_output(["git", "show", f"HEAD:{path}"], cwd=root)
         if lock.is_symlink() or lock.read_bytes() != content:
-            raise ValueError(f"Modified SDK lock: {PLUGINS}/{path}")
-        locks[f"{PLUGINS}/{path}"] = hashlib.sha256(content).hexdigest()
+            raise ValueError(f"Modified SDK lock: {repo}/{path}")
+        locks[f"{repo}/{path}"] = hashlib.sha256(content).hexdigest()
         return content
 
-    expected = {PLATFORM, PLUGIN}
-    pins = requirements(committed(PUBLIC).decode(), expected)
-    slug = "rapidocr" if name == "uv-source-contract" else name.rsplit("-python", 1)[0]
-    project = f"plugins/inference/{slug}"
+    if name == "distributions":
+        path = "packages/python-sdk/uv.lock"
+        committed(path, "YOAO")
+        return locks, uv_pins(workspace / "YOAO" / path, {PLUGIN})
+    if name.startswith("protocol-"):
+        protocol = committed("scripts/protocol-requirements.lock", "Plugin-SDK")
+        return locks, requirements(protocol.decode(), {PLATFORM})
+
+    trainer = name.startswith("trainer-")
+    expected = {PLUGIN} if trainer else {PLATFORM, PLUGIN}
+    filename = "scripts/plugin-sdk-requirements.lock" if trainer else PUBLIC
+    pins = requirements(committed(filename).decode(), expected)
+    if name.startswith("public-") or name == "attribute-qc":
+        return locks, pins
+    slug = (
+        "rapidocr"
+        if name == "uv-source-contract"
+        else name.removeprefix("trainer-").rsplit("-python", 1)[0]
+    )
+    project = f"plugins/{'trainer' if trainer else 'inference'}/{slug}"
     lockfile = f"{project}/uv.lock"
     committed(lockfile)
     if uv_pins(workspace / PLUGINS / lockfile, expected) != pins:
@@ -97,6 +113,7 @@ def locked_inputs(workspace, name):
         "onnxtools-python310": (
             "requirements-build.txt",
             "requirements-runtime.txt",
+            "requirements-supervision.txt",
             "requirements-vcs.txt",
         ),
     }.get(name, ()):
@@ -135,6 +152,8 @@ def isolated_env(work):
         UV_CACHE_DIR=str(work / "uv"),
         RUNNER_TEMP=str(work),
         XDG_CONFIG_HOME=str(work / "config"),
+        npm_config_cache=str(work / "npm"),
+        npm_config_registry="https://registry.npmjs.org",
         PYTHONNOUSERSITE="1",
         SDK_PHASE_LOG=str(work / "phases"),
     )
