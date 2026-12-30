@@ -15,6 +15,7 @@ CHECK = "SDK integration"
 WORKFLOW = "sdk-integration.yml"
 REGRESSION = "sdk-regression.yml"
 MARKER = "<!-- sdk-gate:v1:"
+PR_INDEX = "<!-- sdk-gate:pr-index -->"
 
 
 def write(token, endpoint, payload, method="POST"):
@@ -101,34 +102,76 @@ def encode(state):
     )
 
 
-def records(root=None):
-    endpoint = f"{ROOT}/issues/" + (f"{root}/" if root else "") + "comments"
+def pr_index_issue():
+    """The issue-only writer cannot post a comment on a pull request."""
+    slug = os.environ["SDK_GATE_APP_SLUG"]
+    matches = [
+        row["number"]
+        for row in pages(f"{ROOT}/issues?state=open&creator={slug}%5Bbot%5D")
+        if "pull_request" not in row
+        and row["user"]["type"] == "Bot"
+        and row["user"]["login"] == f"{slug}[bot]"
+        and (row["body"] or "").startswith(PR_INDEX)
+    ]
+    if len(matches) > 1:
+        raise ValueError("Multiple SDK PR registration issues")
+    if matches:
+        return matches[0]
+    return write(
+        "SDK_INDEX_TOKEN",
+        f"{ROOT}/issues",
+        {
+            "title": "SDK PR registrations",
+            "body": (
+                f"{PR_INDEX}\nSigned SDK registrations for YOAO pull requests. "
+                "Use the original PR number for verification and rollout. "
+                "Do not edit or delete registration comments."
+            ),
+        },
+    )["number"]
+
+
+def registrations(app, *, issue=None, verify_signature=True):
+    endpoint = f"{ROOT}/issues/" + (f"{issue}/" if issue else "") + "comments"
     result = {}
     for row in pages(endpoint):
-        app = row.get("performed_via_github_app") or {}
-        if (
-            app.get("id") != int(os.environ["SDK_GATE_APP_ID"])
-            or row["user"]["type"] != "Bot"
-        ):
+        author = row.get("performed_via_github_app") or {}
+        if author.get("id") != app or row["user"]["type"] != "Bot":
             continue
         match = re.search(
             re.escape(MARKER) + r"([0-9a-f]{64}):([A-Za-z0-9+/=]+) -->$", row["body"]
         )
-        if not match or not hmac.compare_digest(match[1], sign(match[2].encode())):
+        if not match or (
+            verify_signature
+            and not hmac.compare_digest(match[1], sign(match[2].encode()))
+        ):
             raise ValueError(f"Untrusted SDK gate record: comment {row['id']}")
         state = json.loads(base64.b64decode(match[2], validate=True))
-        number = state["inputs"]["root"]
+        root = state["inputs"]["root"]
+        location = state.get("index_issue", root)
         if (
-            row["issue_url"] != f"https://api.github.com/repos/{ROOT}/issues/{number}"
-            or number in result
+            ("index_issue" in state and state["inputs"]["origin"] != "pr")
+            or row["issue_url"]
+            != f"https://api.github.com/repos/{ROOT}/issues/{location}"
+            or root in result
         ):
-            raise ValueError(f"Duplicate or misplaced SDK gate record: #{number}")
-        result[number] = (row["id"], state)
+            raise ValueError(f"Duplicate or misplaced SDK gate record: #{root}")
+        result[root] = (row, state)
     return result
 
 
+def records(issue=None):
+    rows = registrations(int(os.environ["SDK_GATE_APP_ID"]), issue=issue)
+    return {root: (row["id"], state) for root, (row, state) in rows.items()}
+
+
+def current(state):
+    root = state["inputs"]["root"]
+    return records(state.get("index_issue", root)).get(root)
+
+
 def save(comment, state):
-    number = state["inputs"]["root"]
+    number = state.get("index_issue", state["inputs"]["root"])
     path = f"comments/{comment}" if comment else f"{number}/comments"
     return write(
         "SDK_INDEX_TOKEN",

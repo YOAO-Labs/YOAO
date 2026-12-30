@@ -1,5 +1,4 @@
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -19,28 +18,16 @@ def _id(value):
     return value
 
 
-def _registration(root, app):
-    rows = [
-        row
-        for row in store.pages(f"{store.ROOT}/issues/{_id(root)}/comments")
-        if (row.get("performed_via_github_app") or {}).get("id") == _id(app)
-        and row["user"]["type"] == "Bot"
-    ]
-    if len(rows) != 1 or rows[0]["issue_url"] != (
-        f"https://api.github.com/repos/{store.ROOT}/issues/{root}"
-    ):
-        raise ValueError("Missing, duplicate or misplaced SDK gate registration")
-    row = rows[0]
+def _registration(root, app, issue):
+    rows = store.registrations(_id(app), issue=_id(issue), verify_signature=False)
+    if root not in rows:
+        raise ValueError("Missing SDK gate registration")
+    row, state = rows[root]
     body = row["body"]
-    marker = re.search(
-        re.escape(store.MARKER) + r"[0-9a-f]{64}:([A-Za-z0-9+/=]+) -->$", body
-    )
-    if not marker:
-        raise ValueError("Malformed SDK gate registration")
-    state = json.loads(base64.b64decode(marker[1], validate=True))
     return {
         "app_id": app,
         "id": _id(row["id"]),
+        **({"index_issue": issue} if issue != root else {}),
         "updated_at": row["updated_at"],
         "body_sha256": hashlib.sha256(body.encode()).hexdigest(),
     }, state
@@ -154,7 +141,7 @@ def _snapshot(root, state, app):
             "SDK rollout blocked by native checks, reviews or gate failures"
         )
     candidate = _candidate(run, attempt, inputs["coordinator_sha"])
-    record, current = _registration(root, app)
+    record, current = _registration(root, app, state.get("index_issue", root))
     if digest(current) != digest(state):
         raise ValueError("SDK registration changed during verification")
     return {
@@ -173,7 +160,7 @@ def _snapshot(root, state, app):
 def freeze(root):
     if not os.environ["SDK_GATE_STATE_KEY"]:
         raise ValueError("Missing SDK gate signing key")
-    comment, state = store.records(_id(root))[root]
+    comment, state = store.records()[_id(root)]
     frozen = _snapshot(root, state, _id(int(os.environ["SDK_GATE_APP_ID"])))
     if (
         frozen["record"]["id"] != comment
@@ -188,7 +175,7 @@ def verify(frozen):
     if os.environ.get("SDK_GATE_STATE_KEY"):
         raise ValueError("Use read-only credentials to recheck a frozen SDK handoff")
     root, app = _id(frozen["root"]), _id(frozen["record"]["app_id"])
-    record, state = _registration(root, app)
+    record, state = _registration(root, app, frozen["record"].get("index_issue", root))
     if record != frozen["record"]:
         raise ValueError("SDK gate comment changed after freeze")
     if digest(_snapshot(root, state, app)) != digest(frozen):

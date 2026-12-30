@@ -170,7 +170,7 @@ def registration(old, inputs, history, *, renew=False):
         "run": None,
         "attempt": None,
         "invalid": False,
-        **({"delivery": old["delivery"]} if old and old.get("delivery") else {}),
+        **{k: old[k] for k in ("index_issue", "delivery") if old and k in old},
     }
 
 
@@ -194,12 +194,20 @@ def refresh(comment, old, state, targets):
         "in_progress",
         f"YOAO#{root}: waiting for the current four-repository integration.",
     )
-    comment = store.save(comment, state)
-    if old:
-        store.cancel(old["run"])
-        delivery.stop(old)
-    run = store.dispatch(state["inputs"])
-    store.save(comment, {**state, "run": run, "attempt": 1})
+    try:
+        if comment is None and state["inputs"]["origin"] == "pr":
+            state = {**state, "index_issue": store.pr_index_issue()}
+        comment = store.save(comment, state)
+        if old:
+            store.cancel(old["run"])
+            delivery.stop(old)
+        run = store.dispatch(state["inputs"])
+        store.save(comment, {**state, "run": run, "attempt": 1})
+    except FAILURES:
+        publish(
+            targets, key, "failure", f"YOAO#{root}: registration or dispatch failed."
+        )
+        raise
 
 
 def public_checks(comment, state, targets, key, report):
@@ -253,7 +261,7 @@ def public_checks(comment, state, targets, key, report):
     delivery.require_fresh(updated, current)
     if live(root, inputs) != (inputs, state["history"]):
         raise ValueError("Source group moved during public regression")
-    if store.records(root).get(root) != (comment, state):
+    if store.current(state) != (comment, state):
         raise ValueError("Superseded public regression")
     if not decisions:
         updated["completed"] = {
@@ -333,7 +341,7 @@ def reconcile(root, record, targets, conflict=False):
             return
         report = evaluate(inputs, history, run_id, attempt)
     except MissingEvidence:
-        if store.records(root).get(root) == (comment, state):
+        if store.current(state) == (comment, state):
             delivery.stop(state)
             refresh(
                 comment, None, registration(state, inputs, history, renew=True), targets
@@ -347,7 +355,7 @@ def reconcile(root, record, targets, conflict=False):
             f"YOAO#{root}: current evidence could not be verified.",
         )
         raise
-    if store.records(root).get(root) != (comment, state):
+    if store.current(state) != (comment, state):
         raise ValueError("Superseded gate generation")
     if state.get("delivery"):
         try:
@@ -469,7 +477,7 @@ def accept_rollout(record, run):
         "in_progress",
         f"YOAO#{root}: verifying approved dependency updates.",
     )
-    if store.records(root).get(root) != record:
+    if store.current(old) != record:
         raise ValueError("Superseded rollout approval")
     delivery.stop(old)
     store.save(comment, current)
@@ -484,6 +492,7 @@ def reconcile_all():
             "SDK_INDEX_TOKEN",
             "SDK_DISPATCH_TOKEN",
             "SDK_GATE_APP_ID",
+            "SDK_GATE_APP_SLUG",
             "SDK_GATE_STATE_KEY",
         )
     ):
