@@ -92,9 +92,9 @@ YOAO 是一个开源、可私有化部署的多模态 AI 辅助数据标注平�
 | 官方插件、模型权重     | [YOAO-Plugins 目录](https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/catalog-index.json) · [Releases](https://github.com/YOAO-Labs/YOAO-Plugins/releases) | 按目录中目标系统、架构和设备选择包或镜像。权重另按清单、摘要和许可获取。                                                                                    |
 | 文档与 OpenAPI         | [YOAO-Docs](https://yoao-labs.github.io/YOAO-Docs/) · [在线 OpenAPI](https://yoao-labs.github.io/YOAO-Docs/openapi.json)                                     | 在线文档随源仓更新。对账某次发布时取该标签的 `apps/api/openapi.snapshot.json`。                                                                             |
 
-[候选验证](https://github.com/YOAO-Labs/YOAO/actions/workflows/release-verify.yml)中的镜像归档、构建报告与验收回执只供 CI 验证，正式交付以对应仓库实际发布的附件和清单为准。安装后查找文件见[宿主机与 SSH 端点](./DEV.md#宿主机与-ssh-端点)。
+[候选验证](https://github.com/YOAO-Labs/YOAO/actions/workflows/release-verify.yml)中的镜像归档、构建报告与验收回执只供 CI 验证，正式交付以对应仓库实际发布的附件和清单为准。安装后查找文件见[宿主机与 SSH 端点](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/ml-backend-maintenance#artifact-paths)。
 
-**无头管理**：[构建或解压独立的 `yoao-tui`](./DEV.md#独立管理终端)，无需 Python 或 `yoao-sdk` 即可通过 SSH 管理项目、Data Manager、私有视图、数据集、通知、预标注/训练与平台治理，并在授权下执行预览或二次确认后的管理写操作。`yoao-tui` 已替代旧版 Python `yoao tui` 成为唯一交互式终端客户端，`yoao-sdk` 保留 `yoao` CLI 用于脚本与自动化。
+**无头管理**：[构建或解压独立的 `yoao-tui`](./apps/tui/README.md)，无需 Python 或 `yoao-sdk` 即可通过 SSH 管理项目、Data Manager、私有视图、数据集、通知、预标注/训练与平台治理，并在授权下执行预览或二次确认后的管理写操作。`yoao-tui` 已替代旧版 Python `yoao tui` 成为唯一交互式终端客户端，`yoao-sdk` 保留 `yoao` CLI 用于脚本与自动化。
 
 ## 快速开始
 

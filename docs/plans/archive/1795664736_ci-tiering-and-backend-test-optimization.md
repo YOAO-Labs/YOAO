@@ -361,5 +361,5 @@
 
 - PR-1 至 PR-4 随 [#195](https://github.com/YOAO-Labs/YOAO/pull/195) 合入。保留本地提交减负、收集前分片、按 JUnit 调整分配、迁移模板复用和慢用例治理成果。历史 `backend-test.yml` 已并入 [CI](../../../.github/workflows/ci.yml)，`verify_module_data_boundary` 后续退役。历史分片耗时不能证明现在达到原预算。
 - PR-5 已完成多批修复，但记录不足以证明原定的连续全绿基线或夜间稳定性。各批次失败是当时的观测，不再逐项列作当前故障。
-- PR-6 的定时全量已落地。合并队列、PR-7 影子切流与 PR-8 合并候选选测由[后续方案](1796131126_pr-tier-ci-and-short-check-names.md#outcome)取代，并非验收通过。现行规则见 [DEV.md](../../../DEV.md#pr-检查)和[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
+- PR-6 的定时全量已落地。合并队列、PR-7 影子切流与 PR-8 合并候选选测由[后续方案](1796131126_pr-tier-ci-and-short-check-names.md#outcome)取代，并非验收通过。现行规则见 [pr-checks.md](../../ci/pr-checks.md)和[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
 - PR-9 未被替代。没有找到计划中的 `release-verify.yml` 或针对实际候选制品的安装、升级与冒烟验收记录。此项未交付，不能用普通 CI 代替。

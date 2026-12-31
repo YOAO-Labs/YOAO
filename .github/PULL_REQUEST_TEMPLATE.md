@@ -5,16 +5,16 @@
 ## 关联
 
 <!-- Issue / Bug ID / Plan 文件路径，例如：B-12、docs/plans/archive/2026-05-08-xxx.md -->
-<!-- SDK 跨仓联测（可选）：按 DEV.md「SDK 联测快照」添加唯一的 yaml 围栏，填写 sdk-integration.id 和可选的 repositories。只填配套 PR 号，不填 SHA。 -->
+<!-- SDK 跨仓联测（可选）：按 docs/ci/sdk-integration.md「SDK 联测快照」添加唯一的 yaml 围栏，填写 sdk-integration.id 和可选的 repositories。只填配套 PR 号，不填 SHA。 -->
 
-## 文档影响清单（CLAUDE.md §5）
+## 文档影响清单（AGENTS.md）
 
 - [ ] 不涉及文档（仅内部重构 / 测试 / CI）
 - [ ] 新增/修改 API → 已更新 `apps/api/openapi.snapshot.json`（并在 `YOAO-Labs/YOAO-Docs` 更新 `api/guides/`）
 - [ ] 新增/修改功能 → 已在 `YOAO-Labs/YOAO-Docs` 更新 `user-guide/{annotator|admin|superadmin}/`
 - [ ] AI 能力 / 路由 / Job / 候选流变更 → 已检查用户任务、数据生命周期、API/协议、部署恢复、权限审计；不适用项与原因：
 - [ ] 架构变更 → 已在 `YOAO-Labs/YOAO-Docs` 更新 `dev/concepts/`，必要时新增 `docs/adr/`
-- [ ] 环境变量变更 → 已更新 `.env.example` 与 `DEV.md`
+- [ ] 环境变量变更 → 已更新 `.env.example`（推送后 `YOAO-Docs` 自动同步 `env-vars.md`）
 - [ ] 引入新踩坑 → 已在 `YOAO-Labs/YOAO-Docs` 新增 `dev/troubleshooting/*.md`
 - [ ] 发版 → 已更新 `CHANGELOG.md`（含版本号与日期）
 

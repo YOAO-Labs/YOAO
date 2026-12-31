@@ -4,7 +4,7 @@
 
 ## 当前状态与交付边界
 
-- 四仓原生 CI 已切换，独立分支演练不作为 `dev` 的可信登记。P1 [门禁入口](../../.github/workflows/sdk-gate.yml)默认只允许指定运行的只读观察。自动回写需[单独配置](../../DEV.md#sdk-合并前复核)并验证真实事件链。P2 使用同一根记录，未获授权的规则启用和生产验收不作为已完成项。
+- 四仓原生 CI 已切换，独立分支演练不作为 `dev` 的可信登记。P1 [门禁入口](../../.github/workflows/sdk-gate.yml)默认只允许指定运行的只读观察。自动回写需[单独配置](../ci/sdk-integration.md#sdk-合并前复核)并验证真实事件链。P2 使用同一根记录，未获授权的规则启用和生产验收不作为已完成项。
 - 第一条验收路径：以已合入的 [YOAO#288](https://github.com/YOAO-Labs/YOAO/pull/288) 为迁移样本，分别回答「配套源码是否兼容」和「按已提交的锁安装后能否运行」。历史[独立安装记录](evidence/1798084595_plugin-ui-and-extension-upgrade/plugin-ui-extension-run-ledger.md)说明，同名同版本的已发布包可能缺少候选契约。历史结果不能代替当前提交的验证。
 - 只读入口由调用者提供快照或运行 ID；自动模式使用协调 App 在根记录维护的签名索引。快照通过不代表候选兼容、正式依赖可用或允许合并。
 - 本计划不分配 SDK 版本，不改应用版本或平台目标版本，不引入合并队列，不自动批准、合并或发布。配置 GitHub App、仓库规则、生产发布、创建依赖 PR 和合并分别需要维护者授权。离线演练不能代替远端验收。
@@ -33,7 +33,7 @@
       YOAO-Docs: 789
   ```
 
-- [x] 在[解析器](../../scripts/ci/sdk_integration.py)中分开实现 GitHub 读取、纯解析和规范化输出，提供[本地只读入口](../../DEV.md#sdk-联测快照)和[手动工作流](../../.github/workflows/sdk-integration.yml)。仅允许 `YOAO-Labs` 下四个固定仓库，目标分支依次为 `dev`、`main`、`main`、`main`。显式 PR 优先，省略项搜索同一 `id` 的开放 PR；唯一时配对，无匹配时冻结默认分支。查询失败、结果不全、重复候选、指向错误分支、同一 PR 归属多个开放组均阻断。重算时已关联项关闭、删除声明或换绑不能静默回退到默认分支。
+- [x] 在[解析器](../../scripts/ci/sdk_integration.py)中分开实现 GitHub 读取、纯解析和规范化输出，提供[本地只读入口](../ci/sdk-integration.md#sdk-联测快照)和[手动工作流](../../.github/workflows/sdk-integration.yml)。仅允许 `YOAO-Labs` 下四个固定仓库，目标分支依次为 `dev`、`main`、`main`、`main`。显式 PR 优先，省略项搜索同一 `id` 的开放 PR；唯一时配对，无匹配时冻结默认分支。查询失败、结果不全、重复候选、指向错误分支、同一 PR 归属多个开放组均阻断。重算时已关联项关闭、删除声明或换绑不能静默回退到默认分支。
 - [x] 快照保存实际成员集合。无主仓代码改动时允许用主仓跟踪 issue 声明同一结构，冻结 `YOAO/dev`；未声明的历史合并组只接受显式 `--migration` 文件及四个已合入 PR。以 `YOAO#编号` 标识根记录，避免为了保存自己的 SHA 反复提交。只读解析不授予换绑、解除或发布权限。
 - [x] 生成不可变 `sdk-integration.json`：格式版本、组标识、阶段、策略版本、协调器提交、按仓排序的 `repo / pr 或 null / base_ref / base_sha / head_sha / checkout_sha`、两个 Python 包和 npm 包的源码版本。解析时冻结完整 40 位提交，检出后核对 `HEAD`。联测使用 PR head；已合入项记录实际 merge/squash 提交及当前目标分支包含关系。
 - [x] 对规范化输入 JSON 求 SHA-256 得 `integration_digest`。时间、运行 ID 和结果不参与计算。不能将产物摘要写回输入导致身份循环。
@@ -107,4 +107,4 @@
 - **首个 PR 只做 P0.1**：声明格式、只读解析、输入摘要、离线边界测试和样本快照。先审查该快照能否唯一还原四仓输入，不改当前必需检查。随后 P0.2 先交付各仓验证入口，再接主仓调度；P0.3 按正式轨道实测切换。P1.1 事件观察稳定后才启用 P1.2 规则。P2.1 的结构化输出稳定后接 P2.2，不将生产发布作为开发测试手段。
 - **本地检查**：在 `apps/api` 用 `uv run pytest -q ../../scripts/tests/test_sdk_{integration,bundle,released,tracks}.py` 验证解析、制品和回执，后续门禁状态与竞态用例放在 `test_sdk_gate.py`。按切片运行现有 `test_sdk_pins.py`、`test_sdk_registry.py`、`test_sdk_pr.py`、`test_verify_ci_verdict.py`；选测变化在根目录运行 `node --test scripts/tests/plan-ci.test.mjs`。工作流改动运行 `node scripts/checks/check-workflow-names.mjs --strict`、YAML 校验和对应 Actions 演练。真实安装及跨仓回写分别留证，不能用单元测试代替。
 - **回退**：切换前保留当前可复现基线；切换后发生故障，暂停新调度、保持受影响组阻塞，按最后可信输入手动 `preview` 定位。门禁故障由维护者授权回退规则与工作流，保留各仓原生 CI 和正式锁验证；不得以候选绿灯替代正式验收。已发布制品不回写，恢复采用修正版本或经验证的正式锁回退。
-- **交付文档**：实施时同步 `YOAO-Labs/YOAO-Docs:dev/release.md`、相关仓库的开发说明、主仓 `DEV.md` 和 SDK rollout 技能，记录声明、审批、检查含义与故障恢复。按实际影响补充架构决策和 `CHANGELOG.md`。全部验收后按[计划约定](README.md)追加 `## Outcome`，列明合入提交、文档、证据和剩余限制。
+- **交付文档**：实施时同步 `YOAO-Labs/YOAO-Docs:dev/release.md`、相关仓库的开发说明、主仓 `docs/ci/sdk-integration.md` 和 SDK rollout 技能，记录声明、审批、检查含义与故障恢复。按实际影响补充架构决策和 `CHANGELOG.md`。全部验收后按[计划约定](README.md)追加 `## Outcome`，列明合入提交、文档、证据和剩余限制。

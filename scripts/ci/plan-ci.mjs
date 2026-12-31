@@ -122,7 +122,6 @@ function isCiRulePath(path) {
     path.startsWith(".github/workflows/") ||
     path.startsWith(".github/actions/") ||
     path === ".github/e2e-s3.yml" ||
-    path === ".github/docs-impact-map.json" ||
     path.startsWith("scripts/ci/") ||
     path === "scripts/checks/check-workflow-names.mjs" ||
     path === "apps/api/tests/pytest_sharding.py" ||

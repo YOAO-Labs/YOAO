@@ -3,7 +3,7 @@
 
 Blocking checks (non-zero exit):
   1. Dev-coded filenames and AST test function/method names under apps/api/tests/.
-  2. Confirmed stale concrete test paths in CI sharding, ignore lists, and docs impact map.
+  2. Confirmed stale concrete test paths in CI sharding and ignore lists.
 
 Advisory checks (reported, exit 0 when no blocking errors exist):
   3. Stale API test snapshot entries in .prettierignore.
@@ -204,28 +204,6 @@ def _check_config_paths(repo_root: Path, report: HygieneReport) -> None:
                     entry,
                     report,
                 )
-
-    docs_map_path = repo_root / ".github" / "docs-impact-map.json"
-    if docs_map_path.is_file():
-        label = ".github/docs-impact-map.json"
-        try:
-            data = json.loads(docs_map_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            report.blocking.append(f"{label}: invalid JSON: {exc}")
-        else:
-            for rule in data.get("rules", []):
-                rule_id = rule.get("id", "<unknown>")
-                for field_name in ("codeMatchers", "recommendDocs", "acceptDocs"):
-                    for entry in rule.get(field_name, []):
-                        if isinstance(entry, str) and entry.startswith(
-                            "apps/api/tests/"
-                        ):
-                            _validate_api_rel_path(
-                                repo_root,
-                                f"{label} ({rule_id}.{field_name})",
-                                entry,
-                                report,
-                            )
 
     prettier_path = repo_root / ".prettierignore"
     if prettier_path.is_file():
