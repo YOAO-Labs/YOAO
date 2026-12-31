@@ -328,6 +328,16 @@ class PluginWeightRequest(BaseModel):
                 and not weight.redistributable
             ):
                 source = r"https://github\.com/ultralytics/assets/releases/download/v\d+\.\d+\.\d+/"
+            elif (
+                policy == ("sam3", "SAM License", "gated:huggingface")
+                and not weight.redistributable
+                and weight.path in {"models/sam3.pt", "models/sam3.1_multiplex.pt"}
+            ):
+                repo = "sam3" if weight.path == "models/sam3.pt" else "sam3.1"
+                origin = f"https://huggingface.co/facebook/{repo}/blob/"
+                if weight.license_terms != origin + "main/LICENSE":
+                    raise ValueError(f"权重 {weight.id} 的许可条款与来源不符")
+                source = re.escape(origin) + r"[0-9a-f]{40}/"
             else:
                 raise ValueError(f"权重 {weight.id} 的许可或授权范围尚未核实")
             if not re.fullmatch(

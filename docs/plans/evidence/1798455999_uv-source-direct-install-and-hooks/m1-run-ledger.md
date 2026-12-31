@@ -49,8 +49,8 @@
 - 访问插件 GitHub Release 下载地址次数：`0`
 - 真实入口启动校验：`/health` 200 OK，`/setup` 暴露全部 5 个模型 `['sam3-detection', 'sam3-interactive-seg', 'sam3-segmentation', 'sam3-video-interactive-tracker', 'sam3-video-tracker']`
 
-## 4. 尚未完成的后续环境证据（留待 M2–M4）
+## 4. 后续环境证据
 
-- SSH 远端节点实测：待 M2 接入 `plugin_ssh_deployer.py` 后记录。
-- 真实浏览器市场安装 / 更新 / 回滚验收：待 M3 实施并提交维护者审阅。
-- 存量迁移与断网离线包导入演练：待 M4 实施并提交维护者审阅。
+- [M2：SSH 远端节点实测及隔离复验](m2-run-ledger.md)
+- [M3：浏览器安装、权重授权、更新和失败恢复](m3-run-ledger.md)
+- [M4：存量迁移、恢复及冷缓存断网导入](m4-run-ledger.md)

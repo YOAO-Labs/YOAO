@@ -158,8 +158,9 @@ def _process_table_available() -> bool:
     reason="requires Linux bubblewrap (bwrap) or macOS Seatbelt sandbox",
 )
 @pytest.mark.parametrize("auth_token", ["", "test"])
+@pytest.mark.parametrize("legacy", [False, True])
 def test_spawn_uses_selected_package_relative_lockfile(
-    tmp_path, monkeypatch, auth_token
+    tmp_path, monkeypatch, auth_token, legacy
 ):
     pkg = _write_valid_uv_package(tmp_path / "pkg")
     path = pkg / "manifest.json"
@@ -228,14 +229,19 @@ def test_spawn_uses_selected_package_relative_lockfile(
         processes.append(proc)
         return proc
 
+    lock = validated.lockfile_path
+    if legacy:
+        lock = lock.rename(pkg / "requirements.lock")
+        (venv / ".yoao-lock-sha256").write_text(validated.lockfile_sha256)
     spawn_uv_plugin_process(
         installation_id=uuid4(),
+        launch_generation=2 if legacy else 1,
         registry_id=uuid4(),
         package_dir=pkg,
         venv_dir=venv,
         state_dir=state,
         entrypoint=validated.manifest.entrypoint,
-        lockfile_path=validated.lockfile_path,
+        lockfile_path=lock,
         lockfile_sha256=validated.lockfile_sha256,
         entrypoint_sha256=validated.entrypoint_sha256,
         host_port=18105,
@@ -245,9 +251,7 @@ def test_spawn_uses_selected_package_relative_lockfile(
         popen_fn=launch,
     )
     assert processes[0].wait(timeout=5) == 0
-    assert (state / "logs/plugin.log").read_text().strip() == (
-        pkg / "uv.lock"
-    ).read_text().strip()
+    assert (state / "logs/plugin.log").read_text().strip() == lock.read_text().strip()
     assert (state / "data/started").read_text() == "ready"
 
 
@@ -268,18 +272,31 @@ def test_ensure_isolated_venv_skips_rebuild_on_same_lock_and_isolates_failure(
         result = subprocess.run(cmd, **kwargs)
         if os.name == "posix" and cmd[1] == "sync" and result.returncode == 0:
             python = Path(kwargs["env"]["UV_PROJECT_ENVIRONMENT"]) / _VENV_INTERPRETER
-            alias = tmp_path / "local" / "bin" / "python3"
-            alias.parent.mkdir(parents=True)
-            alias.symlink_to(python.resolve(strict=True))
+            target = python.resolve(strict=True)
+            alias = tmp_path / "cpython-current"
+            alias.symlink_to(target.parent.parent, target_is_directory=True)
+            home = alias / "bin"
+            cfg = python.parent.parent / "pyvenv.cfg"
+            settings = cfg.read_text().splitlines()
+            cfg.write_text(
+                "\n".join(
+                    f"home = {home}" if s.startswith("home = ") else s for s in settings
+                )
+                + "\n"
+            )
             python.unlink()
-            python.symlink_to(alias)
+            python.symlink_to(home / target.name)
         return result
 
     py, rebuilt = ensure_isolated_venv(
         *args, offline=True, run_fn=install_with_python_alias
     )
     if os.name == "posix":
-        (tmp_path / "local" / "bin" / "python3").unlink()
+        (tmp_path / "cpython-current").unlink()
+        assert (
+            f"home = {py.resolve().parent}"
+            in (venv / "pyvenv.cfg").read_text().splitlines()
+        )
     assert rebuilt
     assert py == venv / _VENV_INTERPRETER
     actual = subprocess.check_output(
@@ -1426,11 +1443,7 @@ def test_dependency_sources_reject_symlink_ancestors(tmp_path):
         validate_uv_package_source(pkg, source_tier="official")
 
 
-@pytest.mark.skipif(not shutil.which("uv"), reason="requires uv")
-def test_native_uv_imports_locked_wheel_cold_and_rejects_constraint_drift(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+def _tiny_wheel_project(tmp_path):
     pkg = _write_valid_uv_package(tmp_path / "pkg")
     wheels = tmp_path / "wheels"
     wheels.mkdir()
@@ -1467,9 +1480,19 @@ def test_native_uv_imports_locked_wheel_cold_and_rejects_constraint_drift(
             'source = { registry = "https://pypi.org/simple" }\n'
             f'wheels = [{{ url = "https://files.pythonhosted.org/{wheel.name}", hash = "sha256:{wheel_hash}" }}]\n'
         )
+    return pkg, wheel
+
+
+@pytest.mark.skipif(not shutil.which("uv"), reason="requires uv")
+def test_native_uv_imports_locked_wheel_cold_and_rejects_constraint_drift(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    pkg, wheel = _tiny_wheel_project(tmp_path)
+    project, lock = pkg / "pyproject.toml", pkg / "uv.lock"
     args = (tmp_path / "venv", pkg, lock, hashlib.sha256(lock.read_bytes()).hexdigest())
     options = dict(
-        offline=True, uv_cache_dir=tmp_path / "empty-cache", wheels_dir=wheels
+        offline=True, uv_cache_dir=tmp_path / "empty-cache", wheels_dir=wheel.parent
     )
     python, rebuilt = ensure_isolated_venv(*args, **options)
     assert rebuilt
@@ -1484,3 +1507,169 @@ def test_native_uv_imports_locked_wheel_cold_and_rejects_constraint_drift(
     with pytest.raises(UvPluginError):
         ensure_isolated_venv(*args, **options)
     assert hashlib.sha256(lock.read_bytes()).hexdigest() == args[-1]
+
+
+def test_public_mirror_policy_keeps_private_sources_and_operator_overrides(monkeypatch):
+    from yoao._plugin_uv_source import wheel_download_urls
+
+    for key in ("YOAO_PIP_INDEX_URL", "PIP_INDEX_URL", "YOAO_AUTO_PIP_MIRROR"):
+        monkeypatch.delenv(key, raising=False)
+    cuda = "/whl/cu128/torch-2.7.1%2Bcu128-cp312-cp312-linux_x86_64.whl"
+    for origin in ("download.pytorch.org", "download-r2.pytorch.org"):
+        url = "https://" + origin + cuda
+        assert wheel_download_urls(url) == (
+            "https://mirror.nju.edu.cn/pytorch" + cuda,
+            url,
+        )
+    pypi = "https://files.pythonhosted.org/packages/ab/demo.whl"
+    assert wheel_download_urls(pypi) == (
+        "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/ab/demo.whl",
+        pypi,
+    )
+    for private in (pypi + "?signature=private", "https://internal.example" + cuda):
+        assert wheel_download_urls(private) == (private,)
+    monkeypatch.setenv("YOAO_PIP_INDEX_URL", "https://internal.example/simple")
+    assert wheel_download_urls(pypi) == (pypi,)
+    monkeypatch.delenv("YOAO_PIP_INDEX_URL")
+    monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
+    assert wheel_download_urls(url) == (url,)
+
+
+@pytest.mark.skipif(
+    not shutil.which("uv") or not shutil.which("openssl"),
+    reason="requires uv and openssl",
+)
+@pytest.mark.parametrize(
+    "scenario", ["hit", "missing", "corrupt", "both_corrupt", "disabled"]
+)
+def test_uv_mirror_fallback_obeys_locked_digest(tmp_path, monkeypatch, scenario):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import ssl
+    from threading import Thread
+
+    from yoao import _plugin_uv_source as source
+
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    for key in ("YOAO_PIP_INDEX_URL", "PIP_INDEX_URL", "YOAO_AUTO_PIP_MIRROR"):
+        monkeypatch.delenv(key, raising=False)
+    if scenario == "disabled":
+        monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    pkg, wheel = _tiny_wheel_project(tmp_path)
+    tampered = tmp_path / wheel.name
+    shutil.copyfile(wheel, tampered)
+    with zipfile.ZipFile(tampered, "a") as archive:
+        archive.writestr("unexpected.py", "answer = 0\n")
+    requests = []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_GET(self):
+            site = self.path.split("/")[1]
+            requests.append(site)
+            if site == "mirror" and scenario == "missing":
+                self.send_error(404)
+                return
+            data = wheel.read_bytes()
+            if scenario == "both_corrupt" or (
+                site == "mirror" and scenario == "corrupt"
+            ):
+                data = tampered.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    ca, cert = tmp_path / "ca.crt", tmp_path / "tls.crt"
+    for name, args in (
+        ("ca", ["-addext", "basicConstraints=critical,CA:TRUE"]),
+        (
+            "tls",
+            [
+                "-CA",
+                str(ca),
+                "-CAkey",
+                str(tmp_path / "ca.key"),
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+            ],
+        ),
+    ):
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-new",
+                "-x509",
+                "-nodes",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:P-256",
+                "-days",
+                "1",
+                "-subj",
+                f"/CN={name}",
+                "-out",
+                f"{name}.crt",
+                "-keyout",
+                f"{name}.key",
+                *args,
+            ],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, tmp_path / "tls.key")
+    with HTTPServer(("127.0.0.1", 0), Server) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        base = f"https://127.0.0.1:{server.server_port}"
+        lock = pkg / "uv.lock"
+        lock.write_text(
+            lock.read_text().replace(
+                "https://files.pythonhosted.org", base + "/official"
+            )
+        )
+        monkeypatch.setattr(
+            source, "_wheel_mirror", lambda url: url.replace("/official/", "/mirror/")
+        )
+        args = (
+            tmp_path / "venv",
+            pkg,
+            lock,
+            hashlib.sha256(lock.read_bytes()).hexdigest(),
+        )
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            if scenario == "both_corrupt":
+                with pytest.raises(UvPluginError, match="(?i)hash"):
+                    ensure_isolated_venv(*args, uv_cache_dir=tmp_path / "cache")
+                assert not args[0].exists()
+            else:
+                python, _ = ensure_isolated_venv(*args, uv_cache_dir=tmp_path / "cache")
+                assert (
+                    subprocess.check_output(
+                        [
+                            python,
+                            "-I",
+                            "-c",
+                            "import tinyexample; print(tinyexample.answer)",
+                        ],
+                        text=True,
+                    ).strip()
+                    == "42"
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+    assert hashlib.sha256(lock.read_bytes()).hexdigest() == args[-1]
+    if scenario == "hit":
+        assert requests == ["mirror"]
+    elif scenario == "disabled":
+        assert requests == ["official"]
+    else:
+        assert requests == ["mirror", "official"]

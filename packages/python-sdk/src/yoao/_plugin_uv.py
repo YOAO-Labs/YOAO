@@ -459,10 +459,20 @@ def spawn_uv_plugin_process(
         raise UvPluginError("launch_generation 必须为正整数")
     verify_entrypoint_unchanged(package_dir, entrypoint, entrypoint_sha256)
     if lockfile_path != package_dir / "uv.lock":
-        raise UvPluginError("插件源码只支持项目根目录的 uv.lock")
+        marker = venv_dir / ".yoao-lock-sha256"
+        if (
+            launch_generation <= 1
+            or lockfile_path.parent != package_dir
+            or lockfile_path.suffix != ".lock"
+            or venv_dir.parent != state_dir
+            or not marker.is_file()
+            or marker.is_symlink()
+            or marker.read_text(encoding="utf-8").strip() != lockfile_sha256
+        ):
+            raise UvPluginError("无法核实存量实例的锁文件与原虚拟环境")
     _regular_file(lockfile_path)
     if hashlib.sha256(lockfile_path.read_bytes()).hexdigest() != lockfile_sha256:
-        raise UvPluginError("uv.lock SHA-256 校验失败")
+        raise UvPluginError("依赖锁文件 SHA-256 校验失败")
     py_exe = venv_python_path(venv_dir)
     if not py_exe.is_file():
         raise UvPluginError(f"独立虚拟环境缺少 Python 解释器：{py_exe}")

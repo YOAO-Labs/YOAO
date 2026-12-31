@@ -373,6 +373,49 @@ def test_concurrent_download_dedup_cross_version_reuse_and_ref_counted_cleanup(
         assert cache.ref_count(shared_sha) == 0
 
 
+def test_gated_node_weights_never_download_and_require_verified_local_bytes(tmp_path):
+    cache = PluginArtifactCache(tmp_path / "cache")
+    spec = WeightArtifactSpec(
+        id="sam3.pt",
+        path="models/sam3.pt",
+        sha256=hashlib.sha256(b"valid").hexdigest(),
+        size_bytes=5,
+        auth_scope="gated:huggingface",
+        license="SAM License",
+        redistributable=False,
+        source_url="https://huggingface.co/facebook/sam3/blob/main/sam3.pt",
+    )
+
+    def materialize(owner, licenses):
+        return cache.materialize_weights_for_owner(
+            [spec],
+            target_data_dir=tmp_path / owner,
+            owner_ref=f"installation:{owner}",
+            plugin_id="sam3",
+            plugin_version="1",
+            caller_auth_scopes=[spec.auth_scope],
+            accepted_licenses=licenses,
+            enforce_license_acceptance=True,
+            downloader=lambda *a, **kw: pytest.fail(
+                "gated file must never be downloaded"
+            ),
+        )
+
+    with pytest.raises(ArtifactOfflineMissError):
+        materialize("one", [spec.license])
+    dest = tmp_path / "one" / spec.path
+    dest.parent.mkdir()
+    dest.write_bytes(b"wrong")
+    with pytest.raises(ArtifactIntegrityError):
+        materialize("one", [spec.license])
+    dest.write_bytes(b"valid")
+    assert not materialize("one", [spec.license])[0].downloaded
+    with pytest.raises(ArtifactAuthorizationError):
+        materialize("two", [])
+    assert materialize("two", [spec.license])[0].cache_hit
+    assert (tmp_path / "two" / spec.path).read_bytes() == b"valid"
+
+
 def test_cold_bundle_weights_require_consent_and_verified_content(tmp_path: Path):
     cache = PluginArtifactCache(tmp_path / "cache")
     bundled = tmp_path / "bundle" / "models" / "model.pt"

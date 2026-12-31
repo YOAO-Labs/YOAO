@@ -411,7 +411,8 @@ function WeightForm({
       {review.files.length > 0 && (
         <details className="text-xs">
           <summary className="cursor-pointer font-medium tabular-nums">
-            文件明细（已去重） · 预计下载 {review.missingCount} 个（
+            文件明细（已去重） · {review.localOnly ? "待本地核验" : "预计下载"}{" "}
+            {review.missingCount} 个（
             {formatAssetBytes(review.missingBytes)}） · 已有{" "}
             {review.files.length - review.missingCount} 个（{formatAssetBytes(review.presentBytes)}
             ）
@@ -439,6 +440,12 @@ function WeightForm({
           {review.restricted && (
             <p className="m-0 text-xs text-status-caution">
               所选权重包含不可再分发的文件，仅可在授权范围内使用。
+            </p>
+          )}
+          {review.localOnly && (
+            <p className="m-0 text-xs text-muted-foreground">
+              仅核验目标节点上的授权文件，不会自动下载。若节点没有缓存，请按文件明细将权重放到实例的
+              data/models 目录。
             </p>
           )}
           {review.licenses.includes("AGPL-3.0-only") && (
@@ -497,7 +504,11 @@ function WeightForm({
           variant={revoke ? "danger" : "primary"}
           disabled={!canSubmit}
           data-agent-confirm={
-            revoke ? "撤销此实例的全部模型授权" : "更新此实例的模型授权并按需下载权重"
+            revoke
+              ? "撤销此实例的全部模型授权"
+              : review.localOnly
+                ? "核验节点已有的权重并更新模型授权"
+                : "更新此实例的模型授权并按需下载权重"
           }
           onClick={() => {
             if (!canSubmit) return;
@@ -514,9 +525,11 @@ function WeightForm({
             ? "提交中…"
             : revoke
               ? "撤销全部授权"
-              : review.missingCount
-                ? "下载并授权"
-                : "更新模型授权"}
+              : review.localOnly
+                ? "核验并授权"
+                : review.missingCount
+                  ? "下载并授权"
+                  : "更新模型授权"}
         </Button>
       </div>
     </>

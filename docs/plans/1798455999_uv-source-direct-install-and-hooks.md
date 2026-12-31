@@ -1,6 +1,6 @@
 # 推理插件全面迁移至 uv 原生源码交付
 
-> Status: 源码交付已进入集成验证。尚未通过生产切换门禁，不得据此退役旧实例。
+> Status: 已完成隔离环境验收，等待维护者审阅和生产切换核对。不得据此退役生产旧实例。
 > Release milestone: `YOAO-Plugins` 中所有训练插件和推理插件统一升至 `1.0.0`。`yoao-sdk` 升至 `0.21.0`，`yoao-plugin-sdk` 与 `@yoao/plugin-sdk` 同步升至 `0.2.0`。平台版本不变。
 
 **`uv_venv` 只从受信任的源码安装和更新。** 用户在插件市场选择插件、节点和计算设备，部署器从 Git 或节点受控目录取得源码快照，按项目的 `pyproject.toml` 和 `uv.lock` 创建独立环境并启动服务。官方插件不再为每个系统、架构和设备发布 GitHub Release 安装包。
@@ -29,7 +29,7 @@
 ### 实施与验收
 
 - [x] **统一插件版本。** 同步更新训练和推理插件的 `manifest.json`、项目版本及相关锁文件，逐项核对插件市场和运行时报告的版本均为 `1.0.0`。训练插件按新版本重新通过资格验证，不沿用旧版报告，也不改写历史任务冻结的插件版本。
-- [x] 同步修改 `YOAO-Plugins/plugins/inference/`、`Plugin-SDK`、[推理契约](../../packages/python-sdk/src/yoao_inference_contract/plugin.py)、[uv 清单校验](../../packages/python-sdk/src/yoao/_plugin_uv.py)和[目录同步](../../apps/api/app/services/plugin_catalog_sync.py)。目录从源码读取可用目标，不依赖 `catalog-artifacts.json` 的 uv 包矩阵。保留其他运行模式仍需的元数据。
+- [x] 同步修改 `YOAO-Plugins/plugins/inference/`、`Plugin-SDK`、[推理契约](../../packages/python-sdk/contracts/inference/plugin.py)、[uv 清单校验](../../packages/python-sdk/src/yoao/_plugin_uv.py)和[目录同步](../../apps/api/app/services/plugin_catalog_sync.py)。目录从源码读取可用目标，不依赖 `catalog-artifacts.json` 的 uv 包矩阵。保留其他运行模式仍需的元数据。
 - [x] 逐项迁移 `rapidocr`、`ultralytics-yolo`、`libreyolo`、`sam3`、`grounded-sam2`、`onnxtools`。明确每项支持的系统、架构、设备和系统依赖。把 [SAM3 的构建前补丁](https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/plugins/inference/sam3/Dockerfile)纳入插件源码或标准构建过程。验证 RapidOCR 不会随安装引入未授权的模型文件。
 - [x] 用 SDK 契约测试和 `test_plugin_marketplace.py` 验证源码、目录、运行清单的身份、入口、设备、能力和权重摘要一致。缺少目标、权重选择与模型不符、锁文件过期均须拒绝。原有容器清单仍能通过校验。
 - [x] 在干净环境中从同一提交分别同步 RapidOCR CPU 和 SAM3 CUDA，执行实际入口并检查运行能力。对照迁移前的权重清单和安装目录，未授权权重文件数、访问插件 Release 下载地址的次数均为 0。
@@ -67,7 +67,7 @@ uv sync --project "$SOURCE_DIR" --locked --no-dev
 ### 验收
 
 - [x] 更新 `test_plugin_uv.py`、`test_plugin_deployments.py` 和 `test_remote_plugin_deployer.py`。覆盖引用漂移、路径越界、未授权构建、缺锁或锁过期、设备不支持、同步中断及启动失败。失败不得残留可路由实例、孤儿进程或占用端口。
-- [ ] 在无 Docker、无插件 Release 访问权限的本机和已配对远端分别走通安装、停止、重启和卸载。验证不同 Python 要求的插件可以共存。移动本地原目录后重启仍运行已安装内容。（本机已全部实测通过，见 [M2 运行证据台账](evidence/1798455999_uv-source-direct-install-and-hooks/m2-run-ledger.md)；待补录已配对 SSH 远端真机回执。）
+- [x] 在无 Docker、无插件 Release 访问权限的本机和已配对远端分别走通安装、停止、重启和卸载。验证不同 Python 要求的插件可以共存。移动本地原目录后重启仍运行已安装内容。见 [M2 运行证据台账](evidence/1798455999_uv-source-direct-install-and-hooks/m2-run-ledger.md)。
 - [x] 在同一节点记录改造前后的冷安装、热安装和重启耗时，分开记录下载量与缓存命中。用同一快照、解释器和设备复测，健康环境重启时 Git 拉取、依赖同步、网络下载次数均为 0。
 
 ## M3：市场一键安装和按源码变化更新
@@ -84,8 +84,8 @@ uv sync --project "$SOURCE_DIR" --locked --no-dev
 ### 验收
 
 - [x] 用 `test_plugin_updates.py`、部署器更新测试和市场 Vitest 覆盖同版本代码变化、仅其他插件变化、本地目录变化、检查后分支移动、重复提交、忙时顺延、候选失败和回滚失败。完成 Web 类型检查与 `lint:css-tokens`。
-- [ ] 在隔离环境用真实浏览器从市场安装 RapidOCR CPU 和 SAM3 CUDA。确认权重许可后，从项目发起真实推理并检查结果。通过卡片、抽屉和实例表检查更新，验证更新成功及失败恢复后项目仍可推理。单卡场景必须展示并确认中断。
-- [ ] 在同一仓库对照改造前后的更新检查和部署作业记录。只修改 RapidOCR 时，其他插件的误报数、环境重建数和切流次数均为 0。提交交互验收结果供维护者审阅。
+- [x] 在隔离环境用真实浏览器从市场安装 RapidOCR CPU 和 SAM3 CUDA。确认权重许可后，从项目发起真实推理并检查结果。通过卡片、抽屉和实例表检查更新，验证更新成功及失败恢复后项目仍可推理。单卡场景必须展示并确认中断。
+- [x] 在同一仓库对照改造前后的更新检查和部署作业记录。只修改 RapidOCR 时，其他插件的误报数、环境重建数和切流次数均为 0。[交互验收结果](evidence/1798455999_uv-source-direct-install-and-hooks/m3-run-ledger.md)供维护者审阅。
 
 ## M4：迁移存量实例并删除 Release 交付链
 
@@ -100,11 +100,11 @@ uv sync --project "$SOURCE_DIR" --locked --no-dev
 ### 验收
 
 - [x] 用 `test_plugin_offline_bundle.py`、`test_plugin_ssh_deploy.py`、`test_openapi_contract.py` 和相关部署测试验证旧包请求被拒绝、重复迁移不重复建实例、来源不明时中止、断网缺依赖时明确失败。验证容器部署和 HTTP 直连不受影响。
-- [ ] 在隔离的存量环境演练迁移、失败恢复和再次迁移。断开外网，在已满足系统前置条件且无预热缓存的目标节点导入离线快照，完成真实项目推理。对照迁移前后的项目绑定、授权、运行设备和服务中断记录。
+- [x] 在隔离的存量环境演练迁移、失败恢复和再次迁移。断开外网，在已满足系统前置条件且无预热缓存的目标节点导入离线快照，完成真实项目推理。对照迁移前后的项目绑定、授权、运行设备和服务中断记录。
 - [ ] 最终切换要求未处置的旧实例、遗留包任务、对插件 Release 的下载请求和离线安装外联次数均为 0。维护者审阅恢复证据后，才可退役旧安装资源。
 
 ## Current status
 
 - 分阶段证据：[M1](evidence/1798455999_uv-source-direct-install-and-hooks/m1-run-ledger.md)、[M2](evidence/1798455999_uv-source-direct-install-and-hooks/m2-run-ledger.md)、[M3](evidence/1798455999_uv-source-direct-install-and-hooks/m3-run-ledger.md)、[M4](evidence/1798455999_uv-source-direct-install-and-hooks/m4-run-ledger.md)。这些记录对应各自的工作区和运行时间，不能合并视为生产验收。
-- 发布前需以支持 `runtime_targets` 的正式 Plugin-SDK 刷新并验证插件锁文件。开发源码覆盖不作为发布证据。
-- 已配对远端、浏览器安装到项目推理、存量迁移与恢复、冷缓存断网项目推理须分别完成验收。只有维护者核对迁移后的项目绑定、模型授权及运行状态后才可退役旧环境。
+- 2026-12-31：六个推理插件的锁文件已使用正式发布的 Plugin-SDK。RapidOCR CPU 和 SAM3 CUDA 使用固定目录提交，不使用开发源码覆盖。浏览器安装和授权、项目推理、更新及恢复、配对 SSH 断网生命周期、存量迁移与冷缓存断网导入均已实测。
+- 剩余门禁：维护者审阅 M3 交互和 M4 恢复记录，在生产范围重新核对四项零值、项目绑定、模型授权和运行状态。未执行生产切换或旧环境退役。

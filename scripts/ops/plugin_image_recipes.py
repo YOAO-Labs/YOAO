@@ -6,6 +6,7 @@ from collections.abc import Callable
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -760,6 +761,145 @@ def _git_short_rev(path: Path) -> str:
     return "unknown"
 
 
+_TUNA = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+_PYPI = "https://pypi.org/simple"
+
+
+def _package_indexes(cmd: list[str], *, uv: bool) -> tuple[str | None, ...]:
+    """None leaves the installer's own configuration untouched."""
+    if uv and (os.getenv("UV_DEFAULT_INDEX") or os.getenv("UV_INDEX_URL")):
+        return (None,)
+    explicit = os.getenv("YOAO_PIP_INDEX_URL") or os.getenv("PIP_INDEX_URL")
+    if explicit:
+        return (explicit,)
+    if os.getenv("YOAO_AUTO_PIP_MIRROR", "1").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return (None,)
+    overrides = (
+        "PIP_NO_INDEX",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_CONFIG_FILE",
+        "UV_NO_INDEX",
+        "UV_OFFLINE",
+        "UV_INDEX",
+        "UV_EXTRA_INDEX_URL",
+        "UV_CONFIG_FILE",
+    )
+    if any(os.getenv(k) for k in overrides):
+        return (None,)
+    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if uv:
+        project = Path(cmd[-1]) if cmd[1] == "build" else Path.cwd()
+        files = [
+            config / "uv/uv.toml",
+            Path("/etc/uv/uv.toml"),
+            project / "uv.toml",
+            project / "pyproject.toml",
+        ]
+    else:
+        files = [
+            config / "pip/pip.conf",
+            Path.home() / ".pip/pip.conf",
+            Path("/etc/pip.conf"),
+            Path(sys.prefix) / "pip.conf",
+        ]
+    index_setting = rb"(?im)^\s*(?:\[\[(?:tool\.uv\.)?index\]\]|[\w-]*index[\w-]*\s*=)"
+    if any(
+        path.is_file() and re.search(index_setting, path.read_bytes()) for path in files
+    ):
+        return (None,)
+    if "-r" in cmd:
+        requirements = Path(cmd[cmd.index("-r") + 1]).read_bytes()
+        if re.search(
+            rb"(?m)^\s*(?:-i|--(?:extra-)?index-url|--no-index)", requirements
+        ):
+            return (None,)
+    return (_TUNA, _PYPI)
+
+
+def _mirror_failure(output: str, *, wheel: bool) -> bool:
+    text = output.lower()
+    if wheel and not (
+        "requirements from `build-system.requires`" in text
+        or "pip subprocess to install build dependencies" in text
+    ):
+        return False
+    fatal = (
+        "hash mismatch",
+        "do not match the hashes",
+        "build backend returned an error",
+        "failed building wheel",
+        "metadata-generation-failed",
+        "resolutionimpossible",
+    )
+    if any(marker in text for marker in fatal):
+        return False
+    missing = (
+        "no matching distribution found",
+        "could not find a version that satisfies",
+        "was not found in the package registry",
+        "there is no version of",
+        "there are no versions of",
+        "only the following versions of",
+    )
+    if any(marker in text for marker in missing) or re.search(
+        r"only \S+ is available", text
+    ):
+        return True
+    network = (
+        "failed to fetch",
+        "failed to download",
+        "could not fetch",
+        "connection error",
+        "http error",
+        "http status",
+        "timed out",
+        "max retries exceeded",
+    )
+    return any(m in text for m in network) and any(
+        "mirrors.tuna.tsinghua.edu.cn" in line and "looking in indexes:" not in line
+        for line in text.splitlines()
+    )
+
+
+def _run_package_command(
+    cmd: list[str], *, uv: bool, wheel: bool = False, on_log: LogFn | None = None
+) -> tuple[int, str]:
+    env = os.environ.copy()
+    if uv and env.get("PIP_NO_INDEX"):
+        env.setdefault("UV_NO_INDEX", env["PIP_NO_INDEX"])
+    indexes = _package_indexes(cmd, uv=uv)
+    for attempt, index in enumerate(indexes, start=1):
+        if index:
+            env["UV_DEFAULT_INDEX" if uv else "PIP_INDEX_URL"] = index
+        proc = subprocess.run(
+            cmd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=300 if wheel else None,
+            check=False,
+        )
+        if (
+            proc.returncode == 0
+            or attempt == len(indexes)
+            or not _mirror_failure(proc.stdout, wheel=wheel)
+        ):
+            break
+        message = "PyPI 镜像获取依赖失败，改用官方源。"
+        if on_log:
+            on_log("system", message)
+        else:
+            print(message, file=sys.stderr)
+    output = re.sub(r"(?i)https?://\S+", "[index URL]", proc.stdout)
+    return proc.returncode, output
+
+
 def _build_wheel(source_dir: Path, out_dir: Path, on_log: LogFn | None) -> None:
     uv_bin = shutil.which("uv")
     if uv_bin:
@@ -777,13 +917,15 @@ def _build_wheel(source_dir: Path, out_dir: Path, on_log: LogFn | None) -> None:
         ]
     if on_log is not None:
         on_log("system", f"$ {' '.join(cmd)}")
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
-    for line in (proc.stdout + "\n" + proc.stderr).splitlines():
+    status, output = _run_package_command(
+        cmd, uv=bool(uv_bin), wheel=True, on_log=on_log
+    )
+    for line in output.splitlines():
         if line.strip() and on_log is not None:
-            on_log("stdout" if proc.returncode == 0 else "stderr", line.strip())
-    if proc.returncode != 0:
+            on_log("stdout" if status == 0 else "stderr", line.strip())
+    if status != 0:
         raise RuntimeError(
-            f"构建 Python wheel 失败 ({source_dir.name}): {proc.stderr[-300:]}"
+            f"构建 Python wheel 失败 ({source_dir.name}): {output[-300:]}"
         )
 
 
@@ -885,10 +1027,14 @@ def stage_rapidocr_managed_context(
         pypi_first_party.append("yoao-sdk[protocol]>=0.21.0,<0.22")
     if not any(name.startswith("yoao_plugin_sdk-") for name in injected_wheels):
         pypi_first_party.append("yoao-plugin-sdk[inference-runtime]>=0.2.0,<0.3")
+    shutil.copyfile(__file__, staging_dir / "plugin_image_recipes.py")
+    pip_args = "ARG PIP_INDEX_URL\nARG UV_DEFAULT_INDEX\n"
+    pip_install = (
+        "RUN --mount=type=bind,source=plugin_image_recipes.py,target=/tmp/yoao-install.py "
+        "python3 -I /tmp/yoao-install.py pip install --no-cache-dir "
+    )
     pypi_install_line = (
-        "RUN python3 -m pip install --no-cache-dir "
-        + " ".join(f"'{spec}'" for spec in pypi_first_party)
-        + "\n"
+        pip_install + " ".join(f"'{spec}'" for spec in pypi_first_party) + "\n"
         if pypi_first_party
         else ""
     )
@@ -990,8 +1136,8 @@ def stage_rapidocr_managed_context(
             "        aap-backend-runtime aap-lifecycle-contract aap-protocol-v2 aap-task-contract rapidocr-backend || true \\\n"
             "    && rm -rf /app/scripts\n\n"
             "COPY wheels/ /tmp/wheels/\n"
-            f"{pypi_install_line}"
-            "RUN python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \\\n"
+            f"{pip_args}{pypi_install_line}"
+            "RUN python3 -m pip install --no-index --no-deps --no-cache-dir /tmp/wheels/*.whl \\\n"
             "    && rm -rf /tmp/wheels\n\n"
             "COPY assets.json /app/assets.json\n"
             "COPY prepare_assets.py /app/prepare_assets.py\n"
@@ -1021,10 +1167,10 @@ def stage_rapidocr_managed_context(
             "RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 \\\n"
             "    && rm -rf /var/lib/apt/lists/*\n"
             f"COPY {req_file} /tmp/{req_file}\n"
-            f"RUN python3 -m pip install --no-cache-dir -r /tmp/{req_file} && rm -f /tmp/{req_file}\n"
+            f"{pip_args}{pip_install}-r /tmp/{req_file} && rm -f /tmp/{req_file}\n"
             "COPY wheels/ /tmp/wheels/\n"
             f"{pypi_install_line}"
-            "RUN python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl && rm -rf /tmp/wheels\n"
+            "RUN python3 -m pip install --no-index --no-deps --no-cache-dir /tmp/wheels/*.whl && rm -rf /tmp/wheels\n"
             "COPY assets.json /app/assets.json\n"
             "COPY prepare_assets.py /app/prepare_assets.py\n"
             f"{qualify_copy}"
@@ -1048,3 +1194,11 @@ def stage_rapidocr_managed_context(
         {"PLUGIN_MANIFEST_JSON": manifest_json},
         manifest,
     )
+
+
+if __name__ == "__main__":
+    use_uv = sys.argv[1] != "pip"
+    command = sys.argv[1:] if use_uv else [sys.executable, "-m", *sys.argv[1:]]
+    status, output = _run_package_command(command, uv=use_uv)
+    print(output, file=sys.stderr if status else sys.stdout, end="")
+    raise SystemExit(status)

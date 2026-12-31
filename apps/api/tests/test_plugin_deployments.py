@@ -3597,6 +3597,9 @@ def test_uv_restart_reuses_venv_increments_generation_rejects_stale_stop_and_pre
             target = Path(cmd[-1])
             (target / "bin").mkdir(parents=True, exist_ok=True)
             (target / "bin" / "python").symlink_to(sys.executable)
+            (target / "pyvenv.cfg").write_text(
+                f"home = {Path(sys.executable).parent}\n"
+            )
         if cmd[1] == "sync":
             assert "UV_PROJECT_ENVIRONMENT" in kwargs["env"]
             assert "--locked" in cmd and "--no-dev" in cmd

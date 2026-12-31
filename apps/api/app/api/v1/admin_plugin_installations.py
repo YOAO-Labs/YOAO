@@ -1004,7 +1004,11 @@ async def activate(
 
     try:
         evidence = await observe_plugin_endpoint(
-            db, reserved, active_receipt, data.qualification
+            db,
+            reserved,
+            active_receipt,
+            data.qualification,
+            sandbox_pid=data.sandbox_pid,
         )
     except PluginObservationRejected:
         raise HTTPException(

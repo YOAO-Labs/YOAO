@@ -123,7 +123,8 @@ if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
   fi
 fi
 
-"${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --reinstall-package yoao-sdk \
+"${VENV_DIR}/bin/python" -I "${RUNNER_DIR}/plugin_image_recipes.py" \
+  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --reinstall-package yoao-sdk \
   "${SDK_SPEC}" 'yoao-sdk[protocol]' 'paramiko>=3.5.1' packaging
 if ! "${VENV_DIR}/bin/python" -I -c 'from yoao.contracts.inference import os_primitives; from yoao.contracts.inference.plugin import parse_inference_manifest; from yoao.contracts.inference.paths import YoaoPaths'; then
   echo "Installed yoao-sdk does not provide the runner's inference contracts. Pass a matching SDK wheel with --sdk-wheel-or-dir." >&2

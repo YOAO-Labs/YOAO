@@ -272,7 +272,18 @@ def test_bootstrapped_runner_preflight_without_api_package(tmp_path: Path) -> No
     python = bin_dir / "python"
     python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
     python.chmod(0o755)
-    for tool in ("uv", "docker", "systemctl", "loginctl", "nvidia-smi"):
+    uv = bin_dir / "uv"
+    uv.write_text(
+        """#!/bin/sh
+echo "$UV_DEFAULT_INDEX $*" >> "$HOME/uv-attempts"
+if [ "$UV_DEFAULT_INDEX" != "https://pypi.org/simple" ]; then
+    echo "Failed to fetch: $UV_DEFAULT_INDEX/yoao-sdk/" >&2
+    exit 1
+fi
+"""
+    )
+    uv.chmod(0o755)
+    for tool in ("docker", "systemctl", "loginctl", "nvidia-smi"):
         (bin_dir / tool).symlink_to("/bin/true")
     token = tmp_path / "token"
     token.write_text("test-credential-for-remote-runner", encoding="utf-8")
@@ -317,6 +328,12 @@ def test_bootstrapped_runner_preflight_without_api_package(tmp_path: Path) -> No
         timeout=10,
     )
     assert bootstrap.returncode == 0, bootstrap.stderr
+    attempts = (tmp_path / "uv-attempts").read_text().splitlines()
+    mirror, official = (attempt.split(" ", 1) for attempt in attempts)
+    assert mirror[0] == "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+    assert official[0] == "https://pypi.org/simple"
+    assert mirror[1] == official[1]
+    assert str(SDK_DIR) in official[1] and "yoao-sdk[protocol]" in official[1]
     assert token.stat().st_mode & 0o777 == 0o600
 
     probe = f"""

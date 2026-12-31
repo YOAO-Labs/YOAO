@@ -1931,7 +1931,7 @@ def missing_uv_system_dependencies(dependencies: Sequence[str]) -> list[str]:
             )
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]*", name):
             return False
-        if shutil.which(name):
+        if shutil.which(name) or (name == "ninja-build" and shutil.which("ninja")):
             return True
         if name.startswith("lib"):
             from ctypes.util import find_library
@@ -2014,8 +2014,15 @@ def _remote_uv_action(
         + inspect.getsource(action)
         + f"\nprint(json.dumps({action.__name__}(spec, root, state, sdk, bundle)))"
     )
+    command = "python3"
+    if sdk:
+        command = (
+            'python=$(PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" '
+            "uv python find --system --no-project --no-config --offline "
+            "--no-python-downloads '>=3.11') || exit 31; exec \"$python\""
+        )
     stdin, stdout, stderr = client.exec_command(
-        shlex.join(["python3", "-I", "-B", "-c", program]), timeout=timeout
+        command + " " + shlex.join(["-I", "-B", "-c", program]), timeout=timeout
     )
     try:
         header = dict(spec, sdk_size=len(sdk), bundle_size=len(bundle))
@@ -2030,8 +2037,10 @@ def _remote_uv_action(
     err = stderr.read().decode("utf-8", errors="replace").strip()
     rc = stdout.channel.recv_exit_status()
     if rc != 0:
-        if "No module named 'tomllib'" in err:
-            raise SshPreflightError("远端源码校验需要 Python 3.11 或更高版本")
+        if rc == 31:
+            raise SshPreflightError(
+                f"远端 uv 未找到 Python 3.11 或更高版本：{err[-500:]}"
+            )
         raise SshDeployError(f"远端 uv 操作失败：{err[-800:] or rc}")
     try:
         result = json.loads(out)
@@ -2450,7 +2459,7 @@ def _remote_uv_cache(
             12: "权重大小或 SHA-256 校验失败",
             13: "可用磁盘空间不足",
             14: "权重下载或缓存失败",
-            15: "离线模式缺少已授权的权重缓存",
+            15: "缺少已授权的本地权重，请按文件明细在节点上准备权重",
         }.get(rc, f"退出码 {rc}")
         raise SshDeployError(f"远端 uv 权重缓存操作失败：{reason}")
     if request is None:
@@ -2604,6 +2613,7 @@ def _remote_uv_process(spec, root, state, sdk, bundle):
             uv_cache_dir=cache,
             offline=meta["offline"],
             wheels_dir=wheels,
+            pip_index_url=spec.get("pip_index_url"),
         )
         if rebuilt and sdk.compute_source_tree_sha256(package) != tree:
             raise ValueError("同步依赖后源码快照已变更，拒绝启动")
@@ -2667,6 +2677,8 @@ def _remote_uv_process(spec, root, state, sdk, bundle):
             venv_path=str(venv),
             lockfile_path=str(lock),
         )
+        if meta["gpu_uuid"]:
+            meta["sandbox_pid"] = sdk.linux_sandbox_pid(pid, fields[19], python)
         write_private(state / "pid", f"{pid}\n")
         pending = state / ".launch-meta.json"
         write_private(pending, json.dumps(meta))
@@ -2769,6 +2781,8 @@ def _launch_remote_uv(
         gpu_resource_id=gpu_resource_id,
         launch_generation=launch_generation,
     )
+    from yoao._plugin_uv_source import configured_pip_index
+
     return _remote_uv_action(
         client,
         _remote_uv_process,
@@ -2776,6 +2790,9 @@ def _launch_remote_uv(
             "installation_id": installation_id,
             "identity": identity,
             "env": env,
+            "pip_index_url": None
+            if identity.get("offline")
+            else configured_pip_index(),
             "auth_token": auth_token,
             "gpu_verify_keyring": dict(gpu_verify_keyring)
             if gpu_uuid and gpu_verify_keyring
@@ -3022,6 +3039,14 @@ def _verify_or_stop_remote_uv_process(
         raise SshUncertainExitError(f"解析远端进程状态回执失败：{exc}") from exc
 
 
+def _remote_sandbox_identity(spec, root, state, sdk, bundle):
+    return {
+        "sandbox_pid": sdk.linux_sandbox_pid(
+            spec["pid"], spec["start_ticks"], state / "venv/bin/python"
+        )
+    }
+
+
 def reconcile_remote_launch(
     client: paramiko.SSHClient,
     *,
@@ -3195,7 +3220,19 @@ def reconcile_remote_launch(
         raise SshDeployError(
             f"远端受管 uv 进程已退出（status={status_doc.get('status')}），无法作为运行中实例补录激活"
         )
+    namespace = {}
+    if meta.get("gpu_uuid"):
+        namespace = _remote_uv_action(
+            client,
+            _remote_sandbox_identity,
+            {
+                "installation_id": installation_id,
+                "pid": pid,
+                "start_ticks": start_ticks,
+            },
+        )
     return {
+        **namespace,
         "verified": True,
         "runtime_mode": "uv_venv",
         "job_id": job_id,

@@ -223,6 +223,44 @@ describe("managed uv model weights", () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
+  it("requires explicit SAM consent and offers local verification, not a download", async () => {
+    const file = { ...small, path: "models/sam3.pt" };
+    const selections = [{ ...compact, assets: [file], asset_free: false }];
+    vi.mocked(adminInferencePluginsApi.getAssets).mockResolvedValue({
+      revision: 6,
+      decision: {
+        ...decision,
+        descriptor: { ...decision.descriptor, plugin_id: "sam3", selections },
+      },
+    });
+    renderDetail({
+      weightPlan: {
+        selections,
+        weights: [
+          {
+            ...file,
+            id: "sam3.pt",
+            license: "SAM License",
+            auth_scope: "gated:huggingface",
+            source_url: `https://huggingface.co/facebook/sam3/blob/${"a".repeat(40)}/sam3.pt`,
+            license_terms: "https://huggingface.co/facebook/sam3/blob/main/LICENSE",
+            redistributable: false,
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: /size=small/ }));
+    const grant = screen.getByRole("button", { name: "核验并授权" });
+    expect(grant).toBeDisabled();
+    expect(screen.getByText(/不会自动下载/)).toBeInTheDocument();
+    expect(screen.queryByText(/预计下载/)).toBeNull();
+    const consent = screen.getByRole("checkbox", { name: /我已阅读.*SAM License/ });
+    consent.focus();
+    await user.keyboard(" ");
+    expect(grant).toBeEnabled();
+  });
+
   it("does not carry consent to another installation with identical approved choices", async () => {
     vi.mocked(adminInferencePluginsApi.getAssets).mockResolvedValue({
       revision: 6,

@@ -1306,7 +1306,10 @@ export function InferenceContainerDeployModal({
                   本次只安装推理服务，不下载模型权重
                 </span>
                 <p className="m-0 text-xs text-muted-foreground">
-                  安装后打开「实例详情」中的「模型权重」，选择需要的模型和变体，确认许可后再下载。未授权的组合不能用于推理。
+                  安装后打开「实例详情」中的「模型权重」，选择需要的模型和变体，确认许可并授权。
+                  {officialCatalogId === "sam3"
+                    ? "请先在目标节点准备已获授权的权重文件，平台不会自动下载。"
+                    : "未授权的组合不能用于推理。"}
                 </p>
               </div>
             )}
@@ -1373,7 +1376,11 @@ export function InferenceContainerDeployModal({
                 {resolvedTargetArtifact.weights.length > 0 && (
                   <span className="font-sans tabular-nums">
                     关联权重：{resolvedTargetArtifact.weights.length} 项
-                    {installWithoutWeights ? "（按需下载）" : "（已启用共享缓存复用）"}
+                    {installWithoutWeights
+                      ? officialCatalogId === "sam3"
+                        ? "（仅核验节点已有文件）"
+                        : "（按需下载）"
+                      : "（已启用共享缓存复用）"}
                   </span>
                 )}
               </div>
