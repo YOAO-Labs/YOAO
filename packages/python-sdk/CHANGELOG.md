@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-31
+
+### Changed
+
+- 使用推理插件时，请将 `yoao-plugin-sdk` 升级到 `0.3.1`。该版本兼容 `yoao-sdk` 的 `0.22.x` 和 `0.23.x`，可先升级插件 SDK，再升级平台 SDK。
+
+### Removed
+
+- 移除 `yoao tui` 命令、`yoao.tui` 包和 `[tui]` 可选依赖。交互式管理请改用独立的 `yoao-tui`；脚本和 CI 仍可通过 `yoao-sdk[cli]` 安装 `yoao` 命令。
+
 ## [0.22.0] - 2026-12-30
 
 ### Added
