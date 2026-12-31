@@ -18,7 +18,6 @@
 
 - 静态与文档：`pnpm lint`、`pnpm format:check`、`node scripts/checks/check-dead-links.mjs docs`、`node scripts/checks/check-dev-guide.mjs`。
 - Web：`pnpm test`、`pnpm typecheck`（首次先跑 `pnpm codegen`）。
-- 独立终端（TUI）：`pnpm dev:tui`、`pnpm --filter @yoao/tui test`、`pnpm build:tui`（详见 [`apps/tui/README.md`](apps/tui/README.md)）。
 - 桌面端：`pnpm --dir apps/desktop test`、`cargo test --manifest-path native/Cargo.toml`（运行时打包见 [`apps/desktop/README.md`](apps/desktop/README.md)）。
 - 后端集成：`pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python -m pytest tests/...'`。
 - SDK 分发与专项：`python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`；nuScenes 导出在 `apps/api` 运行 `uv run --locked python -m scripts.qualify_nuscenes_export`；大点云 LOD 构建运行 `uv run --locked python -m app.cli.build_point_cloud_lod <pcd> --expected-sha256 "$SHA" --output-dir <dir>`（默认阈值 500 万点，只读挂载至 `POINT_CLOUD_LOD_DIR`）。
@@ -26,6 +25,10 @@
 - 契约与迁移：API 变更运行 `pnpm openapi:export` 与 `pnpm codegen`；数据库变更见[迁移基线](apps/api/alembic/README.md)与 [Alembic 迁移指南](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/add-migration)。
 
 测试隔离、模块定向用例与证据要求见[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
+
+## 独立管理终端
+
+`pnpm dev:tui`、`pnpm --filter @yoao/tui test`、`pnpm build:tui`，详见 [`apps/tui/README.md`](apps/tui/README.md)。
 
 ## 按主题查阅
 
