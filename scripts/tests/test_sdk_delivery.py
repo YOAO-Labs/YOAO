@@ -322,6 +322,34 @@ def test_late_refresh_cannot_bind_the_wrong_generation_or_base(flow, monkeypatch
         release.receive(state, run)
 
 
+def test_rollout_refresh_retires_only_the_replaced_lock_head(flow, monkeypatch):
+    prior = flow.state["delivery"]
+    prior["updates"]["Plugin-SDK"].update(
+        pr=99,
+        head_sha="8" * 40,
+        status="proposed",
+        url="https://github.com/YOAO-Labs/Plugin-SDK/pull/99",
+    )
+    proof = deepcopy(prior)
+    proof["run"] = 91
+    proof["updates"]["Plugin-SDK"]["head_sha"] = "9" * 40
+    monkeypatch.setattr(release, "receive", lambda old, run: proof)
+    gate.accept_rollout((55, flow.state), {"id": 91})
+    assert ("Plugin-SDK", "8" * 40, "cancelled") in flow.events
+    assert ("Plugin-SDK", "9" * 40, "in_progress") in flow.events
+    lock = flow.locks["Plugin-SDK"]
+    lock.update(pr=99, head_sha="9" * 40, checkout_sha="9" * 40)
+    flow.events.clear()
+    gate.reconcile(10, (55, flow.state), {("Plugin-SDK", "9" * 40)})
+    assert ("Plugin-SDK", "9" * 40, "cancelled") not in flow.events
+    assert ("Plugin-SDK", "9" * 40, "in_progress") in flow.events
+    lock.update(merge_sha="7" * 40, checkout_sha=lock["base_sha"])
+    flow.events.clear()
+    flow.sync()
+    assert ("Plugin-SDK", "9" * 40, "cancelled") in flow.events
+    assert ("Plugin-SDK", "9" * 40, "in_progress") not in flow.events
+
+
 def test_new_generation_keeps_delivery_but_not_previous_public_proof(flow):
     flow.sync()
     updated = deepcopy(flow.inputs)

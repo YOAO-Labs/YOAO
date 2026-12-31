@@ -56,7 +56,7 @@ query($repo: String!, $number: Int!) {
         target { oid }
         branchProtectionRule {
           requiresApprovingReviews requiredApprovingReviewCount
-          requiresCodeOwnerReviews requiresStatusChecks
+          requiresCodeOwnerReviews requireLastPushApproval requiresStatusChecks
           requiredStatusChecks { context app { databaseId } }
         }
       }
@@ -122,7 +122,11 @@ def _requirements(repo, pr):
     if protection is not None:
         if protection["requiresApprovingReviews"]:
             minimum = protection["requiredApprovingReviewCount"]
-            needs_decision = minimum > 0 or protection["requiresCodeOwnerReviews"]
+            needs_decision = (
+                minimum > 0
+                or protection["requiresCodeOwnerReviews"]
+                or protection["requireLastPushApproval"]
+            )
         if protection["requiresStatusChecks"]:
             for check in protection["requiredStatusChecks"]:
                 app = check["app"]
@@ -155,7 +159,7 @@ def _requirements(repo, pr):
             context not in known or app not in (None, -1, ACTIONS_APP)
         ):
             raise ValueError(f"Unverified required check: {context}")
-    return max(1, minimum), needs_decision
+    return minimum, needs_decision
 
 
 def _reviews(repo, pr):
@@ -177,6 +181,8 @@ def _reviews(repo, pr):
         latest[review["author"]["login"].casefold()] = review
     if any(r["state"] == "CHANGES_REQUESTED" for r in latest.values()):
         raise ValueError("Outstanding changes requested")
+    if not minimum:
+        return
     approvals = sum(
         review["state"] == "APPROVED"
         and reviewer != pr["author"]["login"].casefold()

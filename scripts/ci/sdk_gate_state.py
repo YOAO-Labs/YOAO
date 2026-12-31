@@ -266,7 +266,12 @@ def cancel(run_id, workflow=WORKFLOW):
 
 
 def check(repo, sha, key, status, message):
-    if repo not in BRANCHES or status not in {"in_progress", "failure", "success"}:
+    if repo not in BRANCHES or status not in {
+        "in_progress",
+        "failure",
+        "success",
+        "cancelled",
+    }:
         raise ValueError("Invalid check target")
     base = f"YOAO-Labs/{repo}"
     result = github(
@@ -278,6 +283,13 @@ def check(repo, sha, key, status, message):
         if c["app"]["id"] == int(os.environ["SDK_GATE_APP_ID"]) and c["name"] == CHECK
     ]
     current = max(checks, key=lambda c: c["id"], default=None)
+    if status == "cancelled":
+        if not current or current["status"] != "in_progress":
+            return
+        owner = key.partition(":")[0]
+        if not (current["external_id"] or "").startswith(f"{owner}:"):
+            return
+        key = current["external_id"]
     if (
         current
         and key == "unrelated"

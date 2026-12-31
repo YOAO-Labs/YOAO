@@ -185,6 +185,19 @@ def publish(targets, key, status, detail):
         raise RuntimeError("; ".join(errors))
 
 
+def _heads(revisions):
+    return {(repo, sha) for (repo, _), sha in revisions.items()}
+
+
+def _supersede(root, targets):
+    publish(
+        targets,
+        f"{root}:superseded",
+        "cancelled",
+        f"YOAO#{root}: this commit is no longer an active SDK validation target.",
+    )
+
+
 def refresh(comment, old, state, targets):
     root = state["inputs"]["root"]
     key = f"{root}:{state['generation']}"
@@ -218,7 +231,17 @@ def public_checks(comment, state, targets, key, report):
     previous = state.get("regression")
     verified = None
     binding = digest(current)
-    if previous and previous["binding"] == binding:
+    if not previous or previous["binding"] != binding:
+        merged = {
+            (repo, rev["head_sha"])
+            for repo, rev in current["locks"].items()
+            if rev["merge_sha"]
+        }
+        if merged:
+            merged.difference_update(_heads(members(inputs)))
+            _supersede(root, merged)
+            targets.difference_update(merged)
+    else:
         try:
             run = store.run_info(previous["run"], store.REGRESSION)
             if run["run_attempt"] != previous["attempt"]:
@@ -296,8 +319,13 @@ def reconcile(root, record, targets, conflict=False):
                 raise ValueError("A maintainer must register this group")
         inputs, history = live(root, old["inputs"] if old else None)
         actual = members(inputs)
-        targets.update((repo, sha) for (repo, _), sha in actual.items())
+        current = _heads(actual)
+        targets.update(current)
         state = registration(old, inputs, history)
+        if superseded := targets - current:
+            superseded.difference_update(_heads(delivery.registered_updates(state)))
+            _supersede(root, superseded)
+            targets.difference_update(superseded)
     except FAILURES:
         publish(
             targets,
@@ -470,15 +498,18 @@ def accept_rollout(record, run):
     current = {**old, "delivery": proof}
     current.pop("regression", None)
     root = old["inputs"]["root"]
-    affected = members(old["inputs"]) | delivery.registered_updates(current)
+    targets = _heads(members(old["inputs"])) | _heads(
+        delivery.registered_updates(current)
+    )
     publish(
-        {(repo, sha) for (repo, _), sha in affected.items()},
+        targets,
         f"{root}:rollout:{proof['run']}",
         "in_progress",
         f"YOAO#{root}: verifying approved dependency updates.",
     )
     if store.current(old) != record:
         raise ValueError("Superseded rollout approval")
+    _supersede(root, _heads(delivery.registered_updates(old)) - targets)
     delivery.stop(old)
     store.save(comment, current)
     return comment, current

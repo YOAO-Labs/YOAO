@@ -76,24 +76,67 @@ def test_single_push_revokes_siblings_before_dispatch_and_aba_cannot_reuse_a(
     rev.update(head_sha="e" * 40, checkout_sha="e" * 40)
     controller.sync()
     assert set(controller.events[:-2]) == {
-        ("in_progress", repo, ch * 40)
-        for repo, ch in [
-            ("YOAO", "a"),
-            ("Plugin-SDK", "b"),
-            ("Plugin-SDK", "e"),
-            ("YOAO-Plugins", "c"),
-            ("YOAO-Docs", "d"),
-        ]
+        ("cancelled", "Plugin-SDK", "b" * 40),
+        ("in_progress", "Plugin-SDK", "e" * 40),
+        ("in_progress", "YOAO", "a" * 40),
+        ("in_progress", "YOAO-Plugins", "c" * 40),
+        ("in_progress", "YOAO-Docs", "d" * 40),
     }
     assert controller.events[-2:] == [("stop", 100), ("start", 10)]
+    controller.events.clear()
     rev.update(head_sha="b" * 40, checkout_sha="b" * 40)
     controller.sync()
+    assert ("cancelled", "Plugin-SDK", "e" * 40) in controller.events[:-2]
+    assert ("in_progress", "Plugin-SDK", "b" * 40) in controller.events[:-2]
+    assert ("in_progress", "Plugin-SDK", "e" * 40) not in controller.events
     assert controller.events[-2:] == [("stop", 102), ("start", 10)]
     assert controller.record[1]["run"] == 103
     assert controller.record[1]["generation"] == 3
     controller.events.clear()
     controller.sync()
     assert [e[0] for e in controller.events] == ["success"] * 4
+
+
+def test_merged_source_and_intermediate_head_do_not_wait_for_new_run(group, controller):
+    group["repositories"]["YOAO"]["merge_sha"] = "9" * 40
+    group["repositories"]["Plugin-SDK"].update(head_sha="e" * 40, checkout_sha="e" * 40)
+    gate.reconcile(
+        10,
+        controller.record,
+        {("YOAO", "a" * 40), ("Plugin-SDK", "b" * 40), ("Plugin-SDK", "f" * 40)},
+    )
+    assert {event[1:] for event in controller.events if event[0] == "in_progress"} == {
+        ("Plugin-SDK", "e" * 40),
+        ("YOAO-Plugins", "c" * 40),
+        ("YOAO-Docs", "d" * 40),
+    }
+    assert ("cancelled", "YOAO", "a" * 40) in controller.events
+    assert ("cancelled", "Plugin-SDK", "f" * 40) in controller.events
+
+
+def test_cancellation_failure_blocks_dispatch_and_retries_from_previous_registration(
+    controller, group, monkeypatch
+):
+    group["repositories"]["Plugin-SDK"].update(head_sha="e" * 40, checkout_sha="e" * 40)
+    check = store.check
+
+    def denied(repo, sha, key, status, message):
+        if status == "cancelled":
+            raise RuntimeError("cannot update check")
+        check(repo, sha, key, status, message)
+
+    monkeypatch.setattr(store, "check", denied)
+    with pytest.raises(RuntimeError, match="cannot update check"):
+        controller.sync()
+    assert not any(event[0] == "start" for event in controller.events)
+    assert ("failure", "Plugin-SDK", "e" * 40) in controller.events
+    previous = controller.record[1]["inputs"]["repositories"]["Plugin-SDK"]
+    assert previous["head_sha"] == "b" * 40
+    monkeypatch.setattr(store, "check", check)
+    controller.events.clear()
+    controller.sync()
+    assert ("cancelled", "Plugin-SDK", "b" * 40) in controller.events
+    assert controller.events[-1] == ("start", 10)
 
 
 def test_missed_force_push_and_base_movement_revoke_a_matching_digest(group):
@@ -403,6 +446,54 @@ def test_index_write_failure_does_not_leave_checks_pending(
         ("in_progress", "YOAO", "a" * 40),
         ("failure", "YOAO", "a" * 40),
     ]
+
+
+@pytest.mark.parametrize(
+    "previous",
+    [
+        None,
+        ("10:1:100:1", "completed", "failure"),
+        ("10:1:100:1", "completed", "success"),
+        ("100:1:100:1", "in_progress", None),
+        ("unrelated", "in_progress", None),
+        ("10:1:100:1", "in_progress", None),
+    ],
+)
+def test_superseding_only_finishes_a_pending_check_owned_by_this_group(
+    previous, monkeypatch
+):
+    monkeypatch.setenv("SDK_GATE_APP_ID", "123")
+    checks = []
+    if previous:
+        key, status, conclusion = previous
+        checks.append(
+            {
+                "app": {"id": 123},
+                "id": 91,
+                "name": store.CHECK,
+                "external_id": key,
+                "status": status,
+                "conclusion": conclusion,
+            }
+        )
+    monkeypatch.setattr(store, "github", lambda url: {"check_runs": checks})
+    writes = []
+
+    def write(token, path, payload, method="POST"):
+        writes.append((method, path, payload))
+        checks[0].update(payload)
+
+    monkeypatch.setattr(store, "write", write)
+    for _ in range(2):
+        store.check("Plugin-SDK", "b" * 40, "10:superseded", "cancelled", "Replaced")
+    if previous != ("10:1:100:1", "in_progress", None):
+        assert not writes
+        return
+    [(method, path, payload)] = writes
+    assert (method, path) == ("PATCH", "YOAO-Labs/Plugin-SDK/check-runs/91")
+    assert payload["status"] == "completed"
+    assert payload["conclusion"] == "cancelled"
+    assert payload["external_id"] == "10:1:100:1"
 
 
 def test_disappearing_index_cannot_replace_a_previous_group_check_with_na(monkeypatch):
