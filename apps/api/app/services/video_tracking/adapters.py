@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from yoao_inference.tracker_options import TRACKER_ADAPTER_KEYS
 from yoao_inference.tracker import (
     TrackerFrameResult as _TrackerFrameResult,
     TrackerSessionState as _TrackerSessionState,
@@ -204,9 +205,7 @@ class MLBackendVideoTrackerAdapter:
 
 _REGISTRY: dict[str, TrackerAdapter] = {
     MockBboxTrackerAdapter.model_key: MockBboxTrackerAdapter(),
-    "sam2_video": MLBackendVideoTrackerAdapter("sam2_video"),
-    "sam3_video": MLBackendVideoTrackerAdapter("sam3_video"),
-    "sam3_video_interactive": MLBackendVideoTrackerAdapter("sam3_video_interactive"),
+    **{key: MLBackendVideoTrackerAdapter(key) for key in TRACKER_ADAPTER_KEYS},
 }
 
 

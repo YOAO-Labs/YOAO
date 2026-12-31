@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 import json
 from typing import Any
@@ -17,6 +17,12 @@ from .rpc import (
     PLUGIN_UI_RPC_OUTPUT_KINDS,
     PLUGIN_UI_SLOTS,
     PLUGIN_UI_VIEW_PROTOCOL,
+)
+from .sandbox import (
+    PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+    PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+    PLUGIN_UI_SANDBOX_TARGETS,
+    is_bridge_version_compatible,
 )
 
 
@@ -36,7 +42,14 @@ class PluginUiCompatibilityReport:
         }
 
 
-def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
+def check_plugin_ui_compatibility(
+    raw_ui: Any,
+    *,
+    host_bridge_version: str = PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+    host_capabilities: Collection[str] = PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+    supported_targets: Collection[str] = PLUGIN_UI_SANDBOX_TARGETS,
+    allow_webview: bool = True,
+) -> PluginUiCompatibilityReport:
     """Inspect a candidate manifest's ui block and list exact missing capabilities or errors."""
     if raw_ui is None:
         return PluginUiCompatibilityReport(
@@ -61,6 +74,10 @@ def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
             unsupported.append(f"ui.{key}")
             errors.append(f"unsupported ui field: ui.{key}")
 
+    host_cap_set = set(host_capabilities)
+    target_set = set(supported_targets)
+    allowed_renderers = set(PLUGIN_UI_RENDERERS) if allow_webview else {"declarative"}
+
     raw_panels = raw_ui.get("panels")
     if isinstance(raw_panels, list):
         for idx, panel in enumerate(raw_panels):
@@ -70,12 +87,12 @@ def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
             if slot is not None and slot not in PLUGIN_UI_SLOTS:
                 missing.append(f"slot:{slot}")
                 unsupported.append(f"panels[{idx}].slot={slot}")
-            renderer = panel.get("renderer")
-            if renderer is not None and renderer not in PLUGIN_UI_RENDERERS:
+            renderer = panel.get("renderer", "declarative")
+            if renderer not in allowed_renderers:
                 missing.append(f"renderer:{renderer}")
                 unsupported.append(f"panels[{idx}].renderer={renderer}")
-            protocol = panel.get("view_protocol", PLUGIN_UI_VIEW_PROTOCOL)
-            if protocol != PLUGIN_UI_VIEW_PROTOCOL:
+            protocol = panel.get("view_protocol")
+            if protocol is not None and protocol != PLUGIN_UI_VIEW_PROTOCOL:
                 missing.append(f"view_protocol:{protocol}")
                 unsupported.append(f"panels[{idx}].view_protocol={protocol}")
             contexts = panel.get("contexts")
@@ -88,8 +105,42 @@ def check_plugin_ui_compatibility(raw_ui: Any) -> PluginUiCompatibilityReport:
                 panel["required_capabilities"], list
             ):
                 for cap in panel["required_capabilities"]:
-                    missing.append(f"capability:{cap}")
-                    unsupported.append(f"panels[{idx}].required_capabilities:{cap}")
+                    if cap not in host_cap_set:
+                        missing.append(f"capability:{cap}")
+                        unsupported.append(f"panels[{idx}].required_capabilities:{cap}")
+            sandbox = panel.get("sandbox")
+            if isinstance(sandbox, Mapping):
+                bridge_ver = sandbox.get(
+                    "bridge_version", PLUGIN_UI_SANDBOX_BRIDGE_VERSION
+                )
+                if not isinstance(bridge_ver, str) or not is_bridge_version_compatible(
+                    bridge_ver, host_version=host_bridge_version
+                ):
+                    missing.append(f"bridge_version:{bridge_ver}")
+                    unsupported.append(
+                        f"panels[{idx}].sandbox.bridge_version={bridge_ver}"
+                    )
+                req_caps = sandbox.get("required_capabilities")
+                if isinstance(req_caps, list):
+                    for cap in req_caps:
+                        if cap not in host_cap_set:
+                            missing.append(f"capability:{cap}")
+                            unsupported.append(
+                                f"panels[{idx}].sandbox.required_capabilities:{cap}"
+                            )
+                targets = sandbox.get("targets")
+                if isinstance(targets, list):
+                    for target in targets:
+                        if target not in PLUGIN_UI_SANDBOX_TARGETS:
+                            missing.append(f"target:{target}")
+                            unsupported.append(
+                                f"panels[{idx}].sandbox.targets:{target}"
+                            )
+                    if targets and not (set(targets) & target_set):
+                        missing.append(
+                            f"target_platform:{','.join(sorted(str(t) for t in targets))}"
+                        )
+                        unsupported.append(f"panels[{idx}].sandbox.targets={targets}")
 
     raw_methods = raw_ui.get("rpc_methods")
     if isinstance(raw_methods, list):
@@ -169,15 +220,26 @@ def _schema_scope_expanded(
     return False
 
 
+def _sandbox_summary(panel: Any) -> dict[str, Any] | None:
+    sb = getattr(panel, "sandbox", None)
+    if sb is None:
+        return None
+    return sb.model_dump(mode="json")
+
+
 def compute_plugin_ui_approval_diff(
     installed_ui: PluginUiManifestV1 | Mapping[str, Any] | None,
     candidate_ui: Any,
     *,
     installed_artifact_digest: str | None = None,
     candidate_artifact_digest: str | None = None,
+    installed_publisher: str | None = None,
+    candidate_publisher: str | None = None,
+    installed_key_fingerprint: str | None = None,
+    candidate_key_fingerprint: str | None = None,
     candidate_ui_unverified: bool = False,
 ) -> dict[str, Any]:
-    """Compare installed and candidate UI declarations for update approval gating."""
+    """Compare installed and candidate UI/signing declarations for update approval gating."""
     compat = (
         PluginUiCompatibilityReport(
             compatible=False,
@@ -221,6 +283,33 @@ def compute_plugin_ui_approval_diff(
     methods_changed: list[dict[str, Any]] = []
     expansion_reasons: list[str] = []
 
+    if (
+        installed_publisher is not None
+        and candidate_publisher is not None
+        and installed_publisher != candidate_publisher
+    ):
+        expansion_reasons.append(
+            f"发布者发生变化：{installed_publisher} -> {candidate_publisher}"
+        )
+    if (
+        installed_key_fingerprint is not None
+        and candidate_key_fingerprint is not None
+        and installed_key_fingerprint != candidate_key_fingerprint
+    ):
+        expansion_reasons.append(
+            f"签名密钥指纹发生变化：{installed_key_fingerprint[:16]} -> {candidate_key_fingerprint[:16]}"
+        )
+    elif installed_key_fingerprint is None and candidate_key_fingerprint is not None:
+        expansion_reasons.append("新增或变更签名密钥指纹")
+
+    if (
+        installed_artifact_digest is not None
+        and candidate_artifact_digest is not None
+        and installed_artifact_digest != candidate_artifact_digest
+        and any(p.renderer == "webview" for p in cand_panels.values())
+    ):
+        expansion_reasons.append("关联后端制品摘要发生变化，需重新确认自定义面板授权")
+
     if not compat.compatible:
         expansion_reasons.append(
             "候选版本 UI 声明不兼容或缺少所需宿主能力："
@@ -240,10 +329,11 @@ def compute_plugin_ui_approval_diff(
                     "methods": list(p.methods),
                     "proposal_methods": list(p.proposal_methods),
                     "initial_method": p.initial_method,
+                    "sandbox": _sandbox_summary(p),
                 }
             )
             expansion_reasons.append(
-                f"新增面板 {p.id}（上下文：{', '.join(p.contexts)}）"
+                f"新增面板 {p.id}（渲染方式：{p.renderer}，上下文：{', '.join(p.contexts)}）"
             )
             if p.proposal_methods:
                 expansion_reasons.append(
@@ -266,6 +356,47 @@ def compute_plugin_ui_approval_diff(
             title_changed = old_p.title != new_p.title
             desc_changed = old_p.description != new_p.description
             init_changed = old_p.initial_method != new_p.initial_method
+            renderer_changed = old_p.renderer != new_p.renderer
+            old_sb = _sandbox_summary(old_p)
+            new_sb = _sandbox_summary(new_p)
+            sandbox_changed = _canonical_json(old_sb) != _canonical_json(new_sb)
+            sandbox_changes: list[str] = []
+            if renderer_changed:
+                expansion_reasons.append(
+                    f"面板 {pid} 渲染方式变化：{old_p.renderer} -> {new_p.renderer}"
+                )
+            if sandbox_changed:
+                old_sb_map = old_sb or {}
+                new_sb_map = new_sb or {}
+                if old_sb_map.get("sha256") != new_sb_map.get(
+                    "sha256"
+                ) or old_sb_map.get("entry") != new_sb_map.get("entry"):
+                    sandbox_changes.append("script")
+                    expansion_reasons.append(f"面板 {pid} 的预构建脚本或摘要发生变化")
+                if old_sb_map.get("targets") != new_sb_map.get("targets"):
+                    sandbox_changes.append("targets")
+                    expansion_reasons.append(f"面板 {pid} 的目标运行端发生变化")
+                if old_sb_map.get("bridge_version") != new_sb_map.get("bridge_version"):
+                    sandbox_changes.append("bridge_version")
+                    expansion_reasons.append(f"面板 {pid} 的宿主桥版本发生变化")
+                if old_sb_map.get("required_capabilities") != new_sb_map.get(
+                    "required_capabilities"
+                ):
+                    sandbox_changes.append("capabilities")
+                    expansion_reasons.append(f"面板 {pid} 所需能力清单发生变化")
+                if old_sb_map.get("data_source") != new_sb_map.get("data_source"):
+                    sandbox_changes.append("data_source")
+                    expansion_reasons.append(f"面板 {pid} 数据来源发生变化")
+                if _canonical_json(old_sb_map.get("summary_fields")) != _canonical_json(
+                    new_sb_map.get("summary_fields")
+                ):
+                    sandbox_changes.append("summary_fields")
+                    expansion_reasons.append(f"面板 {pid} 可读取的数据字段发生变化")
+                if old_sb_map.get("allowed_actions") != new_sb_map.get(
+                    "allowed_actions"
+                ):
+                    sandbox_changes.append("allowed_actions")
+                    expansion_reasons.append(f"面板 {pid} 可请求的宿主动作发生变化")
             if any(
                 (
                     added_ctx,
@@ -277,6 +408,8 @@ def compute_plugin_ui_approval_diff(
                     title_changed,
                     desc_changed,
                     init_changed,
+                    renderer_changed,
+                    sandbox_changed,
                 )
             ):
                 panels_changed.append(
@@ -291,6 +424,7 @@ def compute_plugin_ui_approval_diff(
                         "proposal_methods_added": added_pm,
                         "proposal_methods_removed": removed_pm,
                         "initial_method_changed": init_changed,
+                        "sandbox_changes": sandbox_changes,
                         "copy_only": not any(
                             (
                                 added_ctx,
@@ -300,6 +434,8 @@ def compute_plugin_ui_approval_diff(
                                 added_pm,
                                 removed_pm,
                                 init_changed,
+                                renderer_changed,
+                                sandbox_changed,
                             )
                         ),
                     }
@@ -389,6 +525,7 @@ def compute_plugin_ui_approval_diff(
         or methods_added
         or methods_removed
         or methods_changed
+        or expansion_reasons
         or not compat.compatible
     )
     permissions_expanded = bool(expansion_reasons)
@@ -402,6 +539,10 @@ def compute_plugin_ui_approval_diff(
         "compatibility_errors": list(compat.errors),
         "installed_artifact_digest": installed_artifact_digest,
         "candidate_artifact_digest": candidate_artifact_digest,
+        "installed_publisher": installed_publisher,
+        "candidate_publisher": candidate_publisher,
+        "installed_key_fingerprint": installed_key_fingerprint,
+        "candidate_key_fingerprint": candidate_key_fingerprint,
         "panels_added": panels_added,
         "panels_removed": panels_removed,
         "panels_changed": panels_changed,

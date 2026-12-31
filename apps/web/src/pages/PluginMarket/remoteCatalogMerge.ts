@@ -324,7 +324,7 @@ export function mergeRemoteAndStaticCatalog(
 }
 
 export function customCatalogEntryToManifest(
-  entry: CustomPluginCatalogEntryOut,
+  entry: Exclude<CustomPluginCatalogEntryOut, { extension_point: "workbench" }>,
 ): StaticCatalogPluginManifest {
   const categoryDefaults = DEFAULT_BACKEND_BINDING_META[entry.extension_point];
   const remoteFiles = entry.files.length > 0 ? toDetectedPluginFiles(entry.files) : undefined;

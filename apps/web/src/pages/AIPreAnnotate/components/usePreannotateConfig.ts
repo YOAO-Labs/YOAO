@@ -13,10 +13,9 @@ import {
 import { aliasFrequencyApi } from "@/api/aliasFrequency";
 import { hasInput, INPUT_CROP_ID, INPUT_FULL_IMAGE_ID } from "@/api/capabilityInputs";
 import { mlBackendsApi, mlBackendSetupQueryKey, type MLModelCapability } from "@/api/ml-backends";
+import { inferenceControls, isVariantField, selectVariants } from "@/api/inferenceVariants";
 import {
-  VARIANT_FIELD_KEYS,
   deriveDefaults,
-  isVariantField,
   type JsonSchemaField,
   type JsonSchemaObject,
 } from "@/pages/Workbench/components/SchemaForm";
@@ -376,50 +375,52 @@ function useBackendPreannotateConfig({
     return (["box", "mask", "both"] as TextOutputMode[]).filter((o) => outs.has(o));
   }, [isTextPath, isVideoFrame, textModel]);
 
-  const paramsSchema = (
-    isDocMode
-      ? activeDocModel?.params
-      : isGeometricBackend
-        ? (geometricModel?.params ?? setupQ.data?.params)
-        : setupQ.data?.params
-  ) as JsonSchemaObject | undefined;
-  const paramKeys = Object.keys(paramsSchema?.properties ?? {});
-  const hasAnyParams = paramKeys.length > 0;
-  const hasNonVariantParams = paramKeys.some(
-    (key) => !VARIANT_FIELD_KEYS.includes(key as (typeof VARIANT_FIELD_KEYS)[number]),
+  const rawSchema = isDocMode
+    ? activeDocModel?.params
+    : ((isGeometricBackend ? geometricModel?.params : textModel?.params) ?? setupQ.data?.params);
+  const { schema: paramsSchema, groups: variantGroups } = useMemo(
+    () => inferenceControls(rawSchema, variantSource.groups),
+    [rawSchema, variantSource.groups],
   );
+  const hasNonVariantParams = Object.keys(paramsSchema?.properties ?? {}).length > 0;
+  const hasAnyParams = hasNonVariantParams || !!variantGroups?.length;
   const { savedParams, save: saveParams } = useAiToolParamPrefs(backendId);
-
-  const variantDefaults = useMemo<Record<string, string>>(() => {
-    const fromBackend = variantSource.defaults ?? {};
-    const fromProject = (backendId ? project?.default_variants?.[backendId] : undefined) ?? {};
-    return { ...fromBackend, ...fromProject };
-  }, [variantSource, project?.default_variants, backendId]);
-
-  const paramsValue = useMemo(
-    () => ({ ...deriveDefaults(paramsSchema), ...variantDefaults, ...savedParams }),
-    [paramsSchema, variantDefaults, savedParams],
+  const variantDefaults = useMemo(
+    () =>
+      selectVariants(
+        variantGroups,
+        variantSource.combinations,
+        variantSource.defaults,
+        backendId ? project?.default_variants?.[backendId] : undefined,
+        rawSchema,
+      ),
+    [variantGroups, variantSource, project?.default_variants, backendId, rawSchema],
   );
+  const currentVariantSlice = useMemo(
+    () =>
+      selectVariants(
+        variantGroups,
+        variantSource.combinations,
+        variantDefaults,
+        savedParams,
+        rawSchema,
+      ),
+    [variantGroups, variantSource, variantDefaults, savedParams, rawSchema],
+  );
+  const paramsValue = useMemo(() => {
+    const next = deriveDefaults(paramsSchema);
+    for (const [key, field] of Object.entries(paramsSchema?.properties ?? {})) {
+      if (!(field as JsonSchemaField)?.readOnly && savedParams?.[key] !== undefined)
+        next[key] = savedParams[key];
+    }
+    return { ...next, ...currentVariantSlice };
+  }, [paramsSchema, currentVariantSlice, savedParams]);
 
   const updateProjectMu = useUpdateProject(projectId);
   const variantAxisKeys = useMemo(
-    () =>
-      new Set(
-        (variantSource.groups ?? [])
-          .map((g) => g.key)
-          .filter((k): k is string => typeof k === "string")
-          .sort(),
-      ),
-    [variantSource.groups],
+    () => new Set(Object.keys(currentVariantSlice)),
+    [currentVariantSlice],
   );
-  const currentVariantSlice = useMemo<Record<string, string>>(() => {
-    const out: Record<string, string> = {};
-    for (const k of variantAxisKeys) {
-      const value = paramsValue[k];
-      if (typeof value === "string") out[k] = value;
-    }
-    return out;
-  }, [paramsValue, variantAxisKeys]);
   const patchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -429,22 +430,21 @@ function useBackendPreannotateConfig({
   );
 
   const onVariantOrParamsChange = (next: Record<string, unknown>) => {
-    saveParams(next);
-    if (!backendId) return;
-    if (variantAxisKeys.size === 0) return;
-    const variantSlice: Record<string, string> = {};
-    for (const k of variantAxisKeys) {
-      const v = next[k];
-      if (typeof v === "string") variantSlice[k] = v;
-    }
+    const variantSlice = selectVariants(
+      variantGroups,
+      variantSource.combinations,
+      variantDefaults,
+      next,
+      rawSchema,
+    );
+    saveParams({ ...savedParams, ...next, ...variantSlice });
+    if (!backendId || variantAxisKeys.size === 0) return;
     const currentProjectSlice = project?.default_variants?.[backendId] ?? {};
-    const same =
-      Object.keys(variantSlice).length === Object.keys(currentProjectSlice).length &&
-      Object.entries(variantSlice).every(([k, v]) => currentProjectSlice[k] === v);
+    const same = Object.entries(variantSlice).every(([k, v]) => currentProjectSlice[k] === v);
     if (same) return;
     const merged: Record<string, Record<string, string>> = {
       ...(project?.default_variants ?? {}),
-      [backendId]: variantSlice,
+      [backendId]: { ...currentProjectSlice, ...variantSlice },
     };
     if (patchTimerRef.current) clearTimeout(patchTimerRef.current);
     patchTimerRef.current = setTimeout(() => {
@@ -740,7 +740,7 @@ function useBackendPreannotateConfig({
     paramsSchema,
     hasAnyParams,
     hasNonVariantParams,
-    variantGroups: variantSource.groups,
+    variantGroups,
     variantCombinations: variantSource.combinations,
     paramsValue,
     variantDefaults,
@@ -941,39 +941,19 @@ export function useCropRecognitionConfig(
   model: MLModelCapability | null,
 ) {
   const key = backendId && model ? `${projectId}:${backendId}:${model.id}` : null;
-  const variantGroups = model?.supported_variants;
+  const { groups: variantGroups, schema: paramsSchema } = useMemo(
+    () => inferenceControls(model?.params, model?.supported_variants),
+    [model],
+  );
   const variantCombinations = model?.variant_combinations;
-  const axisKeys = useMemo(() => new Set(variantGroups?.map(({ key }) => key)), [variantGroups]);
-  const paramsSchema = useMemo<JsonSchemaObject | undefined>(() => {
-    const schema = model?.params as JsonSchemaObject | undefined;
-    if (!schema?.properties) return schema;
-    return {
-      ...schema,
-      properties: Object.fromEntries(
-        Object.entries(schema.properties).filter(([name]) => !axisKeys.has(name)),
-      ),
-    };
-  }, [axisKeys, model?.params]);
-  const normalizeVariants = (values: Record<string, unknown>): Record<string, string> => {
-    const slice: Record<string, string> = {};
-    let combinations = variantCombinations;
-    for (const [index, { key, variants = [] }] of (variantGroups ?? []).entries()) {
-      const options = combinations?.length
-        ? variants.filter(({ value }) => combinations?.some((row) => row[index] === value))
-        : variants;
-      const field = model?.params?.properties?.[key] as JsonSchemaField | undefined;
-      const selected =
-        options.find(({ value }) => value === values[key]) ??
-        options.find(({ value }) => value === model?.default_variants?.[key]) ??
-        options.find(({ recommended }) => recommended) ??
-        options.find(({ value }) => value === field?.default) ??
-        options[0];
-      if (!selected) break;
-      slice[key] = selected.value;
-      combinations = combinations?.filter((row) => row[index] === selected.value);
-    }
-    return slice;
-  };
+  const normalizeVariants = (values: Record<string, unknown>) =>
+    selectVariants(
+      variantGroups,
+      variantCombinations,
+      model?.default_variants,
+      values,
+      model?.params,
+    );
   const [edit, setEdit] = useState<{ key: string; values: Record<string, unknown> }>();
   const edits = edit && edit.key === key ? edit.values : {};
   const variantDefaults = normalizeVariants({});
@@ -1006,7 +986,7 @@ export function useCropRecognitionConfig(
       if (!backendId || !model) return null;
       const inputs = model.supported_inputs;
       const supportsCrop = !inputs || inputs.length === 0 || hasInput(inputs, INPUT_CROP_ID);
-      if (!supportsCrop || Object.keys(currentVariantSlice).length !== axisKeys.size) {
+      if (!supportsCrop || variantGroups?.some(({ key }) => !currentVariantSlice[key])) {
         return null;
       }
       return {

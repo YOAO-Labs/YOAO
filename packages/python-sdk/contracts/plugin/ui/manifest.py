@@ -1,4 +1,4 @@
-"""Plugin UI manifest models: panels and read-only RPC method declarations."""
+"""Plugin UI manifest models: declarative and sandboxed webview panels and RPC declarations."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from .rpc import (
     validate_canonical_text,
     validate_plugin_ui_identifier,
 )
+from .sandbox import PluginUiSandboxSpecV1
 
 
 class PluginUiRpcMethodV1(BaseModel):
@@ -103,7 +104,7 @@ class PluginUiRpcMethodV1(BaseModel):
 
 
 class PluginUiPanelV1(BaseModel):
-    """Frozen declaration of one workbench inspector panel."""
+    """Frozen declaration of one workbench inspector panel (declarative or sandboxed webview)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -114,15 +115,16 @@ class PluginUiPanelV1(BaseModel):
     description: StrictStr | None = None
     slot: PluginUiSlot = "workbench.inspector"
     renderer: PluginUiRenderer = "declarative"
-    view_protocol: PluginUiViewProtocol = PLUGIN_UI_VIEW_PROTOCOL
+    view_protocol: PluginUiViewProtocol | None = None
     contexts: list[PluginUiContext] = Field(min_length=1, max_length=4)
-    methods: list[StrictStr] = Field(min_length=1, max_length=PLUGIN_UI_MAX_RPC_METHODS)
+    methods: list[StrictStr] = Field(
+        default_factory=list, max_length=PLUGIN_UI_MAX_RPC_METHODS
+    )
     proposal_methods: list[StrictStr] = Field(
         default_factory=list, max_length=PLUGIN_UI_MAX_RPC_METHODS
     )
-    initial_method: StrictStr = Field(
-        min_length=1, max_length=64, pattern=PLUGIN_UI_IDENTIFIER_PATTERN
-    )
+    initial_method: StrictStr | None = None
+    sandbox: PluginUiSandboxSpecV1 | None = None
 
     @field_validator("id")
     @classmethod
@@ -176,19 +178,77 @@ class PluginUiPanelV1(BaseModel):
 
     @field_validator("initial_method")
     @classmethod
-    def _validate_initial_method(cls, value: str) -> str:
+    def _validate_initial_method(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return validate_plugin_ui_identifier(value, label="panels[].initial_method")
 
     @model_validator(mode="after")
-    def _validate_initial_membership(self) -> PluginUiPanelV1:
+    def _validate_renderer_and_methods(self) -> PluginUiPanelV1:
+        if self.renderer == "declarative":
+            if self.sandbox is not None:
+                raise ValueError(
+                    "declarative panels must not declare a sandbox specification"
+                )
+            if self.view_protocol is None:
+                object.__setattr__(self, "view_protocol", PLUGIN_UI_VIEW_PROTOCOL)
+            elif self.view_protocol != PLUGIN_UI_VIEW_PROTOCOL:
+                raise ValueError(
+                    f"declarative panels require view_protocol={PLUGIN_UI_VIEW_PROTOCOL!r}"
+                )
+            if not self.methods:
+                raise ValueError(
+                    "declarative panels must declare at least one read-only method"
+                )
+            if self.initial_method is None:
+                raise ValueError("declarative panels must declare initial_method")
+            if self.initial_method not in self.methods:
+                raise ValueError(
+                    f"panels[].initial_method {self.initial_method!r} must be listed in panels[].methods"
+                )
+            overlap = set(self.methods) & set(self.proposal_methods)
+            if overlap:
+                raise ValueError(
+                    f"panels[].proposal_methods must not overlap with panels[].methods: {sorted(overlap)}"
+                )
+            return self
+
+        if self.sandbox is None:
+            raise ValueError("webview panels must declare a sandbox specification")
+        if self.proposal_methods:
+            raise ValueError(
+                "webview panels are read-only and must not declare proposal_methods"
+            )
+        if self.sandbox.data_source == "task_summary":
+            if self.methods:
+                raise ValueError(
+                    "pure-frontend task_summary webview panels must not declare methods"
+                )
+            if self.initial_method is not None:
+                raise ValueError(
+                    "pure-frontend task_summary webview panels must not declare initial_method"
+                )
+            if self.view_protocol is not None:
+                raise ValueError(
+                    "pure-frontend task_summary webview panels must not declare view_protocol"
+                )
+            return self
+
+        if self.view_protocol is None:
+            object.__setattr__(self, "view_protocol", PLUGIN_UI_VIEW_PROTOCOL)
+        elif self.view_protocol != PLUGIN_UI_VIEW_PROTOCOL:
+            raise ValueError(
+                f"backend_rpc webview panels require view_protocol={PLUGIN_UI_VIEW_PROTOCOL!r}"
+            )
+        if not self.methods:
+            raise ValueError(
+                "backend_rpc webview panels must declare at least one read-only method"
+            )
+        if self.initial_method is None:
+            raise ValueError("backend_rpc webview panels must declare initial_method")
         if self.initial_method not in self.methods:
             raise ValueError(
                 f"panels[].initial_method {self.initial_method!r} must be listed in panels[].methods"
-            )
-        overlap = set(self.methods) & set(self.proposal_methods)
-        if overlap:
-            raise ValueError(
-                f"panels[].proposal_methods must not overlap with panels[].methods: {sorted(overlap)}"
             )
         return self
 
@@ -200,7 +260,7 @@ class PluginUiManifestV1(BaseModel):
 
     panels: list[PluginUiPanelV1] = Field(min_length=1, max_length=PLUGIN_UI_MAX_PANELS)
     rpc_methods: list[PluginUiRpcMethodV1] = Field(
-        min_length=1, max_length=PLUGIN_UI_MAX_RPC_METHODS
+        default_factory=list, max_length=PLUGIN_UI_MAX_RPC_METHODS
     )
 
     @model_validator(mode="after")
@@ -212,6 +272,23 @@ class PluginUiManifestV1(BaseModel):
             if method.name in method_map:
                 raise ValueError(f"duplicate ui.rpc_methods name: {method.name!r}")
             method_map[method.name] = method
+
+        has_backend_panel = any(
+            panel.renderer == "declarative"
+            or (
+                panel.sandbox is not None and panel.sandbox.data_source == "backend_rpc"
+            )
+            for panel in self.panels
+        )
+        if has_backend_panel and not self.rpc_methods:
+            raise ValueError(
+                "ui.rpc_methods must declare at least one method for declarative or backend_rpc panels"
+            )
+        if not has_backend_panel and self.rpc_methods:
+            raise ValueError(
+                "pure-frontend task_summary panels must not declare ui.rpc_methods"
+            )
+
         for panel in self.panels:
             for method_name in panel.methods:
                 method = method_map.get(method_name)

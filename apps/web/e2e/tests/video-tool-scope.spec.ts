@@ -1,3 +1,4 @@
+import { nativeTrackerOption } from "../fixtures/tracker-options";
 import { canvasBottomDivider } from "../fixtures/workbench-panel-actions";
 import type { APIRequestContext, APIResponse, Locator, Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
@@ -1134,6 +1135,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
       supported_inputs: ["video", "point_prompt", "bbox_prompt", "mask_prompt"],
       supported_geometric_outputs: ["mask"],
       supported_trackers: ["sam2_video"],
+      tracker_options: [nativeTrackerOption],
       models: [
         {
           id: "grounded-sam2-tracker",

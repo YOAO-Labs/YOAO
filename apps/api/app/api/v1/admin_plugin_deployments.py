@@ -13,7 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -43,6 +43,15 @@ from app.schemas.plugin_ui import PluginUiApprovalDiffOut
 from app.services import plugin_cutover
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.managed_plugin_panels import (
+    ManagedPanelBundle,
+    confirm_managed_panels,
+    has_managed_panels,
+    inspect_managed_panels,
+    require_managed_panels,
+)
+from app.services.plugin_bundle_verifier import MAX_WORKBENCH_BUNDLE_BYTES
+from app.services.workbench_plugin_service import _version_order
 from app.services.plugin_control_access import require_schedule_capability
 from app.services.plugin_deployment_candidates import (
     bind_install_source,
@@ -533,6 +542,7 @@ class PluginUpdatePolicyIn(BaseModel):
 
 class PluginUpdateApplyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    panel_bundle: ManagedPanelBundle | None = None
 
     candidate_image: StrictStr | None = Field(default=None, max_length=512)
     candidate_git_source: GitPluginSourceIn | None = None
@@ -662,6 +672,7 @@ class BuildPluginImagePayload(BaseModel):
 
 class PluginDeployJobSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    panel_bundle: ManagedPanelBundle | None = None
 
     action: SubmitDeployAction
     expected_deployment: StrictStr = Field(min_length=1, max_length=128)
@@ -676,6 +687,12 @@ class PluginDeployJobSubmission(BaseModel):
 
     @model_validator(mode="after")
     def _validate_payload_match(self) -> PluginDeployJobSubmission:
+        if self.panel_bundle and self.action not in {
+            "deploy_inference_container",
+            "deploy_inference_uv",
+            "deploy_inference_ssh",
+        }:
+            raise ValueError("只能在部署或更新推理实例时提交面板包。")
         populated = {
             "deploy_inference": self.deploy_inference is not None,
             "deploy_uv": self.deploy_uv is not None,
@@ -3215,6 +3232,7 @@ async def cutover_runner_plugin_installation(
                 "message": "候选实例未处于 active 状态，禁止切换流量与项目绑定。",
             },
         )
+    await require_managed_panels(db, cand.installation, job_id=data.job_id)
     if (
         data.previous_expected_revision is not None
         and prev.installation.revision != data.previous_expected_revision
@@ -4453,6 +4471,28 @@ async def enqueue_plugin_installation_update_job(
         )
         payload["candidate_version"] = snapshot.version
 
+    panels = None
+    if apply_in.panel_bundle:
+        if trigger != "manual":
+            raise HTTPException(403, detail="沙箱面板变更必须由管理员确认。")
+        panels = confirm_managed_panels(apply_in.panel_bundle, payload, updating=True)
+        signed = panels.approval["manifest"]
+        current = _version_order(inst.manifest.version)
+        candidate = _version_order(signed["version"])
+        if (
+            signed["plugin_id"] != inst.manifest.plugin_id
+            or current is None
+            or candidate is None
+            or candidate < current
+        ):
+            raise HTTPException(409, detail="面板包不属于该插件或版本低于当前安装。")
+    elif (
+        has_managed_panels(inst.manifest) and not apply_in.confirm_permission_expansion
+    ):
+        raise HTTPException(
+            409, detail="请附上新版本的签名面板包，或明确确认移除面板。"
+        )
+
     try:
         job = store.reserve(
             action="update_inference_plugin",
@@ -4505,6 +4545,8 @@ async def enqueue_plugin_installation_update_job(
         ) from None
 
     try:
+        if panels:
+            await panels.save(db, job, actor.id)
         await AuditService.log(
             db,
             actor=actor,
@@ -4515,6 +4557,7 @@ async def enqueue_plugin_installation_update_job(
             status_code=202,
             detail={
                 "action": "update_inference_plugin",
+                **({"panel_digest": panels.digest} if panels else {}),
                 "deployment": job["deployment"],
                 "trigger": trigger,
                 "target": inst_id_str,
@@ -4684,6 +4727,15 @@ async def report_runner_paired_node_fingerprint_mismatch(
     return {"recorded": True, "status": updated["status"]}
 
 
+@router.post("/panel-preflight")
+async def preflight_managed_panel_bundle(
+    bundle: UploadFile,
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> dict[str, Any]:
+    panels = inspect_managed_panels(await bundle.read(MAX_WORKBENCH_BUNDLE_BYTES + 1))
+    return {"preflight_digest": panels.digest, "confirmation": panels.confirmation}
+
+
 @router.post("/jobs", status_code=202, response_model=PluginDeployJobOut)
 async def submit_plugin_deploy_job(
     data: PluginDeployJobSubmission,
@@ -4697,6 +4749,7 @@ async def submit_plugin_deploy_job(
     topology = InferenceTopologyData(db)
     heartbeat = store.heartbeat(data.expected_deployment)
     payload = data.extract_payload()
+    panels = None
     existing_inst = None
     if payload.get("weights") is not None:
         target_id = uuid.UUID(payload["installation_id"])
@@ -4811,6 +4864,8 @@ async def submit_plugin_deploy_job(
         payload["auto_approve_official_assets"] = (
             not strict and payload["catalog_verified_official"]
         )
+        if data.panel_bundle is not None:
+            panels = confirm_managed_panels(data.panel_bundle, payload, updating=False)
 
     if (
         data.action
@@ -4944,6 +4999,8 @@ async def submit_plugin_deploy_job(
         ) from None
 
     try:
+        if panels:
+            await panels.save(db, job, admin.id)
         if existing_inst is not None and existing_inst.installation.status != "retired":
             operation = payload.get("operation", data.action)
             inst = existing_inst.installation
@@ -4974,6 +5031,7 @@ async def submit_plugin_deploy_job(
                 "deployment": job["deployment"],
                 "endpoint_host": job.get("endpoint_host"),
                 "actor_role": admin.role,
+                **({"panel_digest": panels.digest} if panels else {}),
                 **({"weights": payload["weights"]} if payload.get("weights") else {}),
                 "target": payload.get("installation_id")
                 or payload.get("channel_id")

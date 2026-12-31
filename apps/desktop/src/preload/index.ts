@@ -143,8 +143,10 @@ const desktopBridge: YoaoDesktopBridge = {
   },
 };
 
-contextBridge.exposeInMainWorld("__YOAO_LOCAL_SESSION_BOOTSTRAP__", localSessionBootstrap);
-contextBridge.exposeInMainWorld("__YOAO_DESKTOP__", desktopBridge);
+if (window === window.top) {
+  contextBridge.exposeInMainWorld("__YOAO_LOCAL_SESSION_BOOTSTRAP__", localSessionBootstrap);
+  contextBridge.exposeInMainWorld("__YOAO_DESKTOP__", desktopBridge);
+}
 
 if (location.protocol === "data:" && location.hash === "#rustfs-setup") {
   window.addEventListener("DOMContentLoaded", () => {

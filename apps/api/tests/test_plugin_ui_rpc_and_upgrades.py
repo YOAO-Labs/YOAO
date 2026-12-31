@@ -204,7 +204,7 @@ def test_url_inspector_rejects_incompatible_ui_with_missing_capabilities() -> No
                     "id": "p1",
                     "title": "Bad",
                     "slot": "workbench.inspector",
-                    "renderer": "webview",
+                    "renderer": "custom_canvas",
                     "view_protocol": "yoao-ui-view/v2",
                     "contexts": ["annotate:image"],
                     "methods": ["m1"],
@@ -216,7 +216,7 @@ def test_url_inspector_rejects_incompatible_ui_with_missing_capabilities() -> No
             ],
         },
     }
-    with pytest.raises(ValueError, match="renderer:webview"):
+    with pytest.raises(ValueError, match="renderer:custom_canvas"):
         validate_extension_manifest_v1(manifest)
 
 

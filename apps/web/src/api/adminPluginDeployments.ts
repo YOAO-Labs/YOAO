@@ -593,7 +593,30 @@ export interface PluginUpdatePolicyIn {
   tracked_image_ref?: string | null;
 }
 
+export interface ManagedPanelBundle {
+  bundle_b64: string;
+  preflight_digest: string;
+}
+
+export interface ManagedPanelPreflight {
+  preflight_digest: string;
+  confirmation: {
+    headline: string;
+    summary: string;
+    targets: string[];
+    publisher: string;
+    artifact: Record<string, string>;
+    technical_details: {
+      plugin_id: string;
+      version: string;
+      key_fingerprint: string;
+      scripts: { panel_id: string; sha256: string }[];
+    };
+  };
+}
+
 export interface PluginUpdateApplyIn {
+  panel_bundle?: ManagedPanelBundle;
   checked_at?: string | null;
   approved_source_snapshot?: boolean;
   candidate_image?: string | null;
@@ -632,6 +655,7 @@ export interface BuildPluginImagePayload {
 }
 
 export interface PluginDeployJobSubmission {
+  panel_bundle?: ManagedPanelBundle;
   action: PluginDeployAction;
   expected_deployment: string;
   expected_runner_id: string;
@@ -850,6 +874,14 @@ export const adminPluginDeploymentsApi = {
     return apiClient.silentGet<PluginDeployJobsPageOut>(
       `/admin/plugin-deployments/jobs${qs ? `?${qs}` : ""}`,
       { signal },
+    );
+  },
+  preflightPanel: (bundle: File) => {
+    const form = new FormData();
+    form.append("bundle", bundle);
+    return apiClient.silentPostForm<ManagedPanelPreflight>(
+      "/admin/plugin-deployments/panel-preflight",
+      form,
     );
   },
   submitJob: (body: PluginDeployJobSubmission) =>

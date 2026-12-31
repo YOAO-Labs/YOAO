@@ -8,6 +8,7 @@ from yoao.contracts.protocol_v2.lifecycle import (
 )
 from yoao_inference import ModelCapability
 from yoao_inference.host_guard import InferenceHostDenied, normalize_inference_address
+from yoao.contracts.inference.tracker_ui import TrackerOption
 from yoao.contracts.inference.ui_modes import InferenceUiModeV1
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from yoao.contracts.task import normalize_modality_fields
@@ -166,6 +167,7 @@ class BackendCapabilities(BaseModel):
 
     models: list[ModelCapability] = []
     ui_modes: list[InferenceUiModeV1] = Field(default_factory=list)
+    tracker_options: list[TrackerOption] = Field(default_factory=list)
     is_interactive: bool = False
     supported_prompts: list[str] = []
     supported_inputs: list[str] = []

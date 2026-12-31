@@ -288,7 +288,7 @@ def test_compatibility_report_lists_exact_missing_capabilities() -> None:
                 "id": "custom",
                 "title": "Custom",
                 "slot": "project.view",
-                "renderer": "webview",
+                "renderer": "custom_canvas",
                 "view_protocol": "yoao-ui-view/v2",
                 "contexts": ["annotate:3d"],
                 "methods": ["m1"],
@@ -309,11 +309,27 @@ def test_compatibility_report_lists_exact_missing_capabilities() -> None:
     report = check_plugin_ui_compatibility(bad_ui)
     assert report.compatible is False
     assert "slot:project.view" in report.missing_capabilities
-    assert "renderer:webview" in report.missing_capabilities
+    assert "renderer:custom_canvas" in report.missing_capabilities
     assert "view_protocol:yoao-ui-view/v2" in report.missing_capabilities
     assert "context:annotate:3d" in report.missing_capabilities
     assert "output_kind:raw_data" in report.missing_capabilities
     assert "proposal_protocol:yoao-ui-proposal/v2" in report.missing_capabilities
+
+    webview_disabled = check_plugin_ui_compatibility(
+        {
+            "panels": [
+                {
+                    "id": "wb",
+                    "title": "WB",
+                    "renderer": "webview",
+                    "contexts": ["annotate:image"],
+                }
+            ]
+        },
+        allow_webview=False,
+    )
+    assert webview_disabled.compatible is False
+    assert "renderer:webview" in webview_disabled.missing_capabilities
 
 
 def test_view_protocol_all_eight_nodes_and_security_rejections() -> None:

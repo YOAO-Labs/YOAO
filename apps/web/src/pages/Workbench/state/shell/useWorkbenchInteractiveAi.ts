@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useToastStore } from "@/components/ui/Toast";
 import { mlBackendsApi } from "@/api/ml-backends";
+import { inferenceControls, selectVariants } from "@/api/inferenceVariants";
 import type { ProjectResponse } from "@/api/projects";
 import { useUpdateProject } from "@/hooks/useProjects";
 import type { AnnotationResponse } from "@/types";
@@ -268,12 +269,21 @@ export function useWorkbenchInteractiveAi({
     exactMaskRequirement,
     activePreset ? activePreset.mode.model_id : null,
   );
+  const declaredGroups = mlCapabilities.activeModel
+    ? mlCapabilities.activeModel.supported_variants
+    : mlCapabilities.paramsSchema
+      ? mlCapabilities.capability?.supported_variants
+      : undefined;
+  const { schema: parameterFields, groups: interactiveVariantGroups } = useMemo(
+    () => inferenceControls(toJsonSchemaObject(mlCapabilities.paramsSchema), declaredGroups),
+    [mlCapabilities.paramsSchema, declaredGroups],
+  );
   const interactiveParamsSchema = useMemo(
     () =>
-      filterInteractiveParamsSchema(toJsonSchemaObject(mlCapabilities.paramsSchema), {
+      filterInteractiveParamsSchema(parameterFields, {
         omitScoreThreshold: activeAiTool === "exemplar",
       }),
-    [activeAiTool, mlCapabilities.paramsSchema],
+    [activeAiTool, parameterFields],
   );
   const interactiveParamsPartition = useMemo(
     () =>
@@ -461,19 +471,28 @@ export function useWorkbenchInteractiveAi({
     samCancelRef.current();
     setSingleFrameOutputGeometryState(mode);
   }, []);
-  const interactiveVariantGroups = mlCapabilities.activeModel?.supported_variants;
   const interactiveVariantCombos = mlCapabilities.activeModel?.variant_combinations;
   const interactiveProjectVariantSlice = useMemo<Record<string, string>>(
     () =>
       interactiveBackendId ? (currentProject?.default_variants?.[interactiveBackendId] ?? {}) : {},
     [currentProject?.default_variants, interactiveBackendId],
   );
-  const interactiveVariantSlice = useMemo<Record<string, string>>(
-    () => ({
-      ...(mlCapabilities.activeModel?.default_variants ?? {}),
-      ...interactiveProjectVariantSlice,
-    }),
-    [mlCapabilities.activeModel, interactiveProjectVariantSlice],
+  const interactiveVariantSlice = useMemo(
+    () =>
+      selectVariants(
+        interactiveVariantGroups,
+        interactiveVariantCombos,
+        mlCapabilities.activeModel?.default_variants,
+        interactiveProjectVariantSlice,
+        mlCapabilities.paramsSchema,
+      ),
+    [
+      interactiveVariantGroups,
+      interactiveVariantCombos,
+      mlCapabilities.activeModel,
+      interactiveProjectVariantSlice,
+      mlCapabilities.paramsSchema,
+    ],
   );
   const capabilityError =
     [
@@ -697,24 +716,30 @@ export function useWorkbenchInteractiveAi({
   const handleInteractiveVariantChange = useCallback(
     (next: Record<string, unknown>) => {
       if (!interactiveBackendId) return;
-      const axisKeys = (interactiveVariantGroups ?? [])
-        .map((g) => g.key)
-        .filter((k): k is string => typeof k === "string");
-      if (axisKeys.length === 0) return;
-      const slice: Record<string, string> = {};
-      for (const k of axisKeys) {
-        const v = next[k];
-        if (typeof v === "string") slice[k] = v;
-      }
-      const merged: Record<string, Record<string, string>> = {
-        ...(currentProject?.default_variants ?? {}),
-        [interactiveBackendId]: slice,
-      };
-      updateProjectMu.mutate({ default_variants: merged });
+      if (!interactiveVariantGroups?.length) return;
+      const slice = selectVariants(
+        interactiveVariantGroups,
+        interactiveVariantCombos,
+        mlCapabilities.activeModel?.default_variants,
+        next,
+        mlCapabilities.paramsSchema,
+      );
+      const defaults = currentProject?.default_variants ?? {};
+      samCancelRef.current();
+      setSessionGeneration((g) => g + 1);
+      updateProjectMu.mutate({
+        default_variants: {
+          ...defaults,
+          [interactiveBackendId]: { ...defaults[interactiveBackendId], ...slice },
+        },
+      });
     },
     [
       interactiveBackendId,
       interactiveVariantGroups,
+      interactiveVariantCombos,
+      mlCapabilities.activeModel,
+      mlCapabilities.paramsSchema,
       currentProject?.default_variants,
       updateProjectMu,
     ],
@@ -892,7 +917,6 @@ export function useWorkbenchInteractiveAi({
     capabilityWarnings,
     interactiveVariantGroups,
     interactiveVariantCombos,
-    interactiveProjectVariantSlice,
     interactiveVariantSlice,
     interactiveParamsSchema,
     interactivePrimaryParamsSchema: interactiveParamsPartition.primary,

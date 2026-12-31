@@ -25,20 +25,10 @@ export interface BackendCapEntry {
     inputs: Set<string>;
     outputs: Set<string>;
   }>;
-  videoModels: Array<{
-    id: string;
-    trackers: string[];
-    prompts: Set<string>;
-    inputs: Set<string>;
-    outputs: Set<string>;
-    textDrivenTrackers: Set<string>;
-    maxWindowFrames: number | null;
-  }>;
+  trackerOptions: NonNullable<MLBackendCapability["tracker_options"]>;
   uiModes: InferenceUiModeV1[];
   textCapable: boolean;
   isInteractive: boolean;
-  trackers: string[];
-  textDrivenTrackers: string[];
   reachable: boolean;
 }
 
@@ -47,25 +37,20 @@ export function buildCapEntry(cap: MLBackendCapability | undefined): BackendCapE
   const interactiveModels: BackendCapEntry["interactiveModels"] = [];
   let textCapable = false;
   let isInteractive = false;
-  const trackers = new Set<string>();
-  const textDrivenTrackers = new Set<string>();
 
   if (!cap) {
     return {
       prompts,
       interactiveModels: [],
-      videoModels: [],
+      trackerOptions: [],
       uiModes: [],
       textCapable,
       isInteractive,
-      trackers: [],
-      textDrivenTrackers: [],
       reachable: false,
     };
   }
 
   const models = Array.isArray(cap.models) ? cap.models : [];
-  const videoModels: BackendCapEntry["videoModels"] = [];
   const addPrompts = (interactive: boolean, supported: string[] | undefined) => {
     for (const p of supported ?? []) {
       if (p === "text") textCapable = true;
@@ -87,24 +72,6 @@ export function buildCapEntry(cap: MLBackendCapability | undefined): BackendCapE
           outputs: new Set(m.supported_geometric_outputs ?? []),
         });
       }
-      if ((m.supported_trackers?.length ?? 0) > 0) {
-        videoModels.push({
-          id: m.id,
-          trackers: [...(m.supported_trackers ?? [])],
-          prompts: new Set(m.supported_prompts ?? []),
-          inputs: new Set(m.supported_inputs ?? []),
-          outputs: new Set(m.supported_geometric_outputs ?? []),
-          textDrivenTrackers: new Set(m.text_driven_trackers ?? []),
-          maxWindowFrames:
-            typeof m.max_window_frames === "number" &&
-            Number.isInteger(m.max_window_frames) &&
-            m.max_window_frames > 0
-              ? m.max_window_frames
-              : null,
-        });
-      }
-      for (const t of m.supported_trackers ?? []) trackers.add(t);
-      for (const t of m.text_driven_trackers ?? []) textDrivenTrackers.add(t);
     }
   } else {
     const topInteractive = cap.is_interactive !== false;
@@ -118,35 +85,15 @@ export function buildCapEntry(cap: MLBackendCapability | undefined): BackendCapE
         outputs: new Set(cap.supported_geometric_outputs ?? []),
       });
     }
-    if ((cap.supported_trackers?.length ?? 0) > 0) {
-      videoModels.push({
-        id: "__top__",
-        trackers: [...(cap.supported_trackers ?? [])],
-        prompts: new Set(cap.supported_prompts ?? []),
-        inputs: new Set(cap.supported_inputs ?? []),
-        outputs: new Set(cap.supported_geometric_outputs ?? []),
-        textDrivenTrackers: new Set(cap.text_driven_trackers ?? []),
-        maxWindowFrames:
-          typeof cap.max_window_frames === "number" &&
-          Number.isInteger(cap.max_window_frames) &&
-          cap.max_window_frames > 0
-            ? cap.max_window_frames
-            : null,
-      });
-    }
   }
-  for (const t of cap.supported_trackers ?? []) trackers.add(t);
-  for (const t of cap.text_driven_trackers ?? []) textDrivenTrackers.add(t);
 
   return {
     prompts,
     interactiveModels,
-    videoModels,
+    trackerOptions: cap.tracker_options ?? [],
     uiModes: Array.isArray(cap.ui_modes) ? cap.ui_modes : [],
     textCapable,
     isInteractive,
-    trackers: [...trackers],
-    textDrivenTrackers: [...textDrivenTrackers],
     reachable: true,
   };
 }
@@ -157,18 +104,18 @@ export function capFingerprint(cap: MLBackendCapability | undefined): string {
   if (!cap) return "";
   const uiModesSig =
     Array.isArray(cap.ui_modes) && cap.ui_modes.length > 0 ? JSON.stringify(cap.ui_modes) : "";
-  const topTrackersSig = `${(cap.supported_trackers ?? []).join(",")}/${(cap.text_driven_trackers ?? []).join(",")}`;
+  const trackerSig = JSON.stringify(cap.tracker_options ?? []);
   const models = Array.isArray(cap.models) ? cap.models : [];
   if (models.length > 0) {
     const modelSig = models
       .map(
         (m) =>
-          `${m.id}/${m.task ?? ""}/${m.is_interactive ? 1 : 0}/${(m.supported_prompts ?? []).join(",")}/${(m.supported_inputs ?? []).join(",")}/${(m.supported_geometric_outputs ?? []).join(",")}/${(m.supported_trackers ?? []).join(",")}/${(m.text_driven_trackers ?? []).join(",")}/${m.max_window_frames ?? ""}`,
+          `${m.id}/${m.task ?? ""}/${m.is_interactive ? 1 : 0}/${(m.supported_prompts ?? []).join(",")}/${(m.supported_inputs ?? []).join(",")}/${(m.supported_geometric_outputs ?? []).join(",")}`,
       )
       .join(";");
-    return `${modelSig}|${topTrackersSig}#${uiModesSig}`;
+    return `${modelSig}|${trackerSig}#${uiModesSig}`;
   }
-  return `${cap.is_interactive === false ? 0 : 1}/${(cap.supported_prompts ?? []).join(",")}/${(cap.supported_inputs ?? []).join(",")}/${(cap.supported_geometric_outputs ?? []).join(",")}/${topTrackersSig}/${cap.max_window_frames ?? ""}#${uiModesSig}`;
+  return `${cap.is_interactive === false ? 0 : 1}/${(cap.supported_prompts ?? []).join(",")}/${(cap.supported_inputs ?? []).join(",")}/${(cap.supported_geometric_outputs ?? []).join(",")}/${trackerSig}#${uiModesSig}`;
 }
 
 export interface InteractiveRouteRequirement {

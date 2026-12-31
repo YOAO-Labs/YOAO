@@ -58,6 +58,8 @@ def _shape_models(caps: dict | None) -> list[dict]:
                     m.get("supported_geometric_outputs") or []
                 ),
                 "supported_trackers": list(m.get("supported_trackers") or []),
+                "text_driven_trackers": list(m.get("text_driven_trackers") or []),
+                "max_window_frames": m.get("max_window_frames"),
                 "output_attribute_types": list(m.get("output_attribute_types") or []),
                 "output_attribute_schema": list(m.get("output_attribute_schema") or []),
                 "classes": list(m.get("classes") or []),
@@ -121,6 +123,7 @@ async def load_capability_instances(
                 "infra": (caps or {}).get("infra") or "unknown",
                 "warmup_endpoint": bool((caps or {}).get("warmup_endpoint", False)),
                 "models": models,
+                "tracker_options": (caps or {}).get("tracker_options", []),
             }
         )
     return instances

@@ -1,5 +1,6 @@
 /// <reference lib="esnext.promise" />
 
+import { File } from "node:buffer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +30,7 @@ vi.mock("@/api/adminPluginDeployments", async (importOriginal) => {
       resolveImage: vi.fn(),
       resolveTarget: vi.fn(),
       inspectSource: vi.fn(),
+      preflightPanel: vi.fn(),
     },
   };
 });
@@ -266,6 +268,38 @@ describe("InferenceContainerDeployModal", () => {
       );
     });
     expect(window.sessionStorage.getItem("yoao:plugin-deploy-active-job:v1:rapidocr")).toBeNull();
+  });
+
+  it("blocks confirmation of a signed panel for another plugin or runtime", async () => {
+    const response = (plugin_id: string, execution_mode: string) => ({
+      preflight_digest: "a".repeat(64),
+      confirmation: {
+        headline: "安装第三方插件？",
+        summary: "只读摘要",
+        targets: ["web"],
+        publisher: "sample",
+        artifact: { execution_mode },
+        technical_details: { plugin_id, version: "1.0.0", key_fingerprint: "demo", scripts: [] },
+      },
+    });
+    vi.mocked(adminPluginDeploymentsApi.preflightPanel)
+      .mockResolvedValueOnce(response("other", "container"))
+      .mockResolvedValueOnce(response("rapidocr", "uv_venv"))
+      .mockResolvedValueOnce(response("rapidocr", "container"));
+    await renderModal();
+    const submit = screen.getByRole("button", { name: "一键安装容器" }) as HTMLButtonElement;
+    const input = screen.getByLabelText(/工作台签名面板包/);
+    const choose = () =>
+      fireEvent.change(input, { target: { files: [new File(["script"], "panel.zip")] } });
+    choose();
+    await screen.findByText(/面板包属于 other/);
+    expect(submit.disabled).toBe(true);
+    choose();
+    await screen.findByText(/与当前部署方式不符/);
+    expect(submit.disabled).toBe(true);
+    choose();
+    await screen.findByText("只读摘要");
+    expect(submit.disabled).toBe(false);
   });
 
   it("refuses CUDA image on a node without GPUs instead of falling back to CPU", async () => {

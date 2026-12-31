@@ -1,5 +1,12 @@
 import { createContext, type ReactNode } from "react";
-import type { CameraPresentation, PanelId, WorkspaceContext } from "./workbenchLayoutSnapshot";
+import {
+  isDetachedPluginPanelId,
+  type CameraPresentation,
+  type PanelId,
+  type WorkspaceContext,
+  type WorkspacePanelId,
+  type WorkspacePluginHostState,
+} from "./workbenchLayoutSnapshot";
 import type {
   CameraDisplayState,
   WorkspaceSide,
@@ -11,11 +18,15 @@ export type WorkbenchPanelSlots = Record<PanelId, ReactNode>;
 export const WorkbenchPanelVisibleContext = createContext(true);
 export interface WorkbenchWorkspaceCommands {
   show(id: PanelId): void;
-  hide(id: PanelId): void;
+  hide(id: WorkspacePanelId): void;
   toggle(id: PanelId): void;
   toggleSide(side: WorkspaceSide): void;
   setCameraPresentation(mode: CameraPresentation): void;
   applyThreeDPreset(preset: ThreeDWorkspacePresetId): void;
+  detachPluginPanel?(panelKey: string, mode: "split" | "float"): void;
+  redockPluginPanel?(panelKey: string): void;
+  focusPluginPanel?(panelKey: string): boolean;
+  setPluginHostState(state: WorkspacePluginHostState): void;
 }
 export interface WorkbenchWorkspaceState {
   sides: Record<WorkspaceSide, WorkspaceSideState>;
@@ -25,6 +36,13 @@ export interface WorkbenchWorkspaceState {
   videoTrackerVisible: boolean;
   videoTrackerContentVisible: boolean;
   pluginPanelVisible: boolean;
+  pluginLayout?: {
+    userId?: string;
+    context: WorkspaceContext;
+    compact: boolean;
+    detachedPanelKeys: string[];
+    pluginHost?: WorkspacePluginHostState;
+  };
   triViewVisible: boolean;
   cameraViewVisible: boolean;
   cameraPresentation: CameraPresentation;
@@ -257,15 +275,17 @@ export const toolPanelDockWidth = (width: number): number =>
 export const workbenchAiScopeLabel = (isVideoTask: boolean): "单图" | "单帧" =>
   isVideoTask ? "单帧" : "单图";
 
-export function workbenchPanelTitle(id: PanelId, context: WorkspaceContext): string {
+export function workbenchPanelTitle(id: WorkspacePanelId, context: WorkspaceContext): string {
+  if (isDetachedPluginPanelId(id)) return WORKBENCH_PANEL_REGISTRY["plugin-panel"].title;
   return id === "ai-task"
     ? `${workbenchAiScopeLabel(context.endsWith(":video"))} AI`
     : WORKBENCH_PANEL_REGISTRY[id].title;
 }
 
-export function panelMinimumWidth(id: PanelId, workspaceWidth: number): number {
-  const minimum = WORKBENCH_PANEL_REGISTRY[id].minWidth;
-  return id === "canvas" ? minimum : Math.min(minimum, defaultDockWidth(workspaceWidth));
+export function panelMinimumWidth(id: WorkspacePanelId, workspaceWidth: number): number {
+  const specId: PanelId = isDetachedPluginPanelId(id) ? "plugin-panel" : id;
+  const minimum = WORKBENCH_PANEL_REGISTRY[specId].minWidth;
+  return specId === "canvas" ? minimum : Math.min(minimum, defaultDockWidth(workspaceWidth));
 }
 
 export function panelSupportsContext(id: PanelId, context: WorkspaceContext): boolean {

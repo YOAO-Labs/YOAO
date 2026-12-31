@@ -501,7 +501,10 @@ class InferenceTopologyData:
             config=settings,
         )
         stored_token, token_sha256 = self._prepare_plugin_auth_token(payload.auth_token)
-        intent = payload.model_dump(mode="json", exclude={"update_job_id"})
+        intent = payload.model_dump(
+            mode="json",
+            exclude={"update_job_id", "panel_job_id", "panel_source_tree_sha256"},
+        )
         intent["auth_token"] = stored_token
         intent["auth_token_sha256"] = token_sha256
         row = await self._plugin_scalar(_PREPARE_PLUGIN, {"intent": _json(intent)})

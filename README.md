@@ -52,6 +52,10 @@ More than a labeling canvas, YOAO brings **dataset management, a multimodal work
 
 Both editions use the Plugin Marketplace for inference. Install a plugin or connect a running service with a valid plugin manifest. Existing plugins keep working. Reconnect legacy services through the marketplace before using them for inference.
 
+The workbench reads inference controls and model variants from `/setup`. For video propagation, use the platform's `tracker_options` rather than combining capabilities from separate services. Plugins can [customize tracker labels and descriptions](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/inference-v2#tracker-ui) without installing panel code.
+
+For custom workbench panels, enable `PLUGIN_SANDBOX_WEB_ENABLED` or `PLUGIN_SANDBOX_DESKTOP_ENABLED` on the API. Install a signed frontend package from a file or URL, then enable it for the intended projects. For managed inference, attach the signed panel archive during deployment or update instead. It contains `manifest.json`, `manifest.sig.json`, `backend-artifact.json` (the pinned image, or the uv source and lockfile digests), and the declared prebuilt `panel.worker.js` files. Use `POST /api/v1/admin/plugin-deployments/panel-preflight` to review the permissions before submitting `panel_bundle` with the deployment. Direct services cannot deliver panel scripts.
+
 <table>
   <tr>
     <td width="33%" align="center">

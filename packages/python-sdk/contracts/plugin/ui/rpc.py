@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1"
 PLUGIN_UI_PROPOSAL_PROTOCOL = "yoao-ui-proposal/v1"
 PLUGIN_UI_SLOTS: tuple[str, ...] = ("workbench.inspector",)
-PLUGIN_UI_RENDERERS: tuple[str, ...] = ("declarative",)
+PLUGIN_UI_RENDERERS: tuple[str, ...] = ("declarative", "webview")
 PLUGIN_UI_CONTEXTS: tuple[str, ...] = (
     "annotate:image",
     "annotate:video",
@@ -77,7 +77,7 @@ PLUGIN_UI_IDENTIFIER_PATTERN = r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
 _IDENTIFIER_RE = re.compile(PLUGIN_UI_IDENTIFIER_PATTERN)
 
 PluginUiSlot = Literal["workbench.inspector"]
-PluginUiRenderer = Literal["declarative"]
+PluginUiRenderer = Literal["declarative", "webview"]
 PluginUiViewProtocol = Literal["yoao-ui-view/v1"]
 PluginUiProposalProtocol = Literal["yoao-ui-proposal/v1"]
 PluginUiContext = Literal[

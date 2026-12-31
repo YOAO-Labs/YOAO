@@ -9,7 +9,12 @@ import {
   WORKSPACE_PRESETS,
   type ActiveWorkspacePreset,
 } from "./workbenchLayoutPresets";
-import { PANEL_TITLES, type WorkspaceContext, type WorkspaceNode } from "./workbenchLayoutSnapshot";
+import {
+  isPanelId,
+  PANEL_TITLES,
+  type WorkspaceContext,
+  type WorkspaceNode,
+} from "./workbenchLayoutSnapshot";
 
 const PREVIEW_BOUNDS = { width: 1600, height: 900 };
 
@@ -368,6 +373,7 @@ function PreviewNode({ node, horizontal }: { node: WorkspaceNode; horizontal: bo
   if (node.type === "leaf") {
     if (node.data.id === "parking") return null;
     const panel = node.data.activeView ?? node.data.views[0];
+    const panelTitle = panel && isPanelId(panel) ? PANEL_TITLES[panel] : "插件";
     return (
       <span
         // eslint-disable-next-line no-restricted-syntax -- Preview weights come from the preset tree.
@@ -375,10 +381,10 @@ function PreviewNode({ node, horizontal }: { node: WorkspaceNode; horizontal: bo
         className="relative min-h-0 min-w-0 flex-[var(--preview-flex)]"
       >
         <span
-          title={PANEL_TITLES[panel]}
+          title={panelTitle}
           className={`absolute inset-px flex items-center justify-center overflow-hidden rounded-sm border py-0.5 text-center text-xs ${panel === "canvas" ? "border-strong bg-secondary text-foreground" : "border-border bg-muted text-muted-foreground"}`}
         >
-          {PANEL_TITLES[panel]}
+          {panelTitle}
         </span>
       </span>
     );

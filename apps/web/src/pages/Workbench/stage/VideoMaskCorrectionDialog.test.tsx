@@ -12,6 +12,8 @@ const nativeModel: VideoMaskCorrectionModel = {
   backendId: "backend-native",
   modelKey: "sam3_video_interactive",
   modelId: "sam3-video-interactive-tracker",
+  label: "像素模型",
+  priority: 10,
   nativeMask: true,
   textRequired: false,
   maxWindowFrames: 16,
@@ -21,6 +23,8 @@ const fallbackModel: VideoMaskCorrectionModel = {
   backendId: "backend-fallback",
   modelKey: "sam3_video",
   modelId: "sam3-video-tracker",
+  label: "文本模型",
+  priority: 100,
   nativeMask: false,
   textRequired: true,
   maxWindowFrames: 16,
@@ -67,6 +71,18 @@ describe("correctionWindow", () => {
 });
 
 describe("VideoMaskCorrectionDialog", () => {
+  it("优先原生修正，同类型按声明优先级选择，不允许文案改变执行方式", () => {
+    renderDialog({
+      models: [
+        fallbackModel,
+        nativeModel,
+        { ...nativeModel, modelKey: "opaque", label: "精修", priority: 30 },
+      ],
+    });
+    expect(screen.getByText("精修 · 使用原生 Mask 像素")).toBeInTheDocument();
+    expect(screen.queryByText(/我确认使用 bbox seed/)).toBeNull();
+  });
+
   it("原生 PVS 使用 16 帧单窗并提交冻结的 segment", async () => {
     const props = renderDialog();
 

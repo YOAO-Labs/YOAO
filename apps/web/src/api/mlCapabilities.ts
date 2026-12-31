@@ -1,3 +1,4 @@
+import type { TrackerOption } from "@yoao/api-types";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "./client";
 
@@ -93,6 +94,8 @@ export interface CapabilityInstanceModel {
   resource_profile?: Record<string, unknown>;
   supported_geometric_outputs: string[];
   supported_trackers: string[];
+  text_driven_trackers?: string[];
+  max_window_frames?: number | null;
   modality: string | null;
   supported_variants?: InstanceVariantGroup[];
   variant_combinations?: string[][];
@@ -118,6 +121,7 @@ export interface CapabilityInstance {
   infra: string;
   warmup_endpoint?: boolean;
   models: CapabilityInstanceModel[];
+  tracker_options?: TrackerOption[];
 }
 
 export interface CapabilityInstancesResponse {

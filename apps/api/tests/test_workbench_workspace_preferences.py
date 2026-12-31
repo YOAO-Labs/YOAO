@@ -1,4 +1,4 @@
-"""Unit tests for Workbench workspace layout schema v9 (`plugin-panel`) and legacy v1-v8 strictness."""
+"""Unit tests for Workbench workspace layout schema v10 (detached plugin panels) and legacy v1-v9 strictness."""
 
 from __future__ import annotations
 
@@ -227,8 +227,103 @@ def test_schema_v9_accepts_max_13_user_groups_and_named_presets() -> None:
 
     with pytest.raises(ValidationError):
         WorkspaceContextEnvelope.model_validate(
-            {**_make_envelope(9), "schemaVersion": 10}
+            {**_make_envelope(9), "schemaVersion": 11}
         )
+
+
+def test_schema_v10_detached_plugin_panels_plugin_host_and_constraints() -> None:
+    inst_id = "11111111-1111-1111-1111-111111111111"
+    detached_split = f"plugin-detached:{inst_id}:qc_summary"
+    detached_float = f"plugin-detached:{inst_id}:attr_audit"
+    env = _make_envelope(10, dock_plugin_panel=True)
+    env["snapshot"]["layout"]["panels"][detached_split] = {
+        "id": detached_split,
+        "contentComponent": "workbench-panel",
+        "title": "QC Summary",
+        "renderer": "onlyWhenVisible",
+    }
+    env["snapshot"]["layout"]["panels"][detached_float] = {
+        "id": detached_float,
+        "contentComponent": "workbench-panel",
+        "title": "Attr Audit",
+        "renderer": "onlyWhenVisible",
+    }
+    env["snapshot"]["layout"]["grid"]["root"]["data"].append(
+        {
+            "type": "leaf",
+            "data": {
+                "id": "detached-qc",
+                "views": [detached_split],
+                "activeView": detached_split,
+            },
+            "size": 320,
+        }
+    )
+    env["snapshot"]["layout"]["floatingGroups"].append(
+        {
+            "data": {
+                "id": "detached-float",
+                "views": [detached_float],
+                "activeView": detached_float,
+            },
+            "position": {"left": 100.0, "top": 90.0, "width": 360.0, "height": 420.0},
+        }
+    )
+    env["snapshot"]["pluginHost"] = {
+        "activePanelKey": f"{inst_id}:qc_summary",
+        "tabOrder": [f"{inst_id}:qc_summary", f"{inst_id}:attr_audit"],
+    }
+
+    parsed = WorkspaceContextEnvelope.model_validate(env)
+    assert parsed.schemaVersion == 10
+    assert detached_split in parsed.snapshot.layout.panels
+    assert detached_float in parsed.snapshot.layout.panels
+    assert parsed.snapshot.pluginHost is not None
+    assert parsed.snapshot.pluginHost.activePanelKey == f"{inst_id}:qc_summary"
+    assert parsed.snapshot.pluginHost.tabOrder == [
+        f"{inst_id}:qc_summary",
+        f"{inst_id}:attr_audit",
+    ]
+
+    v9_with_detached = {**env, "schemaVersion": 9}
+    with pytest.raises(ValidationError):
+        WorkspaceContextEnvelope.model_validate(v9_with_detached)
+
+    parked_env = _make_envelope(10)
+    parked_env["snapshot"]["layout"]["panels"][detached_split] = {
+        "id": detached_split,
+        "contentComponent": "workbench-panel",
+        "title": "QC Summary",
+        "renderer": "onlyWhenVisible",
+    }
+    for child in parked_env["snapshot"]["layout"]["grid"]["root"]["data"]:
+        if child["data"]["id"] == "parking":
+            child["data"]["views"].append(detached_split)
+    with pytest.raises(ValidationError):
+        WorkspaceContextEnvelope.model_validate(parked_env)
+
+    with pytest.raises(ValidationError):
+        WorkbenchWorkspacePreferences.model_validate(
+            {
+                "engine": "dockview@8",
+                "contexts": {"annotate:3d": env},
+            }
+        )
+
+    overflow_env = _make_envelope(10)
+    for idx in range(9):
+        pid = f"plugin-detached:{inst_id}:panel_{idx}"
+        overflow_env["snapshot"]["layout"]["panels"][pid] = {
+            "id": pid,
+            "contentComponent": "workbench-panel",
+            "title": f"Panel {idx}",
+            "renderer": "onlyWhenVisible",
+        }
+        overflow_env["snapshot"]["layout"]["grid"]["root"]["data"][1]["data"][
+            "views"
+        ].append(pid)
+    with pytest.raises(ValidationError):
+        WorkspaceContextEnvelope.model_validate(overflow_env)
 
 
 def test_preferences_v8_to_v9_upgrade_downgrade_and_named_preset_conflict() -> None:
@@ -247,7 +342,7 @@ def test_preferences_v8_to_v9_upgrade_downgrade_and_named_preset_conflict() -> N
                         "future-p2": {
                             "name": "未来布局",
                             "context": "annotate:image",
-                            "schemaVersion": 10,
+                            "schemaVersion": 11,
                             "snapshot": {"opaque": True},
                         },
                     },
@@ -351,3 +446,41 @@ def test_preferences_v8_to_v9_upgrade_downgrade_and_named_preset_conflict() -> N
     assert conflict_exc.value.status_code == 409
     assert isinstance(conflict_exc.value.detail, dict)
     assert conflict_exc.value.detail["code"] == "named_presets_conflict"
+
+    upgraded_v10, _ = patch_preferences(
+        merged_preset,
+        {
+            "workbench": {
+                "layout": {
+                    "workspace": {
+                        "engine": "dockview@8",
+                        "contexts": {
+                            "annotate:image": _make_envelope(10, dock_plugin_panel=True)
+                        },
+                    }
+                }
+            }
+        },
+    )
+    assert (
+        upgraded_v10["workbench"]["layout"]["workspace"]["contexts"]["annotate:image"][
+            "schemaVersion"
+        ]
+        == 10
+    )
+    with pytest.raises(PreferencePolicyError) as v10_downgrade:
+        patch_preferences(
+            upgraded_v10,
+            {
+                "workbench": {
+                    "layout": {
+                        "workspace": {
+                            "engine": "dockview@8",
+                            "contexts": {"annotate:image": _make_envelope(9)},
+                        }
+                    }
+                }
+            },
+        )
+    assert v10_downgrade.value.status_code == 409
+    assert v10_downgrade.value.detail == "layout_schema_downgrade"

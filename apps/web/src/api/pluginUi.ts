@@ -75,8 +75,142 @@ export type PluginUiSupportedContext =
   | "review:video";
 
 export const PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1";
+export const PLUGIN_UI_SANDBOX_BRIDGE_VERSION = "1.0";
+export const PLUGIN_UI_SANDBOX_BASE_CAPABILITIES = [
+  "summary.read",
+  "rpc.read_only",
+  "action.focus_annotation",
+  "action.seek_frame",
+  "action.invoke_rpc",
+] as const;
 export const PLUGIN_UI_MAX_DEPTH = 4;
 export const PLUGIN_UI_MAX_NODES = 200;
+
+export type SandboxTargetPlatform = "web" | "desktop";
+export type SandboxDataSource = "task_summary" | "backend_rpc";
+export type SandboxAllowedAction = "focus_annotation" | "seek_frame" | "invoke_rpc";
+
+export interface PluginUiSandboxSummaryFields {
+  fields?: string[];
+  attributes?: string[];
+}
+
+export interface PluginUiSandboxMeta {
+  entry: string;
+  media_type: "application/javascript" | "text/javascript";
+  sha256: string;
+  size_bytes: number;
+  targets: SandboxTargetPlatform[];
+  bridge_version: string;
+  required_capabilities?: string[];
+  data_source: SandboxDataSource;
+  summary_fields?: PluginUiSandboxSummaryFields | null;
+  allowed_actions?: SandboxAllowedAction[];
+}
+
+export interface PluginUiHostCapabilities {
+  sandbox_web_enabled: boolean;
+  sandbox_desktop_enabled: boolean;
+  bridge_version: string;
+  capabilities: string[];
+}
+
+export interface PluginUiPanelDiscoveryItem extends Omit<
+  PluginUiPanelDiscoveryOut,
+  "renderer" | "view_protocol" | "initial_method" | "methods" | "rpc_methods" | "sandbox"
+> {
+  extension_point?: "inference" | "workbench";
+  renderer: "declarative" | "webview" | string;
+  view_protocol?: "yoao-ui-view/v1" | string | null;
+  methods?: string[];
+  initial_method?: string | null;
+  rpc_methods?: PluginUiMethodSummaryOut[];
+  sandbox?: PluginUiSandboxMeta | null;
+}
+
+export interface PluginUiPanelsDiscoveryPayload {
+  panels: PluginUiPanelDiscoveryItem[];
+  host_capabilities?: PluginUiHostCapabilities;
+}
+
+export interface PluginUiTaskSummaryRequest {
+  task_id: string;
+  panel_id: string;
+  installation_revision: number;
+  video_segment_id?: string | null;
+  frame_index?: number | null;
+  selected_annotation_ids?: string[];
+}
+
+export interface PluginUiSummaryItem {
+  action_ref: string;
+  label?: string | null;
+  type?: string | null;
+  frame_index?: number | null;
+  track_id?: string | null;
+  is_locked?: boolean | null;
+  attributes: Record<string, unknown>;
+}
+
+export interface PluginUiActionTarget {
+  ref: string;
+  kind: "focus_annotation" | "seek_frame" | "invoke_rpc";
+  annotation_id?: string | null;
+  frame_index?: number | null;
+  method?: string | null;
+  input?: Record<string, unknown> | null;
+  label_hint?: string | null;
+}
+
+export interface PluginUiTaskSummaryPayload {
+  protocol: "yoao-task-summary/v1";
+  context: PluginUiSupportedContext;
+  mode: "annotate" | "review";
+  task_file_type: "image" | "video";
+  frame_index?: number | null;
+  items: PluginUiSummaryItem[];
+  truncated: boolean;
+  total_count: number;
+  returned_count: number;
+  approved_fields: string[];
+  approved_attributes: string[];
+}
+
+export interface PluginUiTaskSummaryResponse {
+  installation_id: string;
+  installation_revision: number;
+  panel_id: string;
+  context: PluginUiSupportedContext;
+  summary: PluginUiTaskSummaryPayload;
+  action_targets: PluginUiActionTarget[];
+}
+
+export interface SandboxHostActionButton {
+  id: string;
+  label: string;
+  action_ref: string;
+  style?: "default" | "primary" | "ghost";
+  disabled?: boolean;
+}
+
+export function detectClientSandboxTarget(): SandboxTargetPlatform {
+  if (typeof globalThis !== "undefined" && "__YOAO_DESKTOP__" in globalThis) {
+    return "desktop";
+  }
+  return "web";
+}
+
+export function isBridgeVersionCompatible(
+  requiredVersion: string,
+  hostVersion: string = PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+): boolean {
+  const reqMatch = /^(\d+)\.(\d+)$/.exec(requiredVersion);
+  const hostMatch = /^(\d+)\.(\d+)$/.exec(hostVersion);
+  if (!reqMatch || !hostMatch) return false;
+  return (
+    Number(reqMatch[1]) === Number(hostMatch[1]) && Number(hostMatch[2]) >= Number(reqMatch[2])
+  );
+}
 
 const ALLOWED_NODE_TYPES = new Set([
   "section",
@@ -243,26 +377,290 @@ export function validatePluginUiView(
   return { ok: true, view: view as PluginUiViewV1 };
 }
 
-export function isPluginPanelSupportedByHost(panel: PluginUiPanelDiscoveryOut): boolean {
-  return (
-    panel.slot === "workbench.inspector" &&
-    panel.renderer === "declarative" &&
-    panel.view_protocol === PLUGIN_UI_VIEW_PROTOCOL
+export function isPluginPanelSupportedByHost(
+  panel: PluginUiPanelDiscoveryItem,
+  hostCapabilities?: PluginUiHostCapabilities | null,
+  clientTarget: SandboxTargetPlatform = detectClientSandboxTarget(),
+): boolean {
+  if (panel.slot !== "workbench.inspector") return false;
+  if (panel.renderer === "declarative") {
+    return panel.view_protocol === PLUGIN_UI_VIEW_PROTOCOL;
+  }
+  if (panel.renderer === "webview") {
+    const sb = panel.sandbox;
+    if (!sb) return false;
+    const enabled =
+      clientTarget === "desktop"
+        ? Boolean(hostCapabilities?.sandbox_desktop_enabled)
+        : Boolean(hostCapabilities?.sandbox_web_enabled);
+    if (!enabled) return false;
+    if (!sb.targets.includes(clientTarget)) return false;
+    const hostVer = hostCapabilities?.bridge_version ?? PLUGIN_UI_SANDBOX_BRIDGE_VERSION;
+    if (!isBridgeVersionCompatible(sb.bridge_version, hostVer)) return false;
+    const hostCaps = new Set(hostCapabilities?.capabilities ?? PLUGIN_UI_SANDBOX_BASE_CAPABILITIES);
+    if ((sb.required_capabilities ?? []).some((cap) => !hostCaps.has(cap))) return false;
+    if (sb.data_source === "backend_rpc") {
+      return panel.view_protocol === PLUGIN_UI_VIEW_PROTOCOL && (panel.methods?.length ?? 0) > 0;
+    }
+    return sb.data_source === "task_summary";
+  }
+  return false;
+}
+
+export function extractBackendViewForSandbox(
+  view: PluginUiViewV1,
+  allowedActions: readonly SandboxAllowedAction[],
+  allowedMethods: readonly string[],
+): {
+  sandboxView: {
+    protocol: "yoao-ui-view-summary/v1";
+    title?: string | null;
+    summary?: string | null;
+    tables: Array<{
+      title?: string | null;
+      columns: Array<{ key: string; label: string; align?: string; mono?: boolean }>;
+      rows: Array<{
+        id: string;
+        cells: Record<string, unknown>;
+        action_ref?: string;
+        tone?: string;
+      }>;
+    }>;
+    action_refs: Array<{ ref: string; label: string; kind: string }>;
+  };
+  actionTargets: PluginUiActionTarget[];
+} {
+  const allowedActionSet = new Set(allowedActions);
+  const allowedMethodSet = new Set(allowedMethods);
+  const actionTargets: PluginUiActionTarget[] = [];
+  const actionRefs: Array<{ ref: string; label: string; kind: string }> = [];
+  const tables: Array<{
+    title?: string | null;
+    columns: Array<{ key: string; label: string; align?: string; mono?: boolean }>;
+    rows: Array<{ id: string; cells: Record<string, unknown>; action_ref?: string; tone?: string }>;
+  }> = [];
+
+  const registerAction = (action: PluginUiActionV1 | null | undefined): string | undefined => {
+    if (!action || !allowedActionSet.has(action.kind as SandboxAllowedAction)) return undefined;
+    if (action.kind === "invoke_rpc" && !allowedMethodSet.has(action.method)) return undefined;
+    const ref = `rpc_act_${actionTargets.length}`;
+    if (action.kind === "focus_annotation") {
+      actionTargets.push({
+        ref,
+        kind: "focus_annotation",
+        annotation_id: action.annotation_id,
+        frame_index: action.frame_index ?? null,
+        label_hint: action.label,
+      });
+    } else if (action.kind === "seek_frame") {
+      actionTargets.push({
+        ref,
+        kind: "seek_frame",
+        frame_index: action.frame_index,
+        label_hint: action.label,
+      });
+    } else if (action.kind === "invoke_rpc") {
+      actionTargets.push({
+        ref,
+        kind: "invoke_rpc",
+        method: action.method,
+        input: (action.input as Record<string, unknown>) ?? {},
+        label_hint: action.label,
+      });
+    }
+    actionRefs.push({ ref, label: action.label, kind: action.kind });
+    return ref;
+  };
+
+  const walk = (nodes: readonly PluginUiNodeV1[]) => {
+    for (const node of nodes) {
+      if (node.type === "section") {
+        walk(node.children);
+      } else if (node.type === "action_bar") {
+        for (const act of node.actions) {
+          registerAction(act as PluginUiActionV1);
+        }
+      } else if (node.type === "table") {
+        tables.push({
+          title: node.title ?? null,
+          columns: node.columns.map((c) => ({
+            key: c.key,
+            label: c.label,
+            align: c.align,
+            mono: c.mono,
+          })),
+          rows: (node.rows ?? []).map((r) => ({
+            id: r.id,
+            cells: { ...(r.cells as Record<string, unknown>) },
+            action_ref: registerAction(r.action as PluginUiActionV1 | undefined),
+            tone: r.tone,
+          })),
+        });
+      }
+    }
+  };
+  walk(view.nodes);
+  return {
+    sandboxView: {
+      protocol: "yoao-ui-view-summary/v1",
+      title: view.title ?? null,
+      summary: view.summary ?? null,
+      tables,
+      action_refs: actionRefs,
+    },
+    actionTargets,
+  };
+}
+
+export interface PluginPanelContent {
+  context: PluginUiSupportedContext;
+  view: PluginUiViewV1 | null;
+  payload: Record<string, unknown> | null;
+  targets: readonly PluginUiActionTarget[];
+  method: string | null;
+  input: Record<string, unknown>;
+}
+
+export async function readPluginPanelContent(
+  projectId: string,
+  panel: PluginUiPanelDiscoveryItem,
+  task: PluginUiTaskSummaryRequest,
+  method: string | null,
+  input: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<PluginPanelContent> {
+  const { installation_id, installation_revision, panel_id, sandbox } = panel;
+  const checkSource = (response: PluginUiTaskSummaryResponse | PluginUiRpcInvokeResponse) => {
+    if (
+      response.installation_id !== installation_id ||
+      response.installation_revision !== installation_revision ||
+      response.panel_id !== panel_id ||
+      !panel.contexts.includes(response.context)
+    ) {
+      throw new Error("插件响应与当前面板不匹配，请刷新面板。");
+    }
+  };
+  if (panel.renderer === "webview" && sandbox?.data_source === "task_summary") {
+    const response = await pluginUiApi.readTaskSummary(projectId, installation_id, task, {
+      signal,
+    });
+    checkSource(response);
+    return {
+      context: response.context,
+      view: null,
+      payload: { data_source: "task_summary", summary: response.summary },
+      targets: response.action_targets,
+      method: null,
+      input,
+    };
+  }
+  if (!method || !panel.methods?.includes(method)) {
+    throw new Error("当前面板未声明此只读方法。");
+  }
+  const response = await pluginUiApi.invokeRpc(
+    projectId,
+    installation_id,
+    method,
+    { ...task, input },
+    { signal },
   );
+  checkSource(response);
+  if (response.method !== method) throw new Error("插件响应与当前方法不匹配，请刷新面板。");
+  const checked = validatePluginUiView(response.view, panel.methods);
+  if (!checked.ok)
+    throw new Error(`插件返回了不兼容的视图，已阻止渲染与动作执行：${checked.error}`);
+  const result = { context: response.context, method, input };
+  if (panel.renderer === "webview" && sandbox) {
+    const { sandboxView, actionTargets } = extractBackendViewForSandbox(
+      checked.view,
+      sandbox.allowed_actions ?? [],
+      panel.methods,
+    );
+    return {
+      ...result,
+      view: null,
+      payload: { data_source: "backend_rpc", view: sandboxView },
+      targets: actionTargets,
+    };
+  }
+  return { ...result, view: checked.view, payload: null, targets: [] };
+}
+
+export function hasPluginPanelAction(
+  content: PluginPanelContent,
+  action: PluginUiActionV1,
+): boolean {
+  const matches = (target: PluginUiActionTarget | PluginUiActionV1) => {
+    switch (action.kind) {
+      case "focus_annotation":
+        return (
+          target.kind === action.kind &&
+          target.annotation_id === action.annotation_id &&
+          (target.frame_index ?? null) === (action.frame_index ?? null)
+        );
+      case "seek_frame":
+        return target.kind === action.kind && target.frame_index === action.frame_index;
+      case "invoke_rpc":
+        return (
+          target.kind === action.kind &&
+          target.method === action.method &&
+          JSON.stringify(target.input ?? {}) === JSON.stringify(action.input ?? {})
+        );
+    }
+  };
+  if (!content.view) return content.targets.some(matches);
+  const contains = (nodes: readonly PluginUiNodeV1[]): boolean =>
+    nodes.some((node) => {
+      if (node.type === "section") return contains(node.children);
+      if (node.type === "action_bar") return node.actions.some(matches);
+      if (node.type === "table") return node.rows?.some((row) => row.action && matches(row.action));
+      return false;
+    });
+  return contains(content.view.nodes);
 }
 
 export function pluginPanelKey(
-  panel: Pick<PluginUiPanelDiscoveryOut, "installation_id" | "panel_id">,
+  panel: Pick<PluginUiPanelDiscoveryItem, "installation_id" | "panel_id">,
 ): string {
   return `${panel.installation_id}:${panel.panel_id}`;
 }
 
 export const pluginUiApi = {
   listPanels: (projectId: string, opts?: { signal?: AbortSignal }) =>
-    apiClient.silentGet<PluginUiPanelsResponse>(
+    apiClient.silentGet<PluginUiPanelsDiscoveryPayload>(
       `/projects/${encodeURIComponent(projectId)}/plugin-ui/panels`,
+      { signal: opts?.signal, cache: "no-store" },
+    ),
+  readTaskSummary: (
+    projectId: string,
+    installationId: string,
+    payload: PluginUiTaskSummaryRequest,
+    opts?: { signal?: AbortSignal },
+  ) =>
+    apiClient.silentPost<PluginUiTaskSummaryResponse>(
+      `/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(installationId)}/summary`,
+      payload,
       opts?.signal ? { signal: opts.signal } : undefined,
     ),
+  fetchPanelScript: async (
+    projectId: string,
+    installationId: string,
+    panelId: string,
+    params: { installation_revision: number; target: SandboxTargetPlatform },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ scriptSource: string; sha256: string | null }> => {
+    const qs = new URLSearchParams({
+      installation_revision: String(params.installation_revision),
+      target: params.target,
+    });
+    const res = await apiClient.silentGetResponse(
+      `/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(installationId)}/panels/${encodeURIComponent(panelId)}/script?${qs.toString()}`,
+      { signal: opts?.signal, cache: "no-store" },
+    );
+    const sha256 = res.headers.get("X-Plugin-Script-SHA256");
+    const scriptSource = await res.text();
+    return { scriptSource, sha256 };
+  },
   invokeRpc: (
     projectId: string,
     installationId: string,

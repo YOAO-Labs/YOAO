@@ -1,3 +1,4 @@
+import { nativeTrackerOption } from "../fixtures/tracker-options";
 import { panelCommand } from "../fixtures/workbench-panel-actions";
 import { layoutCommand, openLayoutSettings } from "../helpers/workbench-layout";
 import type { Page } from "@playwright/test";
@@ -22,7 +23,14 @@ async function trackerCapabilities(page: Page, data: SeedData) {
   for (const endpoint of ["setup", "capabilities"]) {
     await page.route(`${backend}/${endpoint}`, (route) =>
       route.fulfill({
-        json: { name: "E2E layout capabilities", version: "1", models: [model] },
+        json: {
+          name: "E2E layout capabilities",
+          version: "1",
+          models: [model],
+          tracker_options: [
+            { ...nativeTrackerOption, model_id: model.id, label: model.display_name },
+          ],
+        },
       }),
     );
   }

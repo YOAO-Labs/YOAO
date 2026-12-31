@@ -1,5 +1,6 @@
 import { transferableAbortController } from "node:util";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createAgent } from "@ui-sdk/react/agent";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
@@ -10,6 +11,11 @@ import { buildInstallation, buildJob, buildStatus } from "./inferenceUpdateFixtu
 import { canonicalJsonSha256 } from "./pluginCanonicalHash";
 import { authApi } from "@/api/auth";
 import { pluginsApi } from "@/api/plugins";
+import {
+  workbenchPluginsApi,
+  type WorkbenchPluginInstallationOut,
+  type WorkbenchPluginPreflightOut,
+} from "@/api/workbenchPlugins";
 import { notificationChannelsApi } from "@/api/notificationChannels";
 import { notificationsApi } from "@/api/notifications";
 import { pluginSettingsApi } from "@/api/pluginSettings";
@@ -76,6 +82,7 @@ describe("PluginMarketPage", () => {
     } as never);
     vi.spyOn(authApi, "updatePreferences").mockResolvedValue({} as never);
     vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([]);
+    vi.spyOn(workbenchPluginsApi, "listInstallations").mockResolvedValue({ installations: [] });
     const customCatalogStore: Awaited<ReturnType<typeof pluginsApi.listCustomCatalog>> = [];
     vi.spyOn(pluginsApi, "listCustomCatalog").mockImplementation(async () => [
       ...customCatalogStore,
@@ -87,10 +94,7 @@ describe("PluginMarketPage", () => {
       const entry = {
         id: `entry-${cid}`,
         catalog_id: cid,
-        extension_point: (req.extension_point ?? "format_adapter") as
-          | "inference"
-          | "trainer"
-          | "format_adapter",
+        extension_point: req.extension_point ?? "format_adapter",
         source_type: req.source_type,
         source_url: req.source_type === "url" ? (req.source_url ?? null) : null,
         normalized_source: req.source_type === "url" ? (req.source_url ?? null) : null,
@@ -238,6 +242,329 @@ describe("PluginMarketPage", () => {
     document.getElementById("yoao-active-theme-plugin")?.remove();
   });
 
+  describe("workbench plugins", () => {
+    const source = "https://plugins.example.org/text/manifest.json";
+    const agent = createAgent();
+    const installation: WorkbenchPluginInstallationOut = {
+      installation_id: "install-a",
+      plugin_id: "demo.text",
+      display_name: "Text Lens",
+      version: "1.0.0",
+      publisher: "Example",
+      source_tier: "third_party",
+      status: "active",
+      revision: 1,
+      manifest_json: {},
+      manifest_sha256: "a".repeat(64),
+      key_fingerprint: "f".repeat(64),
+      publisher_verified: false,
+      install_target: "web",
+      install_source: source,
+      permissions_json: {
+        panels: [
+          {
+            panel_id: "text",
+            summary_fields: { fields: ["label"], attributes: ["caption"] },
+            allowed_actions: ["focus_annotation"],
+          },
+        ],
+      },
+      bundle_sha256: "b".repeat(64),
+      rollback_available: false,
+      project_bindings: [],
+    };
+    const preflight: WorkbenchPluginPreflightOut = {
+      bundle_sha256: installation.bundle_sha256,
+      preflight_digest: "c".repeat(64),
+      can_install: true,
+      verification: {
+        status: "unverified_confirmable",
+        publisher_verified: false,
+        signature_valid: true,
+        manifest_sha256: installation.manifest_sha256,
+        message: "ok",
+      },
+      compatibility: {
+        compatible: true,
+        missing_capabilities: [],
+        unsupported_features: [],
+        errors: [],
+      },
+      confirmation: {
+        headline: "安装 Text Lens？",
+        summary: "只读摘要",
+        runtime_notice: "本地运行",
+        trust_notice: "请仅在信任来源时安装。",
+        source_label: source,
+        publisher: "Example",
+        publisher_verified: false,
+        can_install: true,
+        risk_level: "medium",
+        requires_backend_node: false,
+        data_access_items: ["属性 caption"],
+        action_items: ["定位标注"],
+        targets: ["web"],
+        technical_details: { plugin_id: "demo.text", version: "1.0.0" },
+      },
+    };
+
+    beforeEach(() => {
+      vi.spyOn(pluginsApi, "listManageableInstances").mockResolvedValue([]);
+      vi.mocked(pluginsApi.listManageableProjects).mockResolvedValue({
+        edition: "team",
+        items: [
+          { id: "p1", name: "训练素材", data_type: "image" },
+          { id: "p2", name: "正式质检", data_type: "image" },
+        ],
+      });
+    });
+
+    it("permits only project binding for a team project owner and keeps duplicate installations separate", async () => {
+      useAuthStore.setState(({ user }) => ({
+        user: user && { ...user, role: "project_admin", edition: "team" },
+      }));
+      const second = { ...installation, installation_id: "install-b" };
+      vi.mocked(workbenchPluginsApi.listInstallations).mockResolvedValue({
+        installations: [installation, second],
+      });
+      const bind = vi
+        .spyOn(workbenchPluginsApi, "setProjectBinding")
+        .mockImplementation(async (id, project, enabled) => {
+          const binding = { installation_id: id, project_id: project, enabled };
+          vi.mocked(workbenchPluginsApi.listInstallations).mockResolvedValue({
+            installations: [installation, { ...second, project_bindings: [binding] }],
+          });
+          return binding;
+        });
+      renderMarket("/plugins?cat=workbench&project_id=not-managed");
+      const buttons = await screen.findAllByRole("button", { name: "在项目中启用" });
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0]).toBeDisabled();
+      expect(
+        screen.queryByRole("button", { name: /安装纯前端插件|停用插件|卸载|更新版本/ }),
+      ).toBeNull();
+      await waitFor(() => expect(screen.getByLabelText("授权项目")).toBeEnabled());
+      expect(agent.snapshot().some((control) => control.label === "授权项目")).toBe(true);
+      await act(async () => {
+        const result = await agent.act({
+          steps: [{ ref: "授权项目", action: "setOpen", args: [true] }],
+        });
+        expect(result.ok, result.error?.message).toBe(true);
+      });
+      await userEvent.click(await screen.findByRole("option", { name: "正式质检" }));
+      fireEvent.click(buttons[1]);
+      expect(await screen.findByText("项目已授权")).toBeInTheDocument();
+      expect(bind).toHaveBeenCalledWith("install-b", "p2", true);
+      const revoke = screen.getByRole("button", { name: "撤销项目授权" });
+      await waitFor(() => expect(revoke).toBeEnabled());
+      fireEvent.click(revoke);
+      await waitFor(() => expect(bind).toHaveBeenLastCalledWith("install-b", "p2", false));
+      await waitFor(() => expect(screen.getAllByText("项目未授权")).toHaveLength(2));
+    });
+
+    it("does not request installations or allow an archive import for an annotator", async () => {
+      const download = vi.spyOn(workbenchPluginsApi, "download");
+      renderMarket();
+      fireEvent.click(screen.getByRole("button", { name: "添加插件到目录" }));
+      fireEvent.change(await screen.findByLabelText(/Git 仓库地址/), {
+        target: { value: source + ".zip" },
+      });
+      expect(screen.getByRole("button", { name: "核验工作台插件包" })).toBeDisabled();
+      expect(download).not.toHaveBeenCalled();
+      expect(workbenchPluginsApi.listInstallations).not.toHaveBeenCalled();
+    });
+
+    it("imports a signed archive in personal edition and invalidates the market list only on confirmation", async () => {
+      useAuthStore.setState(({ user }) => ({
+        user: user && { ...user, role: "project_admin", edition: "personal" },
+      }));
+      const file = new File(["release"], "plugin.zip");
+      const archive = "https://plugins.example.org/text.zip";
+      const download = vi.spyOn(workbenchPluginsApi, "download").mockResolvedValue(file);
+      const inspect = vi.spyOn(workbenchPluginsApi, "preflight").mockResolvedValue(preflight);
+      const install = vi.spyOn(workbenchPluginsApi, "install").mockImplementation(async () => {
+        vi.mocked(workbenchPluginsApi.listInstallations).mockResolvedValue({
+          installations: [installation],
+        });
+        return installation;
+      });
+      renderMarket();
+      fireEvent.click(screen.getByRole("button", { name: "添加插件到目录" }));
+      fireEvent.change(await screen.findByLabelText(/Git 仓库地址/), {
+        target: { value: archive },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "核验工作台插件包" }));
+      expect(await screen.findByText("属性 caption")).toBeInTheDocument();
+      expect(download).toHaveBeenCalledWith({ url: archive }, expect.anything());
+      expect(inspect).toHaveBeenCalledWith(file, archive);
+      expect(screen.getByText(`来源：${archive}`)).toBeInTheDocument();
+      expect(install).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "同意并安装" }));
+      expect(await screen.findByText("Text Lens")).toBeInTheDocument();
+      expect(install).toHaveBeenCalledTimes(1);
+      expect(install).toHaveBeenCalledWith(file, preflight.preflight_digest, archive);
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(pluginsApi.upsertCustomCatalog).not.toHaveBeenCalled();
+    });
+
+    it("keeps a workbench catalog preview separate from approval and verifies the saved manifest hash", async () => {
+      useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+      const manifestHash = "3".repeat(64);
+      vi.spyOn(pluginsApi, "inspectUrl").mockResolvedValue({
+        ok: true,
+        source_url: source,
+        manifest_sha256: manifestHash,
+        needs_approval: true,
+        grants: [],
+        files: [],
+        manifest: {
+          manifest_schema: "yoao-extension-manifest/v1",
+          extension_point: "workbench",
+          plugin_id: "demo.text",
+          version: "1.0.0",
+          display_name: "Text Lens",
+          publisher: "Example",
+          license: "MIT",
+          protocol_version: "yoao-workbench/v1",
+          capabilities: ["workbench_panel"],
+          extension: {},
+          description: "",
+        },
+      });
+      const download = vi
+        .spyOn(workbenchPluginsApi, "download")
+        .mockResolvedValue(new File(["checked"], "panel.zip"));
+      const install = vi.spyOn(workbenchPluginsApi, "install");
+      vi.spyOn(workbenchPluginsApi, "preflight").mockResolvedValue(preflight);
+      renderMarket();
+      fireEvent.click(screen.getByRole("button", { name: "添加插件到目录" }));
+      fireEvent.change(await screen.findByLabelText(/Git 仓库地址/), { target: { value: source } });
+      fireEvent.click(screen.getByRole("button", { name: "检测仓库清单" }));
+      const inspect = await screen.findByRole("button", { name: "核验工作台插件包" });
+      expect(download).not.toHaveBeenCalled();
+      fireEvent.click(inspect);
+      expect(await screen.findByText("属性 caption")).toBeInTheDocument();
+      expect(download).toHaveBeenCalledWith(
+        { url: source, manifestSha256: manifestHash },
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(install).not.toHaveBeenCalled();
+      expect(pluginsApi.upsertCustomCatalog).not.toHaveBeenCalled();
+    });
+
+    it("lists a published workbench source without creating an inference installation", async () => {
+      useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+      await pluginsApi.upsertCustomCatalog({
+        source_type: "url",
+        source_url: source,
+        extension_point: "workbench",
+        catalog_id: "demo.text",
+        display_name: "Text Lens",
+      });
+      const download = vi
+        .spyOn(workbenchPluginsApi, "download")
+        .mockRejectedValue(new Error("远端清单已变更"));
+      renderMarket("/plugins?cat=workbench");
+      fireEvent.click(await screen.findByRole("button", { name: "安装工作台插件" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("远端清单已变更");
+      expect(download).toHaveBeenCalledWith(
+        expect.objectContaining({ url: source }),
+        expect.anything(),
+      );
+      expect(screen.getByRole("button", { name: "同意并安装" })).toBeDisabled();
+      expect(adminInferencePluginsApi.list).not.toHaveBeenCalled();
+    });
+
+    it("blocks a downgrade even if the signature and publisher prompt are valid", async () => {
+      useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+      vi.mocked(workbenchPluginsApi.listInstallations).mockResolvedValue({
+        installations: [installation],
+      });
+      vi.spyOn(workbenchPluginsApi, "updatePreflight").mockResolvedValue({
+        ...preflight,
+        is_downgrade: true,
+        can_install: false,
+        block_message: "目标版本低于当前版本，禁止降级。",
+      });
+      const update = vi.spyOn(workbenchPluginsApi, "update");
+      renderMarket("/plugins?cat=workbench");
+      fireEvent.click(await screen.findByRole("button", { name: "更新版本" }));
+      fireEvent.change(screen.getByLabelText(/本地插件包/), {
+        target: { files: [new File(["old release"], "old.tgz")] },
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent("禁止降级");
+      expect(screen.getByRole("button", { name: "同意并更新" })).toBeDisabled();
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("requires new approval for an online update and refreshes version, status, rollback and removal", async () => {
+      useAuthStore.setState(({ user }) => ({ user: user && { ...user, role: "super_admin" } }));
+      const list = vi.mocked(workbenchPluginsApi.listInstallations);
+      const respond = (next: WorkbenchPluginInstallationOut) => {
+        list.mockResolvedValue({ installations: [next] });
+        return next;
+      };
+      respond(installation);
+      const upgraded = { ...installation, revision: 2, version: "2.0.0", rollback_available: true };
+      const file = new File(["new release"], "panel.zip");
+      vi.spyOn(workbenchPluginsApi, "download").mockResolvedValue(file);
+      const inspect = vi.spyOn(workbenchPluginsApi, "updatePreflight").mockResolvedValue({
+        ...preflight,
+        confirmation: {
+          ...preflight.confirmation,
+          technical_details: { plugin_id: "demo.text", version: "2.0.0" },
+        },
+        ui_approval_diff: { expansion_reasons: ["签名密钥变更"] },
+      });
+      const update = vi
+        .spyOn(workbenchPluginsApi, "update")
+        .mockImplementation(async () => respond(upgraded));
+      vi.spyOn(workbenchPluginsApi, "disable").mockImplementation(async () =>
+        respond({ ...upgraded, status: "disabled" }),
+      );
+      vi.spyOn(workbenchPluginsApi, "enable").mockImplementation(async () => respond(upgraded));
+      const rollback = vi
+        .spyOn(workbenchPluginsApi, "rollback")
+        .mockImplementation(async () => respond(installation));
+      const remove = vi.spyOn(workbenchPluginsApi, "uninstall").mockImplementation(async () => {
+        list.mockResolvedValue({ installations: [] });
+      });
+      renderMarket("/plugins?cat=workbench");
+      const press = async (name: string) => {
+        const button = await screen.findByRole("button", { name });
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+      };
+      await press("更新版本");
+      await press("核验链接");
+      expect(await screen.findByText("签名密钥变更")).toBeInTheDocument();
+      expect(inspect).toHaveBeenCalledWith("install-a", file, source);
+      expect(update).not.toHaveBeenCalled();
+      await press("同意并更新");
+      expect(await screen.findByText(/v2\.0\.0 · install-/)).toBeInTheDocument();
+      expect(update).toHaveBeenCalledWith(
+        "install-a",
+        file,
+        preflight.preflight_digest,
+        true,
+        source,
+      );
+      await press("停用插件");
+      await press("启用插件");
+      await press("回滚");
+      expect(rollback).not.toHaveBeenCalled();
+      await press("确认回滚");
+      expect(await screen.findByText(/v1\.0\.0 · install-/)).toBeInTheDocument();
+      expect(rollback).toHaveBeenCalledWith("install-a");
+      await press("卸载");
+      expect(remove).not.toHaveBeenCalled();
+      await press("确认卸载");
+      await waitFor(() => expect(screen.queryByText("Text Lens")).toBeNull());
+      expect(remove).toHaveBeenCalledWith("install-a");
+    });
+  });
+
   it("renders official catalog for annotator and opens right-side 2-tab drawer on card click without role badge or gate counter", async () => {
     renderMarket("/plugins");
 
@@ -340,7 +667,7 @@ describe("PluginMarketPage", () => {
     const openAddBtn = await screen.findByRole("button", { name: /添加插件到目录/ });
     fireEvent.click(openAddBtn);
 
-    const urlInput = await screen.findByLabelText(/Git 仓库地址、子路径或 manifest\.json 清单链接/);
+    const urlInput = await screen.findByLabelText(/Git 仓库地址/);
     fireEvent.change(urlInput, { target: { value: "https://example.com/my-theme" } });
 
     const inspectBtn = screen.getByRole("button", { name: /检测仓库清单/ });

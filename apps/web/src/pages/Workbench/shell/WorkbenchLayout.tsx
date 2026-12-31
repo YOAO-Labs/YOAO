@@ -79,6 +79,11 @@ const PluginInspectorHostPanel = lazy(() =>
     default: module.PluginInspectorHostPanel,
   })),
 );
+const DetachedPluginPanelHost = lazy(() =>
+  import("./DetachedPluginPanelHost").then((module) => ({
+    default: module.DetachedPluginPanelHost,
+  })),
+);
 
 const PET_CARRY_VISIBLE_HEIGHT = WORKBENCH_PET_SIZE.h / 2;
 
@@ -223,6 +228,15 @@ export function WorkbenchLayout({
               />
             </AfterFirstOpen>
           </>
+        )}
+        renderDetachedPluginPanel={(panelKey) => (
+          <Suspense fallback={null}>
+            <DetachedPluginPanelHost
+              panelKey={panelKey}
+              bridge={pluginPanel.bridge}
+              onRedockToShared={pluginPanel.onRedockDetachedPanel}
+            />
+          </Suspense>
         )}
         slots={{
           canvas: (

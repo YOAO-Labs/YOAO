@@ -8,9 +8,8 @@ import type {
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { cn } from "@/lib/utils";
+import { inferenceControls } from "@/api/inferenceVariants";
 import {
-  VARIANT_FIELD_KEYS,
-  isVariantField,
   type JsonSchemaField,
   type JsonSchemaObject,
 } from "@/pages/Workbench/components/SchemaForm";
@@ -129,7 +128,10 @@ function normalizeFields(
   variantCombinations: string[][] | undefined,
   value: Record<string, unknown>,
 ): NormalizedVariantField[] {
-  const richList = (supportedVariants ?? []).filter(
+  const groups = supportedVariants?.length
+    ? supportedVariants
+    : inferenceControls(schema, undefined).groups;
+  const richList = (groups ?? []).filter(
     (g): g is MLBackendSupportedVariantGroup => g != null && typeof g.key === "string",
   );
 
@@ -158,36 +160,7 @@ function normalizeFields(
     return fields;
   }
 
-  const fields: NormalizedVariantField[] = [];
-  const seen = new Set<string>();
-  const schemaEntries = Object.entries(schema?.properties ?? {});
-  const keys = [
-    ...VARIANT_FIELD_KEYS,
-    ...schemaEntries
-      .filter(([key, raw]) => isVariantField(key, asField(raw) ?? {}))
-      .map(([key]) => key),
-  ];
-  for (const key of keys) {
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const schemaField = asField(schema?.properties?.[key]);
-    if (!Array.isArray(schemaField?.enum) || schemaField.enum.length === 0) continue;
-    const options: MLBackendSupportedVariantOption[] = schemaField.enum.map((v) => ({
-      value: String(v),
-      label: String(v),
-    }));
-    const fallback =
-      defaults?.[key] ??
-      (typeof schemaField?.default === "string" ? schemaField.default : options[0]!.value);
-    fields.push({
-      key,
-      title: schemaField?.title ?? key,
-      description: schemaField?.description,
-      fallback,
-      options,
-    });
-  }
-  return fields;
+  return [];
 }
 
 export function VariantSelector({

@@ -87,6 +87,14 @@
 
 ## Notes
 
+### 插件面板与布局恢复
+
+插件默认共用一个宿主，用户可拆出独立面板。项目权限只决定当前能显示哪些面板，不替换个人布局。面板暂不可用时，Dockview 会扩展相邻分区。恢复时按移除的逆序还原位置，只撤销引擎自动分配的尺寸，保留用户后续的调整和预设选择。最大化期间，非保存操作不为读取布局而临时还原分区，避免触发额外布局事件。
+
+聚焦已选中的插件时只激活组。重新插入标签可能重载 iframe，丢失草稿。沙箱按文档和上下文隔离：旧 Worker 不一定回传请求编号，不能复用通道接收第二份上下文。以文档加载为握手边界，避免挂载重放过早关闭端口；同一 iframe 加载新文档也必须废弃旧通道。仅重新发现面板不能解除当前任务的访问拒绝。
+
+### 相关实现
+
 - 核心代码：`apps/web/src/pages/Workbench/layout/`、`state/useWorkbenchWorkspaceLayout.ts`。
 - 偏好边界：`apps/web/src/api/auth.ts`、`apps/api/app/schemas/user.py`、`apps/api/app/api/v1/me.py`。
 - 画布换位资格门已放行菜单路径：executor 原位重放后，图片、视频和点云 Stage 保持同一 DOM / renderer / decoder。原生 header 拖动未放行；它需要额外的根边缘 drop 与 Stage pointer 隔离合同。

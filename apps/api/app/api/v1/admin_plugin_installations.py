@@ -526,7 +526,36 @@ async def prepare(
             db, matched_icon_url
         ):
             data = data.model_copy(update={"icon_url": matched_icon_url})
+    from app.services.managed_plugin_panels import (
+        bind_managed_panels,
+        has_managed_panels,
+    )
+
     candidate = None
+    job = None
+    if data.panel_job_id is not None:
+        from app.api.v1.admin_plugin_deployments import _assert_runner_node_binding
+
+        if data.update_job_id is not None:
+            raise _conflict()
+        store = PluginDeployJobStore(plugin_deploy_operations_directory())
+        try:
+            job = store.read(f"{data.panel_job_id}.json")
+            store.validate_job(job, str(data.panel_job_id))
+        except (OSError, ValueError, KeyError, TypeError):
+            raise _conflict() from None
+        if (
+            not job["submitted"]
+            or job["status"] != "running"
+            or job["action"]
+            not in {
+                "deploy_inference_container",
+                "deploy_inference_uv",
+                "deploy_inference_ssh",
+            }
+        ):
+            raise _conflict()
+        await _assert_runner_node_binding(request, db, job["deployment"])
     if data.update_job_id is not None:
         from app.api.v1.admin_plugin_deployments import _assert_runner_node_binding
 
@@ -549,6 +578,12 @@ async def prepare(
             raise _conflict()
 
     try:
+        if has_managed_panels(data.manifest):
+            if not job or not job["payload"].get("panel_digest"):
+                raise HTTPException(403, detail="请在部署时确认对应的签名推理面板包。")
+            await bind_managed_panels(db, data, job)
+        elif job and job["payload"].get("panel_digest"):
+            raise _conflict()
         result = await InferenceTopologyData(db).prepare_plugin_installation(data)
         if candidate is not None and not await candidate.change_candidate(
             db, "reserve", result.installation.revision
@@ -962,6 +997,9 @@ async def activate(
         )
     )
     receipt_dict = active_receipt.model_dump(mode="json")
+    from app.services.managed_plugin_panels import require_managed_panels
+
+    await require_managed_panels(db, existing.installation, launch=receipt_dict)
     base_revision = saga_ctx.get("base_revision")
 
     if (

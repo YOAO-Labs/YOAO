@@ -240,6 +240,30 @@ function renderInteractiveAi(initialProps: HarnessProps) {
 }
 
 describe("useWorkbenchInteractiveAi preset binding, session invalidation, and preferences", () => {
+  it("sends a newly declared axis once, outside ordinary parameters, even when its schema overlaps", async () => {
+    const capability = makeCapability("Alpha", [makeMode()]);
+    const model = capability.models![0];
+    model.supported_variants = [
+      { key: "encoder", title: "编码器", variants: [{ value: "micro" }] },
+    ];
+    model.params!.properties!.encoder = { type: "string", enum: ["micro"], default: "micro" };
+    vi.spyOn(mlBackendsApi, "setup").mockResolvedValue(capability);
+    const annotate = vi.spyOn(mlBackendsApi, "interactiveAnnotate").mockResolvedValue(okResponse());
+    const { result } = renderInteractiveAi({
+      backends: [{ id: "backend-a", name: "Alpha", state: "connected" }],
+    });
+    await waitFor(() => expect(result.current.ai.eligiblePresets).toHaveLength(1));
+    act(() => {
+      result.current.ai.selectPreset("backend-a", "sam3-box-polygon");
+    });
+    await act(async () => {
+      await result.current.ai.sam.runBbox([0.1, 0.1, 0.5, 0.5]);
+    });
+    const context = annotate.mock.calls[0][2].context;
+    expect(context).toMatchObject({ model_variants: { encoder: "micro" } });
+    expect(context).not.toHaveProperty("encoder");
+  });
+
   it("routes requests strictly to the selected backend when two backends share a model name and exits without fallback when that backend disconnects", async () => {
     const modeA = makeMode({
       id: "box-a",

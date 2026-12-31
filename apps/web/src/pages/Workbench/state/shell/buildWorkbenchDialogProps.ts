@@ -138,14 +138,8 @@ export function buildWorkbenchDialogProps(params: BuildWorkbenchDialogPropsParam
     trackingJobId,
     clearSeeds,
   } = seedCollection;
-  const {
-    allSupportedTrackers,
-    allTextDrivenTrackers,
-    trackerModelProviders,
-    correctionModels,
-    aiUnavailableReason,
-    trackerUnavailableReason,
-  } = aiRouting;
+  const { trackerOptions, correctionModels, aiUnavailableReason, trackerUnavailableReason } =
+    aiRouting;
   const { maskToolActive, activeAiTool, sam, capabilityError } = interactiveAi;
   const {
     maskToolbarSelection,
@@ -325,10 +319,7 @@ export function buildWorkbenchDialogProps(params: BuildWorkbenchDialogPropsParam
     userId: meUserId ?? null,
     samplingStep,
     projectDefaultModel: currentProject?.rendering_config?.trackerDefaultModel ?? null,
-    preferNonMockModel: allSupportedTrackers.length > 0,
-    supportedTrackers: allSupportedTrackers,
-    textDrivenTrackers: allTextDrivenTrackers,
-    trackerModelProviders,
+    trackerOptions,
     isPolylineTrack: propagateDialogTrack ? isVideoPolylineTrack(propagateDialogTrack) : false,
     sourceTrackClassName: propagateDialogTrack?.class_name ?? null,
     sourceless: !propagateDialogTrack && !propagateMultiSource,

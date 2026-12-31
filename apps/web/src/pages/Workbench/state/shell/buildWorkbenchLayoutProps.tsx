@@ -70,6 +70,8 @@ import type { useWorkbenchSelectionAndContinuous } from "./useWorkbenchSelection
 import type { useWorkbenchVideoDomain } from "./useWorkbenchVideoDomain";
 import type { useWorkbenchWorkspaceUi } from "./useWorkbenchWorkspaceUi";
 import type { WorkbenchPluginBridgeState } from "../useWorkbenchPluginBridge";
+import { pluginPanelKey } from "@/api/pluginUi";
+import { formatPluginPanelTabLabel } from "../../shell/PluginInspectorHostPanel";
 
 type WorkbenchLayoutReady = Omit<ComponentProps<typeof WorkbenchLayout>, "videoTracker">;
 type WorkbenchStoreState = ReturnType<typeof useWorkbenchState>;
@@ -336,6 +338,8 @@ export interface BuildWorkbenchLayoutPropsParams {
   videoCommentAnchor: AnnotationCommentAnchor | null;
   pluginBridge: WorkbenchPluginBridgeState;
   onPluginPanelVisibilityChange: (visible: boolean) => void;
+  detachedPluginPanelKeys: readonly string[];
+  availablePluginPanelKeys: readonly string[];
 }
 
 const SIDEBAR_MIN_PX = 180;
@@ -545,6 +549,8 @@ export function buildWorkbenchLayoutProps(
     videoCommentAnchor,
     pluginBridge,
     onPluginPanelVisibilityChange,
+    detachedPluginPanelKeys,
+    availablePluginPanelKeys,
   } = params;
 
   const { topbarActions } = modeState;
@@ -578,12 +584,23 @@ export function buildWorkbenchLayoutProps(
       ? []
       : interactiveAi.samMaskCandidates.records;
 
+  const sharedPluginAvailable = availablePluginPanelKeys.some(
+    (key) => !detachedPluginPanelKeys.includes(key),
+  );
+
   return {
     workspace: {
       context: `${mode}:${stageKind}`,
       trackWorkbenchAvailable: stageKind !== "3d" || !!currentProject?.scene_mode,
-      pluginPanelAvailable: stageKind !== "3d" && pluginBridge.hasAvailablePanels,
-      pluginPanelAvailabilityReady: stageKind === "3d" || pluginBridge.panelsLoaded,
+      pluginPanelAvailable: sharedPluginAvailable,
+      availablePluginPanelKeys,
+      resolveDetachedPluginTitle: (key: string) => {
+        if (!availablePluginPanelKeys.includes(key)) return "插件面板";
+        const matched = pluginBridge.availablePanels.find((p) => pluginPanelKey(p) === key);
+        return matched
+          ? formatPluginPanelTabLabel(matched, pluginBridge.availablePanels)
+          : "插件面板";
+      },
       legacy: {
         layout: { ...s.workbenchLayout, leftOpen: s.leftOpen, rightOpen: s.rightOpen },
         common: s.workbenchConfig.common,
@@ -763,10 +780,9 @@ export function buildWorkbenchLayoutProps(
       trackerRunning: Boolean(seedCollection.trackingJobId),
       trackerDisabled: dialogProps.trackerEntryDisabled,
       trackerDisabledReason: aiRouting.trackerUnavailableReason,
-      onTogglePluginPanel:
-        stageKind !== "3d" && pluginBridge.hasAvailablePanels
-          ? () => workspaceCommands.current?.toggle("plugin-panel")
-          : undefined,
+      onTogglePluginPanel: sharedPluginAvailable
+        ? () => workspaceCommands.current?.toggle("plugin-panel")
+        : undefined,
       pluginPanelOpen: workspaceUi.workspaceState.pluginPanelVisible,
       onPrev: () => navigateTask("prev"),
       onNext: () => navigateTask("next"),
@@ -995,7 +1011,6 @@ export function buildWorkbenchLayoutProps(
             interactiveVariantGroups={interactiveAi.interactiveVariantGroups}
             interactiveVariantCombos={interactiveAi.interactiveVariantCombos}
             interactiveVariantSlice={interactiveAi.interactiveVariantSlice}
-            interactiveProjectVariantSlice={interactiveAi.interactiveProjectVariantSlice}
             handleInteractiveVariantChange={interactiveAi.handleInteractiveVariantChange}
             interactiveParamsSchema={interactiveAi.interactiveParamsSchema}
             interactivePrimaryParamsSchema={interactiveAi.interactivePrimaryParamsSchema}
@@ -1679,6 +1694,19 @@ export function buildWorkbenchLayoutProps(
     pluginPanel: {
       bridge: pluginBridge,
       onVisibilityChange: onPluginPanelVisibilityChange,
+      detachedPanelKeys: detachedPluginPanelKeys,
+      onDetachPanel:
+        workspaceUi.workspaceState.pluginLayout?.compact || workspaceUi.workspaceState.disabled
+          ? undefined
+          : (key: string, detachMode: "split" | "float") => {
+              workspaceCommands.current?.detachPluginPanel?.(key, detachMode);
+            },
+      onFocusDetachedPanel: (key: string) => {
+        workspaceCommands.current?.focusPluginPanel?.(key);
+      },
+      onRedockDetachedPanel: (key: string) => {
+        workspaceCommands.current?.redockPluginPanel?.(key);
+      },
     },
     offlineQueue: {
       open: offlineQ.drawerOpen,

@@ -51,6 +51,11 @@ import {
   type RemotePluginCatalogResponse,
   type RemotePluginCatalogSyncResponse,
 } from "@/api/plugins";
+import {
+  workbenchPluginsApi,
+  type WorkbenchPluginInstallationOut,
+  type WorkbenchPluginSource,
+} from "@/api/workbenchPlugins";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/shadcn/ui/sheet";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -83,6 +88,8 @@ import type { PluginPowerSwitchState } from "./PluginDetailView";
 import type { ManagedContainerActionKind } from "./PluginGovernanceTable";
 import { EXTENSION_POINT_LABELS, type GovernanceConfirmKind } from "./PluginMarketModals";
 import { PluginMarketModalHost } from "./PluginMarketModalHost";
+import { WorkbenchPluginCatalog } from "./WorkbenchPluginCatalog";
+import { WorkbenchPluginInstallModal } from "./WorkbenchPluginInstallModal";
 import {
   ADMIN_FORMAT_ADAPTERS_QUERY_KEY,
   ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
@@ -95,6 +102,7 @@ import {
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
   RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS,
   USER_NOTIFICATION_CHANNELS_QUERY_KEY,
+  WORKBENCH_INSTALLATIONS_QUERY_KEY,
   buildRegisterPrefillFromCatalogItem,
   mergePersonalPluginPreferences,
   normalizeInstalledPlugins,
@@ -142,8 +150,8 @@ type RefreshableThirdPartyTarget =
     }
   | {
       store: "platform_catalog";
-      item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>;
-      extensionPoint: CustomCatalogExtensionPoint;
+      item: Pick<StaticCatalogPluginManifest, "catalogId" | "displayName">;
+      extensionPoint: CustomPluginCatalogEntryOut["extension_point"];
       sourceUrl: string;
       expectedRevision: number;
     };
@@ -266,6 +274,13 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const isSuperAdmin = actor.role === "super_admin";
   const isProjectAdmin = actor.role === "project_admin";
   const isManager = isSuperAdmin || isProjectAdmin;
+  const canInstallWorkbenchBundle =
+    isSuperAdmin || (actor.edition === "personal" && isProjectAdmin);
+  const [workbenchInstall, setWorkbenchInstall] = useState<{
+    userId: string | null;
+    source?: WorkbenchPluginSource;
+    upgradeTarget?: WorkbenchPluginInstallationOut;
+  } | null>(null);
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -394,6 +409,20 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     staleTime: 60_000,
   });
 
+  const workbenchQuery = useQuery({
+    queryKey: [...WORKBENCH_INSTALLATIONS_QUERY_KEY, actor.userId, actor.role, actor.edition],
+    queryFn: workbenchPluginsApi.listInstallations,
+    enabled: isManager && topView === "plugins",
+    retry: false,
+  });
+
+  const openWorkbenchSource = canInstallWorkbenchBundle
+    ? (source: WorkbenchPluginSource) => {
+        patchUrl({ installUrl: "" });
+        setWorkbenchInstall({ userId: actor.userId, source });
+      }
+    : undefined;
+
   const [catalogDeleteTarget, setCatalogDeleteTarget] = useState<{
     catalogId: string;
     displayName: string;
@@ -482,7 +511,14 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     [customCatalogQ.data],
   );
   const platformCustomCatalogItems = useMemo(
-    () => platformCustomCatalogEntries.map(customCatalogEntryToManifest),
+    () =>
+      platformCustomCatalogEntries
+        .filter((entry) => entry.extension_point !== "workbench")
+        .map(customCatalogEntryToManifest),
+    [platformCustomCatalogEntries],
+  );
+  const workbenchSources = useMemo(
+    () => platformCustomCatalogEntries.filter((entry) => entry.extension_point === "workbench"),
     [platformCustomCatalogEntries],
   );
   const officialCatalogItems = useMemo(
@@ -821,6 +857,21 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
     await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
     const entry = res.entry;
+    if (entry.extension_point === "workbench") {
+      patchUrl({
+        installUrl: "",
+        tab: "catalog",
+        view: "catalog",
+        cat: "workbench",
+        tier: "all",
+        q: "",
+        plugin: "",
+      });
+      const msg = `已将「${entry.display_name}」添加到目录，安装前仍需核验签名与权限。`;
+      setPoliteNotice(msg);
+      pushToast({ msg, kind: "success" });
+      return;
+    }
     const isFormat = entry.extension_point === "format_adapter";
     patchUrl(
       { installUrl: "", plugin: entry.catalog_id, pTab: isFormat ? "overview" : "configure" },
@@ -849,19 +900,17 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const handleConfirmRemoveUrlPlugin = (catalogId: string) => {
     setCatalogDeleteTarget(null);
     const target = allCatalogItems.find((item) => item.catalogId === catalogId);
-    if (
-      target &&
-      target.category !== "ui_theme" &&
-      target.category !== "workbench_preset" &&
-      target.isPlatformCustomCatalog
-    ) {
+    const platformEntry = platformCustomCatalogEntries.find(
+      (entry) => entry.catalog_id === catalogId,
+    );
+    if (platformEntry && !catalogDeleteTarget?.isPersonalTheme) {
       if (!isSuperAdmin) return;
       void (async () => {
         try {
-          await pluginsApi.deleteCustomCatalog(target.catalogId, target.customCatalogRevision ?? 1);
+          await pluginsApi.deleteCustomCatalog(catalogId, platformEntry.revision);
           await queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
           patchUrl({ plugin: "", pTab: "overview" });
-          const msg = `已从自定义目录删除「${target.displayName}」（已运行的插件实例不受影响）`;
+          const msg = `已从自定义目录删除「${platformEntry.display_name}」（已运行的插件实例不受影响）`;
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         } catch (err) {
@@ -882,6 +931,7 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       return;
     }
 
+    if (!catalogDeleteTarget?.isPersonalTheme) return;
     const nextCustom = (personalPrefs.custom_url_plugins ?? []).filter(
       (item) => item.plugin_id !== catalogId,
     );
@@ -900,6 +950,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const handleUpdateAllPlugins = async () => {
     if (syncingRemoteCatalog) return;
     setSyncingRemoteCatalog(true);
+    if (isManager)
+      void queryClient.invalidateQueries({ queryKey: WORKBENCH_INSTALLATIONS_QUERY_KEY });
     try {
       const seenIds = new Set<string>();
       const thirdPartyTargets: RefreshableThirdPartyTarget[] = [];
@@ -914,24 +966,17 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         }
       }
       if (isSuperAdmin) {
-        for (const item of platformCustomCatalogItems) {
-          if (
-            (item.category === "inference" ||
-              item.category === "trainer" ||
-              item.category === "format_adapter") &&
-            item.customCatalogSourceType === "url" &&
-            item.installedFromUrl &&
-            !seenIds.has(item.catalogId)
-          ) {
-            seenIds.add(item.catalogId);
-            thirdPartyTargets.push({
-              store: "platform_catalog",
-              item,
-              extensionPoint: item.category,
-              sourceUrl: item.installedFromUrl,
-              expectedRevision: item.customCatalogRevision ?? 1,
-            });
-          }
+        for (const entry of platformCustomCatalogEntries) {
+          if (entry.source_type !== "url" || !entry.source_url || seenIds.has(entry.catalog_id))
+            continue;
+          seenIds.add(entry.catalog_id);
+          thirdPartyTargets.push({
+            store: "platform_catalog",
+            item: { catalogId: entry.catalog_id, displayName: entry.display_name },
+            extensionPoint: entry.extension_point,
+            sourceUrl: entry.source_url,
+            expectedRevision: entry.revision,
+          });
         }
       } else {
         void queryClient.invalidateQueries({ queryKey: PLUGIN_CUSTOM_CATALOG_QUERY_KEY });
@@ -1587,7 +1632,93 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
     [userChannels, allCatalogItems],
   );
 
-  const enabledPluginsCount = enabledCatalogItems.length + orphanBoundChannels.length;
+  const installations =
+    isManager && workbenchQuery.isSuccess ? workbenchQuery.data.installations : [];
+  const enabledPluginsCount =
+    enabledCatalogItems.length +
+    orphanBoundChannels.length +
+    installations.filter((item) => item.status === "active").length;
+  const showWorkbench = url.cat === "workbench" || url.cat === "all";
+  const keyword = url.q.trim().toLowerCase();
+  const visibleInstallations = installations.filter(
+    (item) =>
+      (pluginView === "catalog" || item.status === "active") &&
+      (url.tier === "all" || url.tier === item.source_tier) &&
+      (!keyword ||
+        [
+          item.display_name,
+          item.plugin_id,
+          item.publisher,
+          item.installation_id,
+          "工作台插件 workbench_panel",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(keyword)),
+  );
+  const visibleSources =
+    pluginView === "catalog" && url.tier !== "official"
+      ? workbenchSources.filter(
+          (item) =>
+            !keyword ||
+            [
+              item.display_name,
+              item.catalog_id,
+              item.publisher,
+              item.summary,
+              ...item.capabilities,
+              "工作台插件",
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(keyword),
+        )
+      : [];
+  const workbenchSection =
+    showWorkbench &&
+    (visibleInstallations.length ||
+      visibleSources.length ||
+      (isManager &&
+        (workbenchQuery.isError || (url.cat === "workbench" && workbenchQuery.isPending)))) ? (
+      <>
+        {isManager && workbenchQuery.isError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 text-xs text-status-danger"
+          >
+            无法读取工作台插件：{workbenchQuery.error.message}
+            <Button size="xs" onClick={() => void workbenchQuery.refetch()}>
+              重试
+            </Button>
+          </div>
+        )}
+        {isManager && workbenchQuery.isPending && <p role="status">正在读取工作台插件…</p>}
+        {Boolean(visibleInstallations.length || visibleSources.length) && (
+          <WorkbenchPluginCatalog
+            key={`${actor.userId}:${actor.role}:${sourceProjectId}`}
+            actor={actor}
+            installations={visibleInstallations}
+            sources={visibleSources}
+            projectId={sourceProjectId}
+            onInstall={openWorkbenchSource}
+            onUpgrade={
+              canInstallWorkbenchBundle
+                ? (upgradeTarget) => setWorkbenchInstall({ userId: actor.userId, upgradeTarget })
+                : undefined
+            }
+            onRemoveSource={
+              isSuperAdmin
+                ? (entry) =>
+                    setCatalogDeleteTarget({
+                      catalogId: entry.catalog_id,
+                      displayName: entry.display_name,
+                    })
+                : undefined
+            }
+          />
+        )}
+      </>
+    ) : null;
 
   const filteredCatalog = useMemo(() => {
     const source = pluginView === "enabled" ? enabledCatalogItems : allCatalogItems;
@@ -1934,6 +2065,10 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
   const openDeployModal = (target: PluginContainerDeployTarget) => {
     if (target.kind === "inference") {
       const { kind: _kind, ...prefill } = target;
+      const item = allCatalogItems.find((entry) => entry.catalogId === target.catalogId);
+      if (item && "backendBinding" in item) {
+        prefill.matchPluginIds = item.backendBinding.matchPluginIds;
+      }
       setDeployModalState({ kind: "inference", prefill });
     } else if (target.kind === "trainer") {
       const { kind: _kind, ...prefill } = target;
@@ -2868,6 +3003,18 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
               )}
               更新
             </Button>
+            {canInstallWorkbenchBundle && (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={() => setWorkbenchInstall({ userId: actor.userId })}
+                data-testid="open-workbench-plugin-install"
+              >
+                <Icon name="plus" size={12} />
+                安装纯前端插件
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -2991,7 +3138,8 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
       ) : (
         <PluginCatalogView
           pluginView={pluginView}
-          allCatalogCount={allCatalogItems.length}
+          allCatalogCount={allCatalogItems.length + installations.length + workbenchSources.length}
+          workbenchSection={workbenchSection}
           enabledPluginsCount={enabledPluginsCount}
           filteredCatalog={filteredCatalog}
           filteredOrphanBoundChannels={filteredOrphanBoundChannels}
@@ -3238,12 +3386,44 @@ export function PluginMarketPage(_props: PluginMarketPageProps = {}): ReactNode 
         </SheetContent>
       </Sheet>
 
+      {canInstallWorkbenchBundle &&
+        workbenchInstall &&
+        workbenchInstall.userId === actor.userId && (
+          <WorkbenchPluginInstallModal
+            open
+            initialSource={workbenchInstall.source}
+            upgradeTarget={workbenchInstall.upgradeTarget}
+            onClose={() => setWorkbenchInstall(null)}
+            onInstalled={(saved) => {
+              setWorkbenchInstall(null);
+              void queryClient.invalidateQueries({ queryKey: WORKBENCH_INSTALLATIONS_QUERY_KEY });
+              if (!workbenchInstall.upgradeTarget) {
+                patchUrl({
+                  tab: "catalog",
+                  view: "catalog",
+                  cat: "workbench",
+                  tier: "all",
+                  q: "",
+                  plugin: "",
+                  installUrl: "",
+                });
+              }
+              const msg = workbenchInstall.upgradeTarget
+                ? `已将「${saved.display_name || saved.plugin_id}」更新至 v${saved.version}`
+                : `已安装「${saved.display_name || saved.plugin_id}」，请选择项目并启用。`;
+              setPoliteNotice(msg);
+              pushToast({ msg, kind: "success" });
+            }}
+          />
+        )}
+
       <PluginMarketModalHost
         isSuperAdmin={isSuperAdmin}
         edition={actor.edition}
         installUrl={url.installUrl}
         onCloseInstallUrl={() => patchUrl({ installUrl: "" })}
         onInstallPersonalTheme={handleInstallUrlPersonalTheme}
+        onInstallWorkbench={openWorkbenchSource}
         onAddCatalogPlugin={handleAddCatalogPlugin}
         catalogDeleteTarget={catalogDeleteTarget}
         onCloseCatalogDelete={() => setCatalogDeleteTarget(null)}

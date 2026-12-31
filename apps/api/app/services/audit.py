@@ -155,6 +155,14 @@ class AuditAction(str, Enum):
     PLUGIN_UI_RPC_INVOKE = "plugin_ui.rpc_invoke"
     PLUGIN_UI_PROPOSAL_REQUEST = "plugin_ui.proposal_request"
     PLUGIN_UI_PROPOSAL_COMMIT = "plugin_ui.proposal_commit"
+    PLUGIN_UI_SUMMARY_READ = "plugin_ui.summary_read"
+    PLUGIN_UI_SCRIPT_LOAD = "plugin_ui.script_load"
+    PLUGIN_WORKBENCH_INSTALL = "plugin_workbench.install"
+    PLUGIN_WORKBENCH_UPDATE = "plugin_workbench.update"
+    PLUGIN_WORKBENCH_ROLLBACK = "plugin_workbench.rollback"
+    PLUGIN_WORKBENCH_STATUS = "plugin_workbench.status"
+    PLUGIN_WORKBENCH_UNINSTALL = "plugin_workbench.uninstall"
+    PLUGIN_WORKBENCH_PROJECT_BIND = "plugin_workbench.project_bind"
 
 
 def extract_client_ip(request: Request | None) -> str | None:

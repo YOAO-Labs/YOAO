@@ -481,6 +481,16 @@ class InferenceExtensionManifestV1(BaseModel):
             raise ValueError(
                 "direct inference manifest must not declare ui panels or RPC methods"
             )
+        if self.ui is not None:
+            for panel in self.ui.panels:
+                if (
+                    panel.renderer == "webview"
+                    and panel.sandbox is not None
+                    and panel.sandbox.data_source != "backend_rpc"
+                ):
+                    raise ValueError(
+                        f"inference webview panel {panel.id!r} must use sandbox.data_source='backend_rpc'"
+                    )
         for rt in self.extension.runtime_targets:
             eff_caps = (
                 rt.capabilities if rt.capabilities is not None else self.capabilities
@@ -817,6 +827,16 @@ class PluginImageManifest(BaseModel):
             raise ValueError(
                 "direct manifest must not declare ui panels or RPC methods"
             )
+        if self.ui is not None:
+            for panel in self.ui.panels:
+                if (
+                    panel.renderer == "webview"
+                    and panel.sandbox is not None
+                    and panel.sandbox.data_source != "backend_rpc"
+                ):
+                    raise ValueError(
+                        f"inference webview panel {panel.id!r} must use sandbox.data_source='backend_rpc'"
+                    )
         if self.entrypoint is not None and (
             not self.entrypoint
             or any(not item or not item.strip() for item in self.entrypoint)
@@ -1117,6 +1137,12 @@ class PreparePluginInstallation(BaseModel):
     update_job_id: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    panel_job_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    panel_source_tree_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
     icon_url: StrictStr | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -1215,6 +1241,9 @@ class PluginProcessLaunchReceipt(BaseModel):
     entrypoint: list[StrictStr] = Field(min_length=1, max_length=64)
     lockfile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     entrypoint_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_tree_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
     resource: PluginResourceBinding
 
     @field_validator("entrypoint")

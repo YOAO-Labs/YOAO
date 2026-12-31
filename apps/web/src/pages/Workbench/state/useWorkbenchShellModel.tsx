@@ -13,6 +13,7 @@ import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useToastStore } from "@/components/ui/Toast";
 import { registerDesktopUnsavedGuard } from "@/api/desktopBridge";
 import { annotationSlicesApi, type PolygonSliceCommitRequest } from "@/api/annotationSlices";
+import { pluginPanelKey } from "@/api/pluginUi";
 import type { AnnotationCommentAnchor } from "@/api/comments";
 import type { MaskQcIssue } from "@/api/maskQc";
 import { useProject } from "@/hooks/useProjects";
@@ -61,6 +62,7 @@ import {
 import { useAnnotateMode } from "../modes/useAnnotateMode";
 import { useReviewMode } from "../modes/useReviewMode";
 import type { WorkbenchWorkspaceCommands } from "../layout/workbenchPanelRegistry";
+import type { WorkspacePluginHostState } from "../layout/workbenchLayoutSnapshot";
 import { WorkbenchLayout } from "../shell/WorkbenchLayout";
 import type {
   TrackWorkbenchOpenRequest,
@@ -3045,6 +3047,14 @@ export function useWorkbenchShellModel({
 
   const [pluginPanelContentVisible, setPluginPanelContentVisible] = useState(false);
   const pluginWorkspaceContext = `${mode}:${stageKind}` as const;
+  const { pluginLayout } = workspaceUi.workspaceState;
+  const currentPluginLayout =
+    pluginLayout?.context === pluginWorkspaceContext && pluginLayout.userId === meUserId
+      ? pluginLayout
+      : undefined;
+  const handlePluginHostChange = useCallback((state: WorkspacePluginHostState) => {
+    workspaceCommands.current?.setPluginHostState(state);
+  }, []);
 
   const handlePluginFocusAnnotation = useCallback(
     async (annotationId: string, targetFrame?: number | null): Promise<boolean> => {
@@ -3177,13 +3187,23 @@ export function useWorkbenchShellModel({
     selectedAnnotationIds: pluginSelectedAnnotationIds,
     annotations: visibleAnnotationsData,
     canEdit: canProposePluginChanges,
-    panelVisible: pluginPanelContentVisible,
+    panelVisible: pluginPanelContentVisible && !!currentPluginLayout,
+    detachedPanelKeys: currentPluginLayout?.detachedPanelKeys,
+    pluginHost: currentPluginLayout?.pluginHost,
+    onPluginHostChange: handlePluginHostChange,
     onFocusAnnotation: handlePluginFocusAnnotation,
     onSeekFrame: handlePluginSeekFrame,
     onProposalCommitted: handlePluginProposalCommitted,
     onProposalConflict: handlePluginProposalConflict,
     onProposalReconcile: handlePluginProposalConflict,
   });
+  const availablePluginPanelKeys = useMemo(
+    () =>
+      stageKind !== "3d" && pluginBridge.panelsLoaded
+        ? pluginBridge.availablePanels.map(pluginPanelKey)
+        : [],
+    [stageKind, pluginBridge.panelsLoaded, pluginBridge.availablePanels],
+  );
 
   if (
     isProjectLoading ||
@@ -3479,6 +3499,8 @@ export function useWorkbenchShellModel({
     videoCommentAnchor,
     pluginBridge,
     onPluginPanelVisibilityChange: setPluginPanelContentVisible,
+    detachedPluginPanelKeys: currentPluginLayout?.detachedPanelKeys ?? [],
+    availablePluginPanelKeys,
   });
 
   return {

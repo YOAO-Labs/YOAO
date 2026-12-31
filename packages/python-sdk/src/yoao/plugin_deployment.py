@@ -364,6 +364,7 @@ class LocalPluginDeployment:
             manifest=config.manifest,
             resource=self._binding(config),
             update_job_id=receipt.get("update_job_id"),
+            panel_job_id=receipt.get("panel_job_id"),
         )
 
     @staticmethod
@@ -453,7 +454,11 @@ class LocalPluginDeployment:
             return result
 
     def prepare(
-        self, config: LocalPluginConfig, *, update_job_id: str | None = None
+        self,
+        config: LocalPluginConfig,
+        *,
+        update_job_id: str | None = None,
+        panel_job_id: str | None = None,
     ) -> PluginInstallationResponse:
         with self.store.locked(create=True):
             receipt = self.store.load()
@@ -469,10 +474,13 @@ class LocalPluginDeployment:
                 }
                 if update_job_id is not None:
                     receipt["update_job_id"] = update_job_id
+                if panel_job_id is not None:
+                    receipt["panel_job_id"] = panel_job_id
                 self.store.save(receipt)
             elif (
                 receipt.get("api_origin") != self.api_origin
                 or receipt.get("update_job_id") != update_job_id
+                or receipt.get("panel_job_id") != panel_job_id
                 or LocalPluginConfig.model_validate(receipt.get("config")).model_dump(
                     mode="json"
                 )

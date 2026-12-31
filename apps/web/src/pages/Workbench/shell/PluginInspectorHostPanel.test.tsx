@@ -1,16 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { PluginUiPanelDiscoveryOut, PluginUiViewV1 } from "../../../api/pluginUi";
+import type { PluginUiPanelDiscoveryItem, PluginUiViewV1 } from "../../../api/pluginUi";
 import { WorkbenchPanelVisibleContext } from "../layout/workbenchPanelRegistry";
 import type { WorkbenchPluginBridgeState } from "../state/useWorkbenchPluginBridge";
-import { PluginInspectorHostPanel } from "./PluginInspectorHostPanel";
+import { formatPluginPanelTabLabel, PluginInspectorHostPanel } from "./PluginInspectorHostPanel";
 
 function makePanel(
   installationId: string,
   panelId: string,
   displayName: string,
-  overrides: Partial<PluginUiPanelDiscoveryOut> = {},
-): PluginUiPanelDiscoveryOut {
+  overrides: Partial<PluginUiPanelDiscoveryItem> = {},
+): PluginUiPanelDiscoveryItem {
   return {
     installation_id: installationId,
     installation_revision: 1,
@@ -51,6 +52,18 @@ function makeBridge(
     panelsLoading: false,
     panelsLoaded: true,
     discoveryError: null,
+    hostCapabilities: {
+      sandbox_web_enabled: false,
+      sandbox_desktop_enabled: false,
+      bridge_version: "1.0",
+      capabilities: [
+        "summary.read",
+        "rpc.read_only",
+        "action.focus_annotation",
+        "action.seek_frame",
+        "action.invoke_rpc",
+      ],
+    },
     availablePanels: [panelA],
     hasAvailablePanels: true,
     selectedPanelKey: "inst-a:qc-panel",
@@ -58,7 +71,13 @@ function makeBridge(
     activePanelSupported: true,
     canPropose: false,
     sessionKey: "u1|p1|t1|annotate:image|inst-a|1|qc-panel",
+    sessionEpoch: 0,
     view: SAMPLE_VIEW,
+    sandboxScriptSource: null,
+    sandboxScriptLoading: false,
+    sandboxScriptError: null,
+    sandboxContextPayload: null,
+    sandboxActionTargets: [],
     loading: false,
     error: null,
     actionNotice: null,
@@ -68,7 +87,27 @@ function makeBridge(
     proposalError: null,
     proposalNotice: null,
     pendingProposal: null,
+    proposalBlocked: false,
     previewCandidates: [],
+    sharedContext: {
+      params: {
+        userId: "u1",
+        projectId: "p1",
+        taskId: "t1",
+        workspaceContext: "annotate:image",
+        panelVisible: true,
+        selectedAnnotationIds: [],
+        onFocusAnnotation: vi.fn(),
+        onSeekFrame: vi.fn(),
+      },
+      authSession: null,
+      discoveryScope: "u1|p1|annotate:image",
+      hostCapabilities: null,
+      panelsLoading: false,
+      discoveryError: null,
+      refreshDiscovery: vi.fn(),
+      arbiter: { slot: null, claim: vi.fn(), update: vi.fn(), beginNavigation: vi.fn() },
+    },
     selectPanel: vi.fn(),
     refreshDiscovery: vi.fn().mockResolvedValue(undefined),
     retryCurrentPanel: vi.fn(),
@@ -85,36 +124,63 @@ function makeBridge(
 }
 
 describe("PluginInspectorHostPanel", () => {
-  it("switches between two installations sharing the same panel_id with accessible label and hint", () => {
-    const panelA = makePanel("inst-a", "qc-panel", "质检实例 A");
-    const panelB = makePanel("inst-b", "qc-panel", "质检实例 B");
+  it("switches same-named installations from the title and focuses detached panels without reopening them", async () => {
+    const user = userEvent.setup();
+    const panelA = makePanel("inst-aaaa11", "qc-panel", "质检插件");
+    const panelB = makePanel("inst-bbbb22", "qc-panel", "质检插件");
+    const panelC = makePanel("inst-cccc33", "p3", "插件 C", { title: "面板 C" });
+    const panelD = makePanel("inst-dddd44", "p4", "插件 D", { title: "面板 D" });
     const selectPanel = vi.fn();
+    const onFocusDetachedPanel = vi.fn();
     const bridge = makeBridge({
-      availablePanels: [panelA, panelB],
-      selectedPanelKey: "inst-a:qc-panel",
+      availablePanels: [panelA, panelB, panelC, panelD],
+      selectedPanelKey: "inst-aaaa11:qc-panel",
       activePanel: panelA,
       selectPanel,
     });
 
+    expect(formatPluginPanelTabLabel(panelA, [panelA, panelB])).toContain("inst-a");
+    expect(formatPluginPanelTabLabel(panelC, [panelA, panelC])).toBe("面板 C");
+
     render(
       <WorkbenchPanelVisibleContext.Provider value={true}>
-        <PluginInspectorHostPanel bridge={bridge} />
+        <PluginInspectorHostPanel
+          bridge={bridge}
+          detachedPanelKeys={["inst-dddd44:p4"]}
+          onFocusDetachedPanel={onFocusDetachedPanel}
+        />
       </WorkbenchPanelVisibleContext.Provider>,
     );
 
-    const selector = screen.getByLabelText("当前面板") as HTMLSelectElement;
-    expect(selector.value).toBe("inst-a:qc-panel");
-    expect(selector.getAttribute("aria-describedby")).toBeTruthy();
-    expect(selector.options).toHaveLength(2);
+    const title = screen.getByRole("button", {
+      name: /属性质检 · 质检插件 \(inst-a\).*切换插件面板/,
+    });
+    title.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitemradio", { checked: true })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitemradio", { name: /inst-b/ })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(selectPanel).toHaveBeenCalledWith("inst-bbbb22:qc-panel");
+    expect(title).toHaveFocus();
 
-    fireEvent.change(selector, { target: { value: "inst-b:qc-panel" } });
-    expect(selectPanel).toHaveBeenCalledWith("inst-b:qc-panel");
+    await user.click(title);
+    await user.click(screen.getByRole("menuitem", { name: /面板 D.*已拆出/ }));
+    expect(onFocusDetachedPanel).toHaveBeenCalledWith("inst-dddd44:p4");
+    expect(selectPanel).toHaveBeenCalledOnce();
   });
 
-  it("disables only an unsupported renderer/protocol panel while allowing switching away", () => {
+  it("shows a single available panel directly without a redundant switcher", () => {
+    render(<PluginInspectorHostPanel bridge={makeBridge()} />);
+    expect(screen.getByText("属性质检")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /切换插件面板/ })).toBeNull();
+  });
+
+  it("disables only an unsupported renderer/protocol panel while allowing switching away", async () => {
+    const user = userEvent.setup();
     const unsupported = makePanel("inst-x", "future-panel", "未来插件", {
-      renderer: "webview" as unknown as "declarative",
-      view_protocol: "yoao-ui-view/v2" as unknown as "yoao-ui-view/v1",
+      renderer: "webview",
+      view_protocol: "yoao-ui-view/v2",
     });
     const supported = makePanel("inst-a", "qc-panel", "质检实例 A");
     const bridge = makeBridge({
@@ -132,9 +198,11 @@ describe("PluginInspectorHostPanel", () => {
     );
 
     expect(screen.getByTestId("plugin-panel-unsupported")).toHaveTextContent(
-      "当前客户端不支持此插件面板",
+      "当前客户端暂不支持或未启用此插件面板",
     );
-    expect(screen.getByTestId("plugin-panel-selector")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /切换插件面板/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: /质检实例 A/ }));
+    expect(bridge.selectPanel).toHaveBeenCalledWith("inst-a:qc-panel");
   });
 
   it("refreshes discovery on stale revision instead of retrying stale RPC or resubmitting forms", () => {

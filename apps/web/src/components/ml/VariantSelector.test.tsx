@@ -82,7 +82,7 @@ describe("VariantSelector", () => {
         schema={{
           type: "object",
           properties: {
-            model_variant: {
+            encoder_profile: {
               type: "string",
               enum: ["sam3.1"],
               default: "sam3.1",
@@ -95,7 +95,7 @@ describe("VariantSelector", () => {
       />,
     );
 
-    const select = screen.getByTestId("ai-variant-model_variant") as HTMLSelectElement;
+    const select = screen.getByTestId("ai-variant-encoder_profile") as HTMLSelectElement;
     expect(select.value).toBe("sam3.1");
   });
 

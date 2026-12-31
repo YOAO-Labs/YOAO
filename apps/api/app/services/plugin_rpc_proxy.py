@@ -29,6 +29,8 @@ from yoao.contracts.inference.plugin import (
 )
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
+    PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+    PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
     PLUGIN_UI_VIEW_PROTOCOL,
     PluginUiContext,
     PluginUiManifestV1,
@@ -53,12 +55,24 @@ from app.db.models.task import Task
 from app.deps import assert_request_scopes
 from app.middleware.request_id import request_id_var
 from app.schemas.plugin_ui import (
+    PluginUiActionTargetOut,
+    PluginUiHostCapabilitiesOut,
     PluginUiMethodSummaryOut,
     PluginUiPanelDiscoveryOut,
     PluginUiPanelsResponse,
     PluginUiRpcInvokeRequest,
     PluginUiRpcInvokeResponse,
     PluginUiRpcTimingOut,
+    PluginUiSandboxMetaOut,
+    PluginUiSandboxSummaryFieldsOut,
+    PluginUiSummaryItemOut,
+    PluginUiTaskSummaryPayloadOut,
+    PluginUiTaskSummaryRequest,
+    PluginUiTaskSummaryResponse,
+)
+from app.services.workbench_plugin_service import (
+    WorkbenchPluginStore,
+    require_trusted_workbench_manifest,
 )
 from app.services.assets_media_summary import AssetsTaskMediaSummaryReader
 from app.services.audit import AuditAction, audit_origin_from_request
@@ -74,11 +88,15 @@ from app.services.inference_topology_data import (
     PLUGIN_RPC_ROUTE,
     InferenceTopologyData,
 )
+from app.services.managed_plugin_panels import (
+    has_managed_panels,
+    require_managed_panels,
+)
 from app.services.ml_backend import MLBackendService
 from app.services.plugin_annotation_schema import plugin_label_schema
 from app.services.task_access import assert_task_visible
 
-_RPC_ACCESS_COLUMNS = """
+_TASK_ACCESS_COLUMNS = """
       af.actor_id AS actor_id,
       af.platform_role AS platform_role,
       af.is_active AS actor_is_active,
@@ -98,18 +116,21 @@ _RPC_ACCESS_COLUMNS = """
       t.reviewer_id AS task_reviewer_id,
       t.batch_id AS task_batch_id,
       b.status AS batch_status,
-      b.annotator_id AS batch_annotator_id,
-      route.*
+      b.annotator_id AS batch_annotator_id
 """
-_RPC_ACCESS_FROM = f"""
-    FROM {PLUGIN_RPC_ROUTE} AS route
-    LEFT JOIN yoao_identity_v1.read_actor_facts(CAST(:actor_id AS uuid)) af ON TRUE
+_RPC_ACCESS_COLUMNS = f"{_TASK_ACCESS_COLUMNS}, route.*"
+_TASK_ACCESS_JOINS = """
     LEFT JOIN public.projects p ON p.id = CAST(:project_id AS uuid)
     LEFT JOIN public.project_members pm
       ON pm.project_id = p.id AND pm.user_id = CAST(:actor_id AS uuid)
     LEFT JOIN public.tasks t
       ON t.id = CAST(:task_id AS uuid) AND t.project_id = p.id
     LEFT JOIN yoao_labeling_v1.batch_rows b ON b.id = t.batch_id
+"""
+_RPC_ACCESS_FROM = f"""
+    FROM {PLUGIN_RPC_ROUTE} AS route
+    LEFT JOIN yoao_identity_v1.read_actor_facts(CAST(:actor_id AS uuid)) af ON TRUE
+    {_TASK_ACCESS_JOINS}
 """
 _RPC_VIDEO_SCOPE_FROM = """
     LEFT JOIN yoao_labeling_v1.video_segment_rows segment
@@ -123,14 +144,17 @@ _RPC_ANNOTATION_SCOPE = """
     AND a.was_cancelled IS FALSE
     AND (CAST(:video_segment_id AS uuid) IS NULL OR a.video_segment_id = CAST(:video_segment_id AS uuid))
 """
-_RPC_PRE_COLUMNS = """
-      p.tool_bindings AS project_tool_bindings,
+_VIDEO_COLUMNS = """
       segment.start_frame AS segment_start_frame,
       segment.end_frame AS segment_end_frame,
       CASE WHEN :include_video_summary AND t.file_type = 'video'
                      AND t.dataset_item_id IS NOT NULL
            THEN yoao_assets_v1.read_media_summaries(ARRAY[t.dataset_item_id])
-      END AS video_summary,
+      END AS video_summary
+"""
+_RPC_PRE_COLUMNS = f"""
+      p.tool_bindings AS project_tool_bindings,
+      {_VIDEO_COLUMNS},
       CASE WHEN af.is_active IS TRUE
                 AND t.id IS NOT NULL
                 AND route.pool_enabled IS TRUE
@@ -199,36 +223,13 @@ class _RpcRequestSnapshot:
     video_summary: dict[str, Any] | None
 
 
-async def _read_live_rpc_access_and_context(
+async def _authorized_task(
     db: AsyncSession,
+    row: Mapping[str, Any],
     *,
     actor_id: uuid.UUID,
     project_id: uuid.UUID,
-    installation_id: uuid.UUID,
-    payload: PluginUiRpcInvokeRequest,
-    request_id: uuid.UUID | None = None,
-) -> _RpcRequestSnapshot:
-    pre_dispatch = request_id is not None
-    sql = _COMBINED_RPC_PRE_SQL if pre_dispatch else _COMBINED_RPC_POST_SQL
-    params: dict[str, Any] = {
-        "actor_id": actor_id,
-        "project_id": project_id,
-        "task_id": payload.task_id,
-        "installation_id": installation_id,
-    }
-    if pre_dispatch:
-        params.update(
-            video_segment_id=payload.video_segment_id,
-            request_id=request_id,
-            include_video_summary=payload.frame_index is not None
-            and not settings.assets_media_url,
-            has_selection=bool(payload.selected_annotation_ids),
-            selected_annotation_ids=payload.selected_annotation_ids,
-        )
-    if db.autoflush:
-        await db.flush()
-    result = await db.execute(sql, params)
-    row = result.mappings().one()
+) -> tuple[SimpleNamespace, ProjectAccess, SimpleNamespace]:
     if row["actor_id"] != actor_id or row["actor_is_active"] is not True:
         raise HTTPException(
             status_code=401,
@@ -284,6 +285,42 @@ async def _read_live_rpc_access_and_context(
         batch_facts=(row["batch_status"], row["batch_annotator_id"]),
     )
 
+    return project, access, task
+
+
+async def _read_live_rpc_access_and_context(
+    db: AsyncSession,
+    *,
+    actor_id: uuid.UUID,
+    project_id: uuid.UUID,
+    installation_id: uuid.UUID,
+    payload: PluginUiRpcInvokeRequest,
+    request_id: uuid.UUID | None = None,
+) -> _RpcRequestSnapshot:
+    pre_dispatch = request_id is not None
+    sql = _COMBINED_RPC_PRE_SQL if pre_dispatch else _COMBINED_RPC_POST_SQL
+    params: dict[str, Any] = {
+        "actor_id": actor_id,
+        "project_id": project_id,
+        "task_id": payload.task_id,
+        "installation_id": installation_id,
+    }
+    if pre_dispatch:
+        params.update(
+            video_segment_id=payload.video_segment_id,
+            request_id=request_id,
+            include_video_summary=payload.frame_index is not None
+            and not settings.assets_media_url,
+            has_selection=bool(payload.selected_annotation_ids),
+            selected_annotation_ids=payload.selected_annotation_ids,
+        )
+    if db.autoflush:
+        await db.flush()
+    result = await db.execute(sql, params)
+    row = result.mappings().one()
+    project, access, task = await _authorized_task(
+        db, row, actor_id=actor_id, project_id=project_id
+    )
     annotations = []
     annotation_count = 0
     endpoint_subject = None
@@ -361,6 +398,7 @@ class _RpcInstallationState:
     execution_mode: str
     ui: PluginUiManifestV1 | None
     enabled_for_project: bool
+    parsed: PluginInstallation | None = None
 
 
 @lru_cache(maxsize=64)
@@ -429,6 +467,7 @@ def _build_rpc_installation_state(
         ),
         ui=ui,
         enabled_for_project=enabled,
+        parsed=parsed,
     )
 
 
@@ -477,11 +516,45 @@ async def _load_authorized_installations_for_project(
     return result
 
 
+def _sandbox_meta_out(panel: PluginUiPanelV1) -> PluginUiSandboxMetaOut | None:
+    sb = panel.sandbox
+    if sb is None:
+        return None
+    return PluginUiSandboxMetaOut(
+        entry=sb.entry,
+        media_type=sb.media_type,
+        sha256=sb.sha256,
+        size_bytes=sb.size_bytes,
+        targets=list(sb.targets),
+        bridge_version=sb.bridge_version,
+        required_capabilities=list(sb.required_capabilities),
+        data_source=sb.data_source,
+        summary_fields=(
+            PluginUiSandboxSummaryFieldsOut(
+                fields=list(sb.summary_fields.fields),
+                attributes=list(sb.summary_fields.attributes),
+            )
+            if sb.summary_fields is not None
+            else None
+        ),
+        allowed_actions=list(sb.allowed_actions),
+    )
+
+
+def _current_host_capabilities() -> PluginUiHostCapabilitiesOut:
+    return PluginUiHostCapabilitiesOut(
+        sandbox_web_enabled=bool(settings.plugin_sandbox_web_enabled),
+        sandbox_desktop_enabled=bool(settings.plugin_sandbox_desktop_enabled),
+        bridge_version=PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+        capabilities=list(PLUGIN_UI_SANDBOX_BASE_CAPABILITIES),
+    )
+
+
 async def list_project_plugin_ui_panels(
     db: AsyncSession,
     project_id: uuid.UUID,
 ) -> PluginUiPanelsResponse:
-    """Return public panel declarations for authorized active installations in this project."""
+    """Return public panel declarations for authorized active inference and workbench installations."""
     installations = await _load_authorized_installations_for_project(db, project_id)
     panels_out: list[PluginUiPanelDiscoveryOut] = []
     for inst_id in sorted(installations, key=str):
@@ -491,6 +564,13 @@ async def list_project_plugin_ui_panels(
         ui = manifest.ui
         if ui is None:
             continue
+        if has_managed_panels(manifest):
+            try:
+                await require_managed_panels(db, inst)
+            except HTTPException as exc:
+                if exc.status_code not in (403, 409):
+                    raise
+                continue
         method_map = {m.name: m for m in ui.rpc_methods}
         for panel in ui.panels:
             ordered_method_names = [*panel.methods, *panel.proposal_methods]
@@ -510,6 +590,7 @@ async def list_project_plugin_ui_panels(
             ]
             panels_out.append(
                 PluginUiPanelDiscoveryOut(
+                    extension_point="inference",
                     installation_id=inst.installation_id,
                     installation_revision=inst.revision,
                     plugin_id=manifest.plugin_id,
@@ -527,9 +608,302 @@ async def list_project_plugin_ui_panels(
                     proposal_methods=list(panel.proposal_methods),
                     initial_method=panel.initial_method,
                     rpc_methods=panel_methods,
+                    sandbox=_sandbox_meta_out(panel),
                 )
             )
-    return PluginUiPanelsResponse(panels=panels_out)
+
+    for row in await WorkbenchPluginStore(db).list_project_plugins(project_id):
+        try:
+            wb_manifest = require_trusted_workbench_manifest(row)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 409):
+                raise
+            continue
+        wb_inst_id = uuid.UUID(str(row["installation_id"]))
+        wb_rev = int(row["revision"])
+        for panel in wb_manifest.ui.panels:
+            panels_out.append(
+                PluginUiPanelDiscoveryOut(
+                    extension_point="workbench",
+                    installation_id=wb_inst_id,
+                    installation_revision=wb_rev,
+                    plugin_id=wb_manifest.plugin_id,
+                    plugin_display_name=wb_manifest.display_name
+                    or wb_manifest.plugin_id,
+                    plugin_version=wb_manifest.version,
+                    icon_url=row.get("icon_url"),
+                    panel_id=panel.id,
+                    title=panel.title,
+                    description=panel.description,
+                    slot=panel.slot,
+                    renderer=panel.renderer,
+                    view_protocol=None,
+                    contexts=list(panel.contexts),
+                    methods=[],
+                    proposal_methods=[],
+                    initial_method=None,
+                    rpc_methods=[],
+                    sandbox=_sandbox_meta_out(panel),
+                )
+            )
+
+    return PluginUiPanelsResponse(
+        panels=panels_out,
+        host_capabilities=_current_host_capabilities(),
+    )
+
+
+_SUMMARY_SCOPE = f"""
+    {_RPC_ANNOTATION_SCOPE}
+    AND (NOT :has_selection OR a.id = ANY(CAST(:selected_annotation_ids AS uuid[])))
+"""
+_WORKBENCH_SUMMARY_SQL = text(
+    f"""
+    SELECT {_TASK_ACCESS_COLUMNS}, {_VIDEO_COLUMNS},
+      (SELECT count(*) FROM public.annotations a WHERE {_SUMMARY_SCOPE}) AS annotation_count,
+      COALESCE(
+          (
+              SELECT json_agg(annotation ORDER BY annotation.created_at, annotation.id)
+              FROM (
+                  SELECT a.id, a.class_name, a.annotation_type, a.geometry, a.track_id,
+                         a.is_locked, a.attributes, a.created_at
+                  FROM public.annotations a
+                  WHERE {_SUMMARY_SCOPE}
+                  ORDER BY a.created_at, a.id
+                  LIMIT 200
+              ) AS annotation
+          ), '[]'::json
+      ) AS annotations_json
+    FROM yoao_identity_v1.read_actor_facts(CAST(:actor_id AS uuid)) af
+    {_TASK_ACCESS_JOINS}
+    {_RPC_VIDEO_SCOPE_FROM}
+    """
+).execution_options(autoflush=False)
+
+
+async def read_project_plugin_task_summary(
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    installation_id: uuid.UUID,
+    payload: PluginUiTaskSummaryRequest,
+    request: Request,
+    actor_id: uuid.UUID,
+) -> PluginUiTaskSummaryResponse:
+    """Return an authorized field-intersected read-only task summary for pure-frontend workbench panels."""
+    assert_request_scopes(request, "tasks:read", "annotations:read")
+
+    store = WorkbenchPluginStore(db)
+    enabled_list = await store.list_project_plugins(project_id)
+    wb_record = next(
+        (
+            item
+            for item in enabled_list
+            if item.get("installation_id") == str(installation_id)
+        ),
+        None,
+    )
+    if wb_record is None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "plugin_not_enabled_for_project",
+                "message": "该纯前端插件未处于启用状态或未授权给当前项目。",
+            },
+        )
+    if int(wb_record["revision"]) != payload.installation_revision:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "installation_revision_mismatch",
+                "message": "插件安装修订已更新，请刷新面板。",
+            },
+        )
+    wb_manifest = require_trusted_workbench_manifest(wb_record)
+    panel = next((p for p in wb_manifest.ui.panels if p.id == payload.panel_id), None)
+    if panel is None or panel.sandbox is None or panel.sandbox.summary_fields is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Declared pure-frontend task_summary panel not found",
+        )
+
+    if db.autoflush:
+        await db.flush()
+    row = (
+        (
+            await db.execute(
+                _WORKBENCH_SUMMARY_SQL,
+                {
+                    "actor_id": actor_id,
+                    "project_id": project_id,
+                    "task_id": payload.task_id,
+                    "video_segment_id": payload.video_segment_id,
+                    "include_video_summary": payload.frame_index is not None
+                    and not settings.assets_media_url,
+                    "has_selection": bool(payload.selected_annotation_ids),
+                    "selected_annotation_ids": list(payload.selected_annotation_ids),
+                },
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    _, access, task_ns = await _authorized_task(
+        db, row, actor_id=actor_id, project_id=project_id
+    )
+    actor_ns = SimpleNamespace(id=actor_id, role=access.platform_role)
+
+    context = _derive_task_context(task_ns)
+    if context not in panel.contexts:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Panel {panel.id!r} is not enabled for context {context!r}",
+        )
+
+    await _validate_snapshot_video(
+        db,
+        task_ns,
+        payload,
+        (row["segment_start_frame"], row["segment_end_frame"])
+        if row["segment_start_frame"] is not None
+        else None,
+        row["video_summary"],
+    )
+    approved_fields = set(panel.sandbox.summary_fields.fields)
+    approved_attrs = list(panel.sandbox.summary_fields.attributes)
+    allowed_actions = set(panel.sandbox.allowed_actions)
+    raw_annotations = list(row["annotations_json"] or [])
+    total_count = int(row["annotation_count"] or 0)
+    truncated = total_count > len(raw_annotations)
+
+    items: list[PluginUiSummaryItemOut] = []
+    action_targets: list[PluginUiActionTargetOut] = []
+    byte_budget = PLUGIN_UI_MAX_PAYLOAD_BYTES - 8192
+    used_bytes = 0
+
+    generation = uuid.uuid4().hex
+    for idx, ann in enumerate(raw_annotations):
+        ref = f"act_{generation}_{idx}"
+        frame_idx = _annotation_frame_index_from_geom(ann.get("geometry"))
+        raw_attrs = (
+            ann.get("attributes") if isinstance(ann.get("attributes"), Mapping) else {}
+        )
+        filtered_attrs = {
+            attr_name: raw_attrs[attr_name]
+            for attr_name in approved_attrs
+            if attr_name in raw_attrs
+        }
+        item = PluginUiSummaryItemOut(
+            action_ref=ref,
+            label=str(ann["class_name"])
+            if "label" in approved_fields and ann.get("class_name") is not None
+            else None,
+            type=str(ann["annotation_type"])
+            if "type" in approved_fields and ann.get("annotation_type") is not None
+            else None,
+            frame_index=frame_idx if "frame_index" in approved_fields else None,
+            track_id=str(ann["track_id"])
+            if "track_id" in approved_fields and ann.get("track_id") is not None
+            else None,
+            is_locked=bool(ann["is_locked"])
+            if "is_locked" in approved_fields and ann.get("is_locked") is not None
+            else None,
+            attributes=filtered_attrs,
+        )
+        target = None
+        if "focus_annotation" in allowed_actions:
+            target = PluginUiActionTargetOut(
+                ref=ref,
+                kind="focus_annotation",
+                annotation_id=str(ann["id"]),
+                frame_index=frame_idx,
+                label_hint=item.label,
+            )
+        elif (
+            "seek_frame" in allowed_actions
+            and task_ns.file_type == "video"
+            and frame_idx is not None
+        ):
+            target = PluginUiActionTargetOut(
+                ref=ref,
+                kind="seek_frame",
+                frame_index=frame_idx,
+                label_hint=f"第 {frame_idx} 帧",
+            )
+        encoded_len = len(item.model_dump_json(exclude_none=True).encode()) + 1
+        if target is not None:
+            encoded_len += len(target.model_dump_json(exclude_none=True).encode()) + 1
+        if used_bytes + encoded_len > byte_budget:
+            truncated = True
+            break
+        used_bytes += encoded_len
+        items.append(item)
+        if target is not None:
+            action_targets.append(target)
+
+    mode = "review" if context.startswith("review:") else "annotate"
+    summary_payload = PluginUiTaskSummaryPayloadOut(
+        context=context,
+        mode=mode,
+        task_file_type="video" if task_ns.file_type == "video" else "image",
+        frame_index=payload.frame_index,
+        items=items,
+        truncated=truncated,
+        total_count=total_count,
+        returned_count=len(items),
+        approved_fields=sorted(approved_fields),
+        approved_attributes=approved_attrs,
+    )
+
+    from app.services.audit import AuditService
+
+    await AuditService.log(
+        db,
+        actor=actor_ns,
+        action=AuditAction.PLUGIN_UI_SUMMARY_READ,
+        target_type="workbench_plugin_installation",
+        target_id=str(installation_id),
+        detail={
+            "project_id": str(project_id),
+            "task_id": str(payload.task_id),
+            "installation_revision": payload.installation_revision,
+            "panel_id": payload.panel_id,
+            "returned_count": len(items),
+            "total_count": total_count,
+            "truncated": truncated,
+        },
+        request=request,
+    )
+    return PluginUiTaskSummaryResponse(
+        installation_id=installation_id,
+        installation_revision=payload.installation_revision,
+        panel_id=payload.panel_id,
+        context=context,
+        summary=summary_payload,
+        action_targets=action_targets,
+    )
+
+
+async def _validate_snapshot_video(
+    db: AsyncSession,
+    task: SimpleNamespace,
+    payload: PluginUiRpcInvokeRequest | PluginUiTaskSummaryRequest,
+    segment_bounds: tuple[int, int] | None,
+    video_summary: dict[str, Any] | None,
+) -> None:
+    if task.file_type == "video":
+        if payload.video_segment_id is not None:
+            _assert_video_segment(segment_bounds, payload.frame_index)
+        await _validate_video_frame_index(
+            db, task.dataset_item_id, payload.frame_index, video_summary=video_summary
+        )
+    elif payload.video_segment_id is not None or payload.frame_index is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="video_segment_id and frame_index are only valid for video tasks",
+        )
 
 
 async def _validate_video_scope(
@@ -789,6 +1163,10 @@ async def invoke_project_plugin_ui_rpc(
             status_code=403,
             detail=f"Panel {panel.id!r} is not permitted in context {context!r}",
         )
+    if panel.sandbox is not None:
+        if inst.parsed is None:
+            raise HTTPException(403, detail="Invalid managed installation")
+        await require_managed_panels(db, inst.parsed)
     method_spec: PluginUiRpcMethodV1 | None = next(
         (item for item in inst.ui.rpc_methods if item.name == clean_method),
         None,
@@ -814,20 +1192,9 @@ async def invoke_project_plugin_ui_rpc(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if task.file_type == "video":
-        if payload.video_segment_id is not None:
-            _assert_video_segment(pre.segment_bounds, payload.frame_index)
-        await _validate_video_frame_index(
-            db,
-            task.dataset_item_id,
-            payload.frame_index,
-            video_summary=pre.video_summary,
-        )
-    elif payload.video_segment_id is not None or payload.frame_index is not None:
-        raise HTTPException(
-            status_code=422,
-            detail="video_segment_id and frame_index are only valid for video tasks",
-        )
+    await _validate_snapshot_video(
+        db, task, payload, pre.segment_bounds, pre.video_summary
+    )
     envelope = _build_authorized_task_envelope(
         pre,
         panel_id=panel.id,
@@ -950,6 +1317,13 @@ async def invoke_project_plugin_ui_rpc(
             detail="Plugin installation authorization revoked in flight",
         )
 
+    if panel.sandbox is not None:
+        if (
+            post_inst.parsed is None
+            or post_inst.parsed.manifest != inst.parsed.manifest
+        ):
+            raise HTTPException(409, detail="Managed installation changed in flight")
+        await require_managed_panels(db, post_inst.parsed)
     method_schemas = {m.name: m.input_schema for m in inst.ui.rpc_methods}
     try:
         validated_view = validate_ui_view_against_panel(

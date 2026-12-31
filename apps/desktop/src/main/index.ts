@@ -30,7 +30,11 @@ import {
 import { setupRustfs } from "./rustfsSetup.js";
 import { resolveDesktopLayout } from "./updaterLifecycle.js";
 import { FolderGrantBridge } from "./folderGrants.js";
-import { buildLocalWindowSecurityHeaders, GpuProfileStore } from "./graphicsPolicy.js";
+import {
+  buildLocalWindowSecurityHeaders,
+  GpuProfileStore,
+  isPluginSandboxUrl,
+} from "./graphicsPolicy.js";
 import { HostRuntimeController } from "./hostBridge.js";
 import { DesktopLifecycleController } from "./lifecycle.js";
 import { buildDesktopMenuTemplate } from "./menu.js";
@@ -141,6 +145,9 @@ function assertAuthorizedIpc(
   authorizedOrigin: string,
   allowSplash = false,
 ): void {
+  if (event.senderFrame && event.senderFrame !== event.sender.mainFrame) {
+    throw new Error("Unauthorized IPC from subframe");
+  }
   const senderUrl = event.senderFrame?.url ?? "";
   if (allowSplash && senderUrl.startsWith("data:text/html;")) {
     return;
@@ -492,6 +499,15 @@ async function runDesktopMain(): Promise<void> {
       if (isSafeExternalUrl(targetUrl)) {
         void shell.openExternal(targetUrl);
       }
+    }
+  });
+
+  mainWindow.webContents.on("will-frame-navigate", (event) => {
+    if (event.isMainFrame) {
+      return;
+    }
+    if (!isPluginSandboxUrl(event.url, authorizedOrigin)) {
+      event.preventDefault();
     }
   });
 

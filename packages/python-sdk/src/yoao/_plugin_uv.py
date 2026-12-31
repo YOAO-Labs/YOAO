@@ -450,6 +450,7 @@ def spawn_uv_plugin_process(
     plugin_id: str | None = None,
     plugin_version: str | None = None,
     manifest: PluginManifest | None = None,
+    source_tree_sha256: str | None = None,
     popen_fn: Any = subprocess.Popen,
 ) -> tuple[PluginProcessLaunchReceipt, str | None]:
     _check_non_root_runtime()
@@ -587,6 +588,7 @@ def spawn_uv_plugin_process(
         entrypoint=list(entrypoint),
         lockfile_sha256=lockfile_sha256,
         entrypoint_sha256=entrypoint_sha256,
+        source_tree_sha256=source_tree_sha256,
         resource=resource,
     )
     return receipt, read_host_boot_id()

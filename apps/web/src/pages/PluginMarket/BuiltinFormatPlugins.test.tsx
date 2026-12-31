@@ -18,6 +18,7 @@ import {
   type ManageablePluginInstanceOut,
   type PublicPluginCatalogStatusItem,
 } from "@/api/plugins";
+import { workbenchPluginsApi } from "@/api/workbenchPlugins";
 import { useAuthStore } from "@/stores/authStore";
 
 import { PluginMarketPage } from "./PluginMarketPage";
@@ -167,6 +168,7 @@ describe("PluginMarketPage built-in format exclusion and external format retenti
     vi.spyOn(authApi, "updatePreferences").mockResolvedValue({} as never);
     vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue(makeBuiltinCatalogStatuses());
     vi.spyOn(pluginsApi, "listCustomCatalog").mockResolvedValue([]);
+    vi.spyOn(workbenchPluginsApi, "listInstallations").mockResolvedValue({ installations: [] });
     vi.spyOn(pluginsApi, "getRemoteCatalog").mockResolvedValue({
       source_repo: "YOAO-Labs/YOAO-Plugins",
       ref: "main",

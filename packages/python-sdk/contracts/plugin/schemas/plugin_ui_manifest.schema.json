@@ -2,7 +2,7 @@
   "$defs": {
     "PluginUiPanelV1": {
       "additionalProperties": false,
-      "description": "Frozen declaration of one workbench inspector panel.",
+      "description": "Frozen declaration of one workbench inspector panel (declarative or sandboxed webview).",
       "properties": {
         "id": {
           "maxLength": 64,
@@ -36,16 +36,23 @@
           "type": "string"
         },
         "renderer": {
-          "const": "declarative",
           "default": "declarative",
+          "enum": ["declarative", "webview"],
           "title": "Renderer",
           "type": "string"
         },
         "view_protocol": {
-          "const": "yoao-ui-view/v1",
-          "default": "yoao-ui-view/v1",
-          "title": "View Protocol",
-          "type": "string"
+          "anyOf": [
+            {
+              "const": "yoao-ui-view/v1",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "View Protocol"
         },
         "contexts": {
           "items": {
@@ -62,7 +69,6 @@
             "type": "string"
           },
           "maxItems": 16,
-          "minItems": 1,
           "title": "Methods",
           "type": "array"
         },
@@ -75,14 +81,30 @@
           "type": "array"
         },
         "initial_method": {
-          "maxLength": 64,
-          "minLength": 1,
-          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
-          "title": "Initial Method",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Initial Method"
+        },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginUiSandboxSpecV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
-      "required": ["id", "title", "contexts", "methods", "initial_method"],
+      "required": ["id", "title", "contexts"],
       "title": "PluginUiPanelV1",
       "type": "object"
     },
@@ -154,6 +176,123 @@
       "required": ["name", "read_only"],
       "title": "PluginUiRpcMethodV1",
       "type": "object"
+    },
+    "PluginUiSandboxSpecV1": {
+      "additionalProperties": false,
+      "description": "Frozen specification for a prebuilt sandboxed webview panel worker.",
+      "properties": {
+        "entry": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Entry",
+          "type": "string"
+        },
+        "media_type": {
+          "default": "application/javascript",
+          "enum": ["application/javascript", "text/javascript"],
+          "title": "Media Type",
+          "type": "string"
+        },
+        "sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "maximum": 131072,
+          "minimum": 1,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "targets": {
+          "items": {
+            "enum": ["web", "desktop"],
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
+        },
+        "bridge_version": {
+          "default": "1.0",
+          "maxLength": 16,
+          "minLength": 3,
+          "title": "Bridge Version",
+          "type": "string"
+        },
+        "required_capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Required Capabilities",
+          "type": "array"
+        },
+        "data_source": {
+          "enum": ["task_summary", "backend_rpc"],
+          "title": "Data Source",
+          "type": "string"
+        },
+        "summary_fields": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginUiSummaryFieldsV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "allowed_actions": {
+          "items": {
+            "enum": ["focus_annotation", "seek_frame", "invoke_rpc"],
+            "type": "string"
+          },
+          "maxItems": 3,
+          "title": "Allowed Actions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "entry",
+        "sha256",
+        "size_bytes",
+        "targets",
+        "required_capabilities",
+        "data_source"
+      ],
+      "title": "PluginUiSandboxSpecV1",
+      "type": "object"
+    },
+    "PluginUiSummaryFieldsV1": {
+      "additionalProperties": false,
+      "description": "Explicit whitelist of authorized task summary fields for pure-frontend panels.",
+      "properties": {
+        "fields": {
+          "items": {
+            "enum": ["label", "type", "frame_index", "track_id", "is_locked"],
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Fields",
+          "type": "array"
+        },
+        "attributes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Attributes",
+          "type": "array"
+        }
+      },
+      "title": "PluginUiSummaryFieldsV1",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -173,12 +312,11 @@
         "$ref": "#/$defs/PluginUiRpcMethodV1"
       },
       "maxItems": 16,
-      "minItems": 1,
       "title": "Rpc Methods",
       "type": "array"
     }
   },
-  "required": ["panels", "rpc_methods"],
+  "required": ["panels"],
   "title": "PluginUiManifestV1",
   "type": "object"
 }

@@ -5,11 +5,8 @@ import type {
   InferenceUiModePromptFamily,
   InferenceUiModeV1,
 } from "@/api/ml-backends";
-import {
-  isVariantField,
-  type JsonSchemaField,
-  type JsonSchemaObject,
-} from "../components/SchemaForm";
+import { isVariantField } from "@/api/inferenceVariants";
+import { type JsonSchemaField, type JsonSchemaObject } from "../components/SchemaForm";
 import { toolUnitForTool } from "../stage/tools/toolUnits";
 import type { StageKind } from "../stages/types";
 import {

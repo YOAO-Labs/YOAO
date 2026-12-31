@@ -11,7 +11,7 @@ import {
 } from "@/api/tasks";
 import type { AnnotationResponse } from "@/types";
 import { useMLBackends } from "@/hooks/useMLBackends";
-import { isVariantField } from "../components/SchemaForm";
+import { inferenceControls, isVariantField, selectVariants } from "@/api/inferenceVariants";
 
 const ALLOWED_ATTR_TYPES = ["text", "number", "boolean", "select", "multiselect", "range"];
 
@@ -73,10 +73,11 @@ export function useSecondaryCapabilities(projectId: string | undefined): {
         if (!isCropRunnable(m)) continue;
         const writeTarget = deriveWriteTarget(m);
         if (!writeTarget) continue;
+        const { groups, schema } = inferenceControls(m.params, m.supported_variants);
         out.push({
           backendId: backend.id,
           backendName: backend.name,
-          model: m,
+          model: { ...m, params: schema, supported_variants: groups },
           writeTarget,
           label: m.display_name || m.id,
         });
@@ -84,7 +85,7 @@ export function useSecondaryCapabilities(projectId: string | undefined): {
     });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backends, capabilityQueries.map((q) => q.data).join(",")]);
+  }, [backends, capabilityQueries.map((q) => q.dataUpdatedAt).join(",")]);
 
   return {
     capabilities,
@@ -116,17 +117,6 @@ export function missingAttributeFields(
   return out;
 }
 
-function mergeVariants(
-  defaults: Record<string, string> | null | undefined,
-  picked: Record<string, unknown> | undefined,
-): Record<string, string> {
-  const out: Record<string, string> = { ...(defaults ?? {}) };
-  for (const [k, v] of Object.entries(picked ?? {})) {
-    if (typeof v === "string") out[k] = v;
-  }
-  return out;
-}
-
 export function buildSecondaryInferencePayload(
   cap: SecondaryCapability,
   params?: Record<string, unknown>,
@@ -142,7 +132,13 @@ export function buildSecondaryInferencePayload(
     model_id: m.id,
     model_variants:
       cap.writeTarget === "geometry" || (m.supported_variants?.length ?? 0) > 0
-        ? mergeVariants(m.default_variants, variants)
+        ? selectVariants(
+            m.supported_variants,
+            m.variant_combinations,
+            m.default_variants,
+            variants,
+            m.params,
+          )
         : null,
     task: m.task ? normalizeTask(m.task) : null,
     write_keys: cap.writeTarget === "attributes" && attrKeys.length > 0 ? attrKeys : null,
