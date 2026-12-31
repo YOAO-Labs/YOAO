@@ -1,6 +1,6 @@
 # 插件体系减法与市场体验统一实施计划
 
-> Status: **done（已归档，2026-12-29）。全部 4 组 P0、10 组 P1（含 W2-D `P1-07` 与 `Plugin-SDK` `0.2.1` PyPI/npm 正式发版空缓存复验）、W2-K、W2-U、W1a（无 Docker 宿主与生产 Compose 50 图 >32 MiB 官方远端拉取 + 第三方 `bwrap` 隔离执行）、W1b（零部署 Runner 独立 Worker 解密重启回读）、W3a、W3b（官方训练器无 Docker 本机包与自托管受管容器镜像双路径）、W3 个人版本机交接（Linux x86_64 零 Docker 断网复验）、W4 双物理机（`172.26.1.17` ↔ `工作站2 172.26.1.23` RTX 3090）跨机 SSH 配对、训练回传、断线恢复与解绑清理以及 W5 团队/个人/开发者联合验收均已通过并收口。** 经确认：（1）真实第三方通知供应商（飞书 / 钉钉 / 企微）凭据外发投递不再作为验收门槛；（2）官方插件不发布公开预构建 OCI 镜像，由用户自行构建并托管到所选镜像位置。下游依赖计划 [1798084595_plugin-ui-and-extension-upgrade.md](../1798084595_plugin-ui-and-extension-upgrade.md) 的 PR-U5 准入门禁已放行。详见[执行台账](../evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3aw3bw4-双物理机补验与-plugin-sdk-021-发版记录)及文末 `## Outcome`。
+> Status: **done（已归档，2026-12-29）。全部 4 组 P0、10 组 P1（含 W2-D `P1-07` 与 `Plugin-SDK` `0.2.1` PyPI/npm 正式发版空缓存复验）、W2-K、W2-U、W1a（无 Docker 宿主与生产 Compose 50 图 >32 MiB 官方远端拉取 + 第三方 `bwrap` 隔离执行）、W1b（零部署 Runner 独立 Worker 解密重启回读）、W3a、W3b（官方训练器无 Docker 本机包与自托管受管容器镜像双路径）、W3 个人版本机交接（Linux x86_64 零 Docker 断网复验）、W4 双物理机（`172.26.1.17` ↔ `工作站2 172.26.1.23` RTX 3090）跨机 SSH 配对、训练回传、断线恢复与解绑清理以及 W5 团队/个人/开发者联合验收均已通过并收口。** 经确认：（1）真实第三方通知供应商（飞书 / 钉钉 / 企微）凭据外发投递不再作为验收门槛；（2）官方插件不发布公开预构建 OCI 镜像，由用户自行构建并托管到所选镜像位置。下游依赖计划 [1798084595_plugin-ui-and-extension-upgrade.md](1798084595_plugin-ui-and-extension-upgrade.md) 的 PR-U5 准入门禁已放行。详见[执行台账](../evidence/1797924354_plugin-simplification-and-marketplace-unification/plugin-opt-run-ledger.md#w3aw3bw4-双物理机补验与-plugin-sdk-021-发版记录)及文末 `## Outcome`。
 
 **团队部署不用配置插件密钥或白名单。个人用户不用安装 Docker、配置 SSH 或进入管理员设置。插件开发者不用编写 YOAO 鉴权代码。** 从项目发起操作，回到该项目，看到真实任务的结果才算成功。安装完成、卡片可用、探活成功或直接调用模型都不能证明项目可用。
 
@@ -174,6 +174,6 @@ flowchart TD
   - `deploy_inference_ssh` 预检前 `prepare-assets-command` 缺口已由 `1f38f01dd` 关闭；
   - 真实第三方通知供应商（飞书 / 钉钉 / 企微）凭据外发投递不再作为验收门槛（保留为可选演练）；
   - 官方插件确定不提供公开预构建 OCI 镜像，由用户自行构建并在平台选择自托管镜像位置。
-- Next-stage upgrade plan (unblocked): [1798084595_plugin-ui-and-extension-upgrade.md](../1798084595_plugin-ui-and-extension-upgrade.md)（本计划 W5 门禁已关闭，PR-U5 已放行）
+- Next-stage upgrade plan (unblocked): [1798084595_plugin-ui-and-extension-upgrade.md](1798084595_plugin-ui-and-extension-upgrade.md)（本计划 W5 门禁已关闭，PR-U5 已放行）
 - CHANGELOG: 用户可见变更已收录于 `CHANGELOG.md` 的 Unreleased 章节
 - Remaining work: None（本计划已归档；后续下游锁更新 PR 可在 `sdk-rollout.yml` `52476136967` 的 `Propose updates` 门禁批准后由自动流程打开，三端桌面实体物理休眠与打包继续由 [1797590641_yoao-personal-desktop.md](../1797590641_yoao-personal-desktop.md) D4b/D4c 独立跟踪）。
