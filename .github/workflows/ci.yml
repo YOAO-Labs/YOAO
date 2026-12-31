@@ -88,6 +88,8 @@ jobs:
             test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
           fi
           echo "receipt=$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Check published Python SDK version
+        run: python3 scripts/ci/sdk_version.py
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
