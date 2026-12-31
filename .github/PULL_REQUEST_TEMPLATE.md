@@ -7,7 +7,7 @@
 <!-- Issue / Bug ID / Plan 文件路径，例如：B-12、docs/plans/archive/2026-05-08-xxx.md -->
 <!-- SDK 跨仓联测（可选）：按 docs/ci/sdk-integration.md「SDK 联测快照」添加唯一的 yaml 围栏，填写 sdk-integration.id 和可选的 repositories。只填配套 PR 号，不填 SHA。 -->
 
-## 文档影响清单（CLAUDE.md §5）
+## 文档影响清单（AGENTS.md）
 
 - [ ] 不涉及文档（仅内部重构 / 测试 / CI）
 - [ ] 新增/修改 API → 已更新 `apps/api/openapi.snapshot.json`（并在 `YOAO-Labs/YOAO-Docs` 更新 `api/guides/`）
