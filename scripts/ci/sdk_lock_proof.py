@@ -64,8 +64,6 @@ def _ancestor(repo, ancestor, revision):
 
 
 def _verify_source_snapshot(repo, approved_sha, current, blob, consumer):
-    # The public locks suite rebuilds the catalog from the frozen checkout.
-    # Only the registered consumer may change the two source-derived digests.
     merged = consumer["merge_sha"]
     _ancestor(repo, approved_sha, merged)
     for sha in {consumer["head_sha"], merged} - {current}:
