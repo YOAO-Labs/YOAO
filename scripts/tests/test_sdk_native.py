@@ -480,12 +480,12 @@ def test_merged_lock_requires_premerge_approval_and_actual_destination_push(fact
         state="MERGED", mergedAt="2026-01-01T01:00:02Z", reviews=connection()
     )
     facts.workflow("YOAO", "ci.yml", ["Plan", "Verdict"])
-    assert native.verify_updates(facts.revisions) == []
+    assert native.verify_updates(facts.revisions)["YOAO"] == []
     require_review(facts)
     facts.pr.update(reviewDecision="APPROVED", reviews=connection(review()))
-    assert native.verify_updates(facts.revisions) == []
+    assert native.verify_updates(facts.revisions)["YOAO"] == []
     facts.run["head_sha"] = BASE
-    assert native.verify_updates(facts.revisions)
+    assert native.verify_updates(facts.revisions)["YOAO"]
     facts.pr["reviews"] = connection(review(index=3))
     with pytest.raises(ValueError, match="approval"):
         native.verify_updates(facts.revisions)

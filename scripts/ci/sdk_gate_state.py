@@ -1,6 +1,7 @@
 """GitHub I/O for the SDK gate. No candidate checkout, imports or shell evaluation."""
 
 import base64
+from dataclasses import dataclass
 import hmac
 import json
 import os
@@ -8,6 +9,7 @@ import re
 import subprocess
 
 from sdk_integration import BRANCHES, commit_sha, digest
+from sdk_native import PendingRun
 from sdk_registry import Missing, github
 
 ROOT = "YOAO-Labs/YOAO"
@@ -16,6 +18,32 @@ WORKFLOW = "sdk-integration.yml"
 REGRESSION = "sdk-regression.yml"
 MARKER = "<!-- sdk-gate:v1:"
 PR_INDEX = "<!-- sdk-gate:pr-index -->"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    failures: tuple[str, ...]
+    waiting: tuple[str, ...] = ()
+    running: tuple[str, ...] = ()
+
+    @classmethod
+    def from_native(cls, native):
+        failures, running = [], []
+        for repo, reasons in native.items():
+            for reason in reasons:
+                target = running if isinstance(reason, PendingRun) else failures
+                target.append(f"{repo}: {reason}")
+        return cls(tuple(failures), running=tuple(running))
+
+    @property
+    def status(self):
+        if self.failures:
+            return "failure"
+        return "in_progress" if self.waiting or self.running else "success"
+
+    @property
+    def blockers(self):
+        return self.failures + self.running + self.waiting
 
 
 def write(token, endpoint, payload, method="POST"):
