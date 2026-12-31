@@ -4,7 +4,6 @@
 # ///
 
 import argparse
-import ast
 from dataclasses import dataclass
 import hashlib
 import json
@@ -15,6 +14,7 @@ import subprocess
 import yaml
 
 from sdk_registry import github
+from sdk_version import VERSION_FILE, version_literal
 
 
 BRANCHES = {
@@ -192,24 +192,13 @@ def versions(revisions):
         )
 
     def python_version(repo, path):
-        tree = ast.parse(source(repo, path), filename=path)
-        assignments = [
-            node.value
-            for node in tree.body
-            if isinstance(node, ast.Assign)
-            and any(
-                isinstance(t, ast.Name) and t.id == "__version__" for t in node.targets
-            )
-        ]
-        if len(assignments) != 1 or not isinstance(assignments[0], ast.Constant):
-            raise ValueError(f"{repo}: expected one literal __version__")
-        return assignments[0].value
+        return version_literal(source(repo, path), path)
 
     js = json.loads(source("Plugin-SDK", "packages/js/package.json"))
     if js["name"] != "@yoao/plugin-sdk":
         raise ValueError("Unexpected Plugin-SDK npm package")
     packages = {
-        "yoao-sdk": python_version("YOAO", "packages/python-sdk/src/yoao/_version.py"),
+        "yoao-sdk": python_version("YOAO", VERSION_FILE),
         "yoao-plugin-sdk": python_version(
             "Plugin-SDK", "packages/python/src/yoao_plugin_sdk/_version.py"
         ),

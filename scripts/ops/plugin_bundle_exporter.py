@@ -65,6 +65,11 @@ from yoao._plugin_uv import (  # noqa: E402
     materialize_git_source_snapshot,
     materialize_local_source_snapshot,
 )
+from yoao._plugin_uv_source import (  # noqa: E402
+    PYPI_MIRROR_INDEX,
+    configured_pip_index,
+    wheel_download_urls,
+)
 from yoao.plugin_artifact_cache import (  # noqa: E402
     ArtifactAuthorizationError,
     ArtifactOfflineMissError,
@@ -388,6 +393,13 @@ def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
         pass
 
 
+class _CommandFailure(OfflineBundleError):
+    def __init__(self, label: str, code: int, output: str) -> None:
+        super().__init__(f"{label} 失败（exit={code}）：{output.strip()[-400:]}")
+        self.code = code
+        self.output = output
+
+
 def _run_cancellable_command(
     argv: Sequence[str],
     *,
@@ -431,8 +443,7 @@ def _run_cancellable_command(
             out_handle.seek(0)
             output = out_handle.read()
         if rc != 0:
-            tail = output.strip()[-400:]
-            raise OfflineBundleError(f"{failure_label} 失败（exit={rc}）：{tail}")
+            raise _CommandFailure(failure_label, rc, output)
         return output
     finally:
         log_tmp.unlink(missing_ok=True)
@@ -628,6 +639,14 @@ def _is_private_url(raw_url: str) -> bool:
     return addr.is_private or addr.is_loopback
 
 
+class _WheelDownloadError(OfflineBundleError):
+    """A transfer or digest failure, not a local write error or cancellation."""
+
+
+class _MissingWheelError(OfflineBundleError):
+    """No compatible, hash-pinned wheel was offered by the index."""
+
+
 def _stream_fetch_wheel_to_disk(
     source_url_or_path: str,
     dest_file: Path,
@@ -635,6 +654,7 @@ def _stream_fetch_wheel_to_disk(
     base_dir: Path,
     expected_sha256: str | None,
     cancel_check: Callable[[], bool],
+    timeout: float = 120.0,
 ) -> str:
     parsed = urlsplit(source_url_or_path)
     hasher = hashlib.sha256()
@@ -647,12 +667,12 @@ def _stream_fetch_wheel_to_disk(
                 )
             with httpx.Client(
                 follow_redirects=True,
-                timeout=120.0,
+                timeout=timeout,
                 trust_env=not _is_private_url(source_url_or_path),
             ) as client:
                 with client.stream("GET", source_url_or_path) as resp:
                     if resp.status_code != 200:
-                        raise OfflineBundleError(
+                        raise _WheelDownloadError(
                             f"下载离线 wheel 失败（HTTP {resp.status_code}）：{source_url_or_path}"
                         )
                     with open(dest_file, "wb", opener=bundle_file_opener) as dst:
@@ -695,7 +715,7 @@ def _stream_fetch_wheel_to_disk(
 
         actual_sha = hasher.hexdigest()
         if expected_sha256 and actual_sha != expected_sha256:
-            raise OfflineBundleError(
+            raise _WheelDownloadError(
                 f"下载的 wheel {dest_file.name} SHA-256 校验失败（实际 {actual_sha}）"
             )
         return actual_sha
@@ -706,7 +726,7 @@ def _stream_fetch_wheel_to_disk(
 
 def _build_requirements(
     package_dir: Path, lock: Mapping[str, Any]
-) -> list[tuple[str, ...]]:
+) -> tuple[Mapping[str, Any], list[tuple[str, ...]]]:
     def read_project_file(path: Path) -> dict[str, Any]:
         path = path.resolve()
         if not path.is_relative_to(package_dir):
@@ -725,7 +745,7 @@ def _build_requirements(
         else root.get("tool", {}).get("uv", {})
     )
     if settings.get("no-build-isolation"):
-        return []
+        return settings, []
     shared = {
         canonicalize_name(name)
         for name in settings.get("no-build-isolation-package", [])
@@ -757,7 +777,16 @@ def _build_requirements(
                 )
         if requirements:
             environments.add(tuple(sorted(requirements)))
-    return sorted(environments)
+    return settings, sorted(environments)
+
+
+_UV_INDEX_VARS = ("UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX")
+_MIRROR_FILES = PYPI_MIRROR_INDEX.removesuffix("simple") + "packages/"
+_INDEX_FAILURE = re.compile(
+    r"No solution found|Failed to (?:fetch|download)|error sending request|"
+    r"Hash mismatch|invalid (?:content-type|metadata)|HTTP (?:client|server) error",
+    re.IGNORECASE,
+)
 
 
 def _export_uv_wheelhouse(
@@ -782,8 +811,6 @@ def _export_uv_wheelhouse(
             "HTTPS_PROXY",
             "HTTP_PROXY",
             "NO_PROXY",
-            "UV_INDEX_URL",
-            "UV_DEFAULT_INDEX",
             "UV_CACHE_DIR",
         )
         if key in os.environ
@@ -793,7 +820,30 @@ def _export_uv_wheelhouse(
     plan["runtime_prerequisites"]["python_runtime"]["target_python_version"] = version
     arch = plan["target_arch"]
     machine = "x86_64" if arch == "amd64" else "aarch64"
-    strict = plan.get("offline_export_only", False)
+    lock = tomllib.loads((package_dir / "uv.lock").read_text(encoding="utf-8"))
+    settings, builds = _build_requirements(package_dir, lock)
+    pip_settings = settings.get("pip", {})
+    strict = (
+        plan.get("offline_export_only", False)
+        or settings.get("offline")
+        or settings.get("no-index")
+        or pip_settings.get("no-index")
+        or any(
+            os.getenv(key, "").strip().lower() in {"1", "true", "yes", "on"}
+            for key in ("UV_OFFLINE", "UV_NO_INDEX", "PIP_NO_INDEX")
+        )
+    )
+    explicit_index = (
+        any(os.getenv(key) for key in (*_UV_INDEX_VARS, "PIP_EXTRA_INDEX_URL"))
+        or any(
+            config.get(key)
+            for config in (settings, pip_settings)
+            for key in ("index-url", "extra-index-url", "default-index")
+        )
+        or any(not index.get("explicit") for index in settings.get("index", []))
+    )
+    index_url = None if strict or explicit_index else configured_pip_index()
+    auto_mirror = not strict and not explicit_index and index_url is None
     candidates = [
         package_dir / "wheels" / arch,
         package_dir / "wheels",
@@ -818,7 +868,9 @@ def _export_uv_wheelhouse(
     }
     specs: dict[str, BundleDiskFileSpec] = {}
 
-    def collect_wheel(package: Mapping[str, Any], *, build_dependency: bool) -> None:
+    def select_wheel(
+        package: Mapping[str, Any], *, build_dependency: bool
+    ) -> tuple[str, str, str]:
         choices: list[tuple[int, str, str, str]] = []
         archive = package.get("archive")
         wheels = (archive,) if archive else package.get("wheels", ())
@@ -857,10 +909,28 @@ def _export_uv_wheelhouse(
             if ranks:
                 choices.append((min(ranks), name, ref, digest))
         if not choices:
-            raise OfflineBundleError(
+            raise _MissingWheelError(
                 f"{package['name']}=={package.get('version')} 缺少带 SHA-256 的 linux/{arch} Python {version} 兼容 wheel"
             )
         _, name, ref, digest = min(choices)
+        return name, ref, digest
+
+    def read_wheels(report: Path) -> list[tuple[str, str, str]]:
+        doc = tomllib.loads(report.read_text(encoding="utf-8"))
+        return [
+            select_wheel(package, build_dependency=report != runtime)
+            for package in doc.get("packages", [])
+            if not package.get("marker") or Marker(package["marker"]).evaluate(markers)
+        ]
+
+    def collect_wheel(
+        name: str,
+        ref: str,
+        digest: str,
+        *,
+        mirror: bool,
+        build_dependency: bool = False,
+    ) -> None:
         if name in specs:
             if digest and digest != specs[name].expected_sha256:
                 raise OfflineBundleError(f"运行和构建依赖 wheel 摘要冲突：{name}")
@@ -877,13 +947,33 @@ def _export_uv_wheelhouse(
                 raise OfflineBundleError(
                     f"严格安全档禁止下载依赖，本地缺少 wheel：{name}"
                 )
-        digest = _stream_fetch_wheel_to_disk(
-            ref,
-            dest,
-            base_dir=directory,
-            expected_sha256=digest or None,
-            cancel_check=cancel_check,
-        )
+        urls = (ref,)
+        if mirror and urlsplit(ref).scheme == "https":
+            if build_dependency and ref.startswith(_MIRROR_FILES):
+                origin = "https://files.pythonhosted.org/packages/" + ref.removeprefix(
+                    _MIRROR_FILES
+                )
+                candidates = wheel_download_urls(origin)
+                if candidates[0] == ref:
+                    urls = candidates
+            else:
+                urls = wheel_download_urls(ref)
+        for url in urls:
+            if cancel_check():
+                raise BundleExportCancelledError("离线包导出已取消")
+            try:
+                digest = _stream_fetch_wheel_to_disk(
+                    url,
+                    dest,
+                    base_dir=directory,
+                    expected_sha256=digest or None,
+                    cancel_check=cancel_check,
+                    timeout=15.0 if url != urls[-1] else 120.0,
+                )
+                break
+            except (httpx.HTTPError, _WheelDownloadError):
+                if url == urls[-1]:
+                    raise
         specs[name] = BundleDiskFileSpec(
             bundle_path=f"wheels/{name}",
             source_path=dest,
@@ -918,45 +1008,70 @@ def _export_uv_wheelhouse(
         cancel_check=cancel_check,
         failure_label="从 uv.lock 导出锁定离线依赖清单",
     )
-    reports = [runtime]
-    lock = tomllib.loads((package_dir / "uv.lock").read_text(encoding="utf-8"))
-    for index, requirements in enumerate(_build_requirements(package_dir, lock)):
+    for wheel in read_wheels(runtime):
+        collect_wheel(*wheel, mirror=auto_mirror)
+
+    if builds and not strict:
+        env.update(
+            {key: os.environ[key] for key in _UV_INDEX_VARS if key in os.environ}
+        )
+        if index_url and (
+            os.getenv("YOAO_PIP_INDEX_URL") or os.getenv("PIP_INDEX_URL")
+        ):
+            env["UV_DEFAULT_INDEX"] = index_url
+    for index, requirements in enumerate(builds):
         build = work_dir / f"pylock.build-{index}.toml"
         req_file = work_dir / f"build-{index}.in"
         req_file.write_text("\n".join(requirements) + "\n", encoding="utf-8")
-        _run_cancellable_command(
-            [
-                "uv",
-                "pip",
-                "compile",
-                "--no-build",
-                "--python",
-                interpreter,
-                "--python-platform",
-                f"{machine}-unknown-linux-gnu",
-                "--format",
-                "pylock.toml",
-                *(["--offline", "--no-index"] if strict else []),
-                *links,
-                "-o",
-                str(build),
-                str(req_file),
-                "-q",
-            ],
-            cwd=package_dir,
-            env=env,
-            cancel_check=cancel_check,
-            failure_label="解析离线构建依赖 " + ", ".join(requirements),
-        )
-        reports.append(build)
-    for report in reports:
-        doc = tomllib.loads(report.read_text(encoding="utf-8"))
-        for package in doc.get("packages", []):
-            if package.get("marker") and not Marker(package["marker"]).evaluate(
-                markers
-            ):
-                continue
-            collect_wheel(package, build_dependency=report != runtime)
+        cmd = [
+            "uv",
+            "pip",
+            "compile",
+            "--no-build",
+            "--python",
+            interpreter,
+            "--python-platform",
+            f"{machine}-unknown-linux-gnu",
+            "--format",
+            "pylock.toml",
+            *(["--offline", "--no-index"] if strict else []),
+            *links,
+            "-o",
+            str(build),
+            str(req_file),
+            "-q",
+        ]
+        for mirror in (True, False) if auto_mirror else (False,):
+            try:
+                _run_cancellable_command(
+                    cmd,
+                    cwd=package_dir,
+                    env={
+                        **env,
+                        "UV_DEFAULT_INDEX": PYPI_MIRROR_INDEX,
+                        "UV_HTTP_RETRIES": "0",
+                        "UV_HTTP_TIMEOUT": "15",
+                    }
+                    if mirror
+                    else env,
+                    cancel_check=cancel_check,
+                    failure_label="解析离线构建依赖 " + ", ".join(requirements),
+                )
+                wheels = read_wheels(build)
+                break
+            except _CommandFailure as exc:
+                if (
+                    not mirror
+                    or exc.code not in (1, 2)
+                    or not _INDEX_FAILURE.search(exc.output)
+                ):
+                    raise
+            except _MissingWheelError:
+                if not mirror:
+                    raise
+                build.unlink()
+        for wheel in wheels:
+            collect_wheel(*wheel, mirror=mirror, build_dependency=True)
     return list(specs.values())
 
 

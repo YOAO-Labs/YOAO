@@ -3089,6 +3089,36 @@ class PluginDeployJobStore(PrivateJobStore):
                 raise DeployerTargetChanged()
             if not job.get("requires_inspection"):
                 return job
+            if (
+                job["action"] == "deploy_inference_ssh"
+                and job["payload"].get("runtime_mode") == "uv_venv"
+                and verified_clean
+                and result
+                and result.get("operation") == "recover"
+                and result.get("status") == "active"
+            ):
+                pending = job.get("result") or {}
+                source = result.get("source_kind")
+                if (
+                    result.get("verified") is not True
+                    or result.get("reconciled_job_id") != normalized
+                    or result.get("job_id") != normalized
+                    or not pending.get("installation_id")
+                    or result.get("installation_id") != pending["installation_id"]
+                    or source not in ("git_source", "local_source")
+                    or not result.get(source)
+                    or result[source] != job["payload"].get(source)
+                    or not re.fullmatch(
+                        r"[0-9a-f]{64}", str(result.get("source_tree_sha256"))
+                    )
+                    or (
+                        source == "local_source"
+                        and result["source_tree_sha256"]
+                        != result[source]["source_tree_sha256"]
+                    )
+                ):
+                    raise DeployerValidationError("源码安装对账结果与原作业或实例不符")
+                job.update(status="succeeded", phase="complete", error=None)
             if job["action"] == "update_inference_plugin":
                 pending = job.get("result") or {}
                 if result is not None and (

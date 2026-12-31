@@ -29,6 +29,7 @@ from sdk_integration import (
 )
 from sdk_native import assess
 from sdk_registry import Missing, github
+from sdk_version import SOURCE_DIRS
 
 FAILURES = (
     AttributeError,
@@ -56,7 +57,7 @@ def live(root, previous=None):
 
 def verify_public_sources(inputs, pins):
     for repo, package, tag, paths in (
-        ("YOAO", "yoao-sdk", "sdk-v", {"python-sdk": {"src", "contracts"}}),
+        ("YOAO", "yoao-sdk", "sdk-v", {"python-sdk": SOURCE_DIRS}),
         ("Plugin-SDK", "yoao-plugin-sdk", "v", {"python": {"src"}, "js": {"src"}}),
     ):
         version = inputs["versions"][package]

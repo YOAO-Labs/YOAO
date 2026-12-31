@@ -14,7 +14,12 @@ export type WeightSubmission =
   | { kind: "failed"; message: string };
 
 export function isWeightPlugin(catalogId: unknown) {
-  return catalogId === "rapidocr" || catalogId === "ultralytics-yolo" || catalogId === "yolo";
+  return (
+    catalogId === "rapidocr" ||
+    catalogId === "ultralytics-yolo" ||
+    catalogId === "yolo" ||
+    catalogId === "sam3"
+  );
 }
 
 export function installsWithoutWeights(job: PluginDeployJobOut) {
@@ -54,12 +59,17 @@ function sameFile(asset: Asset, file: Asset | undefined) {
   return file?.sha256 === asset.sha256 && file.size_bytes === asset.size_bytes;
 }
 
-function supportedGrant(weight: Weight) {
+function supportedGrant(pluginId: string, weight: Weight) {
   return (
     (weight.auth_scope === "public" && weight.license === "Apache-2.0") ||
     (weight.auth_scope === "license:agpl-3.0" &&
       weight.license === "AGPL-3.0-only" &&
-      !weight.redistributable)
+      !weight.redistributable) ||
+    (pluginId === "sam3" &&
+      weight.auth_scope === "gated:huggingface" &&
+      weight.license === "SAM License" &&
+      !weight.redistributable &&
+      ["models/sam3.pt", "models/sam3.1_multiplex.pt"].includes(weight.path))
   );
 }
 
@@ -92,7 +102,11 @@ export function reviewWeights(
         missingBytes += asset.size_bytes;
         missingCount++;
       }
-      if (!weight || !sameFile(asset, weight) || !supportedGrant(weight)) {
+      if (
+        !weight ||
+        !sameFile(asset, weight) ||
+        !supportedGrant(decision.descriptor.plugin_id, weight)
+      ) {
         blocked.push(asset.path);
         continue;
       }
@@ -106,6 +120,7 @@ export function reviewWeights(
     files: Array.from(files.values()),
     licenses: Array.from(licenses),
     terms: Array.from(terms),
+    localOnly: licenses.has("SAM License"),
     restricted,
     blocked,
     presentBytes,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import hashlib
 import io
@@ -163,9 +163,10 @@ def _build_pure_python_wheel(
 @contextmanager
 def _serve_pep503_wheel_index(
     *wheels: tuple[Path, str],
+    extra_files: dict[str, bytes] | None = None,
 ) -> Iterator[str]:
     pages = {}
-    payloads = {}
+    payloads = dict(extra_files or {})
     for wheel, digest in wheels:
         slug = wheel.name.split("-", 1)[0].replace("_", "-")
         pages[f"/simple/{slug}"] = (
@@ -2051,6 +2052,274 @@ def test_container_weight_cache_bundle_enforces_authorization(
     c2 = runner.artifact_cache.release_owner_refs(f"installation:{inst_b}")
     assert w_public_sha in c2.deleted_digests
     assert not runner.artifact_cache.blob_path(w_public_sha).exists()
+
+
+@pytest.fixture
+def public_wheel_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    if not shutil.which("uv"):
+        pytest.skip("uv CLI not installed in test environment")
+    for key in (
+        "YOAO_PIP_INDEX_URL",
+        "YOAO_AUTO_PIP_MIRROR",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_NO_INDEX",
+        "UV_INDEX_URL",
+        "UV_DEFAULT_INDEX",
+        "UV_INDEX",
+        "UV_EXTRA_INDEX_URL",
+        "UV_OFFLINE",
+        "UV_NO_INDEX",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    monkeypatch.setenv("UV_HTTP_RETRIES", "0")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    project = tmp_path / "plugin"
+    project.mkdir()
+    dep, sha = _build_pure_python_wheel(tmp_path)
+    gpu, gpu_sha = _build_pure_python_wheel(
+        tmp_path, dist_name="torchvision", version="0.2.1+cu128"
+    )
+    index = "https://download.pytorch.org/whl/cu128"
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "sample"\nversion = "1"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["offline-helper-dep", "torchvision"]\n'
+        '[tool.uv.sources]\ntorchvision = { index = "cuda" }\n'
+        f'[[tool.uv.index]]\nname = "cuda"\nurl = "{index}"\nexplicit = true\n'
+    )
+    (project / "uv.lock").write_text(
+        'version = 1\nrevision = 3\nrequires-python = ">=3.11"\n'
+        '[[package]]\nname = "sample"\nversion = "1"\nsource = { virtual = "." }\n'
+        'dependencies = [{ name = "offline-helper-dep" }, { name = "torchvision" }]\n'
+        '[package.metadata]\nrequires-dist = [{ name = "offline-helper-dep" }, '
+        f'{{ name = "torchvision", index = "{index}" }}]\n'
+        '[[package]]\nname = "offline-helper-dep"\nversion = "0.2.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ url = "https://files.pythonhosted.org/packages/{dep.name}", hash = "sha256:{sha}" }}]\n'
+        '[[package]]\nname = "torchvision"\nversion = "0.2.1+cu128"\n'
+        f'source = {{ registry = "{index}" }}\n'
+        'wheels = [{ url = "https://download-r2.pytorch.org/whl/cu128/'
+        f'{gpu.name.replace("+", "%2B")}", hash = "sha256:{gpu_sha}" }}]\n'
+    )
+    return project
+
+
+def _export_test_project(
+    project: Path, *, cancel_check: Callable[[], bool] = lambda: False
+) -> list[BundleDiskFileSpec]:
+    return plugin_bundle_exporter._export_uv_wheelhouse(
+        package_dir=project,
+        plan={
+            "python_requirement": ">=3.11",
+            "runtime_prerequisites": {"python_runtime": {}},
+            "target_arch": "amd64",
+            "selected_extras": [],
+            "plugin_license": "MIT",
+        },
+        dest_wheels_dir=project.parent / "bundle" / "wheels",
+        wheel_search_dirs=[],
+        cancel_check=cancel_check,
+    )
+
+
+def test_export_uses_verified_mirrors_and_original_wheel_on_hash_failure(
+    public_wheel_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = public_wheel_project
+    requests = []
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        requests.append(str(req.url))
+        if req.url.host == "mirrors.tuna.tsinghua.edu.cn":
+            return httpx.Response(200, content=b"corrupt")
+        wheel = project.parent / Path(req.url.path).name
+        return httpx.Response(200, content=wheel.read_bytes())
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        plugin_bundle_exporter.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    wheels = _export_test_project(project)
+    helper = "offline_helper_dep-0.2.1-py3-none-any.whl"
+    assert requests == [
+        f"https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/{helper}",
+        f"https://files.pythonhosted.org/packages/{helper}",
+        "https://mirror.nju.edu.cn/pytorch/whl/cu128/torchvision-0.2.1%2Bcu128-py3-none-any.whl",
+    ]
+    assert {w.source_path.read_bytes() for w in wheels} == {
+        w.read_bytes() for w in project.parent.glob("*.whl")
+    }
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_export_never_retries_cancellation_or_keeps_a_corrupt_wheel(
+    public_wheel_project: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    requests = []
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        requests.append(req.url.host)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("mirror unavailable")
+        return httpx.Response(200, content=b"corrupt")
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        plugin_bundle_exporter.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    error = BundleExportCancelledError if cancel else OfflineBundleError
+    with pytest.raises(error, match="取消" if cancel else "SHA-256"):
+        _export_test_project(
+            public_wheel_project, cancel_check=lambda: cancel and bool(requests)
+        )
+    assert requests == ["mirrors.tuna.tsinghua.edu.cn"] + (
+        [] if cancel else ["files.pythonhosted.org"]
+    )
+    assert not list((public_wheel_project.parent / "bundle/wheels").iterdir())
+
+
+@pytest.mark.parametrize("mode", ["missing", "corrupt", "disabled", "private", "uv"])
+def test_online_export_build_index_and_wheel_fallback(
+    public_wheel_project: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    project = public_wheel_project
+    mirror = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+    private = "https://private.invalid/simple"
+    official = "https://pypi.org/simple"
+    if mode in {"private", "uv"}:
+        monkeypatch.setenv(
+            "PIP_INDEX_URL" if mode == "private" else "UV_DEFAULT_INDEX", private
+        )
+    elif mode == "disabled":
+        monkeypatch.setenv("YOAO_AUTO_PIP_MIRROR", "0")
+
+    (project / "wheels").mkdir()
+    for wheel in project.parent.glob("*.whl"):
+        wheel.rename(project / "wheels" / wheel.name)
+    backend, digest = _build_pure_python_wheel(project.parent, dist_name="backend")
+    with (project / "pyproject.toml").open("a") as config:
+        config.write(
+            '[build-system]\nrequires = ["backend==0.2.1"]\nbuild-backend = "backend"\n'
+        )
+    lock = project / "uv.lock"
+    lock.write_text(lock.read_text().replace("virtual", "editable"))
+    indexes = []
+    downloads = []
+    run = plugin_bundle_exporter._run_cancellable_command
+
+    def resolve(argv, **kwargs):
+        if argv[1:3] != ["pip", "compile"]:
+            return run(argv, **kwargs)
+        env = kwargs["env"]
+        index = env.get("UV_DEFAULT_INDEX") or env.get("UV_INDEX") or official
+        indexes.append(index)
+        path = "missing" if mode == "missing" and index == mirror else "simple"
+        kwargs["env"] = {**env, "UV_DEFAULT_INDEX": f"{server}/{path}"}
+        kwargs["env"].pop("UV_INDEX", None)
+        result = run(argv, **kwargs)
+        report = Path(argv[argv.index("-o") + 1])
+        origin = (
+            "https://files.pythonhosted.org/"
+            if index == official
+            else index.removesuffix("simple")
+        )
+        report.write_text(
+            report.read_text().replace(f"{server}/files/", origin + "packages/")
+        )
+        return result
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        downloads.append(req.url.host)
+        if req.url.host == "mirrors.tuna.tsinghua.edu.cn":
+            return httpx.Response(200, content=b"corrupt")
+        return httpx.Response(200, content=backend.read_bytes())
+
+    real_client = httpx.Client
+    monkeypatch.setattr(plugin_bundle_exporter, "_run_cancellable_command", resolve)
+    monkeypatch.setattr(
+        plugin_bundle_exporter.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    with _serve_pep503_wheel_index((backend, digest)) as server:
+        wheels = _export_test_project(project)
+    assert {w.source_path.name: w.expected_sha256 for w in wheels}[
+        backend.name
+    ] == digest
+    assert (
+        indexes
+        == {
+            "missing": [mirror, official],
+            "corrupt": [mirror],
+            "disabled": [official],
+            "private": [private],
+            "uv": [private],
+        }[mode]
+    )
+    if mode in {"private", "uv"}:
+        assert downloads == ["private.invalid"]
+    elif mode == "corrupt":
+        assert downloads == ["mirrors.tuna.tsinghua.edu.cn", "files.pythonhosted.org"]
+    else:
+        assert downloads == ["files.pythonhosted.org"]
+
+
+@pytest.mark.parametrize("bad_mirror", [False, True])
+def test_online_manual_command_uses_uv_cache_and_preserves_lock(
+    public_wheel_project: Path, bad_mirror: bool
+) -> None:
+    project = public_wheel_project
+    lock = (project / "uv.lock").read_bytes()
+    (project / "main.py").write_text(
+        'import offline_helper_dep, torchvision\nprint("plugin started")\n'
+    )
+    plan = build_manual_install_plan(
+        plugin_id="sample",
+        execution_mode="uv_venv",
+        uv_source_dir=project.name,
+        uv_entrypoint=["python", "main.py"],
+        uv_lockfile_sha256=hashlib.sha256(lock).hexdigest(),
+    )
+    gpu = next(project.parent.glob("torchvision*.whl"))
+    dep = next(project.parent.glob("offline_helper_dep*.whl"))
+    if bad_mirror:
+        dep, _ = _build_pure_python_wheel(project.parent, banner="wrong digest")
+    files = {
+        f"/cu128/{gpu.name.replace('+', '%2B')}": gpu.read_bytes(),
+        f"/files/{dep.name}": dep.read_bytes(),
+    }
+    with _serve_pep503_wheel_index(extra_files=files) as host:
+        command = (
+            plan["uv_command"]
+            .replace("https://mirror.nju.edu.cn/pytorch/whl/", host + "/")
+            .replace(
+                "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/",
+                host + "/files/",
+            )
+        )
+        result = subprocess.run(
+            ["sh", "-c", command],
+            cwd=project.parent,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    assert (project / "uv.lock").read_bytes() == lock
+    if bad_mirror:
+        assert result.returncode != 0
+        assert "Hash mismatch" in result.stderr
+        assert "files.pythonhosted.org" in result.stderr
+        assert "plugin started" not in result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "plugin started" in result.stdout
 
 
 def test_offline_wheelhouse_resolves_each_isolated_build(

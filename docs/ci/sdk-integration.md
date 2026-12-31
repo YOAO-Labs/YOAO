@@ -72,6 +72,10 @@ uv run --script scripts/ci/sdk_gate.py --root "$ROOT" --run "$RUN"
 
 ## SDK 发布与依赖升级
 
+推送前的 `sdk-version` 钩子检查实际推送的提交，CI 的 `Plan` 检查合并结果。`yoao-sdk` 已有 `sdk-v<版本>` 标签时，修改 `packages/python-sdk` 下的 `src/`、`contracts/`、打包清单、许可证或发布元数据，须先更新 `src/yoao/_version.py` 的 `__version__`。多个分支可共用同一个未发布版本，无需每次提交都升版。只改测试、仓库文档、测试依赖或 `uv.lock` 不要求升版。
+
+本地缺少对应标签时，推送 SDK 变更会向 Git 远端查询该标签，不访问 PyPI。若远端已发布，先执行 `git fetch --tags` 再重试。升版不会自动发布，也不需要修改平台目标版本。
+
 在 `YOAO` 仓的 Actions 中选择 **SDK rollout**。默认 `preview` 从当前提交和配套仓库构建 wheel，在临时工作区重算锁、检查插件目录并执行离线安装。不发布、不提交临时锁。跨仓联测可以指定配套 PR 的完整提交 SHA：
 
 ```bash

@@ -12,7 +12,11 @@ import os
 from typing import Any, Protocol
 import uuid
 
-from yoao.contracts.inference.plugin import plugin_is_active, plugin_is_update_candidate
+from yoao.contracts.inference.plugin import (
+    PluginInstallation,
+    plugin_is_active,
+    plugin_is_update_candidate,
+)
 from yoao.contracts.inference.routing import (
     ROUTING_DATA_PROTOCOL,
     ROUTING_RESULT_PROTOCOL,
@@ -21,6 +25,7 @@ from yoao.contracts.inference.routing import (
     RoutingResult,
     RoutingRuntimeRequest,
     RoutingRuntimeResult,
+    RoutingScopeView,
     RoutingStatusRequest,
     RoutingUnavailable,
     decode_routing_command,
@@ -29,6 +34,7 @@ from yoao.contracts.inference.routing import (
     decode_routing_runtime_result,
     decode_routing_status_request,
     decode_routing_status_result,
+    make_routing_command,
     make_routing_status_request,
     routing_command_sha256,
     routing_command_bytes,
@@ -283,6 +289,27 @@ class RoutingManager:
                 await asyncio.sleep(0.01 * (attempt + 1))
         raise RoutingUnavailable()
 
+    async def acquire_gpu_lifecycle(self, registry_id: uuid.UUID) -> RoutingScopeView:
+        """Internal mode/reset admission. An HTTP caller cannot select this path by owner name."""
+        request = make_routing_command(
+            "acquire",
+            {
+                "pool_id": None,
+                "registry_id": str(registry_id),
+                "project_id": None,
+                "mode": "direct",
+                "required_instance_id": str(registry_id),
+                "owner": "inference_gpu_control",
+                "operation": "backend_http",
+            },
+        )
+        reply = await self._execute_once(
+            request, retry_contention=False, gpu_lifecycle=True
+        )
+        if reply.state != "committed" or not isinstance(reply.result, RoutingScopeView):
+            raise RoutingUnavailable()
+        return reply.result
+
     async def begin_model(
         self,
         command: RoutingCommand,
@@ -321,6 +348,7 @@ class RoutingManager:
         command: RoutingCommand,
         *,
         retry_contention: bool,
+        gpu_lifecycle: bool = False,
         model_binding: tuple[uuid.UUID | None, str | None, bool, dict[str, Any]]
         | None = None,
     ) -> RoutingResult:
@@ -347,7 +375,11 @@ class RoutingManager:
                     result_body = prior
                 else:
                     try:
-                        if model_binding is None:
+                        if gpu_lifecycle:
+                            result_body = await self._acquire(
+                                data, _request_body(request), digest, gpu_lifecycle=True
+                            )
+                        elif model_binding is None:
                             result_body = await self._execute_action(
                                 data, request, digest
                             )
@@ -507,6 +539,7 @@ class RoutingManager:
         digest: str,
         *,
         request: RoutingCommand | None = None,
+        gpu_lifecycle: bool = False,
         expected_model: tuple[dict[str, Any], uuid.UUID, str] | None = None,
         revalidate_only: bool = False,
     ) -> dict[str, Any]:
@@ -539,6 +572,7 @@ class RoutingManager:
             raise RoutingUnavailable()
         members: list[tuple[HealthPoolMemberRow, BackendHealthRow, int]] = []
         direct_backend: BackendHealthRow | None = None
+        activating_gpu = False
         for item in members_raw:
             item_value = _exact_mapping(item, {"member", "registry", "max_concurrency"})
             member_raw = item_value["member"]
@@ -550,6 +584,8 @@ class RoutingManager:
                 if direct_backend is not None:
                     raise RoutingUnavailable()
                 direct_backend = registry
+                if gpu_lifecycle:
+                    activating_gpu = _gpu_activation_approved(registry, registry_raw)
             if member_raw is None:
                 continue
             member = _decode_routing_member(member_raw)
@@ -565,6 +601,7 @@ class RoutingManager:
             pool,
             members,
             direct_backend=direct_backend,
+            activating_gpu=activating_gpu,
             observed_at=observed_at,
             health_max_age_seconds=self.health_max_age_seconds,
         )
@@ -1425,12 +1462,38 @@ def _plugin_routing_approved(backend: BackendHealthRow) -> bool:
     return plugin_is_active(backend.extra_params)
 
 
+def _gpu_activation_approved(backend: BackendHealthRow, row: Mapping[str, Any]) -> bool:
+    ctx = row.get("plugin_activation_context")
+    if (
+        not isinstance(ctx, Mapping)
+        or not ctx.get("routing_authorized_id")
+        or ctx["routing_authorized_id"] != ctx.get("routing_reconciled_id")
+        or not ctx.get("boot_id")
+        or ctx.get("endpoint") != backend.url
+        or not backend.gpu_resource_id
+        or (backend.error_message or "").strip() == "w2_cutover_needs_reauth"
+        or not isinstance(backend.extra_params, Mapping)
+    ):
+        return False
+    try:
+        plugin = PluginInstallation.model_validate(backend.extra_params.get("plugin"))
+    except ValueError:
+        return False
+    return (
+        plugin.installation_id == backend.id
+        and plugin.status in {"prepared", "disabled"}
+        and plugin.execution_mode in {"uv_venv", "container"}
+        and plugin.resource.gpu_resource_id == backend.gpu_resource_id
+    )
+
+
 def _eligible_registry_ids(
     body: Mapping[str, Any],
     pool: HealthServicePoolRow | None,
     members: list[tuple[HealthPoolMemberRow, BackendHealthRow, int]],
     *,
     direct_backend: BackendHealthRow | None,
+    activating_gpu: bool = False,
     observed_at: datetime,
     health_max_age_seconds: int,
 ) -> list[uuid.UUID]:
@@ -1451,9 +1514,10 @@ def _eligible_registry_ids(
             exact_id is None
             or direct_backend is None
             or direct_backend.id != exact_id
-            or not _plugin_routing_approved(direct_backend)
+            or (not activating_gpu and not _plugin_routing_approved(direct_backend))
             or (
-                plugin_is_update_candidate(direct_backend.extra_params)
+                not activating_gpu
+                and plugin_is_update_candidate(direct_backend.extra_params)
                 and (
                     body["project_id"] is not None
                     or body["owner"] != f"plugin-update-smoke:{exact_id}"

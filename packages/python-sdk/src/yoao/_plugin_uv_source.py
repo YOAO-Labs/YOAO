@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
@@ -13,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -628,6 +630,129 @@ def _offline_python(wheels: Path) -> str:
     return version
 
 
+_PYPI = "https://pypi.org/simple"
+_PYPI_MIRROR = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web"
+PYPI_MIRROR_INDEX = _PYPI_MIRROR + "/simple"
+_TORCH_MIRROR = "https://mirror.nju.edu.cn/pytorch"
+
+
+def configured_pip_index() -> str | None:
+    """None selects automatic mirrors. Never ship credentials in a runner request."""
+    index = (
+        os.getenv("YOAO_PIP_INDEX_URL") or os.getenv("PIP_INDEX_URL") or ""
+    ).strip()
+    if index:
+        _https_host(index, "PyPI 索引")
+        return index
+    if os.getenv("YOAO_AUTO_PIP_MIRROR", "1").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return _PYPI
+    return None
+
+
+def _wheel_mirror(url: str) -> str | None:
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.query or parts.fragment:
+        return None
+    if not parts.path.endswith(".whl") or ".." in unquote(parts.path).split("/"):
+        return None
+    if parts.netloc == "files.pythonhosted.org" and parts.path.startswith("/packages/"):
+        return _PYPI_MIRROR + parts.path
+    if parts.netloc in {
+        "download.pytorch.org",
+        "download-r2.pytorch.org",
+    } and re.fullmatch(r"/whl/(?:cu[0-9]+|cpu)/[^/]+\.whl", parts.path):
+        return _TORCH_MIRROR + parts.path
+    return None
+
+
+def wheel_download_urls(url: str) -> tuple[str, ...]:
+    """Ordered sources for a hash-pinned public wheel, never a private index."""
+    mirror = _wheel_mirror(url)
+    return (mirror, url) if mirror and configured_pip_index() is None else (url,)
+
+
+def _prefetch_mirrored_wheels(
+    uv: str,
+    package: Path,
+    work: Path,
+    env: dict[str, str],
+    options: Sequence[str],
+    run_fn: Any,
+) -> None:
+    lock = (package / "uv.lock").read_text(encoding="utf-8")
+    replacements: dict[str, str] = {}
+    groups: dict[str, set[str]] = {}
+    for item in tomllib.loads(lock)["package"]:
+        if not item.get("source", {}).get("registry"):
+            continue
+        for wheel in item.get("wheels", ()):
+            url = wheel.get("url")
+            if not url or not re.fullmatch(
+                r"sha256:[a-f0-9]{64}", wheel.get("hash", "")
+            ):
+                continue
+            mirror = _wheel_mirror(url)
+            if mirror:
+                replacements[url] = mirror
+                groups.setdefault(urlsplit(mirror).netloc, set()).add(item["name"])
+    if not replacements:
+        return
+    plan = work / "download"
+    plan.mkdir()
+    shutil.copyfile(package / "pyproject.toml", plan / "pyproject.toml")
+    (plan / "uv.lock").write_text(
+        re.sub(
+            r'"(https://[^"]+\.whl)"',
+            lambda m: json.dumps(replacements[m[1]]) if m[1] in replacements else m[0],
+            lock,
+        ),
+        encoding="utf-8",
+    )
+    deadline = time.monotonic() + 240
+    for i, (host, names) in enumerate(groups.items()):
+        remaining = (deadline - time.monotonic()) / (len(groups) - i)
+        if remaining <= 0:
+            break
+        try:
+            result = run_fn(
+                [
+                    uv,
+                    "sync",
+                    "--project",
+                    str(plan),
+                    "--frozen",
+                    "--no-build",
+                    "--inexact",
+                    *options,
+                    *(
+                        arg
+                        for name in sorted(names)
+                        for arg in ("--only-install-package", name)
+                    ),
+                ],
+                cwd=str(plan),
+                env={**env, "UV_HTTP_RETRIES": "0", "UV_HTTP_TIMEOUT": "15"},
+                timeout=remaining,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            reason = "超时"
+        else:
+            if not result.returncode:
+                continue
+            reason = f"uv 退出码 {result.returncode}"
+        logging.getLogger(__name__).warning(
+            "插件依赖镜像 %s 预取未完成（%s），将从原始锁定来源补齐", host, reason
+        )
+
+
 def _offline_requirements(requirements: str, wheels_dir: Path) -> str:
     def local_wheel(match: re.Match[str]) -> str:
         name = Path(unquote(urlsplit(match[2]).path)).name
@@ -706,16 +831,19 @@ def ensure_isolated_venv(
         env.update(UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never")
     else:
         env.update(_clean_env("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE"))
-        if pip_index_url:
+        if pip_index_url is None:
+            pip_index_url = configured_pip_index()
+        if pip_index_url and pip_index_url != _PYPI:
             _https_host(pip_index_url, "PyPI 镜像")
             env["UV_INDEX"] = pip_index_url
     if wheels_dir is not None:
         wheels_dir = wheels_dir.absolute()
         env["UV_PYTHON"] = _offline_python(wheels_dir)
     project = ["--project", str(package_dir)]
-    locked = [*project, "--locked", "--no-dev", "--no-default-groups"]
+    options = ["--no-dev", "--no-default-groups"]
     for extra in normalized_extras:
-        locked.extend(("--extra", extra))
+        options.extend(("--extra", extra))
+    locked = [*project, "--locked", *options]
 
     def run(*args: str) -> str:
         cmd = [uv, *args]
@@ -740,6 +868,10 @@ def ensure_isolated_venv(
         env.update(HOME=tmp, UV_PROJECT_ENVIRONMENT=str(staging))
         run("venv", *project, "--relocatable", str(staging))
         if wheels_dir is None:
+            if not offline and not pip_index_url:
+                _prefetch_mirrored_wheels(
+                    uv, package_dir, Path(tmp), env, options, run_fn
+                )
             run("sync", *locked)
         else:
             requirements = run("export", *locked, "--no-emit-local", "--no-header")
@@ -770,6 +902,17 @@ def ensure_isolated_venv(
             if link.is_absolute() and link != (resolved := python.resolve(strict=True)):
                 if python.parent.is_symlink() or resolved.is_relative_to(staging):
                     raise UvPluginError("独立虚拟环境的解释器链接无效")
+                cfg = staging / "pyvenv.cfg"
+                _regular_file(cfg)
+                config = cfg.read_text(encoding="utf-8")
+                config = re.sub(
+                    r"^home\s*=.*$",
+                    lambda _: f"home = {resolved.parent}",
+                    config,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
+                cfg.write_text(config, encoding="utf-8")
                 python.unlink()
                 python.symlink_to(resolved)
         identity = _interpreter_identity(staging, venv_dir)
@@ -877,6 +1020,50 @@ def sandbox_python(package: Path, venv: Path, data: Path) -> Path:
             if alias.resolve(strict=True) != python.parent.parent:
                 raise UvPluginError("uv 插件解释器链接不属于其 Python 安装目录")
     return python
+
+
+def linux_sandbox_pid(pid: int, start_ticks: str, python: Path) -> int:
+    """Bind the host bwrap supervisor to its PID-namespace Python child."""
+    proc = Path("/proc")
+    supervisor = proc / str(pid)
+    executable = python.resolve(strict=True)
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            parent = supervisor
+            for _ in range(2):
+                children = (
+                    (parent / "task" / parent.name / "children").read_text().split()
+                )
+                if len(children) != 1:
+                    break
+                parent = proc / children[0]
+            else:
+                if (parent / "exe").resolve(strict=True) == executable:
+                    status = (parent / "status").read_text()
+                    ns = next(
+                        line.split()[1:]
+                        for line in status.splitlines()
+                        if line.startswith("NSpid:")
+                    )
+                    ticks = (
+                        (supervisor / "stat").read_text().rsplit(")", 1)[1].split()[19]
+                    )
+                    if (
+                        ticks != start_ticks
+                        or len(ns) < 2
+                        or ns[0] != parent.name
+                        or os.getpgid(int(parent.name)) != pid
+                        or (parent / "ns/pid").readlink()
+                        == (supervisor / "ns/pid").readlink()
+                    ):
+                        raise UvPluginError("uv 插件沙箱进程身份与启动收据不一致")
+                    return int(ns[-1])
+        except (FileNotFoundError, ProcessLookupError) as exc:
+            raise UvPluginError("uv 插件沙箱进程在核验期间退出") from exc
+        if time.monotonic() >= deadline:
+            raise UvPluginError("无法核实 uv 插件沙箱内的 Python 进程")
+        time.sleep(0.02)
 
 
 def linux_sandbox_uv_command(

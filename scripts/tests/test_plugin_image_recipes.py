@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import runpy
+import shlex
+import subprocess
+import sys
+
+import pytest
 
 import plugin_image_recipes
 from plugin_image_recipes import _extract_rapidocr_metadata
@@ -146,8 +153,9 @@ _NOTICE = "https://example.test/notice"
     ]
 
 
+@pytest.mark.parametrize("base_image", [None, "registry.invalid/rapidocr:stage-d"])
 def test_stage_rapidocr_managed_context_installs_sdk_from_pypi_by_default(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, base_image: str | None
 ) -> None:
     source_dir = tmp_path / "rapidocr"
     source_dir.mkdir()
@@ -160,9 +168,8 @@ def test_stage_rapidocr_managed_context_installs_sdk_from_pypi_by_default(
         f'_COVERED = {{"{"a" * 64}"}}\n_NOTICE = "https://example.test/notice"\n',
         encoding="utf-8",
     )
-    (source_dir / "requirements-gpu.txt").write_text(
-        "onnxruntime-gpu\n", encoding="utf-8"
-    )
+    locked = f"--require-hashes\nonnxruntime-gpu==1.22.0 --hash=sha256:{'c' * 64}\n"
+    (source_dir / "requirements-gpu.txt").write_text(locked, encoding="utf-8")
     monkeypatch.delenv("YOAO_RAPIDOCR_CUDA_BASE_IMAGE", raising=False)
     monkeypatch.setattr(
         plugin_image_recipes,
@@ -173,11 +180,202 @@ def test_stage_rapidocr_managed_context_installs_sdk_from_pypi_by_default(
     )
 
     staging_dir = tmp_path / "staging"
+    monkeypatch.setenv("PIP_INDEX_URL", "https://private:secret@index.invalid/simple")
     _, dockerfile_path, _, _ = plugin_image_recipes.stage_rapidocr_managed_context(
-        source_dir, staging_dir, device="cuda"
+        source_dir, staging_dir, device="cuda", base_image=base_image
     )
     dockerfile = dockerfile_path.read_text(encoding="utf-8")
-    assert "FROM python:3.11-slim" in dockerfile
+    assert f"FROM {base_image or 'python:3.11-slim'}" in dockerfile
     assert "172.26.1.23" not in dockerfile
+    assert "secret" not in dockerfile
+    assert "ARG PIP_INDEX_URL\n" in dockerfile
     assert "yoao-sdk[protocol]" in dockerfile
     assert "yoao-plugin-sdk[inference-runtime]" in dockerfile
+
+    monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path)})
+    attempts = []
+
+    def install(cmd, *, env, **kwargs):
+        attempts.append((env["PIP_INDEX_URL"], cmd))
+        if len(attempts) == 1:
+            return subprocess.CompletedProcess(
+                cmd, 1, "ERROR: No matching distribution found for yoao-sdk"
+            )
+        return subprocess.CompletedProcess(cmd, 0, "ok")
+
+    monkeypatch.setattr(subprocess, "run", install)
+    steps = [
+        s
+        for s in dockerfile.splitlines()
+        if " pip install " in s and "--no-index" not in s
+    ]
+    assert len(steps) == (1 if base_image else 2)
+    for step in steps:
+        attempts.clear()
+        args = shlex.split(step.split(" && ")[0])
+        mount = dict(
+            field.split("=", 1) for field in args[1].removeprefix("--mount=").split(",")
+        )
+        script = staging_dir / mount["source"]
+        install_args = args[args.index(mount["target"]) + 1 :]
+        if "-r" in install_args:
+            assert install_args[-1] == "/tmp/requirements-gpu.txt"
+            req_file = staging_dir / "requirements-gpu.txt"
+            assert req_file.read_text() == locked
+            install_args[-1] = str(req_file)
+        monkeypatch.setattr(sys, "argv", [str(script), *install_args])
+        with pytest.raises(SystemExit) as result:
+            runpy.run_path(str(script), run_name="__main__")
+        assert result.value.code == 0
+        expected = [sys.executable, "-m", *install_args]
+        assert attempts == [
+            ("https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple", expected),
+            ("https://pypi.org/simple", expected),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("env", "uv", "expected"),
+    [
+        ({"YOAO_AUTO_PIP_MIRROR": "0"}, False, None),
+        ({"PIP_NO_INDEX": "1"}, False, None),
+        ({"UV_OFFLINE": "1"}, True, None),
+        (
+            {"PIP_INDEX_URL": "https://private:secret@index.invalid/simple"},
+            True,
+            "https://private:secret@index.invalid/simple",
+        ),
+        (
+            {"YOAO_PIP_INDEX_URL": "https://index.invalid/secret/simple"},
+            False,
+            "https://index.invalid/secret/simple",
+        ),
+        (
+            {"UV_DEFAULT_INDEX": "https://index.invalid/secret/simple"},
+            True,
+            "https://index.invalid/secret/simple",
+        ),
+    ],
+)
+def test_index_overrides_never_fail_over_or_expose_credentials(
+    monkeypatch, env, uv, expected
+) -> None:
+    monkeypatch.setattr(os, "environ", env)
+    attempts = []
+
+    def install(cmd, *, env, **kwargs):
+        index = env.get("UV_DEFAULT_INDEX" if uv else "PIP_INDEX_URL")
+        attempts.append(index)
+        return subprocess.CompletedProcess(
+            cmd, 1, f"No matching distribution found for yoao-sdk at {index}"
+        )
+
+    monkeypatch.setattr(subprocess, "run", install)
+    status, output = plugin_image_recipes._run_package_command(
+        ["pip", "install"], uv=uv
+    )
+    assert status == 1
+    assert "yoao-sdk" in output and "secret" not in output
+    assert attempts == [expected]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE",
+        "The build backend returned an error: No matching distribution found for x",
+        "ResolutionImpossible: incompatible versions",
+    ],
+)
+def test_install_does_not_replay_integrity_or_build_failures(
+    tmp_path, monkeypatch, error
+):
+    monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path)})
+    attempts = []
+
+    def install(cmd, *, env, **kwargs):
+        attempts.append(env["PIP_INDEX_URL"])
+        return subprocess.CompletedProcess(cmd, 1, error)
+
+    monkeypatch.setattr(subprocess, "run", install)
+    assert plugin_image_recipes._run_package_command(["pip", "install"], uv=False) == (
+        1,
+        error,
+    )
+    assert attempts == ["https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"]
+
+
+def test_failed_official_install_keeps_its_diagnostic_and_exit_code(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path)})
+    results = iter(
+        [
+            (1, "Failed to fetch: https://mirrors.tuna.tsinghua.edu.cn/package"),
+            (2, "error: broken wheel"),
+        ]
+    )
+
+    def install(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, *next(results))
+
+    monkeypatch.setattr(subprocess, "run", install)
+    assert plugin_image_recipes._run_package_command(["uv", "pip"], uv=True) == (
+        2,
+        "error: broken wheel",
+    )
+
+
+def test_missing_package_on_configured_private_index_stays_private(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(os, "environ", {"XDG_CONFIG_HOME": str(tmp_path)})
+    pip_config = tmp_path / "pip" / "pip.conf"
+    pip_config.parent.mkdir()
+    pip_config.write_text("[global]\nindex-url = https://private.invalid/simple\n")
+    attempts = []
+
+    def install(cmd, *, env, **kwargs):
+        attempts.append(env.get("PIP_INDEX_URL"))
+        return subprocess.CompletedProcess(cmd, 1, "No matching distribution found")
+
+    monkeypatch.setattr(subprocess, "run", install)
+    status, _ = plugin_image_recipes._run_package_command(["pip", "install"], uv=False)
+    assert status == 1
+    assert attempts == [None]
+
+
+@pytest.mark.parametrize("build_deps", [False, True])
+def test_wheel_retries_only_frontend_build_dependencies(
+    tmp_path, monkeypatch, build_deps
+):
+    monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path)})
+    monkeypatch.setattr(plugin_image_recipes.shutil, "which", lambda _: "/bin/uv")
+    attempts = []
+
+    def build(cmd, *, env, **kwargs):
+        attempts.append(env["UV_DEFAULT_INDEX"])
+        if len(attempts) == 1:
+            stage = (
+                "Failed to resolve requirements from `build-system.requires`"
+                if build_deps
+                else "backend failed"
+            )
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                f"{stage}: Failed to fetch: https://mirrors.tuna.tsinghua.edu.cn/x",
+            )
+        return subprocess.CompletedProcess(cmd, 0, "ok")
+
+    monkeypatch.setattr(subprocess, "run", build)
+    if build_deps:
+        plugin_image_recipes._build_wheel(tmp_path, tmp_path, None)
+        assert attempts == [
+            "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple",
+            "https://pypi.org/simple",
+        ]
+    else:
+        with pytest.raises(RuntimeError, match="backend failed"):
+            plugin_image_recipes._build_wheel(tmp_path, tmp_path, None)
+        assert attempts == ["https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"]

@@ -44461,6 +44461,19 @@
             "default": false,
             "title": "Recovery Mode",
             "type": "boolean"
+          },
+          "sandbox_pid": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Runner-observed Python PID in the CUDA uv process's PID namespace. The launch receipt retains the host supervisor PID.",
+            "title": "Sandbox Pid"
           }
         },
         "required": [

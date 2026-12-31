@@ -19,7 +19,7 @@ fi
 if command -v pre-commit >/dev/null 2>&1; then
   pre-commit install >/dev/null 2>&1 && \
     pre-commit install --hook-type pre-push >/dev/null 2>&1 && \
-    echo "✓ pre-commit and pre-push hooks installed (commit: ruff / prettier / staged eslint / comments / naming; push: tsc / snapshots)"
+    echo "✓ pre-commit and pre-push hooks installed (commit: ruff / prettier / staged eslint / comments / naming; push: SDK version / tsc / snapshots)"
 else
   cat <<'EOF' >&2
 ⚠ pre-commit 未安装，建议执行（用 uv tool 独立安装，勿装进项目 venv）：

@@ -16,6 +16,59 @@ from yoao.contracts.inference.plugin_assets import (
 )
 
 
+@pytest.mark.parametrize(
+    "repo,filename", [("sam3", "sam3.pt"), ("sam3.1", "sam3.1_multiplex.pt")]
+)
+def test_sam_local_consent_is_bound_to_license_and_pinned_origin(repo, filename):
+    asset = {"path": f"models/{filename}", "sha256": "f" * 64, "size_bytes": 12}
+    origin = f"https://huggingface.co/facebook/{repo}/blob/"
+    choice = {"model_id": "detect", "variants": {"model_variant": repo}}
+
+    def resolve(**overrides):
+        spec = dict(
+            asset,
+            id=filename,
+            license="SAM License",
+            auth_scope="gated:huggingface",
+            redistributable=False,
+            source_url=origin + "a" * 40 + "/" + filename,
+            license_terms=origin + "main/LICENSE",
+        )
+        plan = PluginWeightPlan(
+            weights=[{**spec, **overrides}],
+            selections=[dict(choice, asset_free=False, assets=[asset])],
+        )
+        descriptor = plan.descriptor("sam3", "1")
+        state = PluginAssetApprovalState(
+            revision=1,
+            decision=PluginAssetApprovalUpdate(
+                expected_revision=0,
+                expected_installation_revision=2,
+                descriptor=descriptor,
+                descriptor_sha256=descriptor.sha256(),
+                approved=[],
+                inventory=[],
+                runtime_instance_id="boot",
+            ),
+        )
+        return PluginWeightRequest(
+            expected_asset_revision=1,
+            descriptor_sha256=descriptor.sha256(),
+            approved=[choice],
+            accepted_licenses=["SAM License"],
+        ).resolve(plan, state)
+
+    assert [weight.path for weight in resolve()] == [asset["path"]]
+    for patch in (
+        {"redistributable": True},
+        {"auth_scope": "public"},
+        {"source_url": origin + "main/" + filename},
+        {"license_terms": "https://example.org/license"},
+    ):
+        with pytest.raises(ValueError, match="许可"):
+            resolve(**patch)
+
+
 def test_on_demand_consent_is_bound_to_plan_revision_and_exact_choices():
     asset = {"path": "models/yolo11n.pt", "sha256": "f" * 64, "size_bytes": 12}
     license_id = "AGPL-3.0-only"

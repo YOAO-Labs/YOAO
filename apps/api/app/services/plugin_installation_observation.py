@@ -223,6 +223,7 @@ def verify_endpoint_observation(
     health: Any,
     setup: Any,
     qualification: PluginLifecycleQualification | None = None,
+    sandbox_pid: int | None = None,
     for_drain: bool = False,
 ) -> dict[str, Any]:
     """Validate live facts; the receipt is trusted-admin local inspection, not attestation."""
@@ -368,6 +369,7 @@ def verify_endpoint_observation(
                 runtime,
                 residency.boot_id,
                 setup.get("uv_gpu_qualification"),
+                sandbox_pid=sandbox_pid,
             )
         else:
             verify_qualification(
@@ -392,6 +394,8 @@ def _verify_uv_gpu(
     runtime: dict,
     boot_id: str,
     report: object,
+    *,
+    sandbox_pid: int | None = None,
 ) -> None:
     driver = gpu_info.get("driver_version")
     if (
@@ -401,7 +405,7 @@ def _verify_uv_gpu(
         or runtime.get("driver_version") != driver
         or gpu_info.get("uuid_source") != "observed"
         or type(report.get("pid")) is not int
-        or report.get("pid") != receipt.pid
+        or report.get("pid") != (receipt.pid if sandbox_pid is None else sandbox_pid)
         or report.get("boot_id") != boot_id
         or report.get("installation_id") != str(receipt.installation_id)
         or report.get("registry_id") != str(receipt.registry_id)
@@ -645,6 +649,7 @@ async def observe_plugin_endpoint(
     receipt: PluginLaunchReceipt | PluginProcessLaunchReceipt,
     qualification: PluginLifecycleQualification | None = None,
     *,
+    sandbox_pid: int | None = None,
     for_drain: bool = False,
 ) -> dict[str, Any]:
     """Use Inference's credential-owning observation service, never materialize tokens here."""
@@ -667,6 +672,7 @@ async def observe_plugin_endpoint(
         health=health,
         setup=setup,
         qualification=qualification,
+        sandbox_pid=sandbox_pid,
         for_drain=for_drain,
     )
 

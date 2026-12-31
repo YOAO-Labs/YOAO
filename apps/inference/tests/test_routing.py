@@ -646,6 +646,57 @@ async def test_direct_unpooled_registry_requires_active_plugin(plugin):
 
 
 @pytest.mark.asyncio
+async def test_prepared_gpu_only_accepts_internal_control_after_route_reconciliation():
+    row = _registry_row(_LEGACY_ID)
+    plugin = row["extra_params"]["plugin"]
+    plugin.update(
+        installation_id=str(_LEGACY_ID),
+        status="prepared",
+        execution_mode="uv_venv",
+        resource={
+            "gpu_resource_id": "node/GPU-a",
+            "physical_gpu_uuid": "GPU-a",
+            "logical_device": "cuda:0",
+        },
+    )
+    plugin["manifest"].update(
+        execution_mode="uv_venv",
+        entrypoint=["python", "server.py"],
+        lockfile_sha256="a" * 64,
+        resource={"device": "cuda", "memory_mb": 2048, "gpu_memory_mb": 4096},
+    )
+    row["gpu_resource_id"] = "node/GPU-a"
+    row["plugin_activation_context"] = ctx = {
+        "endpoint": row["url"],
+        "boot_id": "boot",
+        "routing_authorized_id": str(_CONTROL_ID),
+    }
+    native = _Native(
+        snapshot=_snapshot(
+            members=[{"member": None, "registry": row, "max_concurrency": 1}]
+        )
+    )
+    native.snapshot["pool"] = None
+    manager = _manager(native)
+    with pytest.raises(RoutingUnavailable):
+        await manager.acquire_gpu_lifecycle(_LEGACY_ID)
+    ctx["routing_reconciled_id"] = str(_CONTROL_ID)
+    public = _acquire(mode="direct", registry_id=_LEGACY_ID).model_dump(
+        mode="json", by_alias=True
+    )
+    public["body"].update(
+        owner="inference_gpu_control",
+        operation="backend_http",
+        required_instance_id=str(_LEGACY_ID),
+    )
+    assert isinstance((await manager.execute(public)).result, RoutingRejectedResult)
+    assert (await manager.acquire_gpu_lifecycle(_LEGACY_ID)).registry_id == _LEGACY_ID
+    ctx["endpoint"] = "http://other.example.test"
+    with pytest.raises(RoutingUnavailable):
+        await manager.acquire_gpu_lifecycle(_LEGACY_ID)
+
+
+@pytest.mark.asyncio
 async def test_direct_mode_rejects_missing_registry_projection():
     snapshot = _snapshot(members=[])
     snapshot["pool"] = None

@@ -740,6 +740,43 @@ def _serialize_weight_spec(weight: BundleWeightSpec) -> dict[str, Any]:
     }
 
 
+_MANUAL_UV_SYNC = r"""(
+  export UV_PROJECT_ENVIRONMENT=.venv
+  indexes="${UV_INDEX:-}${UV_DEFAULT_INDEX:-}${UV_INDEX_URL:-}${UV_EXTRA_INDEX_URL:-}"
+  if [ -z "$indexes" ] && [ -n "${YOAO_PIP_INDEX_URL:-${PIP_INDEX_URL:-}}" ]; then
+    export UV_INDEX="${YOAO_PIP_INDEX_URL:-$PIP_INDEX_URL}"
+    indexes=$UV_INDEX
+  fi
+  case "${YOAO_AUTO_PIP_MIRROR:-1}" in 0|false|off|no) indexes=disabled ;; esac
+  if [ -z "$indexes${PIP_EXTRA_INDEX_URL:-}${UV_OFFLINE:-}${UV_NO_INDEX:-}${PIP_NO_INDEX:-}" ]; then
+    tmp=$(mktemp -d) || exit
+    trap 'rm -rf -- "$tmp"' EXIT
+    uv export --locked %(options)s --no-emit-local --no-build --no-header --format pylock.toml >"$tmp/plan" || exit
+    python=$(uv python find) || exit
+    for src in torch pypi; do
+      awk -v src="$src" '
+        BEGIN { RS=""; ORS="\n\n" }
+        NR == 1 { print; next }
+        !/\nwheels = / || !/sha256 = "/ || /[?#]/ { next }
+        { sub(/\nsdist = [^\n]*/, "") }
+        src=="torch" && /\nindex = "https:\/\/download(-r2)?[.]pytorch[.]org\/whl\/(cu[0-9]+|cpu)\/?"/ &&
+          gsub(/url = "https:\/\/download(-r2)?[.]pytorch[.]org\/whl\//, "url = \"https://mirror.nju.edu.cn/pytorch/whl/")
+        src=="pypi" && /\nindex = "https:\/\/pypi[.]org\/simple\/?"/ &&
+          gsub(/url = "https:\/\/files[.]pythonhosted[.]org\/packages\//, "url = \"https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/")
+      ' "$tmp/plan" >"$tmp/pylock.toml" || exit
+      grep -q '^wheels = ' "$tmp/pylock.toml" || continue
+      UV_HTTP_RETRIES=0 UV_HTTP_TIMEOUT=15 uv pip install --require-hashes --no-build --no-deps \
+        --no-index --python "$python" --link-mode symlink --target "$tmp/$src" -r "$tmp/pylock.toml" -q 2>"$tmp/log" || {
+        rc=$?
+        cat "$tmp/log" >&2
+        [ "$rc" -lt 128 ] && grep -Eiq 'Failed to (download|fetch)|hash mismatch|no binary distribution' "$tmp/log" || exit "$rc"
+      }
+    done
+  fi
+  uv sync --locked %(options)s
+)"""
+
+
 def build_manual_install_plan(
     *,
     plugin_id: str,
@@ -883,9 +920,10 @@ def build_manual_install_plan(
     uv_command: str | None = None
     if validated_entrypoint is not None:
         lock_name = "uv.lock"
-        install_step = "uv sync --locked --no-dev --no-default-groups" + "".join(
+        options = "--no-dev --no-default-groups" + "".join(
             f" --extra {shlex.quote(extra)}" for extra in selected_extras
         )
+        install_step = _MANUAL_UV_SYNC % {"options": options}
         lock_verify_step = (
             f"echo {shlex.quote(f'{validated_lock_sha}  {lock_name}')} | sha256sum -c - && "
             if validated_lock_sha
@@ -905,7 +943,7 @@ def build_manual_install_plan(
         uv_command = (
             f"cd {shlex.quote(pkg_dir_label)} && "
             f"{lock_verify_step}"
-            f"UV_PROJECT_ENVIRONMENT=.venv {install_step} && "
+            f"{install_step} && "
             f"{cuda_prefix}YOAO_PLUGIN_DATA_DIR=./data YOAO_PLUGIN_DEVICE={device} "
             f"YOAO_PLUGIN_PORT={host_port} {quoted_argv}"
         )

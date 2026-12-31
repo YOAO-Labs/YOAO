@@ -1604,80 +1604,6 @@ def detect_nvidia_gpus(node_name: str) -> list[dict[str, Any]]:
     return slots
 
 
-_PIP_INDEX_CANDIDATES: tuple[str, ...] = (
-    "https://pypi.org/simple",
-    "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple",
-    "https://mirrors.aliyun.com/pypi/simple",
-)
-_PIP_INDEX_CACHE: tuple[float, str | None] | None = None
-_PIP_INDEX_CACHE_TTL_SECONDS = 1800.0
-
-
-def _resolve_fastest_pip_index_url() -> str | None:
-    """Return an explicit or fastest reachable PyPI simple index URL.
-
-    Safe with ``--require-hashes`` lockfiles because pip/uv verify SHA-256
-    digests regardless of mirror origin. Set ``YOAO_AUTO_PIP_MIRROR=0`` to
-    disable probing or ``YOAO_PIP_INDEX_URL`` / ``PIP_INDEX_URL`` to override.
-    """
-    global _PIP_INDEX_CACHE
-    explicit = (
-        os.environ.get("YOAO_PIP_INDEX_URL") or os.environ.get("PIP_INDEX_URL") or ""
-    ).strip()
-    if explicit:
-        return explicit
-    if os.environ.get("YOAO_AUTO_PIP_MIRROR", "1").strip().lower() in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }:
-        return None
-    now = time.monotonic()
-    if (
-        _PIP_INDEX_CACHE is not None
-        and now - _PIP_INDEX_CACHE[0] < _PIP_INDEX_CACHE_TTL_SECONDS
-    ):
-        return _PIP_INDEX_CACHE[1]
-
-    import concurrent.futures
-    import urllib.request
-
-    def _probe(url: str) -> tuple[float, str] | None:
-        start = time.monotonic()
-        req = urllib.request.Request(
-            f"{url.rstrip('/')}/",
-            method="HEAD",
-            headers={"User-Agent": "yoao-plugin-deployer/1"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
-                if 200 <= getattr(resp, "status", 0) < 400:
-                    return (time.monotonic() - start, url)
-        except Exception:
-            return None
-        return None
-
-    fastest: str | None = None
-    try:
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=len(_PIP_INDEX_CANDIDATES)
-        ) as pool:
-            results = [
-                r for r in pool.map(_probe, _PIP_INDEX_CANDIDATES) if r is not None
-            ]
-        if results:
-            results.sort(key=lambda item: item[0])
-            best_url = results[0][1]
-            if best_url != _PIP_INDEX_CANDIDATES[0]:
-                fastest = best_url
-    except Exception:
-        fastest = None
-
-    _PIP_INDEX_CACHE = (now, fastest)
-    return fastest
-
-
 def _stream_command(
     cmd: Sequence[str],
     *,
@@ -2183,6 +2109,16 @@ def _uv_result(receipt: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _local_uv_sandbox_pid(receipt: Any) -> int | None:
+    if sys.platform != "linux" or not receipt.resource.physical_gpu_uuid:
+        return None
+    from yoao._plugin_uv_source import linux_sandbox_pid
+
+    return linux_sandbox_pid(
+        receipt.pid, receipt.start_ticks, Path(receipt.python_executable)
+    )
+
+
 def _record_uv_python(receipt: dict[str, Any], launch: Mapping[str, Any]) -> None:
     for key in ("python_executable", "python_version"):
         if launch.get(key):
@@ -2317,9 +2253,7 @@ def _check_installed_uv_target(
         )
 
 
-def _ensure_local_uv_environment(
-    state_dir: Path, source: dict[str, Any], *, restart: bool = False
-) -> bool:
+def _ensure_local_uv_environment(state_dir: Path, source: dict[str, Any]) -> bool:
     from yoao._plugin_uv import (
         ensure_isolated_venv,
         validate_package_within_allowed_roots,
@@ -2344,7 +2278,6 @@ def _ensure_local_uv_environment(
         uv_cache_dir=_safe_private_dir(state_dir.parent / "uv-cache" / cache),
         offline=offline,
         wheels_dir=wheels,
-        pip_index_url=None if offline or restart else _resolve_fastest_pip_index_url(),
     )
     source["python_executable"] = str(python)
     metadata = venv / ".yoao-venv-meta.json"
@@ -3063,13 +2996,13 @@ class PluginDeployerRunner:
             self._last_heartbeat = time.monotonic()
             return recorded
 
-    def _keep_channel_owner_online(self, stop: threading.Event) -> None:
+    def _keep_runner_online(self, stop: threading.Event) -> None:
         while not stop.wait(10):
-            if self._data_channels and time.monotonic() - self._last_heartbeat >= 10:
+            if time.monotonic() - self._last_heartbeat >= 10:
                 try:
                     self.write_heartbeat()
-                except (DeployerRunnerError, OSError):
-                    sys.stderr.write("无法续期 SSH 通道所属部署节点的心跳。\n")
+                except (DeployerRunnerError, OSError) as exc:
+                    sys.stderr.write(f"无法续期部署节点心跳：{exc}\n")
 
     def resolve_image_reference(
         self,
@@ -5428,6 +5361,7 @@ class PluginDeployerRunner:
                 PluginActivateRequest(
                     expected_revision=prepared.installation.revision,
                     process_receipt=spawned_receipt,
+                    sandbox_pid=_local_uv_sandbox_pid(spawned_receipt),
                 ),
             )
             inst = activated.installation
@@ -5662,7 +5596,7 @@ class PluginDeployerRunner:
         if weights:
             reporter.event(
                 "preparing",
-                f"正在核验 {len(weights)} 个权重文件，仅下载缓存中缺少的文件",
+                f"正在核验 {len(weights)} 个权重文件",
             )
             if ssh_client is not None:
                 import plugin_ssh_deployer
@@ -5814,7 +5748,7 @@ class PluginDeployerRunner:
         )
         rebuilt = False
         if receipt.get("source_tree_sha256"):
-            rebuilt = _ensure_local_uv_environment(state_dir, receipt, restart=True)
+            rebuilt = _ensure_local_uv_environment(state_dir, receipt)
             if rebuilt:
                 _verify_local_uv_snapshot(state_dir, receipt)
         reporter.log(
@@ -5864,6 +5798,7 @@ class PluginDeployerRunner:
                 PluginActivateRequest(
                     expected_revision=current.installation.revision,
                     process_receipt=spawned_receipt,
+                    sandbox_pid=_local_uv_sandbox_pid(spawned_receipt),
                 ),
             )
         except Exception:
@@ -7903,6 +7838,7 @@ class PluginDeployerRunner:
                 activate_req = PluginActivateRequest(
                     expected_revision=prepared.installation.revision,
                     process_receipt=typed_proc_launch,
+                    sandbox_pid=launch_info.get("sandbox_pid"),
                 )
                 launch_payload = typed_proc_launch.model_dump(mode="json")
 
@@ -8409,6 +8345,7 @@ class PluginDeployerRunner:
                 act_req = PluginActivateRequest(
                     expected_revision=current.installation.revision,
                     process_receipt=rec_proc,
+                    sandbox_pid=reconciled.get("sandbox_pid"),
                 )
                 launch_json = rec_proc.model_dump(mode="json")
 
@@ -8855,6 +8792,7 @@ class PluginDeployerRunner:
                 act_req = PluginActivateRequest(
                     expected_revision=op_revision,
                     process_receipt=new_proc,
+                    sandbox_pid=restart_launched.get("sandbox_pid"),
                 )
                 new_launch_json = new_proc.model_dump(mode="json")
             activated = self.api_client.plugins.activate(normalized, act_req)
@@ -9122,15 +9060,12 @@ class PluginDeployerRunner:
             reporter.event(
                 "building", f"正在构建插件 OCI 镜像：{full_repo_tag}（device={device}）"
             )
-            pip_index_url = _resolve_fastest_pip_index_url()
+            from yoao._plugin_uv_source import configured_pip_index
+
+            pip_index_url = configured_pip_index()
             if pip_index_url:
                 build_args.setdefault("PIP_INDEX_URL", pip_index_url)
                 build_args.setdefault("UV_DEFAULT_INDEX", pip_index_url)
-                reporter.log(
-                    f"自动选用较快的 PyPI 索引源：{pip_index_url}",
-                    stream="system",
-                    phase="building",
-                )
             build_cmd = [
                 "docker",
                 "--context",
@@ -10640,6 +10575,7 @@ class PluginDeployerRunner:
                 PluginActivateRequest(
                     expected_revision=prepared.installation.revision,
                     process_receipt=spawned_receipt,
+                    sandbox_pid=_local_uv_sandbox_pid(spawned_receipt),
                 ),
             )
             cand_activated = True
@@ -11519,6 +11455,7 @@ class PluginDeployerRunner:
                 act_req = PluginActivateRequest(
                     expected_revision=prepared.installation.revision,
                     process_receipt=typed_proc,
+                    sandbox_pid=cand_launch_info.get("sandbox_pid"),
                 )
                 launch_payload = typed_proc.model_dump(mode="json")
 
@@ -11811,6 +11748,7 @@ class PluginDeployerRunner:
                         rb_act = PluginActivateRequest(
                             expected_revision=cur_prev.installation.revision,
                             process_receipt=rb_proc,
+                            sandbox_pid=restarted.get("sandbox_pid"),
                         )
                         old_receipt["launch"] = rb_proc.model_dump(mode="json")
                         old_receipt["launch_generation"] = rb_proc.launch_generation
@@ -12702,7 +12640,7 @@ class PluginDeployerRunner:
     ) -> None:
         stopper = stop_event or threading.Event()
         refresh = threading.Thread(
-            target=self._keep_channel_owner_online, args=(stopper,), daemon=True
+            target=self._keep_runner_online, args=(stopper,), daemon=True
         )
         refresh.start()
         try:

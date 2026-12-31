@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
@@ -485,6 +486,7 @@ def test_uv_preflight_compares_driver_and_toolkit_independently(tmp_path, monkey
     for name, line in (
         ("nvidia-smi", "Driver Version: 570.86  CUDA Version: 12.8"),
         ("nvcc", "Cuda compilation tools, release 12.1, V12.1.105"),
+        ("ninja", "1.13.0"),
     ):
         tool = tmp_path / name
         tool.write_text(f"#!/bin/sh\necho '{line}'\n")
@@ -496,6 +498,7 @@ def test_uv_preflight_compares_driver_and_toolkit_independently(tmp_path, monkey
             "cuda-toolkit>=12.1",
             "cuda-toolkit>=12.2",
             "cuda-driver>=12.10",
+            "ninja-build",
         ]
     ) == ["cuda-toolkit>=12.2", "cuda-driver>=12.10"]
 
@@ -1044,7 +1047,9 @@ def _ssh_uv_project(root: Path, *, device: str = "cpu", planned: bool = False) -
     source = root / "rapidocr"
     source.mkdir(parents=True)
     (source / "serve.py").write_text(
-        "import signal\nimport device_backend\nsignal.alarm(30)\nsignal.pause()\n"
+        "import os, signal, device_backend\nfrom pathlib import Path\n"
+        "Path(os.environ['YOAO_PLUGIN_DATA_DIR'], 'inner-pid').write_text(str(os.getpid()))\n"
+        "signal.alarm(30)\nsignal.pause()\n"
     )
     manifest = _sample_oci_manifest_dict()
     runtime = {
@@ -1341,6 +1346,27 @@ def _installed_uv_state(client, installation_id: str) -> Path:
     return state
 
 
+def test_remote_uv_preview_uses_installed_python_not_login_default(
+    uv_ssh, tmp_path: Path
+) -> None:
+    from yoao._plugin_uv import compute_source_tree_sha256
+
+    source = _ssh_uv_project(tmp_path / "controlled")
+    tools = uv_ssh.root.parents[3] / "bin"
+    (tools / "python3").unlink()
+    (tools / "python3").write_text("#!/bin/sh\nexit 1\n")
+    (tools / "python3").chmod(0o755)
+    (tools / f"python3.{sys.version_info.minor}").symlink_to(sys.executable)
+    facts = plugin_ssh_deployer.RemoteHostFacts("amd64", False, True, 1000, [], False)
+    preview = plugin_ssh_deployer.inspect_remote_uv_local_source(
+        uv_ssh,
+        local_source={"path": str(source)},
+        allowed_build_roots=[str(source.parent)],
+        target=facts.to_target_machine_spec(execution_mode="uv_venv"),
+    )
+    assert preview.source_tree_sha256 == compute_source_tree_sha256(source)
+
+
 def test_remote_uv_source_preview_and_stage_check_policy_and_snapshot(
     uv_ssh,
     tmp_path: Path,
@@ -1576,6 +1602,14 @@ def test_remote_uv_launch_and_restart_preserve_target_asset_identity(
             )
             assert launch["selected_extras"] == ["cuda"]
             assert launch["source_tree_sha256"] == preview.source_tree_sha256
+            inner_pid = state / "data/inner-pid"
+            for _ in range(100):
+                if inner_pid.exists() and inner_pid.stat().st_size:
+                    break
+                time.sleep(0.02)
+            assert launch["sandbox_pid"] == int(inner_pid.read_text())
+            assert launch["sandbox_pid"] != launch["pid"]
+            inner_pid.unlink()
             assert launch["rebuilt_venv"] is (generation == 1)
             assert launch["python_version"]
             assert not any("test-token" in cmd for cmd in uv_ssh.commands)
@@ -2189,6 +2223,92 @@ def test_ssh_http_routes_keep_secrets_off_disk_reject_fabricated_ids_and_block_m
             },
         )
         assert cred_revoked.status_code == 409
+
+
+def test_recovered_ssh_install_tracks_only_the_verified_source(tmp_path: Path) -> None:
+    from app.services.plugin_update_service import PluginUpdateStateStore
+
+    store = PluginDeployJobStore(tmp_path / "queue")
+    states = PluginUpdateStateStore(store.directory)
+    node = {"deployment": "local", "runner_id": "runner-1"}
+    store.record_node_heartbeat(
+        {
+            **node,
+            "allowed_image_hosts": ["ghcr.io"],
+            "docker_network": "yoao-plugins",
+            "allowed_ports": [18100],
+            "available_gpus": [],
+            "owned_installations": [],
+        }
+    )
+    git = {
+        "repo": "YOAO-Labs/YOAO-Plugins",
+        "ref": "main",
+        "subdir": "plugins/inference/sam3",
+        "commit_sha": "a" * 40,
+    }
+    job = store.reserve(
+        action="deploy_inference_ssh",
+        payload={
+            "catalog_id": "sam3",
+            "name": "sam3",
+            "remote_node_id": str(uuid.uuid4()),
+            "ssh_host": "192.168.1.90",
+            "ssh_port": 22,
+            "ssh_username": "ubuntu",
+            "expected_host_key_fingerprint": "SHA256:" + "A" * 43,
+            "host_port": 18100,
+            "runtime_mode": "uv_venv",
+            "git_source": git,
+            "source_tier": "official",
+            "catalog_verified_official": True,
+        },
+        requested_by_id=str(uuid.uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment=node["deployment"],
+        expected_runner_id=node["runner_id"],
+    )
+    iid = str(uuid.uuid4())
+    store.publish(job["id"])
+    store.claim_next_job(**node)
+    store.append_progress(
+        **node,
+        job_id=job["id"],
+        phase="activating",
+        status="failed",
+        uncertain=True,
+        result={"installation_id": iid},
+    )
+    receipt = {
+        "job_id": job["id"],
+        "reconciled_job_id": job["id"],
+        "installation_id": iid,
+        "verified": True,
+        "operation": "recover",
+        "status": "active",
+        "source_kind": "git_source",
+        "git_source": git,
+        "source_tree_sha256": "b" * 64,
+    }
+
+    def recover(**changes):
+        return store.reconcile_job(
+            **node,
+            job_id=job["id"],
+            result={**receipt, **changes},
+            verified_clean=True,
+            message="Recovered SSH launch",
+        )
+
+    with pytest.raises(DeployerValidationError):
+        recover(installation_id=str(uuid.uuid4()))
+    with pytest.raises(DeployerValidationError):
+        recover(git_source={**git, "commit_sha": "e" * 40})
+    assert states.read(iid)["installed_source_tree_sha256"] is None
+    assert recover()["status"] == "succeeded"
+    state = states.read(iid)
+    assert state["installed_source_tree_sha256"] == "b" * 64
+    assert state["tracked_source"] == {"git_source": git, "source_tier": "official"}
 
 
 def test_store_rejects_raw_ssh_secret_and_unowned_manage_target(tmp_path: Path) -> None:
@@ -3196,6 +3316,11 @@ def test_uv_gpu_qualification_binds_live_process_and_checks_both_releases():
     gpu_info = {"driver_version": "580.65", "uuid_source": "observed"}
     args = (receipt, manifest, gpu_info, {"driver_version": "580.65"}, "boot-1")
     _verify_uv_gpu(*args, report)
+    _verify_uv_gpu(*args, {**report, "pid": 2}, sandbox_pid=2)
+    with pytest.raises(PluginObservationRejected):
+        _verify_uv_gpu(*args, report, sandbox_pid=2)
+    with pytest.raises(PluginObservationRejected):
+        _verify_uv_gpu(*args, {**report, "pid": 2})
     for changed in (
         {"boot_id": "previous"},
         {"pid": 3211},

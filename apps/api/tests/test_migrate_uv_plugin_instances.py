@@ -84,8 +84,10 @@ class Platform:
         self.replacement = self.state / "uv-new" / "receipt.json"
         self.kind = "local_source"
         self.source = LOCAL
+        self.source_tier = "third_party"
         self.ssh = False
         self.active = OLD
+        self.runner_id = "runner"
         self.phase = "active"
         self.failure = None
         self.job = None
@@ -126,7 +128,7 @@ class Platform:
             "source_tree_sha256": "b" * 64,
             "lockfile_sha256": "c" * 64,
             "selected_extras": [],
-            "source_tier": "third_party",
+            "source_tier": self.source_tier,
             "device": "cpu",
         }
 
@@ -232,13 +234,23 @@ class Platform:
         assert request.headers["authorization"] == "Bearer admin-secret"
         path = request.url.path
         body = json.loads(request.content or b"{}")
+        if path == DEPLOY + "/updates/status":
+            installed = {
+                "installation_id": NEW,
+                "installed_source_tree_sha256": "b" * 64,
+                "tracked_source": {
+                    self.kind: self.source,
+                    "source_tier": self.source_tier,
+                },
+            }
+            return {"items": [installed] if self.active == NEW else []}
         if path == DEPLOY + "/status":
             return {
                 "requires_inspection": False,
                 "jobs": [],
                 "nodes": [
                     {
-                        "runner_id": "runner",
+                        "runner_id": self.runner_id,
                         "deployment": "test",
                         "online": True,
                         "owned_installations": [] if self.ssh else [self.active],
@@ -317,7 +329,7 @@ class Platform:
                 "action": action,
                 "requires_inspection": False,
                 "status": "queued",
-                "runner_id": "runner",
+                "runner_id": self.runner_id,
                 "payload": payload,
             }
         elif self.job and path == f"{DEPLOY}/jobs/{self.job['id']}":
@@ -418,6 +430,25 @@ def test_queue_and_real_runner_inventory(platform):
         for job in report["legacy_jobs"]
     )
     assert not api.submissions
+
+
+def test_inventory_checks_installed_git_identity_not_registry_default(platform):
+    api = platform
+    api.kind, api.source, api.source_tier = "git_source", GIT, "official"
+    api.active = NEW
+    api.original.unlink()
+    receipt = api.receipt(NEW)
+    _write(api.replacement, receipt)
+    (instance,) = api.run("inventory", expected=0)["instances"]
+    assert instance["installed_source"]["source_tier"] == "official"
+
+    for mismatch in (
+        {"git_source": {**GIT, "ref": "other"}},
+        {"source_tree_sha256": "9" * 64},
+        {"source_tier": "third_party"},
+    ):
+        _write(api.replacement, {**receipt, **mismatch})
+        assert not api.run("inventory")["cutover_ready"]
 
 
 def test_ssh_inventory_checks_the_pinned_source_not_the_snapshot_path(platform):
@@ -631,6 +662,22 @@ def test_lost_poll_resumes_same_job(platform):
     api.failure = None
     assert api.run(*args, expected=0)["cutover_ready"]
     assert len(api.submissions) == 1
+
+
+def test_halted_restore_requires_explicit_new_session_on_same_deployment(platform):
+    api = platform
+    api.failure = "halted"
+    api.run("migrate", "--mapping-file", str(api.mapping))
+    (manifest,) = api.backups.glob("*/backup-manifest.json")
+    args = ("restore", "--backup-manifest", str(manifest))
+    api.runner_id = str(uuid4())
+    assert api.run(*args)["error"]
+    assert api.run(*args, "--restart-runner-id", str(uuid4()))["error"]
+    assert api.phase == "disabled" and len(api.submissions) == 1
+    report = api.run(*args, "--restart-runner-id", api.runner_id, expected=0)
+    assert report["outcomes"][0]["status"] == "failed_restored"
+    assert api.submissions[-1]["expected_runner_id"] == api.runner_id
+    assert api.phase == "active"
 
 
 @pytest.mark.parametrize(

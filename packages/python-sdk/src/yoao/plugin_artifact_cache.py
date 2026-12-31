@@ -1349,20 +1349,22 @@ class PluginArtifactCache:
             dest = resolved_data / rel
             if dest.resolve() != dest:
                 raise ArtifactCacheError(f"权重落盘路径不得使用符号链接：{rel}")
-            bundled = (
-                bundle_data_dir / rel
-                if offline and bundle_data_dir and spec.redistributable
-                else None
-            )
-            if bundled is not None and bundled.is_file():
-                if bundled.resolve() != bundled:
+            local_only = spec.auth_scope == "gated:huggingface"
+            local_source = None
+            if local_only:
+                if dest.is_file() and not self.blob_path(spec.sha256).exists():
+                    local_source = dest
+            elif offline and bundle_data_dir and spec.redistributable:
+                local_source = bundle_data_dir / rel
+            if local_source is not None and local_source.is_file():
+                if local_source.resolve() != local_source:
                     raise ArtifactIntegrityError(
                         f"离线权重路径不得使用符号链接：{rel}",
                         expected_sha256=spec.sha256,
                     )
                 cached = self.ingest_verified_local_file(
                     spec,
-                    bundled,
+                    local_source,
                     owner_ref=owner_ref,
                     plugin_id=plugin_id,
                     plugin_version=plugin_version,
@@ -1381,7 +1383,7 @@ class PluginArtifactCache:
                     downloader=downloader,
                     cancel_check=cancel_check,
                     enforce_license_acceptance=enforce_license_acceptance,
-                    offline=offline,
+                    offline=offline or local_only,
                 )
             linked = dest.exists() and dest.samefile(cached.blob_path)
             if not linked:
@@ -1409,7 +1411,7 @@ class PluginArtifactCache:
                     blob_path=cached.blob_path,
                     sha256=cached.sha256,
                     size_bytes=cached.size_bytes,
-                    cache_hit=cached.cache_hit,
+                    cache_hit=local_only or cached.cache_hit,
                     downloaded=cached.downloaded,
                     linked=linked,
                 )

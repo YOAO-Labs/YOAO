@@ -376,7 +376,16 @@ class Migration:
         data = response.json()
         return data if path == INSTALL else _object(data)
 
-    def instance(self, record: Doc, receipt_path: Path, nodes: list[Doc]) -> Doc:
+    def tracked_sources(self) -> dict[str, Doc]:
+        return {
+            _uuid(item["installation_id"]): item
+            for item in self.api(f"{DEPLOY}/updates/status")["items"]
+            if item.get("tracked_source")
+        }
+
+    def instance(
+        self, record: Doc, receipt_path: Path, nodes: list[Doc], tracked: dict[str, Doc]
+    ) -> Doc:
         inst = record["installation"]
         iid = _uuid(inst["installation_id"])
         owners = _owners(nodes, iid)
@@ -434,9 +443,15 @@ class Migration:
         hosts = node.get("allowed_git_hosts", ["github.com"])
         source = _installed_source(receipt, hosts)
         if source:
+            installed = tracked.get(iid)
+            kind = source["source_kind"]
             _require(
-                source["source_tier"] == inst["source_tier"],
-                f"Source tier mismatch for {iid}",
+                installed is not None
+                and installed["installed_source_tree_sha256"]
+                == source["source_tree_sha256"]
+                and installed["tracked_source"]
+                == {kind: source[kind], "source_tier": source["source_tier"]},
+                f"Installed source mismatch for {iid}",
             )
         bindings = self.api(f"{DEPLOY}/updates/{iid}/bindings")
         _require(
@@ -559,6 +574,7 @@ class Migration:
                 )
         installations = self.api(INSTALL)
         _require(isinstance(installations, list), "Invalid platform inventory")
+        tracked = self.tracked_sources()
         for node in status["nodes"]:
             for target in node["ssh_targets"]:
                 if target["runtime_mode"] == "uv_venv":
@@ -576,7 +592,7 @@ class Migration:
                 iid in receipts,
                 f"Missing runner receipt for live uv installation {iid}",
             )
-            item = self.instance(record, receipts.pop(iid), status["nodes"])
+            item = self.instance(record, receipts.pop(iid), status["nodes"], tracked)
             if item["installed_source"]:
                 item["classification"] = "source_native"
                 if item["status"] == "active":
@@ -677,7 +693,7 @@ class Migration:
         ):
             time.sleep(1)
             nodes = self.api(f"{DEPLOY}/status")["nodes"]
-        current = self.instance(record, paths[iid], nodes)
+        current = self.instance(record, paths[iid], nodes, self.tracked_sources())
         for key in (
             "deployment",
             "runner_id",
@@ -899,6 +915,7 @@ class Migration:
         restore: bool = False,
         job_id: str | None = None,
         restart_job_id: str | None = None,
+        restart_runner_id: str | None = None,
     ) -> Doc:
         check_private_path(manifest.parent, expect_dir=True)
         snapshot = _read(manifest)
@@ -964,6 +981,14 @@ class Migration:
             candidate = self.verify_cutover(job, before, request)
             outcome.update(status="migrated", candidate_installation_id=candidate)
         else:
+            if restart_runner_id:
+                _require(
+                    restore
+                    and (job.get("result") or {}).get("outcome")
+                    == "rollback_failed_halted",
+                    "A new runner session is only valid for a halted restore",
+                )
+                before = {**before, "runner_id": restart_runner_id}
             outcome["status"] = self.recover(
                 manifest,
                 attempt,
@@ -1068,6 +1093,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     restore.add_argument("--backup-manifest", type=Path, required=True)
     restore.add_argument(
+        "--restart-runner-id",
+        help="explicitly approve the new session of the same deployment after a runner restart",
+    )
+    restore.add_argument(
         "--restart-job-id", help="attach the runner restart job after a lost response"
     )
     args = parser.parse_args(argv)
@@ -1135,7 +1164,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                             "Restore requires a pending migration in --backup-root",
                         )
                         outcome = migration.finish(
-                            manifest, restore=True, restart_job_id=args.restart_job_id
+                            manifest,
+                            restore=True,
+                            restart_job_id=args.restart_job_id,
+                            restart_runner_id=args.restart_runner_id,
                         )
                         report = {"outcomes": [outcome], "cutover_ready": False}
                     else:

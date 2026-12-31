@@ -1416,6 +1416,11 @@ class RegisterDirectPluginRequest(BaseModel):
 class PluginActivateRequest(PluginInstallationCommand):
     receipt: PluginLaunchReceipt | None = None
     process_receipt: PluginProcessLaunchReceipt | None = None
+    sandbox_pid: StrictInt | None = Field(
+        default=None,
+        ge=1,
+        description="Runner-observed Python PID in the CUDA uv process's PID namespace. The launch receipt retains the host supervisor PID.",
+    )
     qualification: PluginLifecycleQualification | None = None
     recovery_mode: StrictBool = False
     expected_intent_revision: int | None = Field(default=None, ge=1, strict=True)
@@ -1424,6 +1429,11 @@ class PluginActivateRequest(PluginInstallationCommand):
     def _validate_receipt_exclusivity(self) -> PluginActivateRequest:
         if self.receipt is not None and self.process_receipt is not None:
             raise ValueError("Specify at most one of receipt or process_receipt")
+        if self.sandbox_pid is not None and (
+            self.process_receipt is None
+            or not self.process_receipt.resource.physical_gpu_uuid
+        ):
+            raise ValueError("sandbox_pid requires a CUDA process receipt")
         return self
 
 

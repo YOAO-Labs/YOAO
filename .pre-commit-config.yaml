@@ -21,6 +21,15 @@ repos:
 
   - repo: local
     hooks:
+      - id: sdk-version
+        name: Check published Python SDK version
+        entry: uv run --offline --no-project --python '>=3.11' python scripts/ci/sdk_version.py
+        language: system
+        fail_fast: true
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
       - id: prettier
         name: prettier (repository text)
         entry: pnpm exec prettier --write --ignore-unknown --ignore-path .prettierignore

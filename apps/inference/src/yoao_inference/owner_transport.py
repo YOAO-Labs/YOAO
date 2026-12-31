@@ -895,20 +895,25 @@ class BackendTransportGPUControlAdapter:
         ):
             raise RoutingUnavailable()
         route_operation = "gpu:unload" if operation == "unload" else "backend_http"
-        acquired = await _execute_routing(
-            self._routing_runtime,
-            "acquire",
-            {
-                "pool_id": None,
-                "registry_id": str(registry_id),
-                "project_id": None,
-                "mode": "direct",
-                "required_instance_id": str(registry_id),
-                "owner": "inference_gpu_control",
-                "operation": route_operation,
-            },
-            command_id=uuid.uuid4(),
-        )
+        if operation in {"reset", "mode"}:
+            acquired = await self._routing_runtime.manager.acquire_gpu_lifecycle(
+                registry_id
+            )
+        else:
+            acquired = await _execute_routing(
+                self._routing_runtime,
+                "acquire",
+                {
+                    "pool_id": None,
+                    "registry_id": str(registry_id),
+                    "project_id": None,
+                    "mode": "direct",
+                    "required_instance_id": str(registry_id),
+                    "owner": "inference_gpu_control",
+                    "operation": route_operation,
+                },
+                command_id=uuid.uuid4(),
+            )
         if not isinstance(acquired, RoutingScopeView):
             raise RoutingUnavailable()
         if (

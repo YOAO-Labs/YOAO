@@ -354,11 +354,6 @@ def deployment(request, runner_module, tmp_path: Path, monkeypatch):
             "manifest": {**_manifest("container"), "artifact": IMAGE},
         },
     }
-    monkeypatch.setattr(
-        runner_module,
-        "_resolve_fastest_pip_index_url",
-        lambda: pytest.fail("mirror probed before source verification"),
-    )
     installed = (remote_root / inst_id if remote else receipt_path.parent) / "source"
 
     def invoke(mode, *, install=False):
