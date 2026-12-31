@@ -308,6 +308,65 @@ def test_rejects_invalid_plan_artifact(root, change):
     assert root.assess()["YOAO"]
 
 
+def require_review(facts, count=1):
+    facts.pr["baseRef"]["branchProtectionRule"] = {
+        "requiresApprovingReviews": True,
+        "requiredApprovingReviewCount": count,
+        "requiresCodeOwnerReviews": False,
+        "requireLastPushApproval": False,
+        "requiresStatusChecks": False,
+    }
+
+
+def test_no_required_approvals_still_checks_blockers_and_native_ci(root):
+    root.pr["reviews"] = connection()
+    assert root.assess()["YOAO"] == []
+    require_review(root, count=0)
+    assert root.assess()["YOAO"] == []
+    root.pr["reviews"] = connection(review(state="CHANGES_REQUESTED"))
+    assert "Outstanding changes requested" in root.assess()["YOAO"]
+    root.pr["reviews"] = connection(review(state="DISMISSED"))
+    assert root.assess()["YOAO"] == []
+    root.pr["reviewThreads"] = connection({"isResolved": False})
+    assert "Unresolved review threads" in root.assess()["YOAO"]
+    root.pr["reviewThreads"] = connection()
+    root.run["conclusion"] = "failure"
+    assert root.assess()["YOAO"]
+
+
+@pytest.mark.parametrize(
+    "field", ["requiresCodeOwnerReviews", "requireLastPushApproval"]
+)
+def test_zero_count_cannot_override_required_github_decision(root, field):
+    require_review(root, count=0)
+    root.pr["baseRef"]["branchProtectionRule"][field] = True
+    assert root.assess()["YOAO"]
+    root.pr["reviewDecision"] = "APPROVED"
+    assert root.assess()["YOAO"] == []
+
+
+def test_zero_count_ruleset_does_not_waive_a_classic_minimum(root):
+    root.rules.append(
+        {
+            "type": "pull_request",
+            "parameters": {
+                "required_approving_review_count": 0,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
+            },
+        }
+    )
+    root.pr["reviews"] = connection()
+    assert root.assess()["YOAO"] == []
+    root.rules[0]["parameters"]["require_last_push_approval"] = True
+    assert root.assess()["YOAO"]
+    require_review(root)
+    root.pr["reviewDecision"] = "APPROVED"
+    assert root.assess()["YOAO"]
+    root.pr["reviews"] = connection(review())
+    assert root.assess()["YOAO"] == []
+
+
 @pytest.mark.parametrize(
     "vote",
     [
@@ -319,11 +378,14 @@ def test_rejects_invalid_plan_artifact(root, change):
     ],
 )
 def test_github_decision_alone_cannot_approve_current_head(root, vote):
+    require_review(root)
     root.pr.update(reviewDecision="APPROVED", reviews=connection(vote))
     assert root.assess()["YOAO"]
 
 
 def test_dismissal_clears_blocker_but_does_not_restore_earlier_approval(root):
+    require_review(root)
+    root.pr["reviewDecision"] = "APPROVED"
     root.pr["reviews"] = connection(review(), review("other", "CHANGES_REQUESTED"))
     assert root.assess()["YOAO"]
     root.pr["reviews"] = connection(review(), review("other", "DISMISSED"))
@@ -414,8 +476,13 @@ def test_merged_lock_requires_premerge_approval_and_actual_destination_push(fact
     facts.open("YOAO")
     facts.merged("YOAO")
     facts.revisions["YOAO"]["checkout_sha"] = BASE
-    facts.pr.update(state="MERGED", mergedAt="2026-01-01T01:00:02Z")
+    facts.pr.update(
+        state="MERGED", mergedAt="2026-01-01T01:00:02Z", reviews=connection()
+    )
     facts.workflow("YOAO", "ci.yml", ["Plan", "Verdict"])
+    assert native.verify_updates(facts.revisions) == []
+    require_review(facts)
+    facts.pr.update(reviewDecision="APPROVED", reviews=connection(review()))
     assert native.verify_updates(facts.revisions) == []
     facts.run["head_sha"] = BASE
     assert native.verify_updates(facts.revisions)
