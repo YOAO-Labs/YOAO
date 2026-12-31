@@ -94,7 +94,7 @@ def public_lock_waits(packages):
 
 def verdicts(inputs, pins, native):
     """Never waive a native, review or track failure to let a provider land first."""
-    shared = store.native_failures(native)
+    shared = store.Verdict.from_native(native)
     versions = inputs["versions"]
     public = {**pins["public-python"], **pins["public-javascript"]}
     pending = {name for name in versions if public[name] != versions[name]}
@@ -127,7 +127,9 @@ def verdicts(inputs, pins, native):
                     required.update(
                         pkg for pkg, version in row.items() if versions[pkg] != version
                     )
-        results[repo] = store.Verdict(shared, public_lock_waits(required))
+        results[repo] = store.Verdict(
+            shared.failures, public_lock_waits(required), shared.running
+        )
     return results
 
 

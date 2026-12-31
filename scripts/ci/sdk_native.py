@@ -197,6 +197,10 @@ def _reviews(repo, pr):
         )
 
 
+class PendingRun(str):
+    """A verified workflow identity awaiting its conclusion."""
+
+
 def _success(record):
     return record["status"] == "completed" and record["conclusion"] == "success"
 
@@ -239,11 +243,6 @@ def _run(full, workflow, event, branch, sha, rev):
         or run["head_branch"] != branch
     ):
         raise ValueError(f"Latest {event} run has the wrong identity")
-    if not _success(run):
-        result = run["conclusion"] or run["status"]
-        raise ValueError(
-            f"{event} run {_id(run['id'])}/{_id(run['run_attempt'])}: {result}"
-        )
     if event == "pull_request" and not any(
         pr["number"] == rev["pr"]
         and pr["head"]["sha"] == sha
@@ -426,6 +425,20 @@ def _workflows(repo, rev, branch, sha, merge=None):
     for workflow, jobs in WORKFLOWS[repo].items():
         try:
             run = _run(full, workflow, event, branch, sha, rev)
+            if not _success(run):
+                result = run["conclusion"] or run["status"]
+                run_id, attempt = _id(run["id"]), _id(run["run_attempt"])
+                detail = f"{event} run {run_id}/{attempt}: {result}"
+                if run["conclusion"] is None and run["status"] in {
+                    "requested",
+                    "queued",
+                    "pending",
+                    "waiting",
+                    "in_progress",
+                }:
+                    blockers.append(PendingRun(f"{workflow}: {detail}"))
+                    continue
+                raise ValueError(detail)
             _jobs(full, run, jobs)
             if event == "pull_request":
                 _proof(full, run, jobs, rev["pr"], merge)
@@ -452,12 +465,7 @@ def verify_merged_reviews(revisions):
 
 def verify_updates(revisions):
     verify_merged_reviews(revisions)
-    return [
-        f"{repo}: {reason}"
-        for repo, rev in revisions.items()
-        if rev["pr"]
-        for reason in _member(repo, rev)
-    ]
+    return {repo: _member(repo, rev) for repo, rev in revisions.items() if rev["pr"]}
 
 
 def verify_defaults(inputs):

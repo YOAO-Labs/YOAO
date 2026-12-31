@@ -7,6 +7,7 @@ import pytest
 import sdk_gate as gate
 import sdk_gate_state as store
 from test_sdk_integration import Repositories, block
+from test_sdk_native import Evidence, connection
 
 
 @pytest.fixture
@@ -149,6 +150,38 @@ def test_missed_force_push_and_base_movement_revoke_a_matching_digest(group):
     )
     group["repositories"]["YOAO-Docs"]["base_sha"] = "9" * 40
     assert gate.registration(old, group, {})["generation"] == 2
+
+
+def test_native_ci_wait_is_pending_only_for_the_current_healthy_pr(
+    controller, monkeypatch
+):
+    evidence = Evidence(monkeypatch)
+    evidence.open("YOAO")
+    evidence.workflow("YOAO", "ci.yml", ["Plan", "Verdict"])
+    evidence.plan()
+
+    def expect(status):
+        controller.events.clear()
+        controller.native = evidence.assess()
+        controller.sync()
+        assert [event[0] for event in controller.events] == [status] * 4
+
+    for status in ("requested", "queued", "pending", "waiting", "in_progress"):
+        evidence.run.update(status=status, conclusion=None)
+        expect("in_progress")
+    evidence.pr["reviewThreads"] = connection({"isResolved": False})
+    expect("failure")
+    evidence.pr["reviewThreads"] = connection()
+    base = evidence.run["pull_requests"][0]["base"]
+    previous = base["sha"]
+    base["sha"] = "e" * 40
+    expect("failure")
+    base["sha"] = previous
+    for result in ("cancelled", "failure", "timed_out"):
+        evidence.run.update(status="completed", conclusion=result)
+        expect("failure")
+    evidence.run.update(status="completed", conclusion="success")
+    expect("success")
 
 
 def test_review_revocation_and_recovery_reuse_exact_artifacts(controller):

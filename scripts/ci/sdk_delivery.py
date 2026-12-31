@@ -250,20 +250,25 @@ def require_fresh(state, current):
 
 def verdicts(state, current, report):
     sdk_native.verify_merged_reviews(state["inputs"]["repositories"])
-    updates = tuple(sdk_native.verify_updates(current["locks"]))
-    native = store.native_failures(report["native"]) + updates
+    updates = store.Verdict.from_native(sdk_native.verify_updates(current["locks"]))
+    shared = store.Verdict.from_native(report["native"])
+    native = store.Verdict(
+        shared.failures + updates.failures, running=shared.running + updates.running
+    )
     opened = current["opened"]
-    results = {(repo, sha): store.Verdict(native) for repo, sha in opened.items()}
+    results = {(repo, sha): native for repo, sha in opened.items()}
     for repo, source in report["verdicts"].items():
         sha = state["inputs"]["repositories"][repo]["head_sha"]
-        failures = source.failures + updates
+        failures = source.failures + updates.failures
         if not opened and source.waiting:
             failures += (f"{repo}: locks do not match the delivered SDK versions",)
         results[repo, sha] = store.Verdict(
-            failures, ("Waiting for the approved lock PRs to merge",) if opened else ()
+            failures,
+            ("Waiting for the approved lock PRs to merge",) if opened else (),
+            source.running + updates.running,
         )
     if not results:
-        if native:
-            raise ValueError("; ".join(native))
+        if native.blockers:
+            raise ValueError("; ".join(native.blockers))
         sdk_native.verify_defaults(state["inputs"])
     return results

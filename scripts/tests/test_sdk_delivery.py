@@ -109,7 +109,9 @@ def flow(monkeypatch):
     monkeypatch.setattr(
         release.sdk_lock_proof, "verify", lambda *a, **kw: deepcopy(ctx.locks)
     )
-    monkeypatch.setattr(release.sdk_native, "verify_updates", lambda locks: ctx.native)
+    monkeypatch.setattr(
+        release.sdk_native, "verify_updates", lambda locks: {"YOAO": ctx.native}
+    )
     monkeypatch.setattr(
         release.sdk_native, "verify_merged_reviews", lambda revisions: None
     )
@@ -197,6 +199,11 @@ def test_lock_wait_cannot_hide_failed_ci_or_stale_consumer_pins(flow):
     lock = flow.locks["YOAO"]
     lock.update(pr=99, head_sha="e" * 40, checkout_sha="e" * 40)
     flow.sync()
+    flow.native = [release.sdk_native.PendingRun("queued")]
+    flow.events.clear()
+    flow.sync()
+    assert ("YOAO", lock["head_sha"], "in_progress") in flow.events
+    assert ("YOAO-Plugins", source["head_sha"], "in_progress") in flow.events
     flow.native = ["Required check failed"]
     flow.sync()
     assert ("YOAO", lock["head_sha"], "failure") in flow.events

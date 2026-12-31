@@ -136,7 +136,10 @@ def _snapshot(root, state, app):
     if (
         report["native"] != {repo: [] for repo in BRANCHES}
         or decisions.keys() != production["open_consumers"].keys()
-        or any(v.failures or set(v.waiting) - allowed for v in decisions.values())
+        or any(
+            v.failures or v.running or set(v.waiting) - allowed
+            for v in decisions.values()
+        )
     ):
         raise ValueError(
             "SDK rollout blocked by native checks, reviews or gate failures"
