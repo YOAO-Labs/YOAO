@@ -22,3 +22,11 @@ All files in `infra/compose/` keep build contexts, volume paths, and default sec
   ```
 
 All Compose files in the root and `infra/compose/` are registered in `apps/api/app/assembly/modules/` and verified by `apps/api/tests/test_assembly_compose_overlays.py`.
+
+## Development auxiliary overlays
+
+- `infra/compose/docker-compose.identity.yml`: runs the credential mail process; set `IDENTITY_MAIL_NETWORK` to choose the network.
+- `infra/compose/docker-compose.assets-cleanup.yml`: runs derived-object cleanup; set `ASSETS_SOURCE_NETWORK` to reach the Source service.
+- `infra/compose/docker-compose.notifications-publisher.yml`: enables `notifications-publisher` when notification publishing permissions need isolation.
+- `infra/compose/docker-compose.audit.yml`: manual audit maintenance via the `maintenance` profile.
+- `infra/compose/docker-compose.labeling-mask-gc.yml`: historical Mask garbage collection via the `mask-gc` profile.

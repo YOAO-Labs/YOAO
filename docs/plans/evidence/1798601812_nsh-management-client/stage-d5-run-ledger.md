@@ -1,6 +1,6 @@
 # 阶段 D 第五批：信息覆盖与终端交互对照
 
-[返回迁移计划](../../1798601812_nsh-management-client.md) · [终端操作](../../../../DEV.md#独立管理终端) · [前四批的读取边界](stage-d4-run-ledger.md)
+[返回迁移计划](../../1798601812_nsh-management-client.md) · [终端操作](../../../../apps/tui/README.md) · [前四批的读取边界](stage-d4-run-ledger.md)
 
 ## 2026-12-30 · Linux x86_64 本地验收
 

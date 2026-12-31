@@ -68,6 +68,14 @@ repos:
         pass_filenames: false
         verbose: true
 
+      - id: dev-guide-budget
+        name: Check DEV.md size budget
+        entry: node scripts/checks/check-dev-guide.mjs
+        language: system
+        files: ^(DEV\.md|scripts/checks/check-dev-guide\.mjs)$
+        pass_filenames: false
+        verbose: true
+
       - id: comment-ratchet
         name: Reject new explanatory comments
         entry: uv run --script scripts/checks/check_comments.py --staged

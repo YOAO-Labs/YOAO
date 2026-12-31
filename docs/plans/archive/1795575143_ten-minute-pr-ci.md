@@ -68,4 +68,4 @@ For backend pruning, rank cases by setup, test and teardown time on the critical
 
 - [PR #195](https://github.com/YOAO-Labs/YOAO/pull/195) introduced the affected lane and verdict checks. The three-file pilot matched none of the 69 historical PRs in the successor study. Its probe did not measure ordinary PR latency.
 - [PR #235](https://github.com/YOAO-Labs/YOAO/pull/235) retired the pilot. The proposed mandatory queue and per-candidate full gate were not adopted. There is no qualifying series of 30 first attempts under 600 seconds.
-- The [current workflow](../../../.github/workflows/ci.yml) runs the full suite on covered PRs and pushes to `dev`, as well as scheduled and manual runs. See [PR checks](../../../DEV.md#pr-检查) and the [testing guide](https://yoao-labs.github.io/YOAO-Docs/dev/testing).
+- The [current workflow](../../../.github/workflows/ci.yml) runs the full suite on covered PRs and pushes to `dev`, as well as scheduled and manual runs. See [PR checks](../../ci/pr-checks.md) and the [testing guide](https://yoao-labs.github.io/YOAO-Docs/dev/testing).

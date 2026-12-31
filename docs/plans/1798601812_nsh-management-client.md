@@ -5,7 +5,7 @@
 **D1–D5、E1–E3（含隔离 FastAPI + PostgreSQL 实库联调）及阶段 R（独立分发验证与 Python SDK 旧 TUI 清理）均已完成本地验收；本计划不触发正式发版或 PyPI/GitHub Release 推送。** 架构和边界见 [ADR-0223](../adr/0223-standalone-nsh-management-client.md)。本计划不指定发布版本或时间。目标是在无头机器上通过 `yoao-tui` 获取当前身份在 Web 非工作台区域能看到的业务信息，再按风险逐步开放管理操作。
 
 - 阶段 A 已接入平台认证、项目权限、任务查询和只读命中详情。原型及样例数据已移除；[阶段 A 验收记录](evidence/1798601812_nsh-management-client/stage-a-run-ledger.md)区分本地结果和未验证环境。
-- 阶段 B 已接入项目概览、任务、对象、轨迹、筛选统计及授权成员绩效。[阶段 B 验收记录](evidence/1798601812_nsh-management-client/stage-b-run-ledger.md)列出与 Web 对照的范围、边界和限制。[终端操作](../../DEV.md#独立管理终端)。
+- 阶段 B 已接入项目概览、任务、对象、轨迹、筛选统计及授权成员绩效。[阶段 B 验收记录](evidence/1798601812_nsh-management-client/stage-b-run-ledger.md)列出与 Web 对照的范围、边界和限制。[终端操作](../../apps/tui/README.md)。
 - 阶段 C 已开放勾选任务的分派与导出，可按来源查看作业、核对回执并下载结果。[阶段 C 验收记录](evidence/1798601812_nsh-management-client/stage-c-run-ledger.md)区分真实写入、故障注入、自动化边界及环境限制。
 - 阶段 D 第一批已接入平台概览、项目资料与配置、模板、批次、个人队列、讨论、通知、绩效与全局搜索。[日常协作对照与验收记录](evidence/1798601812_nsh-management-client/stage-d1-run-ledger.md)区分真实账号、自动化权限用例及未覆盖内容。该批只读，不认领任务、不标已读。
 - 阶段 D 第二批可从数据集、全局搜索和项目关联进入样本、来源、扫描与同步、质量、标签统计和冻结版本。存储管理按权限展示连接、位置、用途、站点、容量、回收和迁移记录。[数据链路对照与验收记录](evidence/1798601812_nsh-management-client/stage-d2-run-ledger.md)区分实机读数、空状态与自动化用例。本批不触发探测或写操作，不把上次观测当作实时核验。

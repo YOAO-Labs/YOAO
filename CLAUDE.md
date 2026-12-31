@@ -79,7 +79,7 @@ Before committing, update documentation affected by the change (in this reposito
 | API                         | `YOAO-Labs/YOAO-Docs` (`api/`), `README.md`; regenerate `apps/api/openapi.snapshot.json` and affected artifacts |
 | Feature or user-visible fix | Relevant `YOAO-Labs/YOAO-Docs` (`user-guide/`) pages and top `CHANGELOG.md` Unreleased section                  |
 | Architecture                | `YOAO-Labs/YOAO-Docs` (`dev/concepts/`); ADR in `docs/adr/` when warranted                                      |
-| Environment variable        | `.env.example`, `DEV.md` (`YOAO-Docs` syncs `dev/reference/env-vars.md` automatically on push)                  |
+| Environment variable        | `.env.example` (`YOAO-Docs` syncs `dev/reference/env-vars.md` automatically on push)                            |
 | Removed or renamed symbol   | Search Markdown references and update affected links                                                            |
 
 Keep rendered documentation about the current system, without dotted version provenance such as `vX.Y.Z`. Record provenance in Git history, `CHANGELOG.md`, or ADRs — not in source comments or frontmatter. Exceptions: `CHANGELOG.md`, `docs/adr/**`, and `*.generated.md`; runtime requirements, routes, and protocol versions remain valid.
@@ -107,7 +107,7 @@ Use only the relevant entry. Paths in skills are repository-relative unless link
 | Local shadcn component composition or registry update                   | [shadcn](.agents/skills/shadcn/SKILL.md). Preview registry changes; preserve local components, semantic tokens and Sonner notifications.                   |
 | Shared interaction behavior, keyboard handling, and overlays            | [ui-sdk](.agents/skills/ui-sdk/SKILL.md). Use installed SDK component entries from local adapters; use native HTML when it provides the complete behavior. |
 
-`README.md` covers setup; `DEV.md` covers local commands. Full user, developer, API, and ops guides live in `YOAO-Labs/YOAO-Docs` ([online docs](https://yoao-labs.github.io/YOAO-Docs/)). Use `docs/adr/README.md`, `docs/plans/README.md`, and `docs/research/README.md` to locate decisions, plans, and research in this repository.
+`README.md` covers setup; `DEV.md` stays a short local command quick-reference enforced by `scripts/checks/check-dev-guide.mjs` (place long guides in `YOAO-Labs/YOAO-Docs`, owning app/directory `README.md`, or `docs/ci/`). Full user, developer, API, and ops guides live in `YOAO-Labs/YOAO-Docs` ([online docs](https://yoao-labs.github.io/YOAO-Docs/)). Use `docs/adr/README.md`, `docs/plans/README.md`, and `docs/research/README.md` to locate decisions, plans, and research in this repository.
 
 For a reported UI defect, inspect the affected flow's recent API calls and console errors. `BugReportDrawer` stores evidence in PostgreSQL `bug_reports`; [runtime diagnostics](.agents/skills/yoao-runtime/references/diagnostics.md) gives a read-only fallback when an API token is unavailable.
 

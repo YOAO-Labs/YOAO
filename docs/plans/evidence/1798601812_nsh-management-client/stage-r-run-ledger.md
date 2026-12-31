@@ -1,6 +1,6 @@
 # 阶段 R：独立分发、入口切换与 Python SDK 清理验收记录
 
-[返回迁移计划](../../1798601812_nsh-management-client.md) · [构建和使用](../../../../DEV.md#独立管理终端)
+[返回迁移计划](../../1798601812_nsh-management-client.md) · [构建和使用](../../../../apps/tui/README.md)
 
 ## 2026-12-31 · Linux x86_64 独立归档实测与 Python SDK 退役验收
 

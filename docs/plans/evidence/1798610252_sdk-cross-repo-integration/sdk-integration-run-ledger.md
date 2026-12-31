@@ -4,7 +4,7 @@
 
 ## 2026-12-30 · P0.1 · 已合入源码的只读快照
 
-本地在 `YOAO/dev@dc643e1a9` 上运行尚未提交的解析器。以 [YOAO#288](https://github.com/YOAO-Labs/YOAO/pull/288) 正文的配套 PR 列表作为人工核对依据，显式传入 [DEV.md](../../../../DEV.md#sdk-联测快照) 的 YAML 示例，未修改历史 PR 或推断链接。`coordinator_sha` 是运行时本地 HEAD，不是解析器已合入的证明。
+本地在 `YOAO/dev@dc643e1a9` 上运行尚未提交的解析器。以 [YOAO#288](https://github.com/YOAO-Labs/YOAO/pull/288) 正文的配套 PR 列表作为人工核对依据，显式传入 [sdk-integration.md](../../../ci/sdk-integration.md#sdk-联测快照) 的 YAML 示例，未修改历史 PR 或推断链接。`coordinator_sha` 是运行时本地 HEAD，不是解析器已合入的证明。
 
 - 预期：仅接受四个已合入 PR，保留原 head 与合并提交；默认分支若已前进，证明仍包含合并提交，检出当前冻结的基线。
 - 实测：通过 GitHub 只读 API 获取四仓提交与源码版本，`--previous` 和 `--verify-workspace` 核对四个现有检出的 HEAD，重新读取远端后 `cmp` 确认两份快照逐字节一致。Docs 的合并提交与当前 `main` 不同，实际走了祖先校验。

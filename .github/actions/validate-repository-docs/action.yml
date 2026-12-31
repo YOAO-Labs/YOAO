@@ -6,6 +6,10 @@ runs:
     - name: Internal Markdown links
       shell: bash
       run: node scripts/checks/check-dead-links.mjs docs
+    - name: DEV.md size budget
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: node scripts/checks/check-dev-guide.mjs
     - name: ADR numbering and status
       if: ${{ !cancelled() }}
       shell: bash
