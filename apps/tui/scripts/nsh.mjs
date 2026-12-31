@@ -37,11 +37,16 @@ run("pnpm", ["--filter", "@yoao/api-types", "codegen"]);
 if (args[0] === "package") run("nsh", ["check"]);
 run("nsh", args);
 if (args[0] === "package") {
+  const archiveName = process.env.YOAO_TUI_ARCHIVE_NAME?.trim() || "yoao-tui.tar.gz";
+  if (!/^[A-Za-z0-9._-]+\.tar\.gz$/.test(archiveName) || archiveName.includes("..")) {
+    throw new Error(`非法归档文件名：${archiveName}`);
+  }
+  const archivePath = join("dist", archiveName);
   renameSync("dist/yoao-tui/yoaotui", "dist/yoao-tui/yoao-tui");
   copyFileSync("../../LICENSE", "dist/yoao-tui/LICENSE");
   copyFileSync(join(root, "LICENSE-APACHE"), "dist/yoao-tui/LICENSE-NSH");
-  run("tar", ["-czf", "dist/yoao-tui.tar.gz", "-C", "dist", "yoao-tui"]);
+  run("tar", ["-czf", archivePath, "-C", "dist", "yoao-tui"]);
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream("dist/yoao-tui.tar.gz")) hash.update(chunk);
-  writeFileSync("dist/yoao-tui.tar.gz.sha256", `${hash.digest("hex")}  yoao-tui.tar.gz\n`);
+  for await (const chunk of createReadStream(archivePath)) hash.update(chunk);
+  writeFileSync(`${archivePath}.sha256`, `${hash.digest("hex")}  ${archiveName}\n`);
 }

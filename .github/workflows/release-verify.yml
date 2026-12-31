@@ -202,6 +202,44 @@ jobs:
             ${{ runner.temp }}/sdk-reports/
           retention-days: 14
 
+  tui-verify:
+    name: TUI package check
+    needs: candidate-artifacts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - uses: ./.github/actions/setup-nsh
+      - name: Install TUI workspace dependencies
+        run: pnpm --filter '@yoao/tui...' install --frozen-lockfile
+      - name: Run TUI unit tests
+        run: pnpm --filter @yoao/tui test
+      - name: Package versioned candidate TUI archive
+        env:
+          RC_VERSION: ${{ needs.candidate-artifacts.outputs.rc-version }}
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: |
+          archive="yoao-tui-${RC_VERSION}-linux-x86_64.tar.gz"
+          YOAO_TUI_ARCHIVE_NAME="$archive" pnpm build:tui
+          python3 scripts/ci/verify-release-artifacts.py tui \
+            --archive "apps/tui/dist/${archive}" \
+            --version "$RC_VERSION" \
+            --platform linux-x86_64 \
+            --out "$RUNNER_TEMP/tui_package.json"
+      - name: Upload TUI candidate verification check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-tui-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tui_package.json
+            apps/tui/dist/yoao-tui-*.tar.gz
+            apps/tui/dist/yoao-tui-*.tar.gz.sha256
+          retention-days: 14
+
   install-migrate-smoke:
     name: Install and migrate
     needs: candidate-artifacts
@@ -349,6 +387,7 @@ jobs:
       - weekly-gate
       - candidate-artifacts
       - sdk-verify
+      - tui-verify
       - install-migrate-smoke
     runs-on: ubuntu-latest
     steps:
@@ -373,6 +412,12 @@ jobs:
         with:
           name: rc-sdk-${{ github.run_attempt }}
           path: rc-evidence/sdk
+      - name: Download TUI verification receipt
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-tui-${{ github.run_attempt }}
+          path: rc-evidence/tui
       - name: Download runtime verification receipts
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -387,11 +432,13 @@ jobs:
           mkdir -p rc-evidence/all-checks rc-evidence/out
           cp rc-evidence/images/rc-checks/web_artifact_check.json rc-evidence/all-checks/ 2>/dev/null || true
           cp rc-evidence/sdk/sdk_distribution.json rc-evidence/all-checks/ 2>/dev/null || true
+          cp rc-evidence/tui/tui_package.json rc-evidence/all-checks/ 2>/dev/null || true
           cp rc-evidence/runtime/*.json rc-evidence/all-checks/ 2>/dev/null || true
           python3 - <<'PY'
           import json, pathlib
           images_path = pathlib.Path("rc-evidence/images/rc-images/images-manifest.json")
           sdk_path = pathlib.Path("rc-evidence/all-checks/sdk_distribution.json")
+          tui_path = pathlib.Path("rc-evidence/all-checks/tui_package.json")
           artifacts = json.loads(images_path.read_text()) if images_path.is_file() else {}
           if sdk_path.is_file():
               d = json.loads(sdk_path.read_text()).get("details") or {}
@@ -402,6 +449,15 @@ jobs:
                   "sdist_sha256": d.get("sdist_sha256", ""),
                   "sdk_version": d.get("sdk_version", ""),
                   "platform_target_version": d.get("platform_target_version", ""),
+              }
+          if tui_path.is_file():
+              t = json.loads(tui_path.read_text()).get("details") or {}
+              artifacts["tui_artifact"] = {
+                  "archive_name": t.get("archive_name", ""),
+                  "archive_sha256": t.get("archive_sha256", ""),
+                  "bundle_sha256": t.get("bundle_sha256", ""),
+                  "platform": t.get("platform", ""),
+                  "version": t.get("version", ""),
               }
           pathlib.Path("rc-evidence/artifacts.json").write_text(json.dumps(artifacts, indent=2) + "\n")
           PY

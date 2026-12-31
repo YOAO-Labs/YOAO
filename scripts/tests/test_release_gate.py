@@ -81,6 +81,13 @@ def _valid_artifacts() -> dict:
             "sdk_version": "0.20.0",
             "platform_target_version": "0.26.1",
         },
+        "tui_artifact": {
+            "archive_name": "yoao-tui-0.26.2-rc.1-linux-x86_64.tar.gz",
+            "archive_sha256": "sha256:" + "6" * 64,
+            "bundle_sha256": "sha256:" + "7" * 64,
+            "platform": "linux-x86_64",
+            "version": "0.26.2-rc.1",
+        },
     }
 
 
@@ -471,3 +478,63 @@ def test_http_smoke_accepts_degraded_celery_503_but_rejects_unhealthy_core():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_tui_archive_verifier_checks_checksum_layout_and_rejects_tamper(tmp_path: Path):
+    import hashlib
+    import tarfile
+
+    stage = tmp_path / "stage/yoao-tui"
+    (stage / "nsh").mkdir(parents=True)
+    binary = stage / "yoao-tui"
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o755)
+    (stage / "nsh/bundle.nshc").write_bytes(b"nsh-bundle-bytes")
+    (stage / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    (stage / "LICENSE-NSH").write_text("Apache-2.0\n", encoding="utf-8")
+
+    archive = tmp_path / "yoao-tui-0.26.2-linux-x86_64.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(stage, arcname="yoao-tui")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    sha_file = archive.with_name(f"{archive.name}.sha256")
+    sha_file.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+
+    passed = verify.verify_tui_archive(
+        archive,
+        version="0.26.2",
+        check_ldd=False,
+        check_pty=False,
+    )
+    assert passed["status"] == "passed", passed
+    assert passed["details"]["archive_sha256"] == f"sha256:{digest}"
+    assert passed["details"]["bundle_sha256"].startswith("sha256:")
+
+    sha_file.write_text(f"{'0' * 64}  {archive.name}\n", encoding="utf-8")
+    tampered = verify.verify_tui_archive(
+        archive,
+        version="0.26.2",
+        check_ldd=False,
+        check_pty=False,
+    )
+    assert tampered["status"] == "failed"
+    assert any(
+        "checksum sidecar mismatch" in p for p in tampered["details"]["problems"]
+    )
+
+    (stage / "LICENSE-NSH").unlink()
+    missing_archive = tmp_path / "yoao-tui-0.26.2-missing.tar.gz"
+    with tarfile.open(missing_archive, "w:gz") as tf:
+        tf.add(stage, arcname="yoao-tui")
+    missing_digest = hashlib.sha256(missing_archive.read_bytes()).hexdigest()
+    missing_archive.with_name(f"{missing_archive.name}.sha256").write_text(
+        f"{missing_digest}  {missing_archive.name}\n", encoding="utf-8"
+    )
+    incomplete = verify.verify_tui_archive(
+        missing_archive,
+        version="0.26.2",
+        check_ldd=False,
+        check_pty=False,
+    )
+    assert incomplete["status"] == "failed"
+    assert any("LICENSE-NSH" in p for p in incomplete["details"]["problems"])

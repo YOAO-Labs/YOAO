@@ -97,7 +97,23 @@ sha256sum -c yoao-tui.tar.gz.sha256
 ./yoao-tui/yoao-tui
 ```
 
-`pnpm dev:tui` 用于开发。部署时把 `yoao-tui.tar.gz` 和对应的 `.sha256` 复制到目标主机，校验后用 `tar -xzf yoao-tui.tar.gz` 解压，保留程序旁的资源。已验证 Ubuntu 24.04 x86_64（glibc 2.39，需 `libgcc_s.so.1`），运行端不需要 Node、Python、Bun 或 NSH CLI。其他发行版应先用 `ldd` 检查，出现 glibc 版本警告的环境不算已支持。
+`pnpm dev:tui` 用于开发。正式版本随平台 `vX.Y.Z` 在 GitHub Releases 交付版本化归档 `yoao-tui-<version>-linux-x86_64.tar.gz`、`.sha256`、`SHA256SUMS` 与 GPG 分离签名 `.asc`（复用 [代码签名策略](./CODE_SIGNING_POLICY.md) 的 Linux Ed25519 公钥 `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`）。本地也可通过 `YOAO_TUI_ARCHIVE_NAME=yoao-tui-<version>-linux-x86_64.tar.gz pnpm build:tui` 生成版本化归档，并用 `python3 scripts/ci/verify-release-artifacts.py tui --archive apps/tui/dist/<归档名> --version <版本> --out /tmp/tui-check.json` 校验校验和、`ldd` 与 PTY 冒烟。
+
+推荐按版本目录解压并切换软链，保留 `nsh/` 旁路资源，便于一键回退到上一版本目录：
+
+```sh
+sha256sum -c yoao-tui-<version>-linux-x86_64.tar.gz.sha256
+gpg --show-keys --fingerprint YOAO-RELEASE-KEY.asc
+gpg --import YOAO-RELEASE-KEY.asc
+gpg --verify yoao-tui-<version>-linux-x86_64.tar.gz.asc yoao-tui-<version>-linux-x86_64.tar.gz
+mkdir -p ~/.local/opt/yoao-tui-<version> ~/.local/bin
+tar -xzf yoao-tui-<version>-linux-x86_64.tar.gz -C ~/.local/opt/yoao-tui-<version> --strip-components=1
+ln -sfn ~/.local/opt/yoao-tui-<version>/yoao-tui ~/.local/bin/yoao-tui
+```
+
+兼容矩阵：当前已实机验证 **Ubuntu 24.04 x86_64**（`glibc >= 2.39`，需 `libgcc_s.so.1`），运行端不需要 Node、Python、Bun 或 NSH CLI。其他架构或发行版须先用 `ldd` 检查并在实机验证后再声明支持，出现 glibc 弱版本警告的环境不算已支持。
+
+首次切换对外发布顺序（防止旧 `yoao tui` 用户断档）：先合并并通过 RC 门禁随平台发布带校验和与 GPG 签名的 `yoao-tui` GitHub Release 制品，再同步更新 `YOAO-Labs/YOAO-Docs` 安装与迁移指南，最后通过 `sdk-rollout` / `sdk-publish.yml` 发布移除 `[tui]` 的新版 `yoao-sdk`（并在发布说明注明需留用旧版 Python TUI 时可固定 `yoao-sdk==0.22.0`）。
 
 首次确认平台根地址，输入邮箱与密码；`F2` 改用 API Key。远程使用 HTTPS，SSH 转发可填 `http://127.0.0.1:端口`。若服务器要求人机验证，请在 Web 处理或改用已有密钥。`F3` 记住地址，`F4` 显式选择保持登录。Linux 可用 `/usr/bin/keyctl` 时，令牌仅存于当前系统用户的内核密钥环，密钥环失效或重启后需再登录。共享系统账号不要保持登录。也可同时提供 `YOAO_BASE_URL`、`YOAO_API_KEY`，不会自动读取 Python SDK 配置或保存环境密钥。
 

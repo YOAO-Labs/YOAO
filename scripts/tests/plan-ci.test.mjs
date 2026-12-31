@@ -78,9 +78,25 @@ test("shared API type generator changes run Web and Vitest without API tests", (
     paths: ["packages/api-types/openapi-ts.config.ts"],
   });
   assert.equal(plan.jobs.web, true);
+  assert.equal(plan.jobs.tui, true);
   assert.equal(plan.jobs.vitest, true);
   assert.equal(plan.jobs.pytest, false);
   assert.deepEqual(plan.expected_receipts.e2e_suites, ["smoke"]);
+});
+
+test("TUI-only changes run Lint and TUI without Web, API, or browser E2E", () => {
+  const plan = planCi({
+    eventName: "pull_request",
+    paths: ["apps/tui/src/features/projects.ts"],
+  });
+  assert.equal(plan.mode, "selective");
+  assert.equal(plan.jobs.lint, true);
+  assert.equal(plan.jobs.tui, true);
+  assert.equal(plan.jobs.web, false);
+  assert.equal(plan.jobs.vitest, false);
+  assert.equal(plan.jobs.pytest, false);
+  assert.equal(plan.jobs.e2e_suites, false);
+  assert.equal(plan.e2e_required.classification, "non-browser");
 });
 
 test("isolated unit and API test changes skip browser E2E with test-only manifest", () => {

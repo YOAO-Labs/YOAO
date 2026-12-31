@@ -238,6 +238,7 @@ export function planCi({
         lint: true,
         lint_scope: "full",
         web: true,
+        tui: true,
         vitest: true,
         test_s3: true,
         pytest: true,
@@ -287,6 +288,7 @@ export function planCi({
   let needsLint = false;
   let needsFullLint = false;
   let needsWeb = false;
+  let needsTui = false;
   let needsVitest = false;
   let needsPytest = false;
   let needsSchema = false;
@@ -338,9 +340,21 @@ export function planCi({
       needsFullLint = true;
       needsSchema = true;
       needsWeb = true;
+      needsTui = true;
       needsVitest = true;
       needsSdk = true;
       highRiskWarnings.add(`Contract snapshot changed (${path}).`);
+      continue;
+    }
+
+    if (path.startsWith("apps/tui/")) {
+      domains.add("tui");
+      needsLint = true;
+      needsFullLint = true;
+      needsTui = true;
+      if (path === "apps/tui/package.json" || path === "apps/tui/nsh.json") {
+        highRiskWarnings.add(`TUI manifest changed (${path}).`);
+      }
       continue;
     }
 
@@ -443,6 +457,13 @@ export function planCi({
       needsFullLint = true;
       needsWeb = true;
       needsVitest = true;
+      if (
+        path.startsWith("packages/api-types/") ||
+        path.startsWith("packages/plugin-catalog/") ||
+        WEB_ROOT_FILES.has(path)
+      ) {
+        needsTui = true;
+      }
       if (ISOLATED_WEB_TEST.test(path) && !WEB_TEST_SUPPORT.test(path)) {
         domains.add("web-unit-test");
       } else {
@@ -573,6 +594,7 @@ export function planCi({
     needsLint = true;
     needsFullLint = true;
     needsWeb = true;
+    needsTui = true;
     needsVitest = true;
     needsPytest = true;
     needsSchema = true;
@@ -657,6 +679,7 @@ export function planCi({
       lint: needsLint || true,
       lint_scope: docsOnly ? "docs" : "full",
       web: needsWeb,
+      tui: needsTui,
       vitest: needsVitest,
       test_s3: runTestS3,
       pytest: needsPytest,
@@ -775,6 +798,7 @@ export function formatGithubOutputs(plan, planPath) {
     ["run-lint", String(j.lint)],
     ["lint-scope", j.lint_scope],
     ["run-web", String(j.web)],
+    ["run-tui", String(j.tui)],
     ["run-vitest", String(j.vitest)],
     ["run-test-s3", String(j.test_s3)],
     ["run-pytest", String(j.pytest)],

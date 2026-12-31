@@ -223,6 +223,13 @@ def test_validate_receipt_enforces_expected_sha_and_version():
                 "sdk_version": "0.20.0",
                 "platform_target_version": "1.0.0",
             },
+            "tui_artifact": {
+                "archive_name": "yoao-tui-1.0.0-rc.1-linux-x86_64.tar.gz",
+                "archive_sha256": "sha256:" + "6" * 64,
+                "bundle_sha256": "sha256:" + "7" * 64,
+                "platform": "linux-x86_64",
+                "version": "1.0.0-rc.1",
+            },
         },
         weekly_gate=weekly,
         checks={name: {"status": "passed"} for name in gate.REQUIRED_CHECKS},
@@ -258,4 +265,7 @@ def test_release_publish_workflow_enforces_version_sync_and_rc_receipt():
     assert "rc-verification-receipt.json" in raw
     assert "SHA256SUMS" in raw
     assert "ghcr.io/yoao-labs/yoao-api" in raw
+    assert "package-tui" in wf["jobs"]
+    assert "yoao-tui-" in raw
+    assert "YOAO-RELEASE-KEY.asc" in raw
     assert "gh release create" in raw

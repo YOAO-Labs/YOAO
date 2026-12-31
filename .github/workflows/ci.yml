@@ -46,6 +46,7 @@ jobs:
       run-lint: ${{ steps.ci.outputs.run-lint }}
       lint-scope: ${{ steps.ci.outputs.lint-scope }}
       run-web: ${{ steps.ci.outputs.run-web }}
+      run-tui: ${{ steps.ci.outputs.run-tui }}
       run-vitest: ${{ steps.ci.outputs.run-vitest }}
       run-test-s3: ${{ steps.ci.outputs.run-test-s3 }}
       run-pytest: ${{ steps.ci.outputs.run-pytest }}
@@ -257,6 +258,33 @@ jobs:
       - name: Bundle size check
         working-directory: apps/web
         run: pnpm size
+
+  tui:
+    name: TUI
+    needs: plan
+    if: needs.plan.outputs.run-tui == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - uses: ./.github/actions/setup-nsh
+      - name: Install TUI workspace dependencies
+        run: pnpm --filter '@yoao/tui...' install --frozen-lockfile
+      - name: Run TUI unit tests
+        run: pnpm --filter @yoao/tui test
+      - name: Typecheck and package standalone yoao-tui
+        env:
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: pnpm build:tui
+      - name: Verify archive, ldd, and PTY smoke
+        run: |
+          python3 scripts/ci/verify-release-artifacts.py tui \
+            --archive apps/tui/dist/yoao-tui.tar.gz \
+            --version ci \
+            --out "$RUNNER_TEMP/tui_check.json"
 
   vitest:
     name: Vitest ${{ matrix.shard }}
@@ -1070,6 +1098,7 @@ jobs:
       - docs
       - lint
       - web
+      - tui
       - vitest
       - test-s3
       - pytest
