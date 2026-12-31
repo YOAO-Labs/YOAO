@@ -1,3 +1,4 @@
+import json
 import re
 
 from sdk_integration import BRANCHES, commit_sha
@@ -6,6 +7,7 @@ import sdk_registry
 
 
 FIELDS = {"base_sha", "versions", "files", "status", "pr", "head_sha", "url"}
+CATALOG = "catalog-index.json"
 
 
 def members(updates, versions) -> dict[str, int]:
@@ -61,7 +63,33 @@ def _ancestor(repo, ancestor, revision):
             raise ValueError(f"{repo}: {revision} does not include {ancestor}")
 
 
-def _revision(repo, update, pair, current, root):
+def _verify_source_snapshot(repo, approved_sha, current, blob, consumer):
+    merged = consumer["merge_sha"]
+    _ancestor(repo, approved_sha, merged)
+    for sha in {consumer["head_sha"], merged} - {current}:
+        _, tree = sdk_pr.tree(repo, sha)
+        if tree.get(CATALOG) != blob:
+            raise ValueError("Catalog differs from the registered consumer")
+
+    expected = json.loads(sdk_pr.contents(repo, approved_sha, CATALOG))
+    actual = sdk_pr.contents(repo, current, CATALOG)
+    for before, after in zip(
+        expected["plugins"], json.loads(actual)["plugins"], strict=True
+    ):
+        if "submodule_snapshot" not in before:
+            continue
+        for key in ("base_sha256", "source_tree_sha256"):
+            digest = after["submodule_snapshot"][key]
+            if key not in before["submodule_snapshot"] or not re.fullmatch(
+                "[0-9a-f]{64}", digest
+            ):
+                raise ValueError("Invalid plugin source digest")
+            before["submodule_snapshot"][key] = digest
+    if actual != (json.dumps(expected, indent=2, ensure_ascii=False) + "\n").encode():
+        raise ValueError("Plugin catalog changed beyond source digests")
+
+
+def _revision(repo, update, pair, current, root, plugin_consumer):
     full = f"YOAO-Labs/{repo}"
     base, number, files = update["base_sha"], update["pr"], update["files"]
     head = checkout = current
@@ -97,17 +125,37 @@ def _revision(repo, update, pair, current, root):
         landed = {merged, current}
     elif number is None and current != base:
         landed.add(current)
+    proof_sha = checkout
     for revision in landed:
         _, live = sdk_pr.tree(repo, revision)
-        if any(live.get(path) != approved[path] for path in files) or (
-            number is None and sdk_pr.inventory(repo, live) != files.keys()
+        if number is None and sdk_pr.inventory(repo, live) != files.keys():
+            raise ValueError(
+                f"{repo}: approved lock inventory changed on the default branch"
+            )
+        changed = {path for path in files if live.get(path) != approved[path]}
+        if not changed:
+            continue
+        if not (
+            repo == "YOAO-Plugins"
+            and root
+            and plugin_consumer
+            and plugin_consumer["pr"]
+            and plugin_consumer["merge_sha"]
+            and revision == current != (merged or base)
+            and changed == {CATALOG}
+            and CATALOG in live
+            and live[CATALOG][0] == "100644"
         ):
             raise ValueError(f"{repo}: approved locks changed on the default branch")
+        proof_sha = merged or base
+        _verify_source_snapshot(
+            repo, proof_sha, current, live[CATALOG], plugin_consumer
+        )
     if (
         any(approved[path][0] != "100644" for path in files)
         or sdk_pr.fingerprints(
             repo,
-            checkout,
+            proof_sha,
             files,
             base_sha=base,
             current_versions=update["versions"] if number is None else None,
@@ -125,7 +173,9 @@ def _revision(repo, update, pair, current, root):
     }
 
 
-def verify(updates, versions, baselines, *, root=None) -> dict[str, dict]:
+def verify(
+    updates, versions, baselines, *, root=None, plugin_consumer=None
+) -> dict[str, dict]:
     members(updates, versions)
     if not isinstance(baselines, dict) or baselines.keys() != BRANCHES.keys():
         raise ValueError("Expected baselines for all four SDK repositories")
@@ -133,7 +183,7 @@ def verify(updates, versions, baselines, *, root=None) -> dict[str, dict]:
         commit_sha(sha)
     pair = sdk_pr.version_pair(versions)
     revisions = {
-        repo: _revision(repo, update, pair, baselines[repo], root)
+        repo: _revision(repo, update, pair, baselines[repo], root, plugin_consumer)
         for repo, update in updates.items()
     }
     for repo in revisions:

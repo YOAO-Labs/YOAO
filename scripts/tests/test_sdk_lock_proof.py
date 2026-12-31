@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -220,6 +221,75 @@ def test_merged_history_must_include_approved_base_and_preserve_landed_files(
         repos.bases[repo] = "c" * 40
     with pytest.raises(ValueError):
         proof.verify(updates, VERSIONS, baselines)
+
+
+def catalog(source, *, pin="a", gitlink="f"):
+    snapshot = {
+        "gitlinks": {"vendor/model": gitlink * 40},
+        "base_sha256": digest(source),
+        "source_tree_sha256": digest(source + "vendor"),
+    }
+    plugin = {"lockfile_sha256": pin * 64, "submodule_snapshot": snapshot}
+    return json.dumps({"plugins": [plugin]}, indent=2) + "\n"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "source",
+        "open",
+        "unregistered",
+        "lock",
+        "gitlink",
+        "head",
+        "merge",
+        "later",
+        "mode",
+        "invalid",
+    ],
+)
+def test_catalog_refresh_is_bound_to_the_merged_consumer_and_preserves_pins(
+    repos, change
+):
+    repo = "YOAO-Plugins"
+    path = "catalog-index.json"
+    updates = proposals(repos, **{repo: {path: catalog("original")}})
+    lock, head, merged, current = (c * 40 for c in "abcd")
+    advance(repos, repo, lock, merge=True)
+    repos.files[head] = {path: catalog("new")}
+    advance(repos, repo, merged)
+    repos.files[merged][path] = catalog("new")
+    advance(repos, repo, current)
+    repos.comparisons[f"compare/{lock}...{current}?per_page=1"] = lock
+    consumer = {"pr": 42, "head_sha": head, "merge_sha": merged}
+    if change == "open":
+        consumer["merge_sha"] = None
+    elif change == "unregistered":
+        consumer = None
+    elif change in {"lock", "gitlink", "invalid"}:
+        modified = {
+            "lock": catalog("new", pin="0"),
+            "gitlink": catalog("new", gitlink="0"),
+            "invalid": catalog("new").replace(digest("new"), "invalid"),
+        }[change]
+        for sha in (head, merged, current):
+            repos.files[sha][path] = modified
+    elif change in {"head", "merge", "later"}:
+        sha = {"head": head, "merge": merged, "later": current}[change]
+        repos.files[sha][path] = catalog("other")
+    elif change == "mode":
+        repos.modes[current, path] = "120000"
+
+    def verify():
+        return proof.verify(
+            updates, VERSIONS, repos.bases, root=123, plugin_consumer=consumer
+        )
+
+    if change == "source":
+        assert verify()[repo]["checkout_sha"] == current
+        repos.files[lock][path] = catalog("unapproved lock merge")
+    with pytest.raises(ValueError):
+        verify()
 
 
 def test_no_change_cannot_hide_missing_projects_or_stale_contents(repos):

@@ -125,7 +125,11 @@ def receive(state, run):
             raise ValueError("A refresh cannot replace a registered dependency PR")
         if landed := prior.keys() - next_prs.keys():
             revisions = sdk_lock_proof.verify(
-                old["updates"], versions, handoff["baselines"], root=root
+                old["updates"],
+                versions,
+                handoff["baselines"],
+                root=root,
+                plugin_consumer=inputs["repositories"]["YOAO-Plugins"],
             )
             updates = updates.copy()
             for repo in landed:
@@ -178,7 +182,11 @@ def plan(state):
         )
     bases = baselines(inputs)
     locks = sdk_lock_proof.verify(
-        delivery["updates"], inputs["versions"], bases, root=inputs["root"]
+        delivery["updates"],
+        inputs["versions"],
+        bases,
+        root=inputs["root"],
+        plugin_consumer=inputs["repositories"]["YOAO-Plugins"],
     )
     opened = {
         repo: rev["head_sha"]
