@@ -4,7 +4,7 @@ import type {
   ManagedOriginalRetentionChange,
   ManagedOriginalRetentionPreview,
   ManagedOriginalRetentionState,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 const path = (id: string) => `/storage/managed-original-retirements/${id}/retention`;
 

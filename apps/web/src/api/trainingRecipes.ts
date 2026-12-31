@@ -6,7 +6,7 @@ import type {
   TrainingRecipePage,
   TrainingRecipeWrite,
   TrainingReuseCandidate,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 import type { ParameterValue } from "@/pages/Training/trainingConfiguration";
 import type { FrozenTrainingInitialization, TrainingInitialization } from "./trainingRuns";
 export type { TrainingOrigin, TrainingRecipeOut, TrainingRecipeWrite, TrainingReuseCandidate };

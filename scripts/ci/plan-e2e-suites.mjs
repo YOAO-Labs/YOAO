@@ -411,6 +411,8 @@ const sharedPaths = [
   "apps/api/app/deps.py",
   "apps/web/e2e/fixtures/",
   "apps/web/e2e/helpers/",
+  "packages/api-types/",
+  "packages/plugin-catalog/",
   /^apps\/web\/(?:e2e\/global-|index\.html$|package\.json$|playwright|tsconfig|vite|postcss|tailwind)/,
   /^(?:infra\/compose\/)?docker-compose[^/]*\.ya?ml$/,
   "package.json",

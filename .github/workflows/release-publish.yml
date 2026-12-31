@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_tui:
+        description: "Build, sign, and attach standalone yoao-tui Linux x86_64 archive"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -335,10 +340,128 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  package-tui:
+    name: Package TUI
+    needs: verify
+    if: github.event_name == 'push' || inputs.include_tui != false
+    runs-on: ubuntu-24.04
+    outputs:
+      archive-name: ${{ steps.build.outputs.archive-name }}
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+      - uses: ./.github/actions/setup-nsh
+      - name: Install TUI workspace dependencies
+        run: pnpm --filter '@yoao/tui...' install --frozen-lockfile
+      - name: Run TUI unit tests
+        run: pnpm --filter @yoao/tui test
+      - name: Build versioned standalone TUI archive
+        id: build
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
+        run: |
+          set -euo pipefail
+          archive="yoao-tui-${RELEASE_VERSION}-linux-x86_64.tar.gz"
+          YOAO_TUI_ARCHIVE_NAME="$archive" pnpm build:tui
+          echo "archive-name=${archive}" >> "$GITHUB_OUTPUT"
+      - name: Sign TUI archive with YOAO Linux release GPG key
+        id: sign
+        env:
+          ARCHIVE_NAME: ${{ steps.build.outputs.archive-name }}
+          YOAO_GPG_PRIVATE_KEY: ${{ secrets.YOAO_GPG_PRIVATE_KEY }}
+          YOAO_GPG_PASSPHRASE: ${{ secrets.YOAO_GPG_PASSPHRASE }}
+          YOAO_GPG_KEY_ID: ${{ secrets.YOAO_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          archive="apps/tui/dist/${ARCHIVE_NAME}"
+          repo_pub="apps/desktop/packaging/keys/yoao-release-signing-key.asc"
+          if [[ -z "${YOAO_GPG_PRIVATE_KEY:-}" ]]; then
+            echo "YOAO_GPG_PRIVATE_KEY is not configured; TUI archive will remain unsigned."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gpg_home="${RUNNER_TEMP}/yoao-tui-gnupg"
+          rm -rf "$gpg_home"
+          mkdir -p "$gpg_home"
+          chmod 700 "$gpg_home"
+          export GNUPGHOME="$gpg_home"
+          import_args=(--batch --pinentry-mode loopback)
+          sign_args=(--batch --yes --armor --detach-sign --pinentry-mode loopback)
+          pass_file="${RUNNER_TEMP}/yoao-tui-gpg-passphrase"
+          rm -f "$pass_file"
+          if [[ -n "${YOAO_GPG_PASSPHRASE:-}" ]]; then
+            umask 077
+            printf '%s' "$YOAO_GPG_PASSPHRASE" > "$pass_file"
+            import_args+=(--passphrase-file "$pass_file")
+            sign_args+=(--passphrase-file "$pass_file")
+          fi
+          printf '%s' "$YOAO_GPG_PRIVATE_KEY" | gpg "${import_args[@]}" --import
+          key_id="${YOAO_GPG_KEY_ID:-}"
+          if [[ -z "$key_id" ]]; then
+            key_id=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/{print $10; exit}')
+          fi
+          if [[ -z "$key_id" ]]; then
+            echo "::error::Failed to resolve imported Linux GPG signing key fingerprint"
+            exit 1
+          fi
+          if [[ -f "$repo_pub" ]]; then
+            repo_fpr=$(gpg --batch --with-colons --show-keys "$repo_pub" | awk -F: '/^fpr:/{print $10; exit}')
+            if [[ -n "$repo_fpr" && "$repo_fpr" != "$key_id" ]]; then
+              echo "::error::Imported GPG key fingerprint ($key_id) does not match $repo_pub ($repo_fpr)"
+              exit 1
+            fi
+          fi
+          gpg "${sign_args[@]}" --local-user "$key_id" --output "${archive}.asc" "$archive"
+          cp "$repo_pub" "apps/tui/dist/YOAO-RELEASE-KEY.asc"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Verify TUI archive, ldd, PTY smoke, and GPG signature
+        env:
+          ARCHIVE_NAME: ${{ steps.build.outputs.archive-name }}
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          set -euo pipefail
+          args=(
+            scripts/ci/verify-release-artifacts.py tui
+            --archive "apps/tui/dist/${ARCHIVE_NAME}"
+            --version "$RELEASE_VERSION"
+            --platform linux-x86_64
+            --out "$RUNNER_TEMP/tui-release-check.json"
+          )
+          if [[ "$SIGNED" == "true" ]]; then
+            args+=(
+              --signature "apps/tui/dist/${ARCHIVE_NAME}.asc"
+              --public-key "apps/desktop/packaging/keys/yoao-release-signing-key.asc"
+            )
+          fi
+          python3 "${args[@]}"
+      - name: Clean Linux GPG temporary keyring
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/yoao-tui-gnupg" "${RUNNER_TEMP}/yoao-tui-gpg-passphrase"
+      - name: Upload TUI release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-tui-linux-x86_64
+          path: |
+            apps/tui/dist/yoao-tui-*.tar.gz
+            apps/tui/dist/yoao-tui-*.tar.gz.sha256
+            apps/tui/dist/yoao-tui-*.tar.gz.asc
+            apps/tui/dist/YOAO-RELEASE-KEY.asc
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Create release
-    needs: [verify, publish-images, package-desktop]
-    if: always() && needs.verify.result == 'success' && (needs.publish-images.result == 'success' || needs.publish-images.result == 'skipped') && (needs.package-desktop.result == 'success' || needs.package-desktop.result == 'skipped')
+    needs: [verify, publish-images, package-desktop, package-tui]
+    if: always() && needs.verify.result == 'success' && (needs.publish-images.result == 'success' || needs.publish-images.result == 'skipped') && (needs.package-desktop.result == 'success' || needs.package-desktop.result == 'skipped') && (needs.package-tui.result == 'success' || needs.package-tui.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -355,6 +478,13 @@ jobs:
           pattern: release-desktop-*
           merge-multiple: true
           path: ${{ runner.temp }}/release-assets
+      - name: Download packaged TUI artifacts
+        if: needs.package-tui.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-tui-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
       - name: Assemble release bundle and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -364,6 +494,8 @@ jobs:
           API_DIGEST: ${{ needs.publish-images.outputs.api-digest }}
           WEB_DIGEST: ${{ needs.publish-images.outputs.web-digest }}
           SDK_VERSION: ${{ needs.verify.outputs.sdk-version }}
+          TUI_ARCHIVE: ${{ needs.package-tui.outputs.archive-name }}
+          TUI_SIGNED: ${{ needs.package-tui.outputs.signed }}
         run: |
           set -euo pipefail
           assets="$RUNNER_TEMP/release-assets"
@@ -392,6 +524,19 @@ jobs:
               echo ""
               echo "- API: \`ghcr.io/yoao-labs/yoao-api:${TAG}\` (\`${API_DIGEST}\`)"
               echo "- Web: \`ghcr.io/yoao-labs/yoao-web:${TAG}\` (\`${WEB_DIGEST}\`)"
+              echo ""
+            fi
+            if [[ -n "$TUI_ARCHIVE" ]]; then
+              echo "### Standalone TUI (Linux x86_64)"
+              echo ""
+              echo "- Archive: \`${TUI_ARCHIVE}\` (verified on Ubuntu 24.04 x86_64, \`glibc >= 2.39\`, requires \`libgcc_s.so.1\`; no Python or Node required)"
+              if [[ "$TUI_SIGNED" == "true" ]]; then
+                echo "- GPG signature: \`${TUI_ARCHIVE}.asc\` · Key fingerprint \`ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95\` (\`YOAO-RELEASE-KEY.asc\`)"
+                echo "- Verify: \`sha256sum -c ${TUI_ARCHIVE}.sha256 && gpg --import YOAO-RELEASE-KEY.asc && gpg --verify ${TUI_ARCHIVE}.asc ${TUI_ARCHIVE}\`"
+              else
+                echo "- Verify: \`sha256sum -c ${TUI_ARCHIVE}.sha256\`"
+              fi
+              echo "- Install: \`mkdir -p ~/.local/opt/yoao-tui-${VERSION} ~/.local/bin && tar -xzf ${TUI_ARCHIVE} -C ~/.local/opt/yoao-tui-${VERSION} --strip-components=1 && ln -sfn ~/.local/opt/yoao-tui-${VERSION}/yoao-tui ~/.local/bin/yoao-tui\`"
               echo ""
             fi
             if [[ -n "$SDK_VERSION" ]]; then

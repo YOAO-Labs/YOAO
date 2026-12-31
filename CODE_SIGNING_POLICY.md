@@ -30,7 +30,7 @@ Get-AuthenticodeSignature -LiteralPath $file | Format-List Status, SignerCertifi
 
 A matching checksum checks file integrity. It cannot authenticate the publisher. Expect `NotSigned` for the current Windows installer. For a release announced as SignPath-signed, require `Valid` and a certificate issued to **SignPath Foundation** on both the installer and the extracted host. Stop if a checksum, signature or publisher differs from the release notes.
 
-Linux AppImages use a separate [YOAO OpenPGP key](./apps/desktop/packaging/keys/yoao-release-signing-key.asc) with fingerprint `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`. Check the fingerprint before importing the key and verifying the detached signature as described on the release page. Windows signing does not cover Linux or macOS.
+Linux AppImages and standalone `yoao-tui` Linux archives (`yoao-tui-<version>-linux-x86_64.tar.gz`) use a separate [YOAO OpenPGP key](./apps/desktop/packaging/keys/yoao-release-signing-key.asc) with fingerprint `ADE6955DA4CC30FD8C5EAE5A2EC0BD46F9558E95`. Check the fingerprint before importing the key and verifying the detached `.asc` signature as described on the release page. Windows signing does not cover Linux or macOS.
 
 ## Privacy policy
 

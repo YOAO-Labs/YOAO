@@ -10,7 +10,7 @@ import type {
   DatasetSceneOptions,
   DatasetUploadPartsRequest,
   DatasetUploadPartsResponse,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 import type { LidarAxisConvention } from "@/types";
 
 function datasetGet<T>(path: string, init?: RequestInit): Promise<T> {

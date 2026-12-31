@@ -4,7 +4,7 @@ import type {
   QualityReviewBatchOut,
   QualityReviewBatchList,
   QualityReviewMemberList,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type ReviewBatch = QualityReviewBatchOut;
 export type ReviewPreview = QualityReviewPreview;

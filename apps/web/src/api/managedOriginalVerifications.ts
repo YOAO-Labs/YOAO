@@ -2,7 +2,7 @@ import { apiClient } from "./client";
 import type {
   ManagedOriginalVerificationHistory,
   ManagedOriginalVerificationStart,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 const path = (id: string) => `/storage/managed-original-retirements/${id}/verifications`;
 

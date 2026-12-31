@@ -1,15 +1,11 @@
 import { apiClient } from "./client";
-import type {
-  TrainingHubCatalog,
-  TrainingProjectPage,
-  TrainingQueuePage,
-} from "./generated/types.gen";
+import type { TrainingHubCatalog, TrainingProjectPage, TrainingQueuePage } from "@yoao/api-types";
 
 export type {
   TrainingHubCatalog,
   TrainingProjectSummary,
   TrainingQueuePage,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 export type QueueState = "active" | "finished" | "failed" | "all";
 
 export const trainingHubApi = {

@@ -73,37 +73,16 @@ if [ -f "$root/.env.local" ]; then
   link_from_root .env.local
 fi
 
-share_dependencies=true
-for path in pnpm-lock.yaml pnpm-workspace.yaml package.json apps/web/package.json; do
-  if ! cmp -s "$root/$path" "$path"; then
-    share_dependencies=false
-  fi
-done
-if ! cmp -s "$root/pnpm-lock.yaml" "$root/node_modules/.pnpm/lock.yaml"; then
-  share_dependencies=false
-fi
-for path in node_modules apps/web/node_modules; do
-  if [ ! -d "$root/$path" ]; then
-    share_dependencies=false
-  fi
-done
-if [ "$share_dependencies" = true ]; then
-  for path in node_modules apps/web/node_modules; do
-    link_from_root "$path"
-  done
-else
-  for path in node_modules apps/web/node_modules; do
-    if [ -L "$path" ]; then
-      echo "Dependencies differ: detach $path before installing worktree dependencies." >&2
-      exit 1
-    fi
-  done
-fi
-
 local_only_paths=(
+  node_modules
+  apps/desktop/node_modules
+  apps/tui/node_modules
+  apps/web/node_modules
+  packages/api-types/node_modules
   apps/api/.venv
   packages/python-sdk/.venv
   apps/web/src/api/generated
+  packages/api-types/src/generated
   third-party
 )
 for repo in "${yoao_third_party_repos[@]}"; do
@@ -127,9 +106,7 @@ for repo in "${yoao_third_party_repos[@]}"; do
   fi
 done
 
-if [ "$share_dependencies" != true ]; then
-  pnpm install --frozen-lockfile
-fi
+pnpm install --frozen-lockfile
 
 bash scripts/ensure-api-vendor.sh
 UV_PROJECT_ENVIRONMENT="$PWD/apps/api/.venv" uv sync --project apps/api --locked --extra test

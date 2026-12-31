@@ -140,7 +140,7 @@ flowchart TD
 - **3D 多相机投影（[Camera3DProjectionKonvaLayer.tsx](../../apps/web/src/pages/Workbench/stages/three-d/Camera3DProjectionKonvaLayer.tsx) 与 [CameraProjectionView.tsx](../../apps/web/src/pages/Workbench/stages/three-d/CameraProjectionView.tsx)）**：
   - `Camera2DStage` 已嵌入 `ImageStage` 与 `LazyMediaGpuUnderlay`，但 3D 框线框、`liveDraftPsrStore` 拖动预览和 LiDAR 点云投影（当前 CPU 硬上限 `maxPoints = 10_000`，逐点调用 Canvas2D `fillStyle = hsl(...)` + `fillRect`）仍在 Konva `sceneFunc` 执行。
   - `CameraProjectionView`（浮动/停靠缩略图）使用原生 2D `<canvas>`，仅在 `enhanceContrast=true` 时才挂载 `LazyMediaGpuUnderlay`。6–12 路缩略图同时各建 WebGPU Swapchain 会带来额外显存与上下文切换开销，需合理区分主编辑画布与缩略图策略。
-  - 标定模型 `SensorCalibration`（[types.gen.ts](../../apps/web/src/api/generated/types.gen.ts)）目前仅包含 `extrinsic (4×4)`、`intrinsic (3×3)` 与可选 `rect (4×4)`，**暂无镜头畸变参数**；且现有 `projectPoints()` 未做 `z <= 0` 近平面线段裁剪。
+  - 标定模型 `SensorCalibration`（[OpenAPI 快照](../../apps/api/openapi.snapshot.json)）目前仅包含 `extrinsic (4×4)`、`intrinsic (3×3)` 与可选 `rect (4×4)`，**暂无镜头畸变参数**；且现有 `projectPoints()` 未做 `z <= 0` 近平面线段裁剪。
 - **Konva 真实依赖面**：工作台内共 24 个非测试文件导入 `konva` / `react-konva`，外加数据管理页 [DataManagerAnnotationPreview.tsx](../../apps/web/src/pages/Projects/data-manager/DataManagerAnnotationPreview.tsx)。`rbush` 已在 `apps/web/package.json` 安装并用于 [iou-index.ts](../../apps/web/src/pages/Workbench/stage/iou-index.ts)。需要注意的是：`WebGl2ClaheFallbackRenderer` 目前只绘制媒体与 CLAHE，不绘制矢量与掩码，无 WebGPU 时仍由 Konva 承接全量标注回退；同时 `MaskOverlayLayer`（活笔刷 `MaskBuffer`）与批量文字标签属于光栅操作而非 SVG 优势区。
 
 ### 实施切片

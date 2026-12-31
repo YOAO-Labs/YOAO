@@ -2,11 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { datasetSourcesApi } from "@/api/datasetSources";
-import type {
-  DatasetSourceCreate,
-  StorageLocationOut,
-  StorageScanNodesOut,
-} from "@/api/generated/types.gen";
+import type { DatasetSourceCreate, StorageLocationOut, StorageScanNodesOut } from "@yoao/api-types";
 import { InlineCreateStorageLocationModal } from "@/components/connections/InlineCreateStorageLocationModal";
 import { Button } from "@/components/ui/Button";
 import { NativeSelect } from "@/components/ui/NativeSelect";

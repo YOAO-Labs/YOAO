@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/Button";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { buttonVariants } from "@/components/shadcn/ui/button";
-import type { ModelReturnEligibility, TrainingRegisteredModel } from "@/api/generated/types.gen";
+import type { ModelReturnEligibility, TrainingRegisteredModel } from "@yoao/api-types";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";

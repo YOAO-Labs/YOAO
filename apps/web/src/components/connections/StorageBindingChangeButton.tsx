@@ -12,7 +12,7 @@ import type {
   AnnotationsBindingPreview,
   TrainingBindingPreview,
   StorageBindingOut,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { ApiError } from "@/api/client";
 import { storageApi } from "@/api/storage";
 import { Button } from "@/components/ui/Button";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TrainingParameterField, TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterField, TrainingParameterSchema } from "@yoao/api-types";
 import {
   collectOverrides,
   compatibleDrafts,

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import type { StorageLocationHealth, StorageSourceUsage } from "@/api/generated/types.gen";
+import type { StorageLocationHealth, StorageSourceUsage } from "@yoao/api-types";
 import { LocationHealthSummary, LocationSourceScale } from "./StorageLocationListSummary";
 
 const now = Date.parse("2026-10-25T10:00:00Z");

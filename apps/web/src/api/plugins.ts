@@ -6,7 +6,7 @@ import type {
   ManageablePluginProjectsResponse,
   PluginUrlInspectResponse,
   PublicPluginCatalogStatusItem,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   DetectedPluginFileOut,

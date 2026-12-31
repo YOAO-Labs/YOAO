@@ -127,7 +127,7 @@ export interface VideoMetadata {
 
 export interface TaskVideoManifestResponse {
   metadata_generation_id?: string | null;
-  playback?: import("@/api/generated").VideoPlaybackIdentity | null;
+  playback?: import("@yoao/api-types").VideoPlaybackIdentity | null;
   task_id: string;
   dataset_item_id?: string | null;
   original_identity_path?: string | null;
@@ -542,22 +542,19 @@ export interface AnnotationPageResponse {
 import type {
   PredictionShape as GeneratedPredictionShape,
   PredictionOut as GeneratedPredictionOut,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 
-export type { VideoSamplingConfig } from "@/api/generated/types.gen";
+export type { VideoSamplingConfig } from "@yoao/api-types";
 
 export type {
   TaskPointCloudManifestResponse,
   PointCloudCameraOut,
   SensorCalibration,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 
-export type { NeighborInfo, NeighborsResponse } from "@/api/generated/types.gen";
+export type { NeighborInfo, NeighborsResponse } from "@yoao/api-types";
 
-export type {
-  NeighborFrameAnnotations,
-  NeighborAnnotationsResponse,
-} from "@/api/generated/types.gen";
+export type { NeighborFrameAnnotations, NeighborAnnotationsResponse } from "@yoao/api-types";
 
 export type PredictionShape = Omit<GeneratedPredictionShape, "geometry"> & {
   geometry: Geometry;

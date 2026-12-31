@@ -1,5 +1,5 @@
 import type { APIResponse } from "@playwright/test";
-import type { TaskVideoManifestResponse } from "../../src/api/generated/types.gen";
+import type { TaskVideoManifestResponse } from "@yoao/api-types";
 
 import { expect, test } from "../fixtures/seed";
 

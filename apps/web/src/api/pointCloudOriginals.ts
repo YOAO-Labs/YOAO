@@ -3,7 +3,7 @@ import type {
   OriginalIdentity,
   PointCloudCameraOut,
   TaskPointCloudManifestResponse,
-} from "./generated";
+} from "@yoao/api-types";
 import {
   captureOriginalOwner,
   describeOriginal,

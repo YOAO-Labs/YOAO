@@ -32,7 +32,7 @@ import type {
   SensorCalibrationRevisionOut,
   SensorCalibrationUpdate,
   TaskMaskCapabilitiesResponse,
-} from "./generated";
+} from "@yoao/api-types";
 import type {
   ImagePyramidAssetRequest,
   ImagePyramidAssetUrlsResponse,

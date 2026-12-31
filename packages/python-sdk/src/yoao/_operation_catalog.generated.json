@@ -113752,13 +113752,6 @@
       "confirmation": false
     },
     {
-      "path": "yoao tui",
-      "alias": "tui",
-      "parameters": [],
-      "sdk_methods": [],
-      "confirmation": false
-    },
-    {
       "path": "yoao users admin-reset-password",
       "alias": "users.admin-reset-password",
       "parameters": [

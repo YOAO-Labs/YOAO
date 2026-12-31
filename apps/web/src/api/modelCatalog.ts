@@ -1,14 +1,14 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/authStore";
 import { apiClient } from "./client";
-import type { CatalogEntry, ModelCatalogResponse } from "./generated/types.gen";
+import type { CatalogEntry, ModelCatalogResponse } from "@yoao/api-types";
 
 export type {
   CatalogEntry,
   CatalogOperation,
   CatalogClassMetadata,
   ModelCatalogResponse,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type CatalogFilters = {
   project_id?: string;

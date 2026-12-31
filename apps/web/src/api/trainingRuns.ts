@@ -10,7 +10,7 @@ import type {
   TrainingInitialization,
   TrainingInitializationEligibility,
   TrainingRunDetail,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   TrainingAttemptOut,

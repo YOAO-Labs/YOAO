@@ -1,4 +1,4 @@
-import type { AgentSourceStatus as Status } from "@/api/generated/types.gen";
+import type { AgentSourceStatus as Status } from "@yoao/api-types";
 
 const reasons: Record<string, string> = {
   agent_offline: "Agent 已离线，原图暂不可用；连接恢复后可重试。",

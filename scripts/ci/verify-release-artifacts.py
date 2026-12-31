@@ -5,15 +5,25 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fcntl
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
 from pathlib import Path
+import pty
 import re
+import select
+import shutil
+import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
+import termios
+import threading
+import time
 import tomllib
 from typing import Any
 from urllib.error import HTTPError
@@ -632,6 +642,319 @@ def verify_permission_sql(
     }
 
 
+def _strip_ansi(text: str) -> str:
+    return re.sub(
+        r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-B0-2]", "", text
+    )
+
+
+def _run_tui_pty_smoke(
+    binary: Path, timeout_seconds: float = 15.0
+) -> tuple[bool, list[str]]:
+    problems: list[str] = []
+    project_name = "Smoke TUI Project"
+    actor = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "email": "tui-smoke@example.com",
+        "name": "TUI Smoke",
+        "role": "super_admin",
+        "edition": "team",
+    }
+    projects_payload = {
+        "items": [
+            {
+                "id": "22222222-2222-4222-8222-222222222222",
+                "display_id": "P-1",
+                "name": project_name,
+                "type_key": "image_detection",
+                "type_label": "目标检测",
+                "data_type": "image",
+                "status": "in_progress",
+                "total_tasks": 1,
+                "completed_tasks": 0,
+                "review_tasks": 0,
+                "in_progress_tasks": 1,
+                "ai_completed_tasks": 0,
+                "created_at": "2026-12-30T00:00:00Z",
+                "updated_at": "2026-12-30T00:00:00Z",
+            }
+        ],
+        "total": 1,
+        "has_more": False,
+        "next_cursor": None,
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _reply(self, code: int, payload: Any) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path == "/api/v1/auth/me":
+                self._reply(200, actor)
+                return
+            if path == "/api/v1/projects/query":
+                self._reply(200, projects_payload)
+                return
+            self._reply(404, {"detail": "not found"})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or "0")
+            if length > 0:
+                self.rfile.read(length)
+            path = urlsplit(self.path).path
+            if path == "/api/v1/projects/query":
+                self._reply(200, projects_payload)
+                return
+            self._reply(404, {"detail": "not found"})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(binary.parent),
+            "TERM": "xterm-256color",
+            "YOAO_BASE_URL": base_url,
+            "YOAO_API_KEY": "ak_smoke_test_key",
+        }
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(str(binary), [str(binary)], env)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
+        buf = bytearray()
+        sent_quit = False
+        exit_code: int | None = None
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([fd], [], [], 0.1)
+                if ready:
+                    try:
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                    except OSError:
+                        break
+                if not sent_quit and project_name in _strip_ansi(
+                    buf.decode("utf-8", "replace")
+                ):
+                    time.sleep(0.25)
+                    os.write(fd, b"q")
+                    sent_quit = True
+                wpid, status = os.waitpid(pid, os.WNOHANG)
+                if wpid == pid:
+                    exit_code = os.waitstatus_to_exitcode(status)
+                    break
+            if exit_code is None:
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+                _, status = os.waitpid(pid, 0)
+                exit_code = os.waitstatus_to_exitcode(status)
+        finally:
+            os.close(fd)
+        rendered = _strip_ansi(buf.decode("utf-8", "replace"))
+        if project_name not in rendered:
+            problems.append("TUI PTY smoke did not render loopback project list")
+        if not sent_quit:
+            problems.append("TUI PTY smoke timed out before clean quit")
+        elif exit_code != 0:
+            problems.append(f"TUI PTY smoke exited with code {exit_code}")
+        return not problems, problems
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def verify_tui_archive(
+    archive_path: Path,
+    *,
+    version: str,
+    platform: str = "linux-x86_64",
+    signature_path: Path | None = None,
+    public_key_path: Path | None = None,
+    check_ldd: bool = True,
+    check_pty: bool = True,
+) -> dict[str, Any]:
+    problems: list[str] = []
+    archive_path = archive_path.resolve()
+    archive_name = archive_path.name
+    archive_sha256 = ""
+    bundle_sha256 = ""
+    ldd_libraries: list[str] = []
+    pty_smoke_ok = False
+    signature_verified = False
+
+    if not archive_path.is_file():
+        return {
+            "status": "failed",
+            "details": {
+                "archive_name": archive_name,
+                "version": version,
+                "platform": platform,
+                "problems": [f"TUI archive not found: {archive_path}"],
+            },
+        }
+
+    archive_sha256 = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    sha_file = archive_path.with_name(f"{archive_name}.sha256")
+    if not sha_file.is_file():
+        problems.append(f"missing checksum sidecar: {sha_file.name}")
+    else:
+        raw_sha = sha_file.read_text(encoding="utf-8").strip()
+        expected_line = f"{archive_sha256}  {archive_name}"
+        if raw_sha != expected_line:
+            problems.append(
+                f"checksum sidecar mismatch: expected '{expected_line}', got '{raw_sha}'"
+            )
+
+    if signature_path is not None:
+        if not signature_path.is_file():
+            problems.append(f"signature file not found: {signature_path}")
+        elif public_key_path is None or not public_key_path.is_file():
+            problems.append("public key file is required to verify GPG signature")
+        else:
+            gpg_home = Path(tempfile.mkdtemp(prefix="yoao-tui-gpg-verify-"))
+            try:
+                gpg_home.chmod(0o700)
+                gpg_env = {**os.environ, "GNUPGHOME": str(gpg_home)}
+                imp = subprocess.run(
+                    ["gpg", "--batch", "--import", str(public_key_path)],
+                    env=gpg_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if imp.returncode != 0:
+                    problems.append(f"gpg import failed: {imp.stderr.strip()[-300:]}")
+                else:
+                    ver = subprocess.run(
+                        [
+                            "gpg",
+                            "--batch",
+                            "--verify",
+                            str(signature_path),
+                            str(archive_path),
+                        ],
+                        env=gpg_env,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if ver.returncode != 0:
+                        problems.append(
+                            f"gpg verify failed: {ver.stderr.strip()[-300:]}"
+                        )
+                    else:
+                        signature_verified = True
+            finally:
+                shutil.rmtree(gpg_home, ignore_errors=True)
+
+    with tempfile.TemporaryDirectory(prefix="yoao-tui-verify-") as tmp:
+        root = Path(tmp)
+        try:
+            with tarfile.open(archive_path, "r:gz") as tf:
+                names = {m.name.lstrip("./") for m in tf.getmembers()}
+                required = (
+                    "yoao-tui/yoao-tui",
+                    "yoao-tui/nsh/bundle.nshc",
+                    "yoao-tui/LICENSE",
+                    "yoao-tui/LICENSE-NSH",
+                )
+                for req in required:
+                    if req not in names:
+                        problems.append(f"archive missing required entry: {req}")
+                extract_kwargs: dict[str, Any] = {}
+                if hasattr(tarfile, "data_filter"):
+                    extract_kwargs["filter"] = "data"
+                tf.extractall(root, **extract_kwargs)
+        except (OSError, tarfile.TarError) as exc:
+            problems.append(f"failed to extract TUI archive: {exc}")
+            return {
+                "status": "failed",
+                "details": {
+                    "archive_name": archive_name,
+                    "archive_sha256": f"sha256:{archive_sha256}",
+                    "bundle_sha256": "",
+                    "version": version,
+                    "platform": platform,
+                    "ldd_libraries": [],
+                    "pty_smoke_ok": False,
+                    "signature_verified": signature_verified,
+                    "problems": problems,
+                },
+            }
+
+        binary = root / "yoao-tui/yoao-tui"
+        bundle = root / "yoao-tui/nsh/bundle.nshc"
+        if binary.is_file() and not os.access(binary, os.X_OK):
+            problems.append("yoao-tui/yoao-tui is not executable")
+        if bundle.is_file():
+            bundle_sha256 = hashlib.sha256(bundle.read_bytes()).hexdigest()
+
+        if check_ldd and binary.is_file():
+            ldd_res = subprocess.run(
+                ["ldd", str(binary)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            combined = f"{ldd_res.stdout}\n{ldd_res.stderr}"
+            if ldd_res.returncode != 0:
+                problems.append(
+                    f"ldd failed ({ldd_res.returncode}): {combined.strip()[-300:]}"
+                )
+            if "not found" in combined.lower():
+                problems.append(
+                    f"ldd reported missing shared libraries: {combined.strip()[-300:]}"
+                )
+            if (
+                "weak version" in combined.lower()
+                or "version `glibc_" in combined.lower()
+            ):
+                problems.append(
+                    f"ldd reported glibc compatibility warning: {combined.strip()[-300:]}"
+                )
+            ldd_libraries = [
+                line.strip().split()[0]
+                for line in ldd_res.stdout.splitlines()
+                if line.strip() and "=>" in line
+            ]
+
+        if check_pty and binary.is_file() and not problems:
+            ok, pty_problems = _run_tui_pty_smoke(binary)
+            pty_smoke_ok = ok
+            problems.extend(pty_problems)
+
+    return {
+        "status": "passed" if not problems else "failed",
+        "details": {
+            "archive_name": archive_name,
+            "archive_sha256": f"sha256:{archive_sha256}",
+            "bundle_sha256": f"sha256:{bundle_sha256}" if bundle_sha256 else "",
+            "version": version,
+            "platform": platform,
+            "ldd_libraries": ldd_libraries,
+            "pty_smoke_ok": pty_smoke_ok,
+            "signature_verified": signature_verified,
+            "problems": problems,
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -643,6 +966,16 @@ def main(argv: list[str] | None = None) -> int:
     p_web = sub.add_parser("web-dist")
     p_web.add_argument("--dist-dir", required=True, type=Path)
     p_web.add_argument("--out", required=True, type=Path)
+
+    p_tui = sub.add_parser("tui")
+    p_tui.add_argument("--archive", required=True, type=Path)
+    p_tui.add_argument("--version", required=True)
+    p_tui.add_argument("--platform", default="linux-x86_64")
+    p_tui.add_argument("--signature", type=Path, default=None)
+    p_tui.add_argument("--public-key", type=Path, default=None)
+    p_tui.add_argument("--skip-ldd", action="store_true")
+    p_tui.add_argument("--skip-pty", action="store_true")
+    p_tui.add_argument("--out", required=True, type=Path)
 
     p_restore = sub.add_parser("backup-restore")
     p_restore.add_argument("--out", required=True, type=Path)
@@ -664,6 +997,16 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "web-dist":
         _, web_ver = read_app_and_web_versions()
         result = verify_web_dist(args.dist_dir, web_ver)
+    elif args.command == "tui":
+        result = verify_tui_archive(
+            args.archive,
+            version=args.version,
+            platform=args.platform,
+            signature_path=args.signature,
+            public_key_path=args.public_key,
+            check_ldd=not args.skip_ldd,
+            check_pty=not args.skip_pty,
+        )
     elif args.command == "backup-restore":
         result = verify_backup_restore_bundle()
     elif args.command == "permission-sql":

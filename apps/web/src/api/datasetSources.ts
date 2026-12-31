@@ -31,7 +31,7 @@ import type {
   SourceRulesPreview,
   SourceRulesApply,
   SourceRulesImpact,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export const datasetSourcesApi = {
   capabilities: (signal?: AbortSignal) =>

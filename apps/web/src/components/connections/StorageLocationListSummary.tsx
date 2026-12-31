@@ -1,4 +1,4 @@
-import type { StorageLocationHealth, StorageSourceUsage } from "@/api/generated/types.gen";
+import type { StorageLocationHealth, StorageSourceUsage } from "@yoao/api-types";
 import { Badge } from "@/components/ui/Badge";
 import { evidenceDate } from "./StorageSourceDiagnostics";
 import { formatSourceBytes } from "./StorageSourceUsage";

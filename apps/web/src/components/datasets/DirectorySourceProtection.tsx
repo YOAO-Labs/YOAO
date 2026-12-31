@@ -3,7 +3,7 @@ import type {
   DatasetSourceOut,
   SourceExternalProtectionOut,
   SourceExternalProtectionUpdate,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { ApiError } from "@/api/client";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
 import { Badge } from "@/components/ui/Badge";

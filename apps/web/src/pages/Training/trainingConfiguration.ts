@@ -1,5 +1,5 @@
 import { isAlias, isMap, isNode, isScalar, parseAllDocuments, stringify, visit } from "yaml";
-import type { TrainingParameterField, TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterField, TrainingParameterSchema } from "@yoao/api-types";
 import type { TrainingInitialization } from "@/api/trainingRuns";
 import { validInitialization } from "./trainingDraftStorage";
 

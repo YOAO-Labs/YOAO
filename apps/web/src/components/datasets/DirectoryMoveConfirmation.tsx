@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { datasetSourcesApi as api } from "@/api/datasetSources";
-import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@/api/generated/types.gen";
+import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@yoao/api-types";
 import { useAuthStore } from "@/stores/authStore";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { Modal } from "@/components/ui/Modal";

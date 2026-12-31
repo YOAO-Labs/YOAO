@@ -7,7 +7,7 @@ import type {
   StorageFaultOut,
   StorageObservationRateCounts,
   StorageObservationRates,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { InfoHint } from "@/components/ui/InfoHint";

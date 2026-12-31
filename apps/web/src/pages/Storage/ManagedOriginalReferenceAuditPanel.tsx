@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { ReferenceReconciliationOut } from "@/api/generated/types.gen";
+import type { ReferenceReconciliationOut } from "@yoao/api-types";
 import { managedOriginalReclaimsApi } from "@/api/managedOriginalReclaims";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";

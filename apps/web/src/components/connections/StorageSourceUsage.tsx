@@ -1,4 +1,4 @@
-import type { StorageSourceUsage as Usage } from "@/api/generated/types.gen";
+import type { StorageSourceUsage as Usage } from "@yoao/api-types";
 import { Icon } from "@/components/ui/Icon";
 import { evidenceDate } from "./StorageSourceDiagnostics";
 

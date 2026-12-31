@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import type { StorageSourceDiagnostics, StorageSourceRunHistory } from "@/api/generated/types.gen";
+import type { StorageSourceDiagnostics, StorageSourceRunHistory } from "@yoao/api-types";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { JOB_STATUS_LABEL } from "@/components/jobs/asyncJobPresentation";

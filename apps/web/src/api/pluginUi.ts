@@ -27,7 +27,7 @@ import type {
   UiMetricRowNodeV1,
   UiSectionNodeV1,
   UiTableNodeV1,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   PluginUiMethodSummaryOut,

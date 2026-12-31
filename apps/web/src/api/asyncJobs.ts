@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { CrossFrameJobCreate as GeneratedCrossFrameJobCreate } from "./generated/types.gen";
+import type { CrossFrameJobCreate as GeneratedCrossFrameJobCreate } from "@yoao/api-types";
 
 export type AsyncJobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 

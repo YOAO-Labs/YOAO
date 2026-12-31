@@ -1,5 +1,5 @@
 import { apiClient, ApiError } from "./client";
-import type { OriginalPlaybackLease, VideoPlaybackIdentity } from "./generated";
+import type { OriginalPlaybackLease, VideoPlaybackIdentity } from "@yoao/api-types";
 import {
   captureOriginalOwner,
   describeOriginal,

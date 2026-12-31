@@ -1,4 +1,4 @@
-import type { StorageUsageBreakdown as Breakdown } from "@/api/generated/types.gen";
+import type { StorageUsageBreakdown as Breakdown } from "@yoao/api-types";
 
 const LABELS: Record<string, string> = {
   managed_original: "托管原件",

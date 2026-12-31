@@ -1,4 +1,4 @@
-import type { SceneTimelineFrameSummary } from "@/api/generated";
+import type { SceneTimelineFrameSummary } from "@yoao/api-types";
 
 export interface SceneMediaAdapter {
   syncWindow(

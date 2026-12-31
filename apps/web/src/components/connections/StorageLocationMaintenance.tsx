@@ -4,7 +4,7 @@ import type {
   StorageLocationOut,
   StorageMaintenancePreview,
   StorageMaintenanceStatus,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { ApiError } from "@/api/client";
 import { type StorageMaintenanceOperation, storageMaintenanceApi } from "@/api/storageMaintenance";
 import { Badge } from "@/components/ui/Badge";

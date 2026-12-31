@@ -17,7 +17,7 @@ import type {
   ProjectTaskDatasetPage,
   UnrecognizedTrainingDatasetVersionPage,
   ProjectTaskDatasetOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   TrainingDatasetCreate,

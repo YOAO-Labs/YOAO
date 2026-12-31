@@ -4,7 +4,7 @@ import type {
   ProjectPipelineCreate,
   ProjectPipelineOut,
   ProjectPipelineUpdate,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 import type { PipelineStagePayload } from "@/hooks/usePreannotation";
 
 export type ProjectPipelineScope = ProjectPipelineOut["scope"];

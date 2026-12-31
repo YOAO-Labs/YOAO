@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DatasetSourceChangeOut } from "@/api/generated/types.gen";
+import type { DatasetSourceChangeOut } from "@yoao/api-types";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useVerifiedImage } from "@/hooks/useVerifiedImage";

@@ -15,6 +15,7 @@ JOB_KEY_MAP: dict[str, str] = {
     "docs": "docs",
     "lint": "lint",
     "web": "web",
+    "tui": "tui",
     "vitest": "vitest",
     "test_s3": "test-s3",
     "pytest": "pytest",

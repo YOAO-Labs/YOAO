@@ -5,7 +5,7 @@ import type {
   ModelDecisionCreate,
   ModelDecisionOut,
   ModelDecisionPage,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 export type NodeKind = LineageNode["kind"];
 export type { LineageOut, LineageNode, ModelDecisionCreate, ModelDecisionOut };
 export const modelLineageApi = {

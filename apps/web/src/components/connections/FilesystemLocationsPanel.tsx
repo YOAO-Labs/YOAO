@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { confirmDialog } from "@/components/ui/decisionDialog";
-import type { StorageLocationOut, StorageProbeOut } from "@/api/generated/types.gen";
+import type { StorageLocationOut, StorageProbeOut } from "@yoao/api-types";
 
 const field =
   "h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";

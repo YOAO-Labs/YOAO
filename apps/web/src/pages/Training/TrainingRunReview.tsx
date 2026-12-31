@@ -1,4 +1,4 @@
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { cn } from "@/lib/utils";
 import { trainingOriginLabel, trainingValueLabel } from "./TrainingParameterField";

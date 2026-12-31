@@ -6,7 +6,7 @@ import {
   type TrainingStudyCreate,
   type StudyPlan,
 } from "@/api/trainingStudies";
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { InfoHint } from "@/components/ui/InfoHint";

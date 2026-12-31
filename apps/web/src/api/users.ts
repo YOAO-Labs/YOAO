@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { UserOut } from "./generated/types.gen";
+import type { UserOut } from "@yoao/api-types";
 
 export type UserResponse = UserOut & {
   is_active?: boolean;

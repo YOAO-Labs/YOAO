@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { StorageSourceUsage as Usage } from "@/api/generated/types.gen";
+import type { StorageSourceUsage as Usage } from "@yoao/api-types";
 import { StorageSourceUsage } from "./StorageSourceUsage";
 
 export const usage: Usage = {

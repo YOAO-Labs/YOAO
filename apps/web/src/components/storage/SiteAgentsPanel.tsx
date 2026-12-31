@@ -9,7 +9,7 @@ import type {
   AgentRoot,
   SiteOut,
   StorageLocationList,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";

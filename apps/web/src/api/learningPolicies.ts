@@ -1,9 +1,5 @@
 import { apiClient } from "./client";
-import type {
-  LearningPolicyOut,
-  LearningPolicySave,
-  LearningTriggerOut,
-} from "./generated/types.gen";
+import type { LearningPolicyOut, LearningPolicySave, LearningTriggerOut } from "@yoao/api-types";
 export type { LearningPolicyOut, LearningPolicySave };
 export type LearningTask = NonNullable<LearningPolicySave["task"]>;
 export type LearningTrigger = LearningTriggerOut & { run_id: string | null };

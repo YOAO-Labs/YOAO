@@ -4,7 +4,7 @@ import {
   registerDesktopAssetCapability,
   resetAssetTransportForTests,
 } from "./assetTransport";
-import type { TaskPointCloudManifestResponse } from "./generated";
+import type { TaskPointCloudManifestResponse } from "@yoao/api-types";
 const describeOriginal = vi.hoisted(() => vi.fn());
 const authority = vi.hoisted(() => ({ current: true }));
 vi.mock("./originals", () => ({

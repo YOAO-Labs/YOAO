@@ -3,7 +3,7 @@ import type {
   StorageLocationChangePreview,
   StorageLocationOut,
   StorageLocationUpdate,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { ApiError, apiClient } from "@/api/client";
 import { Button } from "@/components/ui/Button";
 import { useToastStore } from "@/components/ui/Toast";

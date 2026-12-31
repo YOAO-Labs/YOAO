@@ -5,6 +5,7 @@
 **/__pycache__/
 **/build/
 **/dist/
+**/.nsh/
 **/.vite/
 **/.vitepress/cache/
 **/coverage/
@@ -23,6 +24,7 @@
 **/third_party/
 
 apps/web/src/api/generated/
+packages/api-types/src/generated/
 apps/api/openapi.snapshot.json
 apps/api/capability-registry.snapshot.json
 **/*.generated.*

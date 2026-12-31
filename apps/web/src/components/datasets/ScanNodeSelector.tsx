@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { datasetSourcesApi } from "@/api/datasetSources";
-import type { StorageScanNodeOut, StorageScanNodesOut } from "@/api/generated/types.gen";
+import type { StorageScanNodeOut, StorageScanNodesOut } from "@yoao/api-types";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { NativeSelect } from "@/components/ui/NativeSelect";

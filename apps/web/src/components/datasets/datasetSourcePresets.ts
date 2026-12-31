@@ -3,7 +3,7 @@ import type {
   DatasetSourceCapabilitiesOut,
   SourceFormatPresetOut,
   SourceModalityCapabilityOut,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 
 export type SourceDatasetType = "image" | "video" | "point_cloud" | "multimodal" | "other";
 

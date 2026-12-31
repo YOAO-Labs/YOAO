@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import type { SceneTimelineFrameSummary } from "@/api/generated";
+import type { SceneTimelineFrameSummary } from "@yoao/api-types";
 import { captureOriginalOwner } from "@/api/originals";
 import { tasksApi } from "@/api/tasks";
 import { taskOptions } from "@/hooks/workbenchOpeningQueries";

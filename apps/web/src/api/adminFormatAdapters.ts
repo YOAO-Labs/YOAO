@@ -6,7 +6,7 @@ import type {
   StageFormatAdapterUrlRequest,
   StagedFormatAdapterBundleOut,
   TransitionFormatAdapterRequest,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   FormatAdapterEnvironmentOut,

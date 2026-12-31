@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { scenesApi } from "@/api/scenes";
-import type { FramePose } from "@/api/generated/types.gen";
+import type { FramePose } from "@yoao/api-types";
 
 export function useSceneTrajectory(sceneId: string | null | undefined) {
   const query = useQuery({

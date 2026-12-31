@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { PluginAssetApprovalUpdate } from "./generated/types.gen";
+import type { PluginAssetApprovalUpdate } from "@yoao/api-types";
 
 export type PluginDeployAction =
   | "open_inference_data_channel"

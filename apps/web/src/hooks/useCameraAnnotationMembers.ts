@@ -6,7 +6,7 @@ import type {
   CameraAnnotationMemberDelete,
   CameraAnnotationMemberList,
   CameraAnnotationMemberUpdate,
-} from "@/api/generated";
+} from "@yoao/api-types";
 
 export function cameraAnnotationMembersKey(taskId: string | null, sceneTrackId: string | null) {
   return ["camera-annotation-members", taskId, sceneTrackId] as const;

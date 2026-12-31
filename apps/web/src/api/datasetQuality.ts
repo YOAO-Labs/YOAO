@@ -6,7 +6,7 @@ import type {
   DatasetQualityResultOut,
   DatasetQualityResultList,
   DatasetQualityReview,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 export type QualityConfig = DatasetQualityConfig;
 export type QualityRun = DatasetQualityRunOut;
 export type QualityResult = DatasetQualityResultOut;

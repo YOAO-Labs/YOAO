@@ -5,7 +5,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import type {
   TrainingDatasetDetectionStatistics,
   TrainingDatasetStatisticHeatmap,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 
 function Heatmap({
   title,

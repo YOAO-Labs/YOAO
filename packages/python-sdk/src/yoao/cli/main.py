@@ -202,7 +202,7 @@ app = typer.Typer(
     context_settings=CONTEXT_SETTINGS,
     epilog=(
         "快速上手: [dim]yoao login --url http://localhost:8000[/] → "
-        "[dim]yoao projects list[/] → [dim]yoao tui[/]。\n\n"
+        "[dim]yoao projects list[/] → [dim]yoao jobs list[/]。\n\n"
         "每个子命令都支持 [bold]-h[/] / [bold]--help[/] 查看用法与可复制示例。"
     ),
 )
@@ -358,17 +358,3 @@ def _main(
     """YOAO CLI。"""
     if error_format not in {"text", "json"}:
         raise typer.BadParameter("--error-format must be text or json")
-
-
-@app.command(rich_help_panel=PANEL_CONFIG)
-def tui() -> None:
-    """启动终端监控面板 (Projects / Datasets / Jobs / 模型服务 / Training)。
-
-    安装: [bold]pip install 'yoao-sdk\\[tui]'[/]
-    """
-    try:
-        from yoao.tui.app import run  # type: ignore[import-not-found]
-    except ImportError:
-        typer.echo("TUI 依赖未安装, 请先: pip install 'yoao-sdk[tui]'")
-        raise typer.Exit(code=1) from None
-    run()

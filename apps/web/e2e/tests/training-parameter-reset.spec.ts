@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { TrainingParameterSchema } from "../../src/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 
 const projectId = "108b324d-a322-43b5-8efe-000000000001";
 const dataset = {

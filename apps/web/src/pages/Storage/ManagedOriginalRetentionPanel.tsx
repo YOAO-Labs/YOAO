@@ -6,7 +6,7 @@ import type {
   ManagedOriginalRetentionPreview,
   ManagedOriginalRetentionState,
   ManagedOriginalRetentionSummary,
-} from "@/api/generated/types.gen";
+} from "@yoao/api-types";
 import { ApiError } from "@/api/client";
 import { managedOriginalRetentionApi } from "@/api/managedOriginalRetention";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";

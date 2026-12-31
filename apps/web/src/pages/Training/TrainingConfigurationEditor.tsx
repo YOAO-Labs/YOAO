@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Search } from "lucide-react";
-import type { TrainingParameterSchema } from "@/api/generated/types.gen";
+import type { TrainingParameterSchema } from "@yoao/api-types";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import { TrainingParameterField, trainingInputClass } from "./TrainingParameterField";

@@ -3,7 +3,7 @@ import type {
   PreviewCapabilities,
   TrainingPreviewCreate,
   TrainingPreviewOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   PreviewBox,
@@ -12,7 +12,7 @@ export type {
   TrainingPreviewCreate,
   TrainingPreviewOut,
   TrainingPreviewReport,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 const base = (projectId: string) => `/projects/${projectId}/training-previews`;
 export const trainingPreviewsApi = {

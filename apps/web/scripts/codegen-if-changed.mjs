@@ -6,22 +6,30 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const webRoot = resolve(__dirname, "..");
+const repoRoot = resolve(__dirname, "../../..");
 
-const PAIRS = [
+const ARTIFACTS = [
   {
-    snapshot: resolve(webRoot, "../api/openapi.snapshot.json"),
-    generated: resolve(webRoot, "src/api/generated/types.gen.ts"),
+    inputs: [
+      "apps/api/openapi.snapshot.json",
+      "packages/api-types/openapi-ts.config.ts",
+      "packages/api-types/package.json",
+      "pnpm-lock.yaml",
+    ],
+    generated: "packages/api-types/src/generated/types.gen.ts",
   },
   {
-    snapshot: resolve(webRoot, "../api/capability-registry.snapshot.json"),
-    generated: resolve(webRoot, "src/api/generated/capabilityVocab.gen.ts"),
+    inputs: [
+      "apps/api/capability-registry.snapshot.json",
+      "apps/web/scripts/gen-capability-vocab.mjs",
+    ],
+    generated: "apps/web/src/api/generated/capabilityVocab.gen.ts",
   },
 ];
 
 function runCodegen() {
   const result = spawnSync("pnpm", ["codegen"], {
-    cwd: webRoot,
+    cwd: repoRoot,
     stdio: "inherit",
     shell: true,
   });
@@ -33,28 +41,21 @@ if (process.env.OPENAPI_URL) {
   runCodegen();
 }
 
-for (const { generated } of PAIRS) {
-  if (!existsSync(generated)) {
+for (const { inputs, generated } of ARTIFACTS) {
+  const output = resolve(repoRoot, generated);
+  if (!existsSync(output)) {
     console.log(`[codegen-if-changed] missing ${generated}, regenerating`);
     runCodegen();
   }
-}
 
-let needs = false;
-for (const { snapshot, generated } of PAIRS) {
-  if (!existsSync(snapshot)) {
-    console.warn(`[codegen-if-changed] snapshot not found at ${snapshot} — skipping that pair`);
-    continue;
-  }
-  if (statSync(snapshot).mtimeMs > statSync(generated).mtimeMs) {
-    console.log(`[codegen-if-changed] ${snapshot} newer than generated, regenerating`);
-    needs = true;
+  const generatedTime = statSync(output).mtimeMs;
+  for (const input of inputs) {
+    const source = resolve(repoRoot, input);
+    if (!existsSync(source) || statSync(source).mtimeMs > generatedTime) {
+      console.log(`[codegen-if-changed] ${input} stale or missing, regenerating`);
+      runCodegen();
+    }
   }
 }
 
-if (needs) {
-  runCodegen();
-} else {
-  console.log("[codegen-if-changed] snapshots unchanged, skipping codegen");
-  process.exit(0);
-}
+console.log("[codegen-if-changed] generated artifacts up to date");

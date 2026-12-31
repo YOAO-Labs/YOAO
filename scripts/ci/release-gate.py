@@ -27,6 +27,7 @@ REQUIRED_CHECKS: tuple[str, ...] = (
     "business_smoke",
     "sdk_distribution",
     "web_artifact_check",
+    "tui_package",
 )
 
 
@@ -211,6 +212,37 @@ def _validate_artifacts(artifacts: dict[str, Any]) -> tuple[list[str], dict[str,
             "sdist_sha256": f"sha256:{sdist_sha}" if sdist_sha else "",
             "sdk_version": sdk_ver,
             "platform_target_version": target_ver,
+        }
+
+    tui = artifacts.get("tui_artifact") if isinstance(artifacts, dict) else None
+    if not isinstance(tui, dict):
+        problems.append("missing tui_artifact record")
+    else:
+        archive_name = str(tui.get("archive_name", "")).strip()
+        archive_sha = _normalize_sha256(tui.get("archive_sha256"))
+        bundle_sha = _normalize_sha256(tui.get("bundle_sha256"))
+        platform = str(tui.get("platform", "")).strip()
+        tui_ver = str(tui.get("version", "")).strip()
+        if not archive_name.endswith(".tar.gz"):
+            problems.append("tui_artifact.archive_name must be a .tar.gz filename")
+        if not archive_sha:
+            problems.append(
+                "tui_artifact.archive_sha256 must be a valid SHA-256 hex digest"
+            )
+        if not bundle_sha:
+            problems.append(
+                "tui_artifact.bundle_sha256 must be a valid SHA-256 hex digest"
+            )
+        if not platform:
+            problems.append("tui_artifact.platform is required")
+        if not tui_ver:
+            problems.append("tui_artifact.version is required")
+        normalized["tui_artifact"] = {
+            "archive_name": archive_name,
+            "archive_sha256": f"sha256:{archive_sha}" if archive_sha else "",
+            "bundle_sha256": f"sha256:{bundle_sha}" if bundle_sha else "",
+            "platform": platform,
+            "version": tui_ver,
         }
 
     return problems, normalized

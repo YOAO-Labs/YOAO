@@ -183,7 +183,9 @@ def test_describe_rejects_ambiguous_cli_and_unknown_aliases():
         describe_operation("export.project")
     with pytest.raises(ValueError, match="unknown operation"):
         describe_operation("not.a.real.operation")
-    command = describe_operation("tui")
+    with pytest.raises(ValueError, match="unknown operation"):
+        describe_operation("tui")
+    command = describe_operation("migrate-config")
     assert command["kind"] == "cli_command"
     assert command["api_operations"] == []
 

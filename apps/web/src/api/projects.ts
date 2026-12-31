@@ -20,7 +20,7 @@ import type {
   ToolBinding as GenToolBinding,
   ToolClassEntry as GenToolClassEntry,
   VideoSamplingConfig as GenVideoSamplingConfig,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 import type { ToolUnitId } from "@/constants/toolUnits";
 import type { PipelineStagePayload } from "@/hooks/usePreannotation";
 

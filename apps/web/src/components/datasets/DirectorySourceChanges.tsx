@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@/api/generated/types.gen";
+import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@yoao/api-types";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

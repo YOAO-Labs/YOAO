@@ -6,7 +6,7 @@ import type {
   ModelReleaseOut,
   TrainedModelCreate,
   TrainedModelOut,
-} from "./generated/types.gen";
+} from "@yoao/api-types";
 
 export type {
   ModelDeploymentOut,
