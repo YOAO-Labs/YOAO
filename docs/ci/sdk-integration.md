@@ -92,6 +92,7 @@ gh workflow run sdk-rollout.yml -R YOAO-Labs/YOAO --ref dev -f mode=preview \
 - 在 `sdk-rollout` 环境配置四仓只读 App：`SDK_ROLLOUT_READER_APP_ID` 与密钥 `SDK_ROLLOUT_READER_PRIVATE_KEY`，只读 Contents、Actions、Checks、Issues、Pull requests 和 Administration。它在生产审批后核验四仓事实，不写检查、不签登记、不发包。不要把门禁签名密钥交给发布作业。
 - 核对 `sdk-handoff-<attempt>` 的代次、运行、候选摘要、生产分支与开放消费者。两次生产审批后均重验；只有生产分支可用于发布。正式包已齐全、锁更新失败时只用同一 `root` 执行 `refresh`。部分发布先恢复原发布任务，不重复发布或改标签。
 - 从根记录查看 `sdk-delivery-<attempt>` 对应的三仓文件摘要、更新 PR 或 `already_current`。更新 PR 归原组，不写第二份声明。先合入经过审阅和原生检查的依赖 PR，再让仍开放的消费者在正式锁上通过回归。关闭未合并、摘要不同或分支推进都会阻断旧结论。
+- 依赖 PR 合入时必须完整保留获批文件。随后，已登记的插件 PR 可以更新插件目录中子模块快照的 `base_sha256` 和 `source_tree_sha256`。目录须与该 PR 的提交和合入结果一致，并通过正式回归的目录重建校验；依赖锁、子模块引用和其他目录字段不能借此变更。
 - **SDK regression** 独立验证 PyPI、npm 正式制品与锁。失败时重跑该运行的所有作业，不发包。没有文件变化也要验证四仓最新默认分支。全部适用的 PR 已合入、各仓推送检查和最终回归通过后，根记录才显示 `completed`。此后只保留证据，不调度候选；下次升级另行登记。
 
 使用前配置受保护的 `sdk-rollout` 环境、GitHub App 和各发布环境。权限、重跑及只更新依赖的操作见[发布指南](https://yoao-labs.github.io/YOAO-Docs/dev/release#sdk-rollout)。
