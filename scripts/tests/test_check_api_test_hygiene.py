@@ -55,23 +55,6 @@ def _seed_minimal_repo(root: Path) -> None:
         root / "apps/api/tests/test_pytest_sharding.py",
         'CI_IGNORED_MODULES = frozenset({\n    "tests/test_gpu_rollout_control.py",\n})\n',
     )
-    _write(
-        root / ".github/docs-impact-map.json",
-        json.dumps(
-            {
-                "rules": [
-                    {
-                        "id": "glob-and-dir",
-                        "codeMatchers": [
-                            "apps/api/tests/",
-                            "apps/api/tests/test_*.py",
-                            "apps/api/tests/test_annotation_slices.py",
-                        ],
-                    }
-                ]
-            }
-        ),
-    )
 
 
 def test_negative_cases_block_dev_coded_names_and_stale_config_paths(tmp_path: Path):
@@ -125,6 +108,10 @@ def test_positive_cases_preserve_domain_terms_globs_and_indirect_imports(
     tmp_path: Path,
 ):
     _seed_minimal_repo(tmp_path)
+    _write(
+        tmp_path / ".prettierignore",
+        "apps/api/tests/\napps/api/tests/fixtures/*_legacy/*.json\n",
+    )
     _write(
         tmp_path / "apps/api/tests/helper_leaf.py",
         "VALUE = 42\n",
