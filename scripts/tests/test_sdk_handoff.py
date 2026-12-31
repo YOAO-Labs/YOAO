@@ -262,6 +262,7 @@ def test_approval_cannot_change_sources_versions_or_context(
         "review",
         "ci",
         "gate",
+        "unrelated-wait",
         "history",
         "consumer",
         "baseline",
@@ -291,11 +292,16 @@ def test_rechecks_all_live_facts_after_waiting(group, monkeypatch, change):
         group.native["YOAO-Docs"].append("Dismissed approval")
     elif change == "ci":
         group.native["YOAO"].append("Failed push")
-    elif change == "gate":
+    elif change in ("gate", "unrelated-wait"):
+        verdict = (
+            store.Verdict(("CI failed",), ("Waiting for public locks: yoao-sdk",))
+            if change == "gate"
+            else store.Verdict((), ("Waiting for public locks: unknown",))
+        )
         monkeypatch.setattr(
             gate,
             "verdicts",
-            lambda *a: {"YOAO-Docs": [], "YOAO-Plugins": ["Failed regression"]},
+            lambda *a: {"YOAO-Docs": store.Verdict(()), "YOAO-Plugins": verdict},
         )
     elif change == "history":
         group.history["YOAO-Docs"].append("force-pushed-back")

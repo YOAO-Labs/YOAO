@@ -88,9 +88,13 @@ def verify_public_sources(inputs, pins):
                 )
 
 
+def public_lock_waits(packages):
+    return tuple(f"Waiting for public locks: {name}" for name in sorted(packages))
+
+
 def verdicts(inputs, pins, native):
     """Never waive a native, review or track failure to let a provider land first."""
-    shared = [f"{repo}: {reason}" for repo in BRANCHES for reason in native[repo]]
+    shared = store.native_failures(native)
     versions = inputs["versions"]
     public = {**pins["public-python"], **pins["public-javascript"]}
     pending = {name for name in versions if public[name] != versions[name]}
@@ -123,10 +127,7 @@ def verdicts(inputs, pins, native):
                     required.update(
                         pkg for pkg, version in row.items() if versions[pkg] != version
                     )
-        results[repo] = [
-            *shared,
-            *(f"Waiting for public locks: {name}" for name in sorted(required)),
-        ]
+        results[repo] = store.Verdict(shared, public_lock_waits(required))
     return results
 
 
@@ -145,7 +146,7 @@ def evaluate(inputs, history, run_id, attempt):
         or latest["conclusion"] != "success"
     ):
         raise ValueError("Attempt changed while verifying evidence")
-    return {"native": native, "blockers": decisions, "released": pins}
+    return {"native": native, "verdicts": decisions, "released": pins}
 
 
 def members(inputs):
@@ -224,6 +225,11 @@ def refresh(comment, old, state, targets):
         raise
 
 
+def _publish_verdict(repo, sha, key, link, verdict, passed):
+    message = "; ".join(verdict.blockers) or passed
+    store.check(repo, sha, key, verdict.status, f"{link}: {message}")
+
+
 def public_checks(comment, state, targets, key, report):
     inputs = state["inputs"]
     root = inputs["root"]
@@ -296,14 +302,14 @@ def public_checks(comment, state, targets, key, report):
         }
     if updated != state:
         store.save(comment, updated)
-    for (repo, sha), blockers in decisions.items():
-        message = (
-            "; ".join(blockers)
-            if blockers
-            else "Published SDKs, native checks and reviews passed."
-        )
-        store.check(
-            repo, sha, key, "failure" if blockers else "success", f"{link}: {message}"
+    for (repo, sha), verdict in decisions.items():
+        _publish_verdict(
+            repo,
+            sha,
+            key,
+            link,
+            verdict,
+            "Published SDKs, native checks and reviews passed.",
         )
 
 
@@ -399,14 +405,13 @@ def reconcile(root, record, targets, conflict=False):
             raise
         return
     for (repo, _), sha in actual.items():
-        blockers = report["blockers"][repo]
-        message = (
-            "; ".join(blockers)
-            if blockers
-            else "Native checks, reviews and both SDK tracks passed for this stage."
-        )
-        store.check(
-            repo, sha, key, "failure" if blockers else "success", f"{link}: {message}"
+        _publish_verdict(
+            repo,
+            sha,
+            key,
+            link,
+            report["verdicts"][repo],
+            "Native checks, reviews and both SDK tracks passed for this stage.",
         )
 
 
@@ -602,6 +607,7 @@ def main():
     inputs, history = live(args.root)
     attempt = store.run_info(args.run)["run_attempt"]
     report = evaluate(inputs, history, args.run, attempt)
+    blockers = {repo: v.blockers for repo, v in report["verdicts"].items()}
     print(
         json.dumps(
             {
@@ -609,12 +615,14 @@ def main():
                 "run": args.run,
                 "attempt": attempt,
                 "integration_digest": digest(inputs),
-                **report,
+                "native": report["native"],
+                "blockers": blockers,
+                "released": report["released"],
             },
             indent=2,
         )
     )
-    return int(any(report["native"].values()) or any(report["blockers"].values()))
+    return int(any(report["native"].values()) or any(blockers.values()))
 
 
 if __name__ == "__main__":

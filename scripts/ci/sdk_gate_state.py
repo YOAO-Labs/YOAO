@@ -1,6 +1,7 @@
 """GitHub I/O for the SDK gate. No candidate checkout, imports or shell evaluation."""
 
 import base64
+from dataclasses import dataclass
 import hmac
 import json
 import os
@@ -16,6 +17,26 @@ WORKFLOW = "sdk-integration.yml"
 REGRESSION = "sdk-regression.yml"
 MARKER = "<!-- sdk-gate:v1:"
 PR_INDEX = "<!-- sdk-gate:pr-index -->"
+
+
+def native_failures(native):
+    return tuple(f"{repo}: {reason}" for repo in BRANCHES for reason in native[repo])
+
+
+@dataclass(frozen=True)
+class Verdict:
+    failures: tuple[str, ...]
+    waiting: tuple[str, ...] = ()
+
+    @property
+    def status(self):
+        if self.failures:
+            return "failure"
+        return "in_progress" if self.waiting else "success"
+
+    @property
+    def blockers(self):
+        return self.failures + self.waiting
 
 
 def write(token, endpoint, payload, method="POST"):

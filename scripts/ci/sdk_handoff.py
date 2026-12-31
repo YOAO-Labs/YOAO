@@ -131,11 +131,12 @@ def _snapshot(root, state, app):
         raise ValueError("SDK registration no longer matches live sources")
     verify_merged_reviews(inputs["repositories"])
     report = gate.evaluate(inputs, history, run, attempt)
-    waiting = {f"Waiting for public locks: {name}" for name in inputs["versions"]}
+    decisions = report["verdicts"]
+    allowed = set(gate.public_lock_waits(inputs["versions"]))
     if (
         report["native"] != {repo: [] for repo in BRANCHES}
-        or report["blockers"].keys() != production["open_consumers"].keys()
-        or any(set(reasons) - waiting for reasons in report["blockers"].values())
+        or decisions.keys() != production["open_consumers"].keys()
+        or any(v.failures or set(v.waiting) - allowed for v in decisions.values())
     ):
         raise ValueError(
             "SDK rollout blocked by native checks, reviews or gate failures"

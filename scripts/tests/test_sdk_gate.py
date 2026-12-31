@@ -1,4 +1,6 @@
 from copy import deepcopy
+import json
+import sys
 
 import pytest
 
@@ -292,19 +294,64 @@ def test_providers_land_in_order_but_red_consumer_and_old_public_pins_block(grou
     native = {repo: [] for repo in gate.BRANCHES}
     native["YOAO-Plugins"] = ["Required check failed"]
     group["versions"] = {name: "1.2.0" for name in group["versions"]}
-    assert all(gate.verdicts(group, locks(), native).values())
+
+    def statuses(pins):
+        decisions = gate.verdicts(group, pins, native)
+        return {repo: v.status for repo, v in decisions.items()}
+
+    assert set(statuses(locks()).values()) == {"failure"}
     native["YOAO-Plugins"] = []
-    assert [
-        r for r, errors in gate.verdicts(group, locks(), native).items() if not errors
-    ] == ["YOAO"]
+    assert statuses(locks()) == {
+        "YOAO": "success",
+        "Plugin-SDK": "in_progress",
+        "YOAO-Plugins": "in_progress",
+        "YOAO-Docs": "in_progress",
+    }
     group["repositories"]["YOAO"]["merge_sha"] = "8" * 40
-    assert [
-        r for r, errors in gate.verdicts(group, locks(), native).items() if not errors
-    ] == ["Plugin-SDK"]
+    assert statuses(locks()) == {
+        "Plugin-SDK": "success",
+        "YOAO-Plugins": "in_progress",
+        "YOAO-Docs": "in_progress",
+    }
     fresh = {suite: dict.fromkeys(row, "1.2.0") for suite, row in locks().items()}
-    assert not any(gate.verdicts(group, fresh, native).values())
+    assert set(statuses(fresh).values()) == {"success"}
     fresh["trainer-libreyolo-python312"] = {"yoao-plugin-sdk": "1.1.0"}
-    assert gate.verdicts(group, fresh, native)["YOAO-Plugins"]
+    assert statuses(fresh)["YOAO-Plugins"] == "in_progress"
+
+
+def test_publication_wait_keeps_the_check_open_until_locks_catch_up(
+    controller, monkeypatch
+):
+    pins = locks()
+    pins["public-python"]["yoao-sdk"] = "1.0.0"
+    monkeypatch.setattr(gate, "inspect_run", lambda *a: pins)
+    controller.sync()
+    assert ("success", "YOAO", "a" * 40) in controller.events
+    assert ("in_progress", "YOAO-Plugins", "c" * 40) in controller.events
+    assert ("in_progress", "YOAO-Docs", "d" * 40) in controller.events
+    controller.events.clear()
+    controller.native["YOAO"] = ["Approval dismissed"]
+    controller.sync()
+    assert [status for status, *_ in controller.events] == ["failure"] * 4
+    controller.events.clear()
+    controller.native["YOAO"] = []
+    pins["public-python"]["yoao-sdk"] = "1.1.0"
+    controller.sync()
+    assert [status for status, *_ in controller.events] == ["success"] * 4
+
+
+def test_read_only_gate_still_blocks_while_waiting_for_public_locks(
+    controller, monkeypatch, capsys
+):
+    pins = locks()
+    pins["public-python"]["yoao-sdk"] = "1.0.0"
+    monkeypatch.setattr(gate, "inspect_run", lambda *a: pins)
+    monkeypatch.setattr(sys, "argv", ["sdk_gate.py", "--root", "10", "--run", "100"])
+    assert gate.main() == 1
+    report = json.loads(capsys.readouterr().out)
+    assert not report["blockers"]["YOAO"]
+    assert report["blockers"]["YOAO-Docs"] == ["Waiting for public locks: yoao-sdk"]
+    assert not controller.events
 
 
 def test_same_version_cannot_hide_different_contract_sources(group, monkeypatch):
@@ -494,6 +541,32 @@ def test_superseding_only_finishes_a_pending_check_owned_by_this_group(
     assert payload["status"] == "completed"
     assert payload["conclusion"] == "cancelled"
     assert payload["external_id"] == "10:1:100:1"
+
+
+def test_pending_check_has_no_conclusion_and_finishes_on_the_same_head(monkeypatch):
+    monkeypatch.setenv("SDK_GATE_APP_ID", "123")
+    checks = []
+    writes = []
+    monkeypatch.setattr(store, "github", lambda url: {"check_runs": checks})
+
+    def write(token, path, payload, method="POST"):
+        writes.append((method, path, payload))
+        if method == "POST":
+            checks.append({"app": {"id": 123}, "id": 91, "conclusion": None, **payload})
+        else:
+            checks[0].update(payload)
+
+    monkeypatch.setattr(store, "write", write)
+    args = ("YOAO-Plugins", "c" * 40, "10:1:100:1", "Integration")
+    wait = store.Verdict((), ("Waiting for public locks: yoao-sdk",))
+    gate._publish_verdict(*args, wait, "Passed")
+    gate._publish_verdict(*args, wait, "Passed")
+    gate._publish_verdict(*args, store.Verdict(()), "Passed")
+    start, finish = writes
+    assert start[2]["status"] == "in_progress" and "conclusion" not in start[2]
+    assert "yoao-sdk" in start[2]["output"]["summary"]
+    assert finish[:2] == ("PATCH", "YOAO-Labs/YOAO-Plugins/check-runs/91")
+    assert finish[2]["status"] == "completed" and finish[2]["conclusion"] == "success"
 
 
 def test_disappearing_index_cannot_replace_a_previous_group_check_with_na(monkeypatch):

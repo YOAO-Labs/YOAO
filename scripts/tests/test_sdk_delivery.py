@@ -61,6 +61,7 @@ def flow(monkeypatch):
         hashes=hashes,
         events=[],
         native=[],
+        waits=(),
         changed=False,
         run={"run_attempt": 1, "status": "completed", "conclusion": "success"},
     )
@@ -128,7 +129,10 @@ def flow(monkeypatch):
         gate,
         "evaluate",
         lambda *a: {
-            "blockers": {repo: [] for repo, _ in gate.members(ctx.inputs)},
+            "verdicts": {
+                repo: store.Verdict((), ctx.waits)
+                for repo, _ in gate.members(ctx.inputs)
+            },
             "native": {repo: [] for repo in gate.BRANCHES},
         },
     )
@@ -169,10 +173,11 @@ def test_lock_prs_are_tested_together_before_a_separate_consumer_and_final_pass(
         **release.baselines(flow.inputs),
         **dict.fromkeys(changed, "e" * 40),
     }
+    flow.events.clear()
     flow.sync()
     for repo in changed:
         assert (repo, "e" * 40, "success") in flow.events
-    assert ("YOAO-Plugins", source["head_sha"], "failure") in flow.events
+    assert ("YOAO-Plugins", source["head_sha"], "in_progress") in flow.events
     assert "completed" not in flow.state
     for repo in changed:
         flow.locks[repo].update(
@@ -183,6 +188,28 @@ def test_lock_prs_are_tested_together_before_a_separate_consumer_and_final_pass(
     flow.sync()
     assert ("YOAO-Plugins", source["head_sha"], "success") in flow.events
     assert "completed" not in flow.state and "push" not in flow.events
+
+
+def test_lock_wait_cannot_hide_failed_ci_or_stale_consumer_pins(flow):
+    source = flow.inputs["repositories"]["YOAO-Plugins"]
+    source.update(merge_sha=None, checkout_sha=source["head_sha"])
+    flow.waits = ("Waiting for public locks: yoao-sdk",)
+    lock = flow.locks["YOAO"]
+    lock.update(pr=99, head_sha="e" * 40, checkout_sha="e" * 40)
+    flow.sync()
+    flow.native = ["Required check failed"]
+    flow.sync()
+    assert ("YOAO", lock["head_sha"], "failure") in flow.events
+    assert ("YOAO-Plugins", source["head_sha"], "failure") in flow.events
+    flow.native = []
+    flow.events.clear()
+    flow.sync()
+    assert ("YOAO", lock["head_sha"], "success") in flow.events
+    assert ("YOAO-Plugins", source["head_sha"], "in_progress") in flow.events
+    lock.update(merge_sha="9" * 40, checkout_sha=lock["base_sha"])
+    flow.sync()
+    flow.sync()
+    assert ("YOAO-Plugins", source["head_sha"], "failure") in flow.events
 
 
 def test_inflight_regression_cannot_close_after_baseline_drift(flow, monkeypatch):
