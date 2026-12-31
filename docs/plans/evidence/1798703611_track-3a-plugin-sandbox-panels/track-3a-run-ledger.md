@@ -2,6 +2,143 @@
 
 [计划与准入条件](../../1798703611_track-3a-plugin-sandbox-panels.md)
 
+**迁移合并。** 工作台插件、受管面板审批和 uv 启动回执合为一条迁移，`0008` 直接升级到 `0011`。隔离 PostgreSQL 16 验证空库、基线和 `0008` 升级；合并前后完整结构导出一致，原 `0011` 重开无变化，末段失败整笔回滚。普通运行账号可以调用面板函数，不能直接读取四张私表。临时 `0009`、`0010` 不会跳过剩余迁移，切换方式见[数据库迁移基线](../../../../apps/api/alembic/README.md)。
+
+<a id="local-commits"></a>
+
+## 2027-01-01 · 本地提交与制品核对
+
+本轮提交均未推送。YOAO `a66017b735dc` 是联测后的宿主代码快照，不代表保留的 A5 环境已重新部署。官方插件 `6e1eec4d3292`，文档 `9d3e284e193c`。Plugin-SDK `0e0b075051eb` 的 JS 包文件与 A5 联测压缩包逐文件一致，压缩包 SHA-256 为 `58714a70e684ed99dfd647915be6af632abc56686d25c47125905fc72e0f2966`。
+
+| 作者仓库                  | 本地提交       | 与下文验收制品的对应关系                                                                                                                                           |
+| ------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `yoao-plugin-frame-lens`  | `7653fa649dc9` | 重建 Worker 的 SHA-256 为 `5b1f2379645c041999f705e997ea17006729dda6aba73e4ceaf686abf5aa3fc1`，与两次受管部署记录的前缀一致。两次签名包和后端快照不同，未重新签包。 |
+| `yoao-plugin-text-lens`   | `68a259748953` | 已核对留存安装包 `6b4a4b4c64b26667` 和重建 Worker `2d118c15c32e534c`，完整摘要与双面板验收记录一致。                                                               |
+| `yoao-plugin-label-pivot` | `4422806a0075` | 已核对留存安装包 `84bb2d72ef888fe3` 和重建 Worker `a92a2d80bc83d8d8`，完整摘要与双面板验收记录一致。                                                               |
+
+## 2027-01-01 · A6 工作台浏览器回归
+
+- **Chrome 4 项通过。** 实际工作台完成 Mask 向更早帧修正和局部采纳、采集追踪种子时保护点集草稿、只在追踪面板可见时预览范围、切换 AI 与追踪面板及恢复布局时保留表单状态。使用项目的 Playwright 测试服务和确定性候选，未加载模型权重。
+- **隔离条件。** 独立 PostgreSQL、MinIO 和 Redis。初次启动未识别 MinIO，随后遇到 Docker 挂载、浏览器路径和模型夹具地址问题；另一次在准备视频时，FFprobe 重新打开临时文件描述符报 `Stale file handle`。最终使用独立 Compose、预先初始化的本机 Redis、Chrome、夹具专用网络网关和本机临时目录，四项均未重试。
+- **回收。** 已销毁 A6 测试模式与最终 E2E 模式，移除专用容器和临时检出。两个未完成初始化的隔离套件未能正常结算，核对归属、进程与数据库连接后按整套实例退役；不计为正常清理通过。原 A5 人工复核环境仍在运行，API 健康。
+
+<a id="a6"></a>
+
+## 2026-12-31 · A6 六个官方推理插件
+
+**验收范围：** 读取六个插件源码的真实 ASGI `GET /setup`，均返回 200，共 26 个模型。平台规范化后，使用独立 Chromium 页面挂载工作台实际组件，操作变体、追踪和 Mask 修正；将表单取值交给平台冻结和请求构造逻辑。另以认证客户端向各插件的 `POST /predict` 提交非法配置，均在执行推理前返回 422。对照的原行为来自既有声明与测试，不是旧制品与新制品的模型质量对比。
+
+| 插件             | 原选项与默认值                                                                                | 本次展示及有效请求                                                                                               | 实际拒绝结果                                         |
+| ---------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| SAM3             | `sam3`，分数 0.5、简化 1；框选预设 1.5；文本、点框和组合追踪由宿主写死                        | 保留 `sam3-box-polygon`。两项追踪能力生成三个入口，单窗 16 帧。图像请求 `model_variant=sam3`，只读缓存容量不提交 | `model_variant=retired` → `variant_not_supported`    |
+| Grounded-SAM2    | SAM `tiny/small/base_plus/large`、DINO `T/B`，默认 `tiny/T`；框、文本阈值 0.35 / 0.25，简化 1 | 图像请求选 `small/T`，阈值保留。追踪只显示 SAM 轴与点框，单窗 300 帧；轨迹延展 `sam_variant=large` 通过提交校验  | `sam_variant=retired` → `variant_not_supported`      |
+| Ultralytics YOLO | `yolo11/s`，置信度 0.25、IoU 0.7、数量 300；已有控件提示                                      | 选择 `yolo26/s`，三个参数单独提交。`bytetrack`、`botsort` 仍限批量视频，不开放画布追踪                           | `conf=1.5` → 超出上限 1                              |
+| LibreYOLO        | SDK 生成 `yolov9` 与 `t/s/m/c`，默认 `t`，参数同上                                            | 复用 SDK 参数标题、范围及滑块；选择 `yolov9/m`，请求保持三个原阈值与上限                                         | `conf=1.5` → 超出上限 1                              |
+| RapidOCR         | 检测、识别、端到端；默认 `v5/mobile`，识别含 `universal`；框阈值 0.5、扩张 1.6、文本分数 0.5  | 端到端切到 `v6` 联动为 `tiny/universal`，保留三个参数。裁剪识别不增加检测参数，保留文字、方向、语言属性          | `v6/retired/universal` → 未知变体                    |
+| ONNXTools        | 检测、属性分类与组合；部署阈值 0.5，无请求变体                                                | `vehicle-attr` 请求 `model_variants={}`、`params={}`；不增加阈值控件。与依赖枚举核对车型 13 项、颜色 11 项       | `vehicle-attr` 搭配 `task=classify` → 任务与模型不符 |
+
+- **浏览器到 API：** 画布中先选 SAM2 Large 再切 SAM3 组合，填入 `car`，实际提交 `sam3_video_combo`、F5–F35、向后、目标 `car`，估算 2 窗，无残留 `sam_variant`。同一范围在单轨延展选择 SAM2 Large，两份表单都通过 API 校验。组合请求缺文本、混入手工种子或旧变体分别返回 422。
+- **能力与兼容：** 两端 `TrackerUi` JSON Schema 一致。去掉 `tracker_ui` 后，六个插件的执行指纹和可执行追踪键均不变。验证新变体、伪造选项、跨服务组合、失效种子、窗口限制、原生 Mask 优先、外接框显式确认及预设切换取消在途请求、丢弃迟到响应。
+- **自动化：** 平台能力 47 项、隔离 API 45 项、Plugin-SDK 72 项、官方插件 205 项（SAM3 36、Grounded-SAM2 27、Ultralytics 81、LibreYOLO 9、RapidOCR 39、ONNXTools 13）、Web 17 个文件 136 项通过。Web 类型、ESLint、样式令牌、平台 Python Ruff、OpenAPI 和 SDK 操作目录检查通过。
+- **兼容复测：** 另用官方插件当前锁定的已发布 SDK 运行 SAM3、Grounded-SAM2 和 RapidOCR 的声明与目录测试，49 项通过。未发布 SDK、修改官方依赖锁或升级用户已安装的插件。SDK 生成的新展示提示须由后续采用新版 SDK 的制品交付。
+- **边界：** 不把组件页面、请求校验和协议测试算作真实权重预测、GPU 资格或部署验收。A5 的人工复核栈保留。
+
+## 2026-12-31 · Text Lens 与 Label Pivot 双面板验收
+
+**通过范围：** Linux、Web、独立 PostgreSQL 和对象存储。两份纯前端签名包均经管理员 API 预检，按预检摘要确认安装，再授权给项目。使用真实标注、审核账号登录浏览器，不启动插件后端。未验证安装页面或桌面端。作者仓库和联测 SDK 均为本地未提交修改，尚无固定提交。
+
+### 校对与统计
+
+- **Text Lens：** 仅授权 `text` 和 `ocr_text`。用键盘单独采纳 `5O0g` 的 `O → 0`，草稿变为 `云山白茶 500g装`，没有同时插入“老”或删除“装”。验证撤销、重置、插入、删除、组合字符、单侧为空和两侧相同；切换标注后不保留上一条的草稿。
+- **Label Pivot：** 仅授权类别与 `clarity`。7 条标注中清晰 3、模糊 2、缺值 2；筛选“品名”后分别为 2、1、0。点击清晰列的 2 可下钻到两条标注并定位第二条。没有可用枚举值时，2 条都计入缺值并说明原因。两个插件都不读取备注，空任务没有定位动作。
+- **样本边界：** 指定本任务的两条标注只返回两条，传入其他任务的标注不返回数据或定位目标。非成员访问返回 404。核对四个任务的 16 条原始标注，类别、几何、属性和版本均未改变。
+
+### 双面板与失效恢复
+
+- **标题切换：** 实测 408 px 和 225 px 宽的停靠面板。通过标题菜单在 Text Lens 与 Label Pivot 间切换，标题栏从两行收为一行，内容增加 30 px；只有一个可用插件时直接显示标题。验证鼠标选择、方向键与回车、Esc 取消和焦点回到标题。选择已拆出的 Text Lens 只激活现有分组，保留未保存的 `500g` 校对草稿，新增插件请求 0。
+- **独立操作：** 标注、审核分别执行单处校对、筛选“品名”、搜索“白茶”、下钻清晰单元格、选中第二条，5 项本地操作新增插件请求 0。定位一次发出 3 次摘要请求（动作复核和两个面板各刷新一次），两边均变为 1/1；清除选择后再读取 2 次，恢复 7/7。未调用 OCR 或推理服务。
+- **停靠与尺寸：** 共享、拆出、拖动分隔条、左右并排、重新载入均可用。原先面板拉高后沙箱仍是 180 px；修复后实拖分隔条，Text Lens 内容高度从 119 px 变为 551 px。左右并排时窗口高度减少 300 px，两个沙箱分别从 854、869 px 变为 554、569 px，恢复窗口后同比还原。验证了明暗主题、键盘操作和 201 px 宽的窄视图。
+- **启动与重开：** 拖动停靠触发文档重载时，旧通道和定位动作失效。双面板同时启动曾偶发超时，点击重试可恢复；记录到开发模式的挂载清理在连接后、初始化前关闭通道。改为在收到文档加载事件后的更新中连接。修复后用新浏览器上下文分别登录两个角色，交替从两个面板定位、清除选择，每个角色连续 5 轮通过。关闭重开不保留校对草稿或统计下钻选择。
+- **撤权与卸载：** 用独立项目和同包副本逐一撤权、重新授权和卸载。失效面板的脚本、摘要与旧定位动作复核均返回 403，面板退出，不影响仍授权的另一个插件。重新授权后可读取 7 条；卸载后不再发现。人工审核项目的两个安装保持启用。
+
+### 制品与人工审核
+
+| 插件        | 安装包 SHA-256                                                     | Worker SHA-256                                                     |
+| ----------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Text Lens   | `6b4a4b4c64b266674c07ea8444bdccfe92487588ab0b95f0f04ae731711d1579` | `2d118c15c32e534c3bf1386f563a5af0489f4a2eaa76e3c3552606af7d912f63` |
+| Label Pivot | `84bb2d72ef888fe3567106681600faabb23337341dbd28ee11222c58c82fad46` | `a92a2d80bc83d8d8aa0abf58c18d986cb60dd3674bb8c4e288d34ba8dbf08847` |
+
+Text Lens 作者测试 8 项、Label Pivot 作者测试 2 项、工作台与菜单相关测试 66 项通过。最初直接上传的试验任务在审核认领时返回 `409 review_contributors_unknown`，未绕过校验。人工审核改用关联数据集的“茶品标签 · Text Lens 与 Label Pivot”项目，保留标注、待审核、空任务和缺属性样本。标注账号展示标题切换，审核账号展示并排布局。按要求保留隔离服务与样本，未提交或推送。
+
+## 2026-12-31 · Frame Lens 受管沙箱端到端验收
+
+**通过范围：** Linux amd64、CPU、在线部署器、独立 PostgreSQL 和对象存储。管理员经部署 API 预检并确认签名包；Chromium 使用真实标注、审核账号，Electron 开发壳通过 CDP 连接同一隔离服务，核对 `target=desktop`。未验收安装页面、打包个人版启动或 GPU。作者仓库和联测 SDK 均为本地未提交修改，不把 A0 的提交号当作本次制品版本。
+
+### 工作台与数据边界
+
+- **录入与对照：** 重新上传带帧号的 640×360 视频，24 fps、144 帧。另建空标注任务。录入 5 条轨迹、16 个关键帧，再通过受管 `inspect` 获取与 A0 相同的五条摘要（0、48、56、56、72）。标注和审核返回相同视图；空任务无跳转动作。第 56 帧归并为一组，保留 T03 bus、T04 car。筛选 `car` 时该组仅余 T04。搜索 64 无匹配，提示不能据此判断漏标；用原生帧号输入框定位 64，画布仍显示 T02、T04 的关键帧。
+- **操作与请求：** 选取一次清空网络记录后的连续操作：按类别筛选、键盘选组、标为待看、只看待看、清空搜索，共 5 项，新增插件请求 0。跨帧跳转一次观察到 2 次 `inspect`：宿主复核旧动作、刷新目标上下文。可跳回 0，跨分块跳到 72。跳到 56 时当前帧、实绘帧、播放器读数均为 56，画面编号和原生时间轴游标一致。刷新、关闭重开和换帧后均无旧选择、待看项或旧跳转按钮。
+- **双端与权限：** Web 在 210 px 宽的面板验证明暗主题、键盘和人工提交转审核。Electron 在 180 px 宽的面板复核 56、跳转和撤权；开发壳未捆绑 `yoao-host`，直接打开隔离工作台，不计入整包启动验收。非项目成员发现和调用均返回 404；未启用时调用返回 403；错误面板返回 403，过期修订返回 409，第 143 帧可读，第 144 帧返回 422。撤权后脚本和 RPC 均返回 403，点击未刷新的旧动作不跳帧，面板退出。重新授权后可重新发现和使用。
+- **回读：** 卸载后回读的标注与录入基线逐项相同，5 条版本仍全为 1。整轮审计记录 38 次成功的 `plugin_ui.rpc_invoke`、17 次 `plugin_ui.script_load` 和 1 次 `ml_plugin_installation.update_cutover`，含 API 探针，不作为单次操作计数。
+
+### 安装、失败恢复与切流
+
+1. 作者 SDK 原先拒绝只在 `runtime_targets` 声明入口的 uv 源码包；修正校验后可构建。第一轮预检通过，但 PostgreSQL 拒绝启动回执中的源码摘要，激活返回 409，预留自动撤销。迁移 `0011` 后原包激活。另在空库验证含摘要及旧回执的启动、路由、停机与退役，拒绝非法摘要及额外字段。
+2. 错配已签面板与候选源码返回 422，原实例仍活跃。初次真实换版时，固定样本使用对象存储地址，后端未授权该来源，新旧试跑均失败，平台停止流量并记录 `rollback_failed_halted`。退役该实例，将本次推理可访问的存储源限定到协议、主机和端口，纳入签名快照后重新安装，未放宽平台网络权限。
+3. 以下仅为临时联测版本，摘要列为 SHA-256 前 16 位。两个包共用 Worker `5b1f2379645c0419`，后端快照及锁文件不同。
+
+| 操作     | 版本  | 面板包             | 源码树             | uv.lock            | 部署作业                               |
+| -------- | ----- | ------------------ | ------------------ | ------------------ | -------------------------------------- |
+| 安装     | 0.1.0 | `52651d817e8568bf` | `ae3ce088edb8a8c6` | `c7841be355658cec` | `092813a9-8bb8-4e97-a9e9-6711272ae55f` |
+| 蓝绿切流 | 0.1.1 | `184dfe46cb13f20d` | `01f1dc231a65b011` | `6074fb1eca56c859` | `d996cc73-80b8-4dc2-a64d-50ec8710b51c` |
+
+候选探活、固定样本真实推理和 `inspect` 合成试跑均通过，原项目授权自动迁移。切流前后安装修订恰好都是 3，但安装身份不同；旧动作返回 409，播放器保持在 0，新面板可重新选中并跳到 56。旧脚本返回 403。调用管理端卸载接口后，作业 `aec225d6-838e-4846-8b4b-eda2264a25bf` 成功，旧动作再次被拒；刷新后无面板，部署器不再持有实例，三个候选端口均无监听。
+
+**回收：** 工作台和部署器已关闭。`dev:worktree destroy` 因新增项目引用夹具账号返回 `fixture_user_foreign_reference`，未绕过保护删除账号。核对工作区、数据库、容器标签及进程出生信息后，仅回收本轮独占资源。最终 `e2e` 为 `uninitialized`，无运行服务。保留脱敏截图和私有回执，不保留签名私钥。
+
+## 2026-12-31 · A1–A4 安装、交互与恢复验收
+
+**本地通过，未替代完整阶段验收。** 使用隔离项目、合成标注和临时签名密钥。两端仅在验收环境开启沙箱。
+
+- **插件市场与数据库：** Chromium 上传从作者 SDK 构建的 Summary Lens，经一次确认安装并授权项目。第二个签名插件从 `1.0.0` 更新至 `1.0.1` 后回滚。两次安装、四次项目授权变更、两次启停、一次更新、一次回滚和两次卸载均能从独立 PostgreSQL 会话回读审计。卸载后无安装记录，工作台不再显示插件入口。
+- **工作台：** 本地筛选 `car` 未增加摘要请求，点击宿主动作后当前标注切换为对应的 `car`。拆出后刷新仍在独立分组，合回后只有一个共享入口。双插件切换后刷新，保留选中标签。另一个插件在握手成功后处理「重置筛选」时阻塞，宿主终止该会话，点击「重试加载沙箱」可恢复交互。
+- **Chromium 与 Electron：** Electron 开发壳（Linux、Xvfb）恢复了浏览器中保存的独立面板。撤销项目授权后，在独立面板刷新，脚本请求返回 403，面板关闭。重新授权、停用并启用后，Web 与桌面端均以修订 3 成功加载脚本和摘要。未验证打包发行版。
+- **受管推理：** 容器和 uv 签名包通过 API 与 PostgreSQL 集成验证；市场拒绝缺少后端制品的包，阻止把另一插件或另一部署方式的有效签名包用于当前部署。未连接在线部署器，未实测受管推理服务的启动和切流。
+- **视频：** 摘要接口的帧界限和任务分段检查通过。筛选样例的视频播放清单返回 503，不计为播放器验收。
+
+**回收：** 两个插件均已卸载，浏览器与 Electron 已关闭，隔离的 `test` 和 `e2e` 环境均已销毁，临时 PostgreSQL 与 MinIO 已停止。
+
+## 2026-12-31 · A1–A4 平台实现、契约/单测、迁移 0009 与真实 Chromium 沙箱验证
+
+**结论：** A1（纯前端工作台扩展点、单次风险确认、Ed25519 分离签名验签与升级/防降级/回滚）、A2（Author JS SDK + Python 平台契约、发现与授权摘要网关、脚本下发与宿主动作解析）、A3（固定引导页 `/plugin-sandbox.html`、不透明来源 iframe + `blob:` Worker + `MessageChannel`、Nginx/Electron 严格默认拒绝 CSP 与预加载防护）、A4a（多标签与「更多」溢出、重名/双安装消歧、多会话隔离与提案来源隔离）和 A4b（按需拆出分屏/悬浮/合回、Dockview 布局快照 `schemaVersion: 10` 前后端同步与跨项目挂起恢复）核心代码已落地，本地单测、OpenAPI/SDK 契约同步、生产构建、PostgreSQL 16 迁移 `0009` 与真实 Chromium 沙箱隔离均通过；**尚未完成**打包 Electron 实机验收、完整全栈多角色（个人版/团队版）部署器 E2E 及 P95 帧率/挂载延迟基准，相关按端运行开关保持默认关闭（`PLUGIN_SANDBOX_WEB_ENABLED=false`、`PLUGIN_SANDBOX_DESKTOP_ENABLED=false`）。
+
+### 已完成的验证（区分本地与真实浏览器）
+
+1. **契约与 SDK（本地）：**
+   - `packages/python-sdk`: `.venv/bin/python -m pytest tests/test_openapi_contract.py tests/contracts/plugin/ tests/contracts/inference/test_plugin.py -q` → **75 passed**（含 `plugin_ui_manifest.schema.json` 与 `PluginUiManifestV1` 强一致、`api-coverage.toml` 全量分类、`_operation_catalog.generated.json` 确定性校验、Ed25519 签验与推理解耦约束）。
+   - `third-party/Plugin-SDK/packages/js`: `node --test test/sdk.test.mjs test/sandbox-bridge.test.mjs` → **16 passed**（含 `yoao-workbench/v1`、`createSandboxPanel`、桥版本协商与 Ed25519 签验）。
+   - `pnpm openapi:export && pnpm codegen && pnpm openapi:check` → **通过**（`apps/api/openapi.snapshot.json` 与路由及 `@yoao/api-types` 一致）。
+2. **后端权限、迁移与生命周期（本地 + 临时 PostgreSQL 16 容器，验证后即时销毁）：**
+   - 临时 `postgres:16-alpine` 执行 `alembic upgrade head`：`0001 -> ... -> 0008 -> 0009` 完整升级成功，生成 `yoao_settings_v1.{workbench_plugin_installations, workbench_plugin_assets, project_workbench_plugins}` 3 张表与 11 个 SQL 函数。
+   - `apps/api/.venv/bin/python -m pytest scripts/tests/test_grant_sql.py apps/api/tests/test_security_headers.py -q` → **35 passed**。
+   - `(cd apps/api && .venv/bin/python -m pytest tests/test_workbench_workspace_preferences.py tests/test_workbench_plugin_lifecycle.py tests/test_plugin_ui_rpc_and_upgrades.py -q)` → **12 passed**（含单次确认/未核实第三方 vs 冒用/撤钥/缺签/换包硬阻断、升级差异/防降级/复验回滚、布局 v10 拆分/悬浮/3D 禁止/parking 禁止/v9→v10 无损迁移/v10→v9 409 防降级/v11 未来版本保留）。
+3. **真实 Chromium A3 沙箱隔离（`agent-browser` + 本地 HTTP 服务下发与 `infra/docker/nginx.conf` 一致的精确 CSP / COEP / CORP 头 + 独立受控接收端）：**
+   - `receiverHitCount: 0`（受控接收端收到 **0 次**请求）；Worker 内依次尝试 `fetch()`、`XMLHttpRequest`、`WebSocket`、`yoao-asset://` 全部被拦截（`f=0 x=0 w=0 a=0`），且 Worker 自身 `location.origin === "null"`。
+   - `opaqueOriginIsolated: true`（宿主页面无法读取 `iframe.contentWindow.document`，确认无 `allow-same-origin`）。
+   - `validInteractiveOk: true`（完成 `host:connect` → `sandbox:connected` → `host:init` SHA-256 校验 → `sandbox:ready` → `host:context` → `sandbox:rendered`，并输出不透明 `act_001` / `act_002` 宿主动作）。
+   - `digestMismatchRejected: true`（`script_sha256_mismatch`）、`watchdogLoopTerminated: true`（死循环 Worker 由 `worker_handshake_timeout` 终止而不阻塞宿主）、`floodBlockedOk: true`（高频消息由 `worker_message_flood` 终止）。
+4. **桌面端隔离策略与 Web 前端（本地 + 生产构建）：**
+   - `pnpm --dir apps/desktop test` → **9 files / 58 passed**（含 `graphicsPolicy.test.ts` 核对 `plugin-sandbox.html`、`graphicsPolicy.ts` 与 `nginx.conf` 的精确 SHA-256 哈希一致，以及主进程 `will-frame-navigate` / 子帧 IPC 拦截 / 预加载顶帧守卫）。
+   - `pnpm --filter web exec vitest run src/pages/Workbench/layout/ src/pages/Workbench/shell/PluginInspectorHostPanel.test.tsx src/pages/Workbench/shell/SandboxPluginPanelHost.test.tsx src/pages/Workbench/state/useWorkbenchPluginBridge.test.tsx src/pages/PluginMarket/WorkbenchPluginInstallModal.test.tsx` → **10 files / 60 passed**。
+   - `pnpm --filter web lint:css-tokens`（0 error / 0 warning）、`pnpm lint:comments`（0 new explanatory comment）、修改文件 ESLint & Ruff check 全通过，`pnpm --filter web build` 产出 `apps/web/dist/plugin-sandbox.html` 且无报错。
+
+### 尚未覆盖的验收项（不计入已验收）
+
+- 打包 Electron 桌面端实机（非单测）对 `/plugin-sandbox.html`、`yoao-asset://`、主进程导航/IPC 隔离及 COOP/COEP 的实机验证。
+- 完整全栈（含独立部署器、Inference、个人版/团队版双账号）端到端测试（审批、切流、撤权、回读版本、同名双安装及带后端 `webview` 实机脚本联调）。
+- U5/U6a 同口径性能基线测量（只读 RPC 附加 P95 ≤ 15 ms、200 节点首次挂载 ≤ 50 ms、画布平移/缩放 P95 帧间隔退化 ≤ 1.5 ms）。
+- A5–A8（三个交互 demo、六个官方推理插件 UI 收敛、只读图片分析与二维热图层、Grad-CAM demo）及 `YOAO-Docs` 跨仓文档与架构 ADR。
+
 ## 2026-12-31 · A0.2 Frame Lens 受管接入
 
 **结论：** Web 工作台能从只读表格定位到真实视频帧，不能从每条轨迹的单个摘要还原全部关键帧。独立时间轴也受同样的输入限制。此次验证使用真实安装、隔离项目、合成素材和测试账号；没有实际复核员签收，没有让工作台运行插件 JavaScript。
