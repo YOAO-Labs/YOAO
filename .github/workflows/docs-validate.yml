@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - "DEV.md"
+      - "DESIGN.md"
       - "README.md"
       - "CHANGELOG.md"
       - "ROADMAP.md"
@@ -22,6 +23,7 @@ on:
     paths:
       - "docs/**"
       - "DEV.md"
+      - "DESIGN.md"
       - "README.md"
       - "CHANGELOG.md"
       - "ROADMAP.md"

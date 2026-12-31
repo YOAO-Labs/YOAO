@@ -5,7 +5,7 @@ runs:
   steps:
     - name: Internal Markdown links
       shell: bash
-      run: node scripts/checks/check-dead-links.mjs docs
+      run: node scripts/checks/check-dead-links.mjs docs DESIGN.md
     - name: DEV.md size budget
       if: ${{ !cancelled() }}
       shell: bash
