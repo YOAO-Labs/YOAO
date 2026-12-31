@@ -77,7 +77,7 @@ yoao = ["_operation_catalog.generated.json", "AGENT_GUIDE.md"]
 version = { attr = "yoao._version.__version__" }
 
 [dependency-groups]
-plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.3.0"]
+plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.3.1"]
 
 [tool.uv]
 cache-keys = [
