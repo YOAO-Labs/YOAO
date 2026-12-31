@@ -850,19 +850,14 @@ requires-dist = [
     { name = "rich", marker = "extra == 'cli'", specifier = ">=13.0" },
     { name = "rich", marker = "extra == 'plugins'", specifier = ">=13.0" },
     { name = "rich", marker = "extra == 'test'", specifier = ">=13.0" },
-    { name = "rich", marker = "extra == 'tui'", specifier = ">=13.0" },
-    { name = "textual", marker = "extra == 'test'", specifier = ">=8.2,<9" },
-    { name = "textual", marker = "extra == 'tui'", specifier = ">=8.2,<9" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
     { name = "typer", marker = "extra == 'cli'", specifier = ">=0.12" },
     { name = "typer", marker = "extra == 'plugins'", specifier = ">=0.12" },
     { name = "typer", marker = "extra == 'test'", specifier = ">=0.12" },
-    { name = "typer", marker = "extra == 'tui'", specifier = ">=0.12" },
     { name = "websockets", marker = "extra == 'streams'", specifier = ">=12" },
     { name = "websockets", marker = "extra == 'test'", specifier = ">=12" },
-    { name = "websockets", marker = "extra == 'tui'", specifier = ">=12" },
 ]
-provides-extras = ["protocol", "cli", "plugins", "streams", "tui", "test"]
+provides-extras = ["protocol", "cli", "plugins", "streams", "test"]
 
 [package.metadata.requires-dev]
 plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], specifier = "==0.3.0" }]
