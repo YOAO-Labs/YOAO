@@ -9,9 +9,9 @@
 - **构建与测试**：
   - `pnpm --filter @yoao/tui typecheck`：`nsh check` 0 错误（基于共享 `@yoao/api-types`）。
   - `pnpm --filter @yoao/tui test`：**350 / 350 通过**（0 失败，0 跳过）。
-  - 归档产物与校验和：
-    - `apps/tui/dist/yoao-tui.tar.gz`（25 MiB）：SHA-256 `651d6c6030eb1f757050ee9d2b9d978588e3713ed590fb0597907998495d50c0`
-    - `apps/tui/dist/yoao-tui/nsh/bundle.nshc`：SHA-256 `76c0362bb7b520c30e0f2de65a407eb1f3cc3fb10003bd5e8cba69c30332d128`
+  - 归档产物与校验和（NSH `0.12.0` / `7b4d3a7`）：
+    - `apps/tui/dist/yoao-tui.tar.gz`：SHA-256 `cd977c2fcb3750f92a7b99ba9d50f8ea194664ad1ec490bc5bf10669d36252c6`
+    - `apps/tui/dist/yoao-tui/nsh/bundle.nshc`：SHA-256 `a4f5d7b8437744641193256db5bba50bec059dc0f02bc46f019efa1061450291`
     - 归档完整包含 `yoao-tui`、`nsh/` 资源、`LICENSE`、`LICENSE-NSH` 与配套 `yoao-tui.tar.gz.sha256`。
 - **已验证目标环境与动态库矩阵**：
   - **已支持并实机验证**：Ubuntu 24.04 `x86_64`（`Ubuntu GLIBC 2.39-0ubuntu8.7`）。

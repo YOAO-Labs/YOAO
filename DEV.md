@@ -86,7 +86,7 @@ uv run --locked python -m app.cli.build_point_cloud_lod /data/frame.pcd \
 
 ## 独立管理终端
 
-构建机安装 [NSH](https://nsh.dev/docs/installation) 0.11.1（`9b9260c`）和同版本 TUI 组件，使用仓库的 Node 和 pnpm。工作区依赖须本地安装，避免 `@yoao/api-types` 链接到另一份检出。只构建管理终端时，无需安装 Web 依赖、构建 Web 或启动 API。
+构建机安装 [NSH](https://nsh.dev/docs/installation) 0.12.0（`7b4d3a7`）和同版本 TUI 组件，使用仓库的 Node 和 pnpm。工作区依赖须本地安装，避免 `@yoao/api-types` 链接到另一份检出。只构建管理终端时，无需安装 Web 依赖、构建 Web 或启动 API。
 
 ```sh
 pnpm --filter '@yoao/tui...' install --frozen-lockfile

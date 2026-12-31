@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
-const version = "0.11.1";
+const version = "0.12.0";
 const args = process.argv.slice(2);
 const installed = execFileSync("nsh", ["--version"], {
   encoding: "utf8",
@@ -21,9 +21,9 @@ const root = dirname(
 );
 const runtime = JSON.parse(readFileSync(join(root, "components/tui.json"), "utf8"));
 if (
-  installed.trim() !== `nsh ${version} (9b9260c)` ||
+  installed.trim() !== `nsh ${version} (7b4d3a7)` ||
   runtime.version !== version ||
-  runtime.commit !== "9b9260c"
+  runtime.commit !== "7b4d3a7"
 )
   throw new Error(`需要 NSH ${version}（含匹配的 TUI 运行时）`);
 
