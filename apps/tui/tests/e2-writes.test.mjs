@@ -14,7 +14,7 @@ import {
   sourceActions,
   validateDatasetName,
 } from "../src/features/dataset-writes.ts";
-import { trainingRunReview } from "../src/features/ai-writes.ts";
+import { trainingRunActions, trainingRunReview } from "../src/features/ai-writes.ts";
 import { Profiles } from "../src/runtime/profiles.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000001";
@@ -166,7 +166,7 @@ async function setupServer(t) {
       project_id: projectId,
       dataset_id: frozenId,
       name: "yolo-exp-1",
-      status: "running",
+      status: "training",
       task: "detect",
       current_attempt_id: attemptId,
       config_digest: "sha256:abc",
@@ -181,7 +181,7 @@ async function setupServer(t) {
         id: attemptId,
         run_id: runId,
         ordinal: 1,
-        status: "running",
+        status: "training",
         started_at: "2026-12-30T01:00:00Z",
       },
     ],
@@ -537,14 +537,34 @@ test("datasets & sources: PUT dataset metadata/axis with Idempotency-Key and POS
 
 test("preannotation failures & training runs & learning policy: retry/dismiss/restore, cancel/resume, policy check/disable", async (t) => {
   const { app, state } = await setupServer(t);
-  assert.throws(
-    () => trainingRunReview(projectId, { ...state.run, status: "completed" }, actor, "cancel"),
-    /支持取消/,
-  );
-  assert.throws(
-    () => trainingRunReview(projectId, { ...state.run, status: "running" }, actor, "resume"),
-    /支持恢复续训/,
-  );
+  for (const status of ["queued", "preparing", "training", "evaluating", "uploading"]) {
+    const labels = trainingRunActions(projectId, { ...state.run, status }, actor).map(
+      (a) => a.label,
+    );
+    assert.deepEqual(labels, ["取消此训练实验"]);
+    assert.equal(
+      trainingRunReview(projectId, { ...state.run, status }, actor, "cancel").actionLabel,
+      "确认取消实验",
+    );
+  }
+  for (const status of ["cancelling", "lost", "succeeded", "failed", "cancelled", "running"]) {
+    assert.throws(
+      () => trainingRunReview(projectId, { ...state.run, status }, actor, "cancel"),
+      /支持取消/,
+    );
+  }
+  for (const status of ["failed", "cancelled"]) {
+    const labels = trainingRunActions(projectId, { ...state.run, status }, actor).map(
+      (a) => a.label,
+    );
+    assert.deepEqual(labels, ["恢复（续训）此实验"]);
+  }
+  for (const status of ["training", "uploading", "lost", "succeeded"]) {
+    assert.throws(
+      () => trainingRunReview(projectId, { ...state.run, status }, actor, "resume"),
+      /支持恢复续训/,
+    );
+  }
 
   await app.key("m");
   const failIdx = app.display.items.findIndex((i) => i.values.name === "预测失败项");
@@ -591,13 +611,13 @@ test("preannotation failures & training runs & learning policy: retry/dismiss/re
 
   await app.key("a");
   await pickOption(app, "取消此训练实验");
-  state.run.status = "completed";
+  state.run.status = "succeeded";
   const writesBeforeRun = state.writes.length;
   await app.key("y");
   assert.match(app.error, /状态已过期/);
   assert.equal(state.writes.length, writesBeforeRun);
 
-  state.run.status = "running";
+  state.run.status = "uploading";
   await app.key("r");
   await app.key("a");
   await pickOption(app, "取消此训练实验");

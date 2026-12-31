@@ -11,8 +11,14 @@ import { check, query, safe, uuid, type DeskAction } from "./desk.ts";
 import type { DataRow, Fact } from "./model.ts";
 import { projectAccess } from "./projects.ts";
 
-const ACTIVE_RUN_STATUSES = new Set(["queued", "preparing", "running", "evaluating"]);
-const RESUMABLE_RUN_STATUSES = new Set(["failed", "cancelled", "executor_lost"]);
+const CANCELLABLE_RUN_STATUSES = new Set([
+  "queued",
+  "preparing",
+  "training",
+  "evaluating",
+  "uploading",
+]);
+const RESUMABLE_RUN_STATUSES = new Set(["failed", "cancelled"]);
 
 function writeSheet(title: string, summary: string, rows: Fact[]): Sheet {
   const items: DataRow[] = rows.map((fact, index) => ({
@@ -186,11 +192,11 @@ export function trainingRunReview(
   const pid = uuid(projectId);
   const runId = uuid(run.id);
   const isCancel = action === "cancel";
-  if (isCancel && !ACTIVE_RUN_STATUSES.has(run.status)) {
-    throw new Error("仅排队、准备、训练或评估中的实验支持取消");
+  if (isCancel && !CANCELLABLE_RUN_STATUSES.has(run.status)) {
+    throw new Error("仅排队、准备、训练、评估或保存产物中的实验支持取消");
   }
   if (!isCancel && !RESUMABLE_RUN_STATUSES.has(run.status)) {
-    throw new Error("仅失败、已取消或执行器失联的实验支持恢复续训");
+    throw new Error("仅失败或已取消的实验支持恢复续训");
   }
   const basePath = `/projects/${encodeURIComponent(pid)}/training-runs/${encodeURIComponent(runId)}`;
   const label = isCancel ? "取消训练实验" : "恢复（续训）训练实验";
@@ -289,7 +295,7 @@ export function trainingRunActions(
 ): DeskAction[] {
   if (!canManageAI(actor)) return [];
   const actions: DeskAction[] = [];
-  if (ACTIVE_RUN_STATUSES.has(run.status)) {
+  if (CANCELLABLE_RUN_STATUSES.has(run.status)) {
     actions.push({
       label: "取消此训练实验",
       hint: `当前状态：${safe(run.status)} · 保留已有检查点`,
