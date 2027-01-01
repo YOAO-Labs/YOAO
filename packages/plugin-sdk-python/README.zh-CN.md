@@ -77,28 +77,52 @@ python -m pip install "yoao-plugin-sdk[inference-runtime,mask]"
 
 ## 快速开始
 
+### 1. 推理插件（`inference`，安装 `yoao-plugin-sdk[inference]`）
+
 ```sh
-yoao-plugin version
+python -m pip install "yoao-plugin-sdk[inference]"
+yoao-plugin init --type inference --example ./my-detector-plugin
+yoao-plugin validate ./my-detector-plugin/manifest.json
+python -m pip install --no-deps ./my-detector-plugin
+
+# 终端 1：启动本地 CPU 开发服务（就绪后会打印带临时令牌文件路径的 check 命令，不打印令牌内容）
+cd ./my-detector-plugin
+yoao-plugin dev --entrypoint my-color-region-plugin --device cpu --port 8000
+
+# 终端 2：直接复制执行终端 1 输出的 Verify with 命令，验证正例、空图与鉴权
+# YOAO_PLUGIN_TOKEN_FILE=/tmp/.../token yoao-plugin check --url http://127.0.0.1:8000 --fixtures .../fixtures/fixtures.json
+
+# 构建可分发 wheel（使用隔离构建环境，无需预装 setuptools 或 [dev]）
+yoao-plugin build .
+```
+
+### 2. 训练器插件（`trainer`，仅需基础包 `yoao-plugin-sdk`）
+
+```sh
+python -m pip install yoao-plugin-sdk
 yoao-plugin init --type trainer --example ./my-trainer-plugin
 yoao-plugin validate ./my-trainer-plugin/manifest.json
-python -m pip install --no-deps --no-build-isolation ./my-trainer-plugin
-yoao-plugin trainer check --manifest ./my-trainer-plugin/manifest.json --entrypoint my-trainer-plugin --preview
+python -m pip install --no-deps ./my-trainer-plugin
+yoao-plugin trainer check --manifest ./my-trainer-plugin/manifest.json --preview
+```
 
+### 3. 格式适配器插件（`format_adapter`，仅需基础包 `yoao-plugin-sdk`）
+
+```sh
+python -m pip install yoao-plugin-sdk
 yoao-plugin init --type format_adapter ./my-format-plugin
 yoao-plugin validate ./my-format-plugin/manifest.json
 yoao-plugin format check ./my-format-plugin
-
-# 生成 CPU 颜色区域检测示例（运行示例需要安装 [inference]）
-yoao-plugin init --type inference --example ./my-detector-plugin
 ```
 
-安装 `[inference]` 后可使用推理插件开发命令：
+### 4. 主题与工作台面板插件（`theme` / `workbench`）
 
 ```sh
-yoao-plugin dev --help
-yoao-plugin check --help
-yoao-plugin build --help
+yoao-plugin init --type theme ./my-theme-plugin
+yoao-plugin init --type workbench ./my-workbench-panel
 ```
+
+主题与工作台面板的前端校验、签名与打包请配合 `@yoao/plugin-sdk`（见 `packages/plugin-sdk-js/README.zh-CN.md`）。
 
 ## 测试
 

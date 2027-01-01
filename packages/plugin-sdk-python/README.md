@@ -77,28 +77,52 @@ python -m pip install "yoao-plugin-sdk[inference-runtime,mask]"
 
 ## Quick start
 
+### 1. Inference plugin (`inference`, install `yoao-plugin-sdk[inference]`)
+
 ```sh
-yoao-plugin version
+python -m pip install "yoao-plugin-sdk[inference]"
+yoao-plugin init --type inference --example ./my-detector-plugin
+yoao-plugin validate ./my-detector-plugin/manifest.json
+python -m pip install --no-deps ./my-detector-plugin
+
+# Terminal 1: start the local CPU dev server (prints a copyable check command referencing the temporary token file; never prints the token)
+cd ./my-detector-plugin
+yoao-plugin dev --entrypoint my-color-region-plugin --device cpu --port 8000
+
+# Terminal 2: run the printed "Verify with:" command to check positive/empty fixtures and auth
+# YOAO_PLUGIN_TOKEN_FILE=/tmp/.../token yoao-plugin check --url http://127.0.0.1:8000 --fixtures .../fixtures/fixtures.json
+
+# Build a wheel using PEP 517 build isolation (no pre-installed setuptools or [dev] required)
+yoao-plugin build .
+```
+
+### 2. Trainer plugin (`trainer`, base package `yoao-plugin-sdk` only)
+
+```sh
+python -m pip install yoao-plugin-sdk
 yoao-plugin init --type trainer --example ./my-trainer-plugin
 yoao-plugin validate ./my-trainer-plugin/manifest.json
-python -m pip install --no-deps --no-build-isolation ./my-trainer-plugin
-yoao-plugin trainer check --manifest ./my-trainer-plugin/manifest.json --entrypoint my-trainer-plugin --preview
+python -m pip install --no-deps ./my-trainer-plugin
+yoao-plugin trainer check --manifest ./my-trainer-plugin/manifest.json --preview
+```
 
+### 3. Format adapter plugin (`format_adapter`, base package `yoao-plugin-sdk` only)
+
+```sh
+python -m pip install yoao-plugin-sdk
 yoao-plugin init --type format_adapter ./my-format-plugin
 yoao-plugin validate ./my-format-plugin/manifest.json
 yoao-plugin format check ./my-format-plugin
-
-# Generate the runnable CPU color-region detection demo (running it requires [inference])
-yoao-plugin init --type inference --example ./my-detector-plugin
 ```
 
-For inference authoring commands (after installing `[inference]`):
+### 4. Theme and workbench panel plugins (`theme` / `workbench`)
 
 ```sh
-yoao-plugin dev --help
-yoao-plugin check --help
-yoao-plugin build --help
+yoao-plugin init --type theme ./my-theme-plugin
+yoao-plugin init --type workbench ./my-workbench-panel
 ```
+
+Use `@yoao/plugin-sdk` for theme token validation, sandboxed worker bundling, and manifest signing (see `packages/plugin-sdk-js/README.md`).
 
 ## Testing
 

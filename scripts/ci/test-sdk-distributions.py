@@ -10,11 +10,16 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
+import signal
+import socket
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -277,6 +282,220 @@ def _assert_inside_venv(
     subprocess.run([python, "-I", "-c", code], cwd=cwd, env=env, check=True)
 
 
+def _pick_ephemeral_port() -> int:
+    for _ in range(20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = int(probe.getsockname()[1])
+            if port != 8000:
+                return port
+    raise RuntimeError("Could not allocate a non-default loopback port")
+
+
+def _run_author_quickstart_checks(
+    *,
+    work: Path,
+    target_spec: str,
+    offline_install_base: tuple[object, ...],
+    sdk_wheel: Path,
+    plugin_wheel: Path,
+    build_wheelhouse: Path,
+    base_env: dict[str, str],
+) -> dict[str, object]:
+    def _run(*args: object, cwd: Path = work, env: dict[str, str] | None = None):
+        subprocess.run([str(a) for a in args], cwd=cwd, env=env or base_env, check=True)
+
+    def _clean_env(py: Path) -> dict[str, str]:
+        env = {
+            **base_env,
+            "PATH": f"{py.parent}{os.pathsep}{base_env['PATH']}",
+            "PIP_NO_INDEX": "1",
+            "PIP_FIND_LINKS": str(build_wheelhouse),
+            "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        }
+        env.pop("PYTHONPATH", None)
+        return env
+
+    author_root = work / "author-quickstart"
+    author_root.mkdir()
+
+    trn_venv = work / "venv-author-trainer"
+    _run("uv", "venv", "--seed", "--python", target_spec, trn_venv)
+    trn_py = trn_venv / "bin/python"
+    trn_env = _clean_env(trn_py)
+    _run(*offline_install_base, "--python", trn_py, plugin_wheel)
+    _run(
+        trn_py,
+        "-I",
+        "-c",
+        (
+            "import importlib.util; "
+            "assert importlib.util.find_spec('pytest') is None; "
+            "assert importlib.util.find_spec('build') is None; "
+            "assert importlib.util.find_spec('setuptools') is None"
+        ),
+        env=trn_env,
+    )
+    trn_cli = trn_py.parent / "yoao-plugin"
+    trn_dir = author_root / "my-trainer-plugin"
+    _run(trn_cli, "init", "--type", "trainer", "--example", trn_dir, env=trn_env)
+    _run(trn_cli, "validate", trn_dir / "manifest.json", env=trn_env)
+    _run(trn_py, "-m", "pip", "install", "--no-deps", trn_dir, env=trn_env)
+    _run(
+        trn_cli,
+        "trainer",
+        "check",
+        "--manifest",
+        trn_dir / "manifest.json",
+        "--preview",
+        env=trn_env,
+    )
+    shutil.rmtree(trn_venv)
+
+    inf_venv = work / "venv-author-inference"
+    _run("uv", "venv", "--seed", "--python", target_spec, inf_venv)
+    inf_py = inf_venv / "bin/python"
+    inf_env = _clean_env(inf_py)
+    _run(
+        *offline_install_base,
+        "--python",
+        inf_py,
+        f"{sdk_wheel}[protocol]",
+        f"{plugin_wheel}[inference]",
+    )
+    _run(
+        inf_py,
+        "-I",
+        "-c",
+        (
+            "import importlib.util; "
+            "assert importlib.util.find_spec('pytest') is None; "
+            "assert importlib.util.find_spec('setuptools') is None; "
+            "assert importlib.util.find_spec('build') is not None"
+        ),
+        env=inf_env,
+    )
+    inf_cli = inf_py.parent / "yoao-plugin"
+    inf_dir = author_root / "my-detector-plugin"
+    _run(inf_cli, "init", "--type", "inference", "--example", inf_dir, env=inf_env)
+    _run(inf_cli, "validate", inf_dir / "manifest.json", env=inf_env)
+    _run(inf_cli, "build", inf_dir, env=inf_env)
+    (built_wheel,) = (inf_dir / "dist").glob("my_color_region_plugin-*.whl")
+    _run(inf_py, "-m", "pip", "install", "--no-deps", built_wheel, env=inf_env)
+
+    port = _pick_ephemeral_port()
+    dev_proc = subprocess.Popen(
+        [
+            str(inf_cli),
+            "dev",
+            "--entrypoint",
+            "my-color-region-plugin",
+            "--device",
+            "cpu",
+            "--port",
+            str(port),
+        ],
+        cwd=inf_dir,
+        env=inf_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    token_file: Path | None = None
+    verify_cmd: str | None = None
+    stdout_lines: list[str] = []
+    try:
+        assert dev_proc.stdout is not None
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            line = dev_proc.stdout.readline()
+            if not line:
+                if dev_proc.poll() is not None:
+                    stderr_text = dev_proc.stderr.read() if dev_proc.stderr else ""
+                    raise RuntimeError(
+                        f"yoao-plugin dev exited prematurely ({dev_proc.returncode}): {stderr_text}"
+                    )
+                time.sleep(0.05)
+                continue
+            stdout_lines.append(line)
+            stripped = line.strip()
+            if stripped.startswith("Verify with: "):
+                verify_cmd = stripped.removeprefix("Verify with: ").strip()
+                break
+        if not verify_cmd:
+            raise RuntimeError(
+                f"yoao-plugin dev did not print a 'Verify with:' command: {''.join(stdout_lines)}"
+            )
+        tokens = shlex.split(verify_cmd)
+        if not tokens or not tokens[0].startswith("YOAO_PLUGIN_TOKEN_FILE="):
+            raise RuntimeError(
+                f"Expected YOAO_PLUGIN_TOKEN_FILE=... prefix in: {verify_cmd}"
+            )
+        token_file = Path(tokens[0].split("=", 1)[1])
+        if not token_file.is_file():
+            raise RuntimeError(f"Printed token file does not exist: {token_file}")
+        if os.name == "posix" and stat.S_IMODE(token_file.stat().st_mode) != 0o600:
+            raise RuntimeError(
+                f"Expected 0600 permissions on {token_file}, got {oct(stat.S_IMODE(token_file.stat().st_mode))}"
+            )
+        secret_value = token_file.read_text(encoding="ascii").strip()
+        if secret_value in "".join(stdout_lines):
+            raise RuntimeError("yoao-plugin dev leaked token value to stdout")
+        if f"http://127.0.0.1:{port}" not in verify_cmd:
+            raise RuntimeError(
+                f"Printed check command did not reference port {port}: {verify_cmd}"
+            )
+
+        check_env = {**inf_env, "YOAO_PLUGIN_TOKEN_FILE": str(token_file)}
+        check_out = subprocess.check_output(
+            [str(inf_cli), *tokens[2:]],
+            cwd=work,
+            env=check_env,
+            text=True,
+        )
+        check_report = json.loads(check_out)
+        if not (
+            check_report.get("checks", {}).get("authentication") is True
+            and check_report.get("checks", {}).get("multi_detection") is True
+            and check_report.get("checks", {}).get("empty_detection") is True
+        ):
+            raise RuntimeError(f"Unexpected check report: {check_report}")
+
+        auth_probe = (
+            "import httpx, sys; "
+            f"base = 'http://127.0.0.1:{port}'; "
+            "c = httpx.Client(base_url=base, timeout=15, trust_env=False); "
+            "payload = {'tasks': [], 'context': {'task': 'detect'}}; "
+            "assert c.get('/setup').status_code in (401, 403); "
+            "assert c.post('/predict', json=payload).status_code in (401, 403); "
+            "bad = {'Authorization': 'Bearer wrong-token-value'}; "
+            "assert c.get('/setup', headers=bad).status_code in (401, 403); "
+            "assert c.post('/predict', json=payload, headers=bad).status_code in (401, 403)"
+        )
+        _run(inf_py, "-I", "-c", auth_probe, env=inf_env)
+    finally:
+        if dev_proc.poll() is None:
+            dev_proc.send_signal(signal.SIGTERM)
+            try:
+                dev_proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                dev_proc.kill()
+                dev_proc.wait(timeout=5)
+
+    if token_file is None or token_file.exists():
+        raise RuntimeError(
+            f"Temporary dev token file was not cleaned up on exit: {token_file}"
+        )
+    shutil.rmtree(inf_venv)
+    return {
+        "ok": True,
+        "trainer_isolated_install": True,
+        "inference_isolated_build": True,
+        "dev_check_auth": True,
+        "token_cleaned": True,
+    }
+
+
 def run_monorepo_plugin_sdk(
     reports: Path,
     *,
@@ -377,7 +596,7 @@ def run_monorepo_plugin_sdk(
                 print(f"{_sha256(artifact)}  {artifact.name}", file=sums)
 
         prefetch_venv = work / "prefetch-venv"
-        run("uv", "venv", "--python", target_spec, prefetch_venv)
+        run("uv", "venv", "--seed", "--python", target_spec, prefetch_venv)
         prefetch_py = prefetch_venv / "bin/python"
         target_major_minor = subprocess.check_output(
             [
@@ -387,6 +606,20 @@ def run_monorepo_plugin_sdk(
             ],
             text=True,
         ).strip()
+        build_wheelhouse = work / "build-wheelhouse"
+        build_wheelhouse.mkdir()
+        run(
+            prefetch_py,
+            "-m",
+            "pip",
+            "download",
+            "--quiet",
+            "--only-binary=:all:",
+            "--dest",
+            build_wheelhouse,
+            "setuptools>=68",
+            "wheel",
+        )
         run(
             "uv",
             "pip",
@@ -594,6 +827,16 @@ def run_monorepo_plugin_sdk(
         suites_summary["javascript"] = js_suite
         shutil.rmtree(inf_venv)
 
+        suites_summary["quickstart"] = _run_author_quickstart_checks(
+            work=work,
+            target_spec=target_spec,
+            offline_install_base=offline_install_base,
+            sdk_wheel=sdk_wheel,
+            plugin_wheel=plugin_wheel,
+            build_wheelhouse=build_wheelhouse,
+            base_env=base_env,
+        )
+
         ok = True
         for name in ("core", "mask", "inference"):
             counts = suites_summary[name]
@@ -605,6 +848,8 @@ def run_monorepo_plugin_sdk(
                 or counts["skipped"] != 0
             ):
                 ok = False
+        if suites_summary["quickstart"].get("ok") is not True:
+            ok = False
         receipt = {
             "schema_version": 1,
             "ok": ok,
